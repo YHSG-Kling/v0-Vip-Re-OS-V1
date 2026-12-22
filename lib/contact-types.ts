@@ -508,6 +508,13 @@ export function sphereTagWriteVerdict(input: {
   closedDeals?: number
   /** The import row's own evidence of a completed buy/sell ("Close Date=2024-05-01"), when there is some. */
   rowStatesClose?: string | null
+  /**
+   * Wave 159 Dec 22 (lane SP2 — owner, asked "When a sphere friend says they want to buy, who gets them first?": "Their agent
+   * directly"). The SECOND evidence kind: a sphere partner told their keeping agent they are buying / selling (/ both) and is
+   * landed as that agent's assigned contact (lib/referrals/referral-record.ts recordSpherePartnerIntent) — they are now buying or
+   * selling WITH us, so the relationship joins the contact. It is never close evidence: it types nobody lifetime (CV's rule).
+   */
+  statedIntent?: ContactIntent | null
 }): SphereTagWriteVerdict {
   const tags = [...(input.tags ?? [])]
   const relationship = tags.filter((t) => PARTNER_ROUTED_TAGS.includes(t))
@@ -516,7 +523,8 @@ export function sphereTagWriteVerdict(input: {
     || canonicalContactType(input.current?.contact_type) === LIFETIME_CUSTOMER_TYPE
     || (input.closedDeals ?? 0) > 0
   const claimed = !verified && !!String(input.rowStatesClose ?? "").trim()
-  const business = verified || claimed
+  const stated = !verified && !claimed && (CONTACT_INTENTS as readonly string[]).includes(String(input.statedIntent ?? ""))
+  const business = verified || claimed || stated
   const typed = (input.type ?? null) !== null
   // Already a typed contact (a buyer or seller mid-deal): they stay a contact — the label never demotes anyone — but the 'sphere'
   // tag still waits for the close; the relationship is kept in the partner store and carried onto them when the deal closes.
@@ -534,6 +542,8 @@ export function sphereTagWriteVerdict(input: {
         : "Not added as a contact: someone in your sphere is a contact only once they buy or sell with you. Kept as a sphere partner (Referral Partners); they become a contact, keeping the sphere relationship, when a closed transaction is recorded for them.")
     : claimed
       ? `Kept as a contact with the sphere relationship: the import says they bought or sold with you (${String(input.rowStatesClose).trim()}). Lifetime Customer waits for a recorded closed transaction.`
+      : stated && sphereAsked
+        ? `A contact of their own agent, keeping the sphere relationship: they said they are ${input.statedIntent === "both" ? "buying and selling" : input.statedIntent === "seller" ? "selling" : "buying"} with you. Lifetime Customer waits for a recorded closed transaction.`
       : partnerAsked ? "A referral partner is kept in Referral Partners; the contact record does not carry the partner tag."
       : sphereAsked && !business ? "Already a contact; the sphere relationship is kept in Referral Partners and joins this contact when a closed transaction is recorded for them." : null
   return { applies: true, contact, contactTags, partner, lifetimeReview: claimed && contact, reason }

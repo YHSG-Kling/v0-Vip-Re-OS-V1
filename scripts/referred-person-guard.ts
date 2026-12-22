@@ -589,8 +589,14 @@ async function main() {
   check("S1 …the workflow reads the referrer contact and the partner in THIS tenant before anything is written",
     /from\("contacts"\)[\s\S]{0,140}\.eq\("brokerage_id", tenant\)/.test(workflow) && /from\("referral_partners"\)[\s\S]{0,140}\.eq\("brokerage_id", tenant\)/.test(workflow)
     && workflow.search(/referrer_not_found/) < workflow.search(/insertReferralRecord\s*\(/))
-  check("S1 …the direct-book branch assigns the referrer's OWN active agent without the Lead Desk (skipAutoAssign + ownerAgentId) and the general branch lands a lead",
-    /skipAutoAssign:\s*true/.test(workflow) && /ownerAgentId:\s*agentId/.test(workflow) && /is_active/.test(workflow) && /landReferredPerson\s*\(/.test(workflow))
+  // PIN MOVED (wave 159 Dec 22, lane SP2): the direct-book landing moved VERBATIM into landDirectBookContact so the sphere partner's
+  // stated intent (owner: "Their agent directly") runs the SAME steps. Old rule: skipAutoAssign / ownerAgentId inside
+  // runReferralIntake's own body. New rule: the workflow calls the shared landing, and the landing carries them.
+  const landing = body(record, /async function landDirectBookContact\s*\(/, /\n(?:async function |export async function |function |export function )/)
+  check("S1 …the direct-book branch assigns the referrer's OWN active agent without the Lead Desk (skipAutoAssign + ownerAgentId, in the shared landing) and the general branch lands a lead",
+    /landDirectBookContact\(svc, deps, out,/.test(workflow) && /skipAutoAssign:\s*true/.test(landing) && /ownerAgentId:\s*agentId/.test(landing) && /is_active/.test(workflow) && /landReferredPerson\s*\(/.test(workflow))
+  check("S1 REGRESSION CONTROL: the workflow no longer captures the direct-book contact itself (one landing, shared with the sphere path)",
+    !/skipAutoAssign:\s*true/.test(workflow) && /landDirectBookContact\(svc, deps, book,/.test(record))
 
   const cat = src("lib/ai-isa/capability-catalogue.ts")
   const tool = body(cat, /function buildCaptureReferralTool\s*\(/, /\nfunction |\nexport function |\nexport async function /)

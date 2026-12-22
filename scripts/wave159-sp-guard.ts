@@ -50,6 +50,28 @@
  *      (createVendorRecord fromPartnerId) links referral_partners.vendor_id, tenant-pinned and counted. BLIND SPOT: the seat
  *      activation's referral_partners.user_id link (acceptVendorInviteAction) is held by census — it needs a signed-in session
  *      and a token. business_card_scans.routed_entity_type cannot say 'partner' until m1590 (WRITTEN, NOT APPLIED) is applied.
+ *
+ * LANE SP2 (same day — the partner's promotions, through the doors that exist; nothing automatic). Each: driven POSITIVE and
+ * NEGATIVE cases and a POSITIVE CONTROL.
+ *   G  PARTNER → VENDOR: app/actions/referrals/referral-actions.ts promotePartnerToVendor → createVendorRecord(fromPartnerId) —
+ *      the partner's name / company / email / phone carried, partner_type mapped onto vendors.category by the DERIVED inverse of
+ *      the card map (vendorCategoriesForPartnerType), the same insert and event as a vendor added by hand; another tenant's
+ *      partner refused with NO vendor; an already-linked partner answered with its vendor and NO second one; an unmapped type
+ *      refused in words; ledgered (referral.partner.promote_vendor). F's two pins MOVED (old rule → new rule, regression control).
+ *   H  PARTNER → PLATFORM USER: a vendor partner reaches inviteVendorToPlatformAction from the partner card (census); an agent
+ *      partner is added to recruiting through processRawRecruit (the intake door's member / duplicate verdict), once, linked back
+ *      (raw_recruit_prospects.source_record_id = the partner; recruits.notes names it — recruits has no partner link column).
+ *   I  LANE SP's OPEN ITEMS: the post-scan sheet edits the partner the scan FILED (updatePartner) instead of creating a second;
+ *      listReferrerChoices offers ACTIVE partners only while listPartnersWithReferrals keeps the inactive ones (marked).
+ *   J  RATINGS: vendors.rating has no product writer, so its two readers (the vendors page, resolveContactVendors) read the
+ *      vendor_ratings rollup (review_avg / review_count, this brokerage); no rollup / a refused read → no rating; a planted
+ *      vendors.rating read is caught.
+ *   K  A SPHERE PARTNER SAYS THEY WANT TO BUY / SELL (owner: "Their agent directly"): lib/referrals/referral-record.ts
+ *      recordSpherePartnerIntent — the direct-book workflow (landDirectBookContact, shared with the referral door).
+ *   L  WHOSE PARTNERS (finding B): a sphere partner is matched within its keeping agent; a professional one, per brokerage.
+ * EVIDENCE TIER G–L: fixture (in-memory database; the staff session stubbed for the referral-actions module only). BLIND SPOTS:
+ * no CHECK / FK / RLS in memory; the React screens are held by census (no browser driven); the vendor seat invite is not driven
+ * (it reads a signed-in user and sends an email — no outbound in a proof).
  */
 import { readFileSync, existsSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
@@ -74,8 +96,16 @@ const CARD_DOOR_STUB: Record<string, string> = {
   "@/lib/auth/require-caller": "export const requireStaffCallerWithAgent = async () => globalThis.__SP.auth; export const requireCallerWithAgent = async () => globalThis.__SP.auth",
   "@/lib/ai/gateway-chat": "export async function gatewayChat(){ throw new Error('no vision provider in the proof') }",
 }
+// Lane SP2: the partner actions' staff session is stubbed for THAT module only (G–K drive app/actions/referrals/referral-actions.ts).
+const PARTNER_DOOR_STUB: Record<string, string> = {
+  "@/lib/auth/require-caller": "export const getStaffAgentContext = async () => globalThis.__SP.staff",
+  "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__SP.staff",
+}
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
+    if (String(ctx?.parentURL ?? "").includes("referral-actions") && PARTNER_DOOR_STUB[spec] !== undefined) {
+      return { url: `data:text/javascript,${encodeURIComponent(PARTNER_DOOR_STUB[spec])}`, shortCircuit: true }
+    }
     if (String(ctx?.parentURL ?? "").includes("business-card-actions") && CARD_DOOR_STUB[spec] !== undefined) {
       return { url: `data:text/javascript,${encodeURIComponent(CARD_DOOR_STUB[spec])}`, shortCircuit: true }
     }
@@ -137,7 +167,7 @@ function walk(dir: string): string[] {
 
 async function main() {
   console.log("══════════════════════════════════════════════════")
-  console.log(" wave 159 · lane SP — a sphere member is a contact only once they buy or sell with us")
+  console.log(" wave 159 · lanes SP + SP2 — a sphere member is a contact only once they buy or sell with us; a partner's promotions")
   console.log("══════════════════════════════════════════════════")
   const ct = await import("../lib/contact-types")
   const { CHECK_VOCABULARIES } = await import("./check-vocabularies")
@@ -173,7 +203,7 @@ async function main() {
   check("relationshipPartnerType: an 'agent' / 'realtor' / 'broker' spelling files as real_estate_agent; a friend / family / sphere as other",
     ["agent", "Realtor", "broker", "real estate agent"].every((s) => ct.relationshipPartnerType(s) === "real_estate_agent")
     && ["friend", "family", "sphere", "SOI", null].every((s) => ct.relationshipPartnerType(s) === "other"))
-  const ev = (r: Record<string, unknown>) => ct.importRowCloseEvidence(r)
+  const ev = (r: Record<string, unknown> | null) => ct.importRowCloseEvidence(r) // lane SP2: `| null` — ev(null) below did not type-check
   check("importRowCloseEvidence POSITIVE: a close / sale date, a closings count above zero, an explicit past-client flag",
     ev({ "Close Date": "2024-05-01" }) === "Close Date=2024-05-01" && ev({ Closings: "2" }) === "Closings=2" && ev({ "Past Client": "Yes" }) === "Past Client=Yes" && !!ev({ sold_date: "3/1/2021" }))
   check("importRowCloseEvidence NEGATIVE: no column, an empty / 'No' / 'N/A' cell, a zero count, an unrelated date — no evidence",
@@ -301,7 +331,9 @@ async function main() {
       transactions: [{ id: "tx-sam", brokerage_id: A, buyer_contact_id: SAM, seller_contact_id: NOPE, status: "closed", close_date: "2026-12-01" }],
     })
     G.__SP.svc = svc
-    const promote = (brokerageId: string) => quiet(() => lc.promoteDealContactsToLifetime(svc, { brokerageId, transactionId: "tx-sam", contactIds: [SAM, NOPE], agentRecordId: null, closeDate: "2026-12-01" }))
+    // Lane SP2 (finding B) — PIN MOVED: the close carry reads the DEAL AGENT's own sphere, so the close names its agent
+    // (transactions.agent_id). Old rule: `agentRecordId: null` still carried a tenant-wide match. Regression control below.
+    const promote = (brokerageId: string, agentRecordId: string | null = brokerageId === A ? AGENT_A : AGENT_B) => quiet(() => lc.promoteDealContactsToLifetime(svc, { brokerageId, transactionId: "tx-sam", contactIds: [SAM, NOPE], agentRecordId, closeDate: "2026-12-01" }))
     const first = await promote(A)
     const sam = rows(svc, "contacts").find((c) => c.id === SAM)!
     const rpSam = rows(svc, "referral_partners").find((p) => p.id === "rp-sam")!
@@ -322,10 +354,36 @@ async function main() {
     check("POSITIVE CONTROL — the carry's finder sees the partner it carried (re-activated, it matches again)", await (async () => {
       const { matchSpherePartner } = await import("../lib/referrals/referral-record")
       rpSam.active = true
-      const m = await matchSpherePartner(svc, A, { first_name: "Sam", last_name: "Sphere", email: "sam.sphere@example.test" })
+      const m = await matchSpherePartner(svc, A, AGENT_A, { first_name: "Sam", last_name: "Sphere", email: "sam.sphere@example.test" })
       rpSam.active = false
       return m.verdict === "match" && m.partnerId === "rp-sam"
     })())
+  }
+  {
+    // Lane SP2 (finding B): the carry matches within the DEAL AGENT's own sphere. A2 keeps a friend with the same email as the
+    // deal contact; a deal closed by AGENT_A carries nothing of A2's. And the OLD shape (no deal agent) now carries nothing, said.
+    const AGENT_A2 = "00000000-0000-4000-8000-0000000d0a02"
+    const SID = "00000000-0000-4000-8000-0000000d2101"
+    const svc = world({
+      agents: [
+        { id: AGENT_A, brokerage_id: A, user_id: "u-a1", is_active: true, status: "active" },
+        { id: AGENT_A2, brokerage_id: A, user_id: "u-a2", is_active: true, status: "active" },
+      ],
+      contacts: [{ id: SID, brokerage_id: A, agent_id: AGENT_A, contact_type: "buyer", lifecycle_state: "converted", tags: [], deleted_at: null, first_name: "Sid", last_name: "Shared", email: "sid.shared@example.test" }],
+      referral_partners: [{ id: "rp-sid-a2", brokerage_id: A, agent_id: AGENT_A2, partner_name: "Sid Shared", partner_type: "other", agreement_type: "informal", email: "sid.shared@example.test", active: true }],
+      transactions: [{ id: "tx-sid", brokerage_id: A, buyer_contact_id: SID, status: "closed", close_date: "2026-12-02", agent_id: AGENT_A }],
+    })
+    G.__SP.svc = svc
+    const run = (agentRecordId: string | null) => quiet(() => lc.promoteDealContactsToLifetime(svc, { brokerageId: A, transactionId: "tx-sid", contactIds: [SID], agentRecordId, closeDate: "2026-12-02" }))
+    const byA = await run(AGENT_A)
+    check("NEGATIVE (finding B) — another agent's sphere friend is NOT carried by this agent's close: A2's partner stays active, the contact gets no tag",
+      byA.sphere?.carried === 0 && rows(svc, "referral_partners")[0].active === true && !(rows(svc, "contacts")[0].tags ?? []).includes("sphere"), byA.sphere)
+    const none = await run(null)
+    check("REGRESSION CONTROL — the OLD call shape (no deal agent) now carries NOTHING and says why (a sphere is never read tenant-wide)",
+      none.sphere?.carried === 0 && (none.sphere?.warnings ?? []).some((w) => /no deal agent/.test(w)) && rows(svc, "referral_partners")[0].active === true, none.sphere)
+    const byA2 = await run(AGENT_A2)
+    check("POSITIVE CONTROL — the same close credited to the agent who KEEPS the friend carries them (the finder still matches within that agent)",
+      byA2.sphere?.carried === 1 && rows(svc, "referral_partners")[0].active === false && (rows(svc, "contacts")[0].tags ?? []).includes("sphere"), byA2.sphere)
   }
 
   // ─── D. the Sphere Manager's partner list ───────────────────────────────────────
@@ -442,12 +500,25 @@ async function main() {
       pv.success && !!pv.data?.vendorId && ivyAfter?.vendor_id === pv.data?.vendorId && !pv.warning && rows(svc, "vendors").length === 1 && rows(svc, "contacts").length === 1, pv)
     const bPartner = { id: "00000000-0000-4000-8000-0000000dcb01", brokerage_id: B, agent_id: AGENT_B, partner_name: "Bo Beta", partner_type: "other", active: true, vendor_id: null }
     ;(svc.tables.referral_partners as Row[]).push(bPartner as Row)
+    // Lane SP2 — PINS MOVED. Old rule: the vendor was created FIRST and a failed link only WARNED (success + warning), so another
+    // tenant's partner, or a second promotion, still left a new vendors row. New rule: the partner is read BEFORE any write.
+    const vendorsBefore = rows(svc, "vendors").length
     const cross = await quiet(() => createVendorRecord({ brokerageId: A, agentUserId: "u-a1", name: "Bo Beta Plumbing", category: "plumber", fromPartnerId: bPartner.id }))
-    check("NEGATIVE: a partner of ANOTHER tenant is never linked — the vendor is created in the caller's tenant, the link is refused and SAID (warning), the foreign partner untouched",
-      cross.success && !!cross.warning && (partners().find((p) => p.id === bPartner.id) as Row)?.vendor_id === null, cross)
+    check("NEGATIVE: a partner of ANOTHER tenant is REFUSED in words and NO vendor is created; the foreign partner untouched",
+      !cross.success && /not in your brokerage/.test(String(cross.error)) && rows(svc, "vendors").length === vendorsBefore && (partners().find((p) => p.id === bPartner.id) as Row)?.vendor_id === null, cross)
+    check("REGRESSION CONTROL — the OLD outcome (a vendor created, success + warning) is what no longer happens",
+      !(cross.success && !!cross.warning) && !rows(svc, "vendors").some((v) => v.name === "Bo Beta Plumbing"))
     const again = await quiet(() => createVendorRecord({ brokerageId: A, agentUserId: "u-a1", name: "Acme Inspections Two", category: "inspector", fromPartnerId: ivy?.id ?? null }))
-    check("NEGATIVE: an already-linked partner is never re-pointed to a second vendor — said, the first link kept",
-      again.success && !!again.warning && partners().find((p) => p.id === ivy?.id)?.vendor_id === pv.data?.vendorId, again)
+    check("NEGATIVE: an already-linked partner makes NO second vendor — refused, answered with the vendor it already is, the first link kept",
+      !again.success && again.data?.alreadyLinked === true && again.data?.vendorId === pv.data?.vendorId && rows(svc, "vendors").length === vendorsBefore
+      && !rows(svc, "vendors").some((v) => v.name === "Acme Inspections Two") && partners().find((p) => p.id === ivy?.id)?.vendor_id === pv.data?.vendorId, again)
+    const blindDedup = await quiet(() => createVendorRecord({ brokerageId: A, agentUserId: "u-a1", name: "Unchecked Co", category: "inspector" }).then(async (r) => r))
+    const refusedVendors = world({}, { refuse: { vendors: "permission denied for table vendors" } })
+    G.__SP.svc = refusedVendors
+    const failClosed = await quiet(() => createVendorRecord({ brokerageId: A, agentUserId: "u-a1", name: "Blind Co", category: "inspector" }))
+    G.__SP.svc = svc
+    check("FAIL CLOSED (lane SP2): a REFUSED name-dedup read refuses — \"nobody checked\" never reads as \"no duplicate\"",
+      !failClosed.success && /could not be checked/.test(String(failClosed.error)) && blindDedup.success, failClosed)
     const plain = await quiet(() => createVendorRecord({ brokerageId: A, agentUserId: "u-a1", name: "Plain Vendor Co", category: "inspector" }))
     check("POSITIVE CONTROL: without fromPartnerId the door is unchanged (a vendor, no partner touched, no warning)",
       plain.success && !plain.warning && partners().filter((p) => p.vendor_id).length === 1, plain)
@@ -459,6 +530,316 @@ async function main() {
     check("CENSUS: the vendor seat activation (acceptVendorInviteAction) links referral_partners.user_id — same tenant as the invitation, only onto an unlinked partner, counted",
       LINK.test(accept) && accept.search(LINK) > accept.indexOf("user_role_assignments"))
     check("POSITIVE CONTROL: the link finder rejects a tenant-blind link", !LINK.test('from("referral_partners").update({ user_id: user.id }).eq("vendor_id", invitation.vendor_id as string).is("user_id", null).select("id")'))
+  }
+
+  // ═══ LANE SP2 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  const AGENT_A2 = "00000000-0000-4000-8000-0000000d0a02", AGENT_AX = "00000000-0000-4000-8000-0000000d0a0f"
+  const sp2World = (extra: Record<string, Row[]> = {}, opts: Record<string, unknown> = {}) => world({
+    agents: [
+      { id: AGENT_A, brokerage_id: A, user_id: "u-a1", is_active: true, status: "active", team_id: null, created_at: "2026-01-01T00:00:00Z" },
+      { id: AGENT_A2, brokerage_id: A, user_id: "u-a2", is_active: true, status: "active", team_id: null, created_at: "2026-01-01T00:00:00Z" },
+      { id: AGENT_AX, brokerage_id: A, user_id: "u-ax", is_active: false, status: "inactive", team_id: null, created_at: "2026-01-01T00:00:00Z" },
+      { id: AGENT_B, brokerage_id: B, user_id: "u-b1", is_active: true, status: "active", team_id: null, created_at: "2026-01-01T00:00:00Z" },
+    ],
+    vendors: [], recruits: [], raw_recruit_prospects: [], referrals: [], vendor_ratings: [],
+    ...extra,
+  }, { unique: { agent_action_ledger: [["idempotency_key"]], contact_consent_events: [["brokerage_id", "idempotency_key"]], raw_recruit_prospects: [["source", "source_record_id"]] }, ...opts })
+  const STAFF_A = { isAuthenticated: true, userId: "u-a1", agentId: AGENT_A, brokerageId: A }
+  const ledgerRows = (c: MemClient, action: string) => rows(c, "agent_action_ledger").filter((r) => r.action === action)
+  const actions = await import("../app/actions/referrals/referral-actions")
+  const vocab = await import("../lib/referrals/partner-vocabulary")
+  const { VENDOR_CATEGORIES } = await import("../lib/kernel/vendor-categories")
+
+  console.log("\n[G · PARTNER → VENDOR — promotePartnerToVendor through the existing vendor door (createVendorRecord fromPartnerId)]")
+  {
+    const inv = vocab.vendorCategoriesForPartnerType
+    check("PURE: one candidate where the card map has one (home_inspector → inspector, title_company → title, attorney, insurance_agent → insurance, property_manager → property_management)",
+      inv("home_inspector").join() === "inspector" && inv("title_company").join() === "title" && inv("attorney").join() === "attorney" && inv("insurance_agent").join() === "insurance" && inv("property_manager").join() === "property_management")
+    check("PURE: several where staff must choose (mortgage_broker → lender / refinance_lender; contractor → the eight trades incl. plumber)",
+      inv("mortgage_broker").join() === "lender,refinance_lender" && inv("contractor").length === 8 && inv("contractor").includes("plumber" as never))
+    check("PURE NEGATIVE: a real estate agent and an unknown type have NO vendor category (refused, never guessed)", inv("real_estate_agent").length === 0 && inv("individual").length === 0 && inv(null).length === 0)
+    check("POSITIVE CONTROL: the inverse is DERIVED — every category it offers maps back to the same partner type, and is a live vendors.category value",
+      (["mortgage_broker", "contractor", "other", "home_inspector"] as const).every((t) => inv(t).length > 0 && inv(t).every((c) => vocab.partnerTypeForCardProfession({ vendorCategory: c }) === t && (VENDOR_CATEGORIES as readonly string[]).includes(c))))
+
+    const P = { insp: "00000000-0000-4000-8000-0000000de001", lend: "00000000-0000-4000-8000-0000000de002", agent: "00000000-0000-4000-8000-0000000de003", odd: "00000000-0000-4000-8000-0000000de004", beta: "00000000-0000-4000-8000-0000000de005" }
+    const svc = sp2World({ referral_partners: [
+      { id: P.insp, brokerage_id: A, agent_id: AGENT_A, partner_name: "Lia Lake", company_name: "Lake Inspections", partner_type: "home_inspector", agreement_type: null, email: "lia@lake-inspect.test", phone: "5125550190", active: true, vendor_id: null },
+      { id: P.lend, brokerage_id: A, agent_id: AGENT_A, partner_name: "Mo Lender", company_name: null, partner_type: "mortgage_broker", agreement_type: "reciprocal", email: "mo@lend.test", phone: null, active: true, vendor_id: null },
+      { id: P.agent, brokerage_id: A, agent_id: AGENT_A, partner_name: "Rhea Realtor", company_name: "Other Brokerage", partner_type: "real_estate_agent", agreement_type: null, email: "rhea@other.test", phone: null, active: true, vendor_id: null, user_id: null },
+      { id: P.odd, brokerage_id: A, agent_id: AGENT_A, partner_name: "Legacy Row", partner_type: "individual", agreement_type: null, email: "legacy@x.test", active: true, vendor_id: null },
+      { id: P.beta, brokerage_id: B, agent_id: AGENT_B, partner_name: "Bea Beta", company_name: "Beta Inspect", partner_type: "home_inspector", agreement_type: null, email: "bea@beta.test", active: true, vendor_id: null },
+    ] })
+    G.__SP.svc = svc; G.__SP.staff = STAFF_A; G.__SP.events = []
+    const r1 = await quiet(() => actions.promotePartnerToVendor({ partnerId: P.insp }))
+    const v1 = rows(svc, "vendors")[0]
+    const insp = rows(svc, "referral_partners").find((p) => p.id === P.insp)!
+    check("DRIVEN POSITIVE: an inspector partner becomes ONE vendor — named for its company, category inspector, email + phone carried — and the partner links to it (vendor_id)",
+      r1.success && rows(svc, "vendors").length === 1 && v1?.name === "Lake Inspections" && v1?.category === "inspector" && v1?.email === "lia@lake-inspect.test" && v1?.phone === "5125550190"
+      && v1?.brokerage_id === A && insp.vendor_id === v1?.id && r1.vendorId === v1?.id, { r1, v1 })
+    const plainV = await quiet(async () => { const { createVendorRecord } = await import("../lib/kernel/vendors"); return createVendorRecord({ brokerageId: A, agentUserId: "u-a1", name: "Hand Added Inspect", category: "inspector", email: "hand@x.test", phone: "5125550199" }) })
+    const vHand = rows(svc, "vendors").find((v) => v.name === "Hand Added Inspect")
+    // The vendor door emits through its own relative import (./emit → lifecycle_events), so the event is read off the store.
+    const evOf = (id: unknown) => rows(svc, "lifecycle_events").filter((r) => r.entity_id === id).map((r) => String(r.event_type ?? r.event ?? r.event_name ?? ""))
+    check("…it ENTERS THE SAME VERIFICATION AND ONBOARDING as a vendor added by hand: the same vendors columns written and the same lifecycle event",
+      plainV.success && !!vHand && Object.keys(v1 ?? {}).sort().join() === Object.keys(vHand ?? {}).sort().join() && evOf(v1?.id).length === 1 && evOf(v1?.id).join() === evOf(vHand?.id).join(),
+      { keys1: Object.keys(v1 ?? {}), keys2: Object.keys(vHand ?? {}), ev1: evOf(v1?.id), ev2: evOf(vHand?.id), le: rows(svc, "lifecycle_events").slice(0, 2) })
+    check("…ledgered: one referral.partner.promote_vendor row, executed, a user actor, the partner as subject",
+      ledgerRows(svc, "referral.partner.promote_vendor").length === 1 && ledgerRows(svc, "referral.partner.promote_vendor")[0].status === "executed", ledgerRows(svc, "referral.partner.promote_vendor"))
+    const nV = rows(svc, "vendors").length
+    const r2 = await quiet(() => actions.promotePartnerToVendor({ partnerId: P.insp }))
+    check("DRIVEN NEGATIVE: an ALREADY-LINKED partner shows its linked vendor and NO second vendor is created",
+      !r2.success && r2.alreadyLinked === true && r2.vendorId === v1?.id && rows(svc, "vendors").length === nV, r2)
+    const r3 = await quiet(() => actions.promotePartnerToVendor({ partnerId: P.beta }))
+    check("DRIVEN NEGATIVE: ANOTHER TENANT's partner is refused in words (the tenant is the session's) — no vendor, the foreign partner untouched",
+      !r3.success && /not in your brokerage/.test(String(r3.error)) && rows(svc, "vendors").length === nV && rows(svc, "referral_partners").find((p) => p.id === P.beta)!.vendor_id === null, r3)
+    const r4 = await quiet(() => actions.promotePartnerToVendor({ partnerId: P.agent }))
+    const r5 = await quiet(() => actions.promotePartnerToVendor({ partnerId: P.odd }))
+    check("DRIVEN NEGATIVE: an UNMAPPED partner_type is refused IN WORDS, never guessed — a real estate agent (→ recruiting) and a legacy 'individual' row; no vendor",
+      !r4.success && /recruiting/.test(String(r4.error)) && !r5.success && /has no vendor category/.test(String(r5.error)) && rows(svc, "vendors").length === nV, { r4, r5 })
+    const r6 = await quiet(() => actions.promotePartnerToVendor({ partnerId: P.lend }))
+    const r7 = await quiet(() => actions.promotePartnerToVendor({ partnerId: P.lend, category: "plumber" }))
+    check("several categories fit (a mortgage broker): nothing is created until staff choose — and a category outside the partner's candidates is refused",
+      !r6.success && (r6.chooseCategory ?? []).map((c) => c.value).join() === "lender,refinance_lender" && !r7.success && /not a vendor category for/.test(String(r7.error)) && rows(svc, "vendors").length === nV, { r6, r7 })
+    const r8 = await quiet(() => actions.promotePartnerToVendor({ partnerId: P.lend, category: "refinance_lender" }))
+    check("POSITIVE: with the category chosen the mortgage broker becomes a refinance-lender vendor under the partner's own name (no company on the row)",
+      r8.success && rows(svc, "vendors").some((v) => v.id === r8.vendorId && v.category === "refinance_lender" && v.name === "Mo Lender"), r8)
+    G.__SP.staff = { isAuthenticated: false, userId: "", agentId: null, brokerageId: null, refusedSeat: true }
+    const nV2 = rows(svc, "vendors").length
+    const r9 = await quiet(() => actions.promotePartnerToVendor({ partnerId: P.odd }))
+    check("FAIL CLOSED: no staff seat → refused, nothing written", !r9.success && /staff account/.test(String(r9.error)) && rows(svc, "vendors").length === nV2, r9)
+    G.__SP.staff = STAFF_A
+  }
+
+  console.log("\n[H · PARTNER → PLATFORM USER — the vendor seat invite from the partner card; an agent partner into recruiting through processRawRecruit]")
+  {
+    const page = blankStrings(code("app/dashboard/agent/referrals/page.tsx")), pageS = code("app/dashboard/agent/referrals/page.tsx")
+    const INVITE = /inviteVendorToPlatformAction\(\{\s*vendorId:\s*partner\.vendor_id as string\s*\}\)/
+    check("CENSUS: the partner card reaches the EXISTING vendor seat invite (inviteVendorToPlatformAction) for a partner already linked to a vendor — never a second invite door",
+      INVITE.test(pageS) && /import \{ inviteVendorToPlatformAction \} from "@\/app\/actions\/vendor-invite"/.test(pageS) && /activePartner\.vendor_id \?/.test(page) && /\/dashboard\/vendors\?vendor=/.test(pageS))
+    check("POSITIVE CONTROL: the invite finder rejects an invite that is not the partner's linked vendor", !INVITE.test("inviteVendorToPlatformAction({ vendorId: someOtherId })"))
+
+    const P = { agent: "00000000-0000-4000-8000-0000000df001", member: "00000000-0000-4000-8000-0000000df002", user: "00000000-0000-4000-8000-0000000df003", insp: "00000000-0000-4000-8000-0000000df004", beta: "00000000-0000-4000-8000-0000000df005" }
+    const svc = sp2World({
+      users: [{ id: "u-a1", first_name: "Ann", last_name: "Agent" }, { id: "u-m1", brokerage_id: A, email: "max@alpha.test", status: "active", user_type: "agent", first_name: "Max", last_name: "Member" }],
+      referral_partners: [
+        { id: P.agent, brokerage_id: A, agent_id: AGENT_A, partner_name: "Rhea Realtor", company_name: "Other Brokerage", partner_type: "real_estate_agent", email: "rhea@other.test", phone: "5125550170", active: true, user_id: null },
+        { id: P.member, brokerage_id: A, agent_id: AGENT_A, partner_name: "Max Member", company_name: "Alpha Realty", partner_type: "real_estate_agent", email: "max@alpha.test", active: true, user_id: null },
+        { id: P.user, brokerage_id: A, agent_id: AGENT_A, partner_name: "Uma User", partner_type: "real_estate_agent", email: "uma@x.test", active: true, user_id: "u-uma" },
+        { id: P.insp, brokerage_id: A, agent_id: AGENT_A, partner_name: "Ike Inspector", partner_type: "home_inspector", email: "ike@x.test", active: true, user_id: null },
+        { id: P.beta, brokerage_id: B, agent_id: AGENT_B, partner_name: "Bo Beta", partner_type: "real_estate_agent", email: "bo@beta.test", company_name: "Beta", active: true, user_id: null },
+      ],
+    })
+    G.__SP.svc = svc; G.__SP.staff = STAFF_A
+    const r1 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: P.agent }))
+    const rec = rows(svc, "recruits")[0], raw = rows(svc, "raw_recruit_prospects")[0]
+    check("DRIVEN POSITIVE: an agent partner is added to recruiting THROUGH THE INTAKE DOOR — one recruits row in THIS tenant (prospect), from one raw intake row it promoted",
+      r1.success && rows(svc, "recruits").length === 1 && rec?.brokerage_id === A && rec?.status === "prospect" && rec?.first_name === "Rhea" && rec?.last_name === "Realtor" && rec?.email === "rhea@other.test"
+      && raw?.brokerage_id === A && raw?.processing_status === "promoted" && raw?.recruit_id === rec?.id && r1.recruitId === rec?.id, { r1, rec, raw })
+    check("…LINKED BACK to the partner: raw_recruit_prospects.source 'referral_partner' + source_record_id = the partner, recruits.referral_source 'referral_partner', recruits.notes names the partner (no link column exists)",
+      raw?.source === "referral_partner" && raw?.source_record_id === P.agent && rec?.referral_source === "referral_partner" && String(rec?.notes ?? "").includes(P.agent), { raw, rec })
+    check("…ledgered (referral.partner.add_to_recruiting, executed) and the intake row was written CLAIMED, never 'pending' (the cron promotes pending rows without a tenant)",
+      ledgerRows(svc, "referral.partner.add_to_recruiting").length === 1 && ledgerRows(svc, "referral.partner.add_to_recruiting")[0].status === "executed"
+      && /processing_status: "processing"/.test(code("app/actions/referrals/referral-actions.ts")) && !/processing_status: "pending"/.test(code("app/actions/referrals/referral-actions.ts")))
+    const r2 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: P.agent }))
+    check("DRIVEN, ONCE: the same partner again is 'already in recruiting' — still one recruit and one intake row", r2.success && r2.recruitId === rec?.id && /Already in recruiting/.test(String(r2.warning)) && rows(svc, "recruits").length === 1 && rows(svc, "raw_recruit_prospects").length === 1, r2)
+    const r3 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: P.member }))
+    check("DRIVEN, THE DOOR'S OWN VERDICT: a partner who is already a MEMBER of this brokerage is not filed (processRawRecruit's member gate) — said in words",
+      !r3.success && /Already a member/.test(String(r3.error)) && rows(svc, "recruits").length === 1, r3)
+    const r4 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: P.user }))
+    const r5 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: P.insp }))
+    const r6 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: P.beta }))
+    check("DRIVEN NEGATIVE: a partner who already is a platform user, a non-agent partner, and ANOTHER TENANT's partner are each refused — no intake row, no recruit",
+      !r4.success && /already a user of the platform/.test(String(r4.error)) && !r5.success && /Only a real estate agent/.test(String(r5.error)) && !r6.success && /not in your brokerage/.test(String(r6.error))
+      && rows(svc, "raw_recruit_prospects").filter((r) => r.source === "referral_partner").length === 2 && rows(svc, "recruits").length === 1, { r4, r5, r6 })
+    const RECRUIT_INSERT = /\.from\(\s*["']recruits["']\s*\)\s*\.(insert|upsert)\(/
+    check("CENSUS: the partner action never writes recruits itself (no raw insert) — it calls processRawRecruit", !RECRUIT_INSERT.test(code("app/actions/referrals/referral-actions.ts")) && /processRawRecruit\(rawId, seat\.brokerageId\)/.test(code("app/actions/referrals/referral-actions.ts")))
+    check("POSITIVE CONTROL: the recruits-insert finder sees the door's own insert", RECRUIT_INSERT.test(code("lib/recruit-pipeline/recruit-processor.ts")))
+  }
+
+  console.log("\n[I · lane SP's open items — the post-scan sheet edits the FILED partner; the referrer picker offers active partners only]")
+  {
+    const cards = code("app/dashboard/agent/business-cards/page.tsx")
+    const UPDATE_FILED = /if \(postScanContact\.partnerId\) \{\s*await updatePartner\(\{\s*partnerId: postScanContact\.partnerId,/
+    check("CENSUS: the sheet opens on the partner the scan FILED (entity kind 'partner') and its form UPDATES that partner before any createPartner — never a second one",
+      UPDATE_FILED.test(cards) && cards.search(UPDATE_FILED) < cards.indexOf("await createPartner(") && /res\.entity\?\.kind === "partner"/.test(cards) && /summary\.entity\?\.kind === "partner"/.test(cards))
+    check("POSITIVE CONTROL: the finder rejects the old sheet (a createPartner with no filed-partner branch)", !UPDATE_FILED.test("const handleCreatePartner = async () => {\n  await createPartner({ partnerName: postScanContact.name })"))
+    const PID = "00000000-0000-4000-8000-0000000d9001", OTHER = "00000000-0000-4000-8000-0000000d9002", BETA = "00000000-0000-4000-8000-0000000d9003"
+    const svc = sp2World({ referral_partners: [
+      { id: PID, brokerage_id: A, agent_id: AGENT_A, partner_name: "Sue Scan", partner_type: "other", agreement_type: null, email: "sue@x.test", active: true, notes: "Scanned from a business card (vendor)." },
+      { id: OTHER, brokerage_id: A, agent_id: AGENT_A2, partner_name: "Ola Other", partner_type: "other", agreement_type: null, active: true, notes: null },
+      { id: BETA, brokerage_id: B, agent_id: AGENT_B, partner_name: "Bo Beta", partner_type: "other", active: true, notes: null },
+      { id: "rp-retired", brokerage_id: A, agent_id: AGENT_A, partner_name: "Rory Retired", partner_type: "other", agreement_type: "informal", active: false, notes: "now contact c-1" },
+    ] })
+    G.__SP.svc = svc; G.__SP.staff = STAFF_A
+    const u1 = await quiet(() => caught(actions.updatePartner({ partnerId: PID, partnerType: "contractor", notes: "Met at the expo" })))
+    const sue = rows(svc, "referral_partners").find((p) => p.id === PID)!
+    check("DRIVEN POSITIVE: updatePartner edits the filed partner — type set, the note APPENDED (the scan's note kept), one row, ledgered",
+      u1.ok && sue.partner_type === "contractor" && /Scanned from a business card/.test(String(sue.notes)) && /Met at the expo/.test(String(sue.notes)) && rows(svc, "referral_partners").length === 4
+      && ledgerRows(svc, "referral.partner.update").length === 1, { e: u1.e?.message, sue })
+    const u2 = await quiet(() => caught(actions.updatePartner({ partnerId: OTHER, notes: "x" })))
+    const u3 = await quiet(() => caught(actions.updatePartner({ partnerId: BETA, notes: "x" })))
+    const u4 = await quiet(() => caught(actions.updatePartner({ partnerId: PID, partnerType: "friend" })))
+    check("DRIVEN NEGATIVE: another agent's partner, another tenant's partner, and a type the CHECK refuses are each refused — nothing changed",
+      !u2.ok && !u3.ok && !u4.ok && /not a storable partner type/.test(String(u4.e?.message)) && rows(svc, "referral_partners").find((p) => p.id === OTHER)!.notes === null
+      && rows(svc, "referral_partners").find((p) => p.id === BETA)!.notes === null && sue.partner_type === "contractor", { u2: u2.e?.message, u3: u3.e?.message, u4: u4.e?.message })
+    ;(svc as any).auth = { getUser: async () => ({ data: { user: { id: "u-a1" } }, error: null }) }
+    const choices = await quiet(() => actions.listReferrerChoices())
+    check("DRIVEN NEGATIVE: an INACTIVE partner is absent from the referrer choices (and another tenant's never appears)",
+      !choices.partners.some((p) => p.id === "rp-retired") && !choices.partners.some((p) => p.id === BETA), choices.partners)
+    check("POSITIVE CONTROL: the active partners of this tenant ARE offered", [PID, OTHER].every((id) => choices.partners.some((p) => p.id === id)), choices.partners)
+    const listed = await quiet(() => actions.listPartnersWithReferrals())
+    check("…while the PARTNER LIST keeps the inactive one, marked (active false), behind the active ones",
+      listed.partners.some((p) => p.id === "rp-retired" && p.active === false) && listed.partners[listed.partners.length - 1]?.id === "rp-retired", listed.partners.map((p) => [p.id, p.active]))
+    const refPage = code("app/dashboard/agent/referrals/page.tsx"), credit = code("app/credit-pipeline/page.tsx")
+    check("CENSUS: every partner PICKER filters to active partners (the referral form, the calculator, the credit pipeline); the list marks 'Inactive'",
+      (refPage.match(/\{activePartners\.map\(\(p\) =>/g) ?? []).length === 2 && /activePartners\.find\(/.test(refPage) && !/\{partners\.map\(\(p\) => \(\s*<option/.test(refPage)
+      && /\.filter\(\(p\) => p\.active !== false\)/.test(credit) && />Inactive</.test(refPage))
+  }
+
+  console.log("\n[J · vendor ratings — the review rollup, never vendors.rating]")
+  {
+    const { resolveContactVendors } = await import("../lib/vendor-marketplace/resolve-contact-vendors")
+    const V = { rated: "00000000-0000-4000-8000-0000000d7001", none: "00000000-0000-4000-8000-0000000d7002", zero: "00000000-0000-4000-8000-0000000d7003", planted: "00000000-0000-4000-8000-0000000d7004" }
+    const vend = (id: string, name: string, extra: Row = {}) => ({ id, brokerage_id: A, name, category: "inspector", status: "active", visible_in_portal: true, preferred: false, display_priority: 0, audience_tags: [], stage_tags: [], platform_vendor_id: null, ...extra })
+    const mk = (opts: Record<string, unknown> = {}) => sp2World({
+      vendors: [vend(V.rated, "Rated Co"), vend(V.none, "None Co"), vend(V.zero, "Zero Co"), vend(V.planted, "Planted Co", { rating: 5 })],
+      vendor_ratings: [
+        { id: "vr-1", brokerage_id: A, vendor_id: V.rated, review_avg: 4.5, review_count: 3 },
+        { id: "vr-2", brokerage_id: A, vendor_id: V.zero, review_avg: 0, review_count: 0 },
+        { id: "vr-3", brokerage_id: B, vendor_id: V.none, review_avg: 4.9, review_count: 12 },
+      ],
+    }, opts)
+    const ctx = { contactId: "c-1", brokerageId: A, teamId: null, stage: "forever", audienceTags: ["lifetime_customer"] }
+    const svc = mk()
+    const got = await resolveContactVendors(svc as never, ctx)
+    const by = (id: string) => got.find((v) => v.id === id)
+    check("DRIVEN POSITIVE: a vendor with recorded reviews shows THEIR average and count (vendor_ratings, this brokerage)", by(V.rated)?.rating === 4.5 && by(V.rated)?.review_count === 3, by(V.rated))
+    check("DRIVEN NEGATIVE: a vendor with NO rollup shows no rating — nor one whose rollup row is another tenant's, nor a zero-count row, nor a planted vendors.rating of 5",
+      by(V.none)?.rating === null && by(V.none)?.review_count === 0 && by(V.zero)?.rating === null && by(V.planted)?.rating === null, got.map((v) => [v.name, v.rating, v.review_count]))
+    const refused = await resolveContactVendors(mk({ refuse: { vendor_ratings: "permission denied for table vendor_ratings" } }) as never, ctx)
+    check("FAIL SAFE: a REFUSED rollup read shows no rating on any vendor (never an invented one) and the directory still renders",
+      refused.length === 4 && refused.every((v) => v.rating === null && v.review_count === 0))
+
+    // The planted-read finder: a vendors read that selects or orders on `rating` (client_rating / review_avg are other columns).
+    const VENDORS_RATING_READ = /\.from\(\s*["']vendors["']\s*\)(?:(?!\.from\()[\s\S]){0,800}?(?:\.select\(\s*["'][^"']*(?<![\w_])rating(?![\w_])[^"']*["']|\.order\(\s*["']rating["'])/
+    const READERS = ["app/dashboard/vendors/page.tsx", "lib/vendor-marketplace/resolve-contact-vendors.ts"]
+    const hits = READERS.filter((f) => VENDORS_RATING_READ.test(code(f)))
+    check("POSITIVE CONTROL: the finder CATCHES a planted vendors.rating read (select and order), and not the rollup read nor a client_rating column",
+      VENDORS_RATING_READ.test('supabase.from("vendors").select("id, name, rating, brokerage_id").eq("brokerage_id", b)')
+      && VENDORS_RATING_READ.test('supabase.from("vendors").select("id, name").order("rating", { ascending: false })')
+      && !VENDORS_RATING_READ.test('supabase.from("vendor_ratings").select("vendor_id, review_avg, review_count")')
+      && !VENDORS_RATING_READ.test('supabase.from("vendors").select("id, client_rating_count")'))
+    check(`the two readers named in the brief read NO vendors.rating (${READERS.length} files, comment-stripped)`, hits.length === 0, hits)
+    const vp = code("app/dashboard/vendors/page.tsx")
+    check("the vendors page reads the rollup (vendor_ratings review_avg / review_count, this brokerage), orders from it in memory, and shows a star only beside a count",
+      /from\("vendor_ratings"\)\s*\.select\("vendor_id, review_avg, review_count"\)\s*\.eq\("brokerage_id", profile\.brokerage_id\)/.test(vp)
+      && /\.sort\(\(a: any, b: any\) => \(Number\(b\.display_priority \?\? 0\) - Number\(a\.display_priority \?\? 0\)\) \|\| \(\(b\.review_avg \?\? -1\) - \(a\.review_avg \?\? -1\)\)\)/.test(vp)
+      && /v\.review_avg != null && v\.review_count > 0/.test(vp) && !/v\.rating/.test(vp))
+    const lh = code("app/portal/[contactId]/lifetime-home.tsx")
+    check("the lifetime home (reader 2's surface) shows the rollup average only with a count", /v\.rating != null && v\.review_count > 0/.test(lh) && !/\{v\.rating && \(/.test(lh))
+  }
+
+  console.log("\n[K · a SPHERE partner says they want to buy / sell — their keeping agent's assigned contact, the direct-book workflow]")
+  {
+    const rr = await import("../lib/referrals/referral-record")
+    const RP = (id: string, name: string, email: string, extra: Row = {}) => ({ id, brokerage_id: A, agent_id: AGENT_A, partner_name: name, partner_type: "other", agreement_type: "informal", email, phone: null, active: true, notes: "Filed by business card", ...extra })
+    const C_FAY = "00000000-0000-4000-8000-0000000d8001", C_HAL = "00000000-0000-4000-8000-0000000d8002"
+    const svc = sp2World({
+      referral_partners: [
+        RP("rp-fay", "Fay Friend", "fay@example.test"), RP("rp-gus", "Gus Green", "gus@example.test"), RP("rp-hal", "Hal Held", "hal@example.test"),
+        RP("rp-ivy", "Ivy Inbound", "ivy@example.test"), RP("rp-jo", "Jo Orphan", "jo@example.test", { agent_id: AGENT_AX }),
+        RP("rp-pro", "Pat Pro", "pat@lend.test", { partner_type: "mortgage_broker", agreement_type: "reciprocal" }),
+        RP("rp-kim", "Kim Quiet", "kim@example.test"), RP("rp-lou", "Lou Twin", "lou@example.test"),
+        { ...RP("rp-beta", "Bea Beta", "bea@example.test"), brokerage_id: B, agent_id: AGENT_B },
+        { ...RP("rp-beta2", "Ben Beta", "ben@example.test"), brokerage_id: B, agent_id: AGENT_B },
+      ],
+      contacts: [
+        { id: C_FAY, contact_id: "00000000-0000-4000-8000-0000000d80c1", brokerage_id: A, agent_id: AGENT_A, contact_type: null, lifecycle_state: "new", tags: ["vip"], deleted_at: null, first_name: "Fay", last_name: "Friend", email: "fay@example.test", tcpa_consent: false },
+        { id: C_HAL, contact_id: "00000000-0000-4000-8000-0000000d80c2", brokerage_id: A, agent_id: AGENT_A2, contact_type: "buyer", lifecycle_state: "new", tags: [], deleted_at: null, first_name: "Hal", last_name: "Held", email: "hal@example.test", tcpa_consent: false },
+        // Two existing rows THE verdict cannot choose between (same email, the same name) — the ambiguous case.
+        { id: "00000000-0000-4000-8000-0000000d8003", contact_id: "00000000-0000-4000-8000-0000000d80c3", brokerage_id: A, agent_id: AGENT_A, contact_type: null, lifecycle_state: "new", tags: [], deleted_at: null, first_name: "Lou", last_name: "Twin", email: "lou@example.test", tcpa_consent: false },
+        { id: "00000000-0000-4000-8000-0000000d8004", contact_id: "00000000-0000-4000-8000-0000000d80c4", brokerage_id: A, agent_id: AGENT_A, contact_type: null, lifecycle_state: "new", tags: [], deleted_at: null, first_name: "Lou", last_name: "Twin", email: "lou@example.test", tcpa_consent: false },
+      ],
+      leads: [{ id: "00000000-0000-4000-8000-0000000d8101", brokerage_id: A, contact_id: null, first_name: "Ivy", last_name: "Inbound", email: "ivy@example.test", phone: null, status: "new", source: "website" }],
+    })
+    G.__SP.svc = svc
+    const say = (partnerId: string, intent: string, inquiryChannel: "sms" | "voice" | "email" | null = null, brokerageId = A) =>
+      quiet(() => rr.recordSpherePartnerIntent(svc as never, { brokerageId, partnerId, intent, enteredByUserId: "u-a1", inquiryChannel }, { captureEffects: { notify: (async () => {}) as never, enrich: async () => {} } } as never))
+    const contacts = () => rows(svc, "contacts"), partnerRow = (id: string) => rows(svc, "referral_partners").find((p) => p.id === id)!
+    const signals = () => rows(svc, "manager_signals").filter((s) => s.signal_type === "referral_exception_escalated")
+
+    const nC = contacts().length
+    const gus = await say("rp-gus", "seller", "sms")
+    const gusC = contacts().find((c) => c.id === gus.contactId)
+    check("DRIVEN POSITIVE: a sphere partner who wants to SELL becomes their keeping agent's ASSIGNED contact at once — owner agent_id, type seller (never lifetime_customer), no Lead Desk row",
+      gus.ok && !!gusC && gusC.agent_id === AGENT_A && gusC.contact_type === "seller" && contacts().length === nC + 1 && rows(svc, "leads").length === 1 && gusC.source === "sphere_partner", { gus, gusC })
+    check("…the partner is CLOSED OUT exactly as the close carry closes it (inactive, a note naming the contact, the old note kept) and 'sphere' rides onto the contact through the verdict",
+      gus.partnerRetired && partnerRow("rp-gus").active === false && String(partnerRow("rp-gus").notes).includes(String(gus.contactId)) && /Filed by business card/.test(String(partnerRow("rp-gus").notes))
+      && (gusC?.tags ?? []).includes("sphere"), { p: partnerRow("rp-gus"), tags: gusC?.tags })
+    const consents = rows(svc, "contact_consent_events").filter((e) => e.contact_id === gus.contactId)
+    check("NO CONSENT WIDENED: tcpa_consent stays false; the ONE consent row is the inquiry's own scope on the channel they used (requested_information, marketing false)",
+      gusC?.tcpa_consent === false && consents.length === 1 && JSON.stringify(consents[0]).includes("requested_information") && (consents[0].evidence as any)?.marketing === false && !JSON.stringify(consents[0]).includes("\"marketing\":true"), consents)
+    check("…ledgered like the referral door: referral.sphere_intent.record, executed, the contact as provider_ref",
+      ledgerRows(svc, "referral.sphere_intent.record").some((r) => r.status === "executed" && r.provider_ref === gus.contactId), ledgerRows(svc, "referral.sphere_intent.record"))
+    const kim = await say("rp-kim", "buyer")
+    check("NO CONSENT WIDENED (no channel said): a buyer from an in-person mention gets NO consent row at all", kim.ok && rows(svc, "contact_consent_events").filter((e) => e.contact_id === kim.contactId).length === 0 && contacts().find((c) => c.id === kim.contactId)?.tcpa_consent === false, kim)
+
+    const nC2 = contacts().length
+    const fay = await say("rp-fay", "buyer")
+    const fayC = contacts().find((c) => c.id === C_FAY)!
+    check("SAME-AGENT DEDUPE: a friend already this agent's contact lands on THAT contact — no duplicate; the stated type fills the empty slot; stored tags kept",
+      fay.ok && fay.contactId === C_FAY && contacts().length === nC2 && contacts().filter((c) => c.email === "fay@example.test").length === 1 && fayC.contact_type === "buyer" && (fayC.tags ?? []).includes("vip") && (fayC.tags ?? []).includes("sphere"), { fay, fayC })
+
+    const hal = await say("rp-hal", "buyer")
+    check("OTHER AGENT'S CONTACT → EXCEPTION: never duplicated, never transferred (A2 keeps them), the partner stays active, the Data Steward signal raised",
+      !hal.ok && hal.refused === "ownership_conflict" && contacts().filter((c) => c.email === "hal@example.test").length === 1 && contacts().find((c) => c.id === C_HAL)!.agent_id === AGENT_A2
+      && partnerRow("rp-hal").active === true && signals().some((s) => (s.payload as any)?.path === "sphere_intent" && (s.payload as any)?.reason === "ownership_conflict"), { hal, sig: signals() })
+
+    const ivy = await say("rp-ivy", "both")
+    const lead = rows(svc, "leads")[0]
+    const ivyAgain = await say("rp-ivy", "both")
+    check("AN OPEN BROKERAGE LEAD IS PROMOTED ONCE: the matching lead is closed onto the new contact; the same statement again is a replay (no second contact, no second close)",
+      ivy.ok && ivy.leadsClosed.length === 1 && lead.contact_id === ivy.contactId && ivyAgain.ok && ivyAgain.replay === true && ivyAgain.contactId === ivy.contactId
+      && contacts().filter((c) => c.email === "ivy@example.test").length === 1, { ivy, ivyAgain, lead })
+
+    const jo = await say("rp-jo", "buyer")
+    check("INACTIVE KEEPING AGENT → EXCEPTION: no contact, nobody reassigned (the partner keeps its agent), the signal names the partner",
+      !jo.ok && jo.refused === "inactive_seat" && !contacts().some((c) => c.email === "jo@example.test") && partnerRow("rp-jo").agent_id === AGENT_AX && partnerRow("rp-jo").active === true
+      && signals().some((s) => s.entity_type === "referral_partner" && s.entity_id === "rp-jo" && (s.payload as any)?.reason === "inactive_seat"), { jo })
+
+    const lou = await say("rp-lou", "buyer")
+    check("AMBIGUOUS: when THE verdict cannot choose, nothing is merged on a guess — the result carries the identity_ambiguous exception for a person to resolve, and neither existing row is changed or transferred",
+      lou.exceptions.includes("identity_ambiguous") && contacts().filter((c) => c.email === "lou@example.test" && c.agent_id === AGENT_A).length >= 2
+      && contacts().filter((c) => ["00000000-0000-4000-8000-0000000d8003", "00000000-0000-4000-8000-0000000d8004"].includes(String(c.id))).every((c) => (c.contact_type ?? null) === null && c.agent_id === AGENT_A), { lou, rows: contacts().filter((c) => c.email === "lou@example.test") })
+    const pro = await say("rp-pro", "buyer")
+    check("A PROFESSIONAL partner (reciprocal mortgage broker) is NOT promoted by this path — refused, no contact, still active",
+      !pro.ok && pro.refused === "not_sphere" && !contacts().some((c) => c.email === "pat@lend.test") && partnerRow("rp-pro").active === true, pro)
+    const bad = await say("rp-kim", "lifetime_customer"), cross = await say("rp-beta", "buyer")
+    check("NEGATIVE: a stated type that is not buy / sell / both (lifetime_customer) is refused; another tenant's partner is 'not found' (nothing of it echoed)",
+      !bad.ok && bad.refused === "bad_intent" && !cross.ok && cross.refused === "partner_not_found" && partnerRow("rp-beta").active === true, { bad, cross })
+    G.__SP.staff = STAFF_A
+    const act = await quiet(() => actions.recordSpherePartnerIntentAction({ partnerId: "rp-beta2", intent: "buyer" }))
+    check("the staff action takes the tenant from the SESSION: tenant A's seat naming tenant B's partner is refused, B's partner untouched", !act.success && /not in this brokerage/.test(String(act.error)) && partnerRow("rp-beta2").active === true, act)
+    check("POSITIVE CONTROL: the dedupe check would see a duplicate (a planted second Fay row is counted)", (() => { const n = [...contacts(), { email: "fay@example.test" }].filter((c) => c.email === "fay@example.test").length; return n === 2 })())
+  }
+
+  console.log("\n[L · whose partners — a sphere partner within its keeping agent; a professional one per brokerage (finding B)]")
+  {
+    const rr = await import("../lib/referrals/referral-record")
+    const svc = sp2World()
+    const file = (agentId: string, agreementType: string | null, partnerType = "other", who = { f: "Dee", l: "Dual", e: "dee@example.test" }) =>
+      rr.fileRelationshipPartner(svc as never, { brokerageId: A, agentId, firstName: who.f, lastName: who.l, email: who.e, phone: null, partnerType, agreementType, notes: null })
+    const a1 = await file(AGENT_A, "informal"), b1 = await file(AGENT_A2, "informal")
+    check("DRIVEN: A's friend and B's SAME friend are TWO partner rows (a sphere is personal), each kept by its own agent",
+      a1.action === "filed" && b1.action === "filed" && a1.partnerId !== b1.partnerId && rows(svc, "referral_partners").filter((p) => p.email === "dee@example.test").length === 2, { a1, b1 })
+    const a2 = await file(AGENT_A, "informal")
+    check("POSITIVE CONTROL: the SAME agent filing the same friend again finds their own row (existing) — the finder still matches within the agent", a2.action === "existing" && a2.partnerId === a1.partnerId, a2)
+    const insp = { f: "Ian", l: "Inspect", e: "ian@inspect.test" }
+    const i1 = await file(AGENT_A, null, "home_inspector", insp), i2 = await file(AGENT_A2, null, "home_inspector", insp)
+    check("DRIVEN: the same inspector scanned by A and by B is ONE row (the brokerage's bench) — B's filing finds A's",
+      i1.action === "filed" && i2.action === "existing" && i2.partnerId === i1.partnerId && rows(svc, "referral_partners").filter((p) => p.email === "ian@inspect.test").length === 1, { i1, i2 })
+    const x = await file(AGENT_A, null, "contractor")
+    check("a professional filing never matches anyone's SPHERE row (A's friend filed as a contractor is a bench row of its own)", x.action === "filed" && x.partnerId !== a1.partnerId, x)
   }
 
   console.log("\n[E · CENSUS over comment-stripped lib/ + app/ — one partner insert, no partner-tag writer, one carry, every door routed]")

@@ -7,11 +7,17 @@ import {
   createPartner,
   deletePartner,
   updateReferralStatus,
+  promotePartnerToVendor,
+  addPartnerToRecruiting,
+  recordSpherePartnerIntentAction,
   type ReferralPartnerRow,
   type ReferralRow,
   type CreateReferralParams,
 } from "@/app/actions/referrals/referral-actions"
 import { getReferralPartnerStats } from "@/app/actions/multi-persona"
+// Lane SP2: a vendor partner reaches the EXISTING vendor seat invite from its partner card (owner: "a partner can become a vendor
+// and part of the vendor marketplace and a user of the platform").
+import { inviteVendorToPlatformAction } from "@/app/actions/vendor-invite"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -96,12 +102,22 @@ export default function ReferralsPage() {
   const [calcDeal, setCalcDeal]         = useState<string>("")
   const [calcPartner, setCalcPartner]   = useState<ReferralPartnerRow | null>(null)
 
+  // Lane SP2 — partner promotions (vendor / platform user / recruiting / a sphere friend who wants to buy or sell)
+  const [notice, setNotice]                       = useState<string | null>(null)
+  const [vendorChoices, setVendorChoices]         = useState<Array<{ value: string; label: string }> | null>(null)
+  const [vendorCategory, setVendorCategory]       = useState("")
+  const [intentChannel, setIntentChannel]         = useState("")
+  const [recruitLinkError, setRecruitLinkError]   = useState<string | null>(null)
+  // A retired partner (carried onto a contact, or removed) stays on the list, marked — it is never offered in a picker.
+  const activePartners = partners.filter((p) => p.active !== false)
+
   // Load
   useEffect(() => {
     listPartnersWithReferrals()
-      .then(({ partners, referrals }) => {
+      .then(({ partners, referrals, recruitLinkError }) => {
         setPartners(partners)
         setReferrals(referrals)
+        setRecruitLinkError(recruitLinkError ?? null)
         if (partners.length > 0) setActivePartner(partners[0])
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Failed to load"))
@@ -111,9 +127,12 @@ export default function ReferralsPage() {
   function reload() {
     setLoading(true)
     listPartnersWithReferrals()
-      .then(({ partners, referrals }) => {
+      .then(({ partners, referrals, recruitLinkError }) => {
         setPartners(partners)
         setReferrals(referrals)
+        setRecruitLinkError(recruitLinkError ?? null)
+        // Keep the selected partner's card in step with what the server now says (a promotion changes its links).
+        setActivePartner((cur) => (cur ? partners.find((p) => p.id === cur.id) ?? null : cur))
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Failed to reload"))
       .finally(() => setLoading(false))
@@ -226,6 +245,70 @@ export default function ReferralsPage() {
     })
   }
 
+  // ── Lane SP2: promotions, each through its EXISTING door; nothing happens without this click ─────────────────────
+  function handleMakeVendor(partner: ReferralPartnerRow) {
+    setError(null); setNotice(null)
+    startTransition(() => {
+      promotePartnerToVendor({ partnerId: partner.id, category: vendorChoices ? vendorCategory || null : null })
+        .then((r) => {
+          if (r.chooseCategory && r.chooseCategory.length > 0) {
+            setVendorChoices(r.chooseCategory); setVendorCategory(r.chooseCategory[0].value)
+            setNotice(r.error ?? "Choose the vendor category.")
+            return
+          }
+          if (!r.success) { setError(r.error ?? "The vendor was not created."); if (r.alreadyLinked) reload(); return }
+          setVendorChoices(null); setVendorCategory("")
+          setNotice(`${partner.partner_name} is now a vendor on your bench — it goes through the same verification as any vendor you add.${r.warning ? ` ${r.warning}` : ""}`)
+          reload()
+        })
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : "The vendor was not created"))
+    })
+  }
+
+  function handleInviteVendor(partner: ReferralPartnerRow) {
+    if (!partner.vendor_id) return
+    setError(null); setNotice(null)
+    startTransition(() => {
+      inviteVendorToPlatformAction({ vendorId: partner.vendor_id as string })
+        .then((r) => {
+          if (!r.ok) { setError(r.error ?? "The invitation was not created."); return }
+          setNotice(r.emailSent === false
+            ? `Invitation created, but the email did not go out (${r.emailError ?? "unknown"}). Share this link yourself: ${r.inviteUrl ?? ""}`
+            : `Invitation ${r.reused ? "re-sent" : "sent"} to ${partner.partner_name}.`)
+        })
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : "The invitation was not created"))
+    })
+  }
+
+  function handleAddToRecruiting(partner: ReferralPartnerRow) {
+    setError(null); setNotice(null)
+    startTransition(() => {
+      addPartnerToRecruiting({ partnerId: partner.id })
+        .then((r) => {
+          if (!r.success) { setError(r.error ?? "Not added to recruiting."); return }
+          setNotice(r.warning ?? `${partner.partner_name} is in your recruiting pipeline.`)
+          reload()
+        })
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : "Not added to recruiting"))
+    })
+  }
+
+  function handleSphereIntent(partner: ReferralPartnerRow, intent: "buyer" | "seller" | "both") {
+    const said = intent === "both" ? "buy and sell" : intent === "seller" ? "sell" : "buy"
+    if (!window.confirm(`${partner.partner_name} wants to ${said}? They become a contact of the agent who keeps them, right away.`)) return
+    setError(null); setNotice(null)
+    startTransition(() => {
+      recordSpherePartnerIntentAction({ partnerId: partner.id, intent, inquiryChannel: intentChannel || null })
+        .then((r) => {
+          if (!r.success) { setError(r.error ?? "Not recorded."); return }
+          setNotice(`${partner.partner_name} is now a contact of their agent (they want to ${said}).${r.warning ? ` ${r.warning}` : ""}`)
+          setIntentChannel("")
+          reload()
+        })
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : "Not recorded"))
+    })
+  }
+
   function handleStatusChange(referralId: string, status: PipelineStage) {
     startTransition(() => {
       updateReferralStatus(referralId, status)
@@ -263,7 +346,7 @@ export default function ReferralsPage() {
             </button>
             <button
               onClick={() => setShowAddReferral(true)}
-              disabled={partners.length === 0}
+              disabled={activePartners.length === 0}
               className="px-3 py-2 text-sm bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors disabled:opacity-50"
             >
               + New Referral
@@ -282,11 +365,21 @@ export default function ReferralsPage() {
             {error}
           </div>
         )}
+        {notice && (
+          <div className="mb-4 p-3 bg-primary/10 text-foreground rounded-md text-sm" role="status">
+            {notice}
+          </div>
+        )}
+        {recruitLinkError && (
+          <div className="mb-4 p-3 bg-muted text-muted-foreground rounded-md text-sm">
+            {recruitLinkError}
+          </div>
+        )}
 
         {/* Stats */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
           {[
-            { label: "Partners",           value: partners.length },
+            { label: "Partners",           value: activePartners.length },
             { label: "Total Referrals",    value: referrals.length },
             { label: "Closed Deals",       value: closedCount },
             { label: "Commission Earned",  value: fmt(totalCommission) },
@@ -321,10 +414,15 @@ export default function ReferralsPage() {
                       }`}
                     >
                       <button
-                        onClick={() => setActivePartner(p)}
+                        onClick={() => { setActivePartner(p); setVendorChoices(null); setNotice(null) }}
                         className="w-full text-left p-3"
                       >
-                        <p className="font-medium text-sm truncate">{p.partner_name}</p>
+                        <p className="font-medium text-sm truncate">
+                          {p.partner_name}
+                          {p.active === false && (
+                            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">Inactive</span>
+                          )}
+                        </p>
                         {/* partner_type is a stored VALUE ("mortgage_broker"); this
                             was printing it raw at the agent. */}
                         <p className="text-xs text-muted-foreground mt-0.5">
@@ -412,6 +510,96 @@ export default function ReferralsPage() {
                   <p className="text-xs text-muted-foreground mt-2">
                     Brokerage-wide stats unavailable.
                   </p>
+                )}
+              </div>
+            )}
+
+            {/* Lane SP2 — WHAT THIS PARTNER CAN BECOME, each through the existing door, only on this click. */}
+            {activePartner && (
+              <div className="mt-4 rounded-lg border border-border bg-card p-3 text-xs">
+                <p className="font-semibold text-muted-foreground uppercase tracking-wide">Next step for this partner</p>
+                {activePartner.active === false ? (
+                  <p className="mt-2 text-muted-foreground">
+                    Inactive — kept for the record{activePartner.notes ? `: ${activePartner.notes.split("\n").slice(-1)[0]}` : "."} Not offered in any picker.
+                  </p>
+                ) : (
+                  <div className="mt-2 flex flex-col gap-2">
+                    {activePartner.agreement_type === "informal" && (
+                      <div className="rounded-md border border-border p-2">
+                        <p className="font-medium">In your sphere. They want to…</p>
+                        <p className="text-muted-foreground mt-0.5">They become a contact of the agent who keeps them, right away — no Lead Desk.</p>
+                        <label className="mt-1 block text-muted-foreground">
+                          How they told you
+                          <select
+                            value={intentChannel}
+                            onChange={(e) => setIntentChannel(e.target.value)}
+                            className="mt-1 w-full rounded border border-border bg-background px-2 py-1"
+                          >
+                            <option value="">In person / not said</option>
+                            <option value="voice">Phone call</option>
+                            <option value="sms">Text message</option>
+                            <option value="email">Email</option>
+                          </select>
+                        </label>
+                        <div className="mt-2 flex gap-1">
+                          {([["buyer", "Buy"], ["seller", "Sell"], ["both", "Both"]] as const).map(([v, label]) => (
+                            <button
+                              key={v}
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => handleSphereIntent(activePartner, v)}
+                              className="flex-1 rounded border border-border px-2 py-1 hover:bg-muted disabled:opacity-50"
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {activePartner.vendor_id ? (
+                      <div className="rounded-md border border-border p-2">
+                        <p className="font-medium">A vendor on your bench</p>
+                        <div className="mt-1 flex gap-2">
+                          <a href={`/dashboard/vendors?vendor=${activePartner.vendor_id}`} className="underline">Open vendor</a>
+                          <button type="button" disabled={isPending} onClick={() => handleInviteVendor(activePartner)} className="underline disabled:opacity-50">
+                            Invite to the platform
+                          </button>
+                        </div>
+                      </div>
+                    ) : activePartner.partner_type !== "real_estate_agent" ? (
+                      <div className="rounded-md border border-border p-2">
+                        <p className="font-medium">Make them a vendor</p>
+                        {vendorChoices && (
+                          <select
+                            value={vendorCategory}
+                            onChange={(e) => setVendorCategory(e.target.value)}
+                            className="mt-1 w-full rounded border border-border bg-background px-2 py-1"
+                          >
+                            {vendorChoices.map((c) => (
+                              <option key={c.value} value={c.value}>{c.label}</option>
+                            ))}
+                          </select>
+                        )}
+                        <button type="button" disabled={isPending} onClick={() => handleMakeVendor(activePartner)} className="mt-1 underline disabled:opacity-50">
+                          {vendorChoices ? "Create vendor" : "Make vendor"}
+                        </button>
+                      </div>
+                    ) : null}
+                    {activePartner.partner_type === "real_estate_agent" && (
+                      <div className="rounded-md border border-border p-2">
+                        <p className="font-medium">An agent</p>
+                        {activePartner.user_id ? (
+                          <p className="text-muted-foreground mt-0.5">Already a user of the platform.</p>
+                        ) : activePartner.recruit_id ? (
+                          <p className="text-muted-foreground mt-0.5">In your recruiting pipeline.</p>
+                        ) : (
+                          <button type="button" disabled={isPending} onClick={() => handleAddToRecruiting(activePartner)} className="mt-1 underline disabled:opacity-50">
+                            Add to recruiting
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -627,7 +815,7 @@ export default function ReferralsPage() {
                   className="w-full mt-1 px-2 py-2 text-sm border border-border rounded-md bg-background"
                 >
                   <option value="">Select partner...</option>
-                  {partners.map((p) => (
+                  {activePartners.map((p) => (
                     <option key={p.id} value={p.id}>{p.partner_name}</option>
                   ))}
                 </select>
@@ -722,12 +910,12 @@ export default function ReferralsPage() {
                 <select
                   value={calcPartner?.id ?? ""}
                   onChange={(e) =>
-                    setCalcPartner(partners.find((p) => p.id === e.target.value) ?? null)
+                    setCalcPartner(activePartners.find((p) => p.id === e.target.value) ?? null)
                   }
                   className="w-full mt-1 px-2 py-2 text-sm border border-border rounded-md bg-background"
                 >
                   <option value="">Select partner...</option>
-                  {partners.map((p) => (
+                  {activePartners.map((p) => (
                     <option key={p.id} value={p.id}>{p.partner_name}</option>
                   ))}
                 </select>
