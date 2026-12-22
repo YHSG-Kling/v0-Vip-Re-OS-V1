@@ -1142,6 +1142,10 @@ export interface BillingAdminView {
   /** May this viewer record the cap (the brokerage's finance seat)? */
   canSetCap: boolean
   invoices: Array<{ id: string; date: string | null; amountCents: number | null; status: string | null; pdfUrl: string | null }>
+  /** True when the viewer may act on the plan (the COMMERCE roster: a team lead may buy seats) but does not keep the brokerage's
+   *  books (BROKERAGE_FINANCE_ADMIN_USER_TYPES, minus team_lead per m472): the invoices are not read for them at all, and the
+   *  page says who keeps them — the same verdict /settings/billing gives (wave 159 round QZ, lane SH — SH12). */
+  invoicesWithheld?: boolean
   receipts: Array<{ reference: string; at: string; mode: string | null; fromPackages: number | null; toPackages: number | null; proratedNetCents: number | null; outcome: string | null; status: string | null }>
 }
 
@@ -1159,9 +1163,14 @@ export async function getBillingAdminAction(): Promise<BillingAdminView> {
   const tier = (b as { plan_tier?: string | null }).plan_tier ?? null
   const meta = (b as { billing_metadata?: unknown }).billing_metadata
   const facts = isCanonicalTier(tier) ? catalog.packages[tier] : null
+  // The brokerage's invoices are its BOOKS: read only for a seat that keeps them (BILLING_ADMIN_ROLES is the finance roster), never
+  // for a commerce-only seat such as a team lead (CLAUDE.md §4; m472) — not read, so nothing reaches their page to be hidden.
+  const keepsBooks = BILLING_ADMIN_ROLES.has(String(auth.userType ?? "").toLowerCase())
   const [subQ, invQ, recQ, priceQ] = await Promise.all([
     terms.subscriptionId ? svc.from("subscriptions").select("status, current_period_end, cancel_at, tier_id").eq("id", terms.subscriptionId).maybeSingle() : Promise.resolve({ data: null, error: null }),
-    svc.from("billing_invoices").select("id, invoice_date, amount_cents, status, pdf_url").eq("brokerage_id", auth.brokerageId).order("invoice_date", { ascending: false }).limit(6),
+    keepsBooks
+      ? svc.from("billing_invoices").select("id, invoice_date, amount_cents, status, pdf_url").eq("brokerage_id", auth.brokerageId).order("invoice_date", { ascending: false }).limit(6)
+      : Promise.resolve({ data: [], error: null }),
     svc.from("agent_action_ledger").select("id, created_at, status, outcome, detail").eq("brokerage_id", auth.brokerageId).eq("action", "billing.subscription.seat_packages_set").order("created_at", { ascending: false }).limit(5),
     // The plan catalogue, for the price on record only (a refused read is said in words like every read here — never "no price").
     svc.from("subscription_tiers").select("id, tier_name, monthly_price_cents").limit(200),
@@ -1182,6 +1191,7 @@ export async function getBillingAdminAction(): Promise<BillingAdminView> {
     seatsInUse: usage.ok ? usage.seatCount : null, capCents: parseSeatSpendCap(meta),
     canSetCap: BILLING_ADMIN_ROLES.has(String(auth.userType ?? "").toLowerCase()),
     invoices: ((invQ.data ?? []) as Array<{ id: string; invoice_date: string | null; amount_cents: number | null; status: string | null; pdf_url: string | null }>).map((i) => ({ id: i.id, date: i.invoice_date, amountCents: i.amount_cents, status: i.status, pdfUrl: i.pdf_url })),
+    invoicesWithheld: !keepsBooks,
     receipts: ((recQ.data ?? []) as Array<{ id: string; created_at: string; status: string | null; outcome: string | null; detail: Record<string, unknown> | null }>).map((r) => ({
       reference: r.id, at: r.created_at, status: r.status, outcome: r.outcome, mode: (r.detail?.mode as string | undefined) ?? null,
       fromPackages: typeof r.detail?.from_packages === "number" ? (r.detail.from_packages as number) : null,

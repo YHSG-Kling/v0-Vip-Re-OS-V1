@@ -316,8 +316,10 @@ async function main() {
   // The title row's class moved in wave 159 round QZ lane FC (same assertion, a wider one): from 768px it is the flex-1 row
   // with the 8rem floor from 1280px exactly as before; BELOW 768px it is a row of its own (order-last basis-full), because the
   // round-QZ review read "AI Com…" / "Dashb…" at 360 and 390 with six 40px buttons sharing the row.
+  // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane SH — SH3): the title + chip row still clips (overflow-hidden, the chip
+  // never paints over the search); it now WRAPS, so at 768 the scope chip goes under the title instead of ending in "…".
   check("QZ01 POSITIVE from 1280px the top-bar title keeps at least 8rem (the round-Z \"Training & C…\" / no title at 1280) and has no floor below it (no sideways push on a phone); below 1280px the decisions link is icon + count and the primary action waits; the search narrows, the labelled Transactions shortcut waits for 2xl, the chip never paints over the search",
-    /<div className="order-last min-w-0 basis-full md:order-none md:flex-1 xl:min-w-\[8rem\]">/.test(hdr) && /hidden w-44 shrink md:block xl:w-56 2xl:w-72/.test(hdr) && /2xl:inline-flex"\s*>\s*<FileText/.test(hdr) && /<span className="sr-only xl:not-sr-only">\{page\.decisions\.label\}<\/span>/.test(hdr) && /data-header-primary\s+className="[^"]*\bxl:inline-flex"/.test(hdr) && /<div className="flex min-w-0 items-center gap-2 overflow-hidden">/.test(hdr) && !/<div className="min-w-0 flex-1">\s*\{page\.crumbs/.test(hdr))
+    /<div className="order-last min-w-0 basis-full md:order-none md:flex-1 xl:min-w-\[8rem\]">/.test(hdr) && /hidden w-44 shrink md:block xl:w-56 2xl:w-72/.test(hdr) && /2xl:inline-flex"\s*>\s*<FileText/.test(hdr) && /<span className="sr-only xl:not-sr-only">\{page\.decisions\.label\}<\/span>/.test(hdr) && /data-header-primary\s+className="[^"]*\bxl:inline-flex"/.test(hdr) && /<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden">/.test(hdr) && !/<div className="min-w-0 flex-1">\s*\{page\.crumbs/.test(hdr))
   if (fn(EF, "ExceptionsFirstPanel") && EXC.EXCEPTION_CATEGORIES) {
     const keys = Object.keys(EXC.EXCEPTION_CATEGORIES)
     const cat = (key: string, status: string) => ({ key, label: EXC.EXCEPTION_CATEGORIES[key].label, reader: EXC.EXCEPTION_CATEGORIES[key].reader ?? "", status, count: 0, reason: status === "withheld" ? "covers the whole brokerage" : null })
@@ -339,9 +341,12 @@ async function main() {
   // (stripComments leaves a JSX comment's braces — `{}` — so empty brace pairs between the elements are allowed.)
   // The clearance is h-24 below lg since wave 159 round QZ lane FC (was h-16): the launchers now dock ABOVE the bottom nav, a
   // rung higher than before, so the page's end needs that much more room to scroll clear of them — the same assertion.
-  const AFTER_PAGE = /<div className="h-full">\s*\{children\}(?:\s*\{\s*\})*\s*<footer\b[\s\S]*?<\/footer>(?:\s*\{\s*\})*\s*<div aria-hidden="true" data-launcher-clearance="" className="h-24 lg:h-20" \/>\s*<\/div>\s*<\/main>/
+  // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane SH — SH4): below lg the clearance is now the dock's own height, read from
+  // --launcher-base (h-[calc(var(--launcher-base)_+_4rem)]); the place it must sit — after the page, inside the wrapper — is unchanged.
+  const CLEARANCE = 'className="h-\\[calc\\(var\\(--launcher-base\\)_\\+_4rem\\)\\] lg:h-20"'
+  const AFTER_PAGE = new RegExp(`<div className="h-full">\\s*\\{children\\}(?:\\s*\\{\\s*\\})*\\s*<footer\\b[\\s\\S]*?<\\/footer>(?:\\s*\\{\\s*\\})*\\s*<div aria-hidden="true" data-launcher-clearance="" ${CLEARANCE} \\/>\\s*<\\/div>\\s*<\\/main>`)
   check("QZ01 NEGATIVE POSITIVE CONTROL: the finder refuses the round-Z shape (footer and clearance as siblings AFTER the h-full wrapper)",
-    !AFTER_PAGE.test('<div className="h-full">{children}</div>\n<footer className="x"><a href="/legal">n</a></footer>\n<div aria-hidden="true" data-launcher-clearance="" className="h-24 lg:h-20" />\n</main>'))
+    !AFTER_PAGE.test('<div className="h-full">{children}</div>\n<footer className="x"><a href="/legal">n</a></footer>\n<div aria-hidden="true" data-launcher-clearance="" className="h-[calc(var(--launcher-base)_+_4rem)] lg:h-20" />\n</main>'))
   check("QZ01 POSITIVE the rights notice and the launcher clearance follow the page's real end (inside the h-full wrapper, after the page) — and main keeps the bottom-nav padding the mobile simulator holds",
     AFTER_PAGE.test(shell) && /<main id="main-content"[^>]*pb-20 lg:pb-0/.test(shell))
 

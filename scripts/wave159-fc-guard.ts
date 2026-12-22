@@ -249,8 +249,11 @@ async function main() {
     const ctx = { roles: ["broker"], firstName: "Avery", lastName: "Chen" }
     const named = render(h(SB.Sidebar, { navigation, userContext: ctx, badgeCounts: {}, tenantName: "Larkhaven Realty Group" }))
     const unnamed = render(h(SB.Sidebar, { navigation, userContext: ctx, badgeCounts: {} }))
+    // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane SH — SH2): the person and the product follow the tenant on lines of their
+    // own ("Avery Chen · Real Estate OS" on one wrapping line broke the product's name in two), so the pin reads the person, then
+    // the product, instead of the joining " · ".
     check("C POSITIVE the rail leads with the session tenant's name (product and person follow); without a name read it leads with the product's name, as before — never a guessed tenant",
-      /data-tenant-name=""[^>]*>Larkhaven Realty Group</.test(named) && /Avery Chen · /.test(visible(named)) && !/data-tenant-name/.test(unnamed) && !/Larkhaven/.test(unnamed), visible(named).slice(0, 200))
+      /data-tenant-name=""[^>]*>Larkhaven Realty Group</.test(named) && /Avery Chen\s+Real Estate OS/.test(visible(named)) && !/data-tenant-name/.test(unnamed) && !/Larkhaven/.test(unnamed), visible(named).slice(0, 200))
     const labelSpan = named.match(/<span class="([^"]*)">Learning Module Approvals<\/span>/)?.[1] ?? ""
     check("C POSITIVE a long menu label WRAPS (two lines at most) instead of ending in \"…\" (\"Learning Module Approv…\")", /\bline-clamp-2\b/.test(labelSpan) && !/\btruncate\b/.test(labelSpan), labelSpan)
   } else for (const n of ["tenant", "wrap"]) check(`C Sidebar — ${n}`, false, absent(`Sidebar ${SB.__err ?? ""}`))
@@ -333,8 +336,10 @@ async function main() {
   check("D POSITIVE the panel listens for all three and announces its own state (the shell mirrors it, so the mic steps beside the open panel)",
     ["vip:toggle-ai-assistant", "vip:open-ai-assistant", "vip:close-ai-assistant"].every((e) => new RegExp(`addEventListener\\("${e}"`).test(raw("app/components/shared/internal-ai-assistant.tsx")))
     && /dispatchEvent\(new CustomEvent\("vip:ai-assistant-state"/.test(raw("app/components/shared/internal-ai-assistant.tsx")) && /addEventListener\("vip:ai-assistant-state"/.test(raw("app/components/layout/shell-context.tsx")))
-  check("D POSITIVE the end of every page scrolls clear of the docked launchers below lg (clearance h-24 after the page, main keeps pb-20 for the nav)",
-    /data-launcher-clearance="" className="h-24 lg:h-20"/.test(shell) && /<main id="main-content"[^>]*pb-20 lg:pb-0/.test(shell))
+  // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane SH — SH4): the clearance below lg is now the dock itself, read from the
+  // dock's own --launcher-base (+ the 3.5rem launcher + a margin), so it cannot fall short of the dock as the fixed 6rem did.
+  check("D POSITIVE the end of every page scrolls clear of the docked launchers below lg (clearance after the page = the dock's base + the launcher, main keeps pb-20 for the nav)",
+    /data-launcher-clearance="" className="h-\[calc\(var\(--launcher-base\)_\+_4rem\)\] lg:h-20"/.test(shell) && /<main id="main-content"[^>]*pb-20 lg:pb-0/.test(shell))
 
   // ═══ E ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("E · sign-in: one heading naming the product once, no echo subtitle, a way in for a newcomer, sentence case")

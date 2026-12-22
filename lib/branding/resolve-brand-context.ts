@@ -23,7 +23,9 @@
  *                    Agents don't get their own "brokerage" — they get
  *                    a signature line on the back/footer instead.
  *   websiteWordmark  teams.website           > brokerage_brand_settings.website_url > brokerages.website
- *   phone            agents.phone_office     > teams.phone               > brokerages.phone
+ *   phone            THE AGENT'S OWN first — agents.phone_office > agents.phone_mobile > users.phone (the number the
+ *                    client portal shows) — then teams.phone > brokerages.phone (wave 159 round QZ, lane SH — SH13: an agent
+ *                    with no phone_office printed the BROKERAGE's number as theirs while the portal showed their own)
  *   licenseLine      AGENT's license is what's required on direct mail
  *                    (per state real-estate commissioner rules — the
  *                    agent is the licensee responsible for the piece).
@@ -193,7 +195,7 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
       : Promise.resolve({ data: null }),
     args.agentUserId
       ? svc.from("agents")
-          .select("id, phone_office, phone_mobile, photo_url, license_number, license_state, location_id, users(first_name, last_name, location_id)")
+          .select("id, phone_office, phone_mobile, photo_url, license_number, license_state, location_id, users(first_name, last_name, location_id, phone)")
           .eq("user_id", args.agentUserId)
           .eq("brokerage_id", args.brokerageId)
           .maybeSingle()
@@ -261,7 +263,7 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
     tagline?: string | null
   } | null
   const agent = (agentR.data ?? null) as {
-    users?: { first_name?: string | null; last_name?: string | null } | null
+    users?: { first_name?: string | null; last_name?: string | null; phone?: string | null } | null
     phone_office?: string | null
     phone_mobile?: string | null
     photo_url?: string | null
@@ -292,7 +294,9 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
   const colorSrc       = (team?.primary_color ? "team" : officePrimary ? "office" : (brokeragePrimary ? "brokerage" : "default")) as BrandContext["source"]["color"]
 
   const websiteWordmark = stripScheme(team?.website ?? bs.website_url ?? b.website ?? null)
-  const phone           = (agent?.phone_office ?? team?.phone ?? b.phone ?? "").trim() || null
+  // The first number that is actually there (a blank is not a number): the agent's own, then the team's, then the brokerage's.
+  const phone           = [agent?.phone_office, agent?.phone_mobile, agent?.users?.phone, team?.phone, b.phone]
+    .map((p) => (typeof p === "string" ? p.trim() : "")).find((p) => p.length > 0) ?? null
   // Tagline/motto: the agent's personal motto wins (solo), then team, then brokerage.
   const tagline         = agentMotto ?? (team?.tagline?.trim() || null) ?? officeTagline ?? bs.tagline?.trim() ?? null
   const taglineSrc      = (agentMotto ? "agent" : (team?.tagline?.trim() ? "team" : officeTagline ? "office" : (bs.tagline ? "brokerage" : "none"))) as BrandContext["source"]["tagline"]

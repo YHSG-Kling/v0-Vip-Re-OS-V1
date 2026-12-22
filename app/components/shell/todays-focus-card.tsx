@@ -112,6 +112,13 @@ function metricSaysSomething(m: Pick<BriefMetric, "lens" | "value">): boolean {
   return !(m.value === 0 || m.value === "0")
 }
 
+/** The one sentence a brief with nothing under ANY of the five questions shows in their place (owner, wave 159 round QZ: "if
+ *  there is nothing new, then dont show those sections" — the lender and compliance homes printed five headings, each over its
+ *  own "Nothing…/No…" line). A brief with something under even one question keeps all five, each saying in words when it has
+ *  nothing (§F of scripts/wave158-k-guard.ts). Carried from lane R3's saved patch, finished by lane SH (SH10): the sentence
+ *  now covers all five questions, not three. */
+const OUTCOME_LENSES_QUIET = "Nothing new in today's brief: nothing is due today or waiting on your decision, nothing is stuck, and no AI step or measured value is reported yet."
+
 /** PURE — the brief sorted under the five questions, in the fixed order above. Metrics marked `value` answer the last.
  * @proofSeam scripts/wave158-k-guard.ts calls sortBriefIntoOutcomes directly on fixture inputs; production caller in this file: TodaysFocusCard. */
 export function sortBriefIntoOutcomes(brief: Pick<UserTypeBrief, "priorities" | "metrics">): Array<{ lens: OutcomeLens; question: string; none: string; priorities: BriefPriority[]; metrics: BriefMetric[] }> {
@@ -176,6 +183,7 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
   }
 
   const top = brief.priorities[0] ?? null
+  const outcomes = sortBriefIntoOutcomes(brief)
   const topCtas = (top?.ctas ?? []).filter((c) => !!c.href)
 
   return (
@@ -267,9 +275,13 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
           </article>
         )}
 
-        {/* The five outcome questions — every one answered, in the same order on every home dashboard. */}
+        {/* The five outcome questions — every one answered, in the same order on every home dashboard; a brief with nothing
+            under any of them says so once instead of five times (OUTCOME_LENSES_QUIET). */}
+        {outcomes.every((section) => section.priorities.length === 0 && section.metrics.length === 0) ? (
+          <p className="text-sm text-muted-foreground" data-testid="outcome-lenses-quiet">{OUTCOME_LENSES_QUIET}</p>
+        ) : (
         <div className="space-y-3" data-testid="outcome-lenses">
-          {sortBriefIntoOutcomes(brief).map((section) => (
+          {outcomes.map((section) => (
             <section key={section.lens} aria-label={section.question} data-outcome-lens={section.lens} className="space-y-2">
               <h3 className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">{section.question}</h3>
               {section.priorities.length === 0 && section.metrics.length === 0 ? (
@@ -349,6 +361,7 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
             </section>
           ))}
         </div>
+        )}
 
         {/* Metrics strip — the plain KPIs. A figure that answers one of the questions above is shown there, once, not again here. */}
         {brief.metrics.some((m) => !m.lens) && (

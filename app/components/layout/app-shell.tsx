@@ -145,8 +145,10 @@ export function AppShell({ children }: AppShellProps) {
     return <>{children}</>
   }
 
-  // Hide mobile bottom nav on wizard/create flows to prevent interference
-  const hideBottomNav = pathname.includes('/videos/create') || pathname.includes('/wizard')
+  // Hide mobile bottom nav on wizard/create flows to prevent interference — and under /mobile, whose own layout draws the
+  // section's bottom bar (app/mobile/mobile-bottom-nav.tsx): one bottom bar per screen, never two stacked (wave 159 round QZ,
+  // lane SH — SH5: /mobile/contacts showed both at 390).
+  const hideBottomNav = pathname.includes('/videos/create') || pathname.includes('/wizard') || pathname === '/mobile' || pathname.startsWith('/mobile/')
 
   // Show loading state while auth is being determined
   if (isLoading) {
@@ -283,12 +285,14 @@ export function AppShell({ children }: AppShellProps) {
               <footer className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
                 <a href="/legal" className="underline underline-offset-2 hover:text-foreground">Copyright and licensing notice</a>
               </footer>
-              {/* Launcher clearance: the end of every page scrolls clear of the floating launchers (the assistant at 24px +
-                  52px on a desktop; below lg the launchers dock ABOVE the bottom nav — nav + 1rem gap + a 3.5rem launcher, see
-                  the launcher dock in app/globals.css — and the nav's own clearance is main's pb-20, so the 6rem here covers
-                  the gap, the launcher and a margin; wave 159 round QZ, lane FC), so no card, button or footer link finishes
-                  its scroll underneath one. */}
-              <div aria-hidden="true" data-launcher-clearance="" className="h-24 lg:h-20" />
+              {/* Launcher clearance: the end of every page scrolls clear of the floating launchers, ONCE, here — pages do not
+                  add their own pb-24 (wave 159 round QZ, lane SH — SH4). Below lg it is exactly the dock: the dock's own base
+                  (--launcher-base in app/globals.css: the bottom nav's height + a 1rem gap when the nav is drawn, 1.5rem when it
+                  is not) + the 3.5rem launcher + a 0.5rem margin — read from the same variable, so the two cannot drift. The
+                  rights notice above it scrolls clear too. It used to be a fixed 6rem, which ended the page 1rem UNDER the
+                  docked mic, and main's pb-20 adds nothing once a page overflows this h-full wrapper. From lg nothing floats
+                  (the assistant and the mic live in the header); the lg:h-20 margin stays. */}
+              <div aria-hidden="true" data-launcher-clearance="" className="h-[calc(var(--launcher-base)_+_4rem)] lg:h-20" />
             </div>
           </main>
 

@@ -1604,6 +1604,55 @@ function menuTrailFor(pathname: string, items: readonly NavItem[]): NavItem[] | 
   return best
 }
 
+/** Pages that open from INSIDE another page — a record, a sub-view, a page a hub or a settings hub links to — and so are no
+ *  menu's destination. Their names, by path (wave 159 round QZ, lane SH — SH1 / SH7: the header read "Workspace" on the
+ *  intelligence, onboarding and mobile contacts pages, and "My Listings" on a listing presentation). This EXTENDS the one
+ *  route → label source (the menus above); it is not a second navigation: nothing here is ever drawn as a link, and a path a
+ *  menu names is named by the menu unless the page sits deeper than every menu item that holds it. */
+const PAGES_WITHIN_THE_MENU: ReadonlyArray<{ href: string; label: string }> = [
+  { href: '/dashboard/listings/presentations', label: 'Listing presentations' },
+  { href: '/dashboard/intelligence', label: 'Intelligence' },
+  { href: '/dashboard/onboarding', label: 'Onboarding' },
+  { href: '/dashboard/onboarding/admin', label: 'Agent onboarding progress' },
+  { href: '/dashboard/admin/users', label: 'User management' },
+  { href: '/mobile/contacts', label: 'Contacts' },
+  { href: '/mobile/approvals', label: 'Approvals' },
+  { href: '/mobile/assistant', label: 'Assistant' },
+  { href: '/mobile/voice', label: 'Voice' },
+  { href: '/mobile/activity', label: 'Activity' },
+]
+
+/** The deepest entry whose path is the current path or an ancestor of it (the same rule menuTrailFor applies). */
+function deepestPathMatch<T extends { href?: string }>(here: string, entries: Iterable<T>): T | null {
+  let best: T | null = null
+  let bestLen = -1
+  for (const e of entries) {
+    if (!e.href) continue
+    const p = pathOf(e.href)
+    if ((here === p || (p !== '/' && here.startsWith(p + '/'))) && p.length > bestLen) { best = e; bestLen = p.length }
+  }
+  return best
+}
+
+/** Every menu item of every role's sidebar, children included — the one route → label source, read only to NAME the page a
+ *  person is already on (never to offer a link). Palette entries are verbs ("Create Contact") and bottom-nav ones are tabs
+ *  ("More"), so neither names a page. */
+function* everyMenuItem(): Generator<NavItem> {
+  const walk = function* (list: readonly NavItem[] | undefined): Generator<NavItem> {
+    for (const item of list ?? []) { if (!item.divider) yield item; yield* walk(item.children) }
+  }
+  for (const nav of Object.values(NAVIGATION_BY_ROLE)) yield* walk(nav?.sidebarItems)
+}
+
+/** The page-within entry for this path when it sits DEEPER than the person's own deepest menu item (or when no menu item holds
+ *  it): /dashboard/listings/presentations/<id> under "My Listings" is "Listing presentations", not "My Listings". */
+function pageWithinFor(here: string, trail: readonly NavItem[] | null): { href: string; label: string } | null {
+  const within = deepestPathMatch(here, PAGES_WITHIN_THE_MENU)
+  if (!within) return null
+  const menuHref = trail?.[trail.length - 1]?.href
+  return !menuHref || pathOf(within.href).length > pathOf(menuHref).length ? within : null
+}
+
 /** @proofSeam scripts/wave159-k1-guard.ts drives the breadcrumb trail on fixture routes; the production caller is the shell model builder below in this file. */
 export function breadcrumbsFor(pathname: string, items: readonly NavItem[], roles: readonly string[] | undefined | null): NavCrumb[] {
   const trail = menuTrailFor(pathname, items)
@@ -1612,11 +1661,30 @@ export function breadcrumbsFor(pathname: string, items: readonly NavItem[], role
   const top = trail[0]
   const section = grouped ? NAV_SECTIONS.find((s) => s.key === (navSectionOf(top) ?? 'other')) : undefined
   const crumbs: NavCrumb[] = section && section.key !== 'home' ? [{ label: section.label }] : []
+  // A page that opens inside the deepest menu item (a listing presentation inside "My Listings") is the LAST crumb, and the menu
+  // item becomes the link one level up (wave 159 round QZ, lane SH — SH7).
+  const within = pageWithinFor(pathOf(pathname || '/'), trail)
   trail.forEach((item, i) => {
-    const last = i === trail.length - 1
+    const last = i === trail.length - 1 && !within
     crumbs.push(last || !item.href ? { label: item.label ?? '' } : { label: item.label ?? '', href: item.href })
   })
+  if (within) crumbs.push({ label: within.label })
   return crumbs.filter((c) => c.label)
+}
+
+/** PURE — the name of the page the person is on, for the header's title (wave 159 round QZ, lane SH — SH1: the top bar read
+ *  "Workspace" on pages in no menu of this person's, a REFUSED page included). Read through shellPageContext's `title`. In
+ *  order: the last crumb of their own trail (breadcrumbsFor, page-within entries included); else the page-within entry, or
+ *  the page's name in ANY role's menu — the page itself or the menu item that holds it, never a portal's root ("Dashboard" is
+ *  not the name of every page under /dashboard). Only a TITLE: the trail still never shows another role's menu. Null when no
+ *  source names the path (the header then says the neutral word). */
+function pageTitleFor(pathname: string, crumbs: readonly NavCrumb[]): string | null {
+  if (crumbs.length > 0) return crumbs[crumbs.length - 1].label
+  const here = pathOf(pathname || '/')
+  const named = [...everyMenuItem()].filter((i) => !!i.href && (pathOf(i.href) === here || pathOf(i.href).split('/').filter(Boolean).length >= 2))
+  const anyMenu = deepestPathMatch(here, named)
+  const within = pageWithinFor(here, anyMenu ? [anyMenu] : null)
+  return within?.label ?? anyMenu?.label ?? null
 }
 
 /** PURE — THE ONE SCOPE VOCABULARY (CLAUDE.md §6; round QZ, lane QU0 CROSS-LANE 3). How much of the business a person is
@@ -1732,6 +1800,8 @@ export function withoutRefusedCommandCenter(nav: NavigationConfig, commandCenter
  *    help       the Help & Support page from their menu (null for a seat whose menu has none). */
 export interface ShellPageContext {
   crumbs: NavCrumb[]
+  /** The page's name for the header title (pageTitleFor) — null only when no menu and no page-within entry names the path. */
+  title: string | null
   section: { key: NavSectionKey; label: string; description: string } | null
   decisions: { href: string; label: string; count: number | null } | null
   primary: { href: string; label: string } | null
@@ -1780,7 +1850,7 @@ export function shellPageContext(
   const primary = target?.href && pathOf(target.href) !== here ? { href: target.href, label: 'What needs you' } : null
   const helpItem = findNavItem(items, (i) => i.id === 'help-support')
   const help = helpItem?.href ? { href: helpItem.href, label: 'Help & Support' } : null
-  return { crumbs, section, decisions, primary, help }
+  return { crumbs, title: pageTitleFor(pathname, crumbs), section, decisions, primary, help }
 }
 
 // ─── THE COMMAND CENTER'S WORKSPACES (wave 159 round Z, lane ZC — DIRECTIVE §2A) ──────────────────────────────────────

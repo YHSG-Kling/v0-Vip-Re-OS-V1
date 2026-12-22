@@ -305,8 +305,9 @@ export default async function AdminUsersPage() {
   )
 
   return (
-    // pb-24: the floating assistant launcher sits bottom-right; the last row's Edit must stay clear of it (lane FQ5).
-    <div className="p-4 pb-24 sm:p-6 sm:pb-24 space-y-6 max-w-6xl">
+    // TOMBSTONE (wave 159 round QZ, lane SH — SH4): the page's own pb-24 for the floating launcher is gone; the last row's Edit
+    // scrolls clear through the shell's clearance, equal to the dock (app/components/layout/app-shell.tsx data-launcher-clearance).
+    <div className="p-4 sm:p-6 space-y-6 max-w-6xl">
       {/* Header — whose people these are, how many, and how many seats they hold */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
