@@ -261,7 +261,7 @@ async function main() {
   const ER = await load("app/error.tsx")
   const door = (path: string) => {
     G.__SH.pathname = path
-    const html = fn(ER, "default") ? render(h(ER.default, { error: Object.assign(new Error("x"), { digest: "d" }), reset() {} })) : `NOT LOADED ${ER?.__err ?? ""}`
+    const html = fn(ER, "default") ? render(h(ER.default, { error: Object.assign(new Error("x"), { digest: "d" }), reset() {} } as any)) : `NOT LOADED ${ER?.__err ?? ""}`
     const links = [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([^<]*)<\/a>/g)].map((m) => ({ href: m[1], label: m[2] }))
     return { html, link: links[links.length - 1] ?? null }
   }
@@ -290,7 +290,7 @@ async function main() {
   if (hide) {
     const hidden: Set<string> = hide(agentItems, new Set(kids), "/dashboard/communications")
     check("SH9 NEGATIVE (red at base: the rail listed Inbox, AI Outreach… beside the page's own buttons to them) — on the hub, the sub-items the page links to are left out of the rail",
-      kids.every((k) => hidden.has(k)) && !hidden.has("/dashboard/communications"), [...hidden])
+      kids.every((k: string) => hidden.has(k)) && !hidden.has("/dashboard/communications"), [...hidden])
     const everyKid = (comms.children ?? []).map((c: any) => c.href)
     const noneEmpty: Set<string> = hide(agentItems, new Set([...everyKid, "/dashboard/market-insights"]), "/dashboard/contacts")
     check("SH9 POSITIVE CONTROL: never a top-level item, never the current page, never a group emptied (every child on the page → all stay), nothing without page links",
@@ -303,7 +303,7 @@ async function main() {
     G.__SH.pathname = "/dashboard/communications"
     const html = render(h(SB.Sidebar, { navigation: { sidebarItems: agentItems, topNavItems: [], mobileBottomNav: [], commandPaletteItems: [] }, userContext: { roles: ["agent"] }, badgeCounts: {} }))
     check("SH9 POSITIVE CONTROL: before the page's links are read (first paint), every destination is still drawn — none becomes unreachable",
-      kids.every((k) => html.includes(`href="${k}"`)), kids.filter((k) => !html.includes(`href="${k}"`)))
+      kids.every((k: string) => html.includes(`href="${k}"`)), kids.filter((k: string) => !html.includes(`href="${k}"`)))
   }
 
   // ═══ SH10 ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
