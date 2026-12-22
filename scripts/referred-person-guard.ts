@@ -631,13 +631,13 @@ async function main() {
   // made the read refuse, the refusal read as "nobody", and the sender was minted as a NEW person. Driven on the pure verdict.
   const { inboundSenderMatch } = await import("../lib/lead-pipeline/fuzzy-matcher")
   const one = inboundSenderMatch("contact", [{ id: "c-1" }], null)
-  check("IR-X2a one record on the sender's phone/email IS that record", one.kind === "match" && one.id === "c-1", one)
+  check("IR-X2a one record on the sender's phone/email IS that record", one.kind === "match" && one.id === "c-1", JSON.stringify(one))
   const two = inboundSenderMatch("contact", [{ id: "c-1" }, { id: "c-2" }], null)
   check("IR-X2b two records on one household phone are AMBIGUOUS — held with both candidate ids, attached to neither",
-    two.kind === "held" && two.verdict === "ambiguous" && two.candidates.map((c) => c.id).join() === "c-1,c-2" && two.entity?.id === "c-1", two)
+    two.kind === "held" && two.verdict === "ambiguous" && two.candidates.map((c) => c.id).join() === "c-1,c-2" && two.entity?.id === "c-1", JSON.stringify(two))
   const refused = inboundSenderMatch("lead", null, { message: "JSON object requested, multiple (or no) rows returned" })
   check("IR-X2c a refused read is UNRESOLVED — held, no candidates, never read as 'nobody' (CLAUDE.md §3)",
-    refused.kind === "held" && refused.verdict === "unresolved" && refused.candidates.length === 0 && refused.entity === null, refused)
+    refused.kind === "held" && refused.verdict === "unresolved" && refused.candidates.length === 0 && refused.entity === null, JSON.stringify(refused))
   check("IR-X2d no record is a stranger (the existing unknown-sender path)", inboundSenderMatch("lead", [], null).kind === "none")
   const routeCode = stripComments(router)
   check("IR-X2e the router reads BOTH lookups through the verdict with the error, at most two rows — no `.maybeSingle()` sender read",
