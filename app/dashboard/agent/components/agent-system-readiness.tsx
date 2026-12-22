@@ -55,7 +55,7 @@ export function AgentSystemReadiness() {
               <span aria-hidden="true" className={`w-2 h-2 shrink-0 rounded-full ${getStatusColor(integration.status)}`} />
               <span className="text-sm">{integration.label}</span>
             </div>
-            <div className="flex items-center gap-2 whitespace-nowrap">
+            <div className="flex flex-wrap items-center gap-x-2">
               <span className="text-xs text-muted-foreground">{getStatusText(integration.status)}</span>
               <Link href={integration.href} className="inline-flex min-h-touch items-center text-xs text-primary hover:underline">
                 Set up<span className="sr-only"> {integration.label}</span> →
