@@ -223,6 +223,7 @@ export async function GET() {
     // round QZ, lane FQ5: the coordinator's sidebar said "5 active deals" (every open deal in the tenant) while their home
     // and their Deals list, both scoped to their assignments, showed none. A refused read logs and counts nothing.
     const isCoordinator = toCanonicalRole(userType) === "tc"
+    const tenantAdminSeat = (await import("@/lib/auth/resolve-user-role")).TENANT_ADMIN_USER_TYPES.has(userType)
     const coordinatorDeals = async (): Promise<{ count: number | null; error?: { message: string } | null }> => {
       const [{ resolveAssignedWork }, { createServiceClient }] = await Promise.all([
         import("@/lib/auth/agent-work-oversight"),
@@ -282,10 +283,12 @@ export async function GET() {
         // "open" nor "pending" exists, so this badge count was always 0.
         .in("status", ["flagged"]),
 
-      // Active deals (transactions coordinator — TC/broker/admin only). A coordinator counts the deals assigned to them.
+      // Active deals. A coordinator counts the deals assigned to them; the tenant roster (TENANT_ADMIN_USER_TYPES, the one
+      // list — CLAUDE.md §4) counts what its own session may read. The inline ["broker", "admin", "team_lead"] this replaces
+      // left broker_admin, broker_owner and compliance_officer at 0. The read is the session's client, so RLS bounds it.
       isCoordinator
         ? coordinatorDeals()
-        : ["broker", "admin", "team_lead"].includes(userType)
+        : tenantAdminSeat
         ? supabase
             .from("transactions")
             .select("id", { count: "exact", head: true })
