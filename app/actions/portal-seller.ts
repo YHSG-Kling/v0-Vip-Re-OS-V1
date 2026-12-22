@@ -895,11 +895,12 @@ export async function getSellerVendors(contactId: string, transactionId: string 
   // `va.vendor?.business_name` / `va.vendor?.vendor_type` on the rendered card,
   // and buyer-home.tsx selects the same pair, so keeping the consumed keys makes
   // both portals return an identical vendor shape with no consumer rewrite.
+  // TOMBSTONE: the embed aliased vendors.rating as rating_avg, read by no consumer; the one vendor star is the vendor_ratings rollup (lib/kernel/vendor-rating-governance.ts withReviewRatings).
   const { data: assignments, error: assignmentsError } = await supabase
     .from("vendor_assignments")
     .select(`
       id, assignment_type, status, scheduled_date, notes,
-      vendor:vendors(id, business_name:name, vendor_type:category, phone, email, rating_avg:rating)
+      vendor:vendors(id, business_name:name, vendor_type:category, phone, email)
     `)
     .eq("transaction_id", transactionId)
     .eq("brokerage_id", access.brokerageId)

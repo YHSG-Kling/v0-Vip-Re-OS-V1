@@ -512,12 +512,15 @@ const pendingDescription = pendingDescRow && pendingDescText
   : null
 
 // Fetch vendors for the "Assign Vendor" modal
-const { data: listingVendors } = await supabase
+// TOMBSTONE: rating now from withReviewRatings (lib/kernel/vendor-rating-governance.ts), not vendors.rating.
+const { data: listingVendorRows } = await supabase
   .from("vendors")
-  .select("id, name, category, rating")
+  .select("id, name, category")
   .eq("brokerage_id", userRow.brokerage_id)
   .order("name", { ascending: true })
   .limit(100)
+const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+const listingVendors = await withReviewRatings(supabase, userRow.brokerage_id, listingVendorRows)
 
 // Fetch vendor bookings directly by listing_id (column now exists after migration)
 const { data: listingVendorBookings } = await supabase

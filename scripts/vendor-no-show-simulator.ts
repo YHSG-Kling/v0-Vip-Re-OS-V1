@@ -97,7 +97,7 @@ function sourceLayer() {
   // whole eligible pool, i.e. it ranked nothing. m355 put the broker's real
   // `preferred` flag on the vendor row, so this now asserts the flag itself.
   check("backup ranking is preference-first from the broker's actual preferred flag",
-    /\.select\("id, name, category, email, rating, preferred"\)/.test(auto)
+    /\.select\("id, name, category, email, preferred"\)/.test(auto) && /withReviewRatings\(svc, params\.brokerageId, benchRows/.test(auto)
     && /\.filter\(\(r\) => r\.preferred === true\)/.test(auto)
     && /rankVendors\(pool, \{ preferredVendorIds \}\)/.test(auto))
   check("…from ONE read — no second query on the same table to drift from it",
