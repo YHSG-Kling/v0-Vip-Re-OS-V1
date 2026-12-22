@@ -22,7 +22,7 @@ Rows: **3218** — working **3092** · partial **0** · missing **58** · owner-
 | server_action (read-only, not rows) | 1210 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
-| runtime files scanned | 5551 |
+| runtime files scanned | 5544 |
 
 | trigger kind | rows | working | partial | missing |
 |---|---|---|---|---|
@@ -44,8 +44,8 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | contract step (A1) | existing component (live code) |
 |---|---|
 | OBSERVE (triggers) | `dispatchDueCrons` @ lib/kernel/cron-dispatch.ts:429 · `emitKernelEvent` @ lib/kernel/emit.ts:155 · `publishManagerSignal` @ lib/kernel/manager-signals.ts:71 · `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:340 |
-| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3714 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
-| BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3699 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
+| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3724 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
+| BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3709 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
 | CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:108 · `approverFor` @ lib/kernel/approval-authority.ts:137 |
 | COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1897 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
 | EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:430 · `dispatchSms` @ lib/providers/dispatch.ts:431 · `callConnector` @ lib/agentic-os/connector-gateway.ts:312 |
