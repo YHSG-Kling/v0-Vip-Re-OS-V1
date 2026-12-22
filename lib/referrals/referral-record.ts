@@ -174,9 +174,20 @@ export async function landReferredPerson(
     out.warnings.push(`contact lookup refused (${e instanceof Error ? e.message : String(e)}) — landing as a lead`)
   }
 
+  // A same-person OPEN lead is reused — by the SAME verdict as the contact roster above (Vercel review on fe1c378a1: the
+  // email-OR-phone finder alone handed a referral the household phone's OTHER person's lead, and the referred person was
+  // never recorded). The finder narrows; bestCaptureMatch decides. A refused read of the candidates reuses nothing.
   const open = await findOpenLeadsForPerson(svc, { brokerageId: p.brokerageId, emails: [email], phones: [phone] })
   out.warnings.push(...open.warnings)
-  if (open.ids[0]) { out.leadId = open.ids[0]; out.how = "existing_lead"; return out }
+  if (open.ids.length) {
+    const { data: rows, error: rowsErr } = await svc.from("leads").select("id, first_name, last_name, email, phone")
+      .eq("brokerage_id", p.brokerageId).is("contact_id", null).in("id", open.ids)
+    if (rowsErr) out.warnings.push(`open-lead read refused (${rowsErr.message}) — no lead reused`)
+    else {
+      const lead = bestCaptureMatch((rows ?? []) as Array<Record<string, any>>, { first_name: p.firstName, last_name: p.lastName, email, phone })
+      if (lead.samePerson && lead.id) { out.leadId = String(lead.id); out.how = "existing_lead"; return out }
+    }
+  }
 
   const { evaluateCanonicalLeadEligibility } = await import("@/lib/lead-pipeline/canonical-lead-eligibility")
   const gate = evaluateCanonicalLeadEligibility({ first_name: p.firstName ?? undefined, last_name: p.lastName ?? undefined, email: email ?? undefined, phone: phone ?? undefined })
