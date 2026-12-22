@@ -154,18 +154,26 @@ console.log("\n── trackReferral's four capabilities live on the wired path �
   check("…and the insert writes it (action passes it, survivor writes it)",
     // RULE, not spelling (§2): the caller's referredLeadId is read and reaches the insert — directly, or through the
     // local createReferral keeps (since 2026-12-21 a referred person landed as a lead can fill it too).
+    // PIN MOVED (wave 159 Dec 22, lane RF): createReferral hands the caller's referredLeadId to THE one workflow
+    // (recordReferral), which carries it onto the one insert (insertReferralRecord) unless the workflow itself landed or
+    // promoted the referred person's lead. The rule (the caller's value reaches the column) is unchanged.
     (/referredLeadId:\s*params\.referredLeadId \?\? null/.test(ACTIONS) ||
-      (/referredLeadId[^=\n]*=\s*params\.referredLeadId \?\? null/.test(ACTIONS) && /insertReferralRecord\(db, \{[\s\S]{0,400}?\breferredLeadId\b/.test(ACTIONS))) &&
+      (/referredLeadId[^=\n]*=\s*params\.referredLeadId \?\? null/.test(ACTIONS) && /recordReferral\(db, \{[\s\S]{0,800}?\breferredLeadId\b/.test(ACTIONS)
+        && /input\.referredLeadId \?\? null/.test(RECORD) && /insertReferralRecord\(svc as never, \{[\s\S]{0,400}?\breferredLeadId:\s*out\.referredLeadId/.test(RECORD))) &&
     /referred_lead_id:\s*input\.referredLeadId \?\? null/.test(RECORD))
 
   check("[3/4] a partner-less referral is expressible",
     // A missing partner is written as null. Since 2026-12-21 a referral still needs a referrer — a current customer
     // (referrerContactId) when there is no partner — but the partner itself stays optional.
+    // Wave 159 Dec 22 (owner §5 "Anyone can provide a referral"): the referrer itself is optional too (a name typed in).
     /partnerId\?:\s*string/.test(ACTIONS) &&
     (/partner_id:\s*params\.partnerId \?\? null/.test(ACTIONS) ||
-      (/const partnerIdIn = \(params\.partnerId \?\? ""\)\.trim\(\) \|\| null/.test(ACTIONS) && /partnerId:\s*partnerIdIn/.test(ACTIONS))))
+      (/const partnerIdIn = \(params\.partnerId \?\? ""\)\.trim\(\) \|\| null/.test(ACTIONS) && /partnerId:\s*partnerIdIn/.test(ACTIONS))) &&
+    /partnerId:\s*input\.referrer\.partnerId \?\? null/.test(RECORD))
   check("…and the partner counter is skipped when there is no partner",
-    /if \((?:params\.partnerId|partnerIdIn)\) \{[\s\S]{0,600}?increment_referral_received/.test(ACTIONS))
+    // PIN MOVED (wave 159 Dec 22): the counter moved with the insert into the one workflow (recordReferral).
+    /if \((?:params\.partnerId|partnerIdIn)\) \{[\s\S]{0,600}?increment_referral_received/.test(ACTIONS) ||
+      /if \(input\.referrer\.partnerId\) \{[\s\S]{0,300}?increment_referral_received/.test(RECORD))
 
   // ASSERT THE RULE, NOT THE SPELLING (CLAUDE.md §2). This used to match the
   // literal `closed_at: status === "closed" ? … : null`, so it was pinned to one
@@ -183,7 +191,10 @@ console.log("\n── trackReferral's four capabilities live on the wired path �
     // referral-record.ts::insertReferralRecord, the tombstone in createReferral says so), so the check reads it there
     // and also requires createReferral to route through it.
     const recordFn = RECORD.slice(RECORD.indexOf("export async function insertReferralRecord"))
-    const insert = /insertReferralRecord\s*\(/.test(ACTIONS.slice(ACTIONS.indexOf("export async function createReferral"))) ? recordFn : ""
+    // PIN MOVED (wave 159 Dec 22): createReferral → recordReferral (the one workflow) → insertReferralRecord.
+    const createFn = ACTIONS.slice(ACTIONS.indexOf("export async function createReferral"))
+    const routes = /insertReferralRecord\s*\(/.test(createFn) || (/recordReferral\s*\(/.test(createFn) && /insertReferralRecord\s*\(/.test(RECORD.slice(RECORD.indexOf("async function runReferralIntake"))))
+    const insert = routes ? recordFn : ""
     const terminalBranch = /status === (?:REFERRAL_TERMINAL_WON|"closed")/.test(insert)
     check("[4/4] a referral created already closed is stamped closed_at",
       terminalBranch && /closed_at/.test(insert) && /null/.test(insert))

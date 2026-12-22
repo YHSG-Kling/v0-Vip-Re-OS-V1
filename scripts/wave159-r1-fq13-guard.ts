@@ -377,8 +377,10 @@ async function main() {
     const AIE = await load("lib/ai/ai-error.ts")
     const off = fn(AIE, "plainAiOffLine")
     const infra = off ? off("AI is not configured — the AI gateway API key is missing or invalid") : null
-    check("R11 NEGATIVE an infrastructure reason is said once in plain words (\"AI planning is off for your brokerage…\") — never \"API key\" to an agent",
-      typeof infra === "string" && /AI planning is off for your brokerage/.test(infra) && !/api key|gateway/i.test(infra), infra ?? absent("plainAiOffLine"))
+    // Pin moved (wave 159 Dec 22): the wording is now the ONE aiOffNotice sentence; the rule — plain words, never "API key" —
+    // is unchanged, and "right now" (a passing outage) must not come back.
+    check("R11 NEGATIVE an infrastructure reason is said once in plain words (\"AI planning is turned off for your brokerage…\") — never \"API key\" to an agent",
+      typeof infra === "string" && /AI planning is turned off for your brokerage/.test(infra) && !/api key|gateway|right now/i.test(infra), infra ?? absent("plainAiOffLine"))
     check("R11 POSITIVE CONTROL a content error is not rewritten (null: it is shown as given)", !!off && off("The model returned an empty plan") === null)
     const agentPage = src("app/dashboard/agent/page.tsx", true)
     const saysOnce = (s: string) => /plainAiOffLine\(gameplan\.ai_unavailable_reason\)/.test(s)

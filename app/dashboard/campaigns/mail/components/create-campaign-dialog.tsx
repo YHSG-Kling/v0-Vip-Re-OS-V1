@@ -63,7 +63,8 @@ const TARGET_AUDIENCE_OPTIONS = [
   { value: "expired", label: "Expired Listings" },
   { value: "divorce_probate", label: "Divorce / Probate Prospects" },
   { value: "investors", label: "Investor Prospects" },
-  { value: "lifetime_customers", label: "Lifetime Customers (Sphere of Influence)" },
+  // Lane CV (owner §3, 2026-12-22): "Sphere is not lifetime history" — the label no longer equates the two.
+  { value: "lifetime_customers", label: "Lifetime Customers (past clients)" },
   { value: "geographic_farm", label: "Geographic Farm (Neighborhood)" },
   { value: "new_movers", label: "New Movers" },
 ]

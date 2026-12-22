@@ -21,7 +21,7 @@
  *
  * IDEMPOTENCY: `idempotency_key` is UNIQUE. A caller that knows its cycle (tenant + subject +
  * action + cycle — actionIdempotencyKey) gets at-most-once: the loser of a race is refused 23505
- * and RE-READS the winner (the portal-invite pattern, lib/portal/portal-invite-core.ts:220) —
+ * and RE-READS the winner (the portal-invite pattern, lib/portal/portal-invite-core.ts:225) —
  *   executed → replay the winner's result, do not act again;
  *   unknown  → the provider never answered (timeout). NOT retried: the message may have gone.
  *              A human / reconciler settles it first;

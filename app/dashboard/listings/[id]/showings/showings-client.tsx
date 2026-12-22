@@ -15,6 +15,7 @@ import Link from "next/link" // for ShowingIntelligenceCard, defined below (Show
 import { syncShowingTimeShowings } from "@/app/actions/seller-showings"
 import { createShowing } from "@/app/actions/showings"
 import { toast } from "sonner"
+import { AI_OFF_SUPPORT_HREF, aiOffNotice } from "@/lib/ai/ai-error" // the ONE AI-off sentence and help route (CLAUDE.md §6)
 
 interface Props {
   listing: {
@@ -346,12 +347,14 @@ export function showingIntelligenceState(result: ShowingInsightsResult | null | 
 export const SHOWING_INTELLIGENCE_UNAVAILABLE = "Showing intelligence is unavailable right now"
 /** WAVE 159 round QZ (lane FR-D): with no AI model configured the card said "unavailable right now" — a setup gap read as a
  *  passing outage, with no next step, on a full card. AI is platform-covered (the brokerage holds no model key it could
- *  enter in Settings), so the next step is support. One line, spanning the row. */
-export const SHOWING_INTELLIGENCE_NOT_SET_UP = "Showing intelligence isn't set up for your brokerage yet"
+ *  enter in Settings). One line, spanning the row — the ONE AI-off sentence (lib/ai/ai-error.ts aiOffNotice, CLAUDE.md §6):
+ *  an agent asks their broker; a tenant admin asks support at AI_OFF_SUPPORT_HREF.
+ *  TOMBSTONE (Dec 22): the constant SHOWING_INTELLIGENCE_NOT_SET_UP ("…isn't set up for your brokerage yet", linked to /support)
+ *  was a second AI-off phrasing and a second help route. SURVIVOR: aiOffNotice + AI_OFF_SUPPORT_HREF, called in the card below. */
 
 const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
 
-export function ShowingIntelligenceCard({ result, listingId, windowDays = 30, aiConfigured = true }: { result: ShowingInsightsResult | null | undefined; listingId: string; windowDays?: number; aiConfigured?: boolean }) {
+export function ShowingIntelligenceCard({ result, listingId, windowDays = 30, aiConfigured = true, viewerIsTenantAdmin = false }: { result: ShowingInsightsResult | null | undefined; listingId: string; windowDays?: number; aiConfigured?: boolean; viewerIsTenantAdmin?: boolean }) {
   const state = showingIntelligenceState(result, aiConfigured)
   const listHref = `/dashboard/listings/${listingId}/showings#showings-list`
   if (state.kind === "not_set_up") {
@@ -360,9 +363,11 @@ export function ShowingIntelligenceCard({ result, listingId, windowDays = 30, ai
         <CardContent className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <Eye className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <p className="text-muted-foreground" role="status">
-            {SHOWING_INTELLIGENCE_NOT_SET_UP} — the showings and feedback below don&apos;t need it.
+            {aiOffNotice("Showing intelligence", { viewerIsTenantAdmin })} The showings and feedback below don&apos;t need it.
           </p>
-          <Link href="/support" className="font-medium text-primary underline-offset-2 hover:underline">Ask support to turn it on</Link>
+          {viewerIsTenantAdmin && (
+            <Link href={AI_OFF_SUPPORT_HREF} className="font-medium text-primary underline-offset-2 hover:underline">Ask support to turn it on</Link>
+          )}
         </CardContent>
       </Card>
     )

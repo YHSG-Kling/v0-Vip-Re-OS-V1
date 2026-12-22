@@ -20,8 +20,10 @@
 //                    persona via generatePersonaCopy (deterministic fallback below).
 //
 // RULES: past clients only (THE LIFETIME ROSTER at lib/contact-types.ts:LIFETIME_ROSTER —
-// contact_type lifetime_customer, or tagged 'sphere' since m1361 moved the sphere off
-// contact_type — or nurture_status closed).
+// contact_type lifetime_customer — or nurture_status past_client / closed). A sphere member is NOT a past client
+// (wave 159, lane CV — owner §3, 2026-12-22: "Sphere is not lifetime history"): this pass says "your past client" to the
+// agent, so it reads proven completed business only; the Sphere Manager works the sphere through
+// lib/sphere/next-best-actions.ts (SPHERE_MANAGER_ROSTER) and the sphere / referral management actions (SPHERE_ROSTER).
 // WITHDRAWN excluded. One radar touch per (contact, event-type)
 // per 90 days (idempotent). Does NOT duplicate the closing-anniversary play.
 // NOT server-only (simulator-driven; scraper + copyGenerator are injectable seams).
@@ -58,7 +60,7 @@ const REFERRAL_PRIMED_SCORE = 70
 // which named `past_client` and `lifetime`. m539 retired both, so the `.or(
 // "contact_type.eq.past_client,…")` built below would have carried two clauses the
 // column can never satisfy. Survivor: lib/contact-types.ts:LIFETIME_CONTACT_TYPES —
-// read since m1361 through LIFETIME_ROSTER (the type list + the 'sphere' tag), imported above.
+// read through LIFETIME_ROSTER (the TYPE list alone since lane CV, 2026-12-22 — no tag confers lifetime), imported above.
 
 /**
  * contacts.nurture_status values that mark a PAST client. A DIFFERENT column and a
@@ -66,7 +68,12 @@ const REFERRAL_PRIMED_SCORE = 70
  * m539 does not reach it and its spellings are pinned to their writers, not to a
  * constraint. `past_client` and `lifetime` stay here for exactly that reason.
  */
-const PAST_CLIENT_NURTURE = ["past_client", "closed", "lifetime"] as const
+// TOMBSTONE (wave 159, lane CV — owner §3, 2026-12-22): 'lifetime' stood here. It names the NURTURE a person was in, not
+// business they completed — and the owner ruled "a sphere-only record must not be treated as a proven lifetime customer
+// merely because it previously received sphere/lifetime nurture". No survivor value: a proven past client carries
+// contact_type lifetime_customer (the type half above), which only a verified close writes. 'past_client' and 'closed'
+// stay: they name the business state an import or a CRM sync recorded (see the lane CV report for the import owner).
+const PAST_CLIENT_NURTURE = ["past_client", "closed"] as const
 
 export type LifeEventType =
   | "job_change"
@@ -108,8 +115,8 @@ export interface DetectedLifeEvent {
 /** Pure: is this contact a PAST (lifetime) client the Radar may touch? */
 export function isPastClient(c: Pick<RadarContact, "contact_type" | "nurture_status" | "tags">): boolean {
   const n = (c.nurture_status ?? "").toLowerCase()
-  // THE LIFETIME ROSTER's row form (wave 159, lane CT — m1361): lifetime_customer by type (tolerant of the retired
-  // spellings), or tagged 'sphere' — the same population the DB read below selects.
+  // THE LIFETIME ROSTER's row form: lifetime_customer by type (tolerant of the retired spellings) — never a tag (lane CV) —
+  // the same population the DB read below selects.
   return isOnContactRoster(LIFETIME_ROSTER, c)
     || (PAST_CLIENT_NURTURE as readonly string[]).includes(n)
 }
@@ -266,8 +273,8 @@ export async function runReferralRadar(
 
   // Pull past clients (by contact_type OR nurture_status). Cast a wide net, filter in code
   // so a single column rename never silently drops the whole feature.
-  // m1361 (wave 159, lane CT): the type arm is THE LIFETIME ROSTER's terms — lifetime_customer by type OR tagged 'sphere'
-  // (lib/contact-types.ts contactRosterOrTerms) — so a sphere contact, now contact_type NULL + the tag, is still pulled.
+  // The type arm is THE LIFETIME ROSTER's terms (lib/contact-types.ts contactRosterOrTerms) — lifetime_customer by type. Lane CT
+  // added the 'sphere' tag here; lane CV (owner §3) took it out: a sphere contact is not a past client and is not pulled.
   const orClause = [
     ...contactRosterOrTerms(LIFETIME_ROSTER),
     ...PAST_CLIENT_NURTURE.map((n) => `nurture_status.eq.${n}`),

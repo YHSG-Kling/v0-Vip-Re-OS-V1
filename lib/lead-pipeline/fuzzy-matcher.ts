@@ -46,8 +46,10 @@ export function calculateFuzzyMatch(
   }
 
   if (record1.first_name && record1.last_name && record2.first_name && record2.last_name) {
-    const name1 = `${record1.first_name} ${record1.last_name}`.toLowerCase().trim()
-    const name2 = `${record2.first_name} ${record2.last_name}`.toLowerCase().trim()
+    // Wave 159 Dec 22 (lane RF, IR-B1): names are compared on their LETTERS — "José" and "Jose", "O'Neil" and "ONeil" are one
+    // spelling. The score never reads where a name comes from; a diacritic or an apostrophe is formatting, not identity.
+    const name1 = foldNameForMatch(`${record1.first_name} ${record1.last_name}`)
+    const name2 = foldNameForMatch(`${record2.first_name} ${record2.last_name}`)
     
     const distance = levenshteinDistance(name1, name2)
     const maxLength = Math.max(name1.length, name2.length)
@@ -116,4 +118,13 @@ function levenshteinDistance(str1: string, str2: string): number {
 
 function normalizePhone(phone: string): string {
   return phone.replace(/\D/g, '')
+}
+
+/**
+ * PURE — a name reduced to its letters for comparison: Unicode-decomposed with the combining marks dropped (é → e, ñ → n),
+ * lower-cased, every run of non-letters (hyphen, apostrophe, period, space) collapsed to one space. THE one name fold — the
+ * identity verdict (lib/contact-pipeline/contact-capture.ts bestCaptureMatch) compares names with it too.
+ */
+export function foldNameForMatch(name: string | null | undefined): string {
+  return String(name ?? '').normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 }

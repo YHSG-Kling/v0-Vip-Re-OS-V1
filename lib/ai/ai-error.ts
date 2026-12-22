@@ -60,7 +60,9 @@ export function friendlyAiError(err: unknown, fallback = "AI generation failed. 
  *  — wave 159 round QZ, fix lane FQ1: the Weekly Plan and the Gameplan each printed "AI is not configured — the AI gateway API key
  *  is missing or invalid", a platform detail the reader can do nothing about, twice on one page. The actions still return
  *  friendlyAiError's words (their callers and receipts read them); a screen turns them into this line, once. */
-export const AI_PLANNING_OFF = "AI planning is off for your brokerage right now — your admin can ask support to turn it on."
+// ONE AI-off sentence (CLAUDE.md §6): built by aiOffNotice below, never a second phrasing. The earlier text said "right now",
+// which reads as a passing outage; a missing provider is a setup gap.
+export const AI_PLANNING_OFF = aiOffNotice("AI planning")
 
 /** Where a tenant admin asks support to turn AI on — the in-app help center and ticketing, open to every seat. */
 export const AI_OFF_SUPPORT_HREF = "/dashboard/help"

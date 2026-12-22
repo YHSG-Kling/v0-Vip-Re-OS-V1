@@ -167,6 +167,13 @@ export async function getContacts(params?: {
     }
 
     if (params?.contact_type) {
+      // ONE VOCABULARY (wave 159, lane CV — owner §3): the filter offers exactly the four types. A fifth spelling ('sphere',
+      // 'past_client', 'referral_partner') matches nothing in the CHECK-bound column and supabase-js would resolve that as an
+      // honest "no contacts" — so it is REFUSED, said, never an empty list. A sphere member is a TAG, not a type.
+      const { isContactTypeChoice } = await import("@/lib/contact-types")
+      if (!isContactTypeChoice(params.contact_type)) {
+        return { success: false, error: "Contact type filter must be Buyer, Seller, Buyer and Seller, or Lifetime Customer.", contacts: [] as any[] }
+      }
       query = query.eq("contact_type", params.contact_type)
     }
 
@@ -374,7 +381,8 @@ export async function createContact(contactData: {
       lastName:    contactData.last_name,
       email:       contactData.email,
       phone:       contactData.phone,
-      tags:        [contactData.contact_type, contactData.status].filter(Boolean) as string[],
+      // The type the contact was STORED with (lane CV: a requested Lifetime Customer with no closed business is stored unset).
+      tags:        [(data as { contact_type?: string | null }).contact_type ?? null, contactData.status].filter(Boolean) as string[],
       source:      "kernel",
       brokerageId,
       agentId,
@@ -399,6 +407,10 @@ export async function createContact(contactData: {
       // `result.contact` read failed the type-check.
       consentRecordedAs: contactData.tcpa_consent === true ? ("staff_attestation" as const) : undefined,
       consentNote: contactData.tcpa_consent === true ? "Recorded as your attestation that this person agreed to be contacted — not the person's own consent. Calls and texts still need their consent, given at a form, a call or a text." : undefined,
+      // Lane CV (owner §3, 2026-12-22): Lifetime Customer is set by a recorded closed transaction, never by the add form — said, not silent.
+      typeNote: contactData.contact_type === "lifetime_customer" && (data as { contact_type?: string | null }).contact_type !== "lifetime_customer"
+        ? "Saved without a type: Lifetime Customer is set when a closed transaction is recorded for this person. The record is flagged for review."
+        : undefined,
     }
   } catch (error: any) {
     return { success: false, error: error.message }

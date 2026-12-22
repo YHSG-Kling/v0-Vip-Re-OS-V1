@@ -391,7 +391,7 @@ function inSentence(label: string): string {
 /** PURE — how many things need the person: each ranked item counts what it stands for (a "2 approvals past the SLA" row is two),
  *  so the lead sentence, the Needs-you figure and the decision rail count the same work (wave 159 round QZ, lane FR-A — the
  *  review: "1 item needs you" and NEEDS YOU 1 beside "Decisions for you 2" and "2 approvals past the SLA"). */
-export function needsYouCount(exceptions: ReadonlyArray<Pick<RankedException, "count">>): number {
+function needsYouCount(exceptions: ReadonlyArray<Pick<RankedException, "count">>): number {
   return exceptions.reduce((n, x) => n + Math.max(1, x.count), 0)
 }
 

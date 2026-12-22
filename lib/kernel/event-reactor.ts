@@ -2105,7 +2105,7 @@ export async function dispatchKernelEvent(params: DispatchKernelEventParams): Pr
       } catch { /* best-effort */ }
     }
 
-    // 8 — a referral was received (app/actions/referrals/referral-actions.ts:264). HANDLED —
+    // 8 — a referral was received (lib/referrals/referral-record.ts recordReferral — every referral door). HANDLED —
     // Sphere of Influence proposes a warm welcome message to the referred contact (mirrors
     // business_card_approved; referral_reciprocity stays the separate partner-payback signal).
     if (params.event === KernelEvent.REFERRAL_RECEIVED) {

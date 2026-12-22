@@ -25,7 +25,7 @@ import { peopleDataProfileToContactColumns, HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS 
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
 import { resolveLeadAcquisitionCost } from './acquisition-cost'
 import { ENUM_VOCABULARIES, normalizeEnumValue } from '@/lib/data-steward/value-normalizer'
-import { canonicalContactType, isStorableContactType, writableContactType } from "@/lib/contact-types"
+import { canonicalContactType, isStorableContactType, writableContactType, lifetimeTypeWriteVerdict, LIFETIME_CUSTOMER_TYPE, LIFETIME_REVIEW_TAG, type ContactTypeChoice } from "@/lib/contact-types"
 import { normalizeContactPersona } from "@/lib/campaigns/contact-sources"
 import { pickUserOffice } from "@/lib/kernel/resolve-user-office"
 import { withActionLedger } from "@/lib/kernel/action-ledger"
@@ -158,6 +158,23 @@ export type ContactType = (typeof CONTACT_TYPES)[number]
  * and it stated no intent; NULL is the honest value and the CHECK admits it.
  */
 export function resolveContactType(
+  motivationType: string | null | undefined,
+  leadType: string | null | undefined,
+): ContactType | null {
+  // WAVE 159 (lane CV — owner §3, 2026-12-22): a converting LEAD has no completed business with us — the verified-close
+  // writers alone confer Lifetime Customer (lib/contact-types.ts lifetimeTypeWriteVerdict). A lead_type that SAYS "past
+  // client" is a claim an import or a partner feed made, so it lands "not set" and leadClaimsLifetime below flags the row.
+  const t = resolveContactTypeClaim(motivationType, leadType)
+  return lifetimeTypeWriteVerdict({ requested: t as ContactTypeChoice | null, current: null }).type
+}
+
+/** PURE — did this lead's type CLAIM Lifetime Customer (which the conversion declines — no closed deal is on a lead)? */
+function leadClaimsLifetime(motivationType: string | null | undefined, leadType: string | null | undefined): boolean {
+  return resolveContactTypeClaim(motivationType, leadType) === LIFETIME_CUSTOMER_TYPE
+}
+
+/** The type the lead's own fields name, before the lifetime-evidence rule (resolveContactType applies it). */
+function resolveContactTypeClaim(
   motivationType: string | null | undefined,
   leadType: string | null | undefined,
 ): ContactType | null {
@@ -434,7 +451,10 @@ async function convertLeadOnce(
       // insert — so it goes through the Data Steward normalizer, which collapses it.
       lead_temperature:     normalizeEnumValue('lead_temperature', data.lead.lead_temperature).value,
       preferred_channel:    normalizeEnumValue('preferred_channel', data.lead.preferred_channel).value,
-      tags:                 data.lead.tags ?? null,
+      // A lead that CLAIMED Lifetime Customer converts "not set" and is flagged for a person (wave 159, lane CV).
+      tags: leadClaimsLifetime(data.lead.motivation_type, data.lead.lead_type)
+        ? [...new Set([...(Array.isArray(data.lead.tags) ? data.lead.tags : []), LIFETIME_REVIEW_TAG])]
+        : (data.lead.tags ?? null),
       // MAPPED, not copied — see the exceptions block above.
       lifecycle_state:      'new',
 

@@ -37,7 +37,7 @@
 
 import { customer360For, CUSTOMER_360_SOURCES } from "@/lib/enrichment/customer-360"
 import { canonicalPartyFor } from "@/lib/contact-promotion/lead-domain-boundary"
-import { isLifetimeRelationshipType } from "@/lib/contact-types"
+import { isSphereManaged } from "@/lib/contact-types"
 import { classifySitePage, type SitePageKind } from "@/lib/lead-intelligence/visitor-identity-kinds"
 
 type Svc = { from: (t: string) => any }
@@ -159,13 +159,13 @@ export async function watchFirstPartyIntent(
       if (p?.type === "contact" && !contactType.has(p.id)) return null
       return p
     }
-    type Cand = { family: Family; party: Party; latestAt: string; tables: Set<string>; lifetime: boolean; page: { kind: SitePageKind; place: string | null; at: string } | null }
+    type Cand = { family: Family; party: Party; latestAt: string; tables: Set<string>; sphereManaged: boolean; page: { kind: SitePageKind; place: string | null; at: string } | null }
     const cands = new Map<string, Cand>()
     for (const h of hits) {
       const party = partyOf(h)
       if (!party) { out.outOfDomain++; continue }
       const k = `${h.family}:${party.type}:${party.id}`
-      const c = cands.get(k) ?? { family: h.family, party, latestAt: h.at, tables: new Set<string>(), lifetime: party.type === "contact" && isLifetimeRelationshipType(contactType.get(party.id) ?? null, contactTags.get(party.id) ?? null), page: null }
+      const c = cands.get(k) ?? { family: h.family, party, latestAt: h.at, tables: new Set<string>(), sphereManaged: party.type === "contact" && isSphereManaged(contactType.get(party.id) ?? null, contactTags.get(party.id) ?? null), page: null }
       if (h.page && (!c.page || h.at > c.page.at)) c.page = { ...h.page, at: h.at }
       c.latestAt = newer(c.latestAt, h.at) ?? c.latestAt
       c.tables.add(h.table)
@@ -180,7 +180,9 @@ export async function watchFirstPartyIntent(
       const p = (await loadFollowupPolicy(svc as never, brokerageId)).policy.reengagement
       return { staleDays: p.staleDays, lifetimeStaleDays: p.lifetimeStaleDays }
     })()
-    const daysFor = (c: Cand) => (c.lifetime ? dormancy.lifetimeStaleDays : dormancy.staleDays)
+    // The relationship window is the SPHERE MANAGER's cadence (a lifetime customer or a sphere member — wave 159, lane CV: an
+    // ownership read, never a claim that a sphere member closed with us). Same population the lifetime flag held before.
+    const daysFor = (c: Cand) => (c.sphereManaged ? dormancy.lifetimeStaleDays : dormancy.staleDays)
     // `lo` = the widest window's start: one bounded read per source table finds the newest prior row inside [lo, cursor); only the
     // parties with none there get the second, existence-only read below it (was there ANY older activity — a resumption — or none —
     // a start / a first portal visit).

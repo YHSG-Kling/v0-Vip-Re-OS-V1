@@ -54,6 +54,7 @@ import { processOptOutFromVerifiedInbound } from "@/lib/ai-isa/opt-out-writer"
 import { detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { inboundSenderMatch, senderPhoneDigitForms, type InboundSenderMatch } from "@/lib/contact-pipeline/inbound-sender-match"
 
 export const dynamic = "force-dynamic"
 
@@ -137,10 +138,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // ── Step 2: Normalize identifiers for matching ─────────────────────────────
   const emailNorm = inbound.fromEmail?.toLowerCase().trim() ?? null
   const phoneDigits = inbound.fromPhone?.replace(/\D/g, "") ?? null
+  // phone_digits is GENERATED from whatever was typed (contacts and leads: regexp_replace(phone, '\D', '')), so "+1 555 019 7731"
+  // is stored as 11 digits and "555-019-7731" as 10. A carrier always sends E.164 (+1…), so an exact match missed every contact
+  // saved without the country code, and Step 5 then minted the sender as a NEW person (wave 159 Dec 22, measured on the live
+  // schema). Both North American forms are asked for; the identity verdict below still decides whether the rows are one person.
+  const phoneForms = senderPhoneDigitForms(phoneDigits)
 
   // ── Step 3: Match CONTACT first (contacts are primary) ─────────────────────
   let entityType: "contact" | "lead" | null = null
   let entityId: string | null = null
+  // Set when the sender's identity could not be settled (ambiguous or unresolved) — nothing is attached and nobody is minted.
+  let identityHeld: Extract<InboundSenderMatch, { kind: "held" }> | null = null
 
   if (emailNorm || phoneDigits) {
     let contactQuery = supabase
@@ -150,24 +158,31 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     if (emailNorm && phoneDigits) {
       contactQuery = contactQuery.or(
-        `email.eq.${emailNorm},phone_digits.eq.${phoneDigits}`
+        `email.eq.${emailNorm},phone_digits.in.(${phoneForms.join(",")})`
       )
     } else if (emailNorm) {
       contactQuery = contactQuery.eq("email", emailNorm)
     } else if (phoneDigits) {
-      contactQuery = contactQuery.eq("phone_digits", phoneDigits)
+      contactQuery = contactQuery.in("phone_digits", phoneForms)
     }
 
-    const { data: contact } = await contactQuery.maybeSingle()
-
-    if (contact) {
+    // THE IDENTITY VERDICT for an inbound sender (wave 159 Dec 22, owner §6 — "a shared phone or email is not proof of one
+    // person"). This read was `.maybeSingle()` with the error unread: two contacts sharing a household phone or email made it
+    // REFUSE (PGRST116), the refusal read as "no contact", and an email sender was then minted as a NEW lead below — a duplicate
+    // of a known person (CLAUDE.md §3: supabase-js resolves refusals). Now: one row is the contact; two or more is AMBIGUOUS and a
+    // refused read is UNRESOLVED — the message attaches to nobody, no new person is minted, and the Data Steward's identity review
+    // carries the candidate ids (lib/contact-pipeline/contact-capture.ts recordIdentityReview — ids only, never a name).
+    const { data: contacts, error: contactErr } = await contactQuery.limit(2)
+    const contactMatch = inboundSenderMatch("contact", contacts, contactErr)
+    if (contactMatch.kind === "held") identityHeld = contactMatch
+    else if (contactMatch.kind === "match") {
       entityType = "contact"
-      entityId = contact.id
+      entityId = contactMatch.id
     }
   }
 
   // ── Step 4: Fall back to active LEAD if no contact matched ─────────────────
-  if (!entityType && (emailNorm || phoneDigits)) {
+  if (!entityType && !identityHeld && (emailNorm || phoneDigits)) {
     let leadQuery = supabase
       .from("leads")
       .select("id")
@@ -176,31 +191,64 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     if (emailNorm && phoneDigits) {
       leadQuery = leadQuery.or(
-        `email.eq.${emailNorm},phone_digits.eq.${phoneDigits}`
+        `email.eq.${emailNorm},phone_digits.in.(${phoneForms.join(",")})`
       )
     } else if (emailNorm) {
       leadQuery = leadQuery.eq("email", emailNorm)
     } else if (phoneDigits) {
-      leadQuery = leadQuery.eq("phone_digits", phoneDigits)
+      leadQuery = leadQuery.in("phone_digits", phoneForms)
     }
 
-    const { data: lead } = await leadQuery.maybeSingle()
+    // The same verdict for an open lead (see Step 3): two open leads on one household number are two people, not one.
+    const { data: leads, error: leadErr } = await leadQuery.limit(2)
+    const leadMatch = inboundSenderMatch("lead", leads, leadErr)
+    if (leadMatch.kind === "held") identityHeld = leadMatch
+    const lead = leadMatch.kind === "match" ? { id: leadMatch.id } : null
 
     if (lead) {
       entityType = "lead"
       entityId = lead.id
-      // A REFERRED lead texting or emailing the agent directly is the one moment a referral becomes a contact — with no consent
-      // (owner, 2026-12-21). The same hook lib/communications/inbound-record.ts runs for the other doors; this router never
-      // reached it (Vercel review on bf3da4526). Any other lead, or a promotion that refuses, stays the lead exactly as before.
+      // A REFERRED lead texting or emailing the agent directly is the moment a general referral becomes a contact (owner §5 step 4,
+      // 2026-12-22: the inquiry and its scope recorded — never blanket marketing consent, never "no permission"). The same hook
+      // lib/communications/inbound-record.ts runs for the other doors; this router never reached it (Vercel review on bf3da4526).
+      // The SENDER is judged by THE identity verdict inside the promotion (a shared sender number is not proof of one person),
+      // and the number's owner is a users.id — `agentUserIdHint`, never the agents.id slot (CLAUDE.md §3). Any other lead, or a
+      // promotion that refuses, stays the lead exactly as before.
       try {
         const { promoteReferralLeadOnDirectContact } = await import("@/lib/referrals/referral-record")
-        const promoted = await promoteReferralLeadOnDirectContact(supabase, { brokerageId: inbound.brokerageId, leadId: lead.id, agentIdHint: numberCtx?.agentUserId ?? null })
+        const promoted = await promoteReferralLeadOnDirectContact(supabase, {
+          brokerageId: inbound.brokerageId, leadId: lead.id, agentUserIdHint: numberCtx?.agentUserId ?? null,
+          sender: { email: emailNorm, phone: inbound.fromPhone ?? null },
+          channel: inbound.channel === "email" ? "email" : inbound.channel === "sms" ? "sms" : null,
+          providerRef: inbound.messageId ?? null,
+        })
         for (const w of promoted.warnings) console.warn("[InboundRouter] referral promotion:", w)
         if (promoted.contactId) { entityType = "contact"; entityId = promoted.contactId }
       } catch (err) {
         console.error("[InboundRouter] referral promotion failed (recorded on the lead):", err)
       }
     }
+  }
+
+  // ── Step 4b: Identity HELD (ambiguous or unresolved, Steps 3–4). Step 5 below would mint a texting contact or an unknown-sender
+  // lead — a duplicate of a person the tenant already holds. Instead: attach nothing, mint nobody, and hand the Data Steward the
+  // candidate ids (ids only) so the Arbiter clarifies before any reply. A refused read with no candidate publishes no review.
+  if (identityHeld) {
+    if (identityHeld.entity) {
+      try {
+        const { recordIdentityReview } = await import("@/lib/contact-pipeline/contact-capture")
+        const review = await recordIdentityReview(supabase as never, {
+          brokerageId: inbound.brokerageId, entity: identityHeld.entity, verdict: identityHeld.verdict,
+          reasons: [identityHeld.reason], candidates: identityHeld.candidates, source: `inbound_${inbound.channel ?? "message"}`,
+        })
+        for (const w of review.warnings) console.warn("[InboundRouter] identity review:", w)
+      } catch (err) {
+        console.error("[InboundRouter] identity review threw (nothing was attached or minted):", err)
+      }
+    } else {
+      console.error(`[InboundRouter] sender identity unresolved — nothing attached, nobody minted: ${identityHeld.reason}`)
+    }
+    return NextResponse.json({ linked: false, identity: identityHeld.verdict })
   }
 
   // ── Step 5: No match. An email no-ops, but an UNKNOWN NUMBER texting the

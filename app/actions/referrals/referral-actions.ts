@@ -4,10 +4,9 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { landReferredPerson, referrerCustomerAgentId } from "@/lib/referrals/referral-record"
+import { recordReferral } from "@/lib/referrals/referral-record"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
-import { insertReferralRecord } from "@/lib/referrals/referral-record"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   DEFAULT_REFERRAL_STATUS,
@@ -182,61 +181,14 @@ export async function createReferral(params: CreateReferralParams): Promise<{ id
   if (!brokerageId) throw new Error("Referrals are recorded by brokerage staff. Sign in with a staff account.") // wave 159 (159F6): staff seat before the service client
   const db = createServiceClient()
 
-  // Step 0: a referral comes FROM someone (owner, 2026-12-21): a current customer of this tenant, or a referral partner
-  // (an outside agent who sends the name for a cut of the commission is one). Both are read in THIS tenant — never trusted
-  // from the body (§4).
+  // Step 0: WHO REFERRED. Wave 159 Dec 22 (lane RF, owner §5): "Anyone can provide a referral" — a contact of any kind, a
+  // referral partner, or a name typed in (referredBy). TOMBSTONE: the refusal that stood here ("A referral comes from a current
+  // customer or a referral partner") enforced the superseded 2026-12-21 rule; the referrer contact / partner are still read in
+  // THIS tenant (never trusted from the body, §4) — by the workflow, recordReferral, so every door checks them the same way.
   const referrerContactId = (params.referrerContactId ?? "").trim() || null
   const partnerIdIn = (params.partnerId ?? "").trim() || null
-  if (!referrerContactId && !partnerIdIn) {
-    throw new Error("A referral comes from a current customer or a referral partner. Choose who gave you the name.")
-  }
-  if (referrerContactId) {
-    const { data: referringCustomer, error: referringCustomerErr } = await db.from("contacts").select("id").eq("id", referrerContactId).eq("brokerage_id", brokerageId).maybeSingle()
-    if (referringCustomerErr) throw new Error(`Could not check the referring customer: ${referringCustomerErr.message}`)
-    if (!referringCustomer) throw new Error("The referring customer is not a contact in your brokerage.")
-  }
-  // "If they are customers of an agent then they can refer them to the agent" (owner, 2026-12-21): a customer's referral
-  // is credited to THEIR agent, not to whichever seat typed it in.
-  const referralAgentId = (referrerContactId ? await referrerCustomerAgentId(db, { brokerageId, contactId: referrerContactId }) : null) ?? agentId
-  if (partnerIdIn) {
-    const { data: referralPartner, error: referralPartnerErr } = await db.from("referral_partners").select("id").eq("id", partnerIdIn).eq("brokerage_id", brokerageId).maybeSingle()
-    if (referralPartnerErr) throw new Error(`Could not check the referral partner: ${referralPartnerErr.message}`)
-    if (!referralPartner) throw new Error("The referral partner is not in your brokerage.")
-  }
+  const referredLeadId: string | null = params.referredLeadId ?? null
 
-  // Step 1: the referred person is a brokerage LEAD until they contact the agent directly (owner, 2026-12-21: "a referral
-  // would be a lead because they havent been qualified yet … they are only a contact with no consent if the referral
-  // contacts the agent directly"). TOMBSTONE: a captureContact() call stood here and made every referred person a
-  // contact on the spot; lib/referrals/referral-record.ts owns both moments now (landReferredPerson here,
-  // promoteReferralLeadOnDirectContact on their first inbound).
-  let referredContactId: string | null = null
-  let referredLeadId: string | null = params.referredLeadId ?? null
-  if (params.referredPerson) {
-    const { firstName, lastName, email, phone } = params.referredPerson
-    if (email || phone) {
-      const landed = await landReferredPerson(db, {
-        brokerageId,
-        firstName: firstName?.trim() || null,
-        lastName: lastName?.trim() || null,
-        email: email ?? null,
-        phone: phone ?? null,
-        channel: "staff_referral",
-        note: params.notes ?? null,
-      })
-      if (landed.how === "not_landed") throw new Error(`Could not record the referred person: ${landed.warnings.join("; ")}`)
-      referredContactId = landed.contactId
-      referredLeadId = landed.leadId ?? referredLeadId
-    }
-  }
-
-  // Step 2: INSERT referrals — TOMBSTONE (lane 76A, CLAUDE.md §1.1): the insert
-  // shape that stood here moved to lib/referrals/referral-record.ts::
-  // insertReferralRecord so the customer-facing AI tool (lib/ai-isa/
-  // capability-catalogue.ts::buildCaptureReferralTool — the referrer is the
-  // person talking, not a staff session, so it can never call this "use server"
-  // export) writes the SAME row. The closed_at/converted_at-on-arrival rule and
-  // the referral_name fix live there now.
-  //
   // referrals.referral_name is what every pipeline card renders. Nothing wrote
   // it, so every card created through the app rendered a blank title even though
   // the create dialog asks for the name and makes it required.
@@ -245,12 +197,25 @@ export async function createReferral(params: CreateReferralParams): Promise<{ id
       .filter((p) => p && p.trim())
       .join(" ")
       .trim() || null
-  const inserted = await insertReferralRecord(db, {
+
+  // Steps 1–4 — THE ONE GOVERNED REFERRAL WORKFLOW (lib/referrals/referral-record.ts recordReferral): the referrer read in this
+  // tenant, THE identity verdict, the DIRECT BOOK branch (the referrer's own active agent → an assigned contact at once) or the
+  // GENERAL branch (landReferredPerson → a brokerage lead / raw intake), the one insert (insertReferralRecord), the partner
+  // counter (increment_referral_received) and REFERRAL_RECEIVED — idempotent on the action ledger. TOMBSTONE: those steps
+  // stood here inline (landReferredPerson → insertReferralRecord → the counter → emitKernelEvent); they moved into the
+  // workflow so the AI ISA tool and the import run the same ones.
+  const recorded = await recordReferral(db, {
     brokerageId,
-    agentId: referralAgentId,
-    partnerId: partnerIdIn,
-    referrerContactId,
-    referredContactId,
+    channel: "staff_referral",
+    enteredByUserId: userId, // lifecycle_events.actor_user_id FKs users(id) — agentId is agents(id)
+    fallbackAgentId: agentId, // credited only when no referrer's book applies
+    referrer: { contactId: referrerContactId, partnerId: partnerIdIn, name: params.referredBy?.trim() || params.sourceContactName?.trim() || null },
+    referred: {
+      firstName: params.referredPerson?.firstName?.trim() || null,
+      lastName: params.referredPerson?.lastName?.trim() || null,
+      email: params.referredPerson?.email ?? null,
+      phone: params.referredPerson?.phone ?? null,
+    },
     referredLeadId,
     status: params.status ?? DEFAULT_REFERRAL_STATUS,
     referralName,
@@ -262,54 +227,10 @@ export async function createReferral(params: CreateReferralParams): Promise<{ id
     sourceContactName: params.sourceContactName ?? null,
     notes: params.notes ?? null,
   })
-  if (!inserted.ok) {
-    throw new Error(`Failed to create referral: ${inserted.error}`)
+  if (!recorded.ok || !recorded.referralId) {
+    throw new Error(`Failed to create referral: ${recorded.reason ?? recorded.refused ?? "not recorded"}`)
   }
-  const referral = { id: inserted.id }
-  const status = inserted.status
-
-  // Step 3: UPDATE referral_partners SET total_referrals_received += 1
-  // Skipped entirely when the referral has no partner — there is no counter to bump.
-  if (partnerIdIn) {
-    const partnerId = partnerIdIn
-    const { error: updateError } = await db.rpc("increment_referral_received", {
-      p_partner_id: partnerId,
-    })
-    // Non-fatal if RPC errors — fall back to a read-then-increment update
-    if (updateError) {
-      const { data: partner } = await db
-        .from("referral_partners")
-        .select("total_referrals_received")
-        .eq("id", partnerId)
-        .maybeSingle()
-      await sentinelWrite(db, db
-        .from("referral_partners")
-        .update({ total_referrals_received: (partner?.total_referrals_received ?? 0) + 1 })
-        .eq("id", partnerId), { table: "referral_partners", flow: "referral_partners_write", reason: "partner referral counter (reporting)" })
-    }
-  }
-
-  // Step 4: kernel event — audit row + reactor (sequences keyed on referral_received
-  // now enroll; the bare insert reached nothing).
-  // The subject is the referred CONTACT when they are already one; otherwise the LEAD (a lead gets no welcome message —
-  // the sphere handler needs a contact — and lib/gamification/lifecycle-awards.ts credits the referral's agent either way).
-  await emitKernelEvent({
-    entityType:  referredContactId ? "contact" : "lead",
-    entityId:    referredContactId ?? referredLeadId ?? referral.id,
-    brokerageId,
-    event:       KernelEvent.REFERRAL_RECEIVED,
-    contactId:   referredContactId ?? undefined,
-    actorUserId: userId, // lifecycle_events.actor_user_id FKs users(id) — agentId is agents(id)
-    metadata: {
-      referral_id: referral.id,
-      partner_id:  partnerIdIn,
-      referred_lead_id: referredLeadId,
-      source:      params.referralSource ?? null,
-      status,
-    },
-  })
-
-  return { id: referral.id }
+  return { id: recorded.referralId }
 }
 
 export async function updateReferralStatus(

@@ -8,14 +8,14 @@ import { KernelEvent } from '@/lib/kernel/events'
 import { staffConsentAttestation } from '@/lib/contact-pipeline/staff-consent-attestation'
 import { processKernelEvent } from '@/lib/kernel/notification-engine'
 import { createServiceClient } from '@/lib/supabase/service'
-import { calculateFuzzyMatch } from '@/lib/lead-pipeline/fuzzy-matcher'
+import { calculateFuzzyMatch, foldNameForMatch } from '@/lib/lead-pipeline/fuzzy-matcher'
 import { calculateLeadScore } from '@/lib/lead-governance/multi-factor-scorer'
 import { resolveAgentForContact } from '@/lib/lead-assignment/contact-assignment'
 import { mergeIdentityFields } from '@/lib/data-steward/field-steward'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
 import { recruitContactRefusal } from '@/lib/recruiting/stale-recruit-policy'
 // WAVE 159 (lane 159T, OC-14/OC-16): THE ONE contact-type mapping (pure) — four types, persona, tags, never a vendor/recruit.
-import { classifyContactType } from '@/lib/contact-types'
+import { classifyContactType, lifetimeTypeWriteVerdict, canonicalContactType, LIFETIME_CUSTOMER_TYPE } from '@/lib/contact-types'
 // PURE — no server-only, no SCHEMA_SNAPSHOT at module scope (see that file's
 // own header note) — safe as a static import into this shared pipeline file.
 import { localeToElevenLabsLanguage } from '@/lib/video/multilingual-reel'
@@ -278,6 +278,15 @@ export interface CaptureContactOptions {
    * caller counts it and echoes nothing of the other contact.
    */
   mayMerge?: (existingContactId: string) => Promise<boolean>
+  /**
+   * Wave 159 Dec 22 (lane RF, owner §6: "When the verdict is ambiguous or unresolved, a valid form or direct-book referral still
+   * creates its assigned Contact"). What a REFUSED candidate read does: 'refuse' (the default — every caller that has not opted
+   * in keeps the fail-closed throw: an import row is counted failed and kept in error_details, a staff add is retried by the
+   * person) or 'create' — the consented intake and the direct-book referral: the contact is created, NOTHING is merged, the
+   * verdict is recorded as `unresolved` (contacts.metadata.identity_review) and the Data Steward is told to retry the check.
+   * "Nobody checked" never becomes "no match": it becomes a durable, named exception.
+   */
+  onIdentityUnresolved?: 'refuse' | 'create'
 }
 
 /** The `code` on the error captureContact throws when `mayMerge` withholds a merge (nothing was written). */
@@ -293,6 +302,9 @@ export interface CaptureContactResult {
   personId?: string | null
   /** The normalised identity the person was resolved on — for the caller's own evidence stamp. */
   personIdentity?: NormalizedPersonIdentity | null
+  /** Wave 159 Dec 22 (lane RF): the identity verdict the capture acted on (bestCaptureMatch) — `ambiguous` means a NEW contact was
+   *  created beside possible duplicates (candidateIds, recorded as an identity review); absent on the lead-conversion fast path. */
+  identity?: { verdict: IdentityVerdict; reasons: string[]; candidateIds: string[] }
 }
 
 // ─── Person identity evidence (wave 102.1, lane 102E) ─────────────────────────
@@ -343,33 +355,51 @@ async function recordCapturePersonEvidence(
 // PURE — the identity keys a capture dedupes on: the normalised email, and the phone's digit forms. contacts.phone_digits
 // is GENERATED as regexp_replace(phone, '\D', '', 'g') (lib/application/lead-application-service.ts, m488), so a number
 // stored as "+1 (555) 123-4567" holds "15551234567" and one stored as "555-123-4567" holds "5551234567": both forms are asked.
-function captureIdentityKeys(p: { email?: string | null; phone?: string | null }): { email: string | null; phoneDigits: string[] } {
+// Wave 159 Dec 22 (lane RF, owner §6): BOTH phones of the incoming person are keys — "use both phone numbers and normalized email
+// to gather possible matches" — and each phone is asked in every stored digit form.
+function captureIdentityKeys(p: { email?: string | null; phone?: string | null; phone_secondary?: string | null }): { email: string | null; phoneDigits: string[]; tens: string[] } {
   const email = (p.email ?? '').trim().toLowerCase() || null
-  const all = (p.phone ?? '').replace(/\D/g, '')
-  const ten = all.length === 11 && all.startsWith('1') ? all.slice(1) : all
-  const phoneDigits = ten.length >= 10 ? [...new Set([ten, `1${ten}`, all])] : []
-  return { email, phoneDigits }
+  const phoneDigits: string[] = []
+  const tens: string[] = []
+  for (const raw of [p.phone, p.phone_secondary]) {
+    const all = String(raw ?? '').replace(/\D/g, '')
+    const ten = all.length === 11 && all.startsWith('1') ? all.slice(1) : all
+    if (ten.length >= 10) { phoneDigits.push(ten, `1${ten}`, all); if (ten.length === 10) tens.push(ten) }
+  }
+  return { email, phoneDigits: [...new Set(phoneDigits)], tens: [...new Set(tens)] }
 }
 
 /**
- * The tenant's existing contacts that share an identity key with the capture. SEPARATE `.ilike` / `.in` / `.eq` reads instead
- * of one `.or("email.eq.<raw>,phone.eq.<raw>")` string: a public form's raw email or phone spliced into the or-grammar is a
- * filter INJECTION (a value carrying `,id.not.is.null` widened the match to the whole tenant, and the fuzzy scorer then merged
- * the submission into whichever contact scored best). FAIL CLOSED: a refused read THROWS — "nobody checked" must never become
- * "no match" and a second contact for a person already in the book (the defect lib/kernel/open-house.ts guarded against).
+ * The tenant's existing contacts that share an identity key with the capture — CANDIDATES, never a verdict (bestCaptureMatch
+ * decides). SEPARATE `.ilike` / `.in` / `.eq` reads instead of one `.or("email.eq.<raw>,phone.eq.<raw>")` string: a public form's
+ * raw email or phone spliced into the or-grammar is a filter INJECTION (a value carrying `,id.not.is.null` widened the match to
+ * the whole tenant, and the fuzzy scorer then merged the submission into whichever contact scored best). FAIL CLOSED: a refused
+ * read THROWS — "nobody checked" must never become "no match" and a second contact for a person already in the book (the defect
+ * lib/kernel/open-house.ts guarded against).
+ * Wave 159 Dec 22 (lane RF, IR-07): the incoming SECOND phone is a key too, and the stored contacts.phone_secondary is searched
+ * (it has no digits column: an in-order digit pattern narrows it and the ten digits are confirmed here — the open-lead finder's way).
  */
-export async function findCaptureCandidates(supabase: CaptureClient, brokerageId: string, p: { email?: string | null; phone?: string | null }): Promise<Array<Record<string, any>>> {
+export async function findCaptureCandidates(supabase: CaptureClient, brokerageId: string, p: { email?: string | null; phone?: string | null; phone_secondary?: string | null }): Promise<Array<Record<string, any>>> {
   const keys = captureIdentityKeys(p)
   const byId = new Map<string, Record<string, any>>()
-  const reads: Array<{ what: string; q: any }> = []
+  const reads: Array<{ what: string; q: any; confirm?: (row: Record<string, any>) => boolean }> = []
   if (keys.email) reads.push({ what: 'email', q: supabase.from('contacts').select('*').eq('brokerage_id', brokerageId).ilike('email', keys.email.replace(/[\\%_]/g, (c) => `\\${c}`)) })
   if (keys.phoneDigits.length) reads.push({ what: 'phone_digits', q: supabase.from('contacts').select('*').eq('brokerage_id', brokerageId).in('phone_digits', keys.phoneDigits) })
-  if ((p.phone ?? '').trim()) reads.push({ what: 'phone', q: supabase.from('contacts').select('*').eq('brokerage_id', brokerageId).eq('phone', (p.phone ?? '').trim()) })
+  for (const raw of [...new Set([(p.phone ?? '').trim(), (p.phone_secondary ?? '').trim()].filter(Boolean))]) {
+    reads.push({ what: 'phone', q: supabase.from('contacts').select('*').eq('brokerage_id', brokerageId).eq('phone', raw) })
+  }
+  for (const d of keys.tens) {
+    reads.push({
+      what: 'phone_secondary',
+      q: supabase.from('contacts').select('*').eq('brokerage_id', brokerageId).ilike('phone_secondary', `%${d.split('').join('%')}`),
+      confirm: (row) => tenDigitPhone(row.phone_secondary) === d,
+    })
+  }
   for (const r of reads) {
     const { data, error } = await r.q.limit(25)
     if (error) throw new Error(`Contact dedupe read (${r.what}) refused — nothing was created: ${error.message}`)
     for (const row of (data ?? []) as Array<Record<string, any>>) {
-      if (row?.id && !row.deleted_at) byId.set(row.id, row)
+      if (row?.id && !row.deleted_at && (!r.confirm || r.confirm(row))) byId.set(row.id, row)
     }
   }
   return [...byId.values()]
@@ -502,10 +532,20 @@ export async function captureContact(
         : 'An agent-recruiting candidate is not a consumer contact — the Recruiting Manager keeps them. Nothing was created.',
     )
   }
-  const typeTags = typing.tags
+  // ── WAVE 159 (lane CV — owner §3, 2026-12-22): LIFETIME IS CONFERRED BY A VERIFIED CLOSE, NEVER BY A DOOR ─────────────
+  // "lifetime_customer means a past client with completed business evidence." A door can be ASKED for Lifetime Customer — a
+  // form's "past client", an imported CRM label, the CRM's own add — but no door holds that evidence: the type is written,
+  // with lifecycle_state, by the verified-close writers alone (lib/kernel/lifetime-conversion.ts, lib/application/
+  // listing-lifecycle.ts). So the request is declined here for every capture: the person's row is KEPT, the type is left
+  // unset ("Type not set" — never a guessed buyer), LIFETIME_REVIEW_TAG flags it for a person on a new row, and the reason
+  // rides the notes on a create and on a merge (the merge fills an empty type only, so it can no longer fill this one).
+  // A relationship spelling ("friend", "sphere", "agent") already lands as a TAG with no type above — it never reaches here.
+  const lifetimeAsk = lifetimeTypeWriteVerdict({ requested: typing.type, current: null, tags: typing.tags })
+  const typeTags = lifetimeAsk.declined ? [...typing.tags, lifetimeAsk.declined.tag] : typing.tags
+  const lifetimeDeclineNote = lifetimeAsk.declined ? `Asked to file as Lifetime Customer — not set: ${lifetimeAsk.declined.reason}` : null
   params = {
     ...params,
-    contact_type: typing.type,
+    contact_type: lifetimeAsk.type,
     contact_persona: params.contact_persona ?? typing.persona ?? null,
   }
 
@@ -585,7 +625,7 @@ export async function captureContact(
           : null,
         isa_reengage_allowed: params.isa_reengage_allowed ?? true,
         dnc_status: false,
-        notes: [params.fromLeadId ? `Promoted from lead ${params.fromLeadId}` : null, params.notes ?? null]
+        notes: [params.fromLeadId ? `Promoted from lead ${params.fromLeadId}` : null, params.notes ?? null, lifetimeDeclineNote]
           .filter(Boolean).join('\n') || undefined,
         ...(params.language || params.metadata ? { metadata: { ...(params.metadata ?? {}), ...(params.language ? { captured_language: params.language } : {}) } } : {}),
       })
@@ -616,20 +656,32 @@ export async function captureContact(
   }
 
   // ── Dedup — only for direct public-form captures ─────────────────────────
-  const candidates = await findCaptureCandidates(supabase, params.brokerageId, params)
+  let candidates: Array<Record<string, any>> | null
+  let unresolvedReason: string | null = null
+  try {
+    candidates = await findCaptureCandidates(supabase, params.brokerageId, params)
+  } catch (e) {
+    if (opts.onIdentityUnresolved !== 'create') throw e
+    candidates = null
+    unresolvedReason = e instanceof Error ? e.message : String(e)
+  }
 
-  // ── Score each candidate — THE same-person verdict (bestCaptureMatch, at the end of this file) ──────────────────────
-  // The scoring loop that stood here moved there unchanged (wave 159 round QZ), so a referral landing asks the SAME
-  // question before it points at an existing contact (lib/referrals/referral-record.ts landReferredPerson).
-  const { id: bestId, score: bestScore } = bestCaptureMatch(candidates, params)
+  // ── THE same-person verdict (bestCaptureMatch, at the end of this file) ──────────────────────────────────────────────
+  // The scoring loop that stood here moved there (wave 159 round QZ), so a referral landing asks the SAME question before it
+  // points at an existing contact (lib/referrals/referral-record.ts landReferredPerson). Wave 159 Dec 22 (lane RF, owner §6):
+  // the verdict is an evidence model — match | new | ambiguous | unresolved — and only `match` merges. An AMBIGUOUS person (a
+  // shared email under conflicting names, several plausible records) is still created — a valid capture is never lost — with
+  // a candidate link on the new contact and an identity exception for the Data Steward; nothing is merged onto a guess.
+  const identity = bestCaptureMatch(candidates, params)
+  const { id: bestId, score: bestScore } = identity
 
   // ── MERGE path ───────────────────────────────────────────────────────────
-  if (bestId !== null && bestScore >= DEDUP_THRESHOLD) {
+  if (bestId !== null && identity.verdict === 'match') {
     // R2B-06: a caller without write reach over the match does not merge onto it (fail closed: a reach check that throws withholds).
     if (opts.mayMerge && !(await opts.mayMerge(bestId).catch(() => false))) {
       throw Object.assign(new Error('This person is already in the brokerage, on a record you cannot edit — not merged.'), { code: CAPTURE_MERGE_WITHHELD })
     }
-    const existing = candidates.find((x) => x.id === bestId)
+    const existing = (candidates ?? []).find((x) => x.id === bestId)
 
     // Resolve agent to assign on merge if existing contact has none.
     // agents.id (NOT users.id) — contacts.agent_id is agents.id.
@@ -725,6 +777,8 @@ export async function captureContact(
     const noteAdditions = [
       ...(allConflicts.length ? [`[merge ${new Date().toISOString().slice(0, 10)} via ${params.source}] ${allConflicts.join('; ')}`] : []),
       ...(params.notes ? [params.notes] : []),
+      // A merge onto a person ALREADY stored as a lifetime customer needs no note — the type is theirs; only an unproven ask is said.
+      ...(lifetimeDeclineNote && canonicalContactType(existing?.contact_type ?? null) !== LIFETIME_CUSTOMER_TYPE ? [lifetimeDeclineNote] : []),
     ]
     const mergedNotes = [existing?.notes, ...noteAdditions].filter(Boolean).join('\n')
 
@@ -794,7 +848,7 @@ export async function captureContact(
     // already known; the welcome ledger (agent_client_messages, ensureClientWelcome) and the portal invite belong to the
     // contact's creation, which already happened.
     const mergedPerson = await recordCapturePersonEvidence(supabase, params, bestId, 'merged', bestScore)
-    return { contactId: mergedId, action: 'merged', ...mergedPerson }
+    return { contactId: mergedId, action: 'merged', ...mergedPerson, identity: { verdict: identity.verdict, reasons: identity.reasons, candidateIds: identity.candidateIds } }
   }
 
   // ── CREATE path ──────────────────────────────────────────────────────────
@@ -851,7 +905,7 @@ export async function captureContact(
       mailing_city: params.mailing_city ?? null,
       mailing_state: params.mailing_state ?? null,
       mailing_zip: params.mailing_zip ?? null,
-      ...(params.notes ? { notes: params.notes } : {}),
+      ...(params.notes || lifetimeDeclineNote ? { notes: [params.notes ?? null, lifetimeDeclineNote].filter(Boolean).join('\n') } : {}),
       ...(params.contact_type ? { contact_type: params.contact_type } : {}),
       ...(typeTags.length ? { tags: typeTags } : {}),
       ...(params.lead_temperature ? { lead_temperature: params.lead_temperature } : {}),
@@ -974,8 +1028,19 @@ export async function captureContact(
     await bestEffortEffect('portal welcome video', () => welcomeVideo(supabase, { contactId, agentId: agentIdForVideo, brokerageId: params.brokerageId, origin: params.welcomeOrigin }))
   }
 
+  // AN AMBIGUOUS PERSON (lane RF, owner §6): the contact stands, the possible duplicates are LINKED as candidates and the Data
+  // Steward is told — never merged, never closed, and the other record's details never echoed (ids only).
+  if (identity.verdict === 'ambiguous' || identity.verdict === 'unresolved') {
+    if (unresolvedReason) console.warn(`[captureContact] identity unresolved — contact ${contactId} created, nothing merged: ${unresolvedReason}`)
+    const review = await recordIdentityReview(supabase, {
+      brokerageId: params.brokerageId, entity: { type: 'contact', id: contactId }, verdict: identity.verdict, reasons: identity.reasons,
+      candidates: identity.candidateIds.map((id) => ({ type: 'contact' as const, id })), source: String(params.source ?? 'capture'),
+    })
+    for (const w of review.warnings) console.warn(`[captureContact] ${w}`)
+  }
+
   const createdPerson = await recordCapturePersonEvidence(supabase, params, contactId, 'created', 1)
-  return { contactId, action: 'created', ...createdPerson }
+  return { contactId, action: 'created', ...createdPerson, identity: { verdict: identity.verdict, reasons: identity.reasons, candidateIds: identity.candidateIds } }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -1183,6 +1248,10 @@ function tenDigitPhone(p: string | null | undefined): string | null {
  * referred_lead_id now names the contact too, so the referral pipeline follows the person. Two callers: the consented
  * capture's step (b) below (a lead who fills out a form), and lib/referrals/referral-record.ts promoteReferralLeadOnDirectContact (a referred lead who
  * contacts the agent directly). A refusal is a warning; it never throws and never undoes the contact.
+ * CALLERS PASS ONLY CONFIRMED LEADS (wave 159 Dec 22, lane RF): every caller asks THE identity verdict first
+ * (confirmOpenLeadsForPerson / bestCaptureMatch) — this loop closes what it is given and never judges identity itself.
+ * BOTH PHONES CARRIED (owner §5 step 3, "history and both phones carried"): a phone the lead holds and the contact does not is
+ * filled onto the contact — fill-if-empty only, never overwriting an identifier the contact already holds.
  */
 export async function closeLeadsOntoContact(
   svc: IntakeClient,
@@ -1202,14 +1271,128 @@ export async function closeLeadsOntoContact(
     const { error } = await svc.from('referrals').update({ referred_contact_id: input.contactId })
       .eq('brokerage_id', input.brokerageId).eq('referred_lead_id', leadId).is('referred_contact_id', null)
     if (error) out.warnings.push(`referral for lead ${leadId} not re-pointed at the contact: ${error.message}`)
+    out.warnings.push(...await carryLeadPhonesOntoContact(svc, { brokerageId: input.brokerageId, contactId: input.contactId, leadId }))
   }
   return out
 }
 
+/** Fill-if-empty: the closed lead's phones land on the contact's empty phone slots (the primary first). Warnings only. */
+async function carryLeadPhonesOntoContact(svc: IntakeClient, p: { brokerageId: string; contactId: string; leadId: string }): Promise<string[]> {
+  const { data: lead, error: leadErr } = await svc.from('leads').select('phone, phone_secondary').eq('id', p.leadId).eq('brokerage_id', p.brokerageId).maybeSingle()
+  if (leadErr) return [`lead ${p.leadId} phones not carried (lead read refused: ${leadErr.message})`]
+  const { data: contact, error: cErr } = await svc.from('contacts').select('phone, phone_secondary').eq('id', p.contactId).eq('brokerage_id', p.brokerageId).maybeSingle()
+  if (cErr) return [`lead ${p.leadId} phones not carried (contact read refused: ${cErr.message})`]
+  if (!lead || !contact) return []
+  const l = lead as { phone?: string | null; phone_secondary?: string | null }
+  const c = contact as { phone?: string | null; phone_secondary?: string | null }
+  const held = new Set([tenDigitPhone(c.phone), tenDigitPhone(c.phone_secondary)].filter((d): d is string => !!d))
+  const incoming = [l.phone, l.phone_secondary].filter((x): x is string => !!String(x ?? '').trim() && !!tenDigitPhone(x) && !held.has(tenDigitPhone(x)!))
+  const patch: Record<string, string> = {}
+  for (const ph of incoming) {
+    if (!String(c.phone ?? '').trim() && !patch.phone) patch.phone = ph
+    else if (!String(c.phone_secondary ?? '').trim() && !patch.phone_secondary) patch.phone_secondary = ph
+  }
+  if (!Object.keys(patch).length) return []
+  const { data: rows, error } = await svc.from('contacts').update(patch).eq('id', p.contactId).eq('brokerage_id', p.brokerageId).select('id')
+  if (error) return [`lead ${p.leadId} phones not carried onto the contact: ${error.message}`]
+  if (!Array.isArray(rows) || rows.length === 0) return [`lead ${p.leadId} phones not carried: the contact update matched no row`]
+  return []
+}
+
 /**
- * THE C2 MATCH — the OPEN leads (contact_id NULL) in this brokerage that are THIS person, so a lead who fills out a form is
- * closed onto the contact (owner, 2026-12-21: "when a lead fills out one of the forms, they should be classified as a
- * contact not a lead"; 2026-12: "phones should be included if they both are listed").
+ * THE CONFIRMED OPEN LEADS of a person — the C2 finder narrows (findOpenLeadsForPerson: every email, both phones, either side),
+ * then THE identity verdict judges each candidate against the person (judgeSamePerson). Wave 159 Dec 22 (lane RF, owner §6):
+ * the finder used to BE the verdict, so a household member who shared the phone had their lead closed onto someone else.
+ *   matched   — each lead whose evidence says it IS this person (closable);
+ *   ambiguous — possible duplicates (a shared email under conflicting names, a phone with no name to compare) — linked for
+ *               review, never closed;
+ *   unresolved — a candidate read was refused: nothing is confirmed and nothing may be closed on it.
+ * Leads judged a different person (a shared phone under another name) appear in neither list — they stay open, untouched.
+ */
+export async function confirmOpenLeadsForPerson(
+  svc: IntakeClient,
+  input: { brokerageId: string; person: IdentityPerson; emails?: ReadonlyArray<string | null | undefined>; phones?: ReadonlyArray<string | null | undefined> },
+): Promise<{ matched: string[]; ambiguous: string[]; unresolved: boolean; warnings: string[] }> {
+  const out = { matched: [] as string[], ambiguous: [] as string[], unresolved: false, warnings: [] as string[] }
+  const found = await findOpenLeadsForPerson(svc, {
+    brokerageId: input.brokerageId,
+    emails: [input.person.email, ...(input.emails ?? [])],
+    phones: [input.person.phone, input.person.phone_secondary, ...(input.phones ?? [])],
+  })
+  out.warnings.push(...found.warnings)
+  if (found.warnings.some((w) => /refused/.test(w))) out.unresolved = true
+  if (found.ids.length === 0) return out
+  const { data: rows, error } = await svc.from('leads').select('id, first_name, last_name, email, phone, phone_secondary')
+    .eq('brokerage_id', input.brokerageId).is('contact_id', null).in('id', found.ids)
+  if (error) { out.unresolved = true; out.warnings.push(`open-lead identity read refused (no lead closed): ${error.message}`); return out }
+  for (const row of (rows ?? []) as Array<Record<string, any>>) {
+    const j = judgeSamePerson(input.person, row)
+    if (j.verdict === 'match') out.matched.push(String(row.id))
+    else if (j.verdict === 'ambiguous') out.ambiguous.push(String(row.id))
+  }
+  if (out.unresolved) { out.ambiguous.push(...out.matched); out.matched = [] }
+  return out
+}
+
+/**
+ * AN IDENTITY REVIEW — the Data Steward's exception for a person the verdict could not settle (ambiguous / unresolved). The
+ * candidate link rides the CONTACT's own metadata (`identity_review`: verdict, reasons, candidate ids, source, when) and the
+ * exception is published on the governed bus (identity_review_escalated, data_steward → ai_isa: the Arbiter clarifies before
+ * any outreach). IDS ONLY — never another person's name, email or phone (IR-L1). Best-effort: a refusal is a warning.
+ */
+export async function recordIdentityReview(
+  svc: CaptureClient,
+  p: {
+    brokerageId: string
+    entity: { type: 'contact' | 'lead'; id: string }
+    verdict: 'ambiguous' | 'unresolved'
+    reasons: string[]
+    candidates: Array<{ type: 'contact' | 'lead'; id: string }>
+    source: string
+  },
+): Promise<{ signalId: string | null; warnings: string[] }> {
+  const warnings: string[] = []
+  const review = { verdict: p.verdict, reasons: p.reasons, candidates: p.candidates, source: p.source, recorded_at: new Date().toISOString() }
+  if (p.entity.type === 'contact') {
+    try {
+      const { data: row, error } = await svc.from('contacts').select('metadata').eq('id', p.entity.id).eq('brokerage_id', p.brokerageId).maybeSingle()
+      if (error) warnings.push(`identity review not linked on the contact (read refused: ${error.message})`)
+      else if (row) {
+        const prior = ((row as { metadata?: Record<string, unknown> | null }).metadata ?? {}) as Record<string, unknown>
+        const { data: up, error: upErr } = await svc.from('contacts').update({ metadata: { ...prior, identity_review: review } })
+          .eq('id', p.entity.id).eq('brokerage_id', p.brokerageId).select('id')
+        if (upErr) warnings.push(`identity review not linked on the contact: ${upErr.message}`)
+        else if (!Array.isArray(up) || up.length === 0) warnings.push('identity review not linked: the contact update matched no row')
+      }
+    } catch (e) {
+      warnings.push(`identity review link threw: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  let signalId: string | null = null
+  try {
+    const { publishManagerSignal } = await import('@/lib/kernel/manager-signals')
+    const sig = await publishManagerSignal({
+      brokerageId: p.brokerageId, fromManager: 'data_steward', toManager: 'ai_isa', signalType: 'identity_review_escalated',
+      message: p.verdict === 'unresolved'
+        ? 'Identity could not be checked (a record read was refused) — the intake is kept; nothing was merged or closed. Retry the check before any outreach.'
+        : `Possible duplicate person (${p.candidates.length} candidate record${p.candidates.length === 1 ? '' : 's'}) — kept separate; nothing was merged or closed. Clarify before outreach; never reveal the other record.`,
+      entityType: p.entity.type, entityId: p.entity.id, contactId: p.entity.type === 'contact' ? p.entity.id : null,
+      payload: review,
+    }, svc as never)
+    signalId = sig.ok ? sig.signalId ?? null : null
+    if (!sig.ok) warnings.push(`identity review not published: ${sig.reason ?? 'unknown'}`)
+  } catch (e) {
+    warnings.push(`identity review publish threw: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  return { signalId, warnings }
+}
+
+/**
+ * THE C2 CANDIDATE FINDER — the OPEN leads (contact_id NULL) in this brokerage that share an email or a phone with the person,
+ * so a lead who fills out a form can be closed onto the contact (owner, 2026-12-21: "when a lead fills out one of the forms, they
+ * should be classified as a contact not a lead"; 2026-12: "phones should be included if they both are listed"). CANDIDATES ONLY
+ * (wave 159 Dec 22, lane RF, owner §6: "Finding a candidate is distinct from proving that the record refers to the same
+ * person"): nothing closes on this list — confirmOpenLeadsForPerson above asks the identity verdict of each.
  *   - email: case-insensitive (the contact dedupe's own escape), confirmed exactly here;
  *   - phone: leads.phone_digits is a GENERATED all-digits column, so "+1 555…" is stored as 11 digits — both forms match;
  *   - the lead's phone_secondary has no digits column: an in-order digit pattern narrows it and the digits are confirmed here.
@@ -1323,13 +1506,14 @@ export async function captureConsentedContact(
           tcpa_consent_text: phoneGrant?.text ?? null,
           tcpa_consent_source: phoneGrant ? (params.intake.consentSource ?? String(params.source)) : null,
           tcpa_consent_ip: phoneGrant && typeof params.intake.evidence?.ip === 'string' ? (params.intake.evidence.ip as string) : null,
-        }, { client: svc, effects: opts.effects })
+        }, { client: svc, effects: opts.effects, onIdentityUnresolved: 'create' })
       } catch (e) {
         return { ...base, refused: 'capture_failed' as const, reason: e instanceof Error ? e.message : String(e), idempotencyKey }
       }
       const done = await completeConsentedIntake(svc, {
         brokerageId: params.brokerageId, contactId: captured.contactId, action: captured.action,
         personId: captured.personId ?? null, agentId: params.ownerAgentId ?? null,
+        firstName: params.first_name ?? null, lastName: params.last_name ?? null, identityVerdict: captured.identity?.verdict ?? null,
         email: params.email ?? null, phone: params.phone ?? null,
         source: params.intake.consentSource ?? String(params.source), consents: params.consents, intake: { ...params.intake, capturedAt }, idempotencyKey,
         creatorUserId: params.creatorUserId ?? null,
@@ -1520,6 +1704,11 @@ async function completeConsentedIntake(
     personId?: string | null
     /** agents.id of the owner, when known (the consent row's agent_id). */
     agentId?: string | null
+    /** Wave 159 Dec 22 (lane RF): the submitted name — the identity verdict's fallback when the contact read is refused. */
+    firstName?: string | null
+    lastName?: string | null
+    /** The capture's own identity verdict — `unresolved` (its candidate read was refused) closes NO lead (IR-X1). */
+    identityVerdict?: IdentityVerdict | null
     email?: string | null
     phone?: string | null
     source: string
@@ -1578,22 +1767,37 @@ async function completeConsentedIntake(
   //     leads.contact_id + converted_at through THE one link writer (history-carry), then deactivateLead. From here the lead
   //     table is provenance only; every lead-keyed sender already refuses a row with contact_id (conversion-finality).
   //     Owner ruling 2026-12-21: "when a lead fills out one of the forms, they should be classified as a contact not a lead".
-  //     The person is matched by EVERY email and phone the captured contact now holds (the merged row, not only this form's
-  //     fields) against both phones of the lead — findOpenLeadsForPerson below.
-  try {
-    const { data: held, error: heldErr } = await svc.from('contacts').select('email, phone, phone_secondary')
+  //     The person's CANDIDATE leads are gathered by EVERY email and phone the captured contact now holds (the merged row, not
+  //     only this form's fields) against both phones of the lead — findOpenLeadsForPerson. Wave 159 Dec 22 (lane RF, owner §6:
+  //     "Correct the unresolved form path that closes another household member's Lead on phone equality alone"): a candidate is
+  //     closed only when THE identity verdict says it is this person (confirmOpenLeadsForPerson → judgeSamePerson). A household
+  //     member sharing the phone under another name keeps an open lead; a possible duplicate is linked for review, never closed.
+  if (input.identityVerdict === 'unresolved') {
+    out.warnings.push('identity unresolved (the contact dedupe read was refused) — no lead closed; the Data Steward retries the check')
+  } else try {
+    const { data: held, error: heldErr } = await svc.from('contacts').select('first_name, last_name, email, phone, phone_secondary')
       .eq('id', input.contactId).eq('brokerage_id', input.brokerageId).maybeSingle()
     if (heldErr) out.warnings.push(`contact identifiers read refused (matching on this form's fields only): ${heldErr.message}`)
-    const h = (held ?? {}) as { email?: string | null; phone?: string | null; phone_secondary?: string | null }
-    const match = await findOpenLeadsForPerson(svc, {
+    const h = (held ?? {}) as { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null; phone_secondary?: string | null }
+    const confirmed = await confirmOpenLeadsForPerson(svc, {
       brokerageId: input.brokerageId,
+      person: { first_name: h.first_name ?? input.firstName ?? null, last_name: h.last_name ?? input.lastName ?? null, email: h.email ?? input.email ?? null, phone: h.phone ?? input.phone ?? null, phone_secondary: h.phone_secondary ?? null },
       emails: [input.email, h.email],
       phones: [input.phone, h.phone, h.phone_secondary],
     })
-    out.warnings.push(...match.warnings)
-    const closed = await closeLeadsOntoContact(svc, { brokerageId: input.brokerageId, contactId: input.contactId, leadIds: match.ids })
+    out.warnings.push(...confirmed.warnings)
+    const closed = await closeLeadsOntoContact(svc, { brokerageId: input.brokerageId, contactId: input.contactId, leadIds: confirmed.matched })
     out.warnings.push(...closed.warnings)
     out.leadsClosed.push(...closed.closed)
+    if (confirmed.ambiguous.length || confirmed.unresolved) {
+      const review = await recordIdentityReview(svc, {
+        brokerageId: input.brokerageId, entity: { type: 'contact', id: input.contactId },
+        verdict: confirmed.unresolved ? 'unresolved' : 'ambiguous',
+        reasons: confirmed.unresolved ? ['open_lead_read_refused', 'no_lead_closed'] : ['possible_duplicate_open_lead', 'no_lead_closed'],
+        candidates: confirmed.ambiguous.map((id) => ({ type: 'lead' as const, id })), source: input.source,
+      })
+      out.warnings.push(...review.warnings)
+    }
   } catch (e) {
     out.warnings.push(`lead closure threw (contact unaffected): ${e instanceof Error ? e.message : String(e)}`)
   }
@@ -1744,45 +1948,119 @@ export async function queueContactEnrichmentAndScore(params: {
 }
 
 /**
- * THE capture's same-person verdict — the candidate a capture MERGES onto. Moved here unchanged from captureContact's dedup
- * loop (wave 159 round QZ) so a referral landing asks the same question: the Vercel review on bf3da4526 found
- * landReferredPerson pointing a referral at whichever contact shared ANY key — a household phone shared with a spouse sent
- * the referral to the spouse and never landed the referred person.
- * EXACT EMAIL IS THE SAME PERSON (wave 148): a returning person who typed a different phone (or a nickname) scored below the
- * fuzzy threshold on email alone and got a SECOND contact carrying the same email. A same-tenant exact email match is a merge;
- * the differing phone / name is kept as a conflict note by the lossless merge, never dropped. Otherwise the fuzzy name + email +
- * phone score decides at DEDUP_THRESHOLD — a shared phone alone, under another name and email, is not the same person.
- * Phones are compared on their last ten digits (wave 148): "+1 512 555 0100" and "(512) 555-0100" are one number.
+ * THE IDENTITY VERDICT — the Data Steward's one same-person decision for every intake path (wave 159 Dec 22, lane RF, owner §6).
+ * Callers: captureContact's dedup (every form, QR, widget, import, staff add), the referral landing and the direct-book referral
+ * workflow (lib/referrals/referral-record.ts), the form-to-Contact lead closure (confirmOpenLeadsForPerson), and the inbound
+ * direct-inquiry promotion. HISTORY: moved here from captureContact's dedup loop (wave 159 round QZ) after the Vercel review on
+ * bf3da4526 found a referral pointed at whichever contact shared ANY key (a household phone sent it to the spouse); the wave-148
+ * exact-email rule lived here as a score floor. That fuzzy score at DEDUP_THRESHOLD was a single number that (a) REJECTED the
+ * owner's corroborated alternate-email case (same full name + same phone, a new email scored 0.65) and (b) ACCEPTED a shared
+ * email under conflicting names. It is replaced by an EVIDENCE MODEL; the score is kept only as the match's evidence strength.
+ *
+ * PER CANDIDATE (judgeSamePerson) — names folded to their letters (foldNameForMatch: "José" = "Jose"; a hyphenated or married
+ * surname that keeps one of the names is compatible), emails case-insensitive, phones on ten digits across BOTH phone fields:
+ *   - a unique email with no conflicting name                                  → match
+ *   - the same email under a different first name                              → ambiguous (household / shared address)
+ *   - the same email, same first name, a changed surname, and a shared phone   → match (surname change corroborated)
+ *   - the same full name + a shared phone, email different or missing          → match (corroborated alternate email)
+ *   - a shared phone under a different first name                              → new (a separate household member)
+ *   - a shared phone with nothing else to compare (no name, or only a first name) → ambiguous (uncorroborated)
+ *   - nothing shared                                                           → new
+ * OVER CANDIDATES (bestCaptureMatch): exactly one match and no other plausible record → match; several plausible records →
+ * ambiguous; a refused candidate read (candidates === null) → unresolved; otherwise new. One exception, for a sender known only
+ * by a phone (an inbound text): a phone held by exactly ONE record is that record (phone_only_single_holder) — a phone shared by
+ * two records is ambiguous (owner: "authenticated provider ingress is not proof that a shared sender number uniquely identifies
+ * a person"). No threshold, no protected trait, no name origin: the judgement reads first_name, last_name, email, phone and
+ * phone_secondary and nothing else. `samePerson` (verdict === 'match') is kept for callers that ask a yes/no.
  */
-export function bestCaptureMatch(
-  candidates: Array<Record<string, any>>,
-  incoming: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null },
-): { id: string | null; score: number; samePerson: boolean } {
-  const incomingKeys = captureIdentityKeys(incoming)
-  let bestId: string | null = null
-  let bestScore = 0
-  const ten = (p: string | null | undefined) => { const d = String(p ?? '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : d }
-  for (const c of candidates) {
-    const result = calculateFuzzyMatch(
-      {
-        first_name: incoming.first_name ?? '',
-        last_name: incoming.last_name ?? '',
-        email: incoming.email ?? '',
-        phone: ten(incoming.phone),
-      },
-      {
-        first_name: c.first_name ?? '',
-        last_name: c.last_name ?? '',
-        email: c.email ?? '',
-        phone: ten(c.phone),
-      },
-    )
-    const exactEmail = !!incomingKeys.email && String(c.email ?? '').trim().toLowerCase() === incomingKeys.email
-    const score = exactEmail ? Math.max(result.score, DEDUP_THRESHOLD) : result.score
-    if (score > bestScore) {
-      bestScore = score
-      bestId = c.id
-    }
+export type IdentityVerdict = 'match' | 'new' | 'ambiguous' | 'unresolved'
+export interface IdentityPerson {
+  first_name?: string | null
+  last_name?: string | null
+  email?: string | null
+  phone?: string | null
+  phone_secondary?: string | null
+}
+export interface CaptureMatch {
+  /** The matched record (verdict 'match' only). */
+  id: string | null
+  /** The match's evidence strength (fuzzy name + email + phone, floored at the merge threshold for a match); 0 otherwise. */
+  score: number
+  samePerson: boolean
+  verdict: IdentityVerdict
+  reasons: string[]
+  /** The plausible records behind an `ambiguous` verdict (ids only — never their details). */
+  candidateIds: string[]
+}
+
+type NameRelation = 'same' | 'partial' | 'surname_differs' | 'conflict' | 'unknown'
+function nameTokens(v: string | null | undefined): string[] { return foldNameForMatch(v).split(' ').filter(Boolean) }
+function nameRelation(a: IdentityPerson, b: IdentityPerson): NameRelation {
+  const af = nameTokens(a.first_name), bf = nameTokens(b.first_name)
+  if (!af.length || !bf.length) return 'unknown'
+  if (af[0] !== bf[0]) return 'conflict'
+  const al = nameTokens(a.last_name), bl = nameTokens(b.last_name)
+  if (!al.length || !bl.length) return 'partial'
+  const subset = (x: string[], y: string[]) => x.every((t) => y.includes(t))
+  return subset(al, bl) || subset(bl, al) ? 'same' : 'surname_differs'
+}
+function personPhones(p: IdentityPerson): Set<string> {
+  return new Set([tenDigitPhone(p.phone), tenDigitPhone(p.phone_secondary)].filter((d): d is string => !!d))
+}
+
+/** PURE — one candidate judged against the incoming person (see the verdict's header for the table). */
+function judgeSamePerson(incoming: IdentityPerson, candidate: IdentityPerson): { verdict: 'match' | 'new' | 'ambiguous'; reasons: string[] } {
+  const c: IdentityPerson = { first_name: candidate.first_name, last_name: candidate.last_name, email: candidate.email, phone: candidate.phone, phone_secondary: candidate.phone_secondary }
+  const name = nameRelation(incoming, c)
+  const ie = String(incoming.email ?? '').trim().toLowerCase(), ce = String(c.email ?? '').trim().toLowerCase()
+  const email: 'same' | 'differs' | 'absent' = ie && ce ? (ie === ce ? 'same' : 'differs') : 'absent'
+  const ip = personPhones(incoming), cp = personPhones(c)
+  const phone: 'shared' | 'differs' | 'absent' = ip.size && cp.size ? ([...ip].some((d) => cp.has(d)) ? 'shared' : 'differs') : 'absent'
+  const r = (verdict: 'match' | 'new' | 'ambiguous', ...reasons: string[]) => ({ verdict, reasons: [`email_${email}`, `phone_${phone}`, `name_${name}`, ...reasons] })
+  if (email === 'same') {
+    if (name === 'conflict') return r('ambiguous', 'shared_email_conflicting_names')
+    if (name === 'surname_differs') return phone === 'shared' ? r('match', 'surname_change_corroborated_by_phone') : r('ambiguous', 'shared_email_surname_differs')
+    return r('match', 'unique_email_no_conflicting_name')
   }
-  return { id: bestId, score: bestScore, samePerson: bestId !== null && bestScore >= DEDUP_THRESHOLD }
+  if (phone === 'shared') {
+    if (name === 'conflict') return r('new', 'shared_phone_different_person')
+    if (name === 'same') return r('match', email === 'differs' ? 'name_and_phone_corroborate_alternate_email' : 'name_and_phone_corroborate')
+    if (name === 'unknown' && !ie && !String(incoming.first_name ?? '').trim() && !String(incoming.last_name ?? '').trim()) return r('ambiguous', 'phone_only')
+    return r('ambiguous', 'shared_phone_uncorroborated')
+  }
+  return r('new', 'no_shared_identifier')
+}
+
+/** THE verdict over a candidate set (`null` = the candidate read was refused → unresolved). */
+export function bestCaptureMatch(
+  candidates: Array<Record<string, any>> | null,
+  incoming: IdentityPerson,
+): CaptureMatch {
+  if (candidates === null) return { id: null, score: 0, samePerson: false, verdict: 'unresolved', reasons: ['candidate_read_refused', 'identity_not_confirmed'], candidateIds: [] }
+  const seen = new Map<string, Record<string, any>>()
+  for (const c of candidates) if (c?.id && !seen.has(String(c.id))) seen.set(String(c.id), c)
+  const judged = [...seen.values()].map((c) => ({ c, j: judgeSamePerson(incoming, c) }))
+  const matches = judged.filter((x) => x.j.verdict === 'match')
+  const plausible = judged.filter((x) => x.j.verdict === 'ambiguous')
+  const strength = (c: Record<string, any>) => calculateFuzzyMatch(
+    { first_name: incoming.first_name ?? '', last_name: incoming.last_name ?? '', email: incoming.email ?? '', phone: tenDigitPhone(incoming.phone) ?? '' },
+    { first_name: c.first_name ?? '', last_name: c.last_name ?? '', email: c.email ?? '', phone: tenDigitPhone(c.phone) ?? '' },
+  ).score
+  if (matches.length === 1 && plausible.length === 0) {
+    const m = matches[0]
+    return { id: String(m.c.id), score: Math.max(strength(m.c), DEDUP_THRESHOLD), samePerson: true, verdict: 'match', reasons: m.j.reasons, candidateIds: [String(m.c.id)] }
+  }
+  // A sender known only by a phone, held by exactly one record (and no other plausible one): that record.
+  if (matches.length === 0 && plausible.length === 1 && plausible[0].j.reasons.includes('phone_only') && judged.filter((x) => x.j.reasons.includes('phone_shared')).length === 1) {
+    const m = plausible[0]
+    return { id: String(m.c.id), score: DEDUP_THRESHOLD, samePerson: true, verdict: 'match', reasons: [...m.j.reasons, 'phone_only_single_holder'], candidateIds: [String(m.c.id)] }
+  }
+  if (matches.length + plausible.length > 0) {
+    const ids = [...matches, ...plausible].map((x) => String(x.c.id))
+    const reasons = matches.length + plausible.length > 1
+      ? ['multiple_plausible_candidates', ...new Set([...matches, ...plausible].flatMap((x) => x.j.reasons.slice(3)))]
+      : plausible[0].j.reasons
+    return { id: null, score: 0, samePerson: false, verdict: 'ambiguous', reasons, candidateIds: ids }
+  }
+  return { id: null, score: 0, samePerson: false, verdict: 'new', reasons: judged.length ? ['no_candidate_is_this_person', ...new Set(judged.flatMap((x) => x.j.reasons.slice(3)))] : ['no_candidates'], candidateIds: [] }
 }
