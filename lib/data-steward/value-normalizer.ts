@@ -26,7 +26,7 @@
 // buyer_stage / status / lifecycle_state are intentionally NOT importable — they
 // are kernel-managed state machines a foreign CRM's labels must not fight.
 
-import { CONTACT_TYPES, LIFETIME_CUSTOMER_TYPE } from "@/lib/contact-types"
+import { CONTACT_TYPES, LIFETIME_CUSTOMER_TYPE, classifyContactType } from "@/lib/contact-types"
 
 export interface EnumVocabulary {
   /** The canonical values — must mirror the live check constraint exactly. */
@@ -75,10 +75,13 @@ export const ENUM_VOCABULARIES: Record<string, EnumVocabulary> = {
       // "we could not read this", which is the fact worth surfacing. Guessing 'buyer'
       // would file a seller under the wrong desk and never be noticed.
       // SURVIVOR of the representation fact: contacts.status / contacts.lifecycle_state.
-      'past customer': LIFETIME_CUSTOMER_TYPE, 'previous client': LIFETIME_CUSTOMER_TYPE,
-      'closed client': LIFETIME_CUSTOMER_TYPE, 'past client': LIFETIME_CUSTOMER_TYPE,
-      'sold': LIFETIME_CUSTOMER_TYPE, 'lifetime': LIFETIME_CUSTOMER_TYPE,
-      'lifetime customer': LIFETIME_CUSTOMER_TYPE,
+      // TOMBSTONE (wave 159 Dec 22, lane RF — owner §3/§4, with lane CV's gate): `'past customer' | 'previous client' |
+      // 'closed client' | 'past client' | 'sold' | 'lifetime' | 'lifetime customer' → lifetime_customer` stood here. An
+      // imported label is not completed-business evidence ("lifetime_customer means a past client with completed business
+      // evidence"), so those spellings are no longer synonyms of the type: normalizeRowEnums reports them as a LIFETIME ASK
+      // (`lifetimeAsk`, below — never resolved, never relayed, never sent to the AI matcher) and the import files the row with
+      // NO type + the 'lifetime_review' tag, or routes it to the verified-close writer when a recorded closed transaction in
+      // this tenant names the person (lib/kernel/lifetime-conversion.ts settleLifetimeAskOnRecordedClose, called by the import).
       // MOVED to `relays` below (wave 159, lane CT — m1361): the 'sphere' synonyms (soi, sphere of influence, friend,
       // family, personal). m1361 took 'sphere' out of contacts_contact_type_check, so as SYNONYMS they named a value the
       // database refuses; as relays they still reach captureContact, which files them as the 'sphere' TAG.
@@ -131,7 +134,10 @@ export const ENUM_VOCABULARIES: Record<string, EnumVocabulary> = {
       'sphere': 'sphere', 'soi': 'sphere', 'sphere of influence': 'sphere', 'friend': 'sphere', 'family': 'sphere',
       'personal': 'sphere',
       'referral_partner': 'referral_partner', 'referral partner': 'referral_partner',
-      'referral': 'referral_partner', 'referral source': 'referral_partner', 'partner': 'referral_partner',
+      // Wave 159 Dec 22 (lane RF, owner §4): TOMBSTONE of 'referral' / 'referral source' / 'partner' → 'referral_partner'. A
+      // "Referral" cell does not say whether the person is the one referred, the referrer or a paid partner; those spellings
+      // are HELD by normalizeRowEnums (classifyContactType → referralUnclassified) and the import decides from the row's
+      // evidence (app/actions/lead-import/import-actions.ts classifyImportReferral) — never relayed onto the partner tag.
       // ADDED 2026-09-01: an external real-estate agent in a contact book is a
       // referral partner (the roster's own concept for "agent as a contact").
       // CAVEAT, recorded: an INTERNAL agent must never arrive through a CSV
@@ -180,6 +186,16 @@ export const ENUM_VOCABULARIES: Record<string, EnumVocabulary> = {
     },
   },
 }
+
+/**
+ * Wave 159 Dec 22 (lane RF, owner §3/§4): the contact_type spellings that ASK for Lifetime Customer — the former synonyms above
+ * and the type's own spellings. None of them is evidence: lifetime_customer is conferred by the verified-close writers alone
+ * (lib/kernel/lifetime-conversion.ts promoteDealContactsToLifetime), so an import reports them as a lifetime ask.
+ */
+const LIFETIME_ASK_SPELLINGS: ReadonlySet<string> = new Set([
+  'past customer', 'previous client', 'closed client', 'past client', 'sold', 'lifetime', 'lifetime customer',
+  LIFETIME_CUSTOMER_TYPE,
+])
 
 /** Fields the import path treats as enum-normalizable. */
 export const NORMALIZABLE_ENUM_FIELDS = Object.keys(ENUM_VOCABULARIES)
@@ -248,6 +264,12 @@ export interface RowEnumResult {
   transforms: string[]
   /** Pairs tier 1 could not resolve — candidates for the batched AI matcher. */
   unresolved: Array<{ field: string; raw: string }>
+  /** Wave 159 Dec 22 (lane RF): spellings kept OUT of both the relay and the AI matcher because they are ambiguous by
+   *  owner ruling — today a contact_type cell reading "Referral" (who referred whom is decided from the row's evidence). */
+  held?: Record<string, string>
+  /** Wave 159 Dec 22 (lane RF, owner §3): the contact_type cell ASKED for Lifetime Customer ("Past Client", "Sold", …) — the raw
+   *  value. Never resolved to the type (an imported label is not completed-business evidence) and never sent to the AI matcher. */
+  lifetimeAsk?: string | null
 }
 
 /** Run tier-1 normalization over every enum field present in a mapped import row. */
@@ -256,10 +278,22 @@ export function normalizeRowEnums(mapped: Record<string, unknown>): RowEnumResul
   const relayed: Record<string, string> = {}
   const transforms: string[] = []
   const unresolved: Array<{ field: string; raw: string }> = []
+  const held: Record<string, string> = {}
+  let lifetimeAsk: string | null = null
 
   for (const field of NORMALIZABLE_ENUM_FIELDS) {
     const raw = mapped[field]
     if (typeof raw !== 'string' || !raw.trim()) continue
+    if (field === 'contact_type' && (LIFETIME_ASK_SPELLINGS.has(canon(raw)) || LIFETIME_ASK_SPELLINGS.has(canon(raw).replace(/[\s-]+/g, '_')))) {
+      lifetimeAsk = raw.trim()
+      transforms.push(`${field}: imported "${raw.trim()}" asks for Lifetime Customer — no type set; Lifetime Customer is set when a closed transaction is recorded for this person`)
+      continue
+    }
+    if (field === 'contact_type' && classifyContactType(raw).referralUnclassified) {
+      held[field] = raw.trim()
+      transforms.push(`${field}: imported "${raw.trim()}" says referral but not who — held for classification from the row's evidence`)
+      continue
+    }
     const r = normalizeEnumValue(field, raw)
     const relays = ENUM_VOCABULARIES[field]?.relays
     // Same two spellings normalizeEnumValue tries for a canonical value: as written, then with separators as '_'
@@ -278,5 +312,5 @@ export function normalizeRowEnums(mapped: Record<string, unknown>): RowEnumResul
       unresolved.push({ field, raw: raw.trim() })
     }
   }
-  return { resolved, relayed, transforms, unresolved }
+  return { resolved, relayed, transforms, unresolved, held, lifetimeAsk }
 }

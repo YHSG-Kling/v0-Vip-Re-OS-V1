@@ -604,9 +604,12 @@ function staticLayer(): void {
     check("SURVIVOR-REFERRAL-WRITER", "the referral writers are still present and still validate",
       /export\s+async\s+function\s+createReferral\s*\(/.test(S.referralWriter) &&
       /export\s+async\s+function\s+updateReferralStatus\s*\(/.test(S.referralWriter) &&
-      // owner 2026-12-21: the referred person lands as a LEAD (landReferredPerson), never captured as a contact on the spot
-      /landReferredPerson\s*\(/.test(functionBody(S.referralWriter, "createReferral")) &&
-      !/captureContact\s*\(/.test(functionBody(S.referralWriter, "createReferral")) &&
+      // PIN MOVED (wave 159 Dec 22, owner §5 — supersedes "owner 2026-12-21: the referred person lands as a LEAD"): createReferral
+      // runs THE one governed workflow (recordReferral), which lands a general referral as a lead (landReferredPerson) and a
+      // direct book-of-business referral as the agent's contact. The action itself never captures a contact or lands a lead.
+      /recordReferral\s*\(/.test(functionBody(S.referralWriter, "createReferral")) &&
+      !/captureContact\s*\(|landReferredPerson\s*\(/.test(functionBody(S.referralWriter, "createReferral")) &&
+      /landReferredPerson\s*\(/.test(functionBody(S.referralRecord, "runReferralIntake")) &&
       /isReferralStatus\s*\(/.test(functionBody(S.referralWriter, "updateReferralStatus")))
 
     // ── NOTHING THE DUPLICATES CARRIED WAS LOST ────────────────────────────
@@ -633,9 +636,11 @@ function staticLayer(): void {
 
     const create = functionBody(S.referralWriter, "createReferral")
     const insertRecord = functionBody(S.referralRecord, "insertReferralRecord")
-    check("MERGED-REFERRAL-REFERRER-COLUMNS", "the survivor (lib/referrals/referral-record.ts::insertReferralRecord) writes the three columns only the duplicate wrote, and createReferral routes its insert through it",
+    // PIN MOVED (wave 159 Dec 22): createReferral → recordReferral → runReferralIntake → insertReferralRecord (the one workflow).
+    const intake = functionBody(S.referralRecord, "runReferralIntake")
+    check("MERGED-REFERRAL-REFERRER-COLUMNS", "the survivor (lib/referrals/referral-record.ts::insertReferralRecord) writes the three columns only the duplicate wrote, and createReferral routes its insert through it (via recordReferral)",
       /referred_by:/.test(insertRecord) && /source_contact_name:/.test(insertRecord) && /commission_potential:/.test(insertRecord)
-      && /insertReferralRecord\s*\(/.test(create) && !/\.from\(\s*"referrals"\s*\)\s*\.insert\(/.test(create))
+      && /recordReferral\s*\(/.test(create) && /insertReferralRecord\s*\(/.test(intake) && !/\.from\(\s*"referrals"\s*\)\s*\.insert\(/.test(create) && !/\.from\(\s*"referrals"\s*\)\s*\.insert\(/.test(intake))
 
     // THE GRAPH LIVES WITH THE VOCABULARY IT IS WRITTEN IN (§6), and the won
     // terminal is DERIVED so inserting a stage cannot leave a stale literal.

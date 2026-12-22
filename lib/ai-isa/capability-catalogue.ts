@@ -737,14 +737,19 @@ function buildRequestVendorReferralTool(ctx: CustomerCapabilityContext) {
 
 // ─── Lane 76A capability #7 — capture_referral ─────────────────────────────
 // The past-client conversation every referral program is built around
-// ("anyone you know thinking of buying or selling?"). Survivors:
-// landReferredPerson (lib/referrals/referral-record.ts — the SAME landing the
-// staff createReferral dialog runs: the referred person is a brokerage LEAD,
-// source 'referral', until they contact the agent directly) and
-// insertReferralRecord (the ONE referrals insert, extracted from createReferral
-// so both write the same row). The referrer is LOCKED to ctx and must be a
-// CONTACT — a current customer (owner, 2026-12-21); the referral is credited to
-// that customer's agent.
+// ("anyone you know thinking of buying or selling?"). Survivor: recordReferral
+// (lib/referrals/referral-record.ts — THE ONE governed referral workflow the
+// staff createReferral dialog and the import run too: the referrer read in this
+// tenant, THE identity verdict, the DIRECT BOOK branch when the person talking
+// is a contact of an active agent — the referred person becomes that agent's
+// contact at once — or the GENERAL branch, a brokerage lead).
+// The referrer is LOCKED to ctx (the contact, or the lead, this conversation is
+// with) and the receiving agent is NEVER a model argument: the schema below has
+// no agent field, so the tool cannot assign anyone but the referrer's own agent
+// or the brokerage's policy outcome (RR-S3).
+// Wave 159 Dec 22 (lane RF, owner §5 "Anyone can provide a referral"): TOMBSTONE
+// of the `if (!ctx.contactId)` refusal ("Only a current customer can refer
+// someone") — a lead conversation may refer too; the referral rides the lead.
 // Module-private (lane 77C, orphan census round 22): reached only through
 // NEW_CAPABILITY_BUILDERS below — no importer and no proof names it (the two
 // mentions in app/actions/referrals/referral-actions.ts and
@@ -761,80 +766,44 @@ function buildCaptureReferralTool(ctx: CustomerCapabilityContext) {
       permission_given: z.boolean().describe("Did the referrer explicitly OK passing the name along?"),
     }),
     execute: async (args: { referred_first_name: string; referred_last_name: string | null; referred_phone: string | null; referred_email: string | null; what_they_need: string; permission_given: boolean }) => {
-      // Owner, 2026-12-21: "they are only referrals if the current customer gives the business their name" and "if they
-      // are customers of an agent then they can refer them to the agent." The person talking must be a CONTACT of this
-      // tenant — a lead (not yet qualified, never done business) is not a current customer.
-      if (!ctx.contactId) return { success: false, error: "Only a current customer can refer someone. Thank them, and let the agent follow up." }
+      if (!ctx.contactId && !ctx.leadId) return { success: false, error: "This conversation is not tied to a person yet. Thank them, and let the agent follow up." }
       if (!args.permission_given) return { success: false, error: "Ask the referrer if it's OK to pass the name along before capturing it" }
       if (!args.referred_phone && !args.referred_email) return { success: false, error: "Need a phone or email for the referred person" }
       const svc = createServiceClient()
 
-      // Who is referring — read off the LOCKED ctx row, never a model argument.
-      let referrerName = "a client"
-      if (ctx.contactId) {
-        const { data: c } = await svc.from("contacts").select("first_name, last_name").eq("id", ctx.contactId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
-        referrerName = [(c as { first_name?: string | null } | null)?.first_name, (c as { last_name?: string | null } | null)?.last_name].filter(Boolean).join(" ") || referrerName
-      }
-
-      // The referred person is a brokerage LEAD until they contact the agent directly (owner, 2026-12-21). TOMBSTONE: a
-      // captureContact(tcpa_consent:false) call stood here and made them a contact at the moment of being named;
-      // lib/referrals/referral-record.ts owns both moments now.
-      const { landReferredPerson, referrerCustomerAgentId } = await import("@/lib/referrals/referral-record")
-      const landed = await landReferredPerson(svc, {
+      // THE ONE GOVERNED WORKFLOW. "what they need" is the referrer's words: recorded as the note, never parsed — it cannot
+      // grant consent or choose an agent (RR-P1). TOMBSTONE: the inline landReferredPerson → insertReferralRecord →
+      // emitKernelEvent sequence that stood here moved into recordReferral.
+      const { recordReferral } = await import("@/lib/referrals/referral-record")
+      const recorded = await recordReferral(svc, {
         brokerageId: ctx.brokerageId,
-        firstName: args.referred_first_name,
-        lastName: args.referred_last_name ?? null,
-        email: args.referred_email ?? null,
-        phone: args.referred_phone ?? null,
         channel: "ai_conversation",
-        note: `Referred by ${referrerName} via AI conversation: ${args.what_they_need}`.slice(0, 500),
-      })
-      if (landed.how === "not_landed") return { success: false, error: `Could not record the referred person: ${landed.warnings.join("; ")}` }
-      const referredContactId = landed.contactId
-      const referredLeadId = landed.leadId
-      // A customer refers people to THEIR agent (owner, 2026-12-21) — the referral is that agent's.
-      const customerAgent = await referrerCustomerAgentId(svc, { brokerageId: ctx.brokerageId, contactId: ctx.contactId })
-
-      const { insertReferralRecord } = await import("@/lib/referrals/referral-record")
-      const inserted = await insertReferralRecord(svc, {
-        brokerageId: ctx.brokerageId,
-        agentId: customerAgent ?? ctx.agentId ?? null,
-        referredContactId,
-        referredLeadId,
-        referrerContactId: ctx.contactId,
-        referredBy: null,
-        sourceContactName: referrerName,
-        referralName: [args.referred_first_name, args.referred_last_name].filter(Boolean).join(" "),
+        fallbackAgentId: ctx.agentId ?? null,
+        referrer: ctx.contactId ? { contactId: ctx.contactId } : { leadId: ctx.leadId ?? null },
+        referred: {
+          firstName: args.referred_first_name,
+          lastName: args.referred_last_name ?? null,
+          email: args.referred_email ?? null,
+          phone: args.referred_phone ?? null,
+        },
         referralSource: "ai_conversation",
-        notes: args.what_they_need,
+        notes: args.what_they_need.slice(0, 2000),
       })
-      if (!inserted.ok) return { success: false, error: inserted.error }
+      if (!recorded.ok || !recorded.referralId) return { success: false, error: recorded.reason ?? "Could not record the referral" }
+      const referredContactId = recorded.referredContactId
+      const referredLeadId = recorded.referredLeadId
 
-      // The SAME kernel event the staff dialog emits — sequences keyed on
-      // referral_received enroll from either door.
-      try {
-        const { emitKernelEvent } = await import("@/lib/kernel/emit")
-        const { KernelEvent } = await import("@/lib/kernel/events")
-        await emitKernelEvent({
+      if (!recorded.replay && !recorded.duplicate) {
+        const { notifyAssignedAgent } = await import("@/lib/ai-isa/qualification-signals")
+        await notifyAssignedAgent(ctx, {
+          type: "referral_captured",
+          title: `Referral: ${args.referred_first_name}`,
+          body: args.what_they_need.slice(0, 300),
           entityType: referredContactId ? "contact" : "lead",
-          entityId: referredContactId ?? referredLeadId ?? inserted.id,
-          brokerageId: ctx.brokerageId,
-          event: KernelEvent.REFERRAL_RECEIVED,
-          contactId: referredContactId ?? undefined,
-          metadata: { referral_id: inserted.id, source: "ai_conversation", referrer_contact_id: ctx.contactId },
+          entityId: (referredContactId ?? referredLeadId ?? recorded.referralId) as string,
         })
-      } catch (e) {
-        console.error("[capability-catalogue] referral_received emit failed (referral row already written):", e)
       }
-      const { notifyAssignedAgent } = await import("@/lib/ai-isa/qualification-signals")
-      await notifyAssignedAgent(ctx, {
-        type: "referral_captured",
-        title: `${referrerName} referred ${args.referred_first_name}`,
-        body: args.what_they_need.slice(0, 300),
-        entityType: referredContactId ? "contact" : "lead",
-        entityId: (referredContactId ?? referredLeadId ?? inserted.id) as string,
-      })
-      return { success: true, referralId: inserted.id, referredContactId, referredLeadId, note: "Thank them — the agent will reach out to the person they referred." }
+      return { success: true, referralId: recorded.referralId, referredContactId, referredLeadId, note: "Thank them — the agent will reach out to the person they referred." }
     },
   })
 }

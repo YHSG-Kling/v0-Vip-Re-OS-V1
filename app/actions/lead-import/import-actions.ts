@@ -12,13 +12,16 @@ import { emitKernelEvent } from '@/lib/kernel/emit'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
 // WAVE 159 (lane 159T, OC-14): the ONE contact-type mapping — an imported "Investor" / "PCS" / "Relocation" column carries
 // its PERSONA onto the contact (the type itself is decided by captureContact's same mapping; one of the four or not set).
-import { classifyContactType } from '@/lib/contact-types'
+import { classifyContactType, LIFETIME_CUSTOMER_TYPE } from '@/lib/contact-types'
 // WAVE 159 (lane 159T, R2B-06): the seat gate derives from the EXISTING rosters (never a restated list) and the merge reach is the
 // ONE contact reach primitive.
 import { LEAD_DESK_USER_TYPES } from '@/lib/auth/lead-visibility'
 import { assertCanActOnContact } from '@/lib/auth/contact-access'
 import { CAPTURE_MERGE_WITHHELD } from '@/lib/contact-pipeline/contact-capture'
 import { staffConsentAttestation } from '@/lib/contact-pipeline/staff-consent-attestation'
+// WAVE 159 DEC 22 (lane RF, owner §4): a "Referral" row is classified from its own evidence, and a referred person runs THE ONE
+// governed referral workflow (direct book → the referrer's agent's contact; general → a brokerage lead), never the partner tag.
+import { classifyImportReferral, importReferrerInBook, recordReferral } from '@/lib/referrals/referral-record'
 
 /** The receipt action createImportRecord leaves; runImport proves the import's owner by it (tenant + user + import id). */
 const IMPORT_CREATE_ACTION = 'lead_import.import.create'
@@ -109,6 +112,10 @@ async function processImportRows(params: {
   let failed = 0
   let alreadyInBrokerage = 0
   let consentClaimsNotApplied = 0
+  let referralsRecorded = 0
+  let referralNeedsClassification = 0
+  let lifetimeReviewFlagged = 0
+  let lifetimeConverted = 0
   const purchasedList = (importRow as { list_cost_usd?: number | string | null }).list_cost_usd != null
   const errorDetails: { row: number; error: string }[] = []
 
@@ -159,8 +166,52 @@ async function processImportRows(params: {
           auditLines.push(`${u.field}: imported value "${u.raw}" did not match our definitions (preserved here)`)
         }
       }
+      // A LIFETIME ASK (wave 159 Dec 22, lane RF — owner §3/§4, with lane CV's capture gate): "Past Client" / "Sold" / "Lifetime"
+      // in the type cell (normalizeRowEnums `lifetimeAsk`), or the AI matcher landing on the type, is NOT completed-business
+      // evidence. The row is filed with NO type and settled after the capture (lib/kernel/lifetime-conversion.ts
+      // settleLifetimeAskOnRecordedClose): the verified-close
+      // writer when a recorded closed transaction in this tenant names the person, otherwise the 'lifetime_review' tag.
+      let lifetimeAsk: string | null = enums.lifetimeAsk ?? null
+      if (enumValues.contact_type === LIFETIME_CUSTOMER_TYPE) {
+        lifetimeAsk = lifetimeAsk ?? enums.unresolved.find((u) => u.field === 'contact_type')?.raw ?? LIFETIME_CUSTOMER_TYPE
+        delete enumValues.contact_type
+        auditLines.push('contact_type: not set to Lifetime Customer — it is set when a closed transaction is recorded for this person')
+      }
+      // WHO IS WHO IN A REFERRAL ROW (owner §4) — from the row's evidence columns, never from the bare word.
+      const referral = classifyImportReferral(r, str(mapped.contact_type), !!enums.held?.contact_type)
+      if (referral.role === 'referrer') auditLines.push(`Referral: this person REFERS others (${referral.evidence.join('; ')}) — a relationship, not a referred lead`)
+      if (referral.role === 'partner') auditLines.push(`Referral: a referral PARTNER by the row's own evidence (${referral.evidence.join('; ')}) — no agreement or fee is created from it`)
+      if (referral.role === 'needs_classification') {
+        referralNeedsClassification++
+        auditLines.push(`Referral: the row says referral but not who referred whom (${referral.evidence.join('; ')}) — kept and flagged for classification; no type or partner tag guessed`)
+      }
       const combinedNotes = [notes, ...auditLines, consentClaim.note].filter(Boolean).join('\n')
       const channel = enumValues.preferred_channel as 'phone' | 'email' | 'sms' | undefined
+
+      if (referral.role === 'referred_person') {
+        // A referred person → THE workflow. Their referrer is a contact only when the name is EXACTLY one contact of the
+        // importer's own book (then a direct-book referral to that active agent is an assigned contact at once); otherwise the
+        // name is kept as free text and the person is a brokerage lead (general referral). Never consent, never a partner tag.
+        const referrerContactId = await importReferrerInBook(supabase, { brokerageId, agentId: importerAgentId, name: referral.referredBy })
+        const rec = await recordReferral(supabase, {
+          brokerageId, channel: 'import', enteredByUserId: agentUserId, fallbackAgentId: importerAgentId,
+          referrer: referrerContactId ? { contactId: referrerContactId } : { name: referral.referredBy },
+          referred: { firstName: str(mapped.first_name), lastName: str(mapped.last_name), email: str(mapped.email), phone: str(mapped.phone), phoneSecondary: str(mapped.phone_secondary) },
+          referralSource: 'import', notes: combinedNotes || null,
+        })
+        if (!rec.ok) {
+          failed++
+          errorDetails.push({ row: i + 1, error: `referral not recorded (row kept for retry): ${rec.reason ?? rec.refused ?? 'unknown'}` })
+          continue
+        }
+        referralsRecorded++
+        if (rec.how === 'contact' && rec.referredContactId) {
+          created++
+          const stamped = await stampPurchasedListCost(supabase, { brokerageId, contactId: rec.referredContactId, shareUsd: listShareUsd, merged: false })
+          if (!stamped.ok) errorDetails.push({ row: i + 1, error: `referral contact created; list cost not recorded: ${stamped.error}` })
+        }
+        continue
+      }
 
       const { action, contactId } = await captureContact({
         brokerageId: brokerageId,
@@ -181,7 +232,11 @@ async function processImportRows(params: {
         mailing_zip: str(mapped.mailing_zip),
         // m1361 (lane CT): a RELAY ('sphere' / 'referral_partner' / 'vendor' — normalizeRowEnums' `relayed`) is not a contact_type;
         // captureContact reads it through classifyContactType — a contacts.tags TAG with type NULL, or the vendor refusal.
-        contact_type: enumValues.contact_type ?? enums.relayed.contact_type ?? null,
+        // A "Referral" cell is HELD (normalizeRowEnums `held`, owner §4): only the row's evidence of a PARTNER files the tag.
+        contact_type: referral.role === 'partner' ? 'referral_partner' : (enumValues.contact_type ?? enums.relayed.contact_type ?? null),
+        ...(referral.role === 'referrer' || referral.role === 'needs_classification'
+          ? { metadata: { import_referral: { role: referral.role, evidence: referral.evidence, import_id: params.importId } } }
+          : {}),
         // The persona the imported TYPE cell named ("Investor", "PCS", "Relocation"…) — a persona, never a type (OC-14).
         contact_persona: classifyContactType(str(mapped.contact_type)).persona,
         lead_temperature: enumValues.lead_temperature ?? null,
@@ -208,6 +263,13 @@ async function processImportRows(params: {
         brokerageId, contactId, shareUsd: listShareUsd, merged: action !== 'created',
       })
       if (!stamped.ok) errorDetails.push({ row: i + 1, error: `contact ${action}; list cost not recorded: ${stamped.error}` })
+      if (lifetimeAsk) {
+        const { settleLifetimeAskOnRecordedClose } = await import('@/lib/kernel/lifetime-conversion')
+        const settled = await settleLifetimeAskOnRecordedClose(supabase, { brokerageId, contactId })
+        if (settled.outcome === 'converted') lifetimeConverted++
+        if (settled.outcome === 'review') lifetimeReviewFlagged++
+        for (const w of settled.warnings) errorDetails.push({ row: i + 1, error: `contact ${action}; ${w}` })
+      }
     } catch (err) {
       if ((err as { code?: string } | null)?.code === CAPTURE_MERGE_WITHHELD) {
         alreadyInBrokerage++
@@ -248,19 +310,30 @@ async function processImportRows(params: {
       merged,
       failed,
       already_in_brokerage: alreadyInBrokerage,
+      referrals_recorded: referralsRecorded,
+      referral_needs_classification: referralNeedsClassification,
+      lifetime_review_flagged: lifetimeReviewFlagged,
+      lifetime_converted_from_closed_transaction: lifetimeConverted,
       total: params.rows.length,
     },
   })
 
   return {
-    created, merged, failed, alreadyInBrokerage, consentClaimsNotApplied,
+    created, merged, failed, alreadyInBrokerage, consentClaimsNotApplied, referralsRecorded, referralNeedsClassification,
+    lifetimeReviewFlagged, lifetimeConverted,
     consentNote: consentClaimsNotApplied > 0 || purchasedList
       ? `${consentClaimsNotApplied} row(s) claimed consent; an import never records consent (kept as your note on the contact)${purchasedList ? '. This is a purchased list: a purchased list is never consent.' : '.'}`
       : null,
   }
 }
 
-type ImportResult = { created: number; merged: number; failed: number; alreadyInBrokerage?: number; consentClaimsNotApplied?: number; consentNote?: string | null; error?: string }
+type ImportResult = { created: number; merged: number; failed: number; alreadyInBrokerage?: number; consentClaimsNotApplied?: number; consentNote?: string | null; error?: string
+  /** Wave 159 Dec 22 (lane RF): rows recorded as referrals (THE workflow) and rows kept but flagged "who referred whom?". */
+  referralsRecorded?: number; referralNeedsClassification?: number
+  /** Wave 159 Dec 22 (lane RF): rows that asked for Lifetime Customer — flagged for review (no type), or converted by the
+   *  verified-close writer because a recorded closed transaction in this tenant names the person. */
+  lifetimeReviewFlagged?: number; lifetimeConverted?: number }
+
 
 // ─── createImportRecord ────────────────────────────────────────────────────────
 
