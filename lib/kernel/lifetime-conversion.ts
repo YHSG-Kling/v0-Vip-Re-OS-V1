@@ -258,3 +258,67 @@ export async function releaseLifetimeConversionOnPayout(
   if (holdErr) promotion.errors.push(`hold activity not completed: ${holdErr.message}`)
   return { released: true, reason: "payout recorded — lifetime conversion released", promotion }
 }
+
+/**
+ * The contacts.tags flag a row carries when it ASKED for Lifetime Customer and no completed business is on record (owner §4:
+ * "preserve the row and flag classification for resolution"). Lane CV names the same spelling LIFETIME_REVIEW_TAG in
+ * lib/contact-types.ts (one vocabulary — the integrator points this at that constant on merge).
+ */
+const LIFETIME_REVIEW_TAG = "lifetime_review"
+
+/**
+ * WAVE 159 DEC 22 (lane RF — owner §3/§4; lane CV's rule "lifetime is conferred by a verified close, never by a door"): settle a
+ * contact whose source ASKED for Lifetime Customer — today an imported "Past Client" / "Sold" / "Lifetime" row
+ * (app/actions/lead-import/import-actions.ts). The ONLY evidence is a RECORDED closed transaction in THIS tenant naming the
+ * contact (buyer, seller or primary contact; status closed with a close date): then THE lifetime writer above
+ * (promoteDealContactsToLifetime) runs under the tenant's own conversion policy — the same verdict the transaction close
+ * applies. Anything else — no such transaction, a deal without a close date, a policy that waits for the payout, an
+ * unreadable read — leaves the contact with NO type and the LIFETIME_REVIEW_TAG for a person. A contact already stored as a
+ * lifetime customer needs nothing (keeping is not conferring). Never fabricates a transaction, a close date or a type; every
+ * write is tenant-pinned and counted. Never throws.
+ */
+export async function settleLifetimeAskOnRecordedClose(
+  svc: Svc,
+  p: { brokerageId: string; contactId: string },
+): Promise<{ outcome: "already" | "converted" | "review"; transactionId: string | null; warnings: string[] }> {
+  const warnings: string[] = []
+  const { data: row, error: rowErr } = await svc.from("contacts").select("id, contact_type, lifecycle_state, tags")
+    .eq("id", p.contactId).eq("brokerage_id", p.brokerageId).maybeSingle()
+  if (rowErr || !row) {
+    warnings.push(`asked for Lifetime Customer — not settled (the contact read ${rowErr ? `was refused: ${rowErr.message}` : "matched nothing"}); no type was set`)
+    return { outcome: "review", transactionId: null, warnings }
+  }
+  const c = row as { contact_type?: string | null; lifecycle_state?: string | null; tags?: string[] | null }
+  if (c.lifecycle_state === LIFETIME_CUSTOMER_TYPE || c.contact_type === LIFETIME_CUSTOMER_TYPE) return { outcome: "already", transactionId: null, warnings }
+
+  // "Closed" is the contact surface's own rule (lib/contacts/transaction-rollup.ts deriveTransactionRollup): status 'closed' AND
+  // a close_date on record — the most recent such deal names the close.
+  const { data: deals, error: dealErr } = await svc.from("transactions").select("id, agent_id, status, close_date")
+    .eq("brokerage_id", p.brokerageId).eq("status", "closed")
+    .or(`buyer_contact_id.eq.${p.contactId},seller_contact_id.eq.${p.contactId},contact_id.eq.${p.contactId}`)
+    .limit(25)
+  if (dealErr) warnings.push(`closed-transaction read refused (${dealErr.message}) — flagged for review, never typed on a guess`)
+  const closedDeals = (dealErr ? [] : ((deals ?? []) as Array<{ id: string; agent_id?: string | null; status?: string | null; close_date?: string | null }>))
+    .filter((d) => d.status === "closed" && !!d.close_date)
+    .sort((a, b) => String(b.close_date).localeCompare(String(a.close_date)))
+  const deal = closedDeals[0] ?? null
+  const closeDate = deal?.close_date ?? null
+  if (deal && closeDate) {
+    const policy = await readLifetimeConversionPolicy(svc, p.brokerageId)
+    const verdict = lifetimeConversionVerdict({ closed: true, requiredRecordsComplete: true, payoutVerified: false, requirePayoutVerified: policy.requirePayoutVerified })
+    if (verdict.action === "convert") {
+      const res = await promoteDealContactsToLifetime(svc, { brokerageId: p.brokerageId, transactionId: deal.id, contactIds: [p.contactId], agentRecordId: deal.agent_id ?? null, closeDate })
+      if (res.promoted === 1) return { outcome: "converted", transactionId: deal.id, warnings: res.errors }
+      warnings.push(...res.errors)
+    } else {
+      warnings.push(`asked for Lifetime Customer — closed transaction ${deal.id} is on file but ${verdict.reason}; flagged for review`)
+    }
+  }
+  const tags = Array.isArray(c.tags) ? c.tags : []
+  if (!tags.includes(LIFETIME_REVIEW_TAG)) {
+    const { data: upd, error: tagErr } = await svc.from("contacts").update({ tags: [...tags, LIFETIME_REVIEW_TAG] })
+      .eq("id", p.contactId).eq("brokerage_id", p.brokerageId).select("id")
+    if (tagErr || (upd ?? []).length !== 1) warnings.push(`asked for Lifetime Customer — no type set, but the review flag was not saved (${tagErr?.message ?? "matched nothing"})`)
+  }
+  return { outcome: "review", transactionId: deal?.id ?? null, warnings }
+}

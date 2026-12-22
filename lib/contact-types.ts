@@ -515,6 +515,10 @@ export interface ContactTypeReading {
   notAConsumerContact: NotAConsumerContact | null
   /** The plain-English label to show. */
   label: string
+  /** Wave 159 Dec 22 (lane RF, owner §4): the spelling says "referral" without saying WHO — the referred person, the referrer
+   *  or a paid referral partner. No type and no tag are guessed from it; the import classifies it from the row's evidence
+   *  (classifyImportReferral) or keeps the row and flags it for a person to classify. */
+  referralUnclassified?: boolean
 }
 
 /** Legacy / imported TYPE spellings that are really a PERSONA (+ the side they imply, when they imply one). */
@@ -555,10 +559,16 @@ const RELATIONSHIP_TAG_SPELLINGS: Readonly<Record<string, string>> = Object.free
   sphere: "sphere", sphere_of_influence: "sphere", soi: "sphere", friend: "sphere", family: "sphere", personal: "sphere",
   // Owner, 2026-12-21: "sphere of influence like a friend, agent not lifetime" — an agent you know is sphere of influence.
   agent: "sphere", realtor: "sphere", real_estate_agent: "sphere", broker: "sphere",
-  referral_partner: "referral_partner", referral: "referral_partner", referral_source: "referral_partner", partner: "referral_partner",
+  // Only the EXPLICIT spelling is the tag. Wave 159 Dec 22 (lane RF, owner §4: "A source column reading `Referral` is
+  // ambiguous … Never automatically file a referred person as a referral partner"): TOMBSTONE of `referral`, `referral_source`
+  // and `partner` → referral_partner — they moved to REFERRAL_AMBIGUOUS_SPELLINGS below (no type, no tag, flagged).
+  referral_partner: "referral_partner",
   property_owner: "property_owner", homeowner: "property_owner", owner: "property_owner",
   other: "other",
 })
+
+/** Spellings that say "referral" without saying who the person is in it (owner §4) — never a type, never the partner tag. */
+const REFERRAL_AMBIGUOUS_SPELLINGS: ReadonlySet<string> = new Set(["referral", "referral_source", "referred", "partner"])
 
 /** Spellings that name a vendor or a recruit — never a consumer Contact. */
 const NOT_CONSUMER_SPELLINGS: Readonly<Record<string, NotAConsumerContact>> = Object.freeze({
@@ -590,6 +600,7 @@ export function classifyContactType(raw: string | null | undefined): ContactType
   if (persona) return out(persona.side, { persona: persona.persona })
   const tag = RELATIONSHIP_TAG_SPELLINGS[key]
   if (tag) return out(null, { tags: [tag] })
+  if (REFERRAL_AMBIGUOUS_SPELLINGS.has(key)) return { ...out(null), referralUnclassified: true }
   // The retired lifetime spellings (lifetime / past_client / past_seller) — the tolerant reader above.
   const retired = canonicalContactType(t)
   if (retired && (CONTACT_TYPE_CHOICES as readonly string[]).includes(retired)) return out(retired as ContactTypeChoice)

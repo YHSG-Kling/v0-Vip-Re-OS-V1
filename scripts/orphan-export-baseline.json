@@ -584,6 +584,7 @@
     "lib/recruiting/vendor-recruitment-scout.ts": 2,
     "lib/referrals/partner-agreement-watch.ts": 1,
     "lib/referrals/referral-reciprocity.ts": 1,
+    "lib/referrals/referral-record.ts": 2,
     "lib/relocation/pcs-portal-door.ts": 1,
     "lib/remotion/chromium-executable.ts": 2,
     "lib/remotion/code-revision.ts": 3,
@@ -672,7 +673,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14768,
+  "census": 14776,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -3167,7 +3168,7 @@
     "lib/agreements/agent-agreements.ts": 11,
     "lib/agreements/referral-agreements.ts": 2,
     "lib/agreements/session-actor.ts": 1,
-    "lib/ai/ai-error.ts": 4,
+    "lib/ai/ai-error.ts": 5,
     "lib/ai/content-features.ts": 2,
     "lib/ai/cost-tracking.ts": 7,
     "lib/ai/fair-use.ts": 2,
@@ -3539,7 +3540,7 @@
     "lib/connections/zoom.ts": 24,
     "lib/constants/index.ts": 3,
     "lib/constants/us-states.ts": 1,
-    "lib/contact-pipeline/contact-capture.ts": 10,
+    "lib/contact-pipeline/contact-capture.ts": 13,
     "lib/contact-pipeline/staff-consent-attestation.ts": 3,
     "lib/contact-promotion/acquisition-cost.ts": 1,
     "lib/contact-promotion/contact-creator.ts": 3,
@@ -4386,7 +4387,7 @@
     "lib/lead-pipeline/exa-sourcer.ts": 3,
     "lib/lead-pipeline/expired-listing-prefilter.ts": 1,
     "lib/lead-pipeline/freshness.ts": 3,
-    "lib/lead-pipeline/fuzzy-matcher.ts": 2,
+    "lib/lead-pipeline/fuzzy-matcher.ts": 3,
     "lib/lead-pipeline/lead-intelligence-signals.ts": 1,
     "lib/lead-pipeline/lead-lifecycle.ts": 2,
     "lib/lead-pipeline/material-enrichment-change.ts": 1,
@@ -4443,6 +4444,7 @@
     "lib/lead-promotion/lead-promoter.ts": 1,
     "lib/lead-promotion/review-status.ts": 1,
     "lib/lead-readiness/readiness-evaluator.ts": 2,
+    "lib/lead-readiness/readiness-labels.ts": 1,
     "lib/lead-readiness/readiness-logger.ts": 2,
     "lib/lead-scoring/behavioral-events.ts": 3,
     "lib/lead-scoring/record-behavioral-event.ts": 2,
@@ -4872,7 +4874,7 @@
     "lib/referrals/partner-vocabulary.ts": 4,
     "lib/referrals/referral-reciprocity-runner.ts": 1,
     "lib/referrals/referral-reciprocity.ts": 3,
-    "lib/referrals/referral-record.ts": 4,
+    "lib/referrals/referral-record.ts": 6,
     "lib/referrals/referral-status.ts": 4,
     "lib/relocation/pcs-planner.ts": 1,
     "lib/relocation/pcs-portal-door.ts": 2,
@@ -15777,6 +15779,7 @@
       "isAiBillingError",
       "isAiConfigError",
       "friendlyAiError",
+      "aiOffNotice",
       "plainAiOffLine"
     ],
     "lib/ai/content-features.ts": [
@@ -18229,12 +18232,15 @@
       "findCaptureCandidates",
       "captureContact",
       "closeLeadsOntoContact",
+      "confirmOpenLeadsForPerson",
+      "recordIdentityReview",
       "findOpenLeadsForPerson",
       "captureConsentedContact",
       "situationFromBody",
       "resolveConsentBrand",
       "consentGrantsFromComponent",
-      "queueContactEnrichmentAndScore"
+      "queueContactEnrichmentAndScore",
+      "bestCaptureMatch"
     ],
     "lib/contact-pipeline/staff-consent-attestation.ts": [
       "staffConsentAttestation",
@@ -23858,7 +23864,8 @@
     ],
     "lib/lead-pipeline/fuzzy-matcher.ts": [
       "isConfidentMatch",
-      "calculateFuzzyMatch"
+      "calculateFuzzyMatch",
+      "foldNameForMatch"
     ],
     "lib/lead-pipeline/lead-intelligence-signals.ts": [
       "getLeadIntelligenceSignals"
@@ -24167,6 +24174,9 @@
     "lib/lead-readiness/readiness-evaluator.ts": [
       "evaluateLeadReadiness",
       "generateHandoffContext"
+    ],
+    "lib/lead-readiness/readiness-labels.ts": [
+      "readinessLabel"
     ],
     "lib/lead-readiness/readiness-logger.ts": [
       "logReadinessTransition",
@@ -26876,8 +26886,10 @@
     "lib/referrals/referral-record.ts": [
       "insertReferralRecord",
       "landReferredPerson",
-      "referrerCustomerAgentId",
-      "promoteReferralLeadOnDirectContact"
+      "recordReferral",
+      "promoteReferralLeadOnDirectContact",
+      "classifyImportReferral",
+      "importReferrerInBook"
     ],
     "lib/referrals/referral-status.ts": [
       "isReferralStatus",

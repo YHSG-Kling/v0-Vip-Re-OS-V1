@@ -189,12 +189,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (lead) {
       entityType = "lead"
       entityId = lead.id
-      // A REFERRED lead texting or emailing the agent directly is the one moment a referral becomes a contact — with no consent
-      // (owner, 2026-12-21). The same hook lib/communications/inbound-record.ts runs for the other doors; this router never
-      // reached it (Vercel review on bf3da4526). Any other lead, or a promotion that refuses, stays the lead exactly as before.
+      // A REFERRED lead texting or emailing the agent directly is the moment a general referral becomes a contact (owner §5 step 4,
+      // 2026-12-22: the inquiry and its scope recorded — never blanket marketing consent, never "no permission"). The same hook
+      // lib/communications/inbound-record.ts runs for the other doors; this router never reached it (Vercel review on bf3da4526).
+      // The SENDER is judged by THE identity verdict inside the promotion (a shared sender number is not proof of one person),
+      // and the number's owner is a users.id — `agentUserIdHint`, never the agents.id slot (CLAUDE.md §3). Any other lead, or a
+      // promotion that refuses, stays the lead exactly as before.
       try {
         const { promoteReferralLeadOnDirectContact } = await import("@/lib/referrals/referral-record")
-        const promoted = await promoteReferralLeadOnDirectContact(supabase, { brokerageId: inbound.brokerageId, leadId: lead.id, agentIdHint: numberCtx?.agentUserId ?? null })
+        const promoted = await promoteReferralLeadOnDirectContact(supabase, {
+          brokerageId: inbound.brokerageId, leadId: lead.id, agentUserIdHint: numberCtx?.agentUserId ?? null,
+          sender: { email: emailNorm, phone: inbound.fromPhone ?? null },
+          channel: inbound.channel === "email" ? "email" : inbound.channel === "sms" ? "sms" : null,
+          providerRef: inbound.messageId ?? null,
+        })
         for (const w of promoted.warnings) console.warn("[InboundRouter] referral promotion:", w)
         if (promoted.contactId) { entityType = "contact"; entityId = promoted.contactId }
       } catch (err) {

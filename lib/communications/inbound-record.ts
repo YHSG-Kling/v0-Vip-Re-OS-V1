@@ -212,12 +212,17 @@ export async function recordInboundCommunication(
       canonical = p.type === "contact" ? { kind: "contact", id: p.id } : { kind: "lead", id: p.id }
     }
 
-    // A REFERRED lead reaching out to the agent directly is the one moment a referral becomes a contact — with no consent
-    // (owner, 2026-12-21: "they are only a contact with no consent if the referral contacts the agent directly"). Any other
-    // lead, or a capture that refuses, is recorded on the lead exactly as before.
+    // A REFERRED lead reaching out to the agent directly is the moment a general referral becomes a contact (owner §5 step 4,
+    // 2026-12-22, superseding "a contact with no consent"): the inquiry and its scope are recorded on THIS channel only — never
+    // blanket marketing consent, never "no permission". The party here is the one the door already resolved (its own match);
+    // input.agentId is agents.id. Any other lead, or a capture that refuses, is recorded on the lead exactly as before.
     if (canonical?.kind === "lead") {
       const { promoteReferralLeadOnDirectContact } = await import("@/lib/referrals/referral-record")
-      const promoted = await promoteReferralLeadOnDirectContact(svc, { brokerageId: brokerageId!, leadId: canonical.id, agentIdHint: input.agentId ?? null })
+      const promoted = await promoteReferralLeadOnDirectContact(svc, {
+        brokerageId: brokerageId!, leadId: canonical.id, agentIdHint: input.agentId ?? null,
+        channel: input.channel === "email" || input.channel === "sms" || input.channel === "voice" ? input.channel : null,
+        providerRef: input.providerRef ?? null,
+      })
       warnings.push(...promoted.warnings)
       if (promoted.contactId) canonical = { kind: "contact", id: promoted.contactId }
     }
