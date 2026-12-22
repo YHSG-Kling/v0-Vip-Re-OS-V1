@@ -177,7 +177,7 @@ export async function GET(
 ) {
   try {
     const { provider: providerParam } = await params
-    const provider = providerParam as ProviderName
+    const provider = providerParam as ProviderName; const telephone = await twilioConnectAuthorize(request, providerParam); if (telephone) return telephone
     const searchParams = request.nextUrl.searchParams
     const code = searchParams.get("code")
     const state = searchParams.get("state")
@@ -685,5 +685,52 @@ export async function GET(
     const baseUrl = getBaseUrl(request)
     const { provider } = await params
     return redirectWithResult(baseUrl, false, provider, "Internal server error")
+  }
+}
+
+// ─── TWILIO CONNECT: THE AUTHORIZE URL (wave 159 · round QZ · lane TW) ───────────────────────────────────────────────────
+// Twilio Connect is this door's one non-code OAuth: after the person authorizes our Connect App at Twilio, Twilio sends their
+// browser to /api/integrations/oauth/twilio-connect (TWILIO_CONNECT_AUTHORIZE_PATH) with `AccountSid` and the `state` we minted
+// (startTelephoneConnectAction, app/actions/voice-tenancy.ts) — or `error=unauthorized_client` when they declined. There is no
+// code to exchange and no token to keep: the connected AccountSid is used with OUR platform token. Answered here, ahead of the
+// code-exchange path, so integration authorizations keep ONE door (it was written as its own route first and folded here before
+// it landed). A signed-in page (/api/integrations is a protected prefix): the tenant and the person come from the SESSION, the
+// state must have been minted for them, and this browser must hold the single-use nonce cookie. Only the AccountSid is stored;
+// the person is redirected at once to a URL that does not carry it. The rule is completeTelephoneConnect
+// (lib/voice/twilio-tenancy.ts); this is its shell. Returns null for every other provider.
+async function twilioConnectAuthorize(request: NextRequest, slot: string): Promise<NextResponse | null> {
+  // Every other provider's request passes straight through; a Telephone module that cannot load never takes another provider's
+  // authorization down with it (the twilio-connect slot then answers 400 below, honestly: "does not support OAuth").
+  const T = await import("@/lib/voice/twilio-tenancy").catch(() => null)
+  if (!T || slot !== T.TWILIO_CONNECT_PROVIDER) return null
+  try {
+    const q = request.nextUrl.searchParams
+    const jar = await cookies()
+    const cookieNonce = jar.get(T.TWILIO_CONNECT_NONCE_COOKIE)?.value ?? null
+    // Single use: the nonce is gone after this request whatever happens.
+    jar.delete(T.TWILIO_CONNECT_NONCE_COOKIE)
+    const { getAgentContext } = await import("@/lib/identity")
+    const ctx = await getAgentContext()
+    if (!ctx.isAuthenticated) return NextResponse.redirect(new URL("/login", request.url))
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const run = async () => {
+      const d = await T.completeTelephoneConnect(createServiceClient(), {
+        query: { AccountSid: q.get("AccountSid"), state: q.get("state"), error: q.get("error") },
+        session: { userId: ctx.userId || null, brokerageId: ctx.brokerageId, userType: ctx.userType, isImpersonating: ctx.isImpersonating },
+        cookieNonce,
+      })
+      return { ...d, ok: d.outcome === "connected", error: d.outcome === "connected" ? undefined : d.reason ?? d.outcome }
+    }
+    // A consequential write leaves evidence (law 5): who connected which owner's account, and what happened — never the SID.
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const done = ctx.brokerageId
+      ? await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "platform.telephone_connection.connect", actor: { type: "user", userId: ctx.userId }, subject: { type: "provider_credential", ref: "phone:twilio_connect" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, run)
+      : await run()
+    const path = "path" in done && typeof done.path === "string" ? done.path : "/settings/phone?telephone=refused"
+    return NextResponse.redirect(new URL(path, request.url))
+  } catch (error) {
+    // Never the OAuth tech-stack page for a Telephone attempt, and never a claim that it worked.
+    console.error("[OAuth] Twilio Connect authorize failed:", error instanceof Error ? error.message : "unknown error")
+    return NextResponse.redirect(new URL("/settings/phone?telephone=not_saved", request.url))
   }
 }

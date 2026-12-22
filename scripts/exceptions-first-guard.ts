@@ -143,7 +143,7 @@ async function main() {
   check("D7 an office / agent scope withholds every brokerage-wide area (twin, ads, books, missions, OS health) and reads only its own approvals and decisions",
     (["transaction_at_risk", "agent_capacity", "campaign_overspend", "billing_anomaly", "mission_decision", "os_health"] as ExceptionCategoryKey[]).every((k) => nst(k) === "withheld")
       && nst("human_intervention") === "published" && nst("compliance_approval") === "published"
-      && !narrowSvc.calls.some((c) => c.table === "billing_invoices" || c.table === "missions" || c.table === "self_heal_events" || c.table === "ad_campaigns"), narrow.categories.map((c) => `${c.key}:${c.status}`))
+      && !narrowSvc.calls.some((c) => c.table === "billing_invoices" || c.table === "missions" || c.table === "self_heal_events" || c.table === "ad_campaigns"), narrow.categories.map((c) => `${c.key}:${c.status}`).join(", "))
   check("D7b the office count is narrowed by the office's subjects — never the brokerage's",
     narrow.activity.status === "counted" && narrowSvc.calls.some((c) => c.table === "agent_action_ledger" && c.op === "in" && c.args[0] === "subject_id" && c.args[1].join(",") === "c9"))
   const unresolved = await loadExceptionsFirst(fakeSvc({}), { brokerageId: "b1", scope: "narrow", teamId: null, viewerUserId: null, scopedEntityIds: null, now, twin: null, pendingActions: [], clientDecisions: [], economicGraph: null, cronOwners: [] })

@@ -15,7 +15,7 @@
 // subaccount when master creds exist. Mock-safe: no creds → honest
 // notConfigured — a purchase is never faked.
 
-import { searchAvailableLocalNumbers, purchaseIncomingPhoneNumber, releaseIncomingPhoneNumber } from "@/lib/providers/twilio/client"
+import { searchAvailableLocalNumbers, purchaseIncomingPhoneNumber, releaseIncomingPhoneNumber, findIncomingPhoneNumber } from "@/lib/providers/twilio/client"
 import { ensureTenantSubaccount, resolveTenantTwilioCreds, type TwilioCreds } from "@/lib/voice/twilio-tenancy"
 import type { CarrierKickoffResult } from "@/lib/voice/a2p-registration"
 import type { LocalNumberCandidate, TenantLocationAnchor } from "@/lib/voice/local-number-search"
@@ -227,6 +227,9 @@ export interface ProvisionNumberParams {
   enforceTenantAllowance?: boolean
   /** The person pressing buy (the SESSION's acting user) — named on the purchase's ledger receipt. Fix lane FP3. */
   actorUserId?: string | null
+  /** Wave 159 lane TW: the CALLER's key for this one purchase. A retry that carries the same key is the same purchase: the
+   *  ledger claim answers it as a replay and nothing more is bought. Omitted → each press is its own purchase (as before). */
+  idempotencyKey?: string | null
 }
 
 export type ProvisionNumberResult =
@@ -236,7 +239,49 @@ export type ProvisionNumberResult =
   /** `spendCapRequired` / `overSpendCap` (wave 159 QZ, lane QC2): a PAID number (beyond the plan's included count) refused
    *  BEFORE Twilio because no monthly telephone spending cap is recorded, or because it would not fit the recorded one.
    *  `packetPending` names the owner packet a scope waits on (an office number — m1495). */
-  | { ok: false; error: string; notConfigured?: boolean; capReached?: boolean; priceNotConfigured?: boolean; spendCapRequired?: boolean; overSpendCap?: boolean; packetPending?: string; /** fix lane FP3: the provider SOLD the number and the row was not saved (money spent; reconcile). */ purchasedUnsaved?: boolean }
+  | { ok: false; error: string; notConfigured?: boolean; capReached?: boolean; priceNotConfigured?: boolean; spendCapRequired?: boolean; overSpendCap?: boolean; packetPending?: string; /** fix lane FP3: the provider SOLD the number and the row was not saved (money spent; reconcile). */ purchasedUnsaved?: boolean; /** lane TW: the provider's answer was lost and Twilio could not be asked — nothing more is bought until it is reconciled. */ purchaseUncertain?: boolean }
+
+/** The notes prefix of a purchase whose outcome is NOT KNOWN (the answer was lost and Twilio could not be asked). The ONE spelling
+ *  reconcileUncertainPurchases looks for; a later event for the same number settles it. */
+export const UNCERTAIN_PURCHASE = "UNCERTAIN_PURCHASE:"
+
+/** PURE: a provider answer that does not say whether the purchase happened — no status at all (timeout, reset) or a 5xx. */
+function isUncertainProviderAnswer(status: number | null | undefined): boolean {
+  return status == null || status >= 500
+}
+
+/**
+ * Before buying, settle every earlier purchase of this tenant whose outcome is still unknown (its latest event is an
+ * UNCERTAIN_PURCHASE). Twilio is asked whether it holds the number (IncomingPhoneNumbers by phone number):
+ *   held, and it is the number being bought now → adopted (returned; not bought again);
+ *   held, another number                       → recorded as bought ('purchased', reconcile note) so it is not lost;
+ *   not held                                   → recorded as not bought;
+ *   Twilio cannot be asked, or the events cannot be read → refuse (nothing bought now).
+ */
+async function reconcileUncertainPurchases(svc: any, creds: TwilioCreds, params: ProvisionNumberParams, targetNumber: string): Promise<{ ok: true; adoptedSid: string | null } | { ok: false; error: string }> {
+  const { data, error } = await svc.from("phone_number_events").select("phone_number, event_type, notes, created_at")
+    .eq("brokerage_id", params.brokerageId).order("created_at", { ascending: false }).limit(200)
+  if (error) return { ok: false, error: `Earlier purchases could not be checked (${error.message}) — nothing was bought.` }
+  const latest = new Map<string, { event_type: string; notes: string | null }>()
+  for (const e of (data ?? []) as Array<{ phone_number: string; event_type: string; notes: string | null }>) {
+    if (e?.phone_number && !latest.has(e.phone_number)) latest.set(e.phone_number, e)
+  }
+  const open = [...latest.entries()].filter(([, e]) => e.event_type === "failed" && String(e.notes ?? "").startsWith(UNCERTAIN_PURCHASE)).map(([n]) => n)
+  let adoptedSid: string | null = null
+  for (const number of open) {
+    const check = await findIncomingPhoneNumber(creds, number)
+    if (!check.ok) return { ok: false, error: `An earlier purchase (number ending ${number.replace(/\D/g, "").slice(-4)}) has an unknown outcome and Twilio could not be asked now — nothing was bought. Try again shortly.` }
+    if (check.data?.sid) {
+      if (number === targetNumber) { adoptedSid = check.data.sid; continue }
+      await logPhoneNumberEvent(svc, { brokerageId: params.brokerageId, phoneNumber: number, eventType: "purchased", source: "purchase_reconcile", twilioSid: check.data.sid,
+        notes: "reconciled: bought during an earlier attempt whose answer was lost; not assigned to a line yet -- attach or release it" })
+    } else {
+      await logPhoneNumberEvent(svc, { brokerageId: params.brokerageId, phoneNumber: number, eventType: "failed", source: "purchase_reconcile",
+        notes: "reconciled: Twilio holds no such number -- the earlier purchase did not happen" })
+    }
+  }
+  return { ok: true, adoptedSid }
+}
 
 /** The full purchase pipeline — the ONE implementation both the tenant action
  *  and the staff console run. Failures are honest: a purchase that lands but
@@ -252,7 +297,8 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
   if (!params.enforceTenantAllowance) return provisionNumberPipeline(svc, params, null)
   const [{ withActionLedger }, { TELEPHONE_NUMBER_PURCHASE_ACTION }] = await Promise.all([import("@/lib/kernel/action-ledger"), import("@/lib/billing/phone-plan-resolve")])
   // The reservation key is spelled from the action's own name (one vocabulary); nothing reads it by prefix.
-  const reservationKey = `${TELEPHONE_NUMBER_PURCHASE_ACTION}:${params.brokerageId}:${globalThis.crypto.randomUUID()}`
+  const callerKey = String(params.idempotencyKey ?? "").trim().slice(0, 120)
+  const reservationKey = `${TELEPHONE_NUMBER_PURCHASE_ACTION}:${params.brokerageId}:${callerKey || globalThis.crypto.randomUUID()}`
   return withActionLedger<ProvisionNumberResult>(
     {
       brokerageId: params.brokerageId, action: TELEPHONE_NUMBER_PURCHASE_ACTION,
@@ -268,6 +314,9 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
         ? { status: "executed", outcome: `purchased:${r.billing ?? "included"}`, providerRef: r.twilioSid, error: null }
         : r.purchasedUnsaved
           ? { status: "executed", outcome: "purchased_not_saved", error: r.error }
+          : r.purchaseUncertain
+          // Money MAY have been spent: the reservation stays counted until the outcome is reconciled.
+          ? { status: "executed", outcome: "purchase_uncertain", error: r.error }
           : { status: "skipped", outcome: "not_bought", error: r.error },
       replay: (claim) => ({ ok: false, error: claim.kind === "refused" ? `The purchase could not be recorded (${claim.error}) — nothing was bought.` : "This purchase is already being recorded — nothing more was bought." }),
     },
@@ -348,19 +397,54 @@ async function provisionNumberPipeline(svc: any, params: ProvisionNumberParams, 
     }
   }
 
+  // 1b. RECONCILE BEFORE BUYING AGAIN (wave 159 lane TW — owner, Dec 22: "reconcile uncertain outcomes before retrying purchase").
+  //     An earlier purchase whose answer was lost is settled against Twilio FIRST: bought → the number is adopted (this same
+  //     number) or recorded as bought; not bought → recorded; Twilio unreachable → nothing is bought now.
+  const prior = await reconcileUncertainPurchases(svc, creds, params, targetNumber)
+  if (!prior.ok) return { ok: false, error: prior.error, purchaseUncertain: true }
+
   // 2. Purchase. Official Twilio SDK adapter — same
   //    POST /IncomingPhoneNumbers.json endpoint, same price.
-  const purchaseRes = await purchaseIncomingPhoneNumber(creds, targetNumber)
-  if (!purchaseRes.ok) {
-    const body = purchaseRes.error ?? ""
-    await logPhoneNumberEvent(svc, {
-      brokerageId: params.brokerageId, agentId: params.agentId, phoneNumber: targetNumber,
-      eventType: "failed", source: params.eventSource,
-      notes: `Twilio purchase failed (${purchaseRes.status ?? "—"}): ${body}`,
-    })
-    return { ok: false, error: `Twilio purchase failed (${purchaseRes.status ?? "—"}): ${body}` }
+  let purchasedSid: string | null
+  let reconcileNote: string | null = null
+  if (prior.adoptedSid) {
+    purchasedSid = prior.adoptedSid
+    reconcileNote = "reconciled: bought on an earlier attempt whose answer was lost — adopted, not bought again"
+  } else {
+    const purchaseRes = await purchaseIncomingPhoneNumber(creds, targetNumber)
+    if (!purchaseRes.ok) {
+      const body = purchaseRes.error ?? ""
+      if (isUncertainProviderAnswer(purchaseRes.status)) {
+        // No answer, or a 5xx: Twilio may have sold the number. Ask before anything else — never buy twice.
+        const check = await findIncomingPhoneNumber(creds, targetNumber)
+        if (check.ok && check.data?.sid) {
+          purchasedSid = check.data.sid
+          reconcileNote = `reconciled: the purchase answer was lost (${purchaseRes.status ?? "no answer"}) and Twilio holds the number`
+        } else if (check.ok) {
+          await logPhoneNumberEvent(svc, {
+            brokerageId: params.brokerageId, agentId: params.agentId, phoneNumber: targetNumber, eventType: "failed", source: params.eventSource,
+            notes: `Twilio purchase answer lost (${purchaseRes.status ?? "no answer"}): ${body} -- reconciled: Twilio holds no such number, nothing was bought`,
+          })
+          return { ok: false, error: `Twilio did not answer the purchase (${purchaseRes.status ?? "no answer"}); checked — the number was not bought. You can try again.` }
+        } else {
+          await logPhoneNumberEvent(svc, {
+            brokerageId: params.brokerageId, agentId: params.agentId, phoneNumber: targetNumber, eventType: "failed", source: params.eventSource,
+            notes: `${UNCERTAIN_PURCHASE} Twilio purchase answer lost (${purchaseRes.status ?? "no answer"}): ${body}; the check also failed (${check.error ?? check.status ?? "no answer"}) -- reconcile before any retry`,
+          })
+          return { ok: false, purchaseUncertain: true, error: "Twilio did not answer the purchase and could not be asked whether it went through. Nothing more will be bought until that is settled — try again shortly." }
+        }
+      } else {
+        await logPhoneNumberEvent(svc, {
+          brokerageId: params.brokerageId, agentId: params.agentId, phoneNumber: targetNumber,
+          eventType: "failed", source: params.eventSource,
+          notes: `Twilio purchase failed (${purchaseRes.status ?? "—"}): ${body}`,
+        })
+        return { ok: false, error: `Twilio purchase failed (${purchaseRes.status ?? "—"}): ${body}` }
+      }
+    } else {
+      purchasedSid = purchaseRes.data?.sid ?? null
+    }
   }
-  const purchasedSid = purchaseRes.data?.sid ?? null
 
   // 3. Persist the number row. twilio_number_sid is the Twilio
   //    IncomingPhoneNumbers .sid — the handle bindNumberToTwilioLane needs to
@@ -395,7 +479,7 @@ async function provisionNumberPipeline(svc: any, params: ProvisionNumberParams, 
   await logPhoneNumberEvent(svc, {
     brokerageId: params.brokerageId, agentId: params.agentId, phoneNumber: targetNumber,
     eventType: "purchased", source: params.eventSource, twilioSid: purchasedSid,
-    costUsd: 1.15, notes: [params.eventNotes, billingNote].filter(Boolean).join(" · ") || null,
+    costUsd: 1.15, notes: [params.eventNotes, billingNote, reconcileNote].filter(Boolean).join(" · ") || null,
   })
 
   // 5. Optional webhook binding onto the Twilio-native AI lane (best-effort:

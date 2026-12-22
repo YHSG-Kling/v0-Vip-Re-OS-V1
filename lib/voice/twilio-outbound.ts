@@ -223,20 +223,22 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
   if (refusal) return refusal
 
   // 2. FROM number: the agent's own line first (contacts recognize it), else
-  //    any active brokerage line — dialing needs a real tenant number; no
-  //    shared-platform fallback on this lane (caller ID honesty).
-  let numQ = svc.from("tenant_phone_numbers")
-    .select("id, phone_number, agent_user_id")
+  //    the brokerage main line — dialing needs a real tenant number; no
+  //    shared-platform fallback on this lane (caller ID honesty). Wave 159 lane
+  //    TW: the line is picked by THE line rule (pickTelephoneLine) — a
+  //    colleague's line or another team's line is never borrowed (the old
+  //    `?? list[0]`), and a refused read refuses the call.
+  const numQ = svc.from("tenant_phone_numbers")
+    .select("id, phone_number, agent_user_id, scope_type, team_id, location_id")
     .eq("brokerage_id", params.brokerageId).eq("is_active", true)
-  const { data: numbers } = await numQ
-  const list = (numbers ?? []) as Array<{ phone_number: string; agent_user_id: string | null }>
-  const fromRow = (params.agentUserId ? list.find((n) => n.agent_user_id === params.agentUserId) : null)
-    ?? list.find((n) => !n.agent_user_id) ?? list[0]
+  const { data: numbers, error: numErr } = await numQ
+  if (numErr) return { ok: false, error: `The tenant's phone numbers could not be read (${numErr.message}). No call was placed.` }
+  const { resolveTenantTwilioCreds, pickTelephoneLine } = await import("@/lib/voice/twilio-tenancy")
+  const fromRow = pickTelephoneLine((numbers ?? []) as Array<{ phone_number: string | null; agent_user_id: string | null }>, { agentUserId: params.agentUserId ?? null })
   if (!fromRow?.phone_number) {
-    return { ok: false, error: "No active tenant phone number to dial from — provision a number first. No call was placed." }
+    return { ok: false, error: "No active tenant phone number this sender may dial from — provision a number first. No call was placed." }
   }
 
-  const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
   const creds = await resolveTenantTwilioCreds(svc, params.brokerageId)
   if (!creds) return { ok: false, error: "Twilio not configured for this tenant — no call was placed." }
 
@@ -471,13 +473,13 @@ export async function placeWhisperBridgeCall(
     if (refusal) return { ...refusal, blocked: true }
 
     // 5. THE TENANT's caller ID and connection — the route every voice door takes. No tenant number → no call.
-    const { data: numbers, error: numErr } = await svc.from("tenant_phone_numbers").select("phone_number, agent_user_id")
+    const { data: numbers, error: numErr } = await svc.from("tenant_phone_numbers").select("phone_number, agent_user_id, scope_type, team_id, location_id")
       .eq("brokerage_id", viewer.brokerageId).eq("is_active", true)
     if (numErr) return refuse(`Your brokerage's phone numbers could not be read (${numErr.message}) — nothing was dialled.`, "tenant_number_unreadable")
-    const list = (numbers ?? []) as Array<{ phone_number: string | null; agent_user_id: string | null }>
-    const from = (list.find((n) => n.agent_user_id === viewer.userId) ?? list.find((n) => !n.agent_user_id) ?? list[0])?.phone_number ?? null
+    // Wave 159 lane TW: THE line rule — the viewer's own line, else the brokerage main line; never a colleague's (`?? list[0]`).
+    const { resolveTenantTwilioCreds, pickTelephoneLine } = await import("@/lib/voice/twilio-tenancy")
+    const from = pickTelephoneLine((numbers ?? []) as Array<{ phone_number: string | null; agent_user_id: string | null }>, { agentUserId: viewer.userId })?.phone_number ?? null
     if (!from) return refuse("Your brokerage has no active phone number to call from — a call never goes out under the platform's number. Nothing was dialled.", "no_tenant_number")
-    const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
     const creds = await resolveTenantTwilioCreds(svc, viewer.brokerageId)
     if (!creds) return refuse("Calling is not connected for your brokerage — nothing was dialled.", "tenant_telephony_unconfigured")
     const base = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "")

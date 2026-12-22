@@ -12,7 +12,8 @@ import { createServiceClient } from "@/lib/supabase/service"
 // only difference is that a 'read_only' grant is refused on the write path and
 // admitted on the read path. See the §5 note on requireBrokerageAdmin below.
 import { resolveActingContext, resolveWriteContext } from "@/lib/platform/acting-context"
-import { loadVoiceUsage, type VoiceUsage } from "@/lib/voice/twilio-tenancy"
+import { loadVoiceUsage, telephoneOwnerOfRow, telephoneConnectionOfRow, last4, type VoiceUsage, type TelephoneOwner } from "@/lib/voice/twilio-tenancy"
+import { authorizeTelephoneOwner } from "@/lib/auth/authorize-for-user"
 import { encryptSecret } from "@/lib/security/secret-crypto"
 
 // TENANT ADMIN GATE (kept inline, telecom tenancy — deliberately no team_lead):
@@ -89,18 +90,20 @@ export async function getTwilioByoStatusAction(): Promise<
   const svc = createServiceClient()
   // Destructure error — a refused read must not render as "not connected",
   // which would invite an admin to re-enter credentials that are already there.
+  // Lane TW: an agent's or a team's connected account carries this brokerage_id too, so the rows are read as a list and the
+  // BROKERAGE's own row is picked by its owner (telephoneOwnerOfRow) — never `.maybeSingle()` over every owner's row.
   const { data, error } = await svc
     .from("platform_credentials")
-    .select("account_id, is_active")
+    .select("account_id, is_active, owner_type, owner_id, agent_user_id, brokerage_id")
     .eq("brokerage_id", auth.brokerageId)
     .eq("platform", "twilio_byo")
-    .maybeSingle()
   if (error) return { ok: false, error: error.message }
+  const mine = ((data ?? []) as any[]).find((r) => telephoneOwnerOfRow({ ...r, brokerage_id: r.brokerage_id ?? auth.brokerageId })?.type === "brokerage" && (r.owner_type == null || r.owner_id === auth.brokerageId)) ?? null
   return {
     ok: true,
-    configured: Boolean(data?.is_active && data?.account_id),
+    configured: Boolean(mine?.is_active && mine?.account_id),
     // NEVER access_token, and never the whole SID — its last four say which account is saved.
-    accountSidLast4: typeof data?.account_id === "string" && data.account_id.length >= 4 ? data.account_id.slice(-4) : null,
+    accountSidLast4: typeof mine?.account_id === "string" && mine.account_id.length >= 4 ? mine.account_id.slice(-4) : null,
   }
 }
 
@@ -124,12 +127,200 @@ export async function setTwilioByoCredsAction(input: { accountSid: string; authT
   if (!/^AC[a-f0-9]{32}$/i.test(sid ?? "")) return { ok: false, error: "That doesn't look like a Twilio Account SID (AC…)" }
   if (!token || token.length < 24) return { ok: false, error: "That doesn't look like a Twilio auth token" }
 
-  const { data: existing } = await svc.from("platform_credentials").select("id")
-    .eq("brokerage_id", auth.brokerageId).eq("platform", "twilio_byo").maybeSingle()
-  const row = { brokerage_id: auth.brokerageId, platform: "twilio_byo", account_id: sid, access_token: encryptSecret(token), owner_type: "brokerage", owner_id: auth.brokerageId, is_active: true }
-  const { error } = existing
-    ? await svc.from("platform_credentials").update(row).eq("id", (existing as any).id)
-    : await svc.from("platform_credentials").insert(row)
-  return error ? { ok: false, error: error.message } : { ok: true }
+  // Lane TW: the brokerage's OWN row only (owner-scoped) — an agent's or a team's connected account is never overwritten here.
+  const { data: rows, error: readErr } = await svc.from("platform_credentials").select("id, owner_type, owner_id, agent_user_id, brokerage_id")
+    .eq("brokerage_id", auth.brokerageId).eq("platform", "twilio_byo")
+  if (readErr) return { ok: false, error: `${readErr.message} — nothing was saved` }
+  const existing = ((rows ?? []) as any[]).find((r) => telephoneOwnerOfRow({ ...r, brokerage_id: r.brokerage_id ?? auth.brokerageId })?.type === "brokerage" && (r.owner_type == null || r.owner_id === auth.brokerageId)) ?? null
+  const row = { brokerage_id: auth.brokerageId, platform: "twilio_byo", account_id: sid, access_token: encryptSecret(token), owner_type: "brokerage", owner_id: auth.brokerageId, scope: "brokerage", agent_user_id: null, is_active: true, config: { method: "token" } }
+  const { data: wrote, error } = existing
+    ? await svc.from("platform_credentials").update(row).eq("id", (existing as any).id).eq("brokerage_id", auth.brokerageId).select("id")
+    : await svc.from("platform_credentials").insert(row).select("id")
+  if (error) return { ok: false, error: error.message }
+  // A write that matched nothing resolves too (CLAUDE.md §3) — count it.
+  return Array.isArray(wrote) && wrote.length === 1 ? { ok: true } : { ok: false, error: "The credentials were not saved (no row matched)." }
+  }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
+}
+
+// ══ TELEPHONE OWNER SCOPE — Twilio Connect for an agent, a team or the brokerage (wave 159 · round QZ · lane TW) ══════════════
+// The owner (Dec 22): agents and teams MAY connect their own Twilio accounts, through Twilio's official Connect path. These are
+// the doors the Telephone cards call. The tenant and the person are the SESSION's (getAgentContext); the owner a call names is
+// re-authorized against the database on every call (lib/auth/authorize-for-user.ts authorizeTelephoneOwner) — a team id or a scope
+// in the input is a request, never a grant. Only the last four of an AccountSid ever leaves the server.
+
+type TelephoneScopeInput = { scope: "agent" | "team" | "brokerage"; teamId?: string | null }
+type TelephoneSession = { userId: string; brokerageId: string; userType: string; isImpersonating: boolean }
+
+async function telephoneSession(): Promise<{ ok: true; s: TelephoneSession } | { ok: false; error: string }> {
+  const { getAgentContext } = await import("@/lib/identity")
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return { ok: false, error: "Sign in to manage Telephone." }
+  return { ok: true, s: { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType, isImpersonating: !!ctx.isImpersonating } }
+}
+
+function ownerFor(s: TelephoneSession, input: TelephoneScopeInput): TelephoneOwner | null {
+  if (input.scope === "agent") return { type: "agent", id: s.userId }
+  if (input.scope === "brokerage") return { type: "brokerage", id: s.brokerageId }
+  return input.teamId ? { type: "team", id: String(input.teamId) } : null
+}
+
+/** Start Twilio Connect for one owner: a signed, session-bound, 10-minute `state` whose nonce also goes in an HttpOnly cookie
+ *  on this browser. Writes nothing to the database. Says plainly when Connect is not set up. */
+export async function startTelephoneConnectAction(input: TelephoneScopeInput): Promise<{ ok: true; url: string } | { ok: false; error: string; notSetUp?: boolean }> {
+  const sess = await telephoneSession()
+  if (!sess.ok) return sess
+  const { twilioConnectAppSid, twilioConnectAuthorizeUrl, issueConnectState, TWILIO_CONNECT_NOT_SET_UP, TWILIO_CONNECT_NONCE_COOKIE, TWILIO_CONNECT_STATE_TTL_SECONDS, TWILIO_CONNECT_AUTHORIZE_PATH } = await import("@/lib/voice/twilio-tenancy")
+  const appSid = twilioConnectAppSid()
+  if (!appSid) return { ok: false, notSetUp: true, error: TWILIO_CONNECT_NOT_SET_UP }
+  const owner = ownerFor(sess.s, input)
+  if (!owner) return { ok: false, error: "Choose the team to connect. Nothing was changed." }
+  const allowed = await authorizeTelephoneOwner(createServiceClient(), sess.s, owner)
+  if (!allowed.ok) return allowed
+  // Who began connecting which owner's outside account leaves evidence (law 5) — the credential itself is written, and ledgered,
+  // only when Twilio returns to the OAuth door (platform.telephone_connection.connect). Never the SID, never the nonce.
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const done = await ledgerSessionAction(
+    {
+      brokerageId: sess.s.brokerageId, action: "platform.telephone_connection.start", actor: { type: "user", userId: sess.s.userId },
+      subject: { type: "provider_credential", ref: "phone:twilio_connect" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
+      detail: { owner_type: owner.type },
+    },
+    async (): Promise<{ ok: true; url: string } | { ok: false; error: string }> => {
+      const { randomBytes } = await import("node:crypto")
+      const nonce = randomBytes(24).toString("base64url")
+      const state = issueConnectState({ userId: sess.s.userId, brokerageId: sess.s.brokerageId, owner, nonce })
+      if (!state) return { ok: false, error: "Telephone connections cannot be signed right now (the platform signing key is not configured). Nothing was changed." }
+      const { cookies } = await import("next/headers")
+      ;(await cookies()).set(TWILIO_CONNECT_NONCE_COOKIE, nonce, {
+        httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: TWILIO_CONNECT_AUTHORIZE_PATH, maxAge: TWILIO_CONNECT_STATE_TTL_SECONDS,
+      })
+      return { ok: true, url: twilioConnectAuthorizeUrl(appSid, state) }
+    },
+  )
+  if ("ok" in done) return done
+  return { ok: false, error: done.error ?? "The Telephone connection could not be started. Nothing was changed." }
+}
+
+export interface TelephoneControlView {
+  owner: "agent" | "team" | "brokerage"
+  ownerLabel: string
+  teamId: string | null
+  connected: boolean
+  method: "connect" | "token" | null
+  accountSidLast4: string | null
+  revokedAt: string | null
+  /** Who pays: the connected account is billed by Twilio directly; otherwise the brokerage's platform-managed bill. */
+  payer: string
+  /** Who may send from it. */
+  access: string
+  fromNumber: string | null
+  /** Lines the brokerage account holds for this owner. */
+  numbers: string[]
+  registration: "approved" | "registered" | "pending" | "rejected" | null
+  usage: string
+  canManage: boolean
+}
+
+/** Every Telephone owner this seat may see and manage — its own, the team it leads, the brokerage when it is an admin — with
+ *  owner, payer, number assignment, access, texting registration and usage. Read-only. */
+export async function getTelephoneControlsAction(): Promise<{ ok: true; connectConfigured: boolean; notSetUpMessage: string | null; views: TelephoneControlView[] } | { ok: false; error: string }> {
+  const sess = await telephoneSession()
+  if (!sess.ok) return sess
+  const { twilioConnectAppSid, TWILIO_CONNECT_NOT_SET_UP } = await import("@/lib/voice/twilio-tenancy")
+  const svc = createServiceClient()
+  const s = sess.s
+  const owners: Array<{ owner: TelephoneOwner; label: string; teamId: string | null }> = [{ owner: { type: "agent", id: s.userId }, label: "You", teamId: null }]
+  const { data: led, error: lErr } = await svc.from("teams").select("id, name").eq("team_lead_id", s.userId).eq("brokerage_id", s.brokerageId)
+  if (lErr) return { ok: false, error: lErr.message }
+  for (const t of (led ?? []) as any[]) owners.push({ owner: { type: "team", id: String(t.id) }, label: `Team ${t.name ?? ""}`.trim(), teamId: String(t.id) })
+  // The brokerage view is listed for the same four seats that may manage it (ADMIN_TYPES above, and the gate's
+  // BROKERAGE_FINANCE_ADMIN_USER_TYPES — one membership); the gate still decides every action.
+  const isAdmin = ADMIN_TYPES.has(s.userType)
+  if (isAdmin) owners.push({ owner: { type: "brokerage", id: s.brokerageId }, label: "The brokerage", teamId: null })
+
+  const [{ data: creds, error: cErr }, { data: lines, error: nErr }] = await Promise.all([
+    svc.from("platform_credentials").select("id, platform, account_id, owner_type, owner_id, agent_user_id, brokerage_id, config, is_active").eq("brokerage_id", s.brokerageId).eq("platform", "twilio_byo"),
+    svc.from("tenant_phone_numbers").select("phone_number, agent_user_id, scope_type, team_id, location_id").eq("brokerage_id", s.brokerageId).eq("is_active", true),
+  ])
+  if (cErr) return { ok: false, error: cErr.message }
+  if (nErr) return { ok: false, error: nErr.message }
+  let a2p: any = null
+  try { a2p = (await (await import("@/lib/voice/a2p-registration")).loadA2pState(svc, s.brokerageId)).state } catch { a2p = null }
+  const { registrationOfNumber } = await import("@/lib/voice/a2p-registration")
+  const views: TelephoneControlView[] = owners.map(({ owner, label, teamId }) => {
+    const row = ((creds ?? []) as any[]).find((r) => { const o = telephoneOwnerOfRow({ ...r, brokerage_id: r.brokerage_id ?? s.brokerageId }); return o?.type === owner.type && o.id === owner.id }) ?? null
+    const cfg = (row?.config && typeof row.config === "object") ? row.config : {}
+    const live = row?.is_active ? telephoneConnectionOfRow({ ...row, brokerage_id: row.brokerage_id ?? s.brokerageId }) : null
+    const held = ((lines ?? []) as any[]).filter((n) => owner.type === "agent" ? n.agent_user_id === owner.id
+      : owner.type === "team" ? (n.scope_type === "team" && n.team_id === owner.id) : (n.scope_type === "brokerage" && !n.agent_user_id))
+      .map((n) => String(n.phone_number ?? "")).filter(Boolean)
+    const registration = live && live.method === "connect" ? live.registration : (held[0] && a2p ? registrationOfNumber(a2p, held[0]) : null)
+    return {
+      owner: owner.type, ownerLabel: label, teamId,
+      connected: !!live, method: live ? live.method : null,
+      accountSidLast4: last4(row?.account_id), revokedAt: typeof cfg.revoked_at === "string" ? cfg.revoked_at : null,
+      payer: live ? "Billed by Twilio directly to the connected Twilio account" : "The brokerage's platform-managed Telephone (on the brokerage's bill)",
+      access: owner.type === "agent" ? "Only you" : owner.type === "team" ? (live && !live.delegateToMembers ? "The team lead only" : "The team's active members") : (live && !live.delegateToMembers ? "Brokerage-wide sends only" : "Every active member of the brokerage"),
+      fromNumber: live?.fromNumber ?? null, numbers: held, registration,
+      usage: live ? "Usage on a connected account is billed and shown by Twilio in that account" : "Included in the brokerage's Telephone usage (Phone & ISA Voice)",
+      canManage: owner.type !== "agent" || !s.isImpersonating,
+    }
+  })
+  const configured = !!twilioConnectAppSid()
+  return { ok: true, connectConfigured: configured, notSetUpMessage: configured ? null : TWILIO_CONNECT_NOT_SET_UP, views }
+}
+
+/** Disconnect one owner's connected account (it stays on record as revoked; nothing is sent on it again). Counted. */
+export async function disconnectTelephoneAction(input: TelephoneScopeInput): Promise<{ ok: boolean; error?: string }> {
+  const sess = await telephoneSession()
+  if (!sess.ok) return sess
+  const owner = ownerFor(sess.s, input)
+  if (!owner) return { ok: false, error: "Choose the team. Nothing was changed." }
+  const { revokeTelephoneConnection } = await import("@/lib/voice/twilio-tenancy")
+  const svc = createServiceClient()
+  const allowed = await authorizeTelephoneOwner(svc, sess.s, owner)
+  if (!allowed.ok) return allowed
+  const { data: row, error } = await svc.from("platform_credentials").select("account_id").eq("owner_type", owner.type).eq("owner_id", owner.id).eq("platform", "twilio_byo").eq("brokerage_id", sess.s.brokerageId).eq("is_active", true).maybeSingle()
+  if (error) return { ok: false, error: error.message }
+  if (!row?.account_id) return { ok: false, error: "There is no connected account here. Nothing was changed." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction({ brokerageId: sess.s.brokerageId, action: "platform.telephone_connection.revoke", actor: { type: "user", userId: sess.s.userId }, subject: { type: "provider_credential", ref: `phone:twilio_connect:${owner.type}` }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: boolean; error?: string }> => {
+    const res = await revokeTelephoneConnection(svc, { accountSid: String(row.account_id), brokerageId: sess.s.brokerageId, owner })
+    if (!res.ok) return { ok: false, error: res.error }
+    return res.revoked === 1 ? { ok: true } : { ok: false, error: "Nothing was disconnected (no connected account matched)." }
+  }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
+}
+
+/** Tie a connected account to its ONE sending number — a number verified to be in that account. */
+export async function setTelephoneConnectionNumberAction(input: TelephoneScopeInput & { e164: string }): Promise<{ ok: boolean; error?: string; fromNumber?: string }> {
+  const sess = await telephoneSession()
+  if (!sess.ok) return sess
+  const owner = ownerFor(sess.s, input)
+  if (!owner) return { ok: false, error: "Choose the team. Nothing was changed." }
+  const { chooseConnectionNumber } = await import("@/lib/voice/twilio-tenancy")
+  const svc = createServiceClient()
+  const allowed = await authorizeTelephoneOwner(svc, sess.s, owner)
+  if (!allowed.ok) return allowed
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction({ brokerageId: sess.s.brokerageId, action: "platform.telephone_connection.set_number", actor: { type: "user", userId: sess.s.userId }, subject: { type: "provider_credential", ref: `phone:twilio_connect:${owner.type}` }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: boolean; error?: string; fromNumber?: string }> => {
+    const res = await chooseConnectionNumber(svc, { brokerageId: sess.s.brokerageId, owner, e164: input.e164 })
+    return res.ok ? { ok: true, fromNumber: res.fromNumber } : { ok: false, error: res.error }
+  }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
+}
+
+/** Ask Twilio for the connected account's own texting registration and record it (registered / approved / pending / rejected). */
+export async function checkTelephoneRegistrationAction(input: TelephoneScopeInput): Promise<{ ok: boolean; error?: string; registration?: string }> {
+  const sess = await telephoneSession()
+  if (!sess.ok) return sess
+  const owner = ownerFor(sess.s, input)
+  if (!owner) return { ok: false, error: "Choose the team. Nothing was changed." }
+  const { syncConnectionRegistration } = await import("@/lib/voice/twilio-tenancy")
+  const svc = createServiceClient()
+  const allowed = await authorizeTelephoneOwner(svc, sess.s, owner)
+  if (!allowed.ok) return allowed
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction({ brokerageId: sess.s.brokerageId, action: "platform.telephone_connection.sync_registration", actor: { type: "user", userId: sess.s.userId }, subject: { type: "provider_credential", ref: `phone:twilio_connect:${owner.type}` }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: boolean; error?: string; registration?: string }> => {
+    const res = await syncConnectionRegistration(svc, { brokerageId: sess.s.brokerageId, owner })
+    return res.ok ? { ok: true, registration: res.registration } : { ok: false, error: res.error }
   }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
 }

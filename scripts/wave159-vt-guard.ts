@@ -104,10 +104,12 @@ const BY_SPEC: Record<string, string> = {
   // the phone actions' seams
   "@/lib/identity": "export async function getAgentContext() { return { isAuthenticated: true, brokerageId: 'brk-1', userId: 'u-agent-1', userType: 'agent' } }",
   "@/lib/connections/scope": "export function writeScopeFor(a) { return { ownerType: a.agentUserId ? 'agent' : 'brokerage', ownerId: a.agentUserId || a.brokerageId } }",
-  "@/lib/security/secret-crypto": "export function encryptSecret() { return 'enc:v1:sealed' }; export function decryptSecret(s) { return s }; export function isEncrypted(s) { return String(s).startsWith('enc:v1:') }",
+  "@/lib/security/secret-crypto": "export function encryptSecret() { return 'enc:v1:sealed' }; export function decryptSecret(s) { return s }; export function isEncrypted(s) { return String(s).startsWith('enc:v1:') }; export function decryptSecretFields(r) { return r }; export function signPurposeToken() { return null }; export function verifyPurposeToken() { return null }",
   "@/lib/kernel/action-ledger": "export async function ledgerSessionAction(_spec, fn) { return await fn() }",
   "@/lib/platform/acting-context": "export async function resolveActingContext() { return { ok: true, brokerageId: 'brk-1', userType: 'broker_owner', actorUserId: 'u-owner-1' } }; export const resolveWriteContext = resolveActingContext",
-  "@/lib/voice/twilio-tenancy": "export async function loadVoiceUsage() { return {} }; export async function resolveTenantTwilioCreds() { return null }",
+  // The REAL module (its pure telephone-owner helpers answer getTwilioByoStatusAction's row pick, wave 159 QZ lane TW), with its
+  // two database/provider readers overridden: a local export wins over the star re-export.
+  "@/lib/voice/twilio-tenancy": `export * from ${JSON.stringify(realUrl("lib/voice/twilio-tenancy.ts"))}; export async function loadVoiceUsage() { return {} }; export async function resolveTenantTwilioCreds() { return null }`,
 }
 /** Server actions a COMPONENT imports are stubbed (nothing is called while rendering) — except the ones this guard drives. */
 const REAL_ACTIONS = new Set(["app/actions/phone-connect.ts", "app/actions/voice-tenancy.ts"])
@@ -345,7 +347,8 @@ async function main() {
     check("VT3 POSITIVE CONTROL — Telnyx still connects through the same door (one sealed row, platform telnyx)",
       (tx.value as any)?.ok === true && txRow?.platform === "telnyx" && txRow?.api_key === "enc:v1:sealed", { result: tx.value ?? tx.threw })
 
-    const Form = await load("app/settings/phone/phone-connect-form.tsx")
+    // PhoneConnectForm moved, unchanged, into the one phone-connection card module (wave 159 QZ lane TW).
+    const Form = await load("app/dashboard/admin/phone-settings/twilio-byo-card.tsx")
     const formHtml = Form.PhoneConnectForm ? render(h(Form.PhoneConnectForm, { connected: [] })) : `THREW ${Form.__err}`
     check("VT3 NEGATIVE (RED AT BASE) — RENDERED: the /settings/phone form offers NO Twilio option, and says where Twilio connects",
       !/<option[^>]*value="twilio"/.test(formHtml) && /Twilio connects in one place/.test(visible(formHtml)), formHtml.slice(0, 300))

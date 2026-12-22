@@ -629,15 +629,15 @@ async function main() {
   // IR-X2 — THE INBOUND SENDER (wave 159 Dec 22, integrator, owner §6: "a shared phone or email is not proof of one person").
   // The provider router read the sender with `.maybeSingle()` and never read the error: two contacts on one household number
   // made the read refuse, the refusal read as "nobody", and the sender was minted as a NEW person. Driven on the pure verdict.
-  const { inboundSenderMatch } = await import("../lib/contact-pipeline/inbound-sender-match")
+  const { inboundSenderMatch } = await import("../lib/lead-pipeline/fuzzy-matcher")
   const one = inboundSenderMatch("contact", [{ id: "c-1" }], null)
-  check("IR-X2a one record on the sender's phone/email IS that record", one.kind === "match" && one.id === "c-1", one)
+  check("IR-X2a one record on the sender's phone/email IS that record", one.kind === "match" && one.id === "c-1", JSON.stringify(one))
   const two = inboundSenderMatch("contact", [{ id: "c-1" }, { id: "c-2" }], null)
   check("IR-X2b two records on one household phone are AMBIGUOUS — held with both candidate ids, attached to neither",
-    two.kind === "held" && two.verdict === "ambiguous" && two.candidates.map((c) => c.id).join() === "c-1,c-2" && two.entity?.id === "c-1", two)
+    two.kind === "held" && two.verdict === "ambiguous" && two.candidates.map((c) => c.id).join() === "c-1,c-2" && two.entity?.id === "c-1", JSON.stringify(two))
   const refused = inboundSenderMatch("lead", null, { message: "JSON object requested, multiple (or no) rows returned" })
   check("IR-X2c a refused read is UNRESOLVED — held, no candidates, never read as 'nobody' (CLAUDE.md §3)",
-    refused.kind === "held" && refused.verdict === "unresolved" && refused.candidates.length === 0 && refused.entity === null, refused)
+    refused.kind === "held" && refused.verdict === "unresolved" && refused.candidates.length === 0 && refused.entity === null, JSON.stringify(refused))
   check("IR-X2d no record is a stranger (the existing unknown-sender path)", inboundSenderMatch("lead", [], null).kind === "none")
   const routeCode = stripComments(router)
   check("IR-X2e the router reads BOTH lookups through the verdict with the error, at most two rows — no `.maybeSingle()` sender read",
@@ -647,7 +647,7 @@ async function main() {
   check("IR-X2f a held identity returns BEFORE Step 5 (no texting contact, no unknown-sender lead minted) and files the Data Steward review",
     heldIdx > -1 && step5Idx > heldIdx && /recordIdentityReview\(/.test(routeCode.slice(heldIdx, step5Idx))
     && /return NextResponse\.json\(\{ linked: false, identity: identityHeld\.verdict \}\)/.test(routeCode.slice(heldIdx, step5Idx)))
-  const { senderPhoneDigitForms } = await import("../lib/contact-pipeline/inbound-sender-match")
+  const { senderPhoneDigitForms } = await import("../lib/lead-pipeline/fuzzy-matcher")
   check("IR-X2g a carrier's +1 number also finds a contact saved without the country code (and back) — both North American forms",
     senderPhoneDigitForms("15550197731").join() === "15550197731,5550197731" && senderPhoneDigitForms("5550197731").join() === "5550197731,15550197731"
     && senderPhoneDigitForms("447700900123").join() === "447700900123" && senderPhoneDigitForms(null).length === 0)

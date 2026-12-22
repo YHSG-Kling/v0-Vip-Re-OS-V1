@@ -54,7 +54,7 @@ import { processOptOutFromVerifiedInbound } from "@/lib/ai-isa/opt-out-writer"
 import { detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
-import { inboundSenderMatch, senderPhoneDigitForms, type InboundSenderMatch } from "@/lib/contact-pipeline/inbound-sender-match"
+import { inboundSenderMatch, senderPhoneDigitForms, type InboundSenderMatch } from "@/lib/lead-pipeline/fuzzy-matcher"
 
 export const dynamic = "force-dynamic"
 

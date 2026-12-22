@@ -294,7 +294,8 @@ async function main() {
     check("D4 NEGATIVE (RED AT BASE) — with no number the status line is the loop's own reason, not the profile state (which read as if filing could start)",
       /statusLine:\s*sync\.phase\s*===\s*"no_numbers"\s*\?\s*sync\.reason\s*:\s*describeA2pState\(state\)/.test(a2pCode))
     const phonePage = code("app/settings/phone/page.tsx")
-    const form = code("app/settings/phone/phone-connect-form.tsx")
+    // PhoneConnectForm moved, unchanged, into the one phone-connection card module (wave 159 QZ lane TW).
+    const form = code("app/dashboard/admin/phone-settings/twilio-byo-card.tsx")
     check("D5 NEGATIVE (RED AT BASE) — the Telephone page no longer calls the agent's optional connection \"the brokerage line\" or says it \"takes precedence\", and the success message prints no internal scope token",
       !/This is the brokerage line/.test(phonePage) && !/takes precedence/.test(form) && !/\(\$\{res\.scope\}\)/.test(form) && /<PhoneConnectForm connected=/.test(phonePage),
       { brokerageLine: /This is the brokerage line/.test(phonePage), precedence: /takes precedence/.test(form), scope: /res\.scope/.test(form) })

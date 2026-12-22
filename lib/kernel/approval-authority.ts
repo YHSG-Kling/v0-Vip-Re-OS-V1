@@ -2324,7 +2324,7 @@ export async function gatherMachineReleaseFacts(client: Db | undefined, input: {
   // CONSENT and QUIET HOURS — the recipient's own record, read now. Unreadable = held (fail closed).
   let contact: Record<string, any> | null = null
   if (msg.recipient_contact_id) {
-    const { data: c, error: cErr } = await svc.from("contacts").select("id, phone, sms_opt_out, email_opt_out, email_unsubscribed, tcpa_consent, nurture_status").eq("id", msg.recipient_contact_id).eq("brokerage_id", input.brokerageId).maybeSingle()
+    const { data: c, error: cErr } = await svc.from("contacts").select("id, phone, sms_opt_out, email_opt_out, email_unsubscribed, tcpa_consent, nurture_status, time_zone, mailing_state, mailing_address_verified").eq("id", msg.recipient_contact_id).eq("brokerage_id", input.brokerageId).maybeSingle()
     if (cErr) gates.push({ name: "consent", ok: false, why: "the recipient's consent could not be read" })
     contact = (c as Record<string, any> | null) ?? null
   }
@@ -2336,8 +2336,9 @@ export async function gatherMachineReleaseFacts(client: Db | undefined, input: {
     else if (ch === "email" && (contact.email_opt_out || contact.email_unsubscribed)) gates.push({ name: "consent", ok: false, why: "the client unsubscribed from email" })
     else gates.push({ name: "consent", ok: true, why: "" })
     if (ch === "sms") {
-      const { checkQuietHours } = await import("@/lib/communication/call-compliance")
-      const q = contact.phone ? checkQuietHours(String(contact.phone), now) : null
+      // Wave 159 lane TW: judged where the client PROVABLY is (explicit time zone, verified address), else conservatively.
+      const { checkQuietHours, recipientLocationEvidence } = await import("@/lib/communication/call-compliance")
+      const q = contact.phone ? checkQuietHours(String(contact.phone), now, recipientLocationEvidence(contact)) : null
       if (!q || q.recipientLocalHour === null) gates.push({ name: "quiet_hours", ok: false, why: "the client's local time could not be judged, so quiet hours could not be checked" })
       else gates.push({ name: "quiet_hours", ok: q.allowed, why: q.allowed ? "" : "it is inside the client's quiet hours" })
     }
