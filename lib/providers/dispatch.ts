@@ -2304,7 +2304,7 @@ async function dispatchVideoViaDID({
   // cost on audio nobody can use.
   if (presenterTypeForTwin(didProfile.did_avatar_id) !== "expressive") {
     const { requireConsentForVideoAvatarSource } = await import("@/lib/did/avatar-consent-gate")
-    const consentCheck = await requireConsentForVideoAvatarSource(supabase, agentRecordId, sourceUrl)
+    const consentCheck = await requireConsentForVideoAvatarSource(supabase, agentRecordId, sourceUrl, { agentsOwnFace: true })
     if (!consentCheck.ok) {
       return { success: false, providerKey: "did", error: consentCheck.refusal.message }
     }

@@ -415,14 +415,15 @@ export async function generateVideo(
   // consent-gate.ts's header for the full gap this closes) ──────────────────
   // A no-op for a resolved actor_id/V4 avatar_id (those passed
   // app/api/did/create-avatar's own consent gate when minted); it fires when
-  // `avatarSrc.sourceUrl` is the agent's photo OR video (round QZ) AND this
-  // agent has no verified `agent_did_consents` row. Refused with the SAME
+  // `avatarSrc.sourceUrl` is a video, or (round QZ) a photo that is one of the
+  // speaking agent's stored faces, AND this agent has no verified
+  // `agent_did_consents` row. A generated or stock headshot is not asked. Refused with the SAME
   // "needs_consent" shape app/api/did/create-avatar already returns, so a
   // caller that already understands that contract (or the generic
   // status==="error" branch every caller here has) handles it correctly.
   if (avatarSrc.sourceUrl) {
     const { requireConsentForVideoAvatarSource } = await import("./avatar-consent-gate")
-    const consentCheck = await requireConsentForVideoAvatarSource(svc, agentRecordId, avatarSrc.sourceUrl)
+    const consentCheck = await requireConsentForVideoAvatarSource(svc, agentRecordId, avatarSrc.sourceUrl, { speakerNamed: !!input.agentUserId })
     if (!consentCheck.ok) {
       return { videoId: "", videoUrl: null, status: "error", note: consentCheck.refusal.message }
     }

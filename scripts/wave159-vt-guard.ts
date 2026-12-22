@@ -379,24 +379,48 @@ async function main() {
   }
 
   // ── VT1b · the SIDE DOORS (integration, round QZ). The wizard and the create door now need consent for a photo twin, but
-  // the render paths (Director reels, render-from-approval, the ISA email avatar) hand D-ID the agent's raw photo url through
-  // lib/did/avatar-consent-gate.ts, which let any non-video url through. DRIVEN: the gate itself, with a stub client.
+  // the render paths (Director reels, render-from-approval, the ISA email avatar, every video-identity reactor) hand D-ID the
+  // agent's STORED photo url through lib/did/avatar-consent-gate.ts, which let every photo through. A generated or stock
+  // headshot (lib/kernel/assistant-starter.ts — the AI assistant's face, no agent) must still render. DRIVEN: the gate itself.
   {
-    section("VT1b — the render-path consent gate covers a photo source (driven)")
+    section("VT1b — the render-path consent gate asks for consent on the agent's OWN photo, not a stock face (driven)")
     const gateMod = await load("lib/did/avatar-consent-gate.ts")
-    const gate = fn(gateMod, "requireConsentForVideoAvatarSource") as ((svc: unknown, agentId: string | null, url: string | null) => Promise<{ ok: boolean }>) | null
+    type Gate = (svc: unknown, agentId: string | null, url: string | null, opts?: { agentsOwnFace?: boolean; speakerNamed?: boolean }) => Promise<{ ok: boolean }>
+    const gate = fn(gateMod, "requireConsentForVideoAvatarSource") as Gate | null
     check("VT1b POSITIVE CONTROL — the gate module loads and exports its door", !!gate, gateMod?.__err)
     if (gate) {
-      const consents = (verified: boolean) => ({
-        from: () => { const q: Record<string, unknown> = {}; q.select = () => q; q.eq = () => q; q.maybeSingle = async () => ({ data: verified ? { id: "c1", did_consent_id: "d1", consent_text: "t", status: "verified", verified_at: null, language: "en", source_url: null } : null, error: null }); return q },
+      const STORED = "https://x.supabase.co/storage/v1/object/public/avatars/agent-1/face.jpg"
+      const STOCK = "https://x.supabase.co/storage/v1/object/public/assistant/generated-headshot.png"
+      const VIDEO = "https://x.supabase.co/storage/v1/object/public/avatars/agent-1/clip.mp4"
+      const world = (o: { verified: boolean; facesFail?: boolean }) => ({
+        from: (table: string) => {
+          const q: Record<string, unknown> = {}
+          q.select = () => q; q.eq = () => q
+          q.maybeSingle = async () => ({ data: table === "agent_did_consents" && o.verified ? { id: "c1", did_consent_id: "d1", consent_text: "t", status: "verified", verified_at: null, language: "en", source_url: null } : null, error: null })
+          q.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => {
+            if (o.facesFail) return Promise.resolve({ data: null, error: { message: "read failed" } }).then(res, rej)
+            const data = table === "agent_voice_profiles" ? [{ did_photo_url: `${STORED}?token=signed` }] : table === "agent_avatar_assets" ? [] : []
+            return Promise.resolve({ data, error: null }).then(res, rej)
+          }
+          return q
+        },
       })
-      const photo = "https://x.supabase.co/storage/v1/object/public/avatars/agent.jpg"
-      const video = "https://x.supabase.co/storage/v1/object/public/avatars/agent.mp4"
-      check("VT1b NEGATIVE (RED AT BASE) — a PHOTO source with no verified consent is refused", (await gate(consents(false), "agent-1", photo)).ok === false)
-      check("VT1b NEGATIVE — a photo source with no agent identity is refused (fail closed)", (await gate(consents(true), null, photo)).ok === false)
-      check("VT1b POSITIVE CONTROL — a VIDEO source with no consent is refused (unchanged)", (await gate(consents(false), "agent-1", video)).ok === false)
-      check("VT1b POSITIVE CONTROL — a photo source WITH verified consent passes", (await gate(consents(true), "agent-1", photo)).ok === true)
-      check("VT1b POSITIVE CONTROL — no source url (an actor id / a stock presenter) is not this gate's question", (await gate(consents(false), "agent-1", null)).ok === true)
+      const no = world({ verified: false }), yes = world({ verified: true })
+      check("VT1b NEGATIVE (RED AT BASE) — the agent's STORED photo with no verified consent is refused at the one door (lib/did generateVideo)",
+        (await gate(no, "agent-1", STORED, { speakerNamed: true })).ok === false)
+      check("VT1b NEGATIVE (RED AT BASE) — a photo the caller read from the agent's own face records (dispatch, render-from-approval) is refused without consent",
+        (await gate(no, "agent-1", STOCK, { agentsOwnFace: true })).ok === false)
+      check("VT1b NEGATIVE (RED AT BASE) — a speaking agent named but not resolvable: a photo is refused (whose face it is cannot be told)",
+        (await gate(no, null, STORED, { speakerNamed: true })).ok === false)
+      check("VT1b NEGATIVE (RED AT BASE) — the agent's faces cannot be read: a photo is refused (fail closed)",
+        (await gate(world({ verified: false, facesFail: true }), "agent-1", STOCK, { speakerNamed: true })).ok === false)
+      check("VT1b POSITIVE CONTROL — a generated/stock headshot that is NOT the agent's face renders with no consent of theirs (the assistant's intro)",
+        (await gate(no, "agent-1", STOCK, { speakerNamed: true })).ok === true)
+      check("VT1b POSITIVE CONTROL — no agent at all (lib/kernel/assistant-starter.ts, agentUserId null): the generated face renders",
+        (await gate(no, null, STOCK)).ok === true)
+      check("VT1b POSITIVE CONTROL — a VIDEO source with no consent is refused (unchanged)", (await gate(no, "agent-1", VIDEO)).ok === false)
+      check("VT1b POSITIVE CONTROL — the agent's stored photo WITH verified consent passes", (await gate(yes, "agent-1", STORED, { speakerNamed: true })).ok === true)
+      check("VT1b POSITIVE CONTROL — no source url (an actor id / a stock presenter) is not this gate's question", (await gate(no, "agent-1", null)).ok === true)
     }
   }
 

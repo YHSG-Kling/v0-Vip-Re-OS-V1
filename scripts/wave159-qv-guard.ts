@@ -251,6 +251,16 @@ async function main() {
     const o2 = await drive(() => open(fresh(), { brokerageId: T1, videoId: V_BROAD }, deps())) as any
     check("QZ26 POSITIVE the agent's TWIN (face and voice on file, recorded grant covering public marketing reels) is the default when ready, with the twin disclosure",
       o2?.ok && o2.presenter.mode === "twin" && o2.presenter.ready && o2.presenter.disclosure === speech.TWIN_DISCLOSURE && o2.presenter.faceId === "twin-actor-sample", o2?.presenter)
+    // Integration (lane VT follow-up): a described video PLANNED with an AI stock presenter is stamped at commission
+    // (video_metadata.presenter — lib/video/video-director.ts); the Studio must open it with that presenter, not the twin.
+    const stampedAi = studioSeed().ai_video_projects.map((r) => (r.id === V_BROAD ? { ...r, video_metadata: { presenter: { mode: "ai_stock" } } } : r))
+    const o2s = await drive(() => open(fresh({ ai_video_projects: stampedAi }), { brokerageId: T1, videoId: V_BROAD }, deps())) as any
+    check("QZ26 NEGATIVE (integration) a video stamped at commission for the AI stock presenter opens with THAT presenter, though the twin is ready",
+      o2s?.ok && o2s.presenter.mode === "ai_stock" && o2s.presenterOptions.find((x: any) => x.mode === "twin")?.ready === true, o2s?.presenter)
+    const stampedJunk = studioSeed().ai_video_projects.map((r) => (r.id === V_BROAD ? { ...r, video_metadata: { presenter: { mode: "hologram" } } } : r))
+    const o2j = await drive(() => open(fresh({ ai_video_projects: stampedJunk }), { brokerageId: T1, videoId: V_BROAD }, deps())) as any
+    check("QZ26 POSITIVE CONTROL (integration) an unknown stamped mode is ignored — the ready twin stays the default",
+      o2j?.ok && o2j.presenter.mode === "twin", o2j?.presenter)
     twinGrant = "refused"
     const o3 = await drive(() => open(fresh(), { brokerageId: T1, videoId: V_BROAD }, deps())) as any
     check("QZ26 NEGATIVE a twin whose recorded grant does not cover public marketing is NOT used (the grant's own words), and the AI stock presenter stands in",

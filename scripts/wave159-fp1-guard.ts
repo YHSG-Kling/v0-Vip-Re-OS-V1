@@ -249,6 +249,9 @@ const id = (p: string, n: number) => `${p.repeat(8).slice(0, 8)}-0000-4000-8000-
 const HOUR = 3_600_000, DAY = 86_400_000
 const NOW = Date.now()
 const iso = (offsetMs: number) => new Date(NOW + offsetMs).toISOString()
+/** "Earlier TODAY" for the daily cap (machineGrantCoversSend counts releases from UTC midnight): an hour ago, but never before
+ *  today's UTC midnight — at 00:49 UTC "an hour ago" is yesterday, and the cap test then read a spent cap as room left. */
+const earlierToday = (): string => { const d = new Date(NOW); return new Date(Math.max(NOW - HOUR, Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))).toISOString() }
 /** Make this world the one every stubbed door sees. */
 function install(m: any): MemClient { F.db = harden(m); F.beforeUpdate = null; F.refuse = null; F.doorCalls = []; F.tcRefuse = null; return F.db }
 
@@ -311,13 +314,13 @@ async function partAuthority() {
     !refusedR(g1) && c1?.covered === true, { grant: errOf(g1), c1 })
   fresh()
   const g2 = await grant(50); const gid2 = String(g2.r?.grantId ?? "")
-  T("agent_action_ledger").push(...oldReleases(), ...Array.from({ length: 50 }, (_, i) => releaseRow(i, gid2, iso(-1 * HOUR))))
+  T("agent_action_ledger").push(...oldReleases(), ...Array.from({ length: 50 }, (_, i) => releaseRow(i, gid2, earlierToday())))
   const c2 = await covered()
   check("A1 NEGATIVE a grant whose daily cap (50) is spent today stops covering, though the 50 releases sit behind 2,100 older rows (it covered — FAIL OPEN — when the cap read stopped short)",
     !!gid2 && c2?.covered === false, { gid: !!gid2, c2 })
   fresh()
   const g3 = await grant(50); const gid3 = String(g3.r?.grantId ?? "")
-  T("agent_action_ledger").push(...oldReleases(), ...Array.from({ length: 49 }, (_, i) => releaseRow(i, gid3, iso(-1 * HOUR))))
+  T("agent_action_ledger").push(...oldReleases(), ...Array.from({ length: 49 }, (_, i) => releaseRow(i, gid3, earlierToday())))
   const c3 = await covered()
   check("A1 POSITIVE (control) 49 of 50 releases today: the grant still covers (the count is exact, not a blanket refusal)", !!gid3 && c3?.covered === true, c3)
 
