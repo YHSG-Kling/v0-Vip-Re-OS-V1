@@ -560,6 +560,11 @@ export async function rateVendorBooking(data: {
 
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("Not authenticated")
+  // wave 159 (Dec 22): the staff-seat floor, as at getVendorRecommendations below (159F6). This writes an APPROVED review,
+  // and since lane VR the review rollup is the ONE star a vendor shows and is auto-booked on — so a vendor seat (or a
+  // client seat, which has its own door: rateVendorBookingAsClient) must not reach it. Refused before any read or write.
+  const seat = await requireStaffCaller()
+  if (!seat.ok && seat.reason !== "no_brokerage") throw new Error(seat.error)
 
   const { data: profile } = await supabase
     .from("users")
@@ -597,8 +602,12 @@ export async function rateVendorBooking(data: {
     booking: { requestedBy: (booking as any).booked_by, contactId: (booking as any).contact_id },
   })
 
-  // Insert vendor review (agent booking rating — a verified, in-house review; auto-approved).
-  const { error: reviewError } = await supabase
+  // Insert vendor review (agent booking rating — a verified, in-house review; auto-approved). Written on the SERVICE
+  // client: the gate is above (staff seat, booking read scoped to the caller's own brokerage), and m1595 takes write
+  // access to vendor_reviews / vendor_ratings away from browser seats — the server is their only writer.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { error: reviewError } = await svc
     .from("vendor_reviews")
     .insert({
       vendor_id: booking.vendor_id,
@@ -623,7 +632,7 @@ export async function rateVendorBooking(data: {
   // app/actions/contact-vendor-booking.ts :: rateVendorBookingAsClient — §6, one
   // shared aggregate computation.
   const { recalculateVendorRatingsCore } = await import("@/lib/vendor-marketplace/vendor-ratings")
-  await recalculateVendorRatingsCore(supabase, booking.vendor_id, booking.brokerage_id)
+  await recalculateVendorRatingsCore(svc, booking.vendor_id, booking.brokerage_id)
   await recomputeVendorReviewStats(booking.vendor_id, booking.brokerage_id)
 
   // Revalidate inside function to avoid module-level server dependency

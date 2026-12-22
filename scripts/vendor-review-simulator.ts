@@ -16,6 +16,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createClient } from "@supabase/supabase-js"
+import { stripComments } from "./strip-comments"
 import {
   verificationMethod,
   weightedReviewAverage,
@@ -67,6 +68,33 @@ function sourceLayer() {
   check("flagVendorReview dedupes per user + escalates via moderationAfterFlag", /vendor_review_flags/.test(vm) && /moderationAfterFlag\(/.test(vm))
   check("moderateVendorReview is admin-only + recomputes", /moderateVendorReview/.test(vm) && /isAdmin/.test(vm) && /recomputeVendorReviewStats/.test(vm))
   check("recomputeVendorReviewStats writes the weighted rollup to vendor_ratings", /review_avg: stats\.avg, review_count: stats\.count, verified_review_count: stats\.verifiedCount/.test(vm))
+  // wave 159 Dec 22 (m1595): the review rollup is the ONE star a vendor shows and is auto-booked on, so a browser seat must
+  // not write it. rateVendorBooking takes the staff-seat floor before any read, and writes vendor_reviews and the
+  // vendor_ratings rollup on the SERVICE client; m1595 revokes browser writes on both. Read on STRIPPED source (§2): the
+  // comments around this door name the very tokens it checks.
+  const rateDoorServerWritten = (text: string): boolean => {
+    const code = stripComments(text)
+    const start = code.indexOf("export async function rateVendorBooking(")
+    if (start < 0) return false
+    const next = code.indexOf("\nexport async function ", start + 1)
+    const body = code.slice(start, next < 0 ? undefined : next)
+    const floor = body.indexOf("requireStaffCaller()"), firstRead = body.indexOf('.from("users")')
+    return floor > 0 && firstRead > floor
+      && /await svc\s*\.from\("vendor_reviews"\)\s*\.insert\(/.test(body)
+      && /recalculateVendorRatingsCore\(svc,/.test(body)
+      && !/await supabase\s*\.from\("vendor_reviews"\)/.test(body)
+  }
+  check("rateVendorBooking: staff-seat floor first, review + rollup written on the service client (m1595)", rateDoorServerWritten(vm))
+  check("positive control — the pre-m1595 shape (session-client review insert, no floor) is refused by the same rule", !rateDoorServerWritten(
+    'export async function rateVendorBooking(d) {\n  const supabase = await createClient()\n  const { data: profile } = await supabase\n    .from("users").select("brokerage_id")\n'
+    + '  const { error: reviewError } = await supabase\n    .from("vendor_reviews")\n    .insert({ rating: d.rating })\n'
+    + '  await recalculateVendorRatingsCore(supabase, v, b)\n}\nexport async function next() {}\n'))
+  const m1595 = stripComments(src("supabase/migrations/m1595-a-vendor-rating-is-written-only-by-the-server.sql").replace(/^\s*--.*$/gm, ""))
+  check("m1595 revokes browser writes on vendor_ratings and vendor_reviews and leaves each a SELECT-only policy",
+    /revoke insert, update, delete, truncate, trigger, references on public\.vendor_ratings from anon, authenticated/.test(m1595)
+    && /revoke insert, update, delete, truncate, trigger, references on public\.vendor_reviews from anon, authenticated/.test(m1595)
+    && /create policy vr_brokerage_read on public\.vendor_ratings for select to authenticated/.test(m1595)
+    && /create policy vrev_brokerage_read on public\.vendor_reviews for select to authenticated/.test(m1595))
   const reg = src("lib/kernel/manager-registry.ts")
   check("burn domain owned by sphere_of_influence with a runnable proof", /vendor_review_moderation:\s*\{\s*manager:\s*"sphere_of_influence",\s*proof:\s*"test:vendor-review"/.test(reg))
   check("vendor_review_flags is owned in TABLE_MANAGER", /vendor_review_flags:\s*"sphere_of_influence"/.test(reg))

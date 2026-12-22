@@ -844,11 +844,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
   },
-  "app/actions/vendor-marketplace.ts::rateVendorBooking": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
   "app/actions/vendor-marketplace.ts::respondToVendorReview": {
    "status": "OPEN",
    "rank": "c",
