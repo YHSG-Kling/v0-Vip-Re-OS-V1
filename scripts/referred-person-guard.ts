@@ -115,6 +115,25 @@ async function main() {
     check("L8 CONTROL: the same email under a different phone IS that contact (the capture's exact-email rule)",
       r.how === "existing_contact" && r.contactId === "c-cust" && s.leadCalls.length === 0, JSON.stringify(r))
   }
+  // Vercel review on fe1c378a1: the same flaw one step later — a household phone shared with an OPEN LEAD reused that lead.
+  {
+    const db = memSupabase(seed()); const s = stubs()
+    const r = await landReferredPerson(db as never, { brokerageId: A, firstName: "Quinn", lastName: "Housemate", email: "quinn.h@example.com", phone: "(512) 555-0177", channel: "staff_referral" }, s.deps)
+    check("L9 a referral sharing only a household phone with an open lead (another name, another email) is someone else — a new LEAD, never l-open",
+      r.how === "lead" && r.leadId === "l-new" && s.leadCalls.length === 1, JSON.stringify(r))
+  }
+  {
+    const db = memSupabase(seed()); const s = stubs()
+    const r = await landReferredPerson(db as never, { brokerageId: A, firstName: "Olive", lastName: "Open", email: "OLIVE@example.com", phone: "512-555-0999", channel: "staff_referral" }, s.deps)
+    check("L9 CONTROL: the open lead's own email under another phone IS that lead (reused, not duplicated)",
+      r.how === "existing_lead" && r.leadId === "l-open" && s.leadCalls.length === 0, JSON.stringify(r))
+  }
+  {
+    const db = memSupabase(seed(), { refuse: { leads: "permission denied" } } as never); const s = stubs()
+    const r = await landReferredPerson(db as never, { brokerageId: A, firstName: "Olive", lastName: "Open", email: "olive@example.com", phone: null, channel: "staff_referral" }, s.deps)
+    check("L9 FAIL SAFE: a refused open-lead read reuses no lead and says so",
+      r.how !== "existing_lead" && r.leadId !== "l-open" && r.warnings.some((w) => /refused/.test(w)), JSON.stringify(r))
+  }
 
   // ── 2. THE DIRECT CONTACT: a referred lead reaches out ─────────────────────
   {
