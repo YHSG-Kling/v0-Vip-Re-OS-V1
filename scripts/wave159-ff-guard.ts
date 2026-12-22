@@ -351,7 +351,9 @@ async function main() {
   const startBtns = okHtml.match(/<button[^>]*data-start-offer[^>]*>[\s\S]*?<\/button>/g) ?? []
   check("O the header carries ONE primary \"Start an offer\" (the subtitle's \"start the offer yourself\" is now a button)", startBtns.length >= 1 && visible(startBtns[0] ?? "") === "Start an offer" && /\bbg-primary\b/.test(startBtns[0] ?? ""), startBtns[0] ?? okText.slice(0, 200))
   check("O the header stacks below sm (flex-col, sm:flex-row) so the H1 is never squeezed beside the button at 390", /<div class="[^"]*\bflex-col\b[^"]*\bsm:flex-row\b[^"]*"><div class="min-w-0"><h1/.test(okHtml))
-  check("O the outside-offers empty line NAMES its next step and offers the same picker", /Next step: start an offer for a buyer, then enter the address of the property listed elsewhere/.test(okText) && startBtns.length >= 2 && /Start an offer on an outside listing/.test(okText), okText.slice(-400))
+  // Wave 159 round QZ (lane FR-C): the pin moved from "…on an outside listing" to the label that names how this button differs
+  // from the header's one start action. The rule is unchanged: the empty line names its next step and offers the same picker.
+  check("O the outside-offers empty line NAMES its next step and offers the same picker", /Next step: start an offer for a buyer, then enter the address of the property listed elsewhere/.test(okText) && startBtns.length >= 2 && /Start an offer on a home listed by another brokerage/.test(okText), okText.slice(-400))
   check("O the buyer-requests empty line says how a request arrives (the buyer's portal) and the way to start one", /A request lands here when one of your buyers presses .submit an offer. in their buyer portal/.test(okText))
   // StartOfferButton MOVED into outside-offer-threads.tsx (wave 159 QZ lane FK, import budget): the picker is the file's
   // tail from its own first helper, newOfferHref, on. Fail closed — no helper, nothing to judge, every check below is red.
@@ -384,7 +386,12 @@ async function main() {
   }
   const pvHtml = PV.default ? render(h(PV.default, { presentation: pres })) : ""
   const headerRow = /<div class="mx-auto max-w-5xl px-4 py-3 ([^"]*)"/.exec(pvHtml)?.[1] ?? ""
-  check("P the header row STACKS below sm (flex-col → sm:flex-row) — the address keeps the full width on a phone", /\bflex-col\b/.test(headerRow) && /\bsm:flex-row\b/.test(headerRow), headerRow || (pvHtml.slice(0, 200) || absent("PresentationViewer")))
+  // Round QZ (lane FR-B): the rule this check holds — the address keeps its own full-width row, never squeezed by the actions — now
+  // holds at EVERY width. From sm up the header went back to one row, and at 1440 the seller note (a full sentence that could not
+  // shrink) pushed the address off the left edge and Present off the right, with the page scrolling sideways (reviewer S3). The pin
+  // moves from "stacks below sm" to "stacks at every width": flex-col, and no breakpoint turns it back into one row.
+  check("P the header STACKS at every width (flex-col, no sm/md/lg flex-row) — the address keeps its own full-width row, the actions wrap beneath it", /\bflex-col\b/.test(headerRow) && !/\b(?:sm|md|lg|xl):flex-row\b/.test(headerRow), headerRow || (pvHtml.slice(0, 200) || absent("PresentationViewer")))
+  check("P the slide count and Present stay together at the end of the actions row and never shrink (the seller note beside them wraps)", /data-presentation-actions[^>]*>[\s\S]*?<div class="[^"]*\bshrink-0\b[^"]*">[\s\S]*?\d+ \/ \d+[\s\S]*?Present/.test(pvHtml), pvHtml.slice(pvHtml.indexOf("data-presentation-actions"), pvHtml.indexOf("data-presentation-actions") + 600))
   const actionsRow = /<div class="([^"]*)"[^>]*data-presentation-actions/.exec(pvHtml)?.[1] ?? /<div class="(flex items-center gap-2 shrink-0)">/.exec(pvHtml)?.[1] ?? ""
   check("P the actions (the seller note, the slide count, Present) WRAP under the address instead of running off the right edge", /\bflex-wrap\b/.test(actionsRow) && !/(^|\s)shrink-0(\s|$)/.test(actionsRow), actionsRow)
   check("P the agent line truncates on one line (it wrapped one word per line)", /<p class="text-xs text-muted-foreground truncate">Jordan Reyes · Larkhaven Realty Group<\/p>/.test(pvHtml))

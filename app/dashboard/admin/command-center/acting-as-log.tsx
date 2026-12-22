@@ -19,12 +19,16 @@ export function ActingAsLog({ rows, refused = false }: { rows: ActingAsRow[]; re
   // sections"): a full card for "no one did anything" pushed the page's real work down. A refused read is said, never "no one".
   if (refused || rows.length === 0) {
     return (
-      <p className="flex min-h-touch items-center gap-2 rounded-lg border px-3 text-sm text-muted-foreground" data-acting-as-empty="">
-        <Eye aria-hidden="true" className="h-4 w-4 shrink-0" />
-        {refused
-          ? "Assumed views could not be read right now, so they are not shown as none."
-          : <><span className="font-medium text-foreground">Assumed views</span> · No one viewed the workspace as another member in the last 14 days.</>}
-      </p>
+      // ONE text block beside the icon (wave 159 round QZ, lane FR-A — the review: the label and its sentence were two cramped
+      // flex columns at 360, 390, 1280 and 1440). The label leads its own line, the sentence wraps under it.
+      <div className="flex min-h-touch items-start gap-2 rounded-lg border px-3 py-2 text-sm text-muted-foreground" data-acting-as-empty="">
+        <Eye aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+        <p className="min-w-0 flex-1">
+          {refused
+            ? "Assumed views could not be read right now, so they are not shown as none."
+            : <><span className="block font-medium text-foreground">Assumed views</span>No one viewed the workspace as another member in the last 14 days.</>}
+        </p>
+      </div>
     )
   }
   return (

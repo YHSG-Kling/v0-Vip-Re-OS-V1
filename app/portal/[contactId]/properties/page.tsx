@@ -295,6 +295,7 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
       buyerInferredPrefs={buyerInferredPrefs}
       sellerListing={sellerListing}
       brand={brand}
+      agentFirstName={ownerAgent?.full_name?.trim().split(/\s+/)[0] || null}
       />
       </div>
     </>

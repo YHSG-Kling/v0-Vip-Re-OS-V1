@@ -805,7 +805,7 @@ export default function AgentDashboard() {
         {(gameplan || gameplanLoading || nextActions.length > 0) && (
           <Card>
             <CardHeader className="pb-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <CardTitle className="text-sm flex items-center gap-2">
                   Today&apos;s Gameplan
                   {gameplanLoading && (
@@ -815,7 +815,7 @@ export default function AgentDashboard() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-6 px-2 text-xs"
+                  className="min-h-touch self-start px-2 text-xs sm:min-h-0 sm:h-7"
                   disabled={scanningMilestones}
                   onClick={runOverdueMilestoneScan}
                 >

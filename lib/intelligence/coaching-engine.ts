@@ -83,6 +83,10 @@ export async function getBuyerCoaching(
     const sevenDays = 7 * 24 * 60 * 60 * 1000
     const isFresh = Date.now() - updatedAt < sevenDays
     if (isFresh) return cached as BuyerCoachingContent
+    // NO AI PROVIDER → NO MODEL CALL AND NO THROW (wave 159 round QZ, lane FR-C). generateTextRouted throws "AI_GATEWAY_API_KEY
+    // is not configured" (lib/ai/models.ts toGatewayModel), and on /dashboard/coaching that throw took the whole page to its error
+    // screen. A stale row is still the brokerage's real playbook — it is served as it stands until a provider can refresh it.
+    if (!aiProviderConfigured()) return cached as BuyerCoachingContent
     // STALE — regenerate INTO THE SCOPE THE STALE ROW CAME FROM.
     //
     // Until 2026-08-24 the regeneration always wrote a system-default row
@@ -99,7 +103,15 @@ export async function getBuyerCoaching(
   //    multiply model spend across tenants for identical generic coaching. The
   //    brokerage half of this feature is the LOOKUP predicate above, which
   //    prefers a brokerage row wherever one has been authored.
+  // No AI provider: the static playbook, labelled not-AI (ai_generated false), nothing cached — the same fail-closed answer a
+  // refused cache read gets above (lane FR-C).
+  if (!aiProviderConfigured()) return staticBuyerCoaching(buyerStage, persona)
   return generateBuyerCoachingWithAI(buyerStage, persona, "", opts?.actorUserId ?? null)
+}
+
+/** Whether a model can be called at all — the gateway key generateTextRouted requires (lib/ai/models.ts toGatewayModel). */
+function aiProviderConfigured(): boolean {
+  return !!process.env.AI_GATEWAY_API_KEY
 }
 
 /**

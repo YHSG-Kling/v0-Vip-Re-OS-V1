@@ -1,6 +1,6 @@
 "use client"
 
-import { plainAiOffLine } from "@/lib/ai/ai-error"
+import { plainAiOffLine, AI_PLANNING_OFF_EVENT } from "@/lib/ai/ai-error"
 import { useEffect, useState, useTransition } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -54,7 +54,14 @@ export function WeeklyPlanWidget({ agentId }: Props) {
       } else {
         setPlan(null)
         setFailed(true)
-        if ((result as any).aiUnavailable) setUnavailableReason((result as any).error ?? null)
+        if ((result as any).aiUnavailable) {
+          setUnavailableReason((result as any).error ?? null)
+          // AI planning off is the brokerage's setting, not a hiccup: tell the page's other plan button (the week preview,
+          // app/dashboard/calendar/components/os/this-week-preview.tsx) so it stops offering "Generate AI Weekly Plan" beside
+          // this sentence (wave 159 round QZ, lane FR-A).
+          const off = plainAiOffLine((result as any).error ?? null)
+          if (off && typeof window !== "undefined") window.dispatchEvent(new CustomEvent(AI_PLANNING_OFF_EVENT, { detail: off }))
+        }
       }
     } catch {
       setPlan(null)
@@ -78,7 +85,7 @@ export function WeeklyPlanWidget({ agentId }: Props) {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center justify-between gap-2">
+        <CardTitle className="text-sm flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <span className="flex items-center gap-2">
             <Calendar className="h-4 w-4 text-primary" />
             Weekly Plan
@@ -93,7 +100,7 @@ export function WeeklyPlanWidget({ agentId }: Props) {
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </Button>
-            <span className="text-xs text-muted-foreground tabular-nums">{weekLabel}</span>
+            <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{weekLabel}</span>
             <Button
               size="icon"
               variant="ghost"
@@ -111,6 +118,11 @@ export function WeeklyPlanWidget({ agentId }: Props) {
           <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
             <Loader2 className="h-4 w-4 animate-spin" />
             Building your week…
+          </div>
+        ) : failed && plainAiOffLine(unavailableReason) ? (
+          // AI planning is OFF — said as what it is, with the step that changes it, and no "Try again" (it is not temporary).
+          <div role="status" className="text-sm text-muted-foreground text-center py-4 space-y-2" data-ai-off="">
+            <p>{plainAiOffLine(unavailableReason)} Nothing was changed.</p>
           </div>
         ) : failed ? (
           <div role="status" className="text-sm text-muted-foreground text-center py-4 space-y-2">

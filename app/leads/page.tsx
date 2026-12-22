@@ -39,7 +39,7 @@ import {
   Upload,
   Search,
   Sparkles,
-  UserPlus,
+  Contact,
   X,
   ArrowUpDown,
   ChevronLeft,
@@ -58,6 +58,7 @@ import {
 } from "lucide-react"
 import { AdminAssignmentPanel } from "@/app/components/leads/AdminAssignmentPanel"
 import { LeadStatusBadge } from "@/app/components/leads/LeadStatusBadge"
+import { readinessLabel, STALE_THRESHOLD_DAYS } from "@/lib/lead-readiness/readiness-labels"
 import {
   getLeadsAdmin,
   enrichLead,
@@ -885,8 +886,10 @@ export default function LeadsPage() {
         ) : (
           <Sparkles className="h-4 w-4" />
         )}
-        {/* A word beside the icon on the phone card — three bare icons left a person guessing (lane FQ4). */}
-        <span className="md:hidden">Enrich</span>
+        {/* A word beside the icon on the phone card (lane FQ4) and on a wide desktop (wave 159 round QZ, lane FR-C) — three bare
+            icons left a person guessing. Between 768 and 1399 px the table has no room for the words (its cells do not wrap), so
+            the icons stand alone there, each with its aria-label and tooltip, and Convert no longer shares Assign's person-plus. */}
+        <span className="md:hidden min-[1400px]:inline">Enrich</span>
       </Button>
       {/* Converted badge */}
       {convertedIds.has(lead.id) && convertSuccessMap[lead.id] ? (
@@ -894,7 +897,7 @@ export default function LeadsPage() {
           href={`/crm?contact=${convertSuccessMap[lead.id]}`}
           className="flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1 hover:bg-emerald-100"
         >
-          <UserPlus className="h-3 w-3" />
+          <Contact className="h-3 w-3" />
           Open in CRM
         </a>
       ) : lead.agent_id === agentId &&
@@ -910,7 +913,7 @@ export default function LeadsPage() {
           {convertingId === lead.id ? (
             <Loader2 className="h-3 w-3 animate-spin" />
           ) : (
-            <UserPlus className="h-3 w-3 mr-1" />
+            <Contact className="h-3 w-3 mr-1" />
           )}
           Convert
         </Button>
@@ -923,8 +926,9 @@ export default function LeadsPage() {
           aria-label="Convert to a contact"
           title="Convert to a contact"
         >
-          <UserPlus className="h-4 w-4" />
-          <span className="md:hidden">Convert</span>
+          {/* A contact card, not a person-plus: under "Assign leads" a person-plus read as "assign" (lane FR-C). */}
+          <Contact className="h-4 w-4" />
+          <span className="md:hidden min-[1400px]:inline">Convert</span>
         </Button>
       )}
       <Button
@@ -936,7 +940,7 @@ export default function LeadsPage() {
         title="Reject this lead"
       >
         <X className="h-4 w-4" />
-        <span className="md:hidden">Reject</span>
+        <span className="md:hidden min-[1400px]:inline">Reject</span>
       </Button>
     </>
   )
@@ -2032,7 +2036,8 @@ export default function LeadsPage() {
                 leads when they share most of one pool. Unassigned + Assigned is the whole pool; the other three are views of it. */}
             <p className="col-span-full text-xs text-muted-foreground" data-lead-tiles-overlap>
               Unassigned and Assigned together are every active lead. ISA Working, Stale and Ghost Recovery are leads from that
-              same pool, so one lead can be on two tiles.
+              same pool, so one lead can be on two tiles. Stale counts leads moved to the Stale stage; a Readiness of
+              &ldquo;{readinessLabel("stalled_no_response")}&rdquo; means nothing has been logged on that lead for {STALE_THRESHOLD_DAYS} days.
             </p>
           </div>
         )}
@@ -2117,7 +2122,7 @@ export default function LeadsPage() {
                         <span className="text-muted-foreground">{formatAiScore(lead.ai_score).text}</span>
                       )}
                       {readiness[lead.id] && (
-                        <Badge variant="outline" className="capitalize">{readiness[lead.id].replace(/_/g, " ")}</Badge>
+                        <Badge variant="outline">{readinessLabel(readiness[lead.id])}</Badge>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1">{renderLeadActions(lead)}</div>
@@ -2249,12 +2254,12 @@ export default function LeadsPage() {
                             <Badge
                               variant="outline"
                               className={cn(
-                                "capitalize text-xs",
+                                "text-xs",
                                 readiness[lead.id] === "broker_review_required" &&
                                   "border-red-200 bg-red-50 text-red-700",
                               )}
                             >
-                              {readiness[lead.id].replace(/_/g, " ")}
+                              {readinessLabel(readiness[lead.id])}
                             </Badge>
                           ) : (
                             <span className="text-xs text-muted-foreground">—</span>

@@ -2241,8 +2241,10 @@ export function NewslettersClient({
         </Button>
       </div>
 
-      {/* Stats — three across at every width (compact on a phone), so they do not fill the first screen. */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-4 mb-8">
+      {/* Stats — three across at every width (compact on a phone), so they do not fill the first screen. Round QZ (lane FR-B): compact
+          at every width too — one number each sat in a ~135 px card, most of it empty (reviewer S3); the card's own py-6 is dropped
+          and the icon sits beside the number on one row. */}
+      <div className="grid grid-cols-3 gap-2 sm:gap-4 mb-6">
         {[
           { icon: Clock, label: "Scheduled", value: stats.activeCampaigns },
           { icon: Users, label: "Active Subscribers", value: stats.totalSubscribers.toLocaleString() },
@@ -2253,8 +2255,8 @@ export function NewslettersClient({
             value: stats.avgOpenRate !== null ? `${stats.avgOpenRate.toFixed(1)}%` : (stats.sentCampaigns ?? 0) > 0 ? "Not measured" : "No sends yet",
           },
         ].map(({ icon: Icon, label, value }) => (
-          <Card key={label}>
-            <CardContent className="px-3 py-3 sm:pt-6 sm:pb-4 sm:px-6">
+          <Card key={label} className="py-0">
+            <CardContent className="px-3 py-3 sm:px-4 sm:py-4">
               <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-3">
                 <div className="hidden sm:block rounded-full bg-primary/10 p-2">
                   <Icon className="h-4 w-4 text-primary" />
@@ -2269,9 +2271,12 @@ export function NewslettersClient({
         ))}
       </div>
 
-      {/* Campaigns + Analytics tabs — the analytics control appears once there is a sent issue to analyze. */}
-      {campaigns.some((c) => c.status === "sent") && (
-      <div className="space-y-1 mb-4 flex gap-2">
+      {/* The campaign list has a HEADING, with the analytics control on its right (round QZ, lane FR-B: the control floated alone
+          between the stat cards and an unheaded list — reviewer S3). The analytics control appears once there is a sent issue. */}
+      {campaigns.length > 0 && (
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">Campaigns <span className="font-normal text-muted-foreground">({campaigns.length})</span></h2>
+        {campaigns.some((c) => c.status === "sent") && (
         <Button
           variant="outline"
           size="sm"
@@ -2282,6 +2287,7 @@ export function NewslettersClient({
           {analyticsLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <TrendingUp className="h-3.5 w-3.5" />}
           Performance Analytics
         </Button>
+        )}
       </div>
       )}
 
@@ -2370,8 +2376,9 @@ export function NewslettersClient({
           <CardContent className="py-12 text-center">
             <MailOpen className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
             <p className="font-medium mb-1">No campaigns yet</p>
+            {/* round QZ (lane FR-B): the next step, not a slogan — it sat above "0 active" subscribers (reviewer S3) */}
             <p className="text-sm text-muted-foreground mb-4">
-              Create your first newsletter to start engaging with subscribers.
+              Create your first newsletter. Add subscribers below or from your contacts.
             </p>
             <Button onClick={openWizard} className="gap-2">
               <Plus className="h-4 w-4" />
@@ -2402,7 +2409,8 @@ export function NewslettersClient({
                         <Badge variant="outline" className="text-xs">In review</Badge>
                       )}
                     </div>
-                    <p className="text-sm text-muted-foreground truncate mt-0.5">{campaign.subject_line}</p>
+                    {/* two lines, not one: at 390 a one-line cut hid the issue's own topic (round QZ, lane FR-B; reviewer S3) */}
+                    <p className="text-sm text-muted-foreground line-clamp-2 mt-0.5">{campaign.subject_line}</p>
                     {campaign.status === "deferred" && (
                       <p className="text-xs mt-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" data-campaign-hold>
                         {campaign.hold_words ?? newsletterHoldInWords(campaign.defer_reason) ?? "This issue was held before sending. Open it to review what needs to change."}

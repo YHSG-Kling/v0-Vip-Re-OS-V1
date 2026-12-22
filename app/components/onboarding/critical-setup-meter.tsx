@@ -53,10 +53,15 @@ export function CriticalSetupMeter({
   readiness,
   variant = "full",
   heading,
+  foldSteps = false,
 }: {
   readiness: CriticalSetupReadiness
   variant?: "full" | "compact"
   heading?: string
+  /** The open steps sit behind "Show the N open setup steps", the progress tiles stay in view (wave 159 round QZ, lane FR-A —
+   *  the review: on the Command Center ten setup rows sat between the hero and the decisions; at 390 the first decision card
+   *  started about 2,500 px down). */
+  foldSteps?: boolean
 }) {
   const [dismissed, setDismissed] = useState<Set<string>>(new Set())
   useEffect(() => { setDismissed(loadDismissed()) }, [])
@@ -145,31 +150,15 @@ export function CriticalSetupMeter({
       </div>
 
       {/* gap rows with the honest why-lines */}
-      {visibleGaps.length > 0 && (
-        <ul className="mt-3 space-y-2">
-          {visibleGaps.map((g) => (
-            <li key={g.key} className="flex flex-col gap-2 rounded-md border border-amber-200/60 bg-amber-50/40 p-2 dark:border-amber-900/40 dark:bg-amber-950/20 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium">{g.title}</p>
-                <p className="text-xs text-muted-foreground">{g.why}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <Link href={g.settingHref} className="inline-flex min-h-touch items-center rounded-md border px-3 text-xs font-medium hover:bg-accent">
-                  {g.settingLabel ?? "Set up"}
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => dismiss(g.key)}
-                  className="inline-flex min-h-touch min-w-touch items-center justify-center rounded-md text-base text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  title="Hide this row (it still counts against the meter until configured)"
-                  aria-label={`Dismiss ${g.title}`}
-                >
-                  ×
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+      {visibleGaps.length > 0 && foldSteps ? (
+        <details className="mt-3" data-setup-steps-folded="">
+          <summary className="inline-flex min-h-touch cursor-pointer items-center text-sm font-medium text-primary underline underline-offset-4">
+            {`Show the ${visibleGaps.length} open setup ${visibleGaps.length === 1 ? "step" : "steps"}`}
+          </summary>
+          <SetupGapRows gaps={visibleGaps} onDismiss={dismiss} />
+        </details>
+      ) : visibleGaps.length > 0 && (
+        <SetupGapRows gaps={visibleGaps} onDismiss={dismiss} />
       )}
       {hiddenCount > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
@@ -184,5 +173,38 @@ export function CriticalSetupMeter({
         </p>
       )}
     </div>
+  )
+}
+
+/** The open setup steps, each with its why-line, its door and a dismiss — one rendering, folded or not. */
+function SetupGapRows({ gaps, onDismiss }: {
+  gaps: ReadonlyArray<{ key: string; title: string; why: string; settingHref: string; settingLabel?: string | null }>
+  onDismiss: (key: string) => void
+}) {
+  return (
+    <ul className="mt-3 space-y-2">
+      {gaps.map((g) => (
+        <li key={g.key} className="flex flex-col gap-2 rounded-md border border-amber-200/60 bg-amber-50/40 p-2 dark:border-amber-900/40 dark:bg-amber-950/20 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">{g.title}</p>
+            <p className="text-xs text-muted-foreground">{g.why}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <Link href={g.settingHref} className="inline-flex min-h-touch items-center rounded-md border px-3 text-xs font-medium hover:bg-accent">
+              {g.settingLabel ?? "Set up"}
+            </Link>
+            <button
+              type="button"
+              onClick={() => onDismiss(g.key)}
+              className="inline-flex min-h-touch min-w-touch items-center justify-center rounded-md text-base text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              title="Hide this row (it still counts against the meter until configured)"
+              aria-label={`Dismiss ${g.title}`}
+            >
+              ×
+            </button>
+          </div>
+        </li>
+      ))}
+    </ul>
   )
 }

@@ -148,7 +148,8 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const sla = evaluateApprovalSla(c.created_at ?? null, now)
       return {
         id: c.id, queue: "ad_creative", brokerageId: c.brokerage_id, actionType: "approve_ad_creative",
-        rationale: `Paid-ad creative "${c.variation_name ?? c.headline ?? "Untitled"}" — review the headline + copy + CTA before it can run as a paid ad.`,
+        // round QZ (lane FR-B): named by its HEADLINE, as the studio's catalog names it (one name per creative on every screen)
+        rationale: `Paid-ad creative "${c.headline ?? c.variation_name ?? "Untitled"}" — review the headline + copy + CTA before it can run as a paid ad.`,
         actionInput: {
           ad_campaign_id: c.ad_campaign_id ?? null, variation_name: c.variation_name ?? null,
           headline: c.headline ?? null, primary_text: c.primary_text ?? null, description: c.description ?? null,
@@ -341,12 +342,22 @@ export async function loadContentApprovalActions(
   // social posts, newsletters and direct-mail campaigns onto one Command Center —
   // on the service client, where RLS is not there to catch it. A TenantScope makes
   // the platform case something a caller writes down.
-  params: { scope: TenantScope; limit: number; now: Date },
+  // `owners` (wave 159 round QZ, lane FR-A): a team / office / agent scope's own agents (agents.id + users.id). Given, each
+  // table is cut by its owner column (CONTENT_OWNER — the column the decision door's gate reads), and a table whose items carry
+  // no agent or user owner (social, ad creatives, a deal's smart task) contributes nothing: an unowned item is the tenant-wide
+  // seat's (fail closed). Absent: every pending item in the tenant scope, exactly as before.
+  params: { scope: TenantScope; limit: number; now: Date; owners?: { agentIds: readonly string[]; userIds: readonly string[] } | null },
 ): Promise<ContentApprovalAction[]> {
   const sources = Object.values(CONTENT_SOURCES)
   const results = await Promise.all(sources.map(async (src) => {
     try {
       let q = supabase.from(src.table).select(src.select).order("created_at", { ascending: true }).limit(params.limit)
+      if (params.owners) {
+        const owner = CONTENT_OWNER[src.queue]
+        const ids = !owner || owner.form === "deal" ? [] : owner.form === "agent" ? params.owners.agentIds : params.owners.userIds
+        if (!owner || ids.length === 0) return [] as ContentApprovalAction[]
+        q = q.in(owner.col, [...ids])
+      }
       q = src.pending(q)
       q = applyTenantScope(q, params.scope)
       const { data } = await q

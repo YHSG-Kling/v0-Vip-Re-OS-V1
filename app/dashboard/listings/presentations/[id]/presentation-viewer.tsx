@@ -166,7 +166,11 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
               squeezed to nothing by the actions beside it, so the deck no longer said which home it was for, the agent line
               wrapped one word per line and Present ran off the right edge), and the actions wrap onto their own row under
               it. From sm up it is the one row it always was. */}
-          <div className="mx-auto max-w-5xl px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4" data-presentation-header>
+          {/* Round QZ (lane FR-B): TWO ROWS at every width. From sm up it was one row whose actions could not shrink, and the seller
+              note there is a full sentence — at 1440 it pushed the address off the left edge (a stray "‹" over the note), the "1 / 6"
+              past the right edge and Present out of view, and the page scrolled sideways (reviewer S3). Row 1 is the home and who
+              prepared it; row 2 the note (it wraps) and, right-aligned, the count and Present. */}
+          <div className="mx-auto max-w-5xl px-4 py-3 flex flex-col gap-2" data-presentation-header>
             <div className="flex items-center gap-2 min-w-0">
               <Button asChild variant="ghost" size="sm" className="shrink-0">
                 <Link href="/dashboard/listings" aria-label="Back to listings"><ChevronLeft className="h-4 w-4" /></Link>
@@ -180,12 +184,14 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap" data-presentation-actions>
-              <PresentationActions presentation={presentation} />
-              <Badge variant="outline">{slideIdx + 1} / {total}</Badge>
-              <Button size="sm" variant="outline" onClick={() => setPresentMode(true)} className="gap-1">
-                <Maximize2 className="h-3.5 w-3.5" /> Present
-              </Button>
+            <div className="flex flex-wrap items-center gap-2 sm:gap-x-4" data-presentation-actions>
+              <div className="min-w-0 basis-full sm:basis-0 sm:flex-1"><PresentationActions presentation={presentation} /></div>
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                <Badge variant="outline">{slideIdx + 1} / {total}</Badge>
+                <Button size="sm" variant="outline" onClick={() => setPresentMode(true)} className="gap-1">
+                  <Maximize2 className="h-3.5 w-3.5" /> Present
+                </Button>
+              </div>
             </div>
           </div>
         </div>
@@ -199,7 +205,9 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
           needs more — instead of a viewport-height box (min-h 60vh made the cover ~1,570 px tall in a tall window, 80% blank;
           reviewer S3). The cover is TITLED: the brokerage's color, its logo or initials, the address, who prepared it. */}
       <div className={presentMode ? "px-8 py-12 max-w-5xl mx-auto" : "max-w-5xl mx-auto px-4 py-4 sm:py-8"}>
-        <Card className={`overflow-hidden ${presentMode ? "border-slate-700 bg-slate-800 text-white" : ""}`}>
+        {/* Round QZ (lane FR-B): the slide FILLS its card — the shared Card's own py-6 / gap-6 drew a white band above and below the
+            16:9 frame (reviewer S3). Slides are made for a video (owner ruling), so the frame stays 16:9. */}
+        <Card className={`gap-0 overflow-hidden py-0 ${presentMode ? "border-slate-700 bg-slate-800 text-white" : ""}`}>
           <CardContent className={`flex aspect-video flex-col ${presentMode ? "p-8 sm:p-12" : "p-5 sm:p-12"}`} data-slide-card
             style={slide.layout === "title" ? { background: mastheadPalette(presentation.brandColor).bg, color: mastheadPalette(presentation.brandColor).ink } : undefined}>
             {slide.layout === "title" ? <TitleCover slide={slide} presentation={presentation} /> : (
@@ -270,8 +278,8 @@ function TitleCover({ slide, presentation }: { slide: Presentation["slideDeck"][
       </div>
       <div className="space-y-2">
         {c.subtitle ? <p className="text-xs font-semibold uppercase tracking-wider opacity-90">{c.subtitle}</p> : null}
-        <h2 className="text-2xl font-semibold leading-tight sm:text-4xl">{slide.title}</h2>
-        {address ? <p className="text-base sm:text-2xl">{address}</p> : null}
+        <h2 className="text-2xl font-semibold leading-tight sm:text-4xl lg:text-5xl">{slide.title}</h2>
+        {address ? <p className="text-base sm:text-2xl lg:text-3xl">{address}</p> : null}
       </div>
       <p className="text-sm opacity-90">Prepared by {presentation.agentName ?? "your agent"}{presentation.brokerageName ? ` · ${presentation.brokerageName}` : ""}</p>
     </div>

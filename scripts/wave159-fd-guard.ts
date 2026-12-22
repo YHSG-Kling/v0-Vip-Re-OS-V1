@@ -257,8 +257,19 @@ async function main() {
     const list = /<TabsList className="([^"]*)"/.exec(cl)?.[1] ?? ""
     const triggers = [...cl.matchAll(/<TabsTrigger\b[\s\S]*?className="([^"]*)"/g)].map((m) => m[1])
     const labels = (cl.match(/<span className="text-xs whitespace-normal leading-tight text-center">/g) ?? []).length
+    // Round QZ (lane FR-B): this check was BLIND to the shared TabsTrigger's own `flex-1` (flex-basis 0%), which voids a cell's width —
+    // it passed while fifteen cells shared ~330 px at 390 and every label printed over its neighbor (reviewers S1, S2: 24 / 28 text
+    // overlaps). A fixed width only holds when the cell's flex basis is auto: each cell must also say `flex-none` (or `basis-auto`)
+    // whenever the shared trigger it extends is flex-1.
+    const sharedFlex1 = /\bflex-1\b/.test(/function TabsTrigger[\s\S]*?className=\{cn\(\s*"([^"]*)"/.exec(code("app/components/ui/tabs.tsx"))?.[1] ?? "")
+    const keepsWidth = (c: string) => !sharedFlex1 || /(^|\s)(flex-none|basis-auto)(\s|$)/.test(c)
     return [/\bflex\b/.test(list) && /\boverflow-x-auto\b/.test(list) && /\bmd:grid\b/.test(list) && !/(^|\s)grid-cols-4\b/.test(list) && triggers.length >= 7 && labels >= triggers.length
-      && triggers.every((c) => /min-w-0/.test(c) && /\bw-\[[^\]]+\]/.test(c) && /\bshrink-0\b/.test(c) && !/violet/.test(c)), { list, labels, triggers: triggers.length, violet: triggers.filter((c) => /violet/.test(c)).length }]
+      && triggers.every((c) => /min-w-0/.test(c) && /\bw-\[[^\]]+\]/.test(c) && /\bshrink-0\b/.test(c) && keepsWidth(c) && !/violet/.test(c)), { list, labels, triggers: triggers.length, sharedFlex1, widthVoided: triggers.filter((c) => !keepsWidth(c)).length, violet: triggers.filter((c) => /violet/.test(c)).length }]
+  })
+  await t("C1 POSITIVE CONTROL · the width rule sees the trap it was written for: the shared trigger IS flex-1, and the pre-fix cell (w-[5.75rem] shrink-0 min-w-0, no flex-none) is caught", () => {
+    const shared = /function TabsTrigger[\s\S]*?className=\{cn\(\s*"([^"]*)"/.exec(code("app/components/ui/tabs.tsx"))?.[1] ?? ""
+    const prefix = "w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto"
+    return [/\bflex-1\b/.test(shared) && !/(^|\s)(flex-none|basis-auto)(\s|$)/.test(prefix) && /(^|\s)flex-none(\s|$)/.test(`w-[5.75rem] flex-none ${prefix}`), shared.slice(0, 120)]
   })
   await t("C2 NEGATIVE · the title is said once: the hero's h1 is for the outline only (sr-only), no visible 'Marketing Studio' heading repeats the header; the gallery's shell is titled 'Start a design' under its 'Design Studio' eyebrow", () => {
     const cl = code(CLIENT), ed = code(EDITOR)
@@ -458,7 +469,11 @@ async function main() {
     const base = T[0].build()
     const withBg = (bg: string) => ({ ...base, pages: base.pages.map((p: any, i: number) => (i ? p : { ...p, background: bg })) })
     const a = diff(withBg("white"), withBg("#f4efe6")), b = diff(withBg("brand:primary"), withBg("paper")), same = diff(withBg("white"), withBg("white"))
-    return [a.includes("Page 1: the background color changed from White to #F4EFE6.") && b.includes("Page 1: the background color changed from Brand primary to Paper.") && !same.some((l: string) => /background/.test(l)), { a: a.filter((l: string) => /background/.test(l)), b: b.filter((l: string) => /background/.test(l)) }]
+    // Round QZ (lane FR-B): the page is named as the merge's choice rows and the review blockers name it — "Outside (page 1)", its name
+    // and its place — not "Page 1" here and "Page "Outside"" one line below (reviewer S2). The rule held (from → to, in words) is
+    // unchanged; the pin moves to the page's one name.
+    const where = `${base.pages[0].name} (page 1)`
+    return [a.includes(`${where}: the background color changed from White to #F4EFE6.`) && b.includes(`${where}: the background color changed from Brand primary to Paper.`) && !same.some((l: string) => /background/.test(l)), { a: a.filter((l: string) => /background/.test(l)), b: b.filter((l: string) => /background/.test(l)) }]
   })
   await t("H2 NEGATIVE · the Unfolded preview SCALES to its column (width 100%, height auto — it was a fixed 300 px in a 261 px column, the cover panel cut off); [control] the figure is there", () => {
     const panel = need(D, "printQaPanelHtml", "design-document")
@@ -468,7 +483,9 @@ async function main() {
     const fig = /aria-label="Unfolded preview"><div[^>]*>(<svg[^>]*>)/.exec(html)?.[1] ?? ""
     return [fig !== "" && /style="display:block;width:100%;max-width:100%;height:auto"/.test(fig) && /viewBox=/.test(fig), { template: tpl.id, svgTag: fig.slice(0, 160) }]
   })
-  const nameSpan = (src: string) => /<span className="([^"]*)">\{l\.name\}<\/span>/.exec(src)?.[1] ?? null
+  // round QZ (lane FR-B): the row prints the Layers list's told-apart name (layerListNames, K3), falling back to the stored name — the
+  // rule held here (the name wraps, never truncates) is unchanged; the finder reads either spelling of the name span
+  const nameSpan = (src: string) => /<span className="([^"]*)">\{(?:listName\.get\(l\.id\) \?\? )?l\.name\}<\/span>/.exec(src)?.[1] ?? null
   check("[control] the layer-name finder sees a truncating name in a specimen", /truncate/.test(nameSpan(`<span className="truncate">{l.name}</span>`) ?? ""))
   await t("H3 NEGATIVE · layer names WRAP instead of truncating (the row grows: min-h-8, the name breaks words); the imprint's lock says 'Required and locked' instead of a badge that squeezed the name", () => {
     const ed = code(EDITOR), cls = nameSpan(ed)
@@ -500,6 +517,53 @@ async function main() {
   await t("J2 NEGATIVE · the made-PDF list's empty line says what it lists ('No PDFs made yet …'), not 'Nothing created yet.' under a stored presentation; the built date reads as a date in words", () => {
     const c = code(PDF_STUDIO)
     return [!/Nothing created yet/.test(c) && /No PDFs made yet — choose a copy and press Create\./.test(c) && /built \$\{new Date\(`[^`]*`\)\.toLocaleDateString\("en-US", \{ month: "short"/.test(c), "copy"]
+  })
+
+  // ═══ K. ROUND QZ, LANE FR-B — driven on the seams, each with its control ═══════════════════════════════════════════════
+  section("K · round QZ (lane FR-B): grouping by stage, the card's second line, the Layers names, a merge row's two values, the restore dialog's times")
+  await t("K1 NEGATIVE · 'By status' groups by the STAGE under the strip's own label — a draft that says 'Draft — not yet reviewed' and one that says 'Draft' are ONE group ('Draft (4)' sat beside a 'Draft 3' chip); [control] without a strip label the row's own label is used", () => {
+    const gk = need(seamC, "groupKey", "contentCommandCenterProofSeam")
+    const row = (stage: string, label: string) => ({ lifecycle: { stage, label } })
+    const strip = new Map([["draft", "Draft"], ["awaiting_approval", "Awaiting approval"]])
+    const a = gk(row("draft", "Draft — not yet reviewed"), "status", new Map(), strip), b = gk(row("draft", "Draft"), "status", new Map(), strip)
+    const ctl = gk(row("draft", "Draft — not yet reviewed"), "status", new Map())
+    return [a === "Draft" && b === "Draft" && ctl === "Draft — not yet reviewed", { a, b, ctl }]
+  })
+  await t("K2 NEGATIVE · the card's second line never repeats its title ('Variation 1 Draft / Variation 1') — it says what the title does not, or nothing; [control] a preview that adds words keeps them", () => {
+    const pb = need(seamC, "previewBeyondTitle", "contentCommandCenterProofSeam")
+    const same = pb("Variation 1", "Variation 1"), more = pb("Sunday open house", "Sunday open house — 2 to 4 pm, 120 Marsh Hawk Lane"), other = pb("Ad", "Bright kitchen, new roof")
+    return [same === null && more === "2 to 4 pm, 120 Marsh Hawk Lane" && other === "Bright kitchen, new roof", { same, more, other }]
+  })
+  await t("K3 NEGATIVE · the Layers list tells repeated names apart ('Accent rule' twice, 'Section label' twice): a text layer by its words, any other by its place; the stored names are untouched; [control] a name used once is shown as it is", () => {
+    const f = need(seamE, "layerListNames", "designStudioEditorProofSeam")
+    const ls = [{ id: "a", name: "Accent rule", kind: "shape" }, { id: "b", name: "Section label", kind: "text", text: "AT A GLANCE" }, { id: "c", name: "Accent rule", kind: "shape" },
+      { id: "d", name: "Section label", kind: "text", text: "PLAN YOUR VISIT" }, { id: "e", name: "City", kind: "field" }, { id: "f", name: "Ask", kind: "text", text: "Same" }, { id: "g", name: "Ask", kind: "text", text: "Same" }]
+    const m = f(ls) as Map<string, string>
+    const shown = ls.map((l) => m.get(l.id))
+    return [new Set(shown).size === ls.length && m.get("a") === "Accent rule 1 of 2" && m.get("c") === "Accent rule 2 of 2" && m.get("b") === "Section label · “AT A GLANCE”" && m.get("e") === "City" && ls[0].name === "Accent rule", shown]
+  })
+  await t("K4 NEGATIVE · a merge row says BOTH values ('its background · Yours | Theirs' said neither): a brand color by its label, a hex in capitals, a number; [control] a value it cannot say is null, not a guess", () => {
+    const w = need(seamE, "conflictSideWords", "designStudioEditorProofSeam")
+    const r = { token: w("brand:primary"), hex: w("#f4efe6"), n: w(24), words: w("See it in person"), none: w({ x: 1 }) }
+    return [r.token === "Brand primary" && r.hex === "#F4EFE6" && r.n === "24" && r.words === "“See it in person”" && r.none === null, r]
+  })
+  await t("K5 NEGATIVE · the restore dialog says HOW LONG AGO, to the second while recent (both saves read '8:54 AM'); [control] a day-old save falls back to its date", () => {
+    const ago = need(seamE, "ago", "designStudioEditorProofSeam")
+    const now = Date.parse("2026-12-01T12:00:00Z")
+    const r = { s40: ago("2026-12-01T11:59:20Z", now), m2: ago("2026-12-01T11:58:00Z", now), h: ago("2026-12-01T09:30:00Z", now), old: ago("2026-11-28T12:00:00Z", now), none: ago(null, now) }
+    return [r.s40 === "40 seconds ago" && r.m2 === "2 min ago" && r.h === "2 h 30 min ago" && !/ago/.test(r.old) && r.none === "at an unknown time", r]
+  })
+  await t("K6 POSITIVE · wiring (stripped source): the restore dialog offers Cancel and says how long ago; the merge row renders both sides; the Layers row prints the told-apart name; the newsletter list has its heading with the analytics control beside it", () => {
+    const ed = code(EDITOR), nl = code("app/newsletters/newsletters-client.tsx")
+    const s = {
+      cancel: /\{restoring \? <button type="button" onClick=\{cancelRestore\}[^>]*>Cancel — keep editing<\/button> : null\}/.test(ed) && /onClose=\{restoring \? cancelRestore : \(\) => undefined\}/.test(ed),
+      ago: /saved \{ago\(conflict\.current\.savedAt\)\}/.test(ed),
+      sides: /data-conflict-sides>Yours: \{mineW/.test(ed),
+      layers: /\{listName\.get\(l\.id\) \?\? l\.name\}/.test(ed),
+      heading: /<h2 className="text-lg font-semibold">Campaigns[\s\S]{0,200}\(\{campaigns\.length\}\)[\s\S]{0,600}Performance Analytics/.test(nl),
+      wrap: /line-clamp-2 mt-0\.5">\{campaign\.subject_line\}/.test(nl) && !/truncate mt-0\.5">\{campaign\.subject_line\}/.test(nl),
+    }
+    return [Object.values(s).every(Boolean), s]
   })
 
   console.log(`\nnetwork requests attempted (all refused): ${NET.length}`)

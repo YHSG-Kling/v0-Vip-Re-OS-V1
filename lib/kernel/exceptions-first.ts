@@ -530,6 +530,10 @@ export interface ExceptionsFirstInput {
   cronOwners: Array<{ cronName: string; status: string | null; startedAt: string | null }>
 }
 
+/** The areas an office / agent ("narrow") scope reads: those whose inputs loadCommandCenter already cut to the scope's own
+ *  entities (pendingActions, clientDecisions). Every other area reads a brokerage-wide source and stays withheld. */
+const NARROW_READABLE: ReadonlySet<ExceptionCategoryKey> = new Set<ExceptionCategoryKey>(["human_intervention", "compliance_approval"])
+
 /** Rows the bucketing read fetches; the exact count is always the denominator. */
 export const ACTIVITY_BUCKET_CAP = 5000
 /** Team scope: subject ids sent in one filter (URL bound) — beyond it is a published blind spot. */
@@ -560,18 +564,23 @@ export async function loadExceptionsFirst(svc: any, input: ExceptionsFirstInput)
   }
   const win = resolveActivityWindow(now, lastActionAt, basis)
   const windowEnd = now.toISOString()
-  const denominator = `agent_action_ledger rows (every governed action — withActionLedger) for this ${scope === "team" ? "team (subject in the team's contacts + listings)" : "brokerage"} created ${win.start.slice(0, 16).replace("T", " ")} → ${windowEnd.slice(0, 16).replace("T", " ")} UTC`
+  const denominator = `agent_action_ledger rows (every governed action — withActionLedger) for this ${scope === "team" ? "team (subject in the team's contacts + listings)" : scope === "narrow" ? "office (subject in the office's contacts + listings)" : "brokerage"} created ${win.start.slice(0, 16).replace("T", " ")} → ${windowEnd.slice(0, 16).replace("T", " ")} UTC`
   let activity: ActivityCount
-  if (scope === "narrow") {
-    activity = { status: "refused", reason: "an office / agent scope carries no ledger narrowing yet", windowStart: win.start, windowEnd, windowSource: win.source, denominator }
+  // WAVE 159 round QZ (lane FR-A — the review, office broker: "every manager tile is 0 … the count of what ran is unavailable").
+  // An office / agent scope is narrowed EXACTLY as a team's is: by the subjects (contacts + listings) the loader already resolved
+  // for this scope from the SESSION (loadCommandCenter resolveScopedEntities → scopedEntityIds). No ids (a refused or empty
+  // scope) still refuses — never the brokerage's count under an office's name.
+  if (scope === "narrow" && input.scopedEntityIds === null) {
+    activity = { status: "refused", reason: "an office / agent scope carries no resolved subjects to narrow the ledger by", windowStart: win.start, windowEnd, windowSource: win.source, denominator }
   } else {
     const blindSpots: string[] = ["work that does not pass through withActionLedger (reads, unledgered cron passes) is not in the count"]
     let q = svc.from("agent_action_ledger").select("actor_type, actor_manager_key, status", { count: "exact" })
       .eq("brokerage_id", brokerageId).gte("created_at", win.start).lte("created_at", windowEnd)
-    if (scope === "team") {
+    if (scope === "team" || scope === "narrow") {
+      const unit = scope === "team" ? "team" : "office"
       const ids = (input.scopedEntityIds ?? []).slice(0, TEAM_SUBJECT_ID_CAP)
-      if ((input.scopedEntityIds ?? []).length > TEAM_SUBJECT_ID_CAP) blindSpots.push(`the team owns ${input.scopedEntityIds!.length} entities; the ledger was narrowed by the first ${TEAM_SUBJECT_ID_CAP}`)
-      blindSpots.push("team ledger rows whose subject is not a team contact / listing (e.g. agent-level actions) are not in the team count")
+      if ((input.scopedEntityIds ?? []).length > TEAM_SUBJECT_ID_CAP) blindSpots.push(`the ${unit} owns ${input.scopedEntityIds!.length} entities; the ledger was narrowed by the first ${TEAM_SUBJECT_ID_CAP}`)
+      blindSpots.push(`${unit} ledger rows whose subject is not a ${unit} contact / listing (e.g. agent-level actions) are not in the ${unit} count`)
       q = q.in("subject_id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"])
     }
     const { data, count, error } = await q.limit(ACTIVITY_BUCKET_CAP)
@@ -589,7 +598,12 @@ export async function loadExceptionsFirst(svc: any, input: ExceptionsFirstInput)
   const readings: Partial<Record<ExceptionCategoryKey, CategoryReading>> = {}
   const withheld = (k: ExceptionCategoryKey): CategoryReading | null => {
     if (scope === "team" && !EXCEPTION_CATEGORIES[k].teamNarrowable) return { status: "withheld", reason: "these rows carry no team column — teams see only their own board" }
-    if (scope === "narrow") return { status: "withheld", reason: "an office / agent scope sees its own queue below, not the brokerage's exceptions" }
+    // An office / agent scope (wave 159 round QZ, lane FR-A — the review: "Office checks not run yet … the office broker gets no
+    // facts about the office"): the two areas whose INPUTS the loader already cut to this scope's own entities — the approvals
+    // and client decisions (loadCommandCenter pendingActions / clientDecisions, scoped by contact, session and owner) — are read.
+    // Every brokerage-wide reader (the twin, ad spend, the books, missions, OS health) stays withheld: an office broker never
+    // sees another office's detail, and nothing brokerage-wide is counted under an office's name.
+    if (scope === "narrow" && !NARROW_READABLE.has(k)) return { status: "withheld", reason: "an office / agent scope sees its own queue below, not the brokerage's exceptions" }
     return null
   }
   const run = async (k: ExceptionCategoryKey, fn: () => Promise<CategoryReading> | CategoryReading) => {
@@ -607,6 +621,8 @@ export async function loadExceptionsFirst(svc: any, input: ExceptionsFirstInput)
     run("agent_capacity", () => twinOr("agent_capacity", capacityItems)),
     run("compliance_approval", () => {
       const pre = compliancePreflightItems(input.pendingActions)
+      // An office / agent scope reads only its own drafts' preflight: the twin's open compliance flags are brokerage-wide.
+      if (scope === "narrow") return { status: "published", items: pre, blindSpot: "open compliance flags cover the whole brokerage and are not in an office's reading" }
       return input.twin
         ? { status: "published", items: [...pre, ...twinRiskItems(input.twin, "compliance", "compliance_approval")] }
         : { status: "published", items: pre, blindSpot: "the twin was not built — open compliance_flags are not in this reading" }

@@ -73,7 +73,10 @@ const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible
 /** The accessible name of "Approval and next steps" — the table's caption and the phone list's label are this one string. */
 const DECISIONS_CAPTION = "The next decision on each piece, who is responsible for it, and where it stands"
 
-function groupKey(r: CatalogRow, view: View, contactNo: Map<string, number>): string {
+/** PURE — the heading a piece is filed under. By status it is the piece's STAGE in the strip's own words (`stageLabel`, the chips'
+ *  labels): round QZ (lane FR-B) — it filed by the piece's own detailed label, so the chip said "Draft 4" while the list said
+ *  "Draft (3)" plus "Not sent, status not recorded (1)", a heading no chip had (reviewers S1, S2). The card's pill keeps that detail. */
+function groupKey(r: CatalogRow, view: View, contactNo: Map<string, number>, stageLabel: ReadonlyMap<Stage, string> = new Map()): string {
   switch (view) {
     case "campaign": return r.campaign ? r.campaign.name ?? "Unnamed campaign" : "No campaign"
     case "purpose": return r.campaignPurposeLabel ?? "No stated purpose"
@@ -82,7 +85,7 @@ function groupKey(r: CatalogRow, view: View, contactNo: Map<string, number>): st
     case "artifact": return r.artifactLabel
     case "recipient": return r.recipientContactId ? `One contact (no. ${contactNo.get(r.recipientContactId) ?? "?"} in this list)` : "No single recipient"
     case "creator": return r.creatorName ?? (r.creatorUserId || r.creatorAgentId ? "A teammate (name not on file)" : "Maker not recorded")
-    case "status": return r.lifecycle.label
+    case "status": return stageLabel.get(r.lifecycle.stage) ?? r.lifecycle.label
     case "result": return r.engagement || r.attributedResults ? "Has measured results" : "No measured result yet"
   }
 }
@@ -97,6 +100,18 @@ function chainLine(r: CatalogRow): string {
   const next = r.nextAction ? `${r.nextAction.actionLabel ?? "a next step"}${r.nextAction.dueAt ? ` (${day(r.nextAction.dueAt)})` : ""}`
     : r.arbiterChoice?.nextOnRecord ? r.arbiterChoice.next : "no next trigger on record"
   return `${topic} → ${r.artifactLabel} → ${channel} → ${receipt} → ${engagement} → ${next}`
+}
+
+/** PURE — what a card says UNDER its title: the preview minus a title it merely repeats (a script opens on its own title, so
+ *  "December in Port Wren: what buyers are seeing" printed twice, once as the title and again as the description — reviewer S1).
+ *  Nothing is left when the preview was only the title. */
+function previewBeyondTitle(title: string | null | undefined, preview: string | null | undefined): string | null {
+  const p = (preview ?? "").trim()
+  const t = (title ?? "").trim()
+  if (!p) return null
+  if (!t || p.toLowerCase().indexOf(t.toLowerCase()) !== 0) return p
+  const rest = p.slice(t.length).replace(/^[\s.:;,—–-]+/, "").trim()
+  return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : null
 }
 
 // The pill WRAPS (follow-up 2): an honest stage reads long ("Handed to the mail provider — delivery not confirmed yet"), and a
@@ -171,7 +186,7 @@ function handedOffStep(rows: ReadonlyArray<Pick<CatalogRow, "lifecycle">>): { co
   return { count: handed, unit: handed === 0 ? "handed off" : `handed off · ${delivered} with a delivery receipt` }
 }
 /** @proofSeam test:wave159-fd and test:wave159-fq2 drive these on fixture rows; their production caller is ContentCommandCenter below. */
-export const contentCommandCenterProofSeam = { decisionsEmptyLine, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile }
+export const contentCommandCenterProofSeam = { decisionsEmptyLine, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile, groupKey, previewBeyondTitle }
 
 export default function ContentCommandCenter({ initialGallery = null, onNewCampaign, onEmptyChange, createPanel = null }: {
   initialGallery?: { purpose: string | null; listingId: string | null } | null
@@ -244,11 +259,16 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
     return m
   }, [shown])
   const view = catalogView(chosenView, rows)
+  // round QZ (lane FR-B): by status the list files under the strip's own stage names, in the strip's order
+  const stageLabel = useMemo(() => new Map(stages.map((s) => [s.stage, s.label] as const)), [stages])
   const groups = useMemo(() => {
     const m = new Map<string, CatalogRow[]>()
-    for (const r of shown) { const k = groupKey(r, view, contactNo); m.set(k, [...(m.get(k) ?? []), r]) }
-    return [...m.entries()]
-  }, [shown, view, contactNo])
+    for (const r of shown) { const k = groupKey(r, view, contactNo, stageLabel); m.set(k, [...(m.get(k) ?? []), r]) }
+    const entries = [...m.entries()]
+    if (view !== "status") return entries
+    const at = new Map(stages.map((s, i) => [s.label, i] as const))
+    return entries.sort((a, b) => (at.get(a[0]) ?? stages.length) - (at.get(b[0]) ?? stages.length))
+  }, [shown, view, contactNo, stageLabel, stages])
   const handedOff = useMemo(() => handedOffStep(shown), [shown])
   const decisions = useMemo(() => shown.filter((r) => r.nextAction).sort((a, b) => Number(b.nextAction!.status === "proposed") - Number(a.nextAction!.status === "proposed")).slice(0, 6), [shown])
   const flow = useMemo(() => {
@@ -432,7 +452,11 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
               </ol>
           </section>
 
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start">
+          {/* round QZ (lane FR-B): the first row is as tall as the decisions card (auto) and the second takes the rest (1fr). With two
+              auto rows the tall artifacts list, spanning both, split its height between them, so "Choose a piece to see its story"
+              started ~600–1,000 px below "Approval and next steps" over an empty column (reviewers S1, S2); now it sits right under
+              it, and sticks while the list scrolls. */}
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[auto_1fr] lg:items-start">
             {/* h-fit: the card is as tall as what it says */}
             <section aria-labelledby="ccc-decisions" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-start-2 lg:row-start-1">
               <h3 id="ccc-decisions" className="text-lg font-semibold text-foreground">Approval and next steps</h3>
@@ -522,7 +546,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                                 <span className="flex items-start justify-between gap-2">
                                   <span className="font-semibold text-foreground">{r.secured ? <><Lock className="mr-1 inline h-3 w-3" aria-hidden /><span className="sr-only">Secured: </span></> : null}{r.title}</span>
                                 </span>
-                                {r.preview && !r.secured ? <span className="line-clamp-2 text-xs text-muted-foreground">{r.preview}</span> : null}
+                                {!r.secured && previewBeyondTitle(r.title, r.preview) ? <span className="line-clamp-2 text-xs text-muted-foreground">{previewBeyondTitle(r.title, r.preview)}</span> : null}
                                 <StagePill r={r} />
                                 <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Artifact:</span> {r.artifactLabel}{!pictureOf(r) && mediaCaption(r) ? ` · ${mediaCaption(r)}` : ""}</span>
                                 <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Channels:</span> {r.channelLabels.join(", ") || "none"}</span>

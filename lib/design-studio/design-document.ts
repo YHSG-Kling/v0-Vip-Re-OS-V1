@@ -2612,7 +2612,11 @@ function mergeList<T extends { id: string }>(base: T[], mine: T[], theirs: T[], 
 export function mergeDesignDocuments(base: DesignDocument, mine: DesignDocument, theirs: DesignDocument, choose: Choose = () => "theirs"): { doc: DesignDocument; conflicts: MergeConflict[]; clean: boolean } {
   const out: MergeConflict[] = []
   const top = <K extends keyof DesignDocument>(key: K, label: string) => pick3(base[key], mine[key], theirs[key], () => ({ key: `doc:${String(key)}`, label, mine: mine[key], theirs: theirs[key] }), out, choose)
-  const pageName = (id: string, p: Page) => `Page "${String(p.name ?? id).slice(0, 40)}"`
+  // round QZ (lane FR-B): ONE name for a page across the conflict dialog — "Outside (page 1)", as the diff above it and the review
+  // blockers say it. The choice row said "Page "Outside"" under a diff that said "Page 1" (reviewer S2).
+  const pageNo = new Map<string, number>()
+  for (const side of [theirs.pages, mine.pages, base.pages]) side.forEach((p, i) => { if (!pageNo.has(p.id)) pageNo.set(p.id, i + 1) })
+  const pageName = (id: string, p: Page) => pageLabel(p.name, pageNo.get(id) ?? 0)
   const pages = mergeList(base.pages, mine.pages, theirs.pages, pageName, (b, m, t) => {
     const where = pageName(b.id, t)
     const name = pick3(b.name, m.name, t.name, () => ({ key: `page:${b.id}:name`, label: `${where}: its name`, mine: m.name, theirs: t.name }), out, choose)
@@ -2645,6 +2649,11 @@ function mergeLayer(b: DesignLayer, m: DesignLayer, t: DesignLayer, where: strin
   if (b.kind === "qr" && res.destinationUrl && typeof res.destinationUrl === "object") { const u = res.destinationUrl as Record<string, unknown>; res.destinationUrl = u.destinationUrl; res.scanUrl = u.scanUrl; res.qrCodeId = u.qrCodeId; res.slug = u.slug }
   return res as unknown as DesignLayer
 }
+/** PURE — a page as a person names it: its own name and its place ("Outside (page 1)"); its place alone when it has no name. */
+function pageLabel(name: unknown, n: number): string {
+  const nm = typeof name === "string" ? name.trim().slice(0, 40) : ""
+  return nm ? (n ? `${nm} (page ${n})` : nm) : n ? `Page ${n}` : "A page"
+}
 /** PURE — a design color in words for a sentence: a brand token by its label ("Brand primary", "White"), a hex in capitals. */
 function colorInWords(c: unknown): string {
   if (typeof c === "string" && Object.prototype.hasOwnProperty.call(COLOR_TOKEN_LABEL, c)) return COLOR_TOKEN_LABEL[c as keyof typeof COLOR_TOKEN_LABEL]
@@ -2662,15 +2671,16 @@ export function diffDesignDocuments(a: DesignDocument, b: DesignDocument, max = 
   if (!same(a.bindings, b.bindings)) lines.push("It is bound to a different listing or issue.")
   if (a.size !== b.size) lines.push("The page size changed.")
   const A = new Map(a.pages.map((p, i) => [p.id, { p, i }])), Bm = new Map(b.pages.map((p, i) => [p.id, { p, i }]))
-  for (const [id, { p, i }] of Bm) if (!A.has(id)) lines.push(`Page ${i + 1} (“${p.name}”) was added.`)
-  for (const [id, { p, i }] of A) if (!Bm.has(id)) lines.push(`Page ${i + 1} (“${p.name}”) was removed.`)
+  for (const [id, { p, i }] of Bm) if (!A.has(id)) lines.push(`${pageLabel(p.name, i + 1)} was added.`)
+  for (const [id, { p, i }] of A) if (!Bm.has(id)) lines.push(`${pageLabel(p.name, i + 1)} was removed.`)
   if (a.pages.filter((p) => Bm.has(p.id)).map((p) => p.id).join() !== b.pages.filter((p) => A.has(p.id)).map((p) => p.id).join()) lines.push("The pages were re-ordered.")
   for (const [id, { p: pb, i }] of Bm) {
     const hit = A.get(id)
     if (!hit) continue
     const pa = hit.p
-    const where = `Page ${i + 1}`
-    if (pa.name !== pb.name) lines.push(`${where} was renamed “${pb.name}”.`)
+    // round QZ (lane FR-B): the page by its name and place ("Outside (page 1)") — the merge's choice rows say it the same way
+    const where = pageLabel(pb.name, i + 1)
+    if (pa.name !== pb.name) lines.push(`${pageLabel(pa.name, i + 1)} was renamed “${pb.name}”.`)
     // Wave 159 round QZ (lane FD): reviewer B read "Page 1: the background color changed" in the conflict dialog with no from or
     // to, so the reader could not tell which save to keep. The line now names both colors in words (a token by its label).
     if (!same(pa.background, pb.background)) lines.push(`${where}: the background color changed from ${colorInWords(pa.background)} to ${colorInWords(pb.background)}.`)
@@ -3163,9 +3173,12 @@ function listingTrifoldPages(t: DesignTemplate): DesignPage[] {
       fld(DESIGN_FIELDS[f], f, fx, top + (rh - 30) / 2, fw, 32, 25, { ...SERIF, color: "white", lineHeight: 1.05 }))
   })
   facts.push(shp("Fact rule 4", "rect", fx, f0 + 3 * rh, fw, 0.6, "white", { opacity: 0.45 }))
-  const visit = column(fx, f0 + 3 * rh + 26, fw).label(C.flapVisitLabel, 7.5, "brand:secondary").gap(6)
+  // round QZ (lane FR-B): the flap's small labels (and the cover's eyebrow and the flap's numeral, below) are WHITE on the brand field,
+  // like every other word there — set in the brand secondary they failed the template's OWN print check under a brand whose secondary
+  // is a mid tone of its primary (a section label at 1.9:1 out of the box; reviewer S2). The ornament (rules, ticks) keeps the secondary.
+  const visit = column(fx, f0 + 3 * rh + 26, fw).label(C.flapVisitLabel, 7.5, "white").gap(6)
     .field("Open house", "listing.open_house", 15, 2, { ...SERIF, color: "white", lineHeight: 1.15 }).gap(18)
-    .label(C.flapAskLabel, 7.5, "brand:secondary").gap(8)
+    .label(C.flapAskLabel, 7.5, "white").gap(8)
   const askTop = visit.y
   C.flapAsk.forEach((a, i) => facts.push(ico("check", fx, askTop + i * 24, 12, "brand:secondary"),
     txt(`Ask ${i + 1}`, a, fx + 20, askTop + i * 24 - 1, fw - 20, 16, 10, { color: "white", lineHeight: 1.3 })))
@@ -3179,7 +3192,7 @@ function listingTrifoldPages(t: DesignTemplate): DesignPage[] {
   const qy = contact.bottom + gap
   const cx = cover.x, cw = cover.w, ix = cx + P, iw = cw - 2 * P
   // the address takes two lines when it needs them; the rule, the price and the town are anchored to the cover's foot beneath it
-  const cvr = column(ix, 372, iw).label(C.coverEyebrow, 7.5, "brand:secondary").gap(9).field("Address", "listing.address", 27, 2, { ...SERIF, color: "white", lineHeight: 1.04 })
+  const cvr = column(ix, 372, iw).label(C.coverEyebrow, 7.5, "white").gap(9).field("Address", "listing.address", 27, 2, { ...SERIF, color: "white", lineHeight: 1.04 })
   const cvrFoot = column(ix, 476, iw).rule(28, "brand:secondary").gap(12).field("Price", "listing.price", 22, 1, { ...SERIF, color: "white" }).gap(4).field("City", "listing.city_state", 10, 1, { color: "white" })
   const outsidePage = page("Outside", [
     shp("Flap field", "rect", flap.x, 0, flap.w, 612, "brand:primary"),
@@ -3223,7 +3236,7 @@ function chapterHead(n: number, label: string, x: number, y: number, w: number, 
   // white) the template failed its own print check out of the box — "Chapter 2" and "Chapter 3" at 2.1:1. The numeral now takes the
   // brand primary (the color every heading on the panel already reads in) and the accent moves to the hairline, a shape the eye
   // reads as ornament and the contrast rule rightly does not judge.
-  c.push(txt(`Chapter ${n}`, String(n).padStart(2, "0"), x, y, 34, Math.ceil(nfs * 1.12), nfs, { ...SERIF, color: onDark ? "brand:secondary" : "brand:primary", lineHeight: 1.05 }),
+  c.push(txt(`Chapter ${n}`, String(n).padStart(2, "0"), x, y, 34, Math.ceil(nfs * 1.12), nfs, { ...SERIF, color: onDark ? "white" : "brand:primary", lineHeight: 1.05 }),
     shp(`Chapter ${n} rule`, "rect", x + 38, y + nfs * 0.55, w - 38, 0.6, onDark ? "white" : "brand:accent", { opacity: onDark ? 0.55 : 0.9 }))
   return c.gap(Math.ceil(nfs * 1.12) + 8).label(label, 7.5, onDark ? "white" : "brand:primary")
 }

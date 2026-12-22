@@ -62,7 +62,26 @@ export function friendlyAiError(err: unknown, fallback = "AI generation failed. 
  *  friendlyAiError's words (their callers and receipts read them); a screen turns them into this line, once. */
 export const AI_PLANNING_OFF = "AI planning is off for your brokerage right now — your admin can ask support to turn it on."
 
+/** Where a tenant admin asks support to turn AI on — the in-app help center and ticketing, open to every seat. */
+export const AI_OFF_SUPPORT_HREF = "/dashboard/help"
+
+/**
+ * PURE — the ONE line a screen shows when its AI half is off because no AI provider is configured (wave 159 round QZ, lane
+ * FR-C). It names the feature, the brokerage, and WHO can turn it on. AI is platform-covered (CLAUDE.md §5): the provider is
+ * the platform's, so no tenant settings page turns it on — an agent asks their broker, and a tenant admin asks support (the
+ * screen links them to AI_OFF_SUPPORT_HREF). An agent is never pointed at a page they cannot open. Never "no AI provider is
+ * configured" (an implementation detail addressed to an agent) and never "right now" or "try again": it is not temporary.
+ */
+export function aiOffNotice(feature: string, opts: { brokerageName?: string | null; viewerIsTenantAdmin?: boolean } = {}): string {
+  const where = opts.brokerageName?.trim() || "your brokerage"
+  return `${feature} is turned off for ${where} — ${opts.viewerIsTenantAdmin ? "ask support" : "ask your broker"} to turn it on.`
+}
+
 /** PURE — AI_PLANNING_OFF when a stated reason is a config or billing failure, else null (a content error is shown as given). */
+/** The page-local browser event a card raises when it learns AI planning is off (detail: the plain line), so another card on the
+ *  same page stops offering an AI button beside that sentence (wave 159 round QZ, lane FR-A — agent home). */
+export const AI_PLANNING_OFF_EVENT = "vip:ai-planning-off"
+
 export function plainAiOffLine(reason: string | null | undefined): string | null {
   if (!reason) return null
   return isAiConfigError(reason) || isAiBillingError(reason) ? AI_PLANNING_OFF : null

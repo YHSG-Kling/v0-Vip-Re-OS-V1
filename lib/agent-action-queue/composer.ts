@@ -105,6 +105,12 @@ const SEVERITY_URGENCY: Record<ActionSeverity, number> = {
   celebration: 25,
 }
 
+/** The words for a severity-weighted figure: WHICH share of WHOSE commission it is — so "$9k" never sits beside "the commission
+ *  estimate entered on this deal" while every other card gives that deal its whole $13,380 (wave 159 round QZ, lane FR-A). */
+function atRiskNote(full: number, sev: ActionSeverity, basis: string | null | undefined): string {
+  return `${Math.round(severityImpactMultiplier(sev) * 100)}% of $${Math.round(full).toLocaleString("en-US")} at risk — ${basis ?? ""}`.replace(/ — $/, "")
+}
+
 function severityImpactMultiplier(s: ActionSeverity): number {
   return s === "critical" ? 1.0
        : s === "high"     ? 0.7
@@ -318,7 +324,7 @@ async function fetchDealHealthActions(
       transactionId:        r.transaction_id,
       listingId:            null,
       impactDollars:        atRiskGci != null ? Math.round(atRiskGci) : null,
-      impactNote:           info.priced.note,
+      impactNote:           info.priced.figure ? atRiskNote(info.priced.figure.amount, sev, info.priced.note) : info.priced.note,
       severity:             sev,
       urgencyScore:         clamp(SEVERITY_URGENCY[sev] * 0.7 + ageToUrgency(ageDays) * 0.3),
       impactScore:          atRiskGci != null
@@ -402,7 +408,7 @@ async function fetchListingHealthActions(
       transactionId:        null,
       listingId:            r.listing_id,
       impactDollars:        atRiskGci ? Math.round(atRiskGci) : null,
-      impactNote:           info?.priced.note ?? IMPACT_NOT_ESTIMATED,
+      impactNote:           figure ? atRiskNote(figure.amount, sev, info?.priced.note) : (info?.priced.note ?? IMPACT_NOT_ESTIMATED),
       severity:             sev,
       urgencyScore:         clamp(SEVERITY_URGENCY[sev] * 0.6 + ageToUrgency(ageDays) * 0.4),
       impactScore:          atRiskGci > 0
@@ -641,7 +647,10 @@ async function fetchNegotiationStrategyActions(
       contactName,
       transactionId:      txnId,
       listingId:          offer?.listing_id ?? null,
-      impactDollars:      impactDollars != null ? Math.round(impactDollars * severityImpactMultiplier(severity)) : null,
+      // The figure IS the deal's commission the note names — never that number scaled by a severity weight under the same
+      // words (wave 159 round QZ, lane FR-A — the review: "$9K — the commission estimate entered on this deal" while every other
+      // card gave the same deal "$13,380": 13,380 × the high-severity 0.7). Severity still ranks it, through impactScore.
+      impactDollars:      impactDollars != null ? Math.round(impactDollars) : null,
       impactNote:         priced?.note ?? null,
       severity,
       urgencyScore,

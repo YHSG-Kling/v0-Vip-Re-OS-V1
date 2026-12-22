@@ -299,7 +299,6 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
               )}
               {section.priorities.map((p) => {
                 const cfg = SEVERITY_CONFIG[p.severity]
-                const idx = brief.priorities.indexOf(p)
                 // The next best action is already shown in full above — here it is named, not repeated.
                 if (p === top) {
                   return (
@@ -312,8 +311,9 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
                 return (
                   <div key={p.id} className={`rounded-xl border p-3 ${cfg.bg}`}>
                     <div className="flex items-start gap-2">
-                      <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
-                        <span className={`text-xs font-bold ${cfg.color}`}>{idx + 1}</span>
+                      {/* No bare rank digit: under an outcome question it read as a count ("2" beside "3 items waiting for your
+                          approval" — wave 159 round QZ, lane FR-A). The severity says the urgency in words below. */}
+                      <div className="mt-0.5 flex shrink-0 items-center" aria-hidden="true">
                         {cfg.icon}
                       </div>
                       <div className="min-w-0 flex-1">

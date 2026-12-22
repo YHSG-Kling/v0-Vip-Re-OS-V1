@@ -343,7 +343,9 @@ export function CommandCenterClient({
               const isAsk = !!oneAsk && oneAsk.rank === mv.rank && oneAsk.kind === mv.kind
               return (
                 <Card key={`${mv.kind}-${mv.rank}-${mv.entityId ?? mv.manager}`} className={"p-3" + (isAsk ? " border-l-4 border-l-indigo-500 bg-indigo-50/50" : "")}>
-                  <div className="flex items-start gap-3">
+                  {/* Below sm the urgency chip drops under a full-width title (wave 159 round QZ, lane FR-A — at 360/390 the title
+                      was squeezed into a ~110 px column beside "Overdue — act today"). */}
+                  <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap">
                     <span className="w-7 h-7 shrink-0 rounded-full bg-slate-900 text-white text-sm font-bold flex items-center justify-center">{mv.rank}</span>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -353,7 +355,9 @@ export function CommandCenterClient({
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">{mv.why}</p>
                     </div>
-                    <span className={"shrink-0 text-xs font-semibold px-2 py-1 rounded " + band} data-move-chip={chip.tone}>{chip.text}</span>
+                    <div className="basis-full shrink-0 pl-10 sm:basis-auto sm:pl-0">
+                      <span className={"inline-block text-xs font-semibold px-2 py-1 rounded " + band} data-move-chip={chip.tone}>{chip.text}</span>
+                    </div>
                   </div>
                 </Card>
               )
