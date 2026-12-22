@@ -19,7 +19,7 @@
 // policy). Missing / unreadable → convert at close (today's behaviour), SAID in `source`.
 
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { LIFETIME_CUSTOMER_TYPE } from "@/lib/contact-types"
+import { LIFETIME_CUSTOMER_TYPE, LIFETIME_REVIEW_TAG } from "@/lib/contact-types"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 
 type Svc = SupabaseClient<any, any, any>
@@ -259,12 +259,9 @@ export async function releaseLifetimeConversionOnPayout(
   return { released: true, reason: "payout recorded — lifetime conversion released", promotion }
 }
 
-/**
- * The contacts.tags flag a row carries when it ASKED for Lifetime Customer and no completed business is on record (owner §4:
- * "preserve the row and flag classification for resolution"). Lane CV names the same spelling LIFETIME_REVIEW_TAG in
- * lib/contact-types.ts (one vocabulary — the integrator points this at that constant on merge).
- */
-const LIFETIME_REVIEW_TAG = "lifetime_review"
+// The contacts.tags flag a row carries when it ASKED for Lifetime Customer and no completed business is on record (owner §4:
+// "preserve the row and flag classification for resolution") is LIFETIME_REVIEW_TAG, imported above from lib/contact-types.ts —
+// one spelling (CLAUDE.md §6). TOMBSTONE: a local copy of the same literal lived here until the RF/CV merge.
 
 /**
  * WAVE 159 DEC 22 (lane RF — owner §3/§4; lane CV's rule "lifetime is conferred by a verified close, never by a door"): settle a
