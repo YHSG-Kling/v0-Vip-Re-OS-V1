@@ -626,6 +626,30 @@ async function main() {
     /agentUserIdHint:\s*numberCtx\?\.agentUserId/.test(leadBranch) && !/agentIdHint:\s*numberCtx\?\.agentUserId/.test(leadBranch) && /sender:\s*\{/.test(leadBranch))
   check("S3c REGRESSION CONTROL: the finder sees the old users.id-as-agents.id hint in a specimen", /agentIdHint:\s*numberCtx\?\.agentUserId/.test("{ leadId: lead.id, agentIdHint: numberCtx?.agentUserId ?? null }"))
 
+  // IR-X2 — THE INBOUND SENDER (wave 159 Dec 22, integrator, owner §6: "a shared phone or email is not proof of one person").
+  // The provider router read the sender with `.maybeSingle()` and never read the error: two contacts on one household number
+  // made the read refuse, the refusal read as "nobody", and the sender was minted as a NEW person. Driven on the pure verdict.
+  const { inboundSenderMatch } = await import("../lib/contact-pipeline/inbound-sender-match")
+  const one = inboundSenderMatch("contact", [{ id: "c-1" }], null)
+  check("IR-X2a one record on the sender's phone/email IS that record", one.kind === "match" && one.id === "c-1", one)
+  const two = inboundSenderMatch("contact", [{ id: "c-1" }, { id: "c-2" }], null)
+  check("IR-X2b two records on one household phone are AMBIGUOUS — held with both candidate ids, attached to neither",
+    two.kind === "held" && two.verdict === "ambiguous" && two.candidates.map((c) => c.id).join() === "c-1,c-2" && two.entity?.id === "c-1", two)
+  const refused = inboundSenderMatch("lead", null, { message: "JSON object requested, multiple (or no) rows returned" })
+  check("IR-X2c a refused read is UNRESOLVED — held, no candidates, never read as 'nobody' (CLAUDE.md §3)",
+    refused.kind === "held" && refused.verdict === "unresolved" && refused.candidates.length === 0 && refused.entity === null, refused)
+  check("IR-X2d no record is a stranger (the existing unknown-sender path)", inboundSenderMatch("lead", [], null).kind === "none")
+  const routeCode = stripComments(router)
+  check("IR-X2e the router reads BOTH lookups through the verdict with the error, at most two rows — no `.maybeSingle()` sender read",
+    /inboundSenderMatch\("contact", contacts, contactErr\)/.test(routeCode) && /inboundSenderMatch\("lead", leads, leadErr\)/.test(routeCode)
+    && (routeCode.match(/Query\.limit\(2\)/g) ?? []).length === 2 && !/(contactQuery|leadQuery)\.maybeSingle\(\)/.test(routeCode))
+  const heldIdx = routeCode.indexOf("if (identityHeld) {"), step5Idx = routeCode.indexOf("if (!entityType || !entityId) {")
+  check("IR-X2f a held identity returns BEFORE Step 5 (no texting contact, no unknown-sender lead minted) and files the Data Steward review",
+    heldIdx > -1 && step5Idx > heldIdx && /recordIdentityReview\(/.test(routeCode.slice(heldIdx, step5Idx))
+    && /return NextResponse\.json\(\{ linked: false, identity: identityHeld\.verdict \}\)/.test(routeCode.slice(heldIdx, step5Idx)))
+  check("IR-X2 REGRESSION CONTROL — the finder sees the old unread single-row sender read in a specimen",
+    /(contactQuery|leadQuery)\.maybeSingle\(\)/.test("const { data: contact } = await contactQuery.maybeSingle()"))
+
   const cards = src("app/dashboard/agent/business-cards/page.tsx")
   check("S4 a scanned business card makes a PARTNER, not a referral of the card holder to themself", /createPartner\s*\(/.test(cards) && !/createReferral\s*\(/.test(cards))
 

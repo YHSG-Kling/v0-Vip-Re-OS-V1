@@ -114,8 +114,10 @@ function testSourceWiring() {
     contactMatchIdx > -1 && leadMatchIdx > -1 && contactMatchIdx < leadMatchIdx,
     `contactIdx=${contactMatchIdx} leadIdx=${leadMatchIdx}`)
 
-  check("route.ts: the lead match is gated on 'no contact matched yet' (!entityType)",
-    /if \(!entityType && \(emailNorm \|\| phoneDigits\)\)/.test(route))
+  // Pin moved (wave 159 Dec 22, owner §6): the lead match is ALSO skipped when the contact read was ambiguous or refused
+  // (identityHeld) — two contacts on one household number are not "no contact". The rule held here is unchanged.
+  check("route.ts: the lead match is gated on 'no contact matched yet' (!entityType) and on an identity not held",
+    /if \(!entityType && !identityHeld && \(emailNorm \|\| phoneDigits\)\)/.test(route))
 
   check("route.ts: both matches scope on inbound.brokerageId (server-resolved, never a request body)",
     (route.match(/\.eq\("brokerage_id", inbound\.brokerageId\)/g) ?? []).length >= 2)
