@@ -293,6 +293,7 @@ add("voice", "secret", [
 add("voice", "config", [
   ["TWILIO_PHONE_NUMBER", "Platform default sending/receiving number (E.164)."],
   ["TWILIO_INTELLIGENCE_SERVICE_SID", "Twilio Voice Intelligence service SID (app/api/voice/twilio/inbound/route.ts:34).", "OPTIONAL"],
+  ["TWILIO_CONNECT_APP_SID", "Twilio Connect App SID (CN…): agents, teams and brokerages connect their OWN Twilio accounts under Telephone (lib/voice/twilio-tenancy.ts twilioConnectAppSid). Unset reads as \"not set up\" on the Telephone card and the Deauthorize callback refuses (403).", "OPTIONAL"],
   ["CONVERSATION_RELAY_WSS_URL", "wss:// URL of the voice relay brain the TwiML points Twilio ConversationRelay at."],
   ["PLATFORM_RECEPTION_FORWARD_NUMBER", "Forwarding number for the platform's own reception line (lib/voice/platform-reception.ts:102).", "OPTIONAL"],
   ["VOICE_TOOL_ROUND_DEADLINE_MS", "Voice tool-round deadline in ms; default 4000 (lib/voice/twilio-voice.ts:378).", "OPTIONAL"],

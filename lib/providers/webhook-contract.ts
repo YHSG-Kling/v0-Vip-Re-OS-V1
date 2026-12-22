@@ -337,6 +337,22 @@ export const WEBHOOK_CONTRACT: WebhookContractEntry[] = [
     consoleField: "Twilio Console → Messaging Service / message StatusCallback URL (append ?secret=…)",
     failureVisibility: "delivery statuses land on the message ledger this route writes",
   },
+  // Wave 159 · round QZ · lane TW — Twilio CONNECT (an agent's, a team's or a brokerage's own Twilio account). Twilio calls the
+  // Connect App's Deauthorize Callback URL server-to-server (GET or POST, AccountSid + ConnectAppSid) when a person removes the
+  // app; the request is signed X-Twilio-Signature with the PLATFORM token (the platform owns the Connect App). Unsigned, wrongly
+  // signed, or naming another Connect App → 403, nothing changes.
+  {
+    provider: "twilio",
+    eventKind: "connect-deauthorize",
+    path: "/api/webhooks/twilio-connect-deauthorize",
+    routeFile: "app/api/webhooks/twilio-connect-deauthorize/route.ts",
+    scheme: "twilio-url-hmac-sha1",
+    verificationHeaders: ["x-twilio-signature"],
+    secretEnv: ["TWILIO_AUTH_TOKEN", "TWILIO_CONNECT_APP_SID"],
+    implementedIn: ["lib/voice/twilio-voice.ts", "lib/voice/twilio-tenancy.ts"],
+    consoleField: "Twilio Console → Account → Connect apps → the platform's Connect App → Deauthorize Callback URL",
+    failureVisibility: "the connection row turns is_active=false with config.revoked_at; the Telephone card shows Disconnected; a refused write answers 500 so Twilio retries",
+  },
 
   // ── Email engagement / suppression ─────────────────────────────────────────
   {

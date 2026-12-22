@@ -1,4 +1,4 @@
-import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { isAdminOrBroker, BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 // lib/auth/authorize-for-user.ts
 //
 // "Are you this user, or someone entitled to act for them?"
@@ -102,4 +102,55 @@ export async function authorizeForUser(
   const reach = await assertOverseesAgentWork(svc as never, { userId: user.id, brokerageId: callerBrokerageId, userType: callerType }, targetUserId, "user's work")
   if (!reach.ok) return { ok: false, error: `Forbidden: ${reach.error}` }
   return { ok: true, callerUserId: user.id }
+}
+
+// ═══ "MAY YOU ACT FOR THIS TELEPHONE OWNER?" (wave 159 · round QZ · lane TW) ═══════════════════════════════════════════
+// The same question as authorizeForUser, asked of a Twilio account's OWNER (lib/voice/twilio-tenancy.ts, the telephone owner
+// scope): an agent seat, a team, or the brokerage. Asked when Twilio Connect starts, on every Telephone control action
+// (app/actions/voice-tenancy.ts) and again when Twilio hands the person back (completeTelephoneConnect) — the seat may have
+// changed in between. The rosters are DERIVED, never copied (CLAUDE.md §4):
+//   · a SENDING seat — the agent plus the lead desk (LEAD_DESK_USER_TYPES: the tenant roster plus isa, minus compliance_officer,
+//     who never works a phone line);
+//   · the BROKERAGE's own account — BROKERAGE_FINANCE_ADMIN_USER_TYPES (minus team_lead per m472 "NOT brokerage-wide money",
+//     minus compliance_officer): a paid carrier account that replaces the platform line for the whole tenant. It is the same
+//     four seats the typed-credential card has always admitted (app/actions/voice-tenancy.ts ADMIN_TYPES), so the two ways in
+//     to the brokerage's account cannot disagree.
+
+import type { TelephoneOwner } from "@/lib/voice/twilio-tenancy"
+
+export type TelephoneActor = { userId: string; brokerageId: string; userType: string; isImpersonating?: boolean }
+
+/**
+ * May this signed-in seat manage the Telephone connection of this owner? Reads are tenant-filtered; any refused read refuses.
+ *   agent     — only the seat itself, a sending seat, active;
+ *   team      — only the lead of that team (teams.team_lead_id), in this tenant, active;
+ *   brokerage — a brokerage admin, active, on Multi-Location.
+ * An impersonated session never connects an account (a support grant walks the account, it never exceeds it).
+ */
+export async function authorizeTelephoneOwner(svc: any, actor: TelephoneActor, owner: TelephoneOwner): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (actor.isImpersonating) return { ok: false, error: "A Telephone account cannot be connected while viewing as someone else. Nothing was changed." }
+  const { data: u, error } = await svc.from("users").select("id, brokerage_id, user_type, status, deleted_at").eq("id", actor.userId).maybeSingle()
+  if (error) return { ok: false, error: `Your seat could not be checked (${error.message}). Nothing was changed.` }
+  const { holdsWorkingSeatStatus } = await import("@/lib/kernel/seat-usage")
+  if (!u || u.brokerage_id !== actor.brokerageId || !holdsWorkingSeatStatus(u)) return { ok: false, error: "Only an active seat can connect a Telephone account. Nothing was changed." }
+  const type = String(u.user_type ?? "")
+  if (owner.type === "agent") {
+    if (owner.id !== actor.userId) return { ok: false, error: "You can connect a Telephone account only for yourself. Nothing was changed." }
+    const { LEAD_DESK_USER_TYPES } = await import("@/lib/auth/lead-visibility")
+    if (type !== "agent" && !LEAD_DESK_USER_TYPES.has(type)) return { ok: false, error: "This seat does not send from a Telephone line. Nothing was changed." }
+    return { ok: true }
+  }
+  if (owner.type === "team") {
+    const { data: t, error: tErr } = await svc.from("teams").select("id, brokerage_id, team_lead_id").eq("id", owner.id).maybeSingle()
+    if (tErr) return { ok: false, error: `The team could not be checked (${tErr.message}). Nothing was changed.` }
+    if (!t || t.brokerage_id !== actor.brokerageId || t.team_lead_id !== actor.userId) return { ok: false, error: "Only the lead of this team can connect its Telephone account. Nothing was changed." }
+    return { ok: true }
+  }
+  if (owner.id !== actor.brokerageId || !BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(type)) return { ok: false, error: "Only a brokerage admin can connect the brokerage's Telephone account. Nothing was changed." }
+  // The brokerage's OWN account replaces the platform-managed one for the whole tenant — the same entitlement the typed-credential
+  // card has always enforced (app/actions/voice-tenancy.ts setTwilioByoCredsAction): Multi-Location only.
+  const { data: brk, error: bErr } = await svc.from("brokerages").select("plan_tier").eq("id", actor.brokerageId).maybeSingle()
+  if (bErr) return { ok: false, error: `The brokerage's plan could not be checked (${bErr.message}). Nothing was changed.` }
+  if (brk?.plan_tier !== "multi_location") return { ok: false, error: "The brokerage's own Twilio account is a Multi-Location tier feature — other tiers run on platform-managed numbers. Agents and teams can still connect their own. Nothing was changed." }
+  return { ok: true }
 }

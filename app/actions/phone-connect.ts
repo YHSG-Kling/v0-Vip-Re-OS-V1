@@ -22,14 +22,16 @@ const PHONE_PLATFORMS: PhonePlatform[] = ["twilio", "telnyx", "bandwidth"]
 // SURVIVOR: setTwilioByoCredsAction (app/actions/voice-tenancy.ts:109, the "Bring your own Twilio" card at
 // app/dashboard/admin/phone-settings/twilio-byo-card.tsx:37), which writes platform_credentials 'twilio_byo' — the row every
 // call (in and out), inbound text, number purchase and number binding reads through resolveTenantTwilioCreds
-// (lib/voice/twilio-tenancy.ts:64), and the outbound-text tier reads after it. The 'twilio' row this door wrote was read by
+// (lib/voice/twilio-tenancy.ts:90), and the outbound-text tier reads after it. The 'twilio' row this door wrote was read by
 // the outbound-text first tier only (resolve-sms-provider.ts:107) — never by a call, though the form said "Calls and texts now
 // use this line" — and it skipped the Multi-Location tier rule the survivor enforces. Nothing only this door captured is lost
 // to the phone path: the from-number it took is a number in the account, which the survivor's page adds under Advanced.
 const CONNECTABLE_PHONE_PLATFORMS: PhonePlatform[] = ["telnyx", "bandwidth"]
 /** The refusal a Twilio connect gets here — it names where Twilio connects. Module-private: a "use server" file exports only
  *  async functions (CLAUDE.md §4). */
-const TWILIO_CONNECTS_IN_ONE_PLACE = "Twilio connects in one place: Phone & ISA Voice → Advanced → Bring your own Twilio, set up by a brokerage admin. Nothing was saved here."
+// Lane TW (owner, Dec 22): an agent or a team now connects its OWN Twilio account through Twilio Connect (the Telephone card,
+// TelephoneConnectCard in app/dashboard/admin/phone-settings/twilio-byo-card.tsx → startTelephoneConnectAction); typed credentials stay brokerage-only.
+const TWILIO_CONNECTS_IN_ONE_PLACE = "Twilio connects through the Telephone card (Connect your Twilio account) — or, for a brokerage's own credentials, Phone & ISA Voice → Advanced → Bring your own Twilio. Nothing was saved here."
 // SCOPE LADDER (kept inline — this array decides WHERE credentials are scoped,
 // agent vs brokerage): 'superadmin' removed — dead as users.user_type (0 live
 // rows store it).

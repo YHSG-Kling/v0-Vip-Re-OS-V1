@@ -1407,6 +1407,9 @@ async function main() {
   {
     // ONE frozen instant for the whole block (never a calendar fixture against the real clock): 08:30 in Florida — the agent's
     // zone, open — and 05:30 in California, inside quiet hours. Every stamp below is relative to it.
+    // Wave 159 lane TW (owner, Dec 22: "area code does NOT establish location"): a consumer is judged where their record PROVES
+    // they are, so every consumer below carries a VERIFIED address (Florida; the California consumer's is California). With no
+    // verified location the window must hold in every continental zone — 07:30 in Chicago at this instant, so refused (C_UNV).
     const RealDate = Date
     const FROZEN = RealDate.parse("2026-01-15T13:30:00.000Z")
     class FrozenDate extends RealDate {
@@ -1429,7 +1432,7 @@ async function main() {
     try {
       const iso = (ms: number) => new RealDate(ms).toISOString()
       const AG_U = id(), AG2_U = id(), TC_U = id(), CO_U = id(), OTHER_B_U = id(), AG1 = id(), AG2 = id(), TEAM = id(), NUM_ROW = id(), VC_WARM = id()
-      const C_CLEAN = id(), C_DNC = id(), C_SUP = id(), C_OPT = id(), C_CA = id(), C_OTH = id(), C_TC = id(), C_B2 = id(), L_LEAD = id()
+      const C_CLEAN = id(), C_DNC = id(), C_SUP = id(), C_OPT = id(), C_CA = id(), C_OTH = id(), C_TC = id(), C_B2 = id(), L_LEAD = id(), C_UNV = id()
       const AGENT_SELF_PHONE = "+13055550199" // what the agent wrote on their OWN users / agents row (R-04: self-writable)
       const VERIFIED = "+13055550188"        // a STAND-IN for a line the platform verified — no such store exists (the owner item)
       const TENANT_LINE = "+13055550100", B1_LINE = "+13055550900", TEAM_LINE = "+13055550902", CLEAN_PHONE = "+13055550123"
@@ -1437,7 +1440,8 @@ async function main() {
         id: cid, contact_id: id(), brokerage_id: B1, agent_id: agentId, first_name: "Pat", last_name: "Buyer", phone,
         // tcpa_consent FALSE on purpose: a person's own call needs no autodialer consent — and still never passes a do-not-call.
         tcpa_consent: false, dnc_status: false, dnc_verified_at: iso(FROZEN - DAY), sms_opt_out: false, phone_status: "valid",
-        phone_validated_at: iso(FROZEN - DAY), email_opt_out: false, opt_out_channels: [], deleted_at: null, ...extra,
+        phone_validated_at: iso(FROZEN - DAY), email_opt_out: false, opt_out_channels: [], deleted_at: null,
+        mailing_state: "FL", mailing_address_verified: true, ...extra,
       })
       const mem = memSupabase({
         brokerages: [{ id: B1, name: BRAND, phone: B1_LINE }, { id: B2, name: "Other Realty", phone: "+13055550901" }],
@@ -1459,7 +1463,8 @@ async function main() {
           person(C_DNC, AG1, "+13055550124", { dnc_status: true }),
           person(C_SUP, AG1, "+13055550125"),
           person(C_OPT, AG1, "+13055550126"),
-          person(C_CA, AG1, "+13105550127"),
+          person(C_CA, AG1, "+13105550127", { mailing_state: "CA" }),
+          person(C_UNV, AG1, "+13055550132", { mailing_address_verified: false }), // a Florida address NOBODY verified — proves nothing
           person(C_OTH, AG2, "+13055550128"),
           person(C_TC, AG2, "+13055550129", { tc_user_id: TC_U }),
           { ...person(C_B2, null, "+13055550130"), brokerage_id: B2 },
@@ -1551,12 +1556,18 @@ async function main() {
       const optLog = tcpaLogFor(C_OPT).at(-1)
       check("F4 NEGATIVE (recorded opt-out) a withdrawal on the consent ledger → 0 legs; the TCPA log records the refusal for THIS contact as a live human call",
         optDoor.placed === 0 && opt.placed === 0 && opt.r?.blockReason === "opted_out" && /withdrawn/i.test(String(opt.r?.error)) && optLog?.decision === "blocked" && optLog?.details?.live_human_call === true, { door: optDoor.r, r: opt.r, optLog })
-      const qhAgent = typeof cmp.checkQuietHours === "function" ? cmp.checkQuietHours(VERIFIED) : null
-      const qhConsumer = typeof cmp.checkQuietHours === "function" ? cmp.checkQuietHours("+13105550127") : null
+      // PIN MOVED (wave 159 lane TW): the zone comes from a VERIFIED location, never the area code. Old pin: checkQuietHours(VERIFIED)
+      // alone was "inside calling hours" because 305 → Florida. New pin: the same verdict needs the verified Florida address.
+      const qhAgent = typeof cmp.checkQuietHours === "function" ? cmp.checkQuietHours(VERIFIED, undefined, { verifiedState: "FL" }) : null
+      const qhConsumer = typeof cmp.checkQuietHours === "function" ? cmp.checkQuietHours("+13105550127", undefined, { verifiedState: "CA" }) : null
+      const qhAreaOnly = typeof cmp.checkQuietHours === "function" ? cmp.checkQuietHours(VERIFIED) : null
       const caDoor = await viaDoor(C_CA)
       const ca = await viaChokepoint(AGENT, C_CA)
-      check("F4 POSITIVE CONTROL (the frozen clock) the agent's Florida line is inside calling hours and the consumer's California number is not",
-        qhAgent?.allowed === true && qhConsumer?.allowed === false, { qhAgent, qhConsumer })
+      const unv = await viaChokepoint(AGENT, C_UNV)
+      check("F4 POSITIVE CONTROL (the frozen clock) a VERIFIED Florida address is inside calling hours and a VERIFIED California address is not",
+        qhAgent?.allowed === true && qhAgent?.basis === "verified_address" && qhConsumer?.allowed === false, { qhAgent, qhConsumer })
+      check("F4 REGRESSION (old rule now fails) the 305 area code ALONE no longer opens the window: with no verified location it must hold in every continental zone — 07:30 in Chicago → refused; and the contact whose Florida address nobody verified is refused for quiet hours, 0 legs",
+        qhAreaOnly?.allowed === false && qhAreaOnly?.basis === "conservative" && qhAreaOnly?.recipientState === null && unv.placed === 0 && unv.r?.blockReason === "quiet_hours", { qhAreaOnly, unv: unv.r })
       check("F4 NEGATIVE (quiet hours in the CONSUMER's zone) 05:30 where the consumer lives → 0 legs even though the agent's zone is open",
         caDoor.placed === 0 && ca.placed === 0 && ca.r?.blockReason === "quiet_hours", { door: caDoor.r, r: ca.r })
       const leadDoor = await viaDoor(L_LEAD)
@@ -1688,8 +1699,8 @@ async function main() {
       check("F4 POSITIVE CONTROL the sweep's finder sees a planted agent dial and ignores the same text in a comment",
         DIAL_SITE.test(stripComments("await placeCall({ to: agent.phone, twimlUrl })")) && !DIAL_SITE.test(stripComments("// await placeCall({ to: agent.phone })")))
       const tcpaSrc = code("lib/communication/tcpa-gate.ts")
-      check("F4 POSITIVE the one TCPA gate lifts ONLY written consent for a live human call — the revocation decision, do-not-call and quiet hours still run (comment-stripped source)",
-        /!input\.transactional && !live && contact\.tcpa_consent !== true/.test(tcpaSrc) && /readPromotionalContactDecision\(svc/.test(tcpaSrc) && /checkQuietHours\(input\.phone\)/.test(tcpaSrc) && !/contact_suppression_list/.test(raw("lib/communication/tcpa-gate.ts")))
+      check("F4 POSITIVE the one TCPA gate lifts ONLY written consent for a live human call — the revocation decision, do-not-call and quiet hours still run — quiet hours judged on the person's PROVEN location, never the number alone (comment-stripped source)",
+        /!input\.transactional && !live && contact\.tcpa_consent !== true/.test(tcpaSrc) && /readPromotionalContactDecision\(svc/.test(tcpaSrc) && /checkQuietHours\(input\.phone\b/.test(tcpaSrc) && /recipientLocationEvidence\(/.test(tcpaSrc) && !/checkQuietHours\(input\.phone\)/.test(tcpaSrc) && !/contact_suppression_list/.test(raw("lib/communication/tcpa-gate.ts")))
 
       // ═══ R-07 · THE WARM-TRANSFER TOKEN ═══
       section("R-07  the warm-transfer whisper URL carries a PER-CALL signed token (tenant · call · purpose · number · minutes) — never RELAY_SHARED_SECRET, never CRON_SECRET; and it rings only an office-controlled line")
