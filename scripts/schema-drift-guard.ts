@@ -72,9 +72,25 @@ export function collectSelectArg(src: string, fromIdx: number): string | null {
   let out = ""
   const re = /"([^"]*)"|'([^']*)'|`([^`]*)`/g
   let m: RegExpExecArray | null
-  while ((m = re.exec(arg))) out += (m[1] ?? m[2] ?? m[3] ?? "").replace(/\$\{[^}]*\}/g, " ") + ","
+  while ((m = re.exec(arg))) out += (m[1] ?? m[2] ?? m[3] ?? "").replace(/\$\{([^}]*)\}/g, (_x, expr: string) => interpolatedRelation(expr) ?? " ") + ","
   return out
 }
+
+/** An interpolation that only CHOOSES A HINT for one relation — `${agentOnly ? "contacts!inner" : "contacts"}` — names that
+ *  relation, so it resolves to the first branch and the embed's columns are checked against it (wave 159 round QZ: replaced
+ *  by a blank, the embed lost its name, `(first_name, last_name, agent_id)` was read as the PARENT table's columns, and the
+ *  scanner accused app/dashboard/communications/page.tsx of selecting sequence_enrollments.last_name). Two branches that name
+ *  DIFFERENT relations, or anything that is not a two-literal ternary, stays unresolved (null). */
+export function interpolatedRelation(expr: string): string | null {
+  const t = expr.match(/^[^?]+\?\s*(["'])([a-z_][a-z0-9_]*(?:![a-z_]+){0,2})\1\s*:\s*(["'])([a-z_][a-z0-9_]*(?:![a-z_]+){0,2})\3\s*$/i)
+  if (!t) return null
+  const bare = (x: string) => x.replace(/!.*$/, "")
+  return bare(t[2]) === bare(t[4]) ? t[2] : null
+}
+
+/** Embeds whose relation NAME is computed (an interpolation the scanner cannot resolve): their column lists are skipped, never
+ *  read as the parent's columns. Published beside the totals — a blind spot, not a pass. */
+export let namelessEmbedsSkipped = 0
 
 /** The first top-level argument (up to the first comma not inside a string/brace/bracket/paren). */
 function firstArg(s: string): string {
@@ -108,6 +124,12 @@ export function parseSelectColumns(literal: string): string[] {
       const parenOpen = i + mm[0].length - 1
       const close = matchParen(literal, parenOpen)
       if (close !== -1) { cleaned += " "; i = close + 1; continue }
+    }
+    // A NAMELESS paren group at the start of a list item is an embed whose name was an unresolvable interpolation (see
+    // interpolatedRelation): its columns belong to another table — skip it (counted), never read it as this table's.
+    if (literal[i] === "(" && /(^|,)\s*$/.test(cleaned)) {
+      const close = matchParen(literal, i)
+      if (close !== -1) { namelessEmbedsSkipped++; cleaned += " "; i = close + 1; continue }
     }
     cleaned += literal[i]; i++
   }
@@ -1073,6 +1095,22 @@ function testPure() {
   check("parseSelectColumns: rename alias checks the REAL column (price:list_price → list_price)", JSON.stringify(parseSelectColumns("price:list_price, sqft:sqft")) === JSON.stringify(["list_price", "sqft"]))
   check("parseObjectTopLevelKeys: ternary branch is NOT a key", JSON.stringify(parseObjectTopLevelKeys("{ inferred_beds_min: avgBeds > 0 ? avgBeds : null, x: 1 }")) === JSON.stringify(["inferred_beds_min", "x"]))
   check("parseSelectColumns: strips interpolation residue", parseSelectColumns("  , signals_processed, last_calculated_at").join() === "signals_processed,last_calculated_at")
+  // Wave 159 round QZ: an interpolated embed NAME. Before, the blanked name left `(first_name, last_name)` to be read as the
+  // parent's columns — a phantom accusation against live code (app/dashboard/communications/page.tsx).
+  {
+    const src = 'q.from("sequence_enrollments").select(`id, ${agentOnly ? "contacts!inner" : "contacts"}(first_name, last_name, agent_id), status`)'
+    const sel = collectSelectArg(src, src.indexOf(".from(")) ?? ""
+    check("interpolated embed: a hint-choosing ternary resolves to its ONE relation, and the embed's columns are not the parent's",
+      JSON.stringify(parseSelectColumns(sel)) === JSON.stringify(["id", "status"]) && /contacts!inner\(first_name, last_name, agent_id\)/.test(sel))
+    check("interpolated embed: two branches naming DIFFERENT relations stay unresolved",
+      interpolatedRelation(' x ? "contacts" : "leads"') === null && interpolatedRelation(" pick(x) ") === null)
+    const before = namelessEmbedsSkipped
+    check("interpolated embed: a NAMELESS group (unresolvable name) is skipped and counted, never read as the parent's columns",
+      JSON.stringify(parseSelectColumns("id,  (first_name, last_name), status")) === JSON.stringify(["id", "status"]) && namelessEmbedsSkipped === before + 1)
+    namelessEmbedsSkipped = before // the published count is the repo's, not this specimen's
+    check("POSITIVE CONTROL: a bad column written directly in the list is still found (the finder still sees drift)",
+      parseSelectColumns("id, last_name").includes("last_name"))
+  }
   // ── COMPUTED KEYS. Each of these was invisible to the parser before, in silence. ────
   check("computed key: resolved from a module string const",
     JSON.stringify(parseObjectTopLevelKeys("{ a: 1, [COL]: v, b: 2 }", new Map<string, string | string[]>([["COL", "mailing_address_key"]])))
@@ -1896,6 +1934,7 @@ function testScan() {
   console.log(`  · ${stats.directColumns} direct column refs + ${stats.embedColumns} embedded column refs checked`)
   console.log(`  · embeds: ${stats.embedsResolved} resolved to a table, ${stats.embedTargetUnguarded} embedded columns skipped (target table not column-guarded)`)
   console.log(`  · unresolved embeds: ${stats.embedsUnresolved} (skipped, never failed — set GUARD_EMBED_REPORT=1 to list them)`)
+  console.log(`  · embeds with a computed name: ${namelessEmbedsSkipped} (their columns skipped, never read as the parent's — a blind spot)`)
   console.log(
     `  · of those, ${stats.embedsAmbiguousFkColumn} named an FK column carrying foreign keys to MORE THAN ONE table` +
     ` (${Object.values(SCHEMA_FK_COLUMN_AMBIGUOUS).reduce((n, c) => n + Object.keys(c).length, 0)} such columns in the schema)` +
