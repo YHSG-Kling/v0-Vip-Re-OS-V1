@@ -45,6 +45,7 @@ import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Wand2, Loader2, AlertTriangle, CheckCircle2, Sparkles, Lightbulb, ListChecks } from "lucide-react"
 import { CUSTOM_VIDEO_ARCHETYPES, archetypeHosts, type CustomVideoArchetype } from "@/lib/video/custom-video-archetypes"
+import type { OnCameraPresenter } from "@/lib/video/media-variant-contract"
 import { ARCHETYPE_HEADLINES, GUIDE_FIELD_SPECS, SUGGEST_DEBOUNCE_MS, type GuideField } from "@/lib/video/video-guide"
 import {
   previewDescribedVideoAction, createDescribedVideoAction, listVideoTopicPoolAction, getVideoGuideAction, suggestVideoWordingAction,
@@ -58,10 +59,14 @@ import {
 // when the server says it is ready (getDescribeVideoSetupAction → twinPresenterReadiness) and the door refuses it otherwise.
 // A clone speaks only under its recorded consent — the voice gate refuses it before any audio is made
 // (lib/voice/elevenlabs-tts.ts), so the label never promises "your cloned voice".
-const HOST_OPTIONS: Array<{ host: DescribeVideoInput["host"]; label: string; hint: string }> = [
-  { host: "voiceover", label: "AI stock voice over pictures", hint: "The default. A stock AI voice reads your words over photos and titles; your own cloned voice is used only with your recorded consent." },
-  { host: "avatar", label: "Your twin on camera", hint: "Your face and voice. Needs your twin and your recorded spoken consent." },
-  { host: "silent", label: "Words on screen only", hint: "No voice: titles and captions carry it." },
+// Lane VT adds the AI STOCK PRESENTER on camera — a licensed stock face and voice, labeled as AI (the owner's "stock faces and
+// voices"). It is the avatar host with presenter "ai_stock"; the server door checks it by the ONE stock rule
+// (getDescribeVideoSetupAction → stockPresenterFor) and the render worker routes its clip through the capability router.
+const HOST_OPTIONS: Array<{ key: string; host: DescribeVideoInput["host"]; presenter?: OnCameraPresenter; label: string; hint: string }> = [
+  { key: "voiceover", host: "voiceover", label: "AI stock voice over pictures", hint: "The default. A stock AI voice reads your words over photos and titles; your own cloned voice is used only with your recorded consent." },
+  { key: "ai_stock", host: "avatar", presenter: "ai_stock", label: "AI presenter on camera", hint: "A stock face and voice present it, labeled as AI. Never you. For videos to a wide audience." },
+  { key: "twin", host: "avatar", presenter: "twin", label: "Your twin on camera", hint: "Your face and voice. Needs your twin and your recorded consent." },
+  { key: "silent", host: "silent", label: "Words on screen only", hint: "No voice: titles and captions carry it." },
 ]
 
 function lines(text: string): string[] {
@@ -125,6 +130,7 @@ export function DescribeVideoCard() {
   const [audience, setAudience] = useState("")
   const [goal, setGoal] = useState("")
   const [host, setHost] = useState<DescribeVideoInput["host"]>("voiceover")
+  const [presenter, setPresenter] = useState<OnCameraPresenter>("twin")
   const [lengthWish, setLengthWish] = useState("")
   const [archetypeHint, setArchetypeHint] = useState<string>("")
   const [photos, setPhotos] = useState("")
@@ -148,10 +154,12 @@ export function DescribeVideoCard() {
     let live = true
     getDescribeVideoSetupAction()
       .then((r) => { if (live) setSetup(r) })
-      .catch(() => { if (live) setSetup({ success: false, error: "Your video setup could not be loaded.", twin: { ready: false, reason: "Your twin could not be checked right now, so it stays off until it can be." }, listings: [], listingsError: "Your listings could not be loaded." }) })
+      .catch(() => { if (live) setSetup({ success: false, error: "Your video setup could not be loaded.", twin: { ready: false, reason: "Your twin could not be checked right now, so it stays off until it can be." }, stock: { ready: false, reason: "The AI presenter could not be checked right now." }, listings: [], listingsError: "Your listings could not be loaded." }) })
     return () => { live = false }
   }, [])
   const twinReady = setup?.twin.ready === true
+  const stockReady = setup?.stock?.ready === true
+  const onCameraReady = presenter === "ai_stock" ? stockReady : twinReady
 
   const ctx: GuideContext = { archetype: archetypeHint, goal, audience, topicTitle: topic?.title ?? null }
 
@@ -160,12 +168,17 @@ export function DescribeVideoCard() {
   useEffect(() => {
     if (!archetypeHint) return
     const hosts = archetypeHosts(archetypeHint as CustomVideoArchetype)
-    // Never move the person onto the twin when it is not ready — the door would refuse it.
-    const usable = hosts.filter((h) => h !== "avatar" || twinReady)
-    if (hosts.length > 0 && !hosts.includes(host)) setHost(usable[0] ?? hosts[0])
-  }, [archetypeHint, host, twinReady])
-  // A twin that turns out not to be ready never stays selected.
-  useEffect(() => { if (host === "avatar" && setup && !twinReady) setHost("voiceover") }, [host, setup, twinReady])
+    // Never move the person onto a presenter that is not ready — the door would refuse it. On camera, the twin first, then
+    // the AI stock presenter.
+    const usable = hosts.filter((h) => h !== "avatar" || twinReady || stockReady)
+    if (hosts.length > 0 && !hosts.includes(host)) {
+      const next = usable[0] ?? hosts[0]
+      if (next === "avatar") setPresenter(twinReady ? "twin" : "ai_stock")
+      setHost(next)
+    }
+  }, [archetypeHint, host, twinReady, stockReady])
+  // A presenter that turns out not to be ready never stays selected.
+  useEffect(() => { if (host === "avatar" && setup && !onCameraReady) setHost("voiceover") }, [host, setup, onCameraReady])
 
   // WHAT YOU'LL NEED — whenever the kind (or the picked topic) changes.
   useEffect(() => {
@@ -196,6 +209,7 @@ export function DescribeVideoCard() {
     const wish = Number(lengthWish)
     return {
       audience, goal, host,
+      presenter: host === "avatar" ? presenter : null,
       lengthWishSeconds: Number.isFinite(wish) && wish > 0 ? wish : null,
       archetypeHint: archetypeHint || null,
       photoUrls: lines(photos), screenshotUrls: lines(screenshots), clientFootageUrls: lines(footage),
@@ -306,16 +320,18 @@ export function DescribeVideoCard() {
         </div>
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">Who carries it?</legend>
-          <div className="grid gap-2 sm:grid-cols-3">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {HOST_OPTIONS.map((o) => {
-              const off = o.host === "avatar" && !twinReady
+              const off = o.presenter === "ai_stock" ? !stockReady : o.host === "avatar" && !twinReady
+              const picked = host === o.host && (o.host !== "avatar" || presenter === o.presenter)
+              const why = o.presenter === "ai_stock" ? (setup ? setup.stock?.reason : "Checking the AI presenter…") : (setup ? setup.twin.reason : "Checking your twin…")
               return (
-                <label key={o.host} className={`flex items-start gap-2 rounded-md border p-2 text-sm ${host === o.host ? "border-primary bg-muted/40" : ""} ${off ? "opacity-70" : "cursor-pointer"}`}>
-                  <input type="radio" name="dv-host" value={o.host} checked={host === o.host} disabled={off} onChange={() => setHost(o.host)} className="mt-1" />
+                <label key={o.key} className={`flex items-start gap-2 rounded-md border p-2 text-sm ${picked ? "border-primary bg-muted/40" : ""} ${off ? "opacity-70" : "cursor-pointer"}`}>
+                  <input type="radio" name="dv-host" value={o.key} checked={picked} disabled={off} onChange={() => { if (o.presenter) setPresenter(o.presenter); setHost(o.host) }} className="mt-1" />
                   <span className="min-w-0">
                     <span className="block font-medium">{o.label}</span>
-                    <span className="block text-xs text-muted-foreground">{off ? (setup ? setup.twin.reason : "Checking your twin…") : o.hint}</span>
-                    {off && setup ? <a href="/dashboard/settings/twin-studio" className="text-xs font-medium underline underline-offset-2">Set up in Twin Studio</a> : null}
+                    <span className="block text-xs text-muted-foreground">{off ? why : o.hint}</span>
+                    {off && setup && o.presenter === "twin" ? <a href="/dashboard/settings/twin-studio" className="text-xs font-medium underline underline-offset-2">Set up in Twin Studio</a> : null}
                   </span>
                 </label>
               )

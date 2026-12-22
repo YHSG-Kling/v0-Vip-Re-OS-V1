@@ -527,7 +527,9 @@ async function main() {
       const { secretFromConfig } = await import("../lib/connections/credential-secret")
       const TOKEN = "fixture-auth-token-0000"
       fresh({ platform_credentials: [] }, U_AGENT_A)
-      const r = await quiet(() => pc.connectPhoneAction({ accountSid: "ACfixture", authToken: TOKEN, fromNumber: "+15550000000" }))
+      // Wave 159 round QZ, lane VT — fixture updated: connecting TWILIO here is refused by design now (the one Twilio form is the
+      // admin BYO card), so the SAME sealing path is driven through a carrier this door still connects. No assertion changed.
+      const r = await quiet(() => pc.connectPhoneAction({ platform: "telnyx", accountSid: "ACfixture", authToken: TOKEN, fromNumber: "+15550000000" }))
       const row = (svc().tables.platform_credentials ?? [])[0]
       const stored = row?.config?.auth_token
       ok("the connect still succeeds for the agent's own line", (r as { ok: boolean }).ok === true && !!row, JSON.stringify(r))
@@ -537,15 +539,15 @@ async function main() {
       // The READ DOOR the SMS resolver uses (lib/providers/messaging/resolve-sms-provider.ts → resolveScopedConnection →
       // secretFromConfig(conn.config)), driven for real against the row the connect just wrote, and against a legacy row.
       const { resolveScopedConnection } = await import("../lib/connections/resolve-scoped")
-      const conn = await quiet(() => resolveScopedConnection("twilio", { agentUserId: U_AGENT_A, teamId: null, brokerageId: BRK_A }))
+      const conn = await quiet(() => resolveScopedConnection("telnyx", { agentUserId: U_AGENT_A, teamId: null, brokerageId: BRK_A }))
       const opened = secretFromConfig(conn?.config)
       const legacyRow = { ...row, id: "a0000000-0000-4000-8000-000000000999", config: { auth_token: "legacy-plain-token", from_number: "+15550000001" } }
       svc().tables.platform_credentials.splice(0, svc().tables.platform_credentials.length, legacyRow)
-      const legacy = await quiet(() => resolveScopedConnection("twilio", { agentUserId: U_AGENT_A, teamId: null, brokerageId: BRK_A }))
+      const legacy = await quiet(() => resolveScopedConnection("telnyx", { agentUserId: U_AGENT_A, teamId: null, brokerageId: BRK_A }))
       ok("PAIRED READ DOOR · the scoped reader the SMS resolver uses hands back the PLAINTEXT token for a sealed row, and a legacy plaintext row unchanged", opened === TOKEN && secretFromConfig(legacy?.config) === "legacy-plain-token", `sealed→${String(opened).slice(0, 12)} legacy→${String(secretFromConfig(legacy?.config)).slice(0, 12)} — needs Outside-lane request 1 (resolve-scoped / connection-manager / connector-health open config secrets)`)
       delete process.env.SECRETS_ENCRYPTION_KEY
       fresh({ platform_credentials: [] }, U_AGENT_A)
-      const nk = await settle(() => pc.connectPhoneAction({ accountSid: "ACfixture", authToken: TOKEN, fromNumber: "+15550000000" }))
+      const nk = await settle(() => pc.connectPhoneAction({ platform: "telnyx", accountSid: "ACfixture", authToken: TOKEN, fromNumber: "+15550000000" }))
       const plain = (svc().tables.platform_credentials ?? []).filter((x: Row) => x.config?.auth_token === TOKEN)
       ok("NEGATIVE · with no envelope key configured the write is REFUSED — no plaintext token is ever stored", plain.length === 0 && (!!nk.threw || (nk.value as { ok?: boolean })?.ok === false), JSON.stringify(nk).slice(0, 160))
     } finally {

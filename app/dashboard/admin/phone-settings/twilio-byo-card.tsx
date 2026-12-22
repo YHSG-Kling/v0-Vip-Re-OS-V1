@@ -9,10 +9,18 @@
  * the one commercially-promised way off platform-managed telephony could not be
  * reached by the customer it was written for.
  *
+ * THE ONE TWILIO CREDENTIAL FORM (wave 159 round QZ, lane VT). Its row
+ * (platform_credentials 'twilio_byo') is the one the phone path reads — every
+ * call in and out, every inbound text, number purchase and binding, through
+ * resolveTenantTwilioCreds (lib/voice/twilio-tenancy.ts:64). The second form
+ * (the Twilio option on /settings/phone) is deleted; its tombstone is in
+ * app/actions/phone-connect.ts and app/settings/phone/phone-connect-form.tsx.
+ *
  * Two things this card is careful about:
- *  1. The auth token is WRITE-ONLY. `getTwilioByoStatusAction` returns the
- *     Account SID (a public identifier) and a boolean; the token is never sent
- *     back to the browser, so "connected" is shown without echoing a secret.
+ *  1. Nothing secret comes back. `getTwilioByoStatusAction` returns a boolean
+ *     and the LAST FOUR of the Account SID; the token and the full SID are
+ *     never sent to the browser, so "connected" is shown without echoing a
+ *     credential.
  *  2. The tier rule is ENFORCED IN THE ACTION, not here. This card only decides
  *     whether to render, and it renders the action's own refusal text verbatim
  *     if the two ever disagree.
@@ -28,13 +36,14 @@ import { setTwilioByoCredsAction } from "@/app/actions/voice-tenancy"
 
 export function TwilioByoCard({
   initialConfigured,
-  initialAccountSid,
+  initialSidLast4,
 }: {
   initialConfigured: boolean
-  initialAccountSid: string | null
+  /** The last four of the saved Account SID — never the whole SID. */
+  initialSidLast4: string | null
 }) {
   const [configured, setConfigured] = useState(initialConfigured)
-  const [savedSid, setSavedSid] = useState(initialAccountSid)
+  const [savedLast4, setSavedLast4] = useState(initialSidLast4)
   const [showForm, setShowForm] = useState(!initialConfigured)
   const [accountSid, setAccountSid] = useState("")
   const [authToken, setAuthToken] = useState("")
@@ -58,7 +67,7 @@ export function TwilioByoCard({
         return
       }
       setConfigured(true)
-      setSavedSid(accountSid.trim())
+      setSavedLast4(accountSid.trim().slice(-4))
       setAuthToken("")
       setAccountSid("")
       setShowForm(false)
@@ -86,11 +95,13 @@ export function TwilioByoCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
-        {configured && savedSid && (
-          <div className="rounded border p-3 flex items-center justify-between">
+        {configured && (
+          <div className="rounded border p-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-medium">Account SID</p>
-              <p className="text-xs text-muted-foreground font-mono">{savedSid}</p>
+              <p className="font-medium">Twilio credentials saved</p>
+              <p className="text-xs text-muted-foreground">
+                {savedLast4 ? <>Account SID ending <span className="font-mono">{savedLast4}</span></> : "Account SID on file"}. The auth token is never shown.
+              </p>
             </div>
             {!showForm && (
               <Button variant="outline" size="sm" onClick={() => { setShowForm(true); setSaved(false) }}>

@@ -44,9 +44,10 @@
  * lib/providers/dispatch.ts's dispatchVideoViaDID — the ISA outreach path)
  * call `requireConsentForVideoAvatarSource` before they submit, and refuse
  * (same 428/"needs_consent" shape create-avatar already uses) when no
- * verified consent exists for the agent. A PHOTO source (`consentRequiredFor
- * ("photo") === false`, lib/did/contract.ts:280-282) is unaffected — this
- * gate only fires for a VIDEO-shaped source URL, detected with the ONE
+ * verified consent exists for the agent. A PHOTO source is unaffected HERE —
+ * this gate only fires for a VIDEO-shaped source URL (a photo TWIN records
+ * consent at its create door since wave 159 round QZ, lane VT —
+ * consentRequiredFor is true for both kinds), detected with the ONE
  * extension predicate the repo already trusts for this question
  * (lib/video/broll-url.ts::isVideoUrl — "the most a syntactic check can
  * offer", stated there and true here too).
@@ -84,8 +85,8 @@ const NO_IDENTITY_MESSAGE =
 
 /**
  * Gate a talking-avatar submission whose source is a VIDEO url. Returns
- * `{ok:true}` immediately for a photo/non-video source (no consent
- * requirement — consentRequiredFor("photo") is false) or a resolved D-ID
+ * `{ok:true}` immediately for a photo/non-video source (not this gate's
+ * question — a photo twin consents at app/api/did/create-avatar) or a resolved D-ID
  * `actorId`/V4 `avatar_id` path (those already went through
  * app/api/did/create-avatar's own gate when the avatar was minted).
  *

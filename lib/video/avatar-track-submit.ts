@@ -226,10 +226,10 @@ export async function submitAvatarTrack(
     if (!asset) return { submitted: false, reason: "the agent has no READY avatar asset (Settings → Voice & Avatar)" }
 
     // ── PRECONDITION 2: consent, where the asset's SOURCE makes it required ──
-    // ONE spelling of that rule (§6) — lib/did/contract.ts owns it. A
-    // photo-sourced V2 twin needs no consent and demanding one would block a
-    // legitimate avatar; a video-sourced V3 twin may not be rendered without a
-    // verified one. The partial unique index on status='verified' guarantees at
+    // ONE spelling of that rule (§6) — lib/did/contract.ts owns it. Since wave
+    // 159 round QZ (lane VT) it is required for EVERY source — a photo twin is
+    // the same person's face, so it is not rendered without a verified consent
+    // either. The partial unique index on status='verified' guarantees at
     // most one row, which is what makes maybeSingle() safe here.
     const { consentRequiredFor } = await import("@/lib/did/contract")
     const sourceType: "photo" | "video" = asset.source_type === "video" ? "video" : "photo"
@@ -241,7 +241,7 @@ export async function submitAvatarTrack(
         .eq("status", "verified")
         .maybeSingle()
       if (consentErr) return { submitted: false, reason: `agent_did_consents unreadable: ${consentErr.message}` }
-      if (!consent) return { submitted: false, reason: "the agent's avatar is video-sourced and has no VERIFIED D-ID consent on file" }
+      if (!consent) return { submitted: false, reason: `the agent's avatar (${sourceType}-sourced) has no VERIFIED D-ID consent on file` }
     }
 
     // ── PRECONDITION 3: something to render WITH ────────────────────────────
