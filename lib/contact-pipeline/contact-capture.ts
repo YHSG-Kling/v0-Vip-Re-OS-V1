@@ -618,7 +618,9 @@ export async function captureContact(
         brokerageId: params.brokerageId, ownerAgentId: ownerAgentHint ?? (relMatch?.agent_id as string | null | undefined) ?? null,
         teamId: teamHint, source: params.source, contactType: null, client: supabase,
       })).agentId
-      if (!keeper) throw new Error(`No agent in brokerage ${params.brokerageId} to keep this partner — nothing was created or filed`)
+      // Lane FX-B: the message names what is missing — the KEEPER (test:error-message-honesty: an error naming another noun
+      // sends the reader to investigate the wrong thing).
+      if (!keeper) throw new Error(`No keeper for this partner — brokerage ${params.brokerageId} has no active agent to keep it; nothing was created or filed`)
       const { fileRelationshipPartner } = await import('@/lib/referrals/referral-record')
       const filed = await fileRelationshipPartner(supabase, {
         brokerageId: params.brokerageId, agentId: keeper,

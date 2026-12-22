@@ -214,8 +214,28 @@ console.log("\n── the create dialog's fields reach a column ──")
     /referralName[\s\S]{0,200}?params\.referredPerson\?\.firstName/.test(ACTIONS))
   check("value_estimate has its own parameter and is not folded into commission",
     /valueEstimate\?:\s*number/.test(ACTIONS) && /valueEstimate:\s*params\.valueEstimate \?\? null/.test(ACTIONS) && /value_estimate:\s*input\.valueEstimate \?\? null/.test(RECORD))
+  // PIN MOVED (lane FX-B, wave 159 Dec 22). Root cause of the red: this pin read `notes: params.notes?.trim() || null` ANYWHERE in
+  // the actions file. When createReferral's insert moved into the workflow (lane RF: createReferral → recordReferral →
+  // insertReferralRecord) the literal left createReferral, and the pin stayed green only because createPartner's partner INSERT
+  // carried the same literal — it was judging the WRONG function. Lane SP moved that insert to insertReferralPartner and the pin
+  // went red on a tree where referrals.notes is still written correctly. The RULE, read where it now lives: CreateReferralParams
+  // has `notes`, createReferral hands it on as `notes` (never as referralSource), and the one referral insert trims it into
+  // referrals.notes while referral_source comes from referralSource.
+  const fnBody = (srcText: string, head: string): string => { const i = srcText.indexOf(head); if (i < 0) return ""; const j = srcText.indexOf("export async function", i + head.length); return srcText.slice(i, j < 0 ? undefined : j) }
+  const refParams = ACTIONS.slice(ACTIONS.indexOf("export type CreateReferralParams"), ACTIONS.indexOf("export type CreatePartnerParams"))
+  const createRef = fnBody(ACTIONS, "export async function createReferral")
+  const insertRec = fnBody(RECORD, "export async function insertReferralRecord")
+  const notesRule = (params: string, create: string, insert: string): boolean =>
+    /\bnotes\?:\s*string/.test(params) && /\bnotes:\s*params\.notes\b/.test(create) && !/referralSource:\s*params\.notes\b/.test(create)
+    && /\bnotes:\s*input\.notes\?\.trim\(\) \|\| null/.test(insert) && /referral_source:\s*input\.referralSource\b/.test(insert)
   check("notes has its own parameter and is not sent as referral_source",
-    /notes\?:\s*string/.test(ACTIONS) && /notes:\s*params\.notes\?\.trim\(\) \|\| null/.test(ACTIONS))
+    refParams.length > 0 && createRef.length > 0 && insertRec.length > 0 && notesRule(refParams, createRef, insertRec))
+  check("REGRESSION CONTROL — the rule fails on the defect it names (notes sent as referralSource), on a createReferral that drops notes, and on an insert that writes notes from referralSource",
+    !notesRule(refParams, createRef.replace(/referralSource:[^\n]*/, "referralSource: params.notes ?? null,"), insertRec)
+    && !notesRule(refParams, createRef.replace(/\bnotes:\s*params\.notes[^\n]*/, ""), insertRec)
+    && !notesRule(refParams, createRef, insertRec.replace(/\bnotes:\s*input\.notes[^\n]*/, "notes: input.referralSource ?? null,")))
+  check("…and the old literal is no longer what holds it: createReferral's body (not the whole file) is what is read",
+    !createRef.includes("export async function createPartner") && !createRef.includes("export async function updateReferralStatus"))
   check("the board sends the name it makes required",
     /firstName:\s*firstName \|\| undefined/.test(PANEL))
   check("…the potential value as a value estimate",

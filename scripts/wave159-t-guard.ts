@@ -218,10 +218,25 @@ async function main() {
     check("T14 plain-English labels (never a snake_case key)", types.contactTypeLabel?.("both") === "Buyer and Seller" && types.contactTypeLabel?.("lifetime_customer") === "Lifetime Customer" && types.contactTypeLabel?.(null) === "Type not set")
     check("T14 a retired lifetime spelling READS as Lifetime Customer without being rewritten", types.classifyContactType?.("past_client")?.type === "lifetime_customer")
 
+    // PIN MOVED (lane FX-B, wave 159 Dec 22) — root cause of the red: this pin held a WAYPOINT. It asserted that a capture typed
+    // 'sphere' always makes a CONTACT (no type, a 'sphere' tag). The owner then ruled (lane SP, 2026-12-22: "sphere is only a
+    // contact if they buy or sell with us, otherwise they are a partner"), so with no business the person is filed as a sphere
+    // PARTNER and NO contact is made — the pin went red on the very behaviour the ruling asked for. The RULE T14 guards is
+    // unchanged and now stricter: 'sphere' is NEVER a contact type. With no business → no contact at all (a sphere partner);
+    // with business evidence → a contact with NO type and the 'sphere' tag (the old pin, kept below on the case it describes).
     fresh()
     const rSphere = await capture({ contact_type: "sphere", email: "sphere.one@example.test" })
-    const sphereRow = contactById((rSphere as any)?.contactId)
-    check("T14 NEGATIVE — an IMPORT/capture typed 'sphere' stores NO type; the relationship becomes a tag", !!sphereRow && (sphereRow.contact_type ?? null) === null && (sphereRow.tags ?? []).includes("sphere"), { threw: threw(rSphere), type: sphereRow?.contact_type, tags: sphereRow?.tags })
+    const spherePartner = rows("referral_partners").find((p) => p.email === "sphere.one@example.test")
+    check("T14 NEGATIVE — an IMPORT/capture typed 'sphere' with NO business stores NO contact (so no type): the person is filed as a sphere PARTNER, the reason said in words",
+      !rows("contacts").some((c) => c.email === "sphere.one@example.test") && String(spherePartner?.partner_type ?? "") === "sphere"
+      && /a contact only once they buy or sell with you/.test(String(threw(rSphere))), { threw: threw(rSphere), partner: spherePartner ?? null })
+    const rSphereBiz = await capture({ contact_type: "sphere", email: "sphere.two@example.test", businessEvidence: "Close Date=2024-05-01" })
+    const sphereRow = contactById((rSphereBiz as any)?.contactId)
+    check("T14 NEGATIVE — an IMPORT/capture typed 'sphere' WITH business stores NO type; the relationship becomes a tag",
+      !!sphereRow && (sphereRow.contact_type ?? null) === null && (sphereRow.tags ?? []).includes("sphere"), { threw: threw(rSphereBiz), type: sphereRow?.contact_type, tags: sphereRow?.tags })
+    const sphereTyped = (cs: any[]) => cs.filter((c) => String(c.contact_type ?? "").trim().toLowerCase() === "sphere")
+    check("T14 RULE — across both captures no contact row carries 'sphere' as its TYPE", sphereTyped(rows("contacts")).length === 0, sphereTyped(rows("contacts")))
+    check("T14 REGRESSION CONTROL — the rule's finder sees a planted contact typed 'sphere' (it cannot pass on a broken finder)", sphereTyped([...rows("contacts"), { contact_type: " Sphere " }]).length === 1)
     const rSeller = await capture({ contact_type: "seller", email: "seller.one@example.test" })
     check("T14 POSITIVE CONTROL — a capture typed 'seller' stores 'seller'", contactById((rSeller as any)?.contactId)?.contact_type === "seller", threw(rSeller))
 
