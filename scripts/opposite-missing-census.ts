@@ -3785,7 +3785,7 @@ const QUALIFIED_EXTERNAL_ROUTES = new Map<string, string>([
   // requireAuth, which reads a Supabase session a bearer token never mints. Both were
   // session-only endpoints with NO session-bearing caller — loops, not doors — and
   // lane G2 closed them with real callers
-  // (app/components/shared/intent-affordance.tsx — the ONE voice/text affordance KernelPlanCard.tsx
+  // (app/components/shared/intent-affordance.tsx — the ONE voice/text affordance KernelPlanCard (VoiceCommandCenterClient.tsx)
   // now binds, wave 148D — and
   // app/dashboard/superadmin/connectors/capability-resolver-card.tsx) instead of
   // exempting them. Same directory, opposite verdicts, decided on the auth path.

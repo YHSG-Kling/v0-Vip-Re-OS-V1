@@ -8,7 +8,7 @@ import {
   getSimilarListings,
   logLandingSession,
 } from "@/app/actions/listing-landing"
-import { calculateDaysOnMarket } from "@/app/lib/listing-utils"
+import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
 import { usd as formatPrice } from "@/lib/format/money"
 import { buildRealEstateListingJsonLd, buildBreadcrumbJsonLd, serializeJsonLd } from "@/lib/geo/video-landing"
 import { siteUrl } from "@/lib/platform/site-url"
@@ -200,7 +200,7 @@ export default async function ListingLandingPage({ params, searchParams }: PageP
       : Promise.resolve([]),
   ])
 
-  const daysOnMarket = calculateDaysOnMarket(listing.go_live_date ?? null)
+  const daysOnMarket = computeDaysOnMarket(listing.go_live_date ?? null)
 
   // AI Greeting based on source
   let aiGreeting: string | null = null

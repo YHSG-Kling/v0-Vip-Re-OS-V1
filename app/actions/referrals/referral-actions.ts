@@ -4,7 +4,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { landReferredPerson, referrerCustomerAgentId } from "@/lib/referrals/referred-person"
+import { landReferredPerson, referrerCustomerAgentId } from "@/lib/referrals/referral-record"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { insertReferralRecord } from "@/lib/referrals/referral-record"
@@ -207,7 +207,7 @@ export async function createReferral(params: CreateReferralParams): Promise<{ id
   // Step 1: the referred person is a brokerage LEAD until they contact the agent directly (owner, 2026-12-21: "a referral
   // would be a lead because they havent been qualified yet … they are only a contact with no consent if the referral
   // contacts the agent directly"). TOMBSTONE: a captureContact() call stood here and made every referred person a
-  // contact on the spot; lib/referrals/referred-person.ts owns both moments now (landReferredPerson here,
+  // contact on the spot; lib/referrals/referral-record.ts owns both moments now (landReferredPerson here,
   // promoteReferralLeadOnDirectContact on their first inbound).
   let referredContactId: string | null = null
   let referredLeadId: string | null = params.referredLeadId ?? null

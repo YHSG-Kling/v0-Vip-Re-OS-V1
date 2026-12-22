@@ -35,7 +35,7 @@ interface PolicyReportingPanelProps {
   criticalViolations: number
   totalCommunications: number
   /**
-   * false = nothing was reviewed in the window (lib/compliance/review-coverage.ts): no Export of an unmeasured report, and one
+   * false = nothing was reviewed in the window (lib/compliance/compliance-flag-policy.ts complianceWindowReviewed): no Export of an unmeasured report, and one
    * sentence instead of four zero tiles (lane FQ5). Omitted ⇒ measured (the old behaviour).
    */
   measured?: boolean

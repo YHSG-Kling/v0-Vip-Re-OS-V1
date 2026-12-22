@@ -216,7 +216,7 @@ export async function recordInboundCommunication(
     // (owner, 2026-12-21: "they are only a contact with no consent if the referral contacts the agent directly"). Any other
     // lead, or a capture that refuses, is recorded on the lead exactly as before.
     if (canonical?.kind === "lead") {
-      const { promoteReferralLeadOnDirectContact } = await import("@/lib/referrals/referred-person")
+      const { promoteReferralLeadOnDirectContact } = await import("@/lib/referrals/referral-record")
       const promoted = await promoteReferralLeadOnDirectContact(svc, { brokerageId: brokerageId!, leadId: canonical.id, agentIdHint: input.agentId ?? null })
       warnings.push(...promoted.warnings)
       if (promoted.contactId) canonical = { kind: "contact", id: promoted.contactId }

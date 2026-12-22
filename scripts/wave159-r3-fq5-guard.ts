@@ -197,7 +197,7 @@ async function main() {
 
   // ═══ B. COMPLIANCE ═══════════════════════════════════════════════════════════════════════════════════════════════════
   section("B · Compliance: \"nobody checked\" never renders as \"checked and fine\"")
-  const RC = await load("lib/compliance/review-coverage.ts")
+  const RC = await load("lib/compliance/compliance-flag-policy.ts") // review coverage was folded here from lib/compliance/review-coverage.ts (wave 159 round QZ)
   if (fn(RC, "complianceWindowReviewed")) {
     const z = { communicationsReviewed: 0, conversationsAnalyzed: 0, flagsRaised: 0, contentPending: 0 }
     check("B1 NEGATIVE zero of everything is an UNMEASURED window; one review, one flag or one pending item makes it measured",

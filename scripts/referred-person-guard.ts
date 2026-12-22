@@ -7,14 +7,14 @@
  *   "or some other agent provides us the referrals info so that they can get a cut of the commission"
  *   "if they are customers of an agent then they can refer them to the agent"
  *
- * Behaviour (lib/referrals/referred-person.ts) runs against scripts/in-memory-supabase.ts; the doors that must use it
+ * Behaviour (lib/referrals/referral-record.ts — folded there from lib/referrals/referred-person.ts, wave 159 round QZ) runs against scripts/in-memory-supabase.ts; the doors that must use it
  * (createReferral, the AI ISA capture_referral tool, the inbound recorder, the card scan) are read as STRIPPED source
  * (CLAUDE.md §2 — a tombstone is not a call site). Every absence check has a positive control.
  */
 import { readFileSync } from "node:fs"
 import { memSupabase } from "./in-memory-supabase"
 import { stripComments } from "./strip-comments"
-import { landReferredPerson, promoteReferralLeadOnDirectContact, referrerCustomerAgentId } from "../lib/referrals/referred-person"
+import { landReferredPerson, promoteReferralLeadOnDirectContact, referrerCustomerAgentId } from "../lib/referrals/referral-record"
 
 let passed = 0, failed = 0
 function check(name: string, ok: boolean, detail = "") {

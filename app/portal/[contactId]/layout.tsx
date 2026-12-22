@@ -22,7 +22,7 @@ import PortalNav from "@/app/components/features/portal/base/PortalNav"
 import PortalUserMenu from "@/app/components/features/portal/base/PortalUserMenu"
 import PortalChatLauncher, { CallMeBackButton } from "@/app/components/features/portal/ai/PortalChatLauncher"
 import { TenantMarkBadge } from "@/app/components/portal/HomeCover"
-import { tenantMarkFrom } from "@/lib/branding/tenant-mark"
+import { tenantMarkFrom } from "@/lib/platform/product-brand"
 import { PortalNotificationBell } from "./components/PortalNotificationBell"
 import { VisitWebsiteButton } from "./components/VisitWebsiteButton"
 import { Badge } from "@/components/ui/badge"
@@ -315,7 +315,7 @@ export default async function PortalLayout({
     ? await (await import("@/lib/branding/resolve-brand-context")).resolveBrandContext({ brokerageId: contact.brokerage_id as string, agentUserId: agentData?.user_id ?? null }).catch(() => null)
     : null
   // The tenant's MARK beside its name (wave 159 round QZ, lane FQ3): its logo when the brand wizard stored a safe one, else its
-  // initials on its brand color — the reviewer read the brokerage as grey text with no mark at all (lib/branding/tenant-mark.ts).
+  // initials on its brand color — the reviewer read the brokerage as grey text with no mark at all (lib/platform/product-brand.ts tenantMarkFrom).
   const brandMark = tenantMarkFrom(brand)
 
   return (

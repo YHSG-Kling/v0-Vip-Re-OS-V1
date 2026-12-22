@@ -25,7 +25,7 @@ interface AgentDealIntelligenceProps {
 
 export function AgentDealIntelligence({ transactions, loading }: AgentDealIntelligenceProps) {
   // Lowest health first; an UNSCORED deal sorts after the scored ones and reads "Unknown" — it used to be drawn as a score of 0
-  // ("Critical") (wave 159 round QZ, fix lane FQ1: one reading of the score, lib/transactions/deal-health-band.ts).
+  // ("Critical") (wave 159 round QZ, fix lane FQ1: one reading of the score, lib/transactions/transaction-status.ts dealHealthBand).
   const sortedTransactions = [...transactions].sort((a, b) => {
     const scoreA = a.health_score ?? Number.POSITIVE_INFINITY
     const scoreB = b.health_score ?? Number.POSITIVE_INFINITY

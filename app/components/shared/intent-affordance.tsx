@@ -8,7 +8,7 @@
  * OS." One component, mounted on every screen INTENT_SCREENS lists (desktop + mobile), posting to ONE
  * door (/api/agentic-os/voice → interpretIntentLive → executeIntent). It is not a second assistant: the
  * always-on shell assistant renders THIS component for any plan the team brain hands back, and the
- * Voice Command Center's kernel-lane card (app/components/dashboard/voice/KernelPlanCard.tsx) is now
+ * Voice Command Center's kernel-lane card (KernelPlanCard in app/dashboard/voice/VoiceCommandCenterClient.tsx) is now
  * this component bound to that screen — its plan rendering, confirmation turn and refusal display were
  * merged here first.
  *
