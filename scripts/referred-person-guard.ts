@@ -102,6 +102,19 @@ async function main() {
     check("L7 FAIL CLOSED: a refused roster read never claims the person is a contact — it warns and lands a lead",
       r.contactId === null && r.how === "lead" && r.warnings.some((w) => /contact lookup refused/.test(w)), JSON.stringify(r))
   }
+  // Vercel review on bf3da4526: a household phone shared with an existing contact pointed the referral at that other person.
+  {
+    const db = memSupabase(seed()); const s = stubs()
+    const r = await landReferredPerson(db as never, { brokerageId: A, firstName: "Jordan", lastName: "Spouse", email: "jordan.spouse@example.com", phone: "(512) 555-0100", channel: "staff_referral" }, s.deps)
+    check("L8 a referral sharing only a household phone with a contact (another name, another email) is someone else — a new LEAD",
+      r.how === "lead" && r.contactId === null && r.leadId === "l-new" && s.leadCalls.length === 1, JSON.stringify(r))
+  }
+  {
+    const db = memSupabase(seed()); const s = stubs()
+    const r = await landReferredPerson(db as never, { brokerageId: A, firstName: "Casey", lastName: "Client", email: "casey@example.com", phone: "512-555-0999", channel: "staff_referral" }, s.deps)
+    check("L8 CONTROL: the same email under a different phone IS that contact (the capture's exact-email rule)",
+      r.how === "existing_contact" && r.contactId === "c-cust" && s.leadCalls.length === 0, JSON.stringify(r))
+  }
 
   // ── 2. THE DIRECT CONTACT: a referred lead reaches out ─────────────────────
   {
@@ -181,6 +194,13 @@ async function main() {
 
   const inbound = src("lib/communications/inbound-record.ts")
   check("S3 the inbound recorder promotes a referred lead on direct contact", /promoteReferralLeadOnDirectContact\s*\(/.test(inbound))
+  // Vercel review on bf3da4526: the provider router (Twilio SMS, SendGrid/Postmark/Mailgun email) resolves a known lead itself
+  // and never reached the recorder's hook — the lead branch must promote, and the promoted contact must replace the lead.
+  const router = src("app/api/providers/inbound/route.ts")
+  const leadBranch = body(router, /if \(lead\) \{/, /\n  \/\/ ── Step 5/)
+  check("S3b the provider router promotes a referred lead who texts or emails the agent directly",
+    /entityType = "lead"/.test(leadBranch) && /promoteReferralLeadOnDirectContact\s*\(/.test(leadBranch) &&
+    /if \(promoted\.contactId\) \{ entityType = "contact"; entityId = promoted\.contactId \}/.test(leadBranch), leadBranch.slice(0, 80))
 
   const cards = src("app/dashboard/agent/business-cards/page.tsx")
   check("S4 a scanned business card makes a PARTNER, not a referral of the card holder to themself", /createPartner\s*\(/.test(cards) && !/createReferral\s*\(/.test(cards))

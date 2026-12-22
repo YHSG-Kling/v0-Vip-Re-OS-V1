@@ -189,6 +189,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (lead) {
       entityType = "lead"
       entityId = lead.id
+      // A REFERRED lead texting or emailing the agent directly is the one moment a referral becomes a contact — with no consent
+      // (owner, 2026-12-21). The same hook lib/communications/inbound-record.ts runs for the other doors; this router never
+      // reached it (Vercel review on bf3da4526). Any other lead, or a promotion that refuses, stays the lead exactly as before.
+      try {
+        const { promoteReferralLeadOnDirectContact } = await import("@/lib/referrals/referral-record")
+        const promoted = await promoteReferralLeadOnDirectContact(supabase, { brokerageId: inbound.brokerageId, leadId: lead.id, agentIdHint: numberCtx?.agentUserId ?? null })
+        for (const w of promoted.warnings) console.warn("[InboundRouter] referral promotion:", w)
+        if (promoted.contactId) { entityType = "contact"; entityId = promoted.contactId }
+      } catch (err) {
+        console.error("[InboundRouter] referral promotion failed (recorded on the lead):", err)
+      }
     }
   }
 

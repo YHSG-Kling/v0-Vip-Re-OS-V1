@@ -306,7 +306,7 @@ const CAPS: Cap[] = [
     src: SRC_147, keys: ["md:consented_intake", "md:one_door_consent", "olk:147A-SO-01", "acc:W159-48", "acc:OC-C55"], covers: ["r147_consented_intake", "r_public_entry"],
     chain: "public form / ad lead / open house → captureConsentedContact → captureContact (one door) → consent rows → suppression gates at dispatch",
     status: "COMPLETE WITH PROOF", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "—", owner: "counsel-signed consent texts (G159-R3)",
-    ev: [["lib/contact-pipeline/contact-capture.ts", 1279, "captureConsentedContact", "d"], ["lib/ads/ad-lead-intake.ts", 90, "captureConsentedContact", "c"], ["lib/contact-pipeline/contact-capture.ts", 416, "captureContact", "d"], ["app/actions/seller-open-house.ts", 893, "captureContact", "c"]],
+    ev: [["lib/contact-pipeline/contact-capture.ts", 1251, "captureConsentedContact", "d"], ["lib/ads/ad-lead-intake.ts", 90, "captureConsentedContact", "c"], ["lib/contact-pipeline/contact-capture.ts", 416, "captureContact", "d"], ["app/actions/seller-open-house.ts", 893, "captureContact", "c"]],
     note: "Consent must stay deterministic (M2 complete). 147A-SO-01 (a duplicated upsert half) is the open-loop item this door absorbed." },
   { id: "movement_intelligence", wave: 147, band: "146–149", req: "Movement intelligence: real-world signals (moves, permits, life events) advance or safely hold a journey, incl. incomplete or reversed signals.",
     src: SRC_147, keys: ["md:moving_moments", "md:movement_outcome_learning", "olk:147B-SO-01", "olk:147B-SO-04"], covers: ["r147_movement", "r150_early_opportunity"],

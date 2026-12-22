@@ -617,39 +617,11 @@ export async function captureContact(
 
   // ── Dedup — only for direct public-form captures ─────────────────────────
   const candidates = await findCaptureCandidates(supabase, params.brokerageId, params)
-  const incomingKeys = captureIdentityKeys(params)
 
-  // ── Score each candidate ─────────────────────────────────────────────────
-  // EXACT EMAIL IS THE SAME PERSON (wave 148): a returning person who typed a different phone (or a nickname) scored below
-  // the fuzzy threshold on email alone and got a SECOND contact carrying the same email. A same-tenant exact email match is
-  // a merge; the differing phone / name is kept as a conflict note by the lossless merge below, never dropped.
-  let bestId: string | null = null
-  let bestScore = 0
-
-  // Phones are compared on their last ten digits (wave 148): "+1 512 555 0100" and "(512) 555-0100" are one number.
-  const ten = (p: string | null | undefined) => { const d = String(p ?? '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : d }
-  for (const c of candidates) {
-    const result = calculateFuzzyMatch(
-      {
-        first_name: params.first_name ?? '',
-        last_name: params.last_name ?? '',
-        email: params.email ?? '',
-        phone: ten(params.phone),
-      },
-      {
-        first_name: c.first_name ?? '',
-        last_name: c.last_name ?? '',
-        email: c.email ?? '',
-        phone: ten(c.phone),
-      },
-    )
-    const exactEmail = !!incomingKeys.email && String(c.email ?? '').trim().toLowerCase() === incomingKeys.email
-    const score = exactEmail ? Math.max(result.score, DEDUP_THRESHOLD) : result.score
-    if (score > bestScore) {
-      bestScore = score
-      bestId = c.id
-    }
-  }
+  // ── Score each candidate — THE same-person verdict (bestCaptureMatch, at the end of this file) ──────────────────────
+  // The scoring loop that stood here moved there unchanged (wave 159 round QZ), so a referral landing asks the SAME
+  // question before it points at an existing contact (lib/referrals/referral-record.ts landReferredPerson).
+  const { id: bestId, score: bestScore } = bestCaptureMatch(candidates, params)
 
   // ── MERGE path ───────────────────────────────────────────────────────────
   if (bestId !== null && bestScore >= DEDUP_THRESHOLD) {
@@ -1769,4 +1741,48 @@ export async function queueContactEnrichmentAndScore(params: {
   } catch (err) {
     console.error(`[queueContactEnrichmentAndScore] score notification fan-out failed — the enrichment queue row and the score landed: ${err instanceof Error ? err.message : String(err)}`)
   }
+}
+
+/**
+ * THE capture's same-person verdict — the candidate a capture MERGES onto. Moved here unchanged from captureContact's dedup
+ * loop (wave 159 round QZ) so a referral landing asks the same question: the Vercel review on bf3da4526 found
+ * landReferredPerson pointing a referral at whichever contact shared ANY key — a household phone shared with a spouse sent
+ * the referral to the spouse and never landed the referred person.
+ * EXACT EMAIL IS THE SAME PERSON (wave 148): a returning person who typed a different phone (or a nickname) scored below the
+ * fuzzy threshold on email alone and got a SECOND contact carrying the same email. A same-tenant exact email match is a merge;
+ * the differing phone / name is kept as a conflict note by the lossless merge, never dropped. Otherwise the fuzzy name + email +
+ * phone score decides at DEDUP_THRESHOLD — a shared phone alone, under another name and email, is not the same person.
+ * Phones are compared on their last ten digits (wave 148): "+1 512 555 0100" and "(512) 555-0100" are one number.
+ */
+export function bestCaptureMatch(
+  candidates: Array<Record<string, any>>,
+  incoming: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null },
+): { id: string | null; score: number; samePerson: boolean } {
+  const incomingKeys = captureIdentityKeys(incoming)
+  let bestId: string | null = null
+  let bestScore = 0
+  const ten = (p: string | null | undefined) => { const d = String(p ?? '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : d }
+  for (const c of candidates) {
+    const result = calculateFuzzyMatch(
+      {
+        first_name: incoming.first_name ?? '',
+        last_name: incoming.last_name ?? '',
+        email: incoming.email ?? '',
+        phone: ten(incoming.phone),
+      },
+      {
+        first_name: c.first_name ?? '',
+        last_name: c.last_name ?? '',
+        email: c.email ?? '',
+        phone: ten(c.phone),
+      },
+    )
+    const exactEmail = !!incomingKeys.email && String(c.email ?? '').trim().toLowerCase() === incomingKeys.email
+    const score = exactEmail ? Math.max(result.score, DEDUP_THRESHOLD) : result.score
+    if (score > bestScore) {
+      bestScore = score
+      bestId = c.id
+    }
+  }
+  return { id: bestId, score: bestScore, samePerson: bestId !== null && bestScore >= DEDUP_THRESHOLD }
 }
