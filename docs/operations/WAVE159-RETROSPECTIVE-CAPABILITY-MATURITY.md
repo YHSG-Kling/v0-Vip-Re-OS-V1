@@ -156,7 +156,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE146 final report: unavailable (not in tree or git history) — traced from open-loop inventory excerpts (146R-*) and current source.
 - Registry ids: `md:two_way_channels`, `md:sms_unified_inbox`, `md:inbox_social_email_status`. Proofs (derived): `test:two-way-channels`, `test:voice-lane`, `test:doc-kernel`.
 - Chain: provider webhook (SMS / WhatsApp / Meta DM / voice) → processInboundCommunication / recordInboundMessage → conversation thread → getMessageThread (folds call transcripts) → /dashboard/communications/inbox.
-- Evidence (re-read every run): `lib/communications/inbound-record.ts:444` defines `processInboundCommunication`; `app/api/webhooks/whatsapp/route.ts:259` calls `processInboundCommunication`; `lib/voice/sms-inbound.ts:53` defines `recordInboundMessage`; `app/api/providers/inbound/route.ts:310` calls `recordInboundMessage`; `app/dashboard/communications/inbox/InboxClient.tsx:228` calls `getMessageThread`.
+- Evidence (re-read every run): `lib/communications/inbound-record.ts:444` defines `processInboundCommunication`; `app/api/webhooks/whatsapp/route.ts:259` calls `processInboundCommunication`; `lib/voice/sms-inbound.ts:53` defines `recordInboundMessage`; `app/api/providers/inbound/route.ts:319` calls `recordInboundMessage`; `app/dashboard/communications/inbox/InboxClient.tsx:228` calls `getMessageThread`.
 - Verdict: **BASIC** (M2 today, M4 intended). The channels converge on one thread store and one screen; the arbiter answers inbound SMS. §11.2 M4 asks for the one inbox to show the verified outcome and the manager's explanation per thread — the Command Center rail (ZC) is where that lands.
 
 **`first_party_intent_watcher`** — A first-party intent watcher turns the tenant's own visitor and contact behaviour into intent signals.
@@ -198,7 +198,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE147 final report: unavailable — traced from open-loop inventory excerpts (147*) and current source.
 - Registry ids: `md:consented_intake`, `md:one_door_consent`, `olk:147A-SO-01`, `acc:W159-48`, `acc:OC-C55`. Proofs (derived): `test:consented-intake`, `test:one-door-consent`.
 - Chain: public form / ad lead / open house → captureConsentedContact → captureContact (one door) → consent rows → suppression gates at dispatch.
-- Evidence (re-read every run): `lib/contact-pipeline/contact-capture.ts:1279` defines `captureConsentedContact`; `lib/ads/ad-lead-intake.ts:90` calls `captureConsentedContact`; `lib/contact-pipeline/contact-capture.ts:416` defines `captureContact`; `app/actions/seller-open-house.ts:893` calls `captureContact`.
+- Evidence (re-read every run): `lib/contact-pipeline/contact-capture.ts:1251` defines `captureConsentedContact`; `lib/ads/ad-lead-intake.ts:90` calls `captureConsentedContact`; `lib/contact-pipeline/contact-capture.ts:416` defines `captureContact`; `app/actions/seller-open-house.ts:893` calls `captureContact`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Consent must stay deterministic (M2 complete). 147A-SO-01 (a duplicated upsert half) is the open-loop item this door absorbed.
 
 **`movement_intelligence`** — Movement intelligence: real-world signals (moves, permits, life events) advance or safely hold a journey, incl. incomplete or reversed signals.
