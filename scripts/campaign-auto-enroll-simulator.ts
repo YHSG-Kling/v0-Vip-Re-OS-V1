@@ -217,13 +217,22 @@ console.log("\n── the enroller ──")
     journey: { consult: async () => ({ proceed: true, experience: "communication", reason: "proof seam" }) },
   })
   check("enrols on the canonicalised source", r.enrolled && r.sequenceId === "seq-1")
-  // Review of 8ff653bff: a lead magnet MERGES into a returning contact. A sphere contact (m1361: type NULL + the 'sphere' TAG) keeps
-  // the lifetime sequence when its row's tags are handed over; without them the same person is enrolled in a buyer drip.
+  // Review of 8ff653bff: a lead magnet MERGES into a returning contact, so the row's tags are handed over.
+  // MOVED PIN (wave 159, lane CV — owner §3, 2026-12-22: "Sphere is not lifetime history"). OLD RULE (lane CT): a sphere contact
+  // (type NULL + the 'sphere' TAG) was enrolled in the LIFETIME sequence. NEW RULE: a relationship-only person has no campaign
+  // contact type — it is enrolled in NEITHER the past-client sequence NOR a buyer drip; only a type-agnostic sequence admits it.
   const lifeSeqs = [{ id: "buyer-drip", contact_type: "buyer", persona: null }, { id: "lifetime", contact_type: "lifetime_customer", persona: null }]
   const proceed = { consult: async () => ({ proceed: true as const, experience: "communication" as const, reason: "proof seam" }) }
   const sph = fakeDb({ campaign_sequences: [lifeSeqs], sequence_enrollments: [[]] })
   const rs = await autoEnrollContact(sph.db, { brokerageId: "b1", contactId: "c1", source: "lead_magnet", contactType: null, contactTags: ["sphere"], now: new Date("2026-07-29T00:00:00.000Z"), journey: proceed as never })
-  check("a returning SPHERE contact (type NULL + tag) capturing a lead magnet keeps the lifetime sequence", rs.enrolled && rs.sequenceId === "lifetime")
+  check("REGRESSION CONTROL (lane CT's pin now fails) — a returning SPHERE contact (type NULL + tag) is NOT enrolled in the lifetime sequence, nor a buyer drip",
+    !rs.enrolled && rs.sequenceId !== "lifetime" && rs.sequenceId !== "buyer-drip" && !sph.calls.some((c) => c.table === "sequence_enrollments" && c.payload), rs)
+  const open = fakeDb({ campaign_sequences: [[...lifeSeqs, { id: "any-type", contact_type: null, persona: null }]], sequence_enrollments: [[]] })
+  const ro = await autoEnrollContact(open.db, { brokerageId: "b1", contactId: "c1", source: "lead_magnet", contactType: null, contactTags: ["sphere"], now: new Date("2026-07-29T00:00:00.000Z"), journey: proceed as never })
+  check("…POSITIVE CONTROL — a type-agnostic sequence (contact_type NULL) still admits the sphere contact", ro.enrolled && ro.sequenceId === "any-type", ro)
+  const typed = fakeDb({ campaign_sequences: [lifeSeqs], sequence_enrollments: [[]] })
+  const rt = await autoEnrollContact(typed.db, { brokerageId: "b1", contactId: "c1", source: "lead_magnet", contactType: "lifetime_customer", contactTags: ["sphere"], now: new Date("2026-07-29T00:00:00.000Z"), journey: proceed as never })
+  check("…POSITIVE CONTROL — a lifetime_customer by TYPE (a verified close) keeps the lifetime sequence, sphere tag or not", rt.enrolled && rt.sequenceId === "lifetime", rt)
   const nos = fakeDb({ campaign_sequences: [lifeSeqs], sequence_enrollments: [[]] })
   const rn = await autoEnrollContact(nos.db, { brokerageId: "b1", contactId: "c1", source: "lead_magnet", contactType: null, now: new Date("2026-07-29T00:00:00.000Z"), journey: proceed as never })
   check("CONTROL — the same capture with no tags is a buyer drip (the gap the tags close)", rn.enrolled && rn.sequenceId === "buyer-drip")

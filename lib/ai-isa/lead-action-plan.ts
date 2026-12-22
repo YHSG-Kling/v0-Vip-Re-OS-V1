@@ -102,7 +102,7 @@ import type { DecayedIntent } from "@/lib/lead-intelligence/behavioral-summary"
 import type { recordNonAction as recordNonActionType } from "@/lib/kernel/action-ledger"
 // Wave 106 (106B) — type-only (erased): the experience executors are manager keys + catalog capabilities.
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
-import { isLifetimeRelationshipType } from "@/lib/contact-types"
+import { isLifetimeRelationshipType, isSphereManaged } from "@/lib/contact-types"
 import type { AppCapability } from "@/lib/agentic-os/app-capability-registry"
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2131,12 +2131,18 @@ export function planNextBestExperience(input: NextBestExperienceInput): NextBest
   // unless another slice argues for a DIFFERENT kind of experience.
   if (input.behavior.touchpoints7d >= 3) add("communication", -30, `${input.behavior.touchpoints7d} campaign touchpoints in 7d — another message is the wrong experience`, "behavior")
 
-  // PERSON — who they are to us. m1361: the lifetime test reads the ROSTER — lifetime_customer by type OR the 'sphere' TAG (person.tags).
+  // PERSON — who they are to us.
   // WAVE 108: the LIFETIME test reads the contact-type survivor (LIFETIME_CONTACT_TYPES via
   // isLifetimeRelationshipType — tolerant of the retired 'lifetime' / 'past_client' spellings). The
   // literal pair that stood here matched only RETIRED spellings, so a canonical 'lifetime_customer'
   // never reached its memory video. The video is ROUTED THROUGH sphere_of_influence (see lifetimeVia).
-  if (isLifetimeRelationshipType(type, input.person.tags)) add("video", 45, `${type || "tag sphere"} — a lifetime contact: a memory / anniversary moment the Sphere Manager owns, not a nurture message`, "person")
+  // MOVED PIN (wave 159, lane CV — owner §3, 2026-12-22): lane CT gave a tag-only SPHERE contact this memory / anniversary
+  // video too. A sphere friend has no closing to remember and no home anniversary with us ("Sphere is not lifetime history"),
+  // so the video is a PROVEN lifetime customer's (the TYPE); person.tags is still handed over and changes nothing here.
+  if (isLifetimeRelationshipType(type, input.person.tags)) add("video", 45, `${type} — a lifetime customer (closed business on file): a memory / anniversary moment the Sphere Manager owns, not a nurture message`, "person")
+  // A SPHERE MEMBER (the Sphere Manager looks after them; no completed business on file) keeps relationship-specific support:
+  // the agent's own personal touch, which a person chooses — never an automated nurture and never a lifetime memory (lane CV).
+  else if (isSphereManaged(type, input.person.tags)) add("agent_intervention", 40, "a sphere relationship (no completed business on file — not a lifetime customer): the agent's own personal touch, chosen by a person, not an automated nurture", "person")
   if (!input.person.hasAssignedAgent && input.subject === "contact") add("agent_intervention", 20, "no assigned agent — an experience needs an owner", "person")
 
   // MEMORY — what they told us (current facts only).

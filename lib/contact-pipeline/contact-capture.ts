@@ -15,7 +15,7 @@ import { mergeIdentityFields } from '@/lib/data-steward/field-steward'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
 import { recruitContactRefusal } from '@/lib/recruiting/stale-recruit-policy'
 // WAVE 159 (lane 159T, OC-14/OC-16): THE ONE contact-type mapping (pure) — four types, persona, tags, never a vendor/recruit.
-import { classifyContactType } from '@/lib/contact-types'
+import { classifyContactType, lifetimeTypeWriteVerdict, canonicalContactType, LIFETIME_CUSTOMER_TYPE } from '@/lib/contact-types'
 // PURE — no server-only, no SCHEMA_SNAPSHOT at module scope (see that file's
 // own header note) — safe as a static import into this shared pipeline file.
 import { localeToElevenLabsLanguage } from '@/lib/video/multilingual-reel'
@@ -502,10 +502,20 @@ export async function captureContact(
         : 'An agent-recruiting candidate is not a consumer contact — the Recruiting Manager keeps them. Nothing was created.',
     )
   }
-  const typeTags = typing.tags
+  // ── WAVE 159 (lane CV — owner §3, 2026-12-22): LIFETIME IS CONFERRED BY A VERIFIED CLOSE, NEVER BY A DOOR ─────────────
+  // "lifetime_customer means a past client with completed business evidence." A door can be ASKED for Lifetime Customer — a
+  // form's "past client", an imported CRM label, the CRM's own add — but no door holds that evidence: the type is written,
+  // with lifecycle_state, by the verified-close writers alone (lib/kernel/lifetime-conversion.ts, lib/application/
+  // listing-lifecycle.ts). So the request is declined here for every capture: the person's row is KEPT, the type is left
+  // unset ("Type not set" — never a guessed buyer), LIFETIME_REVIEW_TAG flags it for a person on a new row, and the reason
+  // rides the notes on a create and on a merge (the merge fills an empty type only, so it can no longer fill this one).
+  // A relationship spelling ("friend", "sphere", "agent") already lands as a TAG with no type above — it never reaches here.
+  const lifetimeAsk = lifetimeTypeWriteVerdict({ requested: typing.type, current: null, tags: typing.tags })
+  const typeTags = lifetimeAsk.declined ? [...typing.tags, lifetimeAsk.declined.tag] : typing.tags
+  const lifetimeDeclineNote = lifetimeAsk.declined ? `Asked to file as Lifetime Customer — not set: ${lifetimeAsk.declined.reason}` : null
   params = {
     ...params,
-    contact_type: typing.type,
+    contact_type: lifetimeAsk.type,
     contact_persona: params.contact_persona ?? typing.persona ?? null,
   }
 
@@ -585,7 +595,7 @@ export async function captureContact(
           : null,
         isa_reengage_allowed: params.isa_reengage_allowed ?? true,
         dnc_status: false,
-        notes: [params.fromLeadId ? `Promoted from lead ${params.fromLeadId}` : null, params.notes ?? null]
+        notes: [params.fromLeadId ? `Promoted from lead ${params.fromLeadId}` : null, params.notes ?? null, lifetimeDeclineNote]
           .filter(Boolean).join('\n') || undefined,
         ...(params.language || params.metadata ? { metadata: { ...(params.metadata ?? {}), ...(params.language ? { captured_language: params.language } : {}) } } : {}),
       })
@@ -725,6 +735,8 @@ export async function captureContact(
     const noteAdditions = [
       ...(allConflicts.length ? [`[merge ${new Date().toISOString().slice(0, 10)} via ${params.source}] ${allConflicts.join('; ')}`] : []),
       ...(params.notes ? [params.notes] : []),
+      // A merge onto a person ALREADY stored as a lifetime customer needs no note — the type is theirs; only an unproven ask is said.
+      ...(lifetimeDeclineNote && canonicalContactType(existing?.contact_type ?? null) !== LIFETIME_CUSTOMER_TYPE ? [lifetimeDeclineNote] : []),
     ]
     const mergedNotes = [existing?.notes, ...noteAdditions].filter(Boolean).join('\n')
 
@@ -851,7 +863,7 @@ export async function captureContact(
       mailing_city: params.mailing_city ?? null,
       mailing_state: params.mailing_state ?? null,
       mailing_zip: params.mailing_zip ?? null,
-      ...(params.notes ? { notes: params.notes } : {}),
+      ...(params.notes || lifetimeDeclineNote ? { notes: [params.notes ?? null, lifetimeDeclineNote].filter(Boolean).join('\n') } : {}),
       ...(params.contact_type ? { contact_type: params.contact_type } : {}),
       ...(typeTags.length ? { tags: typeTags } : {}),
       ...(params.lead_temperature ? { lead_temperature: params.lead_temperature } : {}),

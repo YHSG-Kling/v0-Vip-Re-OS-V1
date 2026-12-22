@@ -229,8 +229,15 @@ async function main() {
     const up = (contact_type: string) => quiet(() => crm.updateContactRecord({ contactId: C_A1, brokerageId: BA, userType: "broker_owner", actorUserId: U_OWN, updates: { contact_type } }))
     const rBad = await up("vendor")
     check("T14 NEGATIVE — updateContactRecord REFUSES a fifth type ('vendor'), in words, and the row keeps its type", (rBad as any)?.success === false && /Buyer, Seller, Buyer and Seller, or Lifetime Customer/.test(String((rBad as any)?.error)) && contactById(C_A1)?.contact_type === "buyer", { r: rBad, now: contactById(C_A1)?.contact_type })
+    // MOVED PIN (wave 159, lane CV — owner §3, 2026-12-22: "lifetime_customer means a past client with completed business
+    // evidence"). OLD RULE: the form set 'lifetime_customer' on any row. NEW RULE: only on a row the verified close stamped
+    // (lifecycle_state 'lifetime_customer', written with the type by lib/kernel/lifetime-conversion.ts) — test:wave159-cv.
+    const rNoClose = await up("lifetime_customer")
+    check("T14 NEGATIVE (lane CV) — updateContactRecord REFUSES 'lifetime_customer' on a buyer with no closed business, in words, and the row keeps its type",
+      (rNoClose as any)?.success === false && /closed transaction/.test(String((rNoClose as any)?.error)) && contactById(C_A1)?.contact_type === "buyer", { r: rNoClose, now: contactById(C_A1)?.contact_type })
+    contactById(C_A1)!.lifecycle_state = "lifetime_customer" // the verified-close stamp (seeded — this guard does not close a deal)
     const rGood = await up("lifetime_customer")
-    check("T14 POSITIVE CONTROL — updateContactRecord accepts 'lifetime_customer'", (rGood as any)?.success === true && contactById(C_A1)?.contact_type === "lifetime_customer", rGood)
+    check("T14 POSITIVE CONTROL — updateContactRecord accepts 'lifetime_customer' on a row carrying the verified-close stamp", (rGood as any)?.success === true && contactById(C_A1)?.contact_type === "lifetime_customer", rGood)
 
     // The CRM surfaces: no tab/option offers a non-type (read stripped of comments; strings kept — the tab keys ARE strings).
     const crmPage = stripComments(raw("app/crm/page.tsx"))

@@ -740,7 +740,8 @@ const weightsOf = (l: Record<string, MovementSourceLearning>): Record<string, nu
 
 // ── THE DECISION — the manager / arbiter chooses; the source never does (requirement 6) ──────────────────────────────────────
 
-type MovementSubjectClass = "raw_lead" | "lead" | "contact" | "lifetime" | "property" | "territory"
+// "sphere" (wave 159, lane CV — owner §3): a sphere member the Sphere Manager owns, NOT a lifetime customer (no completed business).
+type MovementSubjectClass = "raw_lead" | "lead" | "contact" | "lifetime" | "sphere" | "property" | "territory"
 
 interface MovementAllowed { allowed: MovementNextAction[]; why: Partial<Record<MovementNextAction, string>>; helpers: NeighbourlyHelper[]; research: ResearchStrategy[] }
 
@@ -760,7 +761,7 @@ function allowedMovementActions(
     .sort((a, b) => COST_CLASSES.indexOf(a.costClass) - COST_CLASSES.indexOf(b.costClass))
   if (research.length > 0) { allowed.push("research"); why.research = `cheapest first: ${research.map((s) => `${s.key} (${s.costClass})`).join(", ")}` }
   allowed.push("human"); why.human = INTIMATE_RELEVANCE.has(dom) ? `${dom} is sensitive — a person may take it (escalation), but it is never ONLY a person's: the arbiter may warm engagement without naming it (ruling 17)` : "a person may always take it"
-  const person = ctx.subjectClass === "lead" || ctx.subjectClass === "contact" || ctx.subjectClass === "lifetime"
+  const person = ctx.subjectClass === "lead" || ctx.subjectClass === "contact" || ctx.subjectClass === "lifetime" || ctx.subjectClass === "sphere"
   const reachable = decisive.some((r) => r.outreach && r.outreach !== "none" && r.outreach !== "address_correction_only")
   const strongEnough = combo.band === "warm" || combo.band === "act"
   const solid = decisive.some((r) => EPISTEMIC_RANK[r.confidence] >= EPISTEMIC_RANK.reported && (r.identity === "record_key" || r.identity === "verified_match"))
@@ -1120,8 +1121,10 @@ async function subjectClassFor(svc: Svc, brokerageId: string, s: MovementSubject
   if (error) return { ok: false, reason: `contact read refused: ${error.message}` }
   if (!data) return { ok: false, reason: "contact not in this brokerage" }
   const c = data as { contact_type?: string | null; tags?: string[] | null; agent_id?: string | null; zip_code?: string | null }
-  const { isLifetimeRelationshipType } = await import("@/lib/contact-types")
-  return { ok: true, cls: isLifetimeRelationshipType(c.contact_type ?? null, c.tags ?? null) ? "lifetime" : "contact", contactId, leadId, agentId: c.agent_id ?? null, zip: c.zip_code ? String(c.zip_code).slice(0, 5) : null }
+  const { isLifetimeRelationshipType, isSphereManaged } = await import("@/lib/contact-types")
+  // The TYPE alone makes a lifetime customer; a sphere tag makes a sphere member — same owner, never the same claim (lane CV).
+  const cls: MovementSubjectClass = isLifetimeRelationshipType(c.contact_type ?? null, c.tags ?? null) ? "lifetime" : isSphereManaged(c.contact_type ?? null, c.tags ?? null) ? "sphere" : "contact"
+  return { ok: true, cls, contactId, leadId, agentId: c.agent_id ?? null, zip: c.zip_code ? String(c.zip_code).slice(0, 5) : null }
 }
 
 /** Read the subject's open movement rows inside the window (+ its territory's context) and the tenant's learned weights. */
@@ -1357,7 +1360,7 @@ async function evaluateMovementSubject(svc: Svc, a: { brokerageId: string; subje
     const mm = await momentFor(svc, { brokerageId: a.brokerageId, cls, rows: ev.rows, since, now, opportunity })
     const ids = own.map((r) => r.id).sort()
     const ledger = deps.ledger ?? (await import("@/lib/kernel/action-ledger")).withActionLedger
-    const manager = cls.cls === "lifetime" ? "sphere_of_influence" : cls.cls === "lead" || cls.cls === "contact" ? "ai_isa" : "data_steward"
+    const manager = cls.cls === "lifetime" || cls.cls === "sphere" ? "sphere_of_influence" : cls.cls === "lead" || cls.cls === "contact" ? "ai_isa" : "data_steward"
     const subjectRef = cls.contactId ? { type: "contact", id: cls.contactId } : a.subject.type === "property" ? { type: "property", ref: a.subject.addressKey } : a.subject.type === "territory" ? { type: "territory", ref: a.subject.territoryKey } : { type: a.subject.type, id: a.subject.id }
     let out: MovementEvaluation = { status: "replayed", reason: "this evidence set was already decided — not decided twice", combination }
     await ledger<MovementEvaluation>(

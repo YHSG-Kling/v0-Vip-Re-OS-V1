@@ -1057,6 +1057,9 @@ export default function CRMPage() {
       }
       setAddDialogOpen(false)
       toast.success(`${addForm.first_name} ${addForm.last_name} added`)
+      // Lane CV: a Lifetime Customer ask with no closed transaction is saved without a type — the action says so.
+      const typeNote = "typeNote" in result ? result.typeNote : undefined
+      if (typeNote) toast.info(typeNote)
       // The automatic portal invite's outcome (wave 94) — a contact the automation could
       // not invite is REPORTED to the person who added them, never silently skipped.
       const portalInvite = "portalInvite" in result ? result.portalInvite : null

@@ -684,7 +684,7 @@ export async function createLeadOnlyRecordForAcquisitionSource(params: {
  * (when, from where, with what words), every suppression flag (DNC, call stop, opt-outs), the ISA's qualification, the
  * enrichment profile and the attribution were dropped at the hop; and it passed `tcpa_consent: params.tcpaConsent`, which its
  * one caller (app/actions/lead-lifecycle.ts) set to `true` for every conversion — a TCPA consent the person never gave,
- * written on the person's record by a button. SURVIVOR: lib/contact-promotion/contact-creator.ts:193 createContactFromLead (the
+ * written on the person's record by a button. SURVIVOR: lib/contact-promotion/contact-creator.ts:210 createContactFromLead (the
  * lossless converter the automatic lane and the promotion service already use; it carries the lead's own consent and never
  * creates one) followed by lib/contact-promotion/history-carry.ts carryLeadHistoryToContact (the link, the re-point of the
  * lead's calls / consent ledger / messages onto the contact) — the same two calls, in the same order, as the other two doors.
@@ -1156,6 +1156,22 @@ export async function updateContactRecord(params: {
       updatePayload.contact_type = null
     } else if (!isContactTypeChoice(raw)) {
       return { success: false, error: "Contact type must be Buyer, Seller, Buyer and Seller, or Lifetime Customer." }
+    } else if (raw === "lifetime_customer") {
+      // WAVE 159 (lane CV — owner §3, 2026-12-22): Lifetime Customer means completed business with us, and the evidence is the
+      // verified close — the close / listing-sold writers stamp contact_type AND lifecycle_state together. The form keeps the
+      // type ONLY where that stamp is on the row (re-saving a real lifetime customer); it never confers it — a sphere friend,
+      // a relationship tag or a click is not a closing. Tenant-pinned read; a refused read refuses the edit (fail closed).
+      const { lifetimeTypeWriteVerdict } = await import("@/lib/contact-types")
+      const { data: row, error: rowErr } = await supabase.from("contacts")
+        .select("contact_type, lifecycle_state, tags")
+        .eq("id", params.contactId).eq("brokerage_id", params.brokerageId).is("deleted_at", null).maybeSingle()
+      if (rowErr) return { success: false, error: `The contact could not be read to check its closed business (${rowErr.message}) — nothing was changed.` }
+      const verdict = lifetimeTypeWriteVerdict({
+        requested: "lifetime_customer",
+        current: (row as { contact_type?: string | null; lifecycle_state?: string | null } | null) ?? null,
+        tags: ((row as { tags?: string[] | null } | null)?.tags) ?? null,
+      })
+      if (verdict.declined) return { success: false, error: verdict.declined.reason }
     }
   }
   if (params.updates.preferred_language !== undefined) {
