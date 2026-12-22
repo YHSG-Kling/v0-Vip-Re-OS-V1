@@ -1391,6 +1391,7 @@
     "test:wave159-fp3": "NODE_OPTIONS=--max-old-space-size=2048 tsx --conditions=react-server scripts/wave159-fp3-guard.ts",
     "test:wave159-fq4": "NODE_OPTIONS=--max-old-space-size=3072 tsx scripts/wave159-fq4-guard.ts",
     "test:wave159-r1-fq13": "NODE_OPTIONS=--max-old-space-size=3072 tsx scripts/wave159-r1-fq13-guard.ts",
+    "test:wave159-vt": "tsx scripts/wave159-vt-guard.ts",
     "test:embed-join-path-census": "tsx scripts/embed-join-path-census.ts",
     "test:client-pdf-table-wrap": "tsx scripts/client-pdf-table-wrap-guard.ts",
     "test:seat-gate-census": "tsx scripts/seat-gate-census.ts",

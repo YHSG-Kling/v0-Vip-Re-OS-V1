@@ -41,7 +41,9 @@ const code = (p: string) =>
 console.log("\n═══ 1. Consent is required exactly where D-ID requires it ═══")
 {
   ok("a VIDEO source needs consent — that is the V3 Instant Avatar flow the\n    consent process exists to police", consentRequiredFor("video"))
-  ok("a PHOTO source does NOT — a V2 talking head skips instant-avatar\n    training, so demanding a passcode performance would be friction with\n    nothing behind it", !consentRequiredFor("photo"))
+  // Wave 159 round QZ, lane VT — pin updated to the owner's rule ("a twin needs the provider's spoken consent first"): a
+  // photo twin is the same person's face, so it records the same consent before it is built. Was: !consentRequiredFor("photo").
+  ok("a PHOTO source needs consent too — every twin kind records consent before it\n    is built (owner: \"a twin needs the provider's spoken consent first\")", consentRequiredFor("photo"))
 }
 
 console.log("\n═══ 2. The language list is the documented one ═══")
@@ -183,11 +185,14 @@ console.log("\n═══ 10. Consent comes BEFORE the D-ID submit, not after ═
   // twin BEFORE the agent has been offered the consent step — they would see a
   // failure for something they were never given a chance to do.
   const wiz = code("app/dashboard/settings/twin-studio/components/twin-wizard.tsx")
-  ok("a VIDEO source DEFERS the D-ID hand-off out of the look step",
-    /if \(kind === "video"\)[\s\S]{0,160}onComplete\(draft\.twinId, "video", upload\.url\)[\s\S]{0,40}return/.test(wiz))
-  ok("...and routes to the consent step", /setStep\(kind === "video" \? "consent" : "voice"\)/.test(wiz))
-  ok("a PHOTO source still submits immediately — it needs no consent, so adding\n    the step would be friction with nothing behind it",
-    /onComplete\(draft\.twinId, kind!, upload\.url\)/.test(wiz))
+  // Wave 159 round QZ, lane VT — pins updated to the new rule: EVERY source (photo and video) defers the hand-off and goes
+  // to the consent step. Was: only `kind === "video"` deferred; a photo submitted from the look step with no consent.
+  const lookStep = wiz.slice(wiz.indexOf("function LookStep("), wiz.indexOf("function PersonalityStep("))
+  ok("EVERY source DEFERS the D-ID hand-off out of the look step (no submit inside it)",
+    lookStep.length > 0 && /onComplete\(draft\.twinId, kind!, upload\.url\)/.test(lookStep) && !/postCreateAvatar\(/.test(lookStep))
+  ok("...and routes to the consent step, whatever the kind", /setSourceUrl\(url\)[\s\S]{0,160}setStep\("consent"\)/.test(wiz) && !/kind === "video" \? "consent"/.test(wiz))
+  ok("a PHOTO source no longer submits immediately — the only submits are the two after consent",
+    (wiz.match(/await postCreateAvatar\(/g) ?? []).length === 2 && !/source_type: "photo"\s*[,})]/.test(wiz))
   // wave 62: both call sites now go through the ONE postCreateAvatar wrapper
   // (which itself owns the literal "/api/did/create-avatar" fetch, checked
   // separately below) rather than a hand-rolled fetch inline in each — so
@@ -200,8 +205,9 @@ console.log("\n═══ 10. Consent comes BEFORE the D-ID submit, not after ═
     (wiz.match(/fetch\("\/api\/did\/create-avatar"/g) ?? []).length === 1)
   ok("the source url is held across the step so the deferred submit has it",
     wiz.includes("const [sourceUrl, setSourceUrl]"))
-  ok("the consent step appears in the stepper ONLY for a video twin",
-    /showConsent \? \[\{ key: "consent"/.test(wiz))
+  // Wave 159 round QZ, lane VT — pin updated: the consent step is in the stepper for EVERY twin. Was: only for video.
+  ok("the consent step appears in the stepper for EVERY twin",
+    /\{ key: "consent", label: "Consent" \}/.test(wiz) && !/showConsent/.test(wiz))
 }
 
 console.log(`\n${"═".repeat(70)}`)

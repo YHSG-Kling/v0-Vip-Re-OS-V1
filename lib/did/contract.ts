@@ -332,13 +332,15 @@ export function normalizeConsentLanguage(input?: string | null): ConsentLanguage
 /**
  * Does this avatar source require a verified consent?
  *
- * VIDEO does — that is a V3 Instant Avatar, built from footage of a real person,
- * and it is the flow the consent process exists to police. A PHOTO-sourced V2
- * talking head does not go through instant-avatar training, so demanding a
- * passcode performance for one would be friction with nothing behind it.
+ * EVERY twin kind does (wave 159 round QZ, lane VT — owner: "a twin needs the provider's spoken consent first"). VIDEO is
+ * a V3 Instant Avatar, the flow D-ID's consent process was built to police; a PHOTO twin is the same person's face backing
+ * generated video, so it records the same passcode consent before it is built. This was `sourceType === "video"`, and the
+ * twin wizard skipped the consent step for a photo twin (components/twin-wizard.tsx) — a twin made without consent. The
+ * create door (app/api/did/create-avatar) refuses either kind without it, so a twin that never consented stays 'pending'
+ * and twinPresenterReadiness (lib/video/media-variant-contract.ts) refuses every use of it.
  */
 export function consentRequiredFor(sourceType: "photo" | "video"): boolean {
-  return sourceType === "video"
+  return sourceType === "photo" || sourceType === "video"
 }
 
 /**

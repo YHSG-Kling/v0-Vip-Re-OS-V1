@@ -67,6 +67,10 @@ export interface Twin {
   /** Wave 157 (157X3): the record behind voiceConsent — when / by whom / which door / wording approved / who withdrew.
    *  Set by listMyTwins for a cloned voice whose consent read succeeded. */
   voiceConsentRecord?: import("@/lib/did/voice-consent").VoiceConsentRecord
+  /** Wave 159 round QZ (lane VT): the provider's ON-CAMERA consent behind the FACE (agent_did_consents — one per agent, read by
+   *  lib/did/consent.ts findVerifiedConsent). Every twin kind needs it before it is used (twinPresenterReadiness). Set by
+   *  listMyTwins only; a read that cannot be made is "unknown", never "verified". */
+  faceConsent?: "verified" | "missing" | "unknown"
   /** Wave 159 (Y8, DG-02): what the twin grant ledger holds for this twin's FACE (its voice's grant rides voiceConsentRecord).
    *  "not_switched_on" = the ledger's columns are not applied yet (owner packet m1406); "unknown" = the read was refused. */
   likenessGrant?: {
@@ -136,6 +140,15 @@ export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string }> 
     if (!records || !rec) { t.voiceConsent = "unknown"; continue }
     t.voiceConsent = rec.state
     t.voiceConsentRecord = rec
+  }
+  // Wave 159 round QZ (lane VT): the on-camera consent behind every twin's FACE, through the ONE reader (findVerifiedConsent,
+  // which reads agent_did_consents for THIS agent). It never throws; a refusal reads as "no consent on file", so the twin stays
+  // off (fail closed). A reader that could not even load is "unknown".
+  if (twins.length > 0) {
+    const face: "verified" | "missing" | "unknown" = await import("@/lib/did/consent")
+      .then(async ({ findVerifiedConsent }) => ((await findVerifiedConsent(supabase, ctx.agentId as string)) ? "verified" as const : "missing" as const))
+      .catch(() => "unknown" as const)
+    for (const t of twins) t.faceConsent = face
   }
   // Wave 159 (Y8, DG-02): each FACE's grant, from the ledger, in the session tenant — fail closed ("unknown"), and an unapplied
   // ledger is said as such, never shown as granted.
