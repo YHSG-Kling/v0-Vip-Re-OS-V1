@@ -18,7 +18,7 @@
 import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
-import { checkQuietHours, stateFromPhone } from "@/lib/communication/call-compliance"
+import { checkQuietHours, recipientLocationEvidence, stateFromPhone } from "@/lib/communication/call-compliance"
 // PURE, no I/O (lib/compliance/phone-scrub.ts carries no server-only import) — reused here
 // rather than re-deriving the ten-digit normalization BatchData's DNC/TCPA tools expect.
 import { toTenDigits as toTenDigitsForScrub } from "@/lib/compliance/phone-scrub"
@@ -138,6 +138,31 @@ export interface TCPAGateResult {
 }
 
 /**
+ * The states a tenant works in — its own state / license state and its ACTIVE offices' states. Plausible-location evidence for
+ * the conservative quiet-hours window, never proof of where one person is. A refused read answers [] — which makes the window
+ * MORE conservative (every continental zone), never less.
+ */
+async function tenantTerritoryStates(brokerageId: string | null): Promise<string[]> {
+  if (!brokerageId) return []
+  try {
+    const svc = createServiceClient()
+    const [brk, offices] = await Promise.all([
+      svc.from("brokerages").select("state, license_state").eq("id", brokerageId).maybeSingle(),
+      svc.from("locations").select("state").eq("brokerage_id", brokerageId).eq("status", "active"),
+    ])
+    if (brk.error || offices.error) return []
+    const out = new Set<string>()
+    for (const v of [(brk.data as any)?.state, (brk.data as any)?.license_state, ...((offices.data ?? []) as any[]).map((o) => o?.state)]) {
+      const st = String(v ?? "").trim().toUpperCase()
+      if (/^[A-Z]{2}$/.test(st)) out.add(st)
+    }
+    return [...out]
+  } catch {
+    return []
+  }
+}
+
+/**
  * Run the TCPA gate. Writes a log row regardless of outcome.
  * Returns allowed=false when caller MUST NOT initiate the dial/send.
  */
@@ -167,6 +192,12 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
   // A person's own call (never an AI voice: a caller that says both is judged as the AI voice).
   const live = input.liveHumanCall === true && input.channel === "call" && input.artificialVoice !== true
 
+  // Wave 159 lane TW: where the person is, as far as their record PROVES it (an explicit time zone, a verified address) —
+  // read with the consent row below, never inferred from the area code.
+  type LocationRow = { time_zone?: string | null; mailing_state?: string | null; mailing_address_verified?: boolean | null }
+  let locationRow: LocationRow | null = null
+  let territoryTenant: string | null = input.brokerageId ?? null
+
   // 1. Look up contact compliance state (when contactId provided — most paths have it)
   if (input.contactId) {
     const svc = createServiceClient()
@@ -184,7 +215,7 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
     // The caller supplied the id; a missing row is a data fault, not consent.
     const { data: contact, error: contactError } = await svc
       .from("contacts")
-      .select("brokerage_id, dnc_status, tcpa_consent, tcpa_consent_date, sms_opt_out, phone_status, phone_validated_at, email_opt_out, dnc_verified_at")
+      .select("brokerage_id, dnc_status, tcpa_consent, tcpa_consent_date, sms_opt_out, phone_status, phone_validated_at, email_opt_out, dnc_verified_at, time_zone, mailing_state, mailing_address_verified")
       .eq("id", input.contactId)
       .maybeSingle()
 
@@ -220,6 +251,8 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
       const log = await writeLog(input, "blocked", "other", { reason: "contact_in_another_tenant", contact_id: input.contactId })
       return { allowed: false, blockReason: "other", message: "That contact belongs to another brokerage — nothing was sent.", logEntryId: log }
     }
+    locationRow = contact as LocationRow
+    territoryTenant = territoryTenant ?? contactTenant
 
     {
       // FRESH DNC/TCPA SCRUB — see the header. A fresh stored verdict is trusted as-is
@@ -359,12 +392,18 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
     }
   }
 
-  // 2. Quiet hours check (independent of contact — area-code resolves state)
-  const qh = checkQuietHours(input.phone)
+  // 2. Quiet hours — judged where the person PROVABLY is (explicit time zone → verified address), else conservatively across
+  //    every plausible zone: the tenant's territory (its own state and its active offices' states) and the area code's zone, or
+  //    every continental zone when the territory is unknown. The area code never names the person's state (wave 159 lane TW).
+  const qh = checkQuietHours(input.phone, new Date(), recipientLocationEvidence(locationRow, await tenantTerritoryStates(territoryTenant)))
+  // Kept as EVIDENCE beside the decision, labeled for what it is — the number's area code, not where the person is — so a
+  // reviewer can see a (512) number judged on a verified Florida address, or held conservatively for want of one.
+  const quietHoursEvidence = { quiet_hours_basis: qh.basis, quiet_hours_zones: qh.zonesChecked, area_code_state: stateFromPhone(input.phone) }
   if (!qh.allowed) {
     const log = await writeLog(input, "blocked", "quiet_hours", {
       local_hour: qh.recipientLocalHour,
       timezone:   qh.recipientTimezone,
+      ...quietHoursEvidence,
     }, qh.recipientState, qh.recipientLocalHour)
     return {
       allowed:            false,
@@ -378,8 +417,9 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
 
   // 3. Allowed — log success too (for inventory + plaintiff defense
   //    "we have proof every message passed compliance")
-  const state  = stateFromPhone(input.phone)
-  const logId  = await writeLog(input, "allowed", null, consentReadback, state, qh.recipientLocalHour)
+  // The state logged is the one the evidence ESTABLISHED (a verified address) — never the area code's guess.
+  const state  = qh.recipientState
+  const logId  = await writeLog(input, "allowed", null, { ...consentReadback, ...quietHoursEvidence }, state, qh.recipientLocalHour)
   return {
     allowed:            true,
     recipientState:     state,

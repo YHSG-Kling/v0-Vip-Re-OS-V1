@@ -124,34 +124,33 @@ export async function resolveSMSProviderForActor(
 
   // PLATFORM-MANAGED tier (the phone-system commercial model, lib/voice/
   // twilio-tenancy.ts): before falling to the shared env number, send from the
-  // tenant's OWN provisioned number — the agent's number first, else a
-  // brokerage-scoped one — via the tenant's Twilio creds (BYO → subaccount →
-  // master). SMS from the number the contact recognizes, zero tenant setup.
+  // tenant's OWN line through THE sender rule (resolveTelephoneSender — wave 159,
+  // lane TW): the sender's own connected Twilio account → its team's → the
+  // brokerage account (BYO → subaccount → master), with the agent's line → the
+  // agent's team line → the agent's office line → the brokerage main line. Another
+  // seat's account or line is never borrowed (the old `list.find(agent) ?? shared`
+  // is folded into that rule), an inactive seat gets nothing, and NO TEXT LEAVES
+  // before the governing business-texting registration is APPROVED (owner, Dec 22).
+  // A refusal for a reason the platform's own number cannot cure is THROWN — never
+  // quietly re-sent from the env number below.
   if (ctx.brokerageId) {
     const svc = createServiceClient()
-    const { data: numbers } = await svc
-      .from("tenant_phone_numbers")
-      .select("phone_number, agent_user_id, scope_type")
-      .eq("brokerage_id", ctx.brokerageId)
-      .eq("is_active", true)
-      .limit(20)
-    const list = (numbers ?? []) as Array<{ phone_number: string | null; agent_user_id: string | null; scope_type: string | null }>
-    const own = ctx.userId ? list.find((n) => n.agent_user_id === ctx.userId) : null
-    const shared = list.find((n) => n.scope_type === "brokerage")
-    const num = own ?? shared ?? null
-    if (num?.phone_number) {
-      const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
-      const creds = await resolveTenantTwilioCreds(svc, ctx.brokerageId)
-      if (creds) {
-        return {
-          providerName: "twilio",
-          credentials: { apiKey: creds.accountSid, apiSecret: creds.authToken, fromNumber: num.phone_number },
-          isEnvFallback: false,
-          credentialId: null,
-          resolvedScope: "platform_managed",
-        }
+    const { resolveTelephoneSender } = await import("@/lib/voice/twilio-tenancy")
+    const sent = await resolveTelephoneSender(svc, {
+      brokerageId: ctx.brokerageId,
+      sender: ctx.userId ? { kind: "agent", userId: ctx.userId } : ctx.teamId ? { kind: "team", teamId: ctx.teamId } : { kind: "brokerage" },
+      purpose: "sms",
+    })
+    if (sent.ok) {
+      return {
+        providerName: "twilio",
+        credentials: { apiKey: sent.creds.accountSid, apiSecret: sent.creds.authToken, fromNumber: sent.fromNumber },
+        isEnvFallback: false,
+        credentialId: sent.connectionId,
+        resolvedScope: sent.rung === "own_connection" ? (ctx.userId ? "user" : "team") : sent.rung === "team_connection" ? "team" : "platform_managed",
       }
     }
+    if (sent.reason !== "no_number" && sent.reason !== "no_account") throw new Error(sent.message)
   }
 
   // Environment fallback — Twilio only

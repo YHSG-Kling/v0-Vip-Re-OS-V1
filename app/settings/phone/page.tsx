@@ -3,7 +3,9 @@ import { createClient } from "@/lib/supabase/server"
 import { getPhoneStatusAction } from "@/app/actions/phone-connect"
 import { getWebsiteTelephoneBoardAction } from "@/app/actions/settings/public-site-links"
 import { WebsiteTelephoneBoard } from "@/app/components/settings/YourWebsiteCard"
-import { PhoneConnectForm } from "./phone-connect-form"
+import { getTelephoneControlsAction } from "@/app/actions/voice-tenancy"
+// The phone-connection cards live in ONE module (TwilioByoCard's): Twilio Connect and Telnyx / Bandwidth for texts.
+import { TelephoneConnectCard, PhoneConnectForm } from "@/app/dashboard/admin/phone-settings/twilio-byo-card"
 
 export const dynamic = "force-dynamic"
 
@@ -12,12 +14,16 @@ export const dynamic = "force-dynamic"
 // and each branch location too."). The existing personal phone page, extended rather than a new route: the board of every
 // website, number and domain the viewer may see (app/actions/settings/public-site-links.ts getWebsiteTelephoneBoardAction),
 // and below it the viewer's own phone connection, unchanged.
-export default async function PhoneSettingsPage() {
+export default async function PhoneSettingsPage({ searchParams }: { searchParams?: Promise<{ telephone?: string }> }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect("/login")
 
-  const [board, status] = await Promise.all([getWebsiteTelephoneBoardAction(), getPhoneStatusAction()])
+  // Lane TW: the agent's own Twilio account (and, for a team lead, the team's) connects here through Twilio Connect. The
+  // brokerage's account is managed on Phone & ISA Voice (the admin page renders the same card for it), so it is left out here.
+  const [board, status, telephone, sp] = await Promise.all([
+    getWebsiteTelephoneBoardAction(), getPhoneStatusAction(), getTelephoneControlsAction(), searchParams ?? Promise.resolve(undefined),
+  ])
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 p-4 sm:p-6">
@@ -33,10 +39,19 @@ export default async function PhoneSettingsPage() {
                 {!status.ok
                   ? "Optional: use a phone provider account you already have."
                   : status.scope === "agent"
-                    ? "Optional: use your own Telnyx or Bandwidth account for texts. When connected, your texts go out on it instead of the brokerage's line."
+                    ? "Optional: connect your own Twilio account (Telephone, below), or use your own Telnyx or Bandwidth account for texts. When connected, your texts go out on it instead of the brokerage's line."
                     : "Optional: use the brokerage's own Telnyx or Bandwidth account for texts. When connected, it replaces the platform-provided line for texts across the brokerage."}
               </p>
             </div>
+            {telephone.ok ? (
+              <TelephoneConnectCard
+                views={telephone.views.filter((v) => v.owner !== "brokerage")}
+                connectConfigured={telephone.connectConfigured} notSetUpMessage={telephone.notSetUpMessage}
+                outcome={sp?.telephone ?? null}
+              />
+            ) : (
+              <div role="alert" className="text-sm text-vip-caution">{telephone.error}</div>
+            )}
             {!status.ok ? (
               <div role="alert" className="text-sm text-vip-caution">{status.error}</div>
             ) : (

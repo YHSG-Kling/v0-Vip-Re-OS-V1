@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
 import { getBrokeragePhoneSettings, getPhoneAllowanceStatusAction, getTenantPhoneMeterAction, getIsaVoiceConsentStatus } from "@/app/actions/phone-provisioning"
-import { getVoiceUsageAction, getTwilioByoStatusAction } from "@/app/actions/voice-tenancy"
-import { TwilioByoCard } from "./twilio-byo-card"
+import { getVoiceUsageAction, getTwilioByoStatusAction, getTelephoneControlsAction } from "@/app/actions/voice-tenancy"
+import { TwilioByoCard, TelephoneConnectCard } from "./twilio-byo-card"
 import { AgentPortInCard, type PortInAgentOption } from "./agent-port-in-card"
 import { PickOrPortCard } from "./pick-or-port-card"
 import { GENERIC_VOICES } from "@/lib/voice/voice-resolver"
@@ -88,6 +88,9 @@ export default async function PhoneSettingsPage() {
   const isaVoiceConsent = consentRes.ok ? consentRes.status : null
 
   const byoRes = await getTwilioByoStatusAction().catch(() => null)
+  // Lane TW: the brokerage's own Twilio account through Twilio Connect — the same card the agent and team lead use.
+  const telephone = await getTelephoneControlsAction().catch(() => null)
+  const brokerageTelephone = telephone?.ok ? telephone.views.filter((v) => v.owner === "brokerage") : []
   const byoConfigured = byoRes?.ok ? byoRes.configured : false
   const showByo = usageRes?.ok && (usageRes.planTier === "multi_location" || byoConfigured)
 
@@ -178,6 +181,9 @@ export default async function PhoneSettingsPage() {
                 initialConfigured={byoConfigured}
                 initialSidLast4={byoRes?.ok ? byoRes.accountSidLast4 : null}
               />
+            )}
+            {telephone?.ok && brokerageTelephone.length > 0 && (
+              <TelephoneConnectCard views={brokerageTelephone} connectConfigured={telephone.connectConfigured} notSetUpMessage={telephone.notSetUpMessage} />
             )}
             <AgentPortInCard agents={portInAgents} />
           </>

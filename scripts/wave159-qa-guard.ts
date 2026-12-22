@@ -1038,8 +1038,9 @@ async function main() {
     every other section models the live schema without it, where the ISA's reach read is refused and the ISA decides nothing.
   · The Command Center rail's own client component (the button handler) is not clicked here — test:wave159-zc drives the rail against
     the door with each seat's cards; the mobile client's tap is not clicked either (its revision pass-through is read, not run).
-  · Quiet hours are judged by the dialling code's time zone (lib/communication/call-compliance.ts); a number whose zone cannot be judged
-    is HELD. Only a New York number is driven.
+  · Quiet hours are judged where the client's record PROVES they are — an explicit time zone, else a verified address — and otherwise
+    conservatively across every plausible zone (lib/communication/call-compliance.ts; wave 159 lane TW: the dialling code never
+    names the client's location). Only a New York number with no verified location is driven.
   · The AI ISA's contact sends are driven through sendOrHoldMachineMessage with the REAL dispatcher as its send; engageContact itself
     (model drafting, next-best-action, mission context) is not run — its three calls into that seam are read, not driven. Past the
     autonomy gate the real send continues into the grant's other gates and the provider, where the network is blocked: "not held"
