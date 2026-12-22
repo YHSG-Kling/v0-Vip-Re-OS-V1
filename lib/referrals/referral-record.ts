@@ -1191,6 +1191,13 @@ export type SphereIntentRefusal =
   | "no_tenant" | "bad_intent" | "partner_not_found" | "partner_read_refused" | "not_sphere" | "partner_inactive" | "no_identity"
   | "seat_read_refused" | "inactive_seat" | "ownership_conflict" | "capture_failed" | "in_flight" | "ledger_refused"
 
+/** The refusals that are BUSINESS OUTCOMES, not failures — settled 'skipped' so they never burn the ledger's failure cap (review
+ *  P2-2: the reviewer's five, plus not_sphere — a partner retyped into the sphere later must not find its key loop_stopped). A
+ *  partner read the database refused and a capture that failed stay 'failed': the cap is what stops a storm of those. */
+const SPHERE_INTENT_BUSINESS_OUTCOMES: ReadonlySet<SphereIntentRefusal> = new Set<SphereIntentRefusal>([
+  "inactive_seat", "ownership_conflict", "no_identity", "partner_inactive", "seat_read_refused", "not_sphere",
+])
+
 export interface SphereIntentInput {
   /** The caller's VERIFIED tenant (a session) — never a request body. */
   brokerageId: string
@@ -1253,9 +1260,15 @@ export async function recordSpherePartnerIntent(svc: CaptureClient, input: Spher
     },
     () => runSpherePartnerIntent(svc, input, intent, deps, { ...base, intent }),
     {
+      // Lane FX-B (review P2-2): the key is hash(tenant + partner) with no cycle, so a refusal that is a BUSINESS OUTCOME (the seat
+      // is inactive, another agent owns the person, the partner has no email / phone, …) settles 'skipped' — nothing failed, and the
+      // next try may meet changed facts (a reactivated seat). 'failed' is kept for a real failure, so the ledger's
+      // LEDGER_FAILURE_LOOP_CAP still stops a storm of those. Before this, four refusals stamped the key loop_stopped forever.
       settle: (r) => r.ok && r.partnerRetired
         ? { status: "executed", outcome: `sphere_intent_${r.how}`, provider: "referral_intake", providerRef: r.contactId }
-        : { status: "failed", outcome: r.refused ?? (r.ok ? "partner_not_retired" : "failed"), error: r.reason ?? (r.ok ? "the partner was not closed out — run again" : null) },
+        : !r.ok && r.refused && SPHERE_INTENT_BUSINESS_OUTCOMES.has(r.refused)
+          ? { status: "skipped", outcome: r.refused, error: r.reason ?? null }
+          : { status: "failed", outcome: r.refused ?? (r.ok ? "partner_not_retired" : "failed"), error: r.reason ?? (r.ok ? "the partner was not closed out — run again" : null) },
       replay: (claim) => {
         if (claim.kind === "refused") return { ...base, intent, refused: "ledger_refused", reason: `the action ledger refused the claim (${claim.error}) — nothing recorded (fail closed)` }
         if (claim.kind === "in_flight") return { ...base, intent, refused: "in_flight", reason: "this partner's intent is being recorded right now — not recorded twice" }

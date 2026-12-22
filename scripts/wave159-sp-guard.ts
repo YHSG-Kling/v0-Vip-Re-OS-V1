@@ -957,6 +957,98 @@ async function main() {
       && /commissionSplitPercentage: !pSphere && pSplit/.test(refPg) && /referralFeeFlat: !pSphere && pFlat/.test(refPg) && /\{!pSphere && \(<>/.test(refPg) && /agreementTypesForPartnerType\(pType\)\.map/.test(refPg))
   }
 
+  console.log("\n[N · INDEPENDENT REVIEW P2-1..P2-3 (lane FX-B) — each case written failing first, then fixed]")
+  {
+    const rr = await import("../lib/referrals/referral-record")
+    const PN = { fee: "00000000-0000-4000-8000-0000000db001", feeB: "00000000-0000-4000-8000-0000000db002", clean: "00000000-0000-4000-8000-0000000db003", cleanB: "00000000-0000-4000-8000-0000000db004",
+      sph: "00000000-0000-4000-8000-0000000db005", insp: "00000000-0000-4000-8000-0000000db006", agentP: "00000000-0000-4000-8000-0000000db007", feeC: "00000000-0000-4000-8000-0000000db008", orphan: "00000000-0000-4000-8000-0000000db009" }
+    const mk = () => sp2World({
+      user_role_assignments: [],
+      referral_partners: [
+        { id: PN.fee, brokerage_id: A, agent_id: AGENT_A, partner_name: "Fee Other", partner_type: "other", agreement_type: "one_way", referral_fee_flat: 300, commission_split_percentage: null, email: "fee@x.test", active: true, vendor_id: null, notes: null },
+        { id: PN.feeB, brokerage_id: A, agent_id: AGENT_A, partner_name: "Fee Other Two", partner_type: "other", agreement_type: "one_way", referral_fee_flat: null, commission_split_percentage: 20, email: "fee2@x.test", active: true, vendor_id: null, notes: null },
+        { id: PN.feeC, brokerage_id: A, agent_id: AGENT_A, partner_name: "Fee Other Three", partner_type: "other", agreement_type: "one_way", referral_fee_flat: 150, commission_split_percentage: null, email: "fee3@x.test", active: true, vendor_id: null, notes: null },
+        { id: PN.clean, brokerage_id: A, agent_id: AGENT_A, partner_name: "Clean Other", partner_type: "other", agreement_type: null, referral_fee_flat: null, commission_split_percentage: null, email: "clean@x.test", active: true, vendor_id: null, notes: null },
+        { id: PN.cleanB, brokerage_id: A, agent_id: AGENT_A, partner_name: "Clean Other Two", partner_type: "other", agreement_type: null, referral_fee_flat: null, commission_split_percentage: null, email: "clean2@x.test", active: true, vendor_id: null, notes: null },
+        { id: PN.sph, brokerage_id: A, agent_id: AGENT_A, partner_name: "Sal Sphere", partner_type: "sphere", agreement_type: "informal", email: "sal@example.test", phone: null, active: true, vendor_id: null, notes: null },
+        { id: PN.insp, brokerage_id: A, agent_id: AGENT_A, partner_name: "Ike Inspect", company_name: "Ike Inspections", partner_type: "home_inspector", agreement_type: null, email: "ike@inspect.test", active: true, vendor_id: null, notes: null },
+        { id: PN.agentP, brokerage_id: A, agent_id: AGENT_A, partner_name: "Ada Agent", company_name: "Other Realty", partner_type: "real_estate_agent", agreement_type: null, email: "ada@other.test", active: true, vendor_id: null, user_id: null, notes: null },
+        { id: PN.orphan, brokerage_id: A, agent_id: AGENT_AX, partner_name: "Orla Orphan", partner_type: "sphere", agreement_type: "informal", email: "orla@example.test", phone: null, active: true, vendor_id: null, notes: null },
+      ],
+    })
+    // ── P2-1 — the RESPA fee check on the retype and on the promotion ────────────────────────────────────────────────────
+    {
+      const svc = mk()
+      G.__SP.svc = svc; G.__SP.staff = { ...STAFF_A, userType: "agent" }
+      const before = JSON.stringify(rows(svc, "referral_partners").find((p) => p.id === PN.fee))
+      const u = await quiet(() => caught(actions.updatePartner({ partnerId: PN.fee, partnerType: "title_company" })))
+      const blocks = () => rows(svc, "compliance_events").filter((e) => JSON.stringify(e).includes("RESPA_VIOLATION_SETTLEMENT_REFERRAL"))
+      check("P2-1 NEGATIVE (updatePartner): retyping an 'other' partner that CARRIES a flat referral fee into a title company is REFUSED with the RESPA notice — the row unchanged, the block on the compliance ledger",
+        !u.ok && /RESPA/.test(String(u.e?.message)) && JSON.stringify(rows(svc, "referral_partners").find((p) => p.id === PN.fee)) === before && blocks().length >= 1, { e: u.e?.message, blocks: blocks().length })
+      const nV = rows(svc, "vendors").length
+      const pr = await quiet(() => actions.promotePartnerToVendor({ partnerId: PN.feeB, category: "appraiser" }))
+      check("P2-1 NEGATIVE (promotePartnerToVendor): promoting a partner that carries a commission split onto an APPRAISER vendor is REFUSED with the RESPA notice — no vendors row, no link",
+        !pr.success && /RESPA/.test(String(pr.error)) && rows(svc, "vendors").length === nV && rows(svc, "referral_partners").find((p) => p.id === PN.feeB)!.vendor_id === null, pr)
+      const pr2 = await quiet(() => actions.promotePartnerToVendor({ partnerId: PN.feeC, category: "surveyor" }))
+      check("P2-1 NEGATIVE: …and a flat fee onto a SURVEYOR vendor, the same", !pr2.success && /RESPA/.test(String(pr2.error)) && rows(svc, "vendors").length === nV, pr2)
+      const u2 = await quiet(() => caught(actions.updatePartner({ partnerId: PN.clean, partnerType: "title_company" })))
+      const pr3 = await quiet(() => actions.promotePartnerToVendor({ partnerId: PN.cleanB, category: "appraiser" }))
+      check("P2-1 POSITIVE CONTROL: the SAME retype and the SAME promotion of a partner carrying NO fee go through (the gate refuses the fee, not the type)",
+        u2.ok && rows(svc, "referral_partners").find((p) => p.id === PN.clean)!.partner_type === "title_company" && pr3.success && rows(svc, "vendors").some((v) => v.id === pr3.vendorId && v.category === "appraiser"), { u2: u2.e?.message, pr3 })
+      const u3 = await quiet(() => caught(actions.updatePartner({ partnerId: PN.feeC, partnerType: "contractor" })))
+      check("P2-1 CONTROL: a fee-carrying partner retyped to a NON-settlement type (contractor) is allowed — RESPA §8 is the settlement-service rule", u3.ok && rows(svc, "referral_partners").find((p) => p.id === PN.feeC)!.partner_type === "contractor", u3.e?.message)
+    }
+    // ── P2-2 — business-outcome refusals do not burn the ledger's failure cap ───────────────────────────────────────────
+    {
+      const svc = mk()
+      // The live column DEFAULT (read 2026-12-22: agent_action_ledger.attempts default 1, NOT NULL) — memSupabase applies no
+      // defaults, so the ledger's re-claim (`.eq("attempts", n)`) is driven against the value the database would hold.
+      const from0 = svc.from.bind(svc)
+      ;(svc as any).from = (t: string) => { const b: any = from0(t); if (t === "agent_action_ledger") { const ins = b.insert.bind(b); b.insert = (p: any, o?: any) => ins(Array.isArray(p) ? p.map((r: any) => ({ attempts: 1, ...r })) : { attempts: 1, ...p }, o) } return b }
+      G.__SP.svc = svc
+      const say = () => quiet(() => rr.recordSpherePartnerIntent(svc as never, { brokerageId: A, partnerId: PN.orphan, intent: "buyer", enteredByUserId: "u-a1", inquiryChannel: null }, { captureEffects: { notify: (async () => {}) as never, enrich: async () => {} } } as never))
+      const tries = [] as Array<Awaited<ReturnType<typeof say>>>
+      for (let i = 0; i < 4; i++) tries.push(await say())
+      const led = rows(svc, "agent_action_ledger").filter((r) => r.action === "referral.sphere_intent.record")
+      check("P2-2: FOUR attempts with the keeping agent's seat inactive are each the inactive_seat exception (never loop_stopped) — the ledger row settles 'skipped' (a business outcome, not a failure)",
+        tries.every((t) => !t.ok && t.refused === "inactive_seat") && led.length === 1 && led[0].status === "skipped" && led[0].outcome !== "loop_stopped", { refused: tries.map((t) => t.refused), led: led.map((r) => [r.status, r.outcome, r.attempts]) })
+      const seat = rows(svc, "agents").find((a) => a.id === AGENT_AX)!
+      seat.is_active = true; seat.status = "active"
+      const after = await say()
+      check("P2-2 POSITIVE: the SAME partner after the seat is reactivated SUCCEEDS — a contact of the keeping agent, the partner closed out, the ledger executed",
+        after.ok && !!after.contactId && rows(svc, "contacts").find((c) => c.id === after.contactId)?.agent_id === AGENT_AX && rows(svc, "referral_partners").find((p) => p.id === PN.orphan)!.active === false
+        && rows(svc, "agent_action_ledger").filter((r) => r.action === "referral.sphere_intent.record")[0]?.status === "executed", { after, led: rows(svc, "agent_action_ledger").filter((r) => r.action === "referral.sphere_intent.record") })
+      check("P2-2 POSITIVE CONTROL: a real FAILURE still counts toward the cap — the ledger's own rule is unchanged (a 'failed' row at the cap is refused loop_stopped)",
+        /LEDGER_FAILURE_LOOP_CAP = 3/.test(code("lib/kernel/action-ledger.ts")) && /entry\.status === "failed" && \(entry\.attempts \?\? 1\) >= LEDGER_FAILURE_LOOP_CAP/.test(code("lib/kernel/action-ledger.ts")))
+    }
+    // ── P2-3 — the keeping agent or a tenant admin, before the service client acts ──────────────────────────────────────
+    {
+      const svc = mk()
+      G.__SP.svc = svc
+      const STAFF_A2 = { isAuthenticated: true, userId: "u-a2", agentId: AGENT_A2, brokerageId: A, userType: "agent" }
+      G.__SP.staff = STAFF_A2
+      const snap = () => JSON.stringify({ c: rows(svc, "contacts").length, v: rows(svc, "vendors").length, rr: rows(svc, "raw_recruit_prospects").length, r: rows(svc, "recruits").length, l: rows(svc, "agent_action_ledger").length, p: rows(svc, "referral_partners").map((p) => [p.id, p.active, p.vendor_id]) })
+      const s0 = snap()
+      const i1 = await quiet(() => actions.recordSpherePartnerIntentAction({ partnerId: PN.sph, intent: "buyer" }))
+      const i2 = await quiet(() => actions.promotePartnerToVendor({ partnerId: PN.insp }))
+      const i3 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: PN.agentP }))
+      check("P2-3 NEGATIVE: agent B (a staff seat in the SAME tenant, not an admin) acting on agent A's sphere partner / bench inspector / agent partner is REFUSED in words — nothing written (no contact, vendor, intake, recruit, ledger row)",
+        !i1.success && !i2.success && !i3.success && [i1, i2, i3].every((r) => /keeps this partner|brokerage admin/.test(String(r.error))) && snap() === s0, { i1, i2, i3 })
+      G.__SP.staff = { ...STAFF_A2, userType: "broker" }
+      const i4 = await quiet(() => actions.promotePartnerToVendor({ partnerId: PN.insp }))
+      check("P2-3 POSITIVE: the same seat as a TENANT ADMIN (user_type broker — TENANT_ADMIN_USER_TYPES) may act", i4.success && rows(svc, "vendors").some((v) => v.id === i4.vendorId), i4)
+      G.__SP.staff = STAFF_A2
+      ;(svc.tables.user_role_assignments as Row[]).push({ id: "ura-1", user_id: "u-a2", role: "admin", brokerage_id: A } as Row)
+      const i5 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: PN.agentP }))
+      check("P2-3 POSITIVE: …and so may an agent holding an admin GRANT on this tenant (the grant half of the tenant-admin rule)", i5.success && !!i5.recruitId, i5)
+      ;(svc.tables.user_role_assignments as Row[]).length = 0
+      G.__SP.staff = { ...STAFF_A, userType: "agent" }
+      const i6 = await quiet(() => actions.recordSpherePartnerIntentAction({ partnerId: PN.sph, intent: "buyer" }))
+      check("P2-3 POSITIVE CONTROL: the KEEPING agent records their own sphere partner's intent", i6.success && !!i6.contactId, i6)
+      G.__SP.staff = STAFF_A
+    }
+  }
+
   console.log("\n[E · CENSUS over comment-stripped lib/ + app/ — one partner insert, no partner-tag writer, one carry, every door routed]")
   const files = [...walk("lib"), ...walk("app")]
   // E1: no door writes the 'referral_partner' TAG onto a row. (Strings kept: the literal IS the token; comments stripped.)
