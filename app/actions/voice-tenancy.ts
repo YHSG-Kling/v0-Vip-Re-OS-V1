@@ -176,15 +176,29 @@ export async function startTelephoneConnectAction(input: TelephoneScopeInput): P
   if (!owner) return { ok: false, error: "Choose the team to connect. Nothing was changed." }
   const allowed = await authorizeTelephoneOwner(createServiceClient(), sess.s, owner)
   if (!allowed.ok) return allowed
-  const { randomBytes } = await import("node:crypto")
-  const nonce = randomBytes(24).toString("base64url")
-  const state = issueConnectState({ userId: sess.s.userId, brokerageId: sess.s.brokerageId, owner, nonce })
-  if (!state) return { ok: false, error: "Telephone connections cannot be signed right now (the platform signing key is not configured). Nothing was changed." }
-  const { cookies } = await import("next/headers")
-  ;(await cookies()).set(TWILIO_CONNECT_NONCE_COOKIE, nonce, {
-    httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: TWILIO_CONNECT_AUTHORIZE_PATH, maxAge: TWILIO_CONNECT_STATE_TTL_SECONDS,
-  })
-  return { ok: true, url: twilioConnectAuthorizeUrl(appSid, state) }
+  // Who began connecting which owner's outside account leaves evidence (law 5) — the credential itself is written, and ledgered,
+  // only when Twilio returns to the OAuth door (platform.telephone_connection.connect). Never the SID, never the nonce.
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const done = await ledgerSessionAction(
+    {
+      brokerageId: sess.s.brokerageId, action: "platform.telephone_connection.start", actor: { type: "user", userId: sess.s.userId },
+      subject: { type: "provider_credential", ref: "phone:twilio_connect" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
+      detail: { owner_type: owner.type },
+    },
+    async (): Promise<{ ok: true; url: string } | { ok: false; error: string }> => {
+      const { randomBytes } = await import("node:crypto")
+      const nonce = randomBytes(24).toString("base64url")
+      const state = issueConnectState({ userId: sess.s.userId, brokerageId: sess.s.brokerageId, owner, nonce })
+      if (!state) return { ok: false, error: "Telephone connections cannot be signed right now (the platform signing key is not configured). Nothing was changed." }
+      const { cookies } = await import("next/headers")
+      ;(await cookies()).set(TWILIO_CONNECT_NONCE_COOKIE, nonce, {
+        httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: TWILIO_CONNECT_AUTHORIZE_PATH, maxAge: TWILIO_CONNECT_STATE_TTL_SECONDS,
+      })
+      return { ok: true, url: twilioConnectAuthorizeUrl(appSid, state) }
+    },
+  )
+  if ("ok" in done) return done
+  return { ok: false, error: done.error ?? "The Telephone connection could not be started. Nothing was changed." }
 }
 
 export interface TelephoneControlView {

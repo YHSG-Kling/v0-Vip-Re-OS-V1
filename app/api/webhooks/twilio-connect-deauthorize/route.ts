@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { validateTwilioSignature } from "@/lib/voice/twilio-voice"
 import { revokeTelephoneConnection, twilioConnectAppSid, TWILIO_CONNECT_DEAUTHORIZE_PATH } from "@/lib/voice/twilio-tenancy"
+import { withActionLedger, doorTrust } from "@/lib/kernel/action-ledger"
 
 export const dynamic = "force-dynamic"
 
@@ -27,10 +28,36 @@ async function handle(request: NextRequest, fields: Record<string, string>, sign
   }
   if (fields.ConnectAppSid !== appSid) return new NextResponse("not our connect app", { status: 403 })
   const svc = createServiceClient()
-  const res = await revokeTelephoneConnection(svc, { accountSid: String(fields.AccountSid ?? ""), connectAppSid: appSid })
-  // A refused write answers 500 so Twilio retries; a callback for an account we never stored is answered 200 (nothing to do).
-  if (!res.ok) return new NextResponse("not recorded", { status: 500 })
-  return NextResponse.json({ ok: true, revoked: res.revoked })
+  const accountSid = String(fields.AccountSid ?? "")
+  // A revocation is a consequential write and leaves evidence (law 5), ONE ledger row per tenant whose connection this ends —
+  // the provider (signature-verified) initiated it, nothing else decided it, and what happened is recorded. Never the SID.
+  // The tenants are read first: the ledger is tenant-scoped, and one Twilio account can be connected in more than one.
+  const { data: owners, error: readErr } = await svc.from("platform_credentials").select("brokerage_id")
+    .eq("platform", "twilio_byo").eq("account_id", accountSid).eq("is_active", true)
+  if (readErr) return new NextResponse("not recorded", { status: 500 })
+  const tenants = [...new Set(((owners ?? []) as Array<{ brokerage_id: string | null }>).map((o) => o.brokerage_id).filter((b): b is string => !!b))]
+  let revoked = 0
+  for (const brokerageId of tenants) {
+    const res = await withActionLedger(
+      {
+        brokerageId, action: "platform.telephone_connection.revoke", actor: { type: "system" }, ...doorTrust("signature_verified_provider"),
+        subject: { type: "provider_credential", ref: "phone:twilio_connect" }, reasonCode: "PROVIDER_DEAUTHORIZED", riskClass: "LOW_RISK_WRITE",
+        systemSource: "twilio_connect_deauthorize",
+      },
+      () => revokeTelephoneConnection(svc, { accountSid, connectAppSid: appSid, brokerageId }),
+      {
+        settle: (r) => r.ok
+          ? { status: "executed", outcome: r.revoked > 0 ? "revoked" : "nothing_active", provider: "twilio" }
+          : { status: "failed", outcome: "write_refused", provider: "twilio", error: r.error },
+        replay: (claim) => ({ ok: false as const, error: claim.kind === "refused" ? claim.error : `an earlier revocation is ${claim.kind}` }),
+      },
+    )
+    // A refused write answers 500 so Twilio retries (the revoke only touches rows still active, so a retry is safe).
+    if (!res.ok) return new NextResponse("not recorded", { status: 500 })
+    revoked += res.revoked
+  }
+  // A callback for an account we never stored is answered 200 (nothing to do).
+  return NextResponse.json({ ok: true, revoked })
 }
 
 const canonical = () => `${(process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "")}${TWILIO_CONNECT_DEAUTHORIZE_PATH}`

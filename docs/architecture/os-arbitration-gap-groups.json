@@ -1,7 +1,7 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3092,
+  "working": 3099,
   "owner-held": 68,
   "missing": 58
  },
@@ -170,15 +170,17 @@
    ]
   },
   "autonomousConsequentialWithoutRecovery": {
-   "rows": 0,
-   "withoutOwnPathRecovery": 324,
+   "rows": 1,
+   "withoutOwnPathRecovery": 325,
    "boundByRule": 324,
    "boundByKind": {
     "kernel_event": 198,
     "manager_signal": 123,
     "orchestrator_event": 3
    },
-   "noRetryPathByKind": {},
+   "noRetryPathByKind": {
+    "webhook": 1
+   },
    "survivors": [
     {
      "kind": "manager_signal",

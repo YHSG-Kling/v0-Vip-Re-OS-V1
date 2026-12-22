@@ -525,7 +525,7 @@
 | `/dashboard/cma` | none in a menu (linked from inside a page) | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — redirect | redirect |
 | `/dashboard/cma/[cmaId]` | none in a menu (linked from inside a page) | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — notFound() | needs a fixture id |
 | `/dashboard/listing-appointments/[runId]` | none in a menu (linked from inside a page) | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — notFound() | needs a fixture id |
-| `/dashboard/listings` | agent | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | planned: `listings` |
+| `/dashboard/listings` | agent | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — tenant-admin gate | planned: `listings` |
 | `/dashboard/listings/[id]` | agent | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — redirect | redirect |
 | `/dashboard/listings/[id]/cma` | agent | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — notFound() | needs a fixture id |
 | `/dashboard/listings/[id]/compliance-review` | agent | **no** — no empty branch found | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | needs a fixture id |
@@ -538,7 +538,7 @@
 | `/dashboard/listings/[id]/open-house` | agent | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — notFound() | needs a fixture id |
 | `/dashboard/listings/[id]/seller-updates` | agent | yes — empty-state copy | **no** — boundary only (/dashboard/error.tsx) | yes — redirect | needs a fixture id |
 | `/dashboard/listings/[id]/share` | agent | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | **no** — no gate found in the page or its layouts | needs a fixture id |
-| `/dashboard/listings/[id]/showings` | agent | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — notFound() | planned: `canary-control` |
+| `/dashboard/listings/[id]/showings` | agent | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — tenant-admin gate | planned: `canary-control` |
 | `/dashboard/listings/ai-pricing` | agent | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/listings/analytics` | agent | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/listings/health` | agent | **no** — no empty branch found | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
@@ -718,7 +718,7 @@
 | `/academy` | agent, team lead | yes — shared empty state | yes — in-page (boundary /error.tsx) | **no** — no gate found in the page or its layouts | planned: `academy` |
 | `/academy/module/[id]` | none in a menu (linked from inside a page) | **no** — no empty branch found | **no** — boundary only (/error.tsx) | yes — redirect | needs a fixture id |
 | `/dashboard/challenges` | agent | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
-| `/dashboard/coaching` | agent, team lead | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | planned: `coaching` |
+| `/dashboard/coaching` | agent, team lead | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — tenant-admin gate | planned: `coaching` |
 | `/dashboard/coaching/practice` | agent, team lead | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/coaching/sessions` | agent, team lead | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/education` | broker, brokerage admin | **no** — no empty branch found | yes — in-page (boundary /dashboard/error.tsx) | yes — RoleGateNotice | capturable |
