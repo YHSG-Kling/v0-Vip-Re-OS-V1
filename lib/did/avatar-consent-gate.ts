@@ -44,9 +44,10 @@
  * lib/providers/dispatch.ts's dispatchVideoViaDID — the ISA outreach path)
  * call `requireConsentForVideoAvatarSource` before they submit, and refuse
  * (same 428/"needs_consent" shape create-avatar already uses) when no
- * verified consent exists for the agent. A PHOTO source (`consentRequiredFor
- * ("photo") === false`, lib/did/contract.ts:280-282) is unaffected — this
- * gate only fires for a VIDEO-shaped source URL, detected with the ONE
+ * verified consent exists for the agent. A PHOTO source is unaffected HERE —
+ * this gate only fires for a VIDEO-shaped source URL (a photo TWIN records
+ * consent at its create door since wave 159 round QZ, lane VT —
+ * consentRequiredFor is true for both kinds), detected with the ONE
  * extension predicate the repo already trusts for this question
  * (lib/video/broll-url.ts::isVideoUrl — "the most a syntactic check can
  * offer", stated there and true here too).
@@ -57,6 +58,7 @@
 import "server-only"
 import { findVerifiedConsent } from "./consent"
 import { isVideoUrl } from "@/lib/video/broll-url"
+import { consentRequiredFor } from "./contract"
 
 type AnyClient = { from: (t: string) => any }
 
@@ -72,34 +74,37 @@ export type VideoAvatarConsentCheck =
   | { ok: false; refusal: VideoAvatarConsentRefusal }
 
 const NO_CONSENT_MESSAGE =
-  "This agent's avatar source is a recorded video clip, and D-ID requires a " +
-  "verified on-camera consent statement (the three-word passcode read aloud) " +
-  "before a video can be used to drive a talking avatar. Record consent in " +
-  "Settings → Voice & Avatar, or switch to a photo-sourced avatar."
+  "This agent's face needs a verified on-camera consent statement (the " +
+  "three-word passcode read aloud) before a photo or a video of them can drive " +
+  "a talking avatar. Record consent in Twin Studio."
 
 const NO_IDENTITY_MESSAGE =
-  "Video-sourced avatar render refused — no agent identity was available to " +
-  "check consent against. Fail-closed: an unverifiable consent state is " +
-  "treated as unconsented, never as consented."
+  "Avatar render refused — no agent identity was available to check consent " +
+  "against. Fail-closed: an unverifiable consent state is treated as " +
+  "unconsented, never as consented."
 
 /**
- * Gate a talking-avatar submission whose source is a VIDEO url. Returns
- * `{ok:true}` immediately for a photo/non-video source (no consent
- * requirement — consentRequiredFor("photo") is false) or a resolved D-ID
- * `actorId`/V4 `avatar_id` path (those already went through
- * app/api/did/create-avatar's own gate when the avatar was minted).
+ * Gate a talking-avatar submission whose source is the agent's own PHOTO or VIDEO url (the name predates photo coverage;
+ * kept so its three callers do not move). Returns `{ok:true}` immediately with no source url, or for a resolved D-ID
+ * `actorId`/V4 `avatar_id` path (those went through app/api/did/create-avatar's own gate, which refuses either kind
+ * without consent, when the avatar was minted) — an AI stock presenter is such a path and is never the agent.
  *
  * `sourceUrl` is the resolved avatar source URL the caller is about to hand
  * D-ID (never the raw column — callers already merge did_video_url /
  * did_photo_url before this point, so this function never re-derives which
- * column won; it only asks "does THIS url look like a video").
+ * column won; it only asks whether THIS url is a video or a photo, and lib/did/contract.ts consentRequiredFor answers both).
  */
 export async function requireConsentForVideoAvatarSource(
   svc: AnyClient,
   agentId: string | null,
   sourceUrl: string | null | undefined,
 ): Promise<VideoAvatarConsentCheck> {
-  if (!sourceUrl || !isVideoUrl(sourceUrl)) return { ok: true }
+  if (!sourceUrl) return { ok: true }
+  // Wave 159 round QZ: the ONE rule (lib/did/contract.ts consentRequiredFor) now covers a PHOTO source too — owner: "a twin
+  // needs consent first". Before, a photo url passed here unchecked, so a raw agent_voice_profiles.did_photo_url (written
+  // with no consent step) drove a talking face. Live held 0 avatar assets and 0 photo urls when this landed, so no agent's
+  // existing reels pause.
+  if (!consentRequiredFor(isVideoUrl(sourceUrl) ? "video" : "photo")) return { ok: true }
 
   if (!agentId) {
     return {

@@ -33,14 +33,14 @@ export default async function PhoneSettingsPage() {
                 {!status.ok
                   ? "Optional: use a phone provider account you already have."
                   : status.scope === "agent"
-                    ? "Optional: use your own phone provider account. When connected, your calls and texts go out on it instead of the brokerage's line."
-                    : "Optional: use the brokerage's own phone provider account. When connected, it replaces the platform-provided line for the whole brokerage."}
+                    ? "Optional: use your own Telnyx or Bandwidth account for texts. When connected, your texts go out on it instead of the brokerage's line."
+                    : "Optional: use the brokerage's own Telnyx or Bandwidth account for texts. When connected, it replaces the platform-provided line for texts across the brokerage."}
               </p>
             </div>
             {!status.ok ? (
               <div role="alert" className="text-sm text-vip-caution">{status.error}</div>
             ) : (
-              <PhoneConnectForm connected={status.connected} />
+              <PhoneConnectForm connected={status.connected} scope={status.scope} />
             )}
           </section>
         }

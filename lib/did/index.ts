@@ -413,9 +413,9 @@ export async function generateVideo(
 
   // ── VIDEO-SOURCED AVATAR CONSENT GATE (wave 72D — see lib/did/avatar-
   // consent-gate.ts's header for the full gap this closes) ──────────────────
-  // A no-op for a photo source or a resolved actor_id/V4 avatar_id (those
-  // already passed app/api/did/create-avatar's own consent gate when minted);
-  // it only fires when `avatarSrc.sourceUrl` looks like a video AND this
+  // A no-op for a resolved actor_id/V4 avatar_id (those passed
+  // app/api/did/create-avatar's own consent gate when minted); it fires when
+  // `avatarSrc.sourceUrl` is the agent's photo OR video (round QZ) AND this
   // agent has no verified `agent_did_consents` row. Refused with the SAME
   // "needs_consent" shape app/api/did/create-avatar already returns, so a
   // caller that already understands that contract (or the generic

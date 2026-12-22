@@ -305,15 +305,89 @@ export interface TwinPresenterFacts {
   status: string
   approvalStatus: string
   voiceConsent?: string | null
+  /** Wave 159 round QZ, lane VT: the provider's on-camera consent behind the twin's FACE — the passcode read aloud on camera
+   *  (agent_did_consents, read by lib/did/consent.ts findVerifiedConsent; one per agent, so every twin of the agent carries the
+   *  same value). "verified" | "missing" | "unknown". Absent is NOT verified (fail closed): a twin built before the consent step
+   *  covered every kind (a PHOTO twin skipped it) is refused here until its owner records it. */
+  faceConsent?: string | null
 }
 export function twinPresenterReadiness(twins: ReadonlyArray<TwinPresenterFacts> | null): { ready: boolean; reason: string } {
   if (twins === null) return { ready: false, reason: "Your twin could not be checked right now, so it stays off until it can be." }
   if (twins.length === 0) return { ready: false, reason: "You have no twin yet. Set one up in Twin Studio, starting with your recorded consent." }
-  const made = twins.filter((t) => t.status === "ready" && t.approvalStatus === "approved")
-  if (made.length === 0) return { ready: false, reason: "Your twin is still being made or is waiting for approval." }
+  const built = twins.filter((t) => t.status === "ready" && t.approvalStatus === "approved")
+  if (built.length === 0) return { ready: false, reason: "Your twin is still being made or is waiting for approval." }
+  // EVERY twin kind consents on camera before it is used (lane VT) — the same rule for photo and video; no second rule.
+  const made = built.filter((t) => t.faceConsent === "verified")
+  if (made.length === 0) {
+    if (built.some((t) => t.faceConsent === "unknown")) return { ready: false, reason: "Your consent could not be checked right now, so your twin stays off until it can be." }
+    return { ready: false, reason: "Your twin needs your recorded on-camera consent first. Record it in Twin Studio." }
+  }
   if (made.some((t) => t.voiceConsent === "live")) return { ready: true, reason: "Your twin is ready, and your recorded consent is on file." }
   if (made.some((t) => t.voiceConsent === "unknown")) return { ready: false, reason: "Your consent could not be checked right now, so your twin stays off until it can be." }
   return { ready: false, reason: "Your twin needs your recorded spoken consent first. Record it in Twin Studio." }
+}
+
+/**
+ * WHO IS ON CAMERA when a described video's host is "avatar" (wave 159 round QZ, lane VT — owner: "most videos will be done
+ * using ai with stock faces and voices or twin avatar"). The planner's host (HostKind "avatar") says THAT a presenter is on
+ * camera; this says WHO — the agent's twin, or an AI stock presenter. A subset of STUDIO_PRESENTER_MODES (one vocabulary with
+ * the Video Studio); a street interview is never a described video's host.
+ */
+export type OnCameraPresenter = Extract<StudioPresenterMode, "twin" | "ai_stock">
+
+/** The licensed stock catalog a stock presenter is drawn from (lib/video/assistant-options.ts — ASSISTANT_EXPRESSIVE_AVATARS,
+ *  D-ID's public V4 expressive presenters, and ASSISTANT_VOICE_OPTIONS, the stock voices). Passed in: this module stays pure. */
+export interface StockPresenterCatalog {
+  faces: ReadonlyArray<{ avatarId: string; label: string }>
+  voices: ReadonlyArray<{ voiceId: string; label: string }>
+}
+export type StockPresenterVerdict =
+  | { ready: true; faceId: string; voiceId: string; label: string; disclosure: string; reason: string }
+  | { ready: false; reason: string }
+
+/**
+ * THE AI STOCK PRESENTER (lane VT) — the render provider's own stock-presenter mode, reused: a D-ID public expressive presenter
+ * from the licensed catalog ("…@avt_…" ids render on D-ID's /expressives engine, lib/did/index.ts generateVideo), voiced by a
+ * stock voice. The catalog's first face and first voice — the same default the Video Studio picks (lib/video/video-staging.ts
+ * resolveStudioPresenters). BROADCAST marketing only (a video addressed to one person is fronted by the agent or their twin),
+ * never the agent, always disclosed as AI. PURE; the provider's own gates (likeness ownership, voice ownership, the paid door)
+ * still run inside generateVideo at render time.
+ */
+export function stockPresenterFor(catalog: StockPresenterCatalog, a: { broadcast: boolean }): StockPresenterVerdict {
+  if (!a.broadcast) return { ready: false, reason: "An AI stock presenter fronts broadcast marketing only. A video for one person is presented by the agent or their twin." }
+  const face = catalog.faces[0]
+  if (!face?.avatarId) return { ready: false, reason: "No licensed stock presenter is available right now." }
+  const voice = catalog.voices[0]
+  if (!voice?.voiceId) return { ready: false, reason: "No stock voice is available right now." }
+  return {
+    ready: true, faceId: face.avatarId, voiceId: voice.voiceId,
+    label: `${STUDIO_PRESENTER_LABEL.ai_stock} (${face.label}, voice ${voice.label})`,
+    disclosure: STUDIO_AI_PRESENTER_DISCLOSURE,
+    reason: "A licensed stock face and voice present it, labeled as AI. Never you, and never a real person.",
+  }
+}
+
+/** What a staged video records about its presenter (video_metadata.presenter), written at commission, read at render. */
+export interface StagedPresenter { mode: OnCameraPresenter; faceId?: string | null; voiceId?: string | null; disclosure?: string | null }
+
+/**
+ * CAPABILITY → ROUTER → PROVIDER for one presenter clip (LAW 3, lane VT). The caller asks for the CAPABILITY (a talking presenter
+ * clip — provider type "video"); the ROUTER names the vendor (the kernel registry, lib/kernel/providers.ts — "video" is a
+ * platform-only type whose answer is D-ID, or "upload" for footage a person supplied); only then is the PROVIDER asked
+ * (lib/did generateVideo — the gateway, the likeness and voice gates, the paid door). "upload" renders no presenter, so the clip
+ * is refused with its reason and the provider is never called. The router and the provider are injected: the render worker
+ * (app/api/cron/director-reel-render) wires the real ones; a guard wires stubs. Never throws for a router failure — it refuses.
+ */
+export async function routePresenterClip<R>(deps: {
+  route: (capability: "video") => Promise<string>
+  render: (provider: "did") => Promise<R>
+}): Promise<{ ok: true; provider: "did"; result: R } | { ok: false; provider: string | null; reason: string }> {
+  let provider: string
+  try { provider = await deps.route("video") } catch (e) {
+    return { ok: false, provider: null, reason: `the video provider could not be chosen (${e instanceof Error ? e.message : String(e)}) — nothing was rendered` }
+  }
+  if (provider !== "did") return { ok: false, provider, reason: `the video provider is "${provider}", which renders no presenter — nothing was rendered` }
+  return { ok: true, provider: "did", result: await deps.render("did") }
 }
 
 /** Who fronts the video, as the I/O half resolved it (checkTwinGrant for a twin or a stock voice; releases for street interviews). */

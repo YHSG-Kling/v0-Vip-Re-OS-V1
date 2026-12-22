@@ -17,6 +17,7 @@
     "app/components/dashboard/listings/showings/feedback-summary-panel.tsx": 1,
     "app/components/features/portal/base/PortalNav.tsx": 1,
     "app/components/features/video/VideosDashboard.tsx": 1,
+    "app/components/layout/sidebar.tsx": 1,
     "app/components/leads/LeadStatusBadge.tsx": 1,
     "app/components/portal/FitBadge.tsx": 1,
     "app/components/shared/ManagerChip.tsx": 2,
@@ -670,7 +671,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14767,
+  "census": 14770,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -1918,7 +1919,7 @@
     "app/components/layout/mobile-bottom-nav.tsx": 1,
     "app/components/layout/plain-label.ts": 4,
     "app/components/layout/shell-context.tsx": 2,
-    "app/components/layout/sidebar.tsx": 1,
+    "app/components/layout/sidebar.tsx": 2,
     "app/components/layout/tos-reacceptance-banner.tsx": 1,
     "app/components/layout/unified-inbox-slideout.tsx": 1,
     "app/components/layout/user-menu.tsx": 1,
@@ -5134,7 +5135,7 @@
     "lib/video/listing-promo-reactor.ts": 1,
     "lib/video/living-video-sweep.ts": 2,
     "lib/video/living-video.ts": 6,
-    "lib/video/media-variant-contract.ts": 8,
+    "lib/video/media-variant-contract.ts": 10,
     "lib/video/memory-video-composition.ts": 7,
     "lib/video/memory-video-gate.ts": 5,
     "lib/video/memory-video-render.ts": 1,
@@ -11617,6 +11618,7 @@
       "useShell"
     ],
     "app/components/layout/sidebar.tsx": [
+      "sidebarItemsShownOnPage",
       "Sidebar"
     ],
     "app/components/layout/tos-reacceptance-banner.tsx": [
@@ -28400,6 +28402,8 @@
       "mediaEgressVerdict",
       "planPlacementSet",
       "twinPresenterReadiness",
+      "stockPresenterFor",
+      "routePresenterClip",
       "planVideoStudio",
       "validateStudioCut",
       "studioCutOf"

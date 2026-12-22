@@ -76,10 +76,12 @@ export async function getVoiceUsageAction(month?: string): Promise<
 }
 
 /** Whether BYO Twilio is currently configured for this brokerage — the read the
- *  settings card needs so it can say "connected" without ever handing the auth
- *  token back to the browser. Only the SID (a public identifier) is returned. */
+ *  settings card needs so it can say "connected" without ever handing a
+ *  credential back to the browser. Wave 159 round QZ (lane VT): only the LAST
+ *  FOUR of the Account SID leave the server (the card shows that one is saved,
+ *  and which); the full SID and the token never do. */
 export async function getTwilioByoStatusAction(): Promise<
-  { ok: true; configured: boolean; accountSid: string | null } | { ok: false; error: string }
+  { ok: true; configured: boolean; accountSidLast4: string | null } | { ok: false; error: string }
 > {
   // READ — status only; the auth token is never echoed on any grant.
   const auth = await requireBrokerageAdmin("read")
@@ -97,8 +99,8 @@ export async function getTwilioByoStatusAction(): Promise<
   return {
     ok: true,
     configured: Boolean(data?.is_active && data?.account_id),
-    // NEVER access_token. The SID is the only half safe to echo back.
-    accountSid: (data?.account_id as string | null) ?? null,
+    // NEVER access_token, and never the whole SID — its last four say which account is saved.
+    accountSidLast4: typeof data?.account_id === "string" && data.account_id.length >= 4 ? data.account_id.slice(-4) : null,
   }
 }
 

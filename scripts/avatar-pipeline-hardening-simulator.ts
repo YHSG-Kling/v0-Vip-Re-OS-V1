@@ -1335,8 +1335,12 @@ function sideDoorSection() {
   const gate = readStripped("lib/did/avatar-consent-gate.ts")
   check("the gate module exists and exports requireConsentForVideoAvatarSource",
     /export async function requireConsentForVideoAvatarSource/.test(gate))
-  check("the gate is a no-op for anything that doesn't look like a video url (isVideoUrl false-branch returns ok:true)",
-    /if \(!sourceUrl \|\| !isVideoUrl\(sourceUrl\)\) return \{ ok: true \}/.test(gate))
+  // Wave 159 round QZ: the gate covers the agent's PHOTO too (owner: "a twin needs consent first"; lib/did/contract.ts
+  // consentRequiredFor is true for both kinds). Before, this pinned the photo bypass — a photo url returned ok:true unchecked.
+  check("the gate asks the ONE consent rule for a photo and a video source alike (lib/did/contract.ts consentRequiredFor)",
+    /consentRequiredFor\(isVideoUrl\(sourceUrl\) \? "video" : "photo"\)/.test(gate))
+  check("the photo bypass is gone — no isVideoUrl false-branch returns ok:true before the rule is asked",
+    !/!isVideoUrl\(sourceUrl\)\) return \{ ok: true \}/.test(gate))
   check("the gate FAILS CLOSED on an unresolvable agent identity — never treated as 'skip the check'",
     /if \(!agentId\) \{/.test(gate) && /ok: false/.test(gate))
   check("the gate reads the SAME verified-consent table create-avatar's own gate reads (findVerifiedConsent, not a second resolver)",
@@ -1398,8 +1402,10 @@ function sideDoorSection() {
   check("dispatchVideoViaDID imports and calls requireConsentForVideoAvatarSource",
     /await import\("@\/lib\/did\/avatar-consent-gate"\)/.test(dispatch) &&
     /requireConsentForVideoAvatarSource\(supabase, agentRecordId, sourceUrl\)/.test(dispatch))
-  check("...gated on isVideoSource AND NOT a V4 expressive presenter (a V4 avatar_id was already consent-checked at create-avatar mint time)",
-    /if \(isVideoSource && presenterTypeForTwin\(didProfile\.did_avatar_id\) !== "expressive"\) \{/.test(dispatch))
+  // Wave 159 round QZ: the photo source is gated too (it was skipped by an `isVideoSource &&` prefix).
+  check("...gated on every non-V4 source, photo and video alike (a V4 avatar_id was already consent-checked at create-avatar mint time)",
+    /if \(presenterTypeForTwin\(didProfile\.did_avatar_id\) !== "expressive"\) \{/.test(dispatch) &&
+    !/if \(isVideoSource && presenterTypeForTwin\(didProfile\.did_avatar_id\)/.test(dispatch))
   check("...and the check runs BEFORE the ElevenLabs TTS call (convertSpeech) — a refused render must not still spend TTS cost",
     (() => {
       const gateIdx = dispatch.indexOf("requireConsentForVideoAvatarSource(supabase")

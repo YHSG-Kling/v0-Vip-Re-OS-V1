@@ -429,7 +429,7 @@ export async function getMessageThread(conversationId: string) {
             contact_id: convo.contact_id,
             type: "voice",
             direction: c.direction ?? "inbound",
-            sender_type: "ai_assistant",
+            sender_type: "ai",
             subject: "Call transcript",
             body,
             content: body,

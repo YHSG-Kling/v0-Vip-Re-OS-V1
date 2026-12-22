@@ -122,7 +122,21 @@ export async function GET(request: Request) {
 
       const { resolveAgentPresenterMedia } = await import("@/lib/video/presenter-media")
       const { resolveVideoVoiceId } = await import("@/lib/video/module-voice")
-      const presenter = await resolveAgentPresenterMedia({ agentUserId, brokerageId }, svc)
+      const { stockPresenterFor, routePresenterClip } = await import("@/lib/video/media-variant-contract")
+      // WAVE 159 round QZ (lane VT) — WHO is on camera. A described video may be fronted by an AI STOCK presenter
+      // (video_metadata.presenter.mode === 'ai_stock', stamped at commission): a licensed stock face and voice from the
+      // catalog (stockPresenterFor — the ONE stock rule), never the agent. A stock row whose presenter cannot be had FAILS
+      // with the reason — it never falls back to the agent's twin, whose consent it never asked for.
+      const stockAsked = (vmeta.presenter as { mode?: string } | undefined)?.mode === "ai_stock"
+      const catalog = stockAsked ? await import("@/lib/video/assistant-options") : null
+      const stock = catalog ? stockPresenterFor({ faces: catalog.ASSISTANT_EXPRESSIVE_AVATARS, voices: catalog.ASSISTANT_VOICE_OPTIONS }, { broadcast: !row.contact_id }) : null
+      if (stock && !stock.ready) {
+        await fail(svc, row.id, `AI stock presenter not available: ${stock.reason}`)
+        return NextResponse.json({ ran_at: ranAt, processed: 1, render_id: row.id, result: "failed_stock_presenter" })
+      }
+      const presenter = stock?.ready
+        ? { actorId: stock.faceId, avatarImageUrl: null, voiceId: stock.voiceId, expression: undefined, canRender: true }
+        : await resolveAgentPresenterMedia({ agentUserId, brokerageId }, svc)
       // VOICE BY AUDIENCE — an agent-facing module (video_metadata.voice === 'assistant') renders in the
       // brokerage's assistant voice; a contact-facing one keeps the agent's own cloned voice.
       const renderVoiceId = await resolveVideoVoiceId(
@@ -143,18 +157,30 @@ export async function GET(request: Request) {
       }
 
       const { generateVideo } = await import("@/lib/did")
-      const r = await generateVideo({
-        script,
-        voiceId: renderVoiceId ?? undefined,
-        actorId: presenter.actorId,
-        avatarImageUrl: presenter.avatarImageUrl,
-        agentUserId, brokerageId,
-        // SENTIMENT-FROM-CONTENT: the situation decides the performance
-        // (celebratory for wins, steady for analysis); the agent's configured
-        // expression wins when they set one explicitly.
-        expression: presenter.expression ?? (await import("@/lib/video/video-director")).sentimentForSituation((vmeta.situation_kind as any) ?? "explainer"),
-        submitOnly: true,
+      // LAW 3 (lane VT) — capability → router → provider: the clip asks for the "video" CAPABILITY, the kernel registry
+      // ROUTES it (resolveTenantProvider — the sessionless door, this cron's tenant read from the staged row), and only a
+      // "did" answer reaches the PROVIDER. "upload" renders no presenter: the row fails with the reason, nothing is called.
+      const sentiment = presenter.expression ?? (await import("@/lib/video/video-director")).sentimentForSituation((vmeta.situation_kind as any) ?? "explainer")
+      const routed = await routePresenterClip({
+        route: async (capability) => (await (await import("@/lib/kernel/tenant-config-reads")).resolveTenantProvider({ providerType: capability, actorContext: { userId: agentUserId, brokerageId } }, svc)).providerKey,
+        render: () => generateVideo({
+          script,
+          voiceId: renderVoiceId ?? undefined,
+          actorId: presenter.actorId,
+          avatarImageUrl: presenter.avatarImageUrl,
+          agentUserId, brokerageId,
+          // SENTIMENT-FROM-CONTENT: the situation decides the performance
+          // (celebratory for wins, steady for analysis); the agent's configured
+          // expression wins when they set one explicitly.
+          expression: sentiment,
+          submitOnly: true,
+        }),
       })
+      if (!routed.ok) {
+        await fail(svc, row.id, routed.reason)
+        return NextResponse.json({ ran_at: ranAt, processed: 1, render_id: row.id, result: "video_provider_refused" })
+      }
+      const r = routed.result
       if (r.status === "error" || !r.videoId) {
         await fail(svc, row.id, r.note ?? "D-ID submit failed")
         return NextResponse.json({ ran_at: ranAt, processed: 1, render_id: row.id, result: "did_submit_failed" })

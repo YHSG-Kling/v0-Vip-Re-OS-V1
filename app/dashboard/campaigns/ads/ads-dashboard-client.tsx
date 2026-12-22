@@ -265,6 +265,10 @@ const STATUS_CONFIG: Record<string, { icon: React.ReactNode; color: string; bgCo
   // 'live' = human-confirmed launched on the provider (CTV lane; also the
   // social publisher's post-provider-success status in launch-assembler).
   live: { icon: <Play className="h-3 w-3" />, color: "text-green-700", bgColor: "bg-green-100" },
+  // The two end states ad_campaigns_status_check allows; without them an ended or failed campaign fell back to the
+  // draft style and read as not started.
+  ended: { icon: <CheckCircle className="h-3 w-3" />, color: "text-gray-700", bgColor: "bg-gray-100" },
+  failed: { icon: <AlertCircle className="h-3 w-3" />, color: "text-red-600", bgColor: "bg-red-100" },
 }
 
 const PLATFORM_COLORS: Record<string, string> = {
@@ -878,7 +882,9 @@ export function AdsDashboardClient({
     all: campaigns.length,
     draft: campaigns.filter((c) => c.status === "draft").length,
     approved: campaigns.filter((c) => c.status === "approved").length,
-    active: campaigns.filter((c) => c.status === "active").length,
+    // ad_campaigns_status_check stores a running campaign as 'live'; 'active' is never written, so the old
+    // "Active" tab counted 0 and filtered every campaign out.
+    live: campaigns.filter((c) => c.status === "live").length,
     paused: campaigns.filter((c) => c.status === "paused").length,
   }
 
@@ -991,7 +997,7 @@ export function AdsDashboardClient({
                 <TabsTrigger value="all">All ({statusCounts.all})</TabsTrigger>
                 <TabsTrigger value="draft">Draft ({statusCounts.draft})</TabsTrigger>
                 <TabsTrigger value="approved">Approved ({statusCounts.approved})</TabsTrigger>
-                <TabsTrigger value="active">Active ({statusCounts.active})</TabsTrigger>
+                <TabsTrigger value="live">Live ({statusCounts.live})</TabsTrigger>
                 <TabsTrigger value="paused">Paused ({statusCounts.paused})</TabsTrigger>
               </TabsList>
 

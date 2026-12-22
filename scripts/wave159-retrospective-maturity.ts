@@ -652,7 +652,7 @@ const CAPS: Cap[] = [
     src: SRC_159 + " (K1) + DIRECTIVE §11.2", keys: ["md:one_shell_seven_journeys_command_center_by_role", "md:command_center_surface", "acc:OC-C58"], covers: ["r_platform_ops", "z_kernel_arbiter_router_managers"],
     chain: "sidebar → groupNavigationByJourney; Command Center → commandCenterRoleShape → exceptions-first panel",
     status: "OPEN ENGINEERING", before: "M2", intended: "M3", target: "M3", verify: "rendered", lane: "ZC", owner: "none", priority: 12,
-    ev: [["app/config/navigation-config.ts", 1565, "groupNavigationByJourney", "d"], ["app/components/layout/sidebar.tsx", 64, "groupNavigationByJourney", "c"], ["app/dashboard/admin/command-center/exceptions-first-panel.tsx", 53, "commandCenterRoleShape", "d"], ["app/dashboard/admin/command-center/page.tsx", 449, "commandCenterRoleShape", "c"]],
+    ev: [["app/config/navigation-config.ts", 1565, "groupNavigationByJourney", "d"], ["app/components/layout/sidebar.tsx", 115, "groupNavigationByJourney", "c"], ["app/dashboard/admin/command-center/exceptions-first-panel.tsx", 53, "commandCenterRoleShape", "d"], ["app/dashboard/admin/command-center/page.tsx", 449, "commandCenterRoleShape", "c"]],
     note: "Role shape and exceptions exist; the per-decision rationale (governance block) is not rendered as a decision rail." },
   { id: "bounded_learning", wave: 108, band: "137–145", req: "Bounded, measured self-optimization: proposals evaluated against a baseline, promoted or rolled back, never unbounded.",
     src: SRC_EARLY("104–108 (earlier dependency)"), keys: ["md:self_optimizing_teams", "md:improvement_proposals"], covers: ["z_earlier_kernel"],

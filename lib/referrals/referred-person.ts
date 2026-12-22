@@ -87,7 +87,8 @@ export async function landReferredPerson(
       source_family: "lead",
       source_channel: p.channel,
     })
-    if (made.success && made.data?.leadId) { out.leadId = made.data.leadId; out.how = "lead"; return out }
+    const madeLeadId = made.data?.leadId
+    if (made.success && typeof madeLeadId === "string" && madeLeadId) { out.leadId = madeLeadId; out.how = "lead"; return out }
     out.warnings.push(`lead door refused: ${made.success ? "no id returned" : made.error}`)
   }
 

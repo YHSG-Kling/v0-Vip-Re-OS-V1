@@ -56,11 +56,18 @@ export function SettingsSidebar() {
   const isActive = (href: string) => href === '/settings' ? pathname === href : pathname === href || !!pathname?.startsWith(`${href}/`);
   // Phones: the strip scrolls sideways, so bring the lit section into view — on a 360 screen it sat past the edge, and the
   // strip's last visible chip was cut mid-word ("Connection|s") with nothing saying more lay beyond it.
+  // Wave 159 round QZ (lane SH — SH6: at 390 the lit "Branding" chip still sat past the strip's edge): the strip's OWN scroll is
+  // set, never scrollIntoView (which may scroll the page too) — the pattern of app/dashboard/marketing/studio — and it re-runs
+  // when the list changes (the admin sections arrive with the session, after the first paint), not only when the path does.
   const stripRef = useRef<HTMLUListElement>(null);
+  const stripKey = items.map((i) => i.href).join('|');
   useEffect(() => {
-    const lit = stripRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
-    lit?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
-  }, [pathname]);
+    const strip = stripRef.current;
+    const lit = strip?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (strip && lit && strip.scrollWidth > strip.clientWidth) {
+      strip.scrollLeft = Math.max(0, strip.scrollLeft + lit.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - lit.offsetWidth) / 2);
+    }
+  }, [pathname, stripKey]);
 
   return (
     <>

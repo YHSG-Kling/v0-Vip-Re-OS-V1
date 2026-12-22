@@ -664,7 +664,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (K1) + DIRECTIVE §11.2.
 - Registry ids: `md:one_shell_seven_journeys_command_center_by_role`, `md:command_center_surface`, `acc:OC-C58`. Proofs (derived): `test:wave159-k1`, `test:command-center-surface`.
 - Chain: sidebar → groupNavigationByJourney; Command Center → commandCenterRoleShape → exceptions-first panel.
-- Evidence (re-read every run): `app/config/navigation-config.ts:1565` defines `groupNavigationByJourney`; `app/components/layout/sidebar.tsx:64` calls `groupNavigationByJourney`; `app/dashboard/admin/command-center/exceptions-first-panel.tsx:53` defines `commandCenterRoleShape`; `app/dashboard/admin/command-center/page.tsx:449` calls `commandCenterRoleShape`.
+- Evidence (re-read every run): `app/config/navigation-config.ts:1565` defines `groupNavigationByJourney`; `app/components/layout/sidebar.tsx:115` calls `groupNavigationByJourney`; `app/dashboard/admin/command-center/exceptions-first-panel.tsx:53` defines `commandCenterRoleShape`; `app/dashboard/admin/command-center/page.tsx:449` calls `commandCenterRoleShape`.
 - Verdict: **BASIC** (M2 today, M3 intended). Role shape and exceptions exist; the per-decision rationale (governance block) is not rendered as a decision rail.
 
 ## 5. RA02 — the nine governance planes

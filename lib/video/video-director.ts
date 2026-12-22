@@ -1182,7 +1182,8 @@ export async function commissionVideo(
   // OPTIONAL compositions the SITUATION nonetheless prefers (EquityReportReel
   // via anniversary's needsAvatar:true) only request one when the agent's twin
   // is actually ready right now — reusing the same readiness check.
-  const requiresAvatar = await resolveAvatarRequirement(format, registryRequiresAvatar, opts.agentUserId, opts.brokerageId)
+  let requiresAvatar = await resolveAvatarRequirement(format, registryRequiresAvatar, opts.agentUserId, opts.brokerageId)
+  if (stagedPresenterOf(situation).presenter?.mode === "ai_stock") requiresAvatar = registryRequiresAvatar || format.needsAvatar // lane VT: a stock presenter needs no twin
 
   // 3. Idempotency key — one commission per (entity, situation kind). The entity
   //    is the listing (most kinds), then the contact (anniversary), then the
@@ -1379,7 +1380,7 @@ export async function commissionVideo(
     sentiment: sentimentForSituation(situation.kind),
     composition_id: format.compositionId,
     supports_bookends: supportsBookends,
-    needs_avatar: requiresAvatar,
+    needs_avatar: requiresAvatar, ...stagedPresenterOf(situation), // lane VT: WHO is on camera (a described video's twin or AI stock presenter)
     needs_charts: format.needsCharts,
     needs_slides: format.needsSlides,
     aspect: format.aspect,
@@ -2375,4 +2376,11 @@ export async function planVideoAd(input: {
     return { status: "escalated", spec, sheet, fairHousingFlags, warnings: sheet.warnings, escalation: { ok: !!r.ok, reason: (r as { reason?: string; error?: string }).reason ?? (r as { error?: string }).error }, writingDirective }
   }
   return { status: sheet.ready ? "ready" : "held", spec, sheet, fairHousingFlags, warnings: sheet.warnings, escalation: null, writingDirective }
+}
+
+/** Wave 159 round QZ (lane VT): the presenter a described video's plan chose, stamped as video_metadata.presenter for the render
+ *  worker (app/api/cron/director-reel-render) — `{}` for every other video, so their rows are unchanged. */
+function stagedPresenterOf(situation: VideoSituation): { presenter?: import("./media-variant-contract").StagedPresenter } {
+  const mode = situation.kind === "custom" ? customPlanOf(situation)?.presenter ?? null : null
+  return mode ? { presenter: { mode } } : {}
 }

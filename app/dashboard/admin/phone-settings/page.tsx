@@ -176,7 +176,7 @@ export default async function PhoneSettingsPage() {
             {showByo && (
               <TwilioByoCard
                 initialConfigured={byoConfigured}
-                initialAccountSid={byoRes?.ok ? byoRes.accountSid : null}
+                initialSidLast4={byoRes?.ok ? byoRes.accountSidLast4 : null}
               />
             )}
             <AgentPortInCard agents={portInAgents} />

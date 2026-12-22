@@ -110,7 +110,9 @@ export function buildFixtures(): Db {
   put("brokerages", {
     id: TENANT, name: "Larkhaven Realty Group", slug: "larkhaven-realty", dba: "Larkhaven Realty", plan_tier: "multi_location", status: "active", is_active: true, is_demo: false,
     city: "Port Wren", state: "FL", zip: "34201", address: "200 Harbor Light Drive", phone: "(555) 010-2200", email: "hello@larkhaven.example", website: "https://larkhaven.example",
-    primary_color: "#1F4E5F", logo_url: null, license_number: "BK-0000000", license_state: "FL", onboarding_status: "completed", offers_cda: true,
+    // An invented number in the shape Florida's DBPR gives a brokerage CORPORATION ("CQ" + seven digits). It was
+    // "BK-0000000", which read as a placeholder on the brokerage profile (wave 159 round QZ, lane FX, item FX5).
+    primary_color: "#1F4E5F", logo_url: null, license_number: "CQ1059159", license_state: "FL", onboarding_status: "completed", offers_cda: true,
     billing_metadata: { provisioning: { owner_user_id: PERSONAS.owner.userId, source: "preview_fixture" } },
     default_assignment_method: "round_robin", commission_payout_timing: "at_closing_per_cda", created_at: iso(-400), updated_at: iso(-3), trial_ends_at: null,
   })
@@ -223,7 +225,10 @@ export function buildFixtures(): Db {
   // ── listings ───────────────────────────────────────────────────────────────────────────────────────────────────
   const listingStages: Array<[string, string]> = [["MLS_ACTIVE", "active"], ["MLS_ACTIVE", "active"], ["COMING_SOON_ACTIVE", "coming_soon"], ["UNDER_CONTRACT", "pending"], ["LISTING_AGREEMENT_SIGNED", "listing_signed"], ["CLOSED", "sold"], ["MLS_ACTIVE", "active"], ["COMING_SOON_PREP", "coming_soon"]]
   listingStages.forEach(([stage, status], i) => {
-    const ag = rosterAgents[i % rosterAgents.length]
+    // The first listing is Helen Castillo's home, and Helen is Jordan's contact (portalPeople above), so Jordan lists it —
+    // and presents it (the stored listing presentation below). It was Priya's listing while Jordan's presentation pitched it
+    // (wave 159 round QZ, lane FX, item FX6: "120 Marsh Hawk Lane is not the presenting agent's listing").
+    const ag = i === 0 ? rosterAgents[1] : rosterAgents[i % rosterAgents.length]
     const [city, zip] = CITIES[i % CITIES.length]
     const price = 389000 + i * 61500
     put("listings", {
@@ -376,8 +381,11 @@ export function buildFixtures(): Db {
     pricePoint: ["low", "mid", "high"][i], listPrice, estimatedCommission: Math.round(listPrice * 0.05), estimatedClosingCosts: Math.round(listPrice * 0.012) + 1850,
     estimatedSellerProceeds: listPrice - Math.round(listPrice * 0.05) - (Math.round(listPrice * 0.012) + 1850), commissionLabel: "Commission from the listing agreement on file (5%)",
   }))
+  // Jordan presents the home Jordan lists (l1.agent_id is Jordan's agents.id — see the listings above), at the listing
+  // appointment that came BEFORE the listing went live (listing_date is 40 days back), so the deck's "Listing agreement
+  // signed — Today" is that day. agent_id is the presenter's agents.id; agent_user_id stays the users.id (§3: disjoint).
   put("listing_presentations", {
-    id: fx("fe", 1), brokerage_id: TENANT, agent_user_id: PERSONAS.agent.userId, property_address: `${l1.address}, ${l1.city}, FL`, built_at: iso(-4), created_at: iso(-6),
+    id: fx("fe", 1), brokerage_id: TENANT, agent_user_id: PERSONAS.agent.userId, agent_id: PERSONAS.agent.agentId, property_address: `${l1.address}, ${l1.city}, FL`, built_at: iso(-43), created_at: iso(-44),
     // The shape lib/workflow/intelligence/listing-presentation-builder.ts writes (SlideDeckSlide: title, layout, content).
     // The first cut seeded titles with NO layout, and the viewer crashed on it (layoutIcons[undefined]) — a fixture artefact,
     // not something the builder writes; it is listed, not counted as fixed (docs/operations/WAVE159-RUNNING-APP-SCREENS.md).
@@ -452,7 +460,263 @@ export function buildFixtures(): Db {
       put("brokerage_earnings", { id: fx("e5", i + 1), brokerage_id: TENANT, period_type, period_label, gross_commission_income: f.gci, agent_splits_paid: f.splits, brokerage_net: f.net, transaction_count: f.txCount, active_agent_count: f.agentCount, computed_at: iso(-0.5) }))
     put("brokerage_p_l", { id: fx("e5", 10), brokerage_id: TENANT, period_label: monthLabel, gross_commission_income: mtd.gci, agent_splits_paid: mtd.splits, net_profit: mtd.net, profit_margin_pct: mtd.gci > 0 ? Math.round((mtd.net / mtd.gci) * 1000) / 10 : null, marketing_expenses: null, office_expenses: null, operating_expenses: null, tech_expenses: null, notes: null, computed_at: iso(-0.5) })
   }
-  put("proactive_interventions", { id: fx("fd", 20), brokerage_id: TENANT, transaction_id: fx("f2", 2), issue_detected: "Appraisal is not ordered and the financing deadline is in 9 days.", ai_recommendation: "Ask the lender to confirm the appraisal order today.", client_impacted: "Mateo Alvarez", severity: "high", resolved: false, created_at: iso(-1) })
+  put("proactive_interventions", { id: fx("fd", 20), brokerage_id: TENANT, transaction_id: fx("f2", 2), issue_detected: "Appraisal is not ordered and the financing deadline is in 9 days.", ai_recommendation: "Ask the lender to confirm the appraisal order today.", client_impacted: String((db.transactions ?? [])[1]?.client_name ?? ""), severity: "high", resolved: false, created_at: iso(-1) })
+
+  // ══ wave 159 round QZ (lane FX): the rows four "data" captures were missing ════════════════════════════════════════════
+  // Ads, the lender and title portals, Jordan's communications and the owner's intelligence page rendered like the EMPTY
+  // tenant. Each block seeds what that screen's own loader reads, in the columns it reads (scripts/schema-snapshot.ts) and
+  // the values the live CHECKs admit (scripts/check-vocabularies.ts). Nobody is marked consented; nothing here is written to
+  // any database. scripts/wave159-fx-guard.ts drives each loader over these rows.
+  const deals = db.transactions ?? []
+  const after = (isoAt: string, minutes: number) => new Date(Date.parse(isoAt) + minutes * 60_000).toISOString()
+  const round2 = (n: number) => Math.round(n * 100) / 100
+
+  // ── FX1 · ads (lib/kernel/ads.ts loadAdsWorkspace): campaigns in five states, their creatives, their daily results ──
+  // Housing ads run under the special ad category: 18–65, a 15-mile radius, no interest targeting (the fair-housing floor).
+  {
+    const targeting = (city: string) => ({ age_min: 18, age_max: 65, locations: [{ city, state: "FL", radius_miles: 15 }], interests: [] as string[], custom_audience_ids: [] as string[], excluded_audience_ids: [] as string[], lookalike_source_audience_id: null, income_percentile: "any", homeowner_status: "any" })
+    const darius = rosterAgents[6], priya = rosterAgents[0], sam = rosterAgents[2], jordanSeat = rosterAgents[1]
+    type Copy = [headline: string, primary: string, description: string]
+    // [n, name, platform, objective, status, daily $, lifetime $, start day, end day, owner, scope, city, [cpm $, ctr %, leads per click], landing path, copy A, copy B]
+    const CAMPAIGNS: Array<[number, string, string, string, string, number | null, number | null, number | null, number | null, { userId: string; team: string | null }, string, string, [number, number, number], string, Copy, Copy]> = [
+      [1, "342 Lantern Point Road — open-house weekend", "facebook", "leads", "live", 25, null, -9, 5, { userId: darius.userId, team: darius.team }, "agent", "Port Wren", [11, 1.6, 0.09], "/listings/342-lantern-point-road",
+        ["Open house Saturday and Sunday, 11–2", "Four bedrooms near the marina, an updated kitchen and a screened lanai. Stop by 342 Lantern Point Road this weekend.", "342 Lantern Point Road, Port Wren"],
+        ["See 342 Lantern Point Road this weekend", "Screened lanai, fenced yard, a short walk to the water. Open Saturday and Sunday from 11 to 2.", "Open house · Port Wren"]],
+      [2, "First-home seminar — January sign-ups", "instagram", "leads", "live", 18, null, -12, 16, { userId: priya.userId, team: TEAM_COASTLINE }, "team", "Port Wren", [9, 1.2, 0.07], "/events/first-home-seminar",
+        ["Buying your first home in 2027?", "A free one-hour seminar on budgets, pre-approval and what to expect at closing. Saturday, January 10, at the Harbor office.", "Free seminar · Harbor office"],
+        ["Your first home: the three steps that matter", "Budget, pre-approval and the offer, explained in plain words. Reserve a seat for January 10.", "Reserve a seat"]],
+      [3, "Port Wren market report — November", "google", "traffic", "ended", null, 600, -44, -14, { userId: PERSONAS.owner.userId, team: null }, "brokerage", "Port Wren", [6, 2.4, 0], "/market/port-wren",
+        ["Port Wren home prices, November", "Median price, days on market and new listings for Port Wren and Bayhollow, updated monthly.", "Larkhaven Realty market report"],
+        ["What sold in Port Wren last month", "See closed sales, prices and days on market by neighborhood.", "Monthly market report"]],
+      [4, "Cedar Hills new listings", "facebook", "awareness", "paused", 15, null, -20, 10, { userId: sam.userId, team: sam.team }, "agent", "Cedar Hills", [8, 0.9, 0.03], "/listings?city=cedar-hills",
+        ["New in Cedar Hills this month", "Homes just listed in Cedar Hills, with photos, prices and open-house times.", "Cedar Hills listings"],
+        ["Cedar Hills homes, just listed", "Browse this month's new listings near Ridgecrest Way and Mill Pond Road.", "See the listings"]],
+      [5, "What is my home worth? — winter", "facebook", "leads", "draft", 20, null, null, null, { userId: jordanSeat.userId, team: jordanSeat.team }, "agent", "Bayhollow", [0, 0, 0], "/home-value",
+        ["What is your home worth this winter?", "Get a free estimate based on recent sales on your street, then talk it through with a local agent.", "Free home-value estimate"],
+        ["", "", ""]],
+    ]
+    for (const [n, name, platform, objective, status, daily, lifetime, start, end, owner, scope, city, [cpm, ctrPct, leadRate], path, copyA, copyB] of CAMPAIGNS) {
+      const id = fx("b3", n)
+      put("ad_campaigns", {
+        id, brokerage_id: TENANT, agent_user_id: owner.userId, created_by: owner.userId, team_id: scope === "team" ? owner.team : null, marketing_campaign_id: null,
+        campaign_name: name, platform, objective, status, daily_budget: daily, lifetime_budget: lifetime, start_date: start === null ? null : day(start), end_date: end === null ? null : day(end),
+        targeting_config: targeting(city), visibility_scope: scope, created_at: iso((start ?? -2) - 2), updated_at: iso(status === "ended" ? (end ?? -1) : status === "paused" ? -6 : -1),
+      })
+      const copies = status === "draft" ? [copyA] : [copyA, copyB]
+      copies.forEach(([headline, primary_text, description], v) =>
+        put("ad_creative_variations", {
+          id: fx("b4", n * 10 + v + 1), ad_campaign_id: id, brokerage_id: TENANT, variation_name: `Variation ${v + 1}`, headline, primary_text, description,
+          call_to_action: objective === "leads" ? "SIGN_UP" : "LEARN_MORE", destination_url: `https://larkhaven.example${path}`, media_asset_url: null,
+          approval_status: status === "draft" ? "draft" : "approved", created_at: iso((start ?? -2) - 2), updated_at: iso((start ?? -1) - 1),
+        }))
+      if (start === null) continue
+      // one results row per reporting day: a live campaign through yesterday, a paused one until its pause, an ended one to its end
+      const lastDay = status === "ended" ? (end as number) : status === "paused" ? -6 : -1
+      const step = status === "ended" ? 5 : 1
+      const days: number[] = []
+      for (let d = start; d <= lastDay; d += step) days.push(d)
+      days.forEach((d, k) => {
+        const f = 0.8 + ((k * 37) % 9) / 20
+        const spend = round2((daily ?? (lifetime as number) / days.length) * f)
+        const impressions = Math.round((spend / cpm) * 1000)
+        const clicks = Math.round((impressions * ctrPct) / 100)
+        const leads = Math.round(clicks * leadRate)
+        put("ad_performance", {
+          id: fx("b5", n * 100 + k + 1), ad_campaign_id: id, brokerage_id: TENANT, creative_variation_id: fx("b4", n * 10 + (k % 2) + 1), captured_at: iso(d, 23),
+          impressions, clicks, link_clicks: Math.max(0, clicks - (k % 3)), ctr: impressions > 0 ? round2((clicks / impressions) * 100) : 0, spend, leads, conversions: leads,
+          cost_per_lead: leads > 0 ? round2(spend / leads) : null, revenue_attributed: null, video_plays_3s: null, video_thruplays: null,
+        })
+      })
+    }
+  }
+
+  // ── FX2 · the lender and title portals: the two vendor seats ON Larkhaven deals (vendor_assignments — what
+  //    lib/kernel/lender-linkage.ts vendorAssignedTransactionIds reads), the lender's applications (approved, denied, pending
+  //    and two more) and the title company's orders, one at `issue` ──────────────────────────────────────────────────────
+  {
+    const LENDER = fx("a5", 2), TITLE = fx("a5", 3)
+    const dayAfter = (isoAt: unknown, days: number) => new Date(Date.parse(String(isoAt)) + days * 86_400_000).toISOString()
+    let a = 0
+    const assign = (vendor: string, type: "lender" | "title", t: Row, status: string) =>
+      put("vendor_assignments", {
+        id: fx("b6", ++a), vendor_id: vendor, transaction_id: t.id, brokerage_id: TENANT, assigned_by_agent_id: t.agent_id, assignment_type: type, status,
+        scheduled_date: null, completed_date: status === "completed" ? t.actual_close_date : null, notes: null, created_at: dayAfter(t.created_at, 1),
+      })
+    // the lender finances the four buyer-side deals: in underwriting, approved (clear to close), pending (appraisal), closed
+    const loans: Array<[number, string, number]> = [[0, "underwriting", 0.8], [2, "approved", 0.8], [6, "pending", 0.9], [5, "closed", 0.8]]
+    loans.forEach(([i, status, ltv], k) => {
+      const t = deals[i]
+      assign(LENDER, "lender", t, status === "closed" ? "completed" : "confirmed")
+      put("lender_applications", {
+        id: fx("b7", k + 1), brokerage_id: TENANT, lender_id: LENDER, contact_id: t.contact_id, transaction_id: t.id, loan_amount: Math.round(Number(t.purchase_price) * ltv), status,
+        approved_at: status === "approved" || status === "closed" ? dayAfter(t.created_at, 18) : null, application_url: `https://apply.harborlinelending.example/loans/HL-${20410 + k}`,
+        created_at: dayAfter(t.created_at, 2), updated_at: status === "closed" ? String(t.updated_at) : iso(-(k + 1)),
+      })
+    })
+    // one application the lender declined: a buyer with no deal who still needs a pre-approval (never a portal persona)
+    const dealContacts = new Set(deals.map((t) => t.contact_id))
+    const free = contacts.filter((c) => !dealContacts.has(c.id) && c.user_id === null)
+    const declined = free.find((c) => c.contact_type === "buyer" && c.lender_status === "needs_pre_approval") ?? free.find((c) => c.contact_type === "buyer") ?? free[0]
+    put("lender_applications", { id: fx("b7", 5), brokerage_id: TENANT, lender_id: LENDER, contact_id: declined.id, transaction_id: null, loan_amount: 332000, status: "denied", approved_at: null, application_url: "https://apply.harborlinelending.example/loans/HL-20414", created_at: iso(-21), updated_at: iso(-16) })
+    // the title company is on the five deals the brokerage opened title for; one search found a problem (`issue`)
+    const orders: Array<[number, string, string | null]> = [
+      [0, "issue", "Open permit for a 2019 lanai enclosure; the county release is requested and the seller has been told."],
+      [1, "in_progress", "Search ordered; the survey is scheduled."],
+      [2, "clear", "Clean search. No liens or open permits."],
+      [6, "ordered", null],
+      [4, "completed", "Policy issued at closing."],
+    ]
+    orders.forEach(([i, status, notes], k) => {
+      const t = deals[i]
+      assign(TITLE, "title", t, status === "completed" ? "completed" : status === "ordered" ? "pending" : "in_progress")
+      put("title_orders", {
+        id: fx("b8", k + 1), brokerage_id: TENANT, vendor_id: TITLE, transaction_id: t.id, property_address: t.property_address, closing_date: t.close_date ?? t.estimated_close_date, status,
+        search_result: notes ? { notes } : null, completed_at: status === "completed" ? `${t.actual_close_date}T17:00:00.000Z` : null, created_at: dayAfter(t.created_at, 3), updated_at: iso(-(k + 1)),
+      })
+    })
+  }
+
+  // ── FX3 · Jordan's communications: threads in both directions over the last two weeks (inside the page's 30-day
+  //    window), so the reply-gap average (lib/intelligence/conversation-insights.ts averageReplyMinutes) is measured from
+  //    real gaps — 14, 52, 31, 118, 44 and 200 minutes — plus one inbound text still waiting; and three active sequence
+  //    enrollments of Jordan's own contacts. Outbound rows are written as lib/kernel/communications.ts writes an agent's
+  //    reply (no sender_type, status "sent"); inbound as lib/communications/inbound-record.ts does (sender_type "contact"). ──
+  {
+    const jordan = PERSONAS.agent
+    const mine = contacts.filter((c) => c.agent_id === jordan.agentId)
+    const byName = (first: string) => mine.find((c) => c.first_name === first) ?? mine[0]
+    // Each thread agrees with where that contact stands in the fixture: Helen's home is in its inspection period (the first
+    // deal, on 120 Marsh Hawk Lane); Mateo is the seller on 157 Tidewater Drive, waiting on the buyer's appraisal (the open proactive
+    // intervention); Isaac bought with Jordan 290 days ago and Ethan 38 days ago; Aisha and Julia are touring the one active
+    // listing with no contract on it, 342 Lantern Point Road.
+    // [contact, channel, start day, start hour, subject, [direction, minutes after the previous message, body][]]
+    const THREADS: Array<[Row, "sms" | "email", number, number, string | null, Array<["inbound" | "outbound", number, string]>]> = [
+      [byName("Aisha"), "sms", -2, 13, null, [
+        ["inbound", 0, "Could we see the house on Lantern Point Road on Saturday morning?"],
+        ["outbound", 14, "Yes. I can do 10:30 on Saturday; I'll confirm with the listing agent and text you the time."],
+        ["inbound", 6, "Perfect, thank you!"]]],
+      [byName("Helen"), "email", -5, 9, "The buyers' inspection on Thursday", [
+        ["inbound", 0, "Hi Jordan, the buyers' inspector comes Thursday. Do I need to be out of the house, and for how long?"],
+        ["outbound", 52, "Hi Helen, yes: plan on being out from 9 to noon, and leave the attic hatch and the garage open. I'll send you the report summary when it comes in."]]],
+      [byName("Mateo"), "sms", -8, 18, null, [
+        ["inbound", 0, "Any word from the buyer's lender? The financing deadline is getting close."],
+        ["outbound", 31, "Not yet. I've called their loan officer and will update you by 5 tomorrow."],
+        ["inbound", 1440, "Thanks. Has the appraisal been ordered?"],
+        ["outbound", 118, "Not yet. I've asked the loan officer to confirm the order and will tell you the moment it is in."]]],
+      [byName("Isaac"), "email", -11, 8, "Almost a year in the house", [
+        ["outbound", 0, "Hi Isaac, it's almost a year since you moved in. Would you like a quick estimate of what the house is worth now?"],
+        ["inbound", 300, "Sure, I'm curious to see it."],
+        ["outbound", 44, "I'll send it on Friday with the three recent sales it is based on."]]],
+      [byName("Ethan"), "email", -14, 10, "Water heater in the new house", [
+        ["inbound", 0, "The water heater in the new house is leaking. Does the home warranty cover it?"],
+        ["outbound", 200, "It should. I'll send you the warranty company's claim line and the policy number from your closing file this afternoon."]]],
+      [byName("Julia"), "sms", -1, 16, null, [
+        ["inbound", 0, "We saw the open house on Lantern Point Road and want to talk about an offer. Are you free tonight at 7?"]]],
+    ]
+    let m = 0
+    THREADS.forEach(([c, type, startDay, hour, subject, steps], k) => {
+      const convId = fx("c3", k + 1)
+      let at = iso(startDay, hour)
+      const rows: Row[] = steps.map(([direction, mins, body], s) => {
+        at = after(at, mins + (s === 0 ? 5 + k * 7 : 0))
+        const waiting = direction === "inbound" && s === steps.length - 1 && type === "sms" && k === THREADS.length - 1
+        return {
+          id: fx("c4", ++m), conversation_id: convId, brokerage_id: TENANT, agent_id: jordan.agentId, contact_id: c.id, type, direction,
+          ...(direction === "inbound" ? { sender_type: "contact" } : {}), subject: type === "email" ? (s === 0 ? subject : `Re: ${subject}`) : null, body,
+          status: direction === "outbound" ? "sent" : waiting ? "unread" : "read", metadata: {}, created_at: at, updated_at: at,
+        }
+      })
+      rows.forEach((r) => put("messages", r))
+      put("conversations", {
+        id: convId, brokerage_id: TENANT, agent_id: jordan.agentId, contact_id: c.id, type, status: "active", message_count: rows.length,
+        unread_count: rows.filter((r) => r.status === "unread").length, last_message_at: rows[rows.length - 1].created_at, created_at: rows[0].created_at, updated_at: rows[rows.length - 1].created_at,
+      })
+    })
+    // two of the brokerage's sequences, their steps, and three of Jordan's contacts enrolled
+    const SEQS: Array<[number, string, string, string, string, string, Array<[string, string, number, string | null]>]> = [
+      [1, "New buyer — first 30 days", "Five touches that take a new buyer from the first call to a pre-approval.", "nurture", "buyer", "manual", [
+        ["Welcome and next steps", "email", 0, "Welcome — here is how we will find your home"], ["Wait two days", "wait", 2, null], ["Check in on the pre-approval", "email", 0, "Where are you with the pre-approval?"],
+        ["Call to set the search", "assign_task", 3, null], ["Share three homes that fit", "email", 4, "Three homes that fit what you told me"]]],
+      [2, "Past client — first year", "Thank-you, a 90-day check-in and a one-year home anniversary note.", "post_close", "lifetime_customer", "deal_closed", [
+        ["Thank you", "email", 0, "Thank you, and welcome home"], ["90-day check-in", "email", 90, "How is the new house treating you?"], ["Home anniversary", "email", 275, "Happy first year in your home"]]],
+    ]
+    for (const [n, name, description, sequence_type, contact_type, trigger_event, steps] of SEQS) {
+      put("campaign_sequences", { id: fx("c5", n), brokerage_id: TENANT, name, description, sequence_type, contact_type, trigger_event, persona: null, is_active: true, is_ab_test: false, compliance_gated: true, created_by: PERSONAS.owner.userId, created_at: iso(-120), updated_at: iso(-30) })
+      steps.forEach(([step_name, channel, delay_days, subject], s) =>
+        put("campaign_sequence_steps", { id: fx("c6", n * 10 + s + 1), sequence_id: fx("c5", n), step_number: s + 1, step_name, channel, delay_days, delay_hours: 0, subject, body: subject ? `${subject}. A short note in Jordan's voice, edited before it sends.` : null, task_title: channel === "assign_task" ? step_name : null, is_active: true, created_at: iso(-120) }))
+    }
+    // Julia and Owen are new buyers in the 30-day nurture; Isaac (closed 290 days ago) waits for his one-year anniversary note
+    ;([[byName("Julia"), 1, 3, -9, 1], [byName("Owen"), 1, 2, -6, 2], [byName("Isaac"), 2, 3, -288, 75]] as const).forEach(([c, seq, step, enrolledDay, nextDay], k) =>
+      put("sequence_enrollments", { id: fx("c7", k + 1), brokerage_id: TENANT, contact_id: c.id, sequence_id: fx("c5", seq), status: "active", current_step: step, enrolled_at: iso(enrolledDay), enrolled_by: jordan.userId, next_step_at: iso(nextDay, 14) }))
+  }
+
+  // ── FX4 · the owner's intelligence page: behavioral patterns (the system defaults), detections — four active, four the
+  //    detector raised earlier — each with its prediction (the earlier ones scored correct or incorrect), and this month's
+  //    points: the ledger (agent_points_log), the boards folded from it as lib/recruiting/leaderboard.ts runLeaderboardSnapshot
+  //    folds them, and agents.gamification_points = the ledger's sum (lib/gamification/award-points.ts keeps the two equal). ──
+  {
+    const PATTERNS: Array<[number, string, string, string, string, string, Row]> = [
+      [1, "Offer imminent", "offer_imminent", "buyer", "A buyer is touring and revisiting homes faster than before.", "Confirm the pre-approval is current and prepare the offer paperwork.", { min_showings: 2, min_views: 5, velocity: "accelerating" }],
+      [2, "Price reduction likely", "price_reduction_likely", "seller", "A listing has showings but no offer after two weeks on the market.", "Book the pricing review with the seller and bring the latest closed sales.", { min_dom: 15, min_showings: 5, offer_count: 0 }],
+      [3, "Disengagement risk", "disengagement_risk", "buyer", "A buyer has stopped touring and is opening fewer listing emails.", "Call with one new home that fits, rather than another email.", { days_no_showing: 14, portal_visits_declining: true }],
+      [4, "Financing risk", "financing_risk", "buyer", "A financed deal has a lender deadline close and a step not yet done.", "Ask the lender to confirm the appraisal order today.", { signals: ["appraisal_not_ordered", "financing_deadline_near"] }],
+    ]
+    for (const [n, pattern_name, pattern_type, entity_type, description, recommended_action, detection_rules] of PATTERNS)
+      put("behavioral_patterns", { id: fx("c8", n), brokerage_id: null, pattern_name, pattern_slug: pattern_name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), pattern_type, entity_type, description, recommended_action, detection_rules, confidence_threshold: 0.6, minimum_signals: 2, is_active: true, is_system_default: true, created_at: iso(-300), updated_at: iso(-60) })
+    const jordanContact = (first: string) => contacts.find((c) => c.first_name === first && c.agent_id === PERSONAS.agent.agentId) ?? contacts[2]
+    const JORDAN_AGENT = PERSONAS.agent.agentId!
+    const listing6 = (db.listings ?? [])[6]
+    // Each detection agrees with the fixture: the earlier "offer imminent" calls came true within a week (the first deal's
+    // contract is 30 days back, the appraisal deal's 12); Owen re-engaged (he is in an active sequence), so the call that he
+    // would disengage was wrong; the financing-risk call is on the deal at APPRAISAL whose lender application is pending.
+    // [n, pattern, entity type, entity id, agent id, confidence, status, created day, signals, reasoning, outcome]
+    const DETECTIONS: Array<[number, number, "contact" | "listing", string, string, number, string, number, Row, string, string | null]> = [
+      [1, 1, "contact", jordanContact("Aisha").id, JORDAN_AGENT, 0.84, "active", -3, { property_views: 11, showings: 3, velocity: "accelerating" }, "Three showings in nine days and a second visit to the same street.", null],
+      [2, 2, "listing", listing6.id, listing6.agent_id, 0.71, "active", -2, { days_on_market: 16, showings: 6, offers: 0 }, "Six showings in sixteen days with no offer.", null],
+      [3, 3, "contact", jordanContact("Grace").id, JORDAN_AGENT, 0.66, "active", -4, { days_since_showing: 19, portal_visits_trend: "declining" }, "No showing in nineteen days; listing views down by half.", null],
+      [4, 4, "contact", deals[6].contact_id, deals[6].agent_id, 0.77, "active", -1, { appraisal_ordered: true, appraisal_days_outstanding: 9, financing_deadline_days: 6 }, "The appraisal has been out nine days and the financing deadline is six days away.", null],
+      [5, 1, "contact", deals[0].contact_id, deals[0].agent_id, 0.81, "acted_on", -36, { property_views: 14, showings: 4, velocity: "accelerating" }, "Four showings in two weeks and a second visit.", "correct"],
+      [6, 3, "contact", jordanContact("Owen").id, JORDAN_AGENT, 0.62, "expired", -15, { days_since_showing: 15 }, "No showing in fifteen days.", "incorrect"],
+      [7, 3, "contact", jordanContact("Silas").id, JORDAN_AGENT, 0.63, "acted_on", -21, { days_since_showing: 16, portal_visits_trend: "declining" }, "No showing in sixteen days.", "correct"],
+      [8, 1, "contact", deals[6].contact_id, deals[6].agent_id, 0.74, "acted_on", -17, { property_views: 9, showings: 2, velocity: "accelerating" }, "Two showings in a week and nine listing views.", "correct"],
+    ]
+    for (const [n, p, entity_type, entity_id, agent_id, confidence, status, createdDay, trigger_signals, ai_reasoning, outcome] of DETECTIONS) {
+      const pattern = PATTERNS[p - 1]
+      put("pattern_detections", { id: fx("c9", n), pattern_id: fx("c8", p), brokerage_id: TENANT, entity_type, entity_id, agent_id, confidence, trigger_signals, ai_reasoning, pattern_type: pattern[2], status, expires_at: iso(createdDay + 7), agent_notified: true, agent_notified_at: iso(createdDay), acted_on_at: status === "acted_on" ? iso(createdDay + 1) : null, created_at: iso(createdDay) })
+      put("pattern_predictions", { id: fx("ca", n), detection_id: fx("c9", n), brokerage_id: TENANT, agent_id, entity_type, entity_id, prediction_label: pattern[1], predicted_event: pattern[2], predicted_within_days: 7, predicted_date: day(createdDay + 7), probability: confidence, recommended_action: pattern[5], ai_reasoning, outcome, outcome_recorded_at: outcome ? iso(createdDay + 7) : null, created_at: iso(createdDay) })
+    }
+    // the points ledger: this month (from the 1st) and the two months before, in the reasons and amounts POINT_VALUES pays
+    const EARN: Array<[string, number]> = [["SHOWING_COMPLETED", 50], ["FOLLOWUP_SENT", 10], ["OFFER_SUBMITTED", 50], ["TRAINING_COMPLETED", 25], ["OPEN_HOUSE_HOSTED", 25], ["CONTACT_ASSIGNED", 10]]
+    const monthStartMs = Date.UTC(new Date(NOW).getUTCFullYear(), new Date(NOW).getUTCMonth(), 1)
+    const daysIntoMonth = Math.floor((NOW - monthStartMs) / 86_400_000)
+    let p = 0
+    rosterAgents.forEach((ag, ai) => {
+      for (let k = 0; k < 3 + ((ai * 3) % 5); k++) {
+        const [reason, points] = EARN[(ai + k) % EARN.length]
+        put("agent_points_log", { id: fx("cb", ++p), agent_id: ag.agentId, brokerage_id: TENANT, points, reason, reference_type: null, reference_id: null, created_at: iso(-((k * 3 + ai) % (daysIntoMonth + 1)), 14) })
+      }
+      for (let k = 0; k < 3; k++) {
+        const [reason, points] = EARN[(ai + k + 2) % EARN.length]
+        put("agent_points_log", { id: fx("cb", ++p), agent_id: ag.agentId, brokerage_id: TENANT, points, reason, reference_type: null, reference_id: null, created_at: iso(-(daysIntoMonth + 4 + k * 17 + ai), 14) })
+      }
+    })
+    // the boards, folded from that ledger the way rankPoints ranks (value desc, then agent id), brokerage and team scope
+    const ledger = db.agent_points_log ?? []
+    const monthLabel = new Date(NOW).toISOString().slice(0, 7)
+    const rank = (rows: Row[], since: number | null) => {
+      const totals = new Map<string, number>()
+      for (const r of rows) if (since === null || Date.parse(r.created_at) >= since) totals.set(r.agent_id, (totals.get(r.agent_id) ?? 0) + Number(r.points))
+      return [...totals.entries()].filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).map(([agent_id, metric_value], i) => ({ agent_id, metric_value, rank_position: i + 1 }))
+    }
+    const teamOf = new Map(rosterAgents.map((r) => [r.agentId, r.team]))
+    let b = 0
+    for (const [period_label, since] of [[monthLabel, monthStartMs], ["all_time", null]] as const) {
+      for (const r of rank(ledger, since)) put("leaderboard_rankings", { id: fx("cc", ++b), brokerage_id: TENANT, team_id: null, scope: "brokerage", metric_type: "points", period_label, ...r, computed_at: iso(-0.25) })
+      for (const team of [TEAM_COASTLINE, TEAM_RIDGE])
+        for (const r of rank(ledger.filter((l) => teamOf.get(l.agent_id) === team), since)) put("leaderboard_rankings", { id: fx("cc", ++b), brokerage_id: TENANT, team_id: team, scope: "team", metric_type: "points", period_label, ...r, computed_at: iso(-0.25) })
+    }
+    for (const a of db.agents ?? []) if (a.brokerage_id === TENANT) a.gamification_points = ledger.filter((l) => l.agent_id === a.id).reduce((s, l) => s + Number(l.points), 0)
+  }
 
   return db
 }

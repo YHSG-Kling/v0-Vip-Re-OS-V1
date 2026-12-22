@@ -237,7 +237,9 @@ export async function getPatternAccuracyStats(): Promise<PatternAccuracyStats> {
 
   const correct = data.filter((d) => d.outcome === "correct").length
   const incorrect = data.filter((d) => d.outcome === "incorrect").length
-  const pending = data.filter((d) => d.outcome === null).length
+  // pattern_predictions_outcome_check allows 'pending' and the column is nullable with no default: an unscored
+  // prediction is either. Counting only NULL read every explicitly pending prediction as nothing.
+  const pending = data.filter((d) => d.outcome === null || d.outcome === "pending").length
 
   const total = correct + incorrect
   const accuracy_rate = total > 0 ? (correct / total) * 100 : 0

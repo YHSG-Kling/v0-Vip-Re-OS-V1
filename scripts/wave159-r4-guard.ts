@@ -156,7 +156,9 @@ async function main() {
   {
     const MV = await load("lib/video/media-variant-contract.ts")
     const ready = fn(MV, "twinPresenterReadiness")
-    const made = { status: "ready", approvalStatus: "approved" }
+    // Wave 159 round QZ, lane VT — fixture updated to the extended rule: a finished twin is one whose FACE consent is on file too
+    // (twinPresenterReadiness now also asks faceConsent; scripts/wave159-vt-guard.ts holds the face half). No assertion changed.
+    const made = { status: "ready", approvalStatus: "approved", faceConsent: "verified" }
     const r = (t: any) => (ready ? ready(t) : null)
     check("B1 NEGATIVE (RED AT BASE) — a twin read that failed is NOT ready, and says it could not be checked (fail closed)",
       r(null)?.ready === false && /could not be checked/.test(r(null)?.reason ?? ""), ready ? r(null) : absent("twinPresenterReadiness"))
@@ -182,8 +184,11 @@ async function main() {
     const card = code("app/dashboard/videos/create/describe-video-card.tsx")
     check("B4 NEGATIVE (RED AT BASE) — the describe card asks for no raw id: no \"uuid\" placeholder, no \"Listing id\" label; the listing is chosen from a list",
       !/placeholder="uuid"/.test(card) && !/Listing id/.test(card) && /<select id="dv-listing"/.test(card), { uuid: /uuid/.test(card), listingId: /Listing id/.test(card) })
-    check("B4 POSITIVE — the avatar host can be chosen only while the twin is ready (the radio is disabled otherwise), the same verdict the server door applies",
-      /const off = o\.host === "avatar" && !twinReady/.test(card) && /disabled=\{off\}/.test(card) && /twin\.ready === true/.test(card))
+    // Wave 159 round QZ, lane VT — pin updated to the new rule: the on-camera host now has TWO presenters (lane VT added the
+    // AI stock presenter). The TWIN choice is still disabled until the twin is ready (unchanged); the STOCK choice until the
+    // stock rule says ready. Was: /const off = o\.host === "avatar" && !twinReady/ (one presenter on camera).
+    check("B4 POSITIVE — the twin can be chosen only while the twin is ready (the radio is disabled otherwise), the same verdict the server door applies",
+      /const off = o\.presenter === "ai_stock" \? !stockReady : o\.host === "avatar" && !twinReady/.test(card) && /disabled=\{off\}/.test(card) && /twin\.ready === true/.test(card))
   }
 
   // ═══ C. TWIN STUDIO ════════════════════════════════════════════════════════════════════════════════════════════════════

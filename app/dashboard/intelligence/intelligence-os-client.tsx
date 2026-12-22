@@ -205,8 +205,9 @@ export function IntelligenceOSClient({
   const accuracyRate = accuracyStats.correct + accuracyStats.incorrect > 0 ? Math.round(accuracyStats.accuracy_rate) : null
 
   return (
-    // pb-24: the shell's floating launcher never sits over the last row (wave 159 QZ, lane R5).
-    <div className="flex flex-col gap-6 p-4 pb-24 sm:p-6 sm:pb-24">
+    // TOMBSTONE (wave 159 round QZ, lane SH — SH4): the page's own pb-24 for the floating launcher is gone; the clearance is the
+    // shell's, once, equal to the dock (app/components/layout/app-shell.tsx data-launcher-clearance).
+    <div className="flex flex-col gap-6 p-4 sm:p-6">
       {/* Command Strip */}
       <IntelligenceCommandStrip
         trustCapitalScore={trustCapitalScore}

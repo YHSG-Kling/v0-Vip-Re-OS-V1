@@ -140,7 +140,7 @@ export function ReferralPipelinePanel({
     const [firstName, ...restName] = trimmedName.split(/\s+/)
 
     try {
-      if (!referrer) { setError("Choose the customer or partner who gave you the name."); return }
+      if (!referrer) { setError("Choose the referrer: the customer or partner who gave you the name."); return }
       await createReferral({
         ...(referrer.startsWith("c:") ? { referrerContactId: referrer.slice(2) } : { partnerId: referrer.slice(2) }),
         referredPerson: {
