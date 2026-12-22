@@ -12,6 +12,7 @@ import {
 } from "@/app/actions/seller-showings"
 import { getAIShowingInsights } from "@/app/actions/ai-showing-management"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import ShowingsClient from "./showings-client"
 import { SellerSentimentPanel } from "./seller-sentiment-panel"
 import { ShowingIntelligenceCard } from "./showings-client" // MOVED from ./showing-intelligence-card.tsx (wave 159 QZ lane FK, import budget)
@@ -29,12 +30,14 @@ export default async function ShowingsPage({ params }: Props) {
 
   const { data: userRow } = await supabase
     .from("users")
-    .select("brokerage_id")
+    .select("brokerage_id, user_type")
     .eq("id", user.id)
     .maybeSingle()
 
   const brokerageId = userRow?.brokerage_id
   if (!brokerageId) notFound()
+  // Who the AI-off line tells to act (lib/ai/ai-error.ts aiOffNotice): an agent asks their broker, a tenant admin asks support.
+  const viewerIsTenantAdmin = TENANT_ADMIN_USER_TYPES.has(String((userRow as { user_type?: string | null } | null)?.user_type ?? "").toLowerCase())
 
   const { data: listing } = await supabase
     .from("listings")
@@ -93,7 +96,7 @@ export default async function ShowingsPage({ params }: Props) {
       feedbackCards={feedbackCards}
       intelligence={
         <>
-          <ShowingIntelligenceCard result={insightsResult} listingId={listingId} windowDays={30} aiConfigured={aiConfigured} />
+          <ShowingIntelligenceCard result={insightsResult} listingId={listingId} windowDays={30} aiConfigured={aiConfigured} viewerIsTenantAdmin={viewerIsTenantAdmin} />
           {/* On-demand seller sentiment. The action behind it re-checks the
               caller's brokerage against the listing's; this page has already done
               the same, but the gate lives in the action, not here. It needs no AI
