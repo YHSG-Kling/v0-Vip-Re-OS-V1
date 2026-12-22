@@ -24,8 +24,8 @@ import {
   CAPTURE_MERGE_WITHHELD, type CaptureClient, type CaptureContactEffects, type IdentityVerdict,
 } from "@/lib/contact-pipeline/contact-capture" // the referred person's landing + THE identity verdict, folded below
 import { foldNameForMatch } from "@/lib/lead-pipeline/fuzzy-matcher"
-import { isReferralAgreementType, isReferralPartnerType } from "@/lib/referrals/partner-vocabulary" // the live CHECK's vocabulary (lane SP: the one partner insert)
-import { CONTACT_INTENTS, SPHERE_PARTNER_AGREEMENT_TYPE, type ContactIntent } from "@/lib/contact-types"
+import { isReferralAgreementType, isReferralPartnerType, spherePartnerMoneyRefusal } from "@/lib/referrals/partner-vocabulary" // the live CHECK's vocabulary (lane SP: the one partner insert)
+import { CONTACT_INTENTS, SPHERE_PARTNER_TYPE, isSpherePartner, type ContactIntent } from "@/lib/contact-types"
 
 export interface ReferralRecordInput {
   brokerageId: string
@@ -1011,7 +1011,7 @@ export interface ReferralPartnerInsert {
   agentId: string
   partnerName: string
   partnerType: string
-  /** null = no arrangement on record (an import's claim, a sphere member's is 'informal'). Never a fee or an agreement invented. */
+  /** null = no arrangement on record (an import's claim). A sphere partner (partner_type 'sphere') is 'informal'. Never a fee or an agreement invented. */
   agreementType: string | null
   email?: string | null
   phone?: string | null
@@ -1036,6 +1036,9 @@ export async function insertReferralPartner(db: CaptureClient, p: ReferralPartne
   if (!isReferralPartnerType(p.partnerType)) throw new Error(`"${p.partnerType}" is not a storable partner type — nothing was filed`)
   if (p.agreementType !== null && !isReferralAgreementType(p.agreementType)) throw new Error(`"${p.agreementType}" is not a storable agreement type — nothing was filed`)
   if (!p.agentId) throw new Error("A partner is kept by an agent (referral_partners.agent_id) — no agent, nothing was filed")
+  // Lane FX-B: a SPHERE partner never carries money — said in words here, before m1591's CHECK (23514) would refuse the row.
+  const sphereMoney = spherePartnerMoneyRefusal({ partnerType: p.partnerType, agreementType: p.agreementType, commissionSplitPercentage: p.commissionSplitPercentage ?? null, referralFeeFlat: p.referralFeeFlat ?? null })
+  if (sphereMoney) throw new Error(sphereMoney)
   const { data, error } = await db
     .from("referral_partners")
     .insert({
@@ -1075,9 +1078,10 @@ function partnerTenDigits(p: unknown): string | null {
  * (case-insensitive, wildcards escaped) and each ten-digit phone as an in-order digit pattern confirmed here. partner_name is one
  * column; the identity verdict reads it split into first / last. FAIL CLOSED: a refused read THROWS — "nobody checked" never
  * becomes "a new partner" or "not a partner".
- * WHOSE PARTNERS (wave 159 Dec 22, lane SP2 — the integrator's audit finding B): a SPHERE partner (agreement 'informal') is
+ * WHOSE PARTNERS (wave 159 Dec 22, lane SP2 — the integrator's audit finding B): a SPHERE partner (lane FX-B: the KIND,
+ * partner_type 'sphere' — lib/contact-types.ts isSpherePartner; it was agreement 'informal', which any professional may carry) is
  * PERSONAL — matched only among the keeping agent's own sphere partners (`sphereOf`, agents.id), so agent B filing a friend agent A
- * already keeps gets a row of B's own, never A's. A PROFESSIONAL partner (no agreement / reciprocal / one_way / paid — the
+ * already keeps gets a row of B's own, never A's. A PROFESSIONAL partner (every other partner_type, whatever its agreement — the
  * brokerage's bench) stays ONE per brokerage: matched across the tenant's bench, never against anyone's sphere row.
  */
 async function findPartnerCandidates(
@@ -1089,10 +1093,11 @@ async function findPartnerCandidates(
   const email = String(person.email ?? "").trim().toLowerCase()
   const tens = [...new Set([person.phone, person.phone_secondary].map(partnerTenDigits).filter((d): d is string => !!d))]
   const base = () => {
-    const q = db.from("referral_partners").select("id, agent_id, partner_name, email, phone, agreement_type, active, notes").eq("brokerage_id", brokerageId).eq("active", true)
+    const q = db.from("referral_partners").select("id, agent_id, partner_name, partner_type, email, phone, agreement_type, active, notes").eq("brokerage_id", brokerageId).eq("active", true)
+    // partner_type is NOT NULL (live), so neq() splits the store into exactly the two kinds.
     return opts.sphereOf
-      ? q.eq("agreement_type", SPHERE_PARTNER_AGREEMENT_TYPE).eq("agent_id", opts.sphereOf)
-      : q.or(`agreement_type.is.null,agreement_type.neq.${SPHERE_PARTNER_AGREEMENT_TYPE}`)
+      ? q.eq("partner_type", SPHERE_PARTNER_TYPE).eq("agent_id", opts.sphereOf)
+      : q.neq("partner_type", SPHERE_PARTNER_TYPE)
   }
   const reads: Array<{ what: string; q: any; confirm?: (row: Record<string, any>) => boolean }> = []
   if (email) reads.push({ what: "email", q: base().ilike("email", email.replace(/[\\%_]/g, (c) => `\\${c}`)) })
@@ -1110,7 +1115,7 @@ async function findPartnerCandidates(
   return [...byId.values()]
 }
 
-/** THE identity verdict over ONE AGENT's active SPHERE partners (agreement 'informal', agent_id = keeperAgentId) for one person —
+/** THE identity verdict over ONE AGENT's active SPHERE partners (partner_type 'sphere', agent_id = keeperAgentId) for one person —
  *  the close carry's read (the deal agent's own sphere — lane SP2, finding B). No agent → throws: a sphere is never read tenant-wide. */
 export async function matchSpherePartner(
   db: CaptureClient,
@@ -1129,7 +1134,7 @@ export async function matchSpherePartner(
 /**
  * FILE A PERSON IN THE PARTNER STORE (the sphere route — captureContact, when sphereTagWriteVerdict says `partner`). Idempotent:
  * an active partner who IS this person (THE identity verdict) is returned as `existing` and nothing is inserted; otherwise ONE
- * row through insertReferralPartner. A sphere member is filed 'informal' (no standing arrangement), an import-evidenced referral
+ * row through insertReferralPartner. A sphere member is filed partner_type 'sphere' (no standing arrangement), an import-evidenced referral
  * partner with NO agreement (the row's claim is not an agreement). Never a fee, never an agreement date. Throws on a refusal.
  */
 export async function fileRelationshipPartner(
@@ -1155,7 +1160,7 @@ export async function fileRelationshipPartner(
 ): Promise<{ partnerId: string; action: "filed" | "existing" }> {
   const person = { first_name: p.firstName, last_name: p.lastName, email: p.email, phone: p.phone, phone_secondary: p.phoneSecondary ?? null }
   // Lane SP2 (finding B): a sphere filing matches the keeping agent's OWN sphere; a professional filing, the brokerage's bench.
-  const candidates = await findPartnerCandidates(db, p.brokerageId, person, { sphereOf: p.agreementType === SPHERE_PARTNER_AGREEMENT_TYPE ? p.agentId : null })
+  const candidates = await findPartnerCandidates(db, p.brokerageId, person, { sphereOf: isSpherePartner({ partner_type: p.partnerType }) ? p.agentId : null })
   const m = bestCaptureMatch(candidates, person)
   if (m.verdict === "match" && m.id) return { partnerId: m.id, action: "existing" }
   const partnerName = [p.firstName, p.lastName].map((s) => String(s ?? "").trim()).filter(Boolean).join(" ") || String(p.companyName ?? "").trim()
@@ -1189,7 +1194,7 @@ export type SphereIntentRefusal =
 export interface SphereIntentInput {
   /** The caller's VERIFIED tenant (a session) — never a request body. */
   brokerageId: string
-  /** referral_partners.id — a SPHERE partner (agreement 'informal') of this tenant. */
+  /** referral_partners.id — a SPHERE partner (partner_type 'sphere') of this tenant. */
   partnerId: string
   /** What the person said: buyer / seller / both (never lifetime_customer — that is a recorded close, lane CV). */
   intent: string
@@ -1268,13 +1273,13 @@ async function runSpherePartnerIntent(svc: CaptureClient, input: SphereIntentInp
   const out: SphereIntentResult = { ...base, exceptions: [], leadsClosed: [], warnings: [] }
   const tenant = input.brokerageId
   // THE PARTNER, read IN THIS TENANT (another tenant's id is "not found", nothing of it echoed).
-  const { data, error } = await svc.from("referral_partners").select("id, agent_id, partner_name, email, phone, agreement_type, active, notes")
+  const { data, error } = await svc.from("referral_partners").select("id, agent_id, partner_name, partner_type, email, phone, agreement_type, active, notes")
     .eq("id", input.partnerId).eq("brokerage_id", tenant).maybeSingle()
   if (error) return { ...out, refused: "partner_read_refused", reason: `the partner could not be read (${error.message}) — nothing recorded` }
   if (!data) return { ...out, refused: "partner_not_found", reason: "that partner is not in this brokerage — nothing recorded" }
-  const partner = data as { id: string; agent_id?: string | null; partner_name?: string | null; email?: string | null; phone?: string | null; agreement_type?: string | null; active?: boolean | null; notes?: string | null }
-  if (partner.agreement_type !== SPHERE_PARTNER_AGREEMENT_TYPE) {
-    return { ...out, refused: "not_sphere", reason: "Only a sphere partner (agreement Informal) becomes their agent's contact this way. A professional partner is the brokerage's bench — nothing recorded." }
+  const partner = data as { id: string; agent_id?: string | null; partner_name?: string | null; partner_type?: string | null; email?: string | null; phone?: string | null; agreement_type?: string | null; active?: boolean | null; notes?: string | null }
+  if (!isSpherePartner(partner)) {
+    return { ...out, refused: "not_sphere", reason: "Only a sphere-of-influence partner (friend, family or neighbor) becomes their agent's contact this way. A professional partner is the brokerage's bench — nothing recorded." }
   }
   if (partner.active !== true) return { ...out, refused: "partner_inactive", reason: "This partner is no longer active (already carried onto a contact, or retired) — nothing recorded." }
   const parts = String(partner.partner_name ?? "").trim().split(/\s+/).filter(Boolean)

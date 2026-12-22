@@ -15,7 +15,7 @@ import { mergeIdentityFields } from '@/lib/data-steward/field-steward'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
 import { recruitContactRefusal } from '@/lib/recruiting/stale-recruit-policy'
 // WAVE 159 (lane 159T, OC-14/OC-16): THE ONE contact-type mapping (pure) — four types, persona, tags, never a vendor/recruit.
-import { classifyContactType, lifetimeTypeWriteVerdict, canonicalContactType, LIFETIME_CUSTOMER_TYPE, PARTNER_ROUTED_TAGS, sphereTagWriteVerdict, relationshipPartnerType, type SphereTagWriteVerdict } from '@/lib/contact-types'
+import { classifyContactType, lifetimeTypeWriteVerdict, canonicalContactType, LIFETIME_CUSTOMER_TYPE, PARTNER_ROUTED_TAGS, sphereTagWriteVerdict, relationshipPartnerType, SPHERE_AGENT_YOU_KNOW_NOTE, type SphereTagWriteVerdict } from '@/lib/contact-types'
 // PURE — no server-only, no SCHEMA_SNAPSHOT at module scope (see that file's
 // own header note) — safe as a static import into this shared pipeline file.
 import { localeToElevenLabsLanguage } from '@/lib/video/multilingual-reel'
@@ -624,9 +624,13 @@ export async function captureContact(
         brokerageId: params.brokerageId, agentId: keeper,
         firstName: params.first_name ?? null, lastName: params.last_name ?? null,
         email: params.email ?? null, phone: params.phone ?? null, phoneSecondary: params.phone_secondary ?? null,
-        partnerType: sphereRule.partner.kind === 'sphere' ? relationshipPartnerType(askedTypeSpelling) : 'other',
+        // Lane FX-B (THE SPHERE KIND, m1591): a sphere ask files partner_type 'sphere' (the verdict's partnerType) — an agent the
+        // person knows stays sphere (personal, never a fee) and the profession rides the note; a referral-partner ask files 'other'.
+        partnerType: sphereRule.partner.partnerType ?? 'other',
         agreementType: sphereRule.partner.agreementType,
-        notes: [`Filed by ${params.source} on ${new Date().toISOString().slice(0, 10)} as ${sphereRule.partner.kind === 'sphere' ? `sphere of influence ("${String(askedTypeSpelling ?? '').trim()}")` : 'a referral partner'}.`, params.notes ?? null].filter(Boolean).join('\n'),
+        notes: [`Filed by ${params.source} on ${new Date().toISOString().slice(0, 10)} as ${sphereRule.partner.kind === 'sphere' ? `sphere of influence ("${String(askedTypeSpelling ?? '').trim()}")` : 'a referral partner'}.`,
+          sphereRule.partner.kind === 'sphere' && relationshipPartnerType(askedTypeSpelling) === 'real_estate_agent' ? SPHERE_AGENT_YOU_KNOW_NOTE : null,
+          params.notes ?? null].filter(Boolean).join('\n'),
       })
       if (!sphereRule.contact) {
         throw Object.assign(new Error(sphereRule.reason ?? 'Filed as a partner — not a contact.'), { code: CAPTURE_ROUTED_TO_PARTNER, partnerId: filed.partnerId, partnerAction: filed.action })

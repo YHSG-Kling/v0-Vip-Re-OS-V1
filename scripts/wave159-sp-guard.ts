@@ -176,8 +176,8 @@ async function main() {
   console.log("\n[A · lib/contact-types.ts sphereTagWriteVerdict — the 'sphere' tag needs a close; otherwise a partner]")
   const friend = ct.classifyContactType("friend").tags
   const vNone = ct.sphereTagWriteVerdict({ tags: friend })
-  check("NEGATIVE — a friend with no business is NOT a contact: filed as an informal sphere partner, the tag withheld, the reason says so",
-    vNone.applies && vNone.contact === false && vNone.partner?.kind === "sphere" && vNone.partner.agreementType === "informal"
+  check("NEGATIVE — a friend with no business is NOT a contact: filed as a SPHERE partner (lane FX-B: the KIND partner_type 'sphere', no standing arrangement), the tag withheld, the reason says so",
+    vNone.applies && vNone.contact === false && vNone.partner?.kind === "sphere" && vNone.partner.partnerType === ct.SPHERE_PARTNER_TYPE && ct.isSpherePartner({ partner_type: vNone.partner.partnerType }) && vNone.partner.agreementType === "informal"
     && !vNone.contactTags.includes("sphere") && /contact only once they buy or sell with you/.test(vNone.reason ?? ""), vNone)
   const vDeal = ct.sphereTagWriteVerdict({ tags: friend, current: { contact_type: "buyer", lifecycle_state: "new" }, closedDeals: 1 })
   const vStamp = ct.sphereTagWriteVerdict({ tags: friend, current: { contact_type: null, lifecycle_state: "lifetime_customer" } })
@@ -193,7 +193,7 @@ async function main() {
   const rp = ct.classifyContactType("referral_partner").tags
   const vRp = ct.sphereTagWriteVerdict({ tags: rp }), vRpBiz = ct.sphereTagWriteVerdict({ tags: rp, closedDeals: 2 })
   check("'referral_partner' always files the partner (no agreement invented) and NEVER lands on a contact — not even with business",
-    vRp.contact === false && vRp.partner?.kind === "referral_partner" && vRp.partner.agreementType === null
+    vRp.contact === false && vRp.partner?.kind === "referral_partner" && vRp.partner.agreementType === null && vRp.partner.partnerType === null
     && vRpBiz.contact && vRpBiz.partner?.kind === "referral_partner" && !vRpBiz.contactTags.includes("referral_partner"), { vRp, vRpBiz })
   const vPlain = ct.sphereTagWriteVerdict({ tags: ["vip", "investor"] })
   check("CONTROL — an ask with no relationship tag is untouched (applies false, a contact, tags as given)",
@@ -210,8 +210,9 @@ async function main() {
     ev({}) === null && ev({ "Close Date": "" }) === null && ev({ "Close Date": "N/A" }) === null && ev({ Closings: "0" }) === null
     && ev({ "Past Client": "No" }) === null && ev({ Birthday: "1990-01-01", "Move-in Date": "2024-05-01" }) === null && ev(null) === null)
   const rv = CHECK_VOCABULARIES.referral_partners ?? {} as Record<string, string[]>
-  check("the vocabulary the route files under is the LIVE CHECK's (generated cache): agreement 'informal', types 'other' and 'real_estate_agent'",
-    (rv.agreement_type ?? []).includes(ct.SPHERE_PARTNER_AGREEMENT_TYPE) && (rv.partner_type ?? []).includes("other") && (rv.partner_type ?? []).includes("real_estate_agent"), rv)
+  // Lane FX-B — PIN MOVED: the sphere is the KIND partner_type 'sphere' (m1591, applied live), written with agreement 'informal'.
+  check("the vocabulary the route files under is the LIVE CHECK's (generated cache): the KIND 'sphere' (m1591) and the agreement it is written with ('informal'), types 'other' and 'real_estate_agent'",
+    (rv.partner_type ?? []).includes(ct.SPHERE_PARTNER_TYPE) && (rv.agreement_type ?? []).includes(ct.SPHERE_PARTNER_WRITTEN_AGREEMENT) && (rv.partner_type ?? []).includes("other") && (rv.partner_type ?? []).includes("real_estate_agent"), rv)
   check("POSITIVE CONTROL — the cache check would catch a spelling the CHECK refuses", !(rv.agreement_type ?? []).includes("sphere") && !(rv.partner_type ?? []).includes("friend"))
 
   // ─── B. the one contact writer ──────────────────────────────────────────────────
@@ -221,15 +222,15 @@ async function main() {
   const driveOn = (svc: MemClient, p: Record<string, unknown>, brokerageId = A, owner: string | null = AGENT_A) =>
     caught(quiet(() => cap.captureContact({ brokerageId, ownerAgentId: owner, source: "web_form", last_name: "Lane", tcpa_consent: false, ...p } as never, { client: svc, effects } as never)))
   {
-    const svc = world({ referral_partners: [{ id: "rp-b-tenant", brokerage_id: B, agent_id: AGENT_B, partner_name: "Fran Lane", partner_type: "other", agreement_type: "informal", email: "fran.friend@example.test", active: true }] })
+    const svc = world({ referral_partners: [{ id: "rp-b-tenant", brokerage_id: B, agent_id: AGENT_B, partner_name: "Fran Lane", partner_type: "sphere", agreement_type: "informal", email: "fran.friend@example.test", active: true }] })
     G.__SP.svc = svc
     const mineP = () => rows(svc, "referral_partners").filter((p) => p.brokerage_id === A)
     const r1 = await driveOn(svc, { first_name: "Fran", email: "fran.friend@example.test", phone: "(555) 201-3344", contact_type: "friend", notes: "Met at the school fair" })
     const p1 = mineP()[0]
     check("NEGATIVE — a FRIEND with no business writes NO contacts row and throws CAPTURE_ROUTED_TO_PARTNER (counted by the caller, never dropped)",
       !r1.ok && r1.e?.code === cap.CAPTURE_ROUTED_TO_PARTNER && rows(svc, "contacts").length === 0, { code: r1.e?.code, msg: String(r1.e?.message ?? ""), contacts: rows(svc, "contacts").length })
-    check("…and is FILED in the partner store: one active informal row in THIS tenant, kept by the owner agent, type 'other', the door's notes kept, no fee",
-      mineP().length === 1 && p1?.partner_type === "other" && p1?.agreement_type === "informal" && p1?.active === true && p1?.agent_id === AGENT_A
+    check("…and is FILED in the partner store: one active SPHERE row (partner_type 'sphere', agreement 'informal') in THIS tenant, kept by the owner agent, the door's notes kept, no fee",
+      mineP().length === 1 && ct.isSpherePartner(p1) && p1?.agreement_type === "informal" && p1?.active === true && p1?.agent_id === AGENT_A
       && p1?.partner_name === "Fran Lane" && /school fair/.test(String(p1?.notes)) && /Filed by web_form/.test(String(p1?.notes))
       && (p1?.referral_fee_flat ?? null) === null && (p1?.commission_split_percentage ?? null) === null && r1.e?.partnerId === p1?.id && r1.e?.partnerAction === "filed", p1)
     check("NEGATIVE (tenant) — another tenant's partner with the same email was neither matched nor touched",
@@ -240,8 +241,12 @@ async function main() {
       { action: r2.e?.partnerAction, n: mineP().length })
     const r3 = await driveOn(svc, { first_name: "Rex", last_name: "Realtor", email: "rex.realtor@example.test", contact_type: "realtor" })
     const p3 = mineP().find((p) => p.email === "rex.realtor@example.test")
-    check("a 'realtor' spelling (a known agent, sphere) is filed as partner_type real_estate_agent, informal — not a contact",
-      !r3.ok && r3.e?.code === cap.CAPTURE_ROUTED_TO_PARTNER && p3?.partner_type === "real_estate_agent" && p3?.agreement_type === "informal" && rows(svc, "contacts").length === 0, { p3: p3 ?? null, code: r3.e?.code ?? null, msg: String(r3.e?.message ?? "") })
+    // Lane FX-B — PIN MOVED. Old rule: a 'realtor' spelling filed partner_type real_estate_agent + agreement 'informal' (the old
+    // marker). New rule: a sphere ask files THE sphere KIND (personal, never a fee); the profession rides the note.
+    check("a 'realtor' spelling (a known agent, sphere) is filed as THE sphere KIND (partner_type 'sphere'), its note saying 'An agent you know' — not a contact",
+      !r3.ok && r3.e?.code === cap.CAPTURE_ROUTED_TO_PARTNER && ct.isSpherePartner(p3) && p3?.agreement_type === "informal" && String(p3?.notes ?? "").includes(ct.SPHERE_AGENT_YOU_KNOW_NOTE) && rows(svc, "contacts").length === 0, { p3: p3 ?? null, code: r3.e?.code ?? null, msg: String(r3.e?.message ?? "") })
+    check("REGRESSION CONTROL (lane FX-B) — the OLD landing (real_estate_agent + agreement 'informal') is not what was written, and is NOT a sphere partner by the one predicate",
+      p3?.partner_type !== "real_estate_agent" && !ct.isSpherePartner({ partner_type: "real_estate_agent" }) && !String(mineP()[0]?.notes ?? "").includes(ct.SPHERE_AGENT_YOU_KNOW_NOTE))
     const nBefore = rows(svc, "referral_partners").length
     const r3b = await driveOn(svc, { first_name: "Ann", last_name: "Agentry", email: "ann.agentry@example.test", contact_type: "agent" })
     check("CONTROL — the bare type 'agent' at the capture stays the RECRUIT refusal it was (stale-recruit-policy, owner: 'recruiting would never be a contact'): nothing filed, nothing created",
@@ -277,7 +282,7 @@ async function main() {
     const mia = rows(svc, "contacts").find((c) => c.id === MID)!
     const miaP = rows(svc, "referral_partners").find((p) => p.email === "mia.mid@example.test")
     check("a typed buyer mid-deal (no close) MERGES and stays a buyer, WITHOUT the tag; the relationship is kept as an informal partner for the close to carry",
-      r2.ok && (r2.v as any)?.action === "merged" && mia.contact_type === "buyer" && !(mia.tags ?? []).includes("sphere") && miaP?.agreement_type === "informal" && miaP?.active === true,
+      r2.ok && (r2.v as any)?.action === "merged" && mia.contact_type === "buyer" && !(mia.tags ?? []).includes("sphere") && ct.isSpherePartner(miaP) && miaP?.agreement_type === "informal" && miaP?.active === true,
       { r: r2.v, err: r2.e?.message, tags: mia.tags, miaP })
     const r3 = await driveOn(svc, { first_name: "Rae", last_name: "Row", email: "rae.row@example.test", contact_type: "sphere", businessEvidence: "Close Date=2024-05-01" })
     const rae = rows(svc, "contacts").find((c) => c.email === "rae.row@example.test")
@@ -324,8 +329,10 @@ async function main() {
         { id: NOPE, brokerage_id: A, agent_id: AGENT_A, contact_type: "seller", lifecycle_state: "converted", tags: null, deleted_at: null, first_name: "Nia", last_name: "Nope", email: "nia.nope@example.test" },
       ],
       referral_partners: [
-        { id: "rp-sam", brokerage_id: A, agent_id: AGENT_A, partner_name: "Sam Sphere", partner_type: "other", agreement_type: "informal", email: "sam.sphere@example.test", active: true, notes: "Filed by import" },
-        { id: "rp-sam-b", brokerage_id: B, agent_id: AGENT_B, partner_name: "Sam Sphere", partner_type: "other", agreement_type: "informal", email: "sam.sphere@example.test", active: true },
+        { id: "rp-sam", brokerage_id: A, agent_id: AGENT_A, partner_name: "Sam Sphere", partner_type: "sphere", agreement_type: "informal", email: "sam.sphere@example.test", active: true, notes: "Filed by import" },
+        { id: "rp-sam-b", brokerage_id: B, agent_id: AGENT_B, partner_name: "Sam Sphere", partner_type: "sphere", agreement_type: "informal", email: "sam.sphere@example.test", active: true },
+        // Lane FX-B — THE DEFECT: a professional with no standing arrangement ('informal') on the same deal is NOT sphere.
+        { id: "rp-nia-informal", brokerage_id: A, agent_id: AGENT_A, partner_name: "Nia Nope", partner_type: "home_inspector", agreement_type: "informal", email: "nia.nope@example.test", active: true },
         { id: "rp-nia-paid", brokerage_id: A, agent_id: AGENT_A, partner_name: "Nia Nope", partner_type: "mortgage_broker", agreement_type: "reciprocal", email: "nia.nope@example.test", active: true },
       ],
       transactions: [{ id: "tx-sam", brokerage_id: A, buyer_contact_id: SAM, seller_contact_id: NOPE, status: "closed", close_date: "2026-12-01" }],
@@ -342,8 +349,8 @@ async function main() {
       { sphere: first.sphere, tags: sam.tags, rpSam })
     check("…and the conversion itself is CV's, unchanged (type + stamp from the deal), and the carry adds nothing to the close's errors",
       sam.contact_type === "lifetime_customer" && sam.lifecycle_state === "lifetime_customer" && !first.errors.some((e) => /sphere/i.test(e)), first.errors)
-    check("NEGATIVE — a NON-sphere partner (a reciprocal mortgage broker) on the same deal is not carried, and another tenant's partner is untouched",
-      rows(svc, "referral_partners").find((p) => p.id === "rp-nia-paid")!.active === true && !(rows(svc, "contacts").find((c) => c.id === NOPE)!.tags ?? []).includes("sphere")
+    check("NEGATIVE — a NON-sphere partner (a reciprocal mortgage broker, and — lane FX-B — an INFORMAL home inspector) on the same deal is not carried, and another tenant's partner is untouched",
+      rows(svc, "referral_partners").find((p) => p.id === "rp-nia-paid")!.active === true && rows(svc, "referral_partners").find((p) => p.id === "rp-nia-informal")!.active === true && !(rows(svc, "contacts").find((c) => c.id === NOPE)!.tags ?? []).includes("sphere")
       && rows(svc, "referral_partners").find((p) => p.id === "rp-sam-b")!.active === true)
     const second = await promote(A)
     check("EXACTLY ONCE — the same close again carries 0 and the tag is not doubled", second.sphere?.carried === 0 && (rows(svc, "contacts").find((c) => c.id === SAM)!.tags ?? []).filter((t: string) => t === "sphere").length === 1, second.sphere)
@@ -370,7 +377,7 @@ async function main() {
         { id: AGENT_A2, brokerage_id: A, user_id: "u-a2", is_active: true, status: "active" },
       ],
       contacts: [{ id: SID, brokerage_id: A, agent_id: AGENT_A, contact_type: "buyer", lifecycle_state: "converted", tags: [], deleted_at: null, first_name: "Sid", last_name: "Shared", email: "sid.shared@example.test" }],
-      referral_partners: [{ id: "rp-sid-a2", brokerage_id: A, agent_id: AGENT_A2, partner_name: "Sid Shared", partner_type: "other", agreement_type: "informal", email: "sid.shared@example.test", active: true }],
+      referral_partners: [{ id: "rp-sid-a2", brokerage_id: A, agent_id: AGENT_A2, partner_name: "Sid Shared", partner_type: "sphere", agreement_type: "informal", email: "sid.shared@example.test", active: true }],
       transactions: [{ id: "tx-sid", brokerage_id: A, buyer_contact_id: SID, status: "closed", close_date: "2026-12-02", agent_id: AGENT_A }],
     })
     G.__SP.svc = svc
@@ -393,18 +400,20 @@ async function main() {
     const svc = world({
       contacts: [{ id: "c-1", brokerage_id: A, agent_id: AGENT_A, contact_type: "buyer", tags: [], deleted_at: null, first_name: "Ola", last_name: "One" }],
       referral_partners: [
-        { id: "rp-1", brokerage_id: A, agent_id: AGENT_A, partner_name: "Fay Friend", partner_type: "other", agreement_type: "informal", active: true, updated_at: "2026-10-01T00:00:00Z" },
-        { id: "rp-2", brokerage_id: A, agent_id: AGENT_A, partner_name: "Al Agent", partner_type: "real_estate_agent", agreement_type: "informal", active: true, updated_at: "2026-09-01T00:00:00Z" },
-        { id: "rp-old", brokerage_id: A, agent_id: AGENT_A, partner_name: "Carried Over", partner_type: "other", agreement_type: "informal", active: false },
+        { id: "rp-1", brokerage_id: A, agent_id: AGENT_A, partner_name: "Fay Friend", partner_type: "sphere", agreement_type: "informal", active: true, updated_at: "2026-10-01T00:00:00Z" },
+        { id: "rp-2", brokerage_id: A, agent_id: AGENT_A, partner_name: "Al Agent", partner_type: "sphere", agreement_type: "informal", active: true, updated_at: "2026-09-01T00:00:00Z", notes: `Filed by import.\n${ct.SPHERE_AGENT_YOU_KNOW_NOTE}` },
+        { id: "rp-old", brokerage_id: A, agent_id: AGENT_A, partner_name: "Carried Over", partner_type: "sphere", agreement_type: "informal", active: false },
         { id: "rp-paid", brokerage_id: A, agent_id: AGENT_A, partner_name: "Paid Pro", partner_type: "mortgage_broker", agreement_type: "paid", active: true },
-        { id: "rp-b", brokerage_id: B, agent_id: AGENT_B, partner_name: "Other Tenant", partner_type: "other", agreement_type: "informal", active: true },
+        { id: "rp-b", brokerage_id: B, agent_id: AGENT_B, partner_name: "Other Tenant", partner_type: "sphere", agreement_type: "informal", active: true },
+        // Lane FX-B — THE DEFECT: an inspector with no standing arrangement was listed as the agent's friend.
+        { id: "rp-insp-informal", brokerage_id: A, agent_id: AGENT_A, partner_name: "Ira Inspector", partner_type: "home_inspector", agreement_type: "informal", active: true, updated_at: "2026-01-01T00:00:00Z" },
       ],
     })
     const list = await nba.listSpherePartners(svc, { brokerageId: A, agentId: AGENT_A })
     check("POSITIVE — the active informal partners of THIS tenant and agent, longest untouched first, keyed by partnerId (no contactId)",
       list.map((p) => p.partnerId).join() === "rp-2,rp-1" && list.every((p) => !("contactId" in p)) && /not a client/.test(list[0].why) && /An agent you know/.test(list[0].why), list)
-    check("NEGATIVE — a retired (carried) partner, a paid partner and another tenant's partner are not on it",
-      !list.some((p) => ["rp-old", "rp-paid", "rp-b"].includes(p.partnerId)))
+    check("NEGATIVE — a retired (carried) partner, a paid partner, another tenant's partner and (lane FX-B) an INFORMAL professional are not on it",
+      !list.some((p) => ["rp-old", "rp-paid", "rp-b", "rp-insp-informal"].includes(p.partnerId)))
     const other = await nba.listSpherePartners(svc, { brokerageId: A, agentId: "00000000-0000-4000-8000-0000000d0a99" })
     check("agent-scoped: another agent's view lists none of these", other.length === 0)
     const refused = await caught(nba.listSpherePartners(world({}, { refuse: { referral_partners: "denied" } }), { brokerageId: A }))
@@ -471,8 +480,12 @@ async function main() {
 
     const sp = await confirm(S.sphere, "sphere", { first_name: "Fran", last_name: "Friend", phone: "5125550144" })
     const fran = partners().find((p) => p.partner_name === "Fran Friend")
-    check("DRIVEN: a sphere card files an 'informal' partner (the sphere rule's marker) of type 'other' — not a contact",
-      sp.ok && !!fran && fran.agreement_type === "informal" && fran.partner_type === "other" && rows(svc, "contacts").length === 1, { e: sp.e?.message, fran })
+    // Lane FX-B — PIN MOVED. Old rule: a sphere card filed partner_type 'other' + agreement 'informal' (the old marker). New rule:
+    // THE sphere KIND. Regression control: the old shape is not what was written.
+    check("DRIVEN: a sphere card files THE sphere KIND (partner_type 'sphere', no standing arrangement) — not a contact",
+      sp.ok && !!fran && ct.isSpherePartner(fran) && fran.agreement_type === "informal" && rows(svc, "contacts").length === 1, { e: sp.e?.message, fran })
+    check("REGRESSION CONTROL (lane FX-B) — the OLD sphere-card shape (type 'other') is not what was written; a professional card is never the sphere kind",
+      fran?.partner_type !== "other" && !ct.isSpherePartner(ivy) && !ct.isSpherePartner(cole))
 
     const fr = await confirm(S.fresh, "contact", { first_name: "Nia", last_name: "New", email: "nia.new@example.test" })
     check("DRIVEN: a card picked 'contact' for a person who is NOT on the book files a PARTNER — a scan never makes a contact (owner: a partner becomes a contact only through business)",
@@ -742,13 +755,15 @@ async function main() {
   console.log("\n[K · a SPHERE partner says they want to buy / sell — their keeping agent's assigned contact, the direct-book workflow]")
   {
     const rr = await import("../lib/referrals/referral-record")
-    const RP = (id: string, name: string, email: string, extra: Row = {}) => ({ id, brokerage_id: A, agent_id: AGENT_A, partner_name: name, partner_type: "other", agreement_type: "informal", email, phone: null, active: true, notes: "Filed by business card", ...extra })
+    const RP = (id: string, name: string, email: string, extra: Row = {}) => ({ id, brokerage_id: A, agent_id: AGENT_A, partner_name: name, partner_type: "sphere", agreement_type: "informal", email, phone: null, active: true, notes: "Filed by business card", ...extra })
     const C_FAY = "00000000-0000-4000-8000-0000000d8001", C_HAL = "00000000-0000-4000-8000-0000000d8002"
     const svc = sp2World({
       referral_partners: [
         RP("rp-fay", "Fay Friend", "fay@example.test"), RP("rp-gus", "Gus Green", "gus@example.test"), RP("rp-hal", "Hal Held", "hal@example.test"),
         RP("rp-ivy", "Ivy Inbound", "ivy@example.test"), RP("rp-jo", "Jo Orphan", "jo@example.test", { agent_id: AGENT_AX }),
         RP("rp-pro", "Pat Pro", "pat@lend.test", { partner_type: "mortgage_broker", agreement_type: "reciprocal" }),
+        // Lane FX-B — THE DEFECT: a professional with no standing arrangement ('informal') was promoted as if sphere.
+        RP("rp-pro-informal", "Iris Informal", "iris@inspect.test", { partner_type: "home_inspector", agreement_type: "informal" }),
         RP("rp-kim", "Kim Quiet", "kim@example.test"), RP("rp-lou", "Lou Twin", "lou@example.test"),
         { ...RP("rp-beta", "Bea Beta", "bea@example.test"), brokerage_id: B, agent_id: AGENT_B },
         { ...RP("rp-beta2", "Ben Beta", "ben@example.test"), brokerage_id: B, agent_id: AGENT_B },
@@ -814,6 +829,9 @@ async function main() {
     const pro = await say("rp-pro", "buyer")
     check("A PROFESSIONAL partner (reciprocal mortgage broker) is NOT promoted by this path — refused, no contact, still active",
       !pro.ok && pro.refused === "not_sphere" && !contacts().some((c) => c.email === "pat@lend.test") && partnerRow("rp-pro").active === true, pro)
+    const proInf = await say("rp-pro-informal", "buyer")
+    check("DEFECT CLOSED (lane FX-B): a professional with agreement 'informal' (no standing arrangement) is NOT sphere — refused not_sphere, no contact, still active",
+      !proInf.ok && proInf.refused === "not_sphere" && !contacts().some((c) => c.email === "iris@inspect.test") && partnerRow("rp-pro-informal").active === true && /sphere-of-influence/.test(String(proInf.reason)), proInf)
     const bad = await say("rp-kim", "lifetime_customer"), cross = await say("rp-beta", "buyer")
     check("NEGATIVE: a stated type that is not buy / sell / both (lifetime_customer) is refused; another tenant's partner is 'not found' (nothing of it echoed)",
       !bad.ok && bad.refused === "bad_intent" && !cross.ok && cross.refused === "partner_not_found" && partnerRow("rp-beta").active === true, { bad, cross })
@@ -829,10 +847,11 @@ async function main() {
     const svc = sp2World()
     const file = (agentId: string, agreementType: string | null, partnerType = "other", who = { f: "Dee", l: "Dual", e: "dee@example.test" }) =>
       rr.fileRelationshipPartner(svc as never, { brokerageId: A, agentId, firstName: who.f, lastName: who.l, email: who.e, phone: null, partnerType, agreementType, notes: null })
-    const a1 = await file(AGENT_A, "informal"), b1 = await file(AGENT_A2, "informal")
+    // Lane FX-B: the sphere is the KIND (partner_type 'sphere'), so a sphere filing names it.
+    const a1 = await file(AGENT_A, "informal", "sphere"), b1 = await file(AGENT_A2, "informal", "sphere")
     check("DRIVEN: A's friend and B's SAME friend are TWO partner rows (a sphere is personal), each kept by its own agent",
       a1.action === "filed" && b1.action === "filed" && a1.partnerId !== b1.partnerId && rows(svc, "referral_partners").filter((p) => p.email === "dee@example.test").length === 2, { a1, b1 })
-    const a2 = await file(AGENT_A, "informal")
+    const a2 = await file(AGENT_A, "informal", "sphere")
     check("POSITIVE CONTROL: the SAME agent filing the same friend again finds their own row (existing) — the finder still matches within the agent", a2.action === "existing" && a2.partnerId === a1.partnerId, a2)
     const insp = { f: "Ian", l: "Inspect", e: "ian@inspect.test" }
     const i1 = await file(AGENT_A, null, "home_inspector", insp), i2 = await file(AGENT_A2, null, "home_inspector", insp)
@@ -840,6 +859,102 @@ async function main() {
       i1.action === "filed" && i2.action === "existing" && i2.partnerId === i1.partnerId && rows(svc, "referral_partners").filter((p) => p.email === "ian@inspect.test").length === 1, { i1, i2 })
     const x = await file(AGENT_A, null, "contractor")
     check("a professional filing never matches anyone's SPHERE row (A's friend filed as a contractor is a bench row of its own)", x.action === "filed" && x.partnerId !== a1.partnerId, x)
+    const inf = { f: "Ina", l: "Informal", e: "ina@inspect.test" }
+    const n1 = await file(AGENT_A, "informal", "home_inspector", inf), n2 = await file(AGENT_A2, "informal", "home_inspector", inf)
+    check("DEFECT CLOSED (lane FX-B): an inspector with agreement 'informal' filed by A and by B is ONE bench row (the agreement is not the kind) — never two per-agent 'sphere' rows",
+      n1.action === "filed" && n2.action === "existing" && n2.partnerId === n1.partnerId && rows(svc, "referral_partners").filter((p) => p.email === "ina@inspect.test").length === 1, { n1, n2 })
+  }
+
+  console.log("\n[M · THE SPHERE KIND SWITCH (lane FX-B — owner: \"Add sphere type\", m1591 applied live): partner_type 'sphere' is the kind; 'informal' means only \"no standing arrangement\"]")
+  console.log("  · denominator: live referral_partners rows to move = 0 (read-only SELECT on hrvaqgvukzxfskkcrwbt, 2026-12-22: 0 partners, 0 'sphere', 0 'informal') — no backfill")
+  {
+    check("PURE: isSpherePartner admits exactly partner_type 'sphere' (SPHERE_PARTNER_TYPE)", ct.SPHERE_PARTNER_TYPE === "sphere" && ct.isSpherePartner({ partner_type: "sphere" }) && ct.isSpherePartner({ partner_type: " sphere " }))
+    check("PURE NEGATIVE: the OLD marker is not the kind — 'other' / 'real_estate_agent' / 'home_inspector' with agreement 'informal' are NOT sphere; a missing row or type fails closed",
+      [{ partner_type: "other", agreement_type: "informal" }, { partner_type: "real_estate_agent", agreement_type: "informal" }, { partner_type: "home_inspector", agreement_type: "informal" }, { partner_type: null }, {}].every((r) => !ct.isSpherePartner(r as never))
+      && !ct.isSpherePartner(null) && !ct.isSpherePartner(undefined))
+    const vocabM = await import("../lib/referrals/partner-vocabulary")
+    const { VENDOR_CATEGORIES: VC } = await import("../lib/kernel/vendor-categories")
+    check("VOCABULARY: the partner picker offers { sphere: 'Sphere of influence — friend, family or neighbor' } and it is storable",
+      vocabM.REFERRAL_PARTNER_TYPES.some((t) => t.value === "sphere" && t.label === "Sphere of influence — friend, family or neighbor") && vocabM.isReferralPartnerType("sphere"))
+    const cardTypes = [...VC.map((c) => vocabM.partnerTypeForCardProfession({ vendorCategory: c })), vocabM.partnerTypeForCardProfession({ realEstateAgent: true }), vocabM.partnerTypeForCardProfession({}), vocabM.partnerTypeForCardProfession({ vendorCategory: "sphere" })]
+    check(`partnerTypeForCardProfession NEVER returns the sphere kind (a card's profession is professional) — over ${VC.length} vendor categories + agent + none + the literal 'sphere'`,
+      cardTypes.length === VC.length + 3 && !cardTypes.some((t) => ct.isSpherePartner({ partner_type: t })))
+    check("POSITIVE CONTROL: the same predicate catches a planted map that returns 'sphere'", [() => "sphere"].some((f) => ct.isSpherePartner({ partner_type: f() })))
+    check("a sphere partner is offered ONLY 'informal' (no standing arrangement); a professional the whole agreement vocabulary; no vendor category for a sphere partner",
+      vocabM.agreementTypesForPartnerType("sphere").map((a) => a.value).join() === "informal" && vocabM.agreementTypesForPartnerType("attorney").length === vocabM.REFERRAL_AGREEMENT_TYPES.length
+      && vocabM.vendorCategoriesForPartnerType("sphere").length === 0)
+    const refuse = vocabM.spherePartnerMoneyRefusal
+    check("PURE: a sphere partner carrying a flat fee, ANY split (even 0), or a 'paid' / 'reciprocal' / 'one_way' agreement is refused IN WORDS",
+      [{ referralFeeFlat: 250 }, { commissionSplitPercentage: 0 }, { commissionSplitPercentage: 25 }, { agreementType: "paid" }, { agreementType: "reciprocal" }, { agreementType: "one_way" }]
+        .every((x) => /sphere-of-influence partner/.test(String(refuse({ partnerType: "sphere", ...x })))))
+    check("PURE NEGATIVE: a sphere partner with no money and agreement 'informal' or none passes; a PROFESSIONAL with a fee is not this rule's (RESPA's gate decides it)",
+      refuse({ partnerType: "sphere", agreementType: "informal" }) === null && refuse({ partnerType: "sphere", agreementType: null, referralFeeFlat: null }) === null
+      && refuse({ partnerType: "real_estate_agent", agreementType: "paid", referralFeeFlat: 500 }) === null)
+
+    const PF = { feeOther: "00000000-0000-4000-8000-0000000da001", plain: "00000000-0000-4000-8000-0000000da002", sph: "00000000-0000-4000-8000-0000000da003" }
+    const svc = sp2World({ referral_partners: [
+      { id: PF.feeOther, brokerage_id: A, agent_id: AGENT_A, partner_name: "Fee Other", partner_type: "other", agreement_type: "one_way", referral_fee_flat: 300, commission_split_percentage: null, active: true, notes: null },
+      { id: PF.plain, brokerage_id: A, agent_id: AGENT_A, partner_name: "Plain Pal", partner_type: "other", agreement_type: null, referral_fee_flat: null, commission_split_percentage: null, active: true, notes: null },
+      { id: PF.sph, brokerage_id: A, agent_id: AGENT_A, partner_name: "Sia Sphere", partner_type: "sphere", agreement_type: "informal", referral_fee_flat: null, commission_split_percentage: null, active: true, notes: null },
+    ] })
+    ;(svc as any).auth = { getUser: async () => ({ data: { user: { id: "u-a1" } }, error: null }) }
+    G.__SP.svc = svc; G.__SP.staff = { ...STAFF_A, userType: "agent" }
+    const n0 = rows(svc, "referral_partners").length
+    const c1 = await quiet(() => caught(actions.createPartner({ partnerName: "Fee Friend", partnerType: "sphere", agreementType: "informal", referralFeeFlat: 250 })))
+    const c2 = await quiet(() => caught(actions.createPartner({ partnerName: "Paid Friend", partnerType: "sphere", agreementType: "paid" })))
+    const c3 = await quiet(() => caught(actions.createPartner({ partnerName: "Split Friend", partnerType: "sphere", agreementType: "informal", commissionSplitPercentage: 10 })))
+    check("DRIVEN NEGATIVE (createPartner): a sphere partner with a fee, a 'paid' agreement, or a split is refused IN WORDS before any write — nothing inserted",
+      !c1.ok && !c2.ok && !c3.ok && [c1, c2, c3].every((c) => /sphere-of-influence partner/.test(String(c.e?.message))) && rows(svc, "referral_partners").length === n0, { c1: c1.e?.message, c2: c2.e?.message, c3: c3.e?.message })
+    const c4 = await quiet(() => caught(actions.createPartner({ partnerName: "Good Friend", partnerType: "sphere", agreementType: "informal" })))
+    const good = rows(svc, "referral_partners").find((p) => p.partner_name === "Good Friend")
+    check("DRIVEN POSITIVE (createPartner): a sphere partner with no money is filed — partner_type 'sphere', agreement 'informal', no split, no fee",
+      c4.ok && ct.isSpherePartner(good) && good?.agreement_type === "informal" && (good?.referral_fee_flat ?? null) === null && (good?.commission_split_percentage ?? null) === null, { e: c4.e?.message, good })
+    const u1 = await quiet(() => caught(actions.updatePartner({ partnerId: PF.feeOther, partnerType: "sphere" })))
+    const u2 = await quiet(() => caught(actions.updatePartner({ partnerId: PF.sph, agreementType: "reciprocal" })))
+    check("DRIVEN NEGATIVE (updatePartner): retyping a partner that carries a fee INTO the sphere, and giving a sphere partner a standing agreement, are refused in words — rows unchanged",
+      !u1.ok && !u2.ok && /sphere-of-influence partner/.test(String(u1.e?.message)) && /sphere-of-influence partner/.test(String(u2.e?.message))
+      && rows(svc, "referral_partners").find((p) => p.id === PF.feeOther)!.partner_type === "other" && rows(svc, "referral_partners").find((p) => p.id === PF.sph)!.agreement_type === "informal", { u1: u1.e?.message, u2: u2.e?.message })
+    const u3 = await quiet(() => caught(actions.updatePartner({ partnerId: PF.plain, partnerType: "sphere" })))
+    check("POSITIVE CONTROL (updatePartner): a fee-free partner retyped into the sphere IS updated (the gate refuses money, not the kind)",
+      u3.ok && ct.isSpherePartner(rows(svc, "referral_partners").find((p) => p.id === PF.plain)), u3.e?.message)
+    const rr = await import("../lib/referrals/referral-record")
+    const nIns = rows(svc, "referral_partners").length
+    const back = await caught(rr.insertReferralPartner(svc as never, { brokerageId: A, agentId: AGENT_A, partnerName: "Backstop Friend", partnerType: "sphere", agreementType: "informal", referralFeeFlat: 100 }))
+    check("BACKSTOP: THE ONE partner insert (insertReferralPartner) refuses a sphere row with a fee in words — the capture / card / dialog all pass through it",
+      !back.ok && /sphere-of-influence partner/.test(String(back.e?.message)) && rows(svc, "referral_partners").length === nIns, back.e?.message)
+    const pv = await quiet(() => actions.promotePartnerToVendor({ partnerId: PF.sph }))
+    check("a sphere partner is never promoted to a vendor (not a business) — refused in words, no vendors row", !pv.success && /not a business/.test(String(pv.error)) && rows(svc, "vendors").length === 0, pv)
+    G.__SP.staff = STAFF_A
+
+    // CENSUS: no product file reads agreement 'informal' as the sphere marker; the deleted constant has no code reference.
+    const MARKER_READS = [
+      /["']agreement_type["']\s*,\s*["']informal["']/,
+      /agreement_type\s*[!=]==?\s*["']informal["']/,
+      /agreement_type\.(?:eq|neq)\.informal\b/,
+      /\bSPHERE_PARTNER_AGREEMENT_TYPE\b/,
+    ]
+    const fx = [...walk("lib"), ...walk("app")]
+    const markerHits = fx.filter((f) => { const c = code(f); return MARKER_READS.some((re) => re.test(c)) })
+    check("POSITIVE CONTROL: the marker-read finder catches each planted shape (.eq, ===, an .or() string, the old constant)",
+      MARKER_READS.every((re, i) => re.test(['q.eq("agreement_type", "informal")', 'if (p.agreement_type === "informal")', 'q.or(`agreement_type.is.null,agreement_type.neq.informal`)', "x === SPHERE_PARTNER_AGREEMENT_TYPE"][i])))
+    check("POSITIVE CONTROL: the tombstone naming the deleted constant is in the RAW source and NOT in the stripped source (a tombstone is not a call site)",
+      read("lib/contact-types.ts").includes("SPHERE_PARTNER_AGREEMENT_TYPE") && !/\bSPHERE_PARTNER_AGREEMENT_TYPE\b/.test(code("lib/contact-types.ts")))
+    check(`no product file reads agreement 'informal' as the sphere marker, and none names the deleted constant (of ${fx.length} lib/ + app/ files, comment-stripped)`, markerHits.length === 0, markerHits)
+    const KIND_READERS: Array<[string, RegExp]> = [
+      ["lib/referrals/referral-record.ts", /\.eq\("partner_type", SPHERE_PARTNER_TYPE\)\.eq\("agent_id", opts\.sphereOf\)[\s\S]{0,40}\.neq\("partner_type", SPHERE_PARTNER_TYPE\)/],
+      ["lib/referrals/referral-record.ts", /sphereOf: isSpherePartner\(\{ partner_type: p\.partnerType \}\)/],
+      ["lib/referrals/referral-record.ts", /if \(!isSpherePartner\(partner\)\) \{\s*return \{ \.\.\.out, refused: "not_sphere"/],
+      ["lib/sphere/next-best-actions.ts", /\.eq\("active", true\)\.eq\("partner_type", SPHERE_PARTNER_TYPE\)/],
+      ["app/dashboard/agent/referrals/page.tsx", /\{isSpherePartner\(activePartner\) && \(/],
+      ["app/actions/business-card/business-card-actions.ts", /partnerType: sphereCard \? SPHERE_PARTNER_TYPE : partnerTypeForCardProfession\(/],
+      ["lib/contact-pipeline/contact-capture.ts", /partnerType: sphereRule\.partner\.partnerType \?\? 'other'/],
+    ]
+    const missing = KIND_READERS.filter(([f, re]) => !re.test(code(f))).map(([f]) => f)
+    check(`CENSUS: every sphere reader / writer the spec names asks THE kind (${KIND_READERS.length} sites: per-agent dedupe, filing, stated intent, the Sphere Manager list, the partner card, the business card, the capture)`, missing.length === 0, missing)
+    const refPg = code("app/dashboard/agent/referrals/page.tsx")
+    check("CENSUS: the Add Partner form offers NO agreement, date, split or fee for a sphere partner and sends none",
+      /const pSphere = isSpherePartner\(\{ partner_type: pType \}\)/.test(refPg) && /agreementType: pSphere \? SPHERE_PARTNER_WRITTEN_AGREEMENT : pAgreement/.test(refPg)
+      && /commissionSplitPercentage: !pSphere && pSplit/.test(refPg) && /referralFeeFlat: !pSphere && pFlat/.test(refPg) && /\{!pSphere && \(<>/.test(refPg) && /agreementTypesForPartnerType\(pType\)\.map/.test(refPg))
   }
 
   console.log("\n[E · CENSUS over comment-stripped lib/ + app/ — one partner insert, no partner-tag writer, one carry, every door routed]")

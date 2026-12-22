@@ -468,8 +468,32 @@ export function lifetimeTypeWriteVerdict(input: {
 // to the store; scripts/wave159-sp-guard.ts holds the census). SPHERE_RELATIONSHIP_TAGS keeps READING it, so a legacy row (live
 // count 0 on 2026-12-22) is never mis-rostered.
 
-/** referral_partners.agreement_type a sphere member with no business is filed under (partner-vocabulary: "Informal — no standing arrangement"). */
-export const SPHERE_PARTNER_AGREEMENT_TYPE = "informal" as const
+// ── THE SPHERE KIND (wave 159 Dec 22, lane FX-B — owner: "Add sphere type", applied live as m1591) ─────────────────────────────
+// A sphere partner is the KIND referral_partners.partner_type 'sphere' — the live CHECK admits it, and the m1591 CHECK
+// referral_partners_sphere_carries_no_money refuses a 'paid' agreement, a commission split or a flat fee on such a row. Every
+// reader and writer that asks "is this partner the agent's personal sphere?" asks `isSpherePartner` below — the per-agent
+// dedupe (lib/referrals/referral-record.ts findPartnerCandidates), the close carry (matchSpherePartner), the stated-intent path
+// (recordSpherePartnerIntent), the Sphere Manager's list (lib/sphere/next-best-actions.ts listSpherePartners), the business card,
+// the partner card (app/dashboard/agent/referrals/page.tsx). agreement_type 'informal' goes back to meaning ONLY "no standing
+// arrangement" for ANY partner; a sphere partner is written with it (it has no arrangement), but nothing reads it as the kind.
+// TOMBSTONE (§1, §6): `SPHERE_PARTNER_AGREEMENT_TYPE = "informal"` stood here and marked a sphere partner by its AGREEMENT — the
+// same value every professional partner may carry ("Informal — no standing arrangement", lib/referrals/partner-vocabulary.ts),
+// so an inspector filed with no arrangement read as the agent's friend. SURVIVOR: SPHERE_PARTNER_TYPE + isSpherePartner, the next
+// lines (lib/contact-types.ts). Live rows to move: 0 (read 2026-12-22 — referral_partners had 0 rows), so no backfill.
+
+/** referral_partners.partner_type of a sphere-of-influence partner (friend, family, neighbor) — THE kind (m1591). */
+export const SPHERE_PARTNER_TYPE = "sphere" as const
+
+/** PURE — THE ONE PREDICATE: is this partner row the agent's personal sphere (partner_type 'sphere')? Fails closed (no row → no). */
+export function isSpherePartner(row: { partner_type?: string | null } | null | undefined): boolean {
+  return String(row?.partner_type ?? "").trim() === SPHERE_PARTNER_TYPE
+}
+
+/** The agreement a sphere partner is written with: none standing ('informal'). Never 'paid', never a fee (m1591). */
+export const SPHERE_PARTNER_WRITTEN_AGREEMENT = "informal" as const
+
+/** The note line a sphere partner who is a real estate agent the person knows carries (the profession; the KIND stays 'sphere'). */
+export const SPHERE_AGENT_YOU_KNOW_NOTE = "An agent you know (a real estate agent) — sphere of influence, not a referral agreement."
 
 /** The relationship tags that, without business evidence, file a person in the partner store instead of the contact book. */
 export const PARTNER_ROUTED_TAGS: readonly string[] = SPHERE_RELATIONSHIP_TAGS
@@ -483,7 +507,10 @@ export interface SphereTagWriteVerdict {
   /** The tags the contact may carry: the ask's other tags, plus 'sphere' only with business evidence. Never 'referral_partner'. */
   contactTags: string[]
   /** File (or find) the person in the partner store — the relationship kept where it belongs. */
-  partner: { kind: "sphere" | "referral_partner"; agreementType: typeof SPHERE_PARTNER_AGREEMENT_TYPE | null } | null
+  partner:
+    | { kind: "sphere"; partnerType: typeof SPHERE_PARTNER_TYPE; agreementType: typeof SPHERE_PARTNER_WRITTEN_AGREEMENT }
+    | { kind: "referral_partner"; partnerType: null; agreementType: null }
+    | null
   /** Only the import row's own words show the close: the contact is kept, Lifetime Customer waits for a recorded close (CV). */
   lifetimeReview: boolean
   /** Said to the person who asked (a form's message, an import's audit line, the partner row's note). */
@@ -534,8 +561,8 @@ export function sphereTagWriteVerdict(input: {
   const contact = business || typed || alreadyTyped
   const contactTags = [...tags.filter((t) => !PARTNER_ROUTED_TAGS.includes(t)), ...(sphereAsked && business ? ["sphere"] : [])]
   const partner: SphereTagWriteVerdict["partner"] = partnerAsked
-    ? { kind: "referral_partner", agreementType: null }
-    : sphereAsked && !business ? { kind: "sphere", agreementType: SPHERE_PARTNER_AGREEMENT_TYPE } : null
+    ? { kind: "referral_partner", partnerType: null, agreementType: null }
+    : sphereAsked && !business ? { kind: "sphere", partnerType: SPHERE_PARTNER_TYPE, agreementType: SPHERE_PARTNER_WRITTEN_AGREEMENT } : null
   const reason = !contact
     ? (partnerAsked
         ? "A referral partner is kept in Referral Partners, not in the contact book — no agreement or fee was created from this."
@@ -549,7 +576,11 @@ export function sphereTagWriteVerdict(input: {
   return { applies: true, contact, contactTags, partner, lifetimeReview: claimed && contact, reason }
 }
 
-/** PURE — the referral_partners.partner_type a sphere spelling files under: a known agent / realtor / broker is a real estate agent. */
+/**
+ * PURE — the PROFESSION a sphere spelling names: a known agent / realtor / broker is a real estate agent. Lane FX-B: it no longer
+ * picks the partner_type (a sphere ask always files the KIND SPHERE_PARTNER_TYPE — personal, never a fee); the capture writes it
+ * into the partner's note ("An agent you know"), which the Sphere Manager's list reads back.
+ */
 export function relationshipPartnerType(raw: string | null | undefined): "real_estate_agent" | "other" {
   const key = String(raw ?? "").trim().toLowerCase().replace(/[\s/&-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "")
   return ["agent", "realtor", "real_estate_agent", "broker"].includes(key) ? "real_estate_agent" : "other"

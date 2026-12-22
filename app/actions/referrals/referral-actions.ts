@@ -22,7 +22,9 @@ import {
   REFERRAL_AGREEMENT_TYPES,
   referralPartnerTypeLabel,
   vendorCategoriesForPartnerType,
+  spherePartnerMoneyRefusal,
 } from "@/lib/referrals/partner-vocabulary"
+import { isSpherePartner } from "@/lib/contact-types" // lane FX-B: THE sphere kind (partner_type 'sphere')
 import { VENDOR_CATEGORY_LABELS } from "@/lib/kernel/vendor-categories"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
@@ -536,6 +538,14 @@ export async function createPartner(params: CreatePartnerParams): Promise<{ id: 
     )
   }
 
+  // THE SPHERE CARRIES NO MONEY (lane FX-B; owner "Add sphere type", m1591): a friend, family member or neighbor is never paid
+  // a referral fee or a split and has no standing arrangement — refused in words here, before the CHECK would refuse the row.
+  const sphereMoney = spherePartnerMoneyRefusal({
+    partnerType: params.partnerType, agreementType: params.agreementType,
+    commissionSplitPercentage: params.commissionSplitPercentage ?? null, referralFeeFlat: params.referralFeeFlat ?? null,
+  })
+  if (sphereMoney) throw new Error(sphereMoney)
+
   // RESPA GATE — the platform structurally blocks a referral/kickback fee against a settlement-service
   // partner (lender, title, attorney, appraiser, inspector, surveyor). The refusal is recorded on the
   // immutable compliance ledger; the agent sees the RESPA kickback notice, not a generic error.
@@ -738,10 +748,10 @@ async function partnerStaffSeat(): Promise<PartnerSeat> {
   return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? null }
 }
 
-type PartnerRecord = { id: string; agent_id: string | null; partner_name: string | null; company_name: string | null; email: string | null; phone: string | null; partner_type: string | null; agreement_type: string | null; vendor_id: string | null; user_id: string | null; active: boolean | null; notes: string | null }
+type PartnerRecord = { id: string; agent_id: string | null; partner_name: string | null; company_name: string | null; email: string | null; phone: string | null; partner_type: string | null; agreement_type: string | null; vendor_id: string | null; user_id: string | null; active: boolean | null; notes: string | null; commission_split_percentage: number | null; referral_fee_flat: number | null }
 async function readTenantPartner(db: ReturnType<typeof createServiceClient>, brokerageId: string, partnerId: string): Promise<{ partner: PartnerRecord | null; error: string | null }> {
   const { data, error } = await db.from("referral_partners")
-    .select("id, agent_id, partner_name, company_name, email, phone, partner_type, agreement_type, vendor_id, user_id, active, notes")
+    .select("id, agent_id, partner_name, company_name, email, phone, partner_type, agreement_type, vendor_id, user_id, active, notes, commission_split_percentage, referral_fee_flat")
     .eq("id", partnerId).eq("brokerage_id", brokerageId).maybeSingle()
   if (error) return { partner: null, error: `The partner could not be read (${error.message}) — nothing changed.` }
   return { partner: (data ?? null) as PartnerRecord | null, error: null }
@@ -764,6 +774,7 @@ export async function promotePartnerToVendor(input: { partnerId: string; categor
   const partner = read.partner
   if (!partner) return { success: false, error: "That partner is not in your brokerage — no vendor was created." }
   if (partner.vendor_id) return { success: false, alreadyLinked: true, vendorId: partner.vendor_id, error: "This partner is already a vendor — no second vendor was created." }
+  if (isSpherePartner(partner)) return { success: false, error: "A sphere-of-influence partner (friend, family or neighbor) is not a business — there is no vendor to create. If they run one, add it as its own partner. No vendor was created." }
   const candidates = vendorCategoriesForPartnerType(partner.partner_type)
   if (candidates.length === 0) {
     return {
@@ -895,6 +906,14 @@ export async function updatePartner(input: { partnerId: string; partnerType?: st
   const read = await readTenantPartner(db, seat.brokerageId, String(input?.partnerId ?? ""))
   if (read.error) throw new Error(read.error)
   if (!read.partner || read.partner.agent_id !== seat.agentId) throw new Error("That partner is not one of yours in this brokerage — nothing changed.")
+  // THE SPHERE CARRIES NO MONEY (lane FX-B): retyping a partner that carries a fee or a split into the sphere, or giving a sphere
+  // partner a standing agreement, is refused in words before the CHECK (m1591) would refuse the row.
+  const sphereMoney = spherePartnerMoneyRefusal({
+    partnerType: (patch.partner_type as string | undefined) ?? read.partner.partner_type,
+    agreementType: (patch.agreement_type as string | undefined) ?? read.partner.agreement_type,
+    commissionSplitPercentage: read.partner.commission_split_percentage, referralFeeFlat: read.partner.referral_fee_flat,
+  })
+  if (sphereMoney) throw new Error(sphereMoney)
   const note = String(input?.notes ?? "").trim()
   if (note) patch.notes = [read.partner.notes, note].filter(Boolean).join("\n")
   if (Object.keys(patch).length === 0) return { id: read.partner.id }
