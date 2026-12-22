@@ -43,14 +43,76 @@ export function QuarterlyReviewCard({ review, pulse }: { review: QuarterlyReview
             <p className="text-[11px] font-medium uppercase tracking-wide text-amber-900 flex items-center gap-1">
               <HandHeart className="h-3 w-3" /> Who needs a hand this week
             </p>
-            <ul className="mt-1 space-y-0.5 text-xs">
-              {pulse.map((p) => (
-                <li key={p.agentId}><span className="font-medium">{p.name}</span> — {p.reasons.join("; ")}</li>
-              ))}
-            </ul>
+            <AgentPulseLines pulse={pulse} className="mt-1 space-y-0.5 text-xs" />
           </div>
         )}
       </CardContent>
     </Card>
+  )
+}
+
+/** PURE — the pulse said as FINDINGS: agents whose reasons read word for word the same are one line ("Jordan Reyes and Bianca
+ *  Ortega — each: 1 overdue task; …"), so five identical sentences never read as a template (wave 159 round QZ, lane FR-A — the
+ *  review, owner: "Who needs a hand this week lists five agents with the same line, word for word"). Order: the pulse's own
+ *  ranking (the first agent of each group decides where the group sits). */
+export function groupPulse(pulse: readonly PulseEntry[]): Array<{ key: string; names: string[]; reasons: string[] }> {
+  const groups = new Map<string, { key: string; names: string[]; reasons: string[] }>()
+  for (const p of pulse) {
+    const k = p.reasons.join("; ")
+    const g = groups.get(k)
+    if (g) g.names.push(p.name)
+    else groups.set(k, { key: p.agentId, names: [p.name], reasons: p.reasons })
+  }
+  return [...groups.values()]
+}
+
+const nameList = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`)
+
+/** The pulse lines — shared by the quarterly review and the Command Center's "Your agents" card (one rendering, one grouping). */
+export function AgentPulseLines({ pulse, className }: { pulse: readonly PulseEntry[]; className?: string }) {
+  return (
+    <ul className={className}>
+      {groupPulse(pulse).map((g) => (
+        <li key={g.key}>
+          <span className="font-medium">{nameList(g.names)}</span> — {g.names.length > 1 ? "each: " : ""}{g.reasons.join("; ")}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * YOUR AGENTS (wave 159 round QZ, lane FR-A — the review, team lead: "the board says Nothing needs you, but the owner's quarterly
+ * review lists Jordan Reyes and Bianca Ortega, the only two agents on this team … the team lead's own board shows nothing about
+ * the team's agents"). The adoption pulse (lib/intelligence/quarterly-review-loader.ts loadAdoptionPulse) for the agents of the
+ * viewer's OWN team or office — the page picks them from the SESSION's list scope — with the next step from the viewer's own
+ * menu. A refused read is said, never "no one".
+ */
+export function YourAgentsCard({ pulse, refused, unit, coachHref, teamHref }: {
+  pulse: readonly PulseEntry[]
+  refused: boolean
+  unit: "team" | "office"
+  coachHref: string | null
+  teamHref: string | null
+}) {
+  const link = "inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+  return (
+    <section id="your-agents" aria-labelledby="your-agents-heading" className="rounded-3xl border border-border bg-card p-5 shadow-panel">
+      <h2 id="your-agents-heading" className="font-display text-feature font-normal text-vip-ink">Your agents</h2>
+      <p className="mt-1 text-sm text-muted-foreground">Who on your {unit} may need a hand this week, and why — from their tasks, contacts, logged activity and morning briefing.</p>
+      {refused ? (
+        <p role="status" className="mt-3 text-sm text-destructive">Your agents&apos; activity could not be read right now, so no one is shown as fine.</p>
+      ) : pulse.length === 0 ? (
+        <p className="mt-3 text-sm text-muted-foreground">No one on your {unit} shows a stall this week.</p>
+      ) : (
+        <AgentPulseLines pulse={pulse} className="mt-3 space-y-2 text-sm text-foreground" />
+      )}
+      {(coachHref || teamHref) && !refused && pulse.length > 0 ? (
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1">
+          {coachHref ? <a href={coachHref} className={link}>Plan a coaching session</a> : null}
+          {teamHref ? <a href={teamHref} className={link}>Open your {unit === "team" ? "team" : "agents"}</a> : null}
+        </div>
+      ) : null}
+    </section>
   )
 }

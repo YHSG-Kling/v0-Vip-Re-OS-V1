@@ -351,6 +351,12 @@ body:has([data-slot="drawer-overlay"]) [data-floating-launcher] {
 body:has([data-role-gate]) [data-scope-chip] {
   display: none !important;
 }
+/* …and no header primary ("What needs you") or Decisions link above it (wave 159 round QZ, lane FR-A — the review, agent at
+   1440: a filled dark "What needs you" button above a denial of the Command Center, competing with "Go to your dashboard"). */
+body:has([data-role-gate]) [data-header-primary],
+body:has([data-role-gate]) [data-header-decisions] {
+  display: none !important;
+}
 
 /* Add AI assistant design system utilities */
 @layer utilities {

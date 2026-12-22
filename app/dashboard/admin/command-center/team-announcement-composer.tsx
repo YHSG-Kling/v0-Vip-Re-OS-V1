@@ -195,7 +195,7 @@ export function TeamAnnouncementComposer() {
             <Button
               size="sm"
               variant="outline"
-              className="gap-1.5 text-xs"
+              className="min-h-touch md:min-h-0 gap-1.5 text-xs"
               disabled={drafting || (!subject.trim() && !body.trim())}
               onClick={handleDraft}
               title="Polish in your brand voice — your own words stand if the AI is unavailable"
@@ -205,7 +205,7 @@ export function TeamAnnouncementComposer() {
             </Button>
             <Button
               size="sm"
-              className="gap-1.5 text-xs"
+              className="min-h-touch md:min-h-0 gap-1.5 text-xs"
               disabled={sending || !scope || !subject.trim() || !body.trim()}
               onClick={handleSend}
             >

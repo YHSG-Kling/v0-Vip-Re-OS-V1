@@ -141,7 +141,7 @@ async function main() {
       deniesWell(own, "This page", "Go to your brokerage AI identity page", "/dashboard/admin/ai-identity"), own.slice(0, 400))
   } else for (const n of ["card", "fallback"]) check(`A POSITIVE RoleGateNotice — ${n}`, false, absent(`RoleGateNotice ${RG.__err ?? ""}`))
   const callers = ((): string[] => { try { return execFileSync("grep", ["-rl", "--include=*.tsx", "RoleGateNotice", "app"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(Boolean) } catch { return [] } })()
-  const PROPS = new Set(["surface", "audience", "fallbackHref", "fallbackLabel"])
+  const PROPS = new Set(["surface", "audience", "fallbackHref", "fallbackLabel", "viewerRole", "elsewhere"]) // PIN MOVED, RULE KEPT (round QZ, lane FR-A): the card takes two optional props now; a caller still passes only what it takes
   const badCallers = callers.filter((f) => f !== "app/components/shared/role-gate-notice.tsx").filter((f) => {
     const uses = [...code(f).matchAll(/<RoleGateNotice\b([^>]*)>/g)]
     return uses.some((m) => { const names = [...m[1].matchAll(/(?:^|\s)([a-zA-Z]+)=/g)].map((x) => x[1]); return !names.includes("surface") || !names.includes("audience") || names.some((n) => !PROPS.has(n)) })

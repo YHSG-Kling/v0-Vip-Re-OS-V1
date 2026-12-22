@@ -71,12 +71,13 @@ export function RevenueProtectionHero({ data, brokerageId, agentUserId }: Props)
     return (
       <Card className="border-emerald-200 bg-gradient-to-br from-emerald-50 to-white">
         <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
+          {/* Title above its action below sm (wave 159 round QZ, lane FR-A — at 360 the title broke over three lines). */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <CardTitle className="text-base flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-600" />
               Revenue Protection Score
             </CardTitle>
-            <Button size="sm" variant="outline" disabled={refreshing} onClick={handleRefresh} className="h-7 text-xs gap-1.5">
+            <Button size="sm" variant="outline" disabled={refreshing} onClick={handleRefresh} className="min-h-touch self-start text-xs gap-1.5 sm:min-h-0 sm:h-7">
               {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
               Run first scan
             </Button>
@@ -98,15 +99,15 @@ export function RevenueProtectionHero({ data, brokerageId, agentUserId }: Props)
   return (
     <Card className="border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-white">
       <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base flex items-center gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle className="text-base flex flex-wrap items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-emerald-600" />
             Revenue Protection Score
             <span className="text-[10px] uppercase font-medium text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full">
               {data.snapshotType}
             </span>
           </CardTitle>
-          <Button size="sm" variant="ghost" disabled={refreshing} onClick={handleRefresh} className="h-7 text-xs gap-1.5">
+          <Button size="sm" variant="ghost" disabled={refreshing} onClick={handleRefresh} className="min-h-touch self-start text-xs gap-1.5 sm:min-h-0 sm:h-7">
             {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
             Refresh
           </Button>

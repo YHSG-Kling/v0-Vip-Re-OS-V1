@@ -25,6 +25,8 @@ export function RoleGateNotice({
   audience,
   fallbackHref = "/dashboard",
   fallbackLabel = "dashboard",
+  viewerRole = null,
+  elsewhere = null,
 }: {
   /** What the page is, in the user's words ("the Intelligence Center"). */
   surface: string
@@ -33,6 +35,12 @@ export function RoleGateNotice({
   fallbackHref?: string
   /** The destination's name, as the button says it: "Go to your {fallbackLabel}". */
   fallbackLabel?: string
+  /** The viewer's role in words ("Agent"), from the SESSION — the heading names it (wave 159 round QZ, lane FR-A — the review:
+   *  "the denial says not open to your role but never names the role"). Omitted: "your role", as before. */
+  viewerRole?: string | null
+  /** Where the viewer's own version of this surface's work lives, one clause ("your approvals are under Approvals in the menu")
+   *  — said in the same sentence, never a second button. */
+  elsewhere?: string | null
 }) {
   return (
     // Anchored near the top of the page, not centred in it (wave 159 round QZ, fix lane FQ1): inside a main stretched to the
@@ -44,9 +52,9 @@ export function RoleGateNotice({
         className="mx-auto w-full max-w-lg space-y-3 rounded-panel border border-border bg-card p-6 text-center shadow-panel sm:p-8"
       >
         <h1 id="role-gate-title" className="text-title font-semibold text-foreground">
-          {surface} is not open to your role
+          {surface} is not open to {viewerRole ? `the ${viewerRole} role` : "your role"}
         </h1>
-        <p className="text-sm text-muted-foreground">It is open to {audience}. Your own work is on your {fallbackLabel}.</p>
+        <p className="text-sm text-muted-foreground">It is open to {audience}. Your own work is on your {fallbackLabel}{elsewhere ? `, and ${elsewhere}` : ""}.</p>
         <div className="pt-2">
           <Link
             href={fallbackHref}

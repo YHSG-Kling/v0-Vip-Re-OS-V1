@@ -12,7 +12,7 @@ import { CommandCenterClient, DecisionQueueProvider, DecisionRail, AuthorityCont
 import { TrustMeter } from "./trust-meter"
 import { EarnedAutonomyPanel } from "./earned-autonomy-panel"
 import { AutonomyAccuracyCard } from "./autonomy-accuracy-card"
-import { QuarterlyReviewCard } from "./quarterly-review-card"
+import { QuarterlyReviewCard, YourAgentsCard } from "./quarterly-review-card"
 import { ActingAsLog } from "./acting-as-log"
 import { CoverageCard } from "./coverage-card"
 import { AiTeammatesPanel } from "./ai-teammates-panel"
@@ -29,11 +29,12 @@ import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 import { resolveCommandCenterEntry } from "@/lib/kernel/command-center-entry"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
+import { userTypeLabel } from "@/lib/kernel/tier-role-matrix"
 import { plainScopeBasis } from "@/app/components/layout/plain-label"
 import { namedScopeLabel, basisOnce } from "@/app/components/layout/plain-label" // MOVED from ./words.ts (wave 159 QZ lane FK)
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
-import { ExceptionsFirstPanel, AuthorityInspectorPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, setupLeadFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView } from "./exceptions-first-panel"
+import { ExceptionsFirstPanel, AuthorityInspectorPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, setupLeadFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView, type HeroSuggestion } from "./exceptions-first-panel"
 import { commandCenterWorkspaces, getNavigationForRole } from "@/app/config/navigation-config"
 import { toCanonicalRoles } from "@/lib/security/types"
 import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
@@ -106,7 +107,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     if (brkErr) console.error(`[command-center] tenant name read refused: ${brkErr.message}`)
     tenantName = String((brk as { name?: string | null } | null)?.name ?? "").trim() || null
   }
-  if (!mayEnter) return <RoleGateNotice surface="The Command Center" audience="brokerage admins and team leads" />
+  if (!mayEnter) return <RoleGateNotice surface="The Command Center" audience="brokerage admins and team leads" viewerRole={userTypeLabel(userType).toLowerCase()} elsewhere="your approvals are under Approvals in the menu" />
 
   // Resolve the egress scope so the surface shows the right slice. superadmin = platform-wide (no
   // scope). For everyone else, resolve their office (agents.location_id) + team so a multi-location
@@ -512,7 +513,51 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     const firstMessage = (topItem?.evidence.ids ?? []).find((id) => data.pendingActions.some((a) => a.id === id && a.queue === "client_message"))
     if (firstMessage) verdict = { ...verdict, decidedBy: await routeOf(firstMessage) }
   }
-  const workspaceLinks = commandCenterWorkspaces(getNavigationForRole(toCanonicalRoles([userType])), { leadDesk: LEAD_DESK_USER_TYPES.has(userType), platform: isSuperadmin })
+  const ownNavigation = getNavigationForRole(toCanonicalRoles([userType]))
+  const workspaceLinks = commandCenterWorkspaces(ownNavigation, { leadDesk: LEAD_DESK_USER_TYPES.has(userType), platform: isSuperadmin })
+
+  // YOUR AGENTS (wave 159 round QZ, lane FR-A — the review, team lead: "the team lead's own board shows nothing about the team's
+  // agents, pipeline or activity"; office broker: "no office agents"). The adoption pulse for the agents of the viewer's OWN list
+  // scope (the 159A0 resolver above, from the SESSION — a team lead's team, an office broker's offices), never the tenant's. The
+  // tenant's principal keeps it in the quarterly review below. The viewer is not listed as their own stall. A refused read is said.
+  let agentPulse: { pulse: import("@/lib/intelligence/adoption-pulse").PulseEntry[]; refused: boolean; unit: "team" | "office" } | null = null
+  if (brokerageId && !isSuperadmin && !tenantPrincipalView && listScope && (listScope.kind === "teams" || listScope.kind === "offices")) {
+    const unit = listScope.kind === "teams" ? "team" as const : "office" as const
+    const scopedAgentIds = listScope.agentIds
+    if (scopedAgentIds.length === 0) agentPulse = { pulse: [], refused: false, unit }
+    else {
+      const svcP = createServiceClient()
+      const { data: ags, error: agErr } = await svcP.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).eq("is_active", true).in("id", scopedAgentIds)
+      if (agErr) {
+        console.error(`[command-center] your agents read refused: ${agErr.message}`)
+        agentPulse = { pulse: [], refused: true, unit }
+      } else {
+        const { loadAdoptionPulse } = await import("@/lib/intelligence/quarterly-review-loader")
+        const others = ((ags ?? []) as Array<{ id: string; user_id: string | null }>).filter((a) => a.user_id !== user.id)
+        const r = await loadAdoptionPulse(svcP, others)
+        if (!r.ok) console.error(`[command-center] your agents pulse refused: ${r.error}`)
+        agentPulse = r.ok ? { pulse: r.pulse, refused: false, unit } : { pulse: [], refused: true, unit }
+      }
+    }
+  }
+  // The next steps are pages already in this seat's own menu (never a page the menu withholds).
+  const ownHref = (pred: (href: string) => boolean): string | null => {
+    const walk = (items: ReadonlyArray<{ href?: string; children?: ReadonlyArray<unknown> }>): string | null => {
+      for (const it of items) {
+        if (it.href && pred(it.href)) return it.href
+        const inner = it.children ? walk(it.children as ReadonlyArray<{ href?: string; children?: ReadonlyArray<unknown> }>) : null
+        if (inner) return inner
+      }
+      return null
+    }
+    return walk((ownNavigation?.sidebarItems ?? []) as ReadonlyArray<{ href?: string; children?: ReadonlyArray<unknown> }>)
+  }
+  const coachHref = ownHref((h) => h === "/dashboard/coaching/sessions") ?? ownHref((h) => h === "/dashboard/coaching")
+  const teamHref = ownHref((h) => h === "/dashboard/team")
+  const firstStall = agentPulse && !agentPulse.refused ? agentPulse.pulse[0] ?? null : null
+  const heroSuggestion: HeroSuggestion | null = firstStall
+    ? { title: `check in with ${firstStall.name}`, why: `${firstStall.reasons.join("; ").replace(/^./, (c) => c.toUpperCase())}.`, href: "#your-agents", label: "See your agents" }
+    : null
   const signals = workspaceSignals({ actions: isSuperadmin ? [] : data.pendingActions, exceptions: data.exceptionsFirst?.exceptions ?? [], setupPct: setupReadiness?.overallPct ?? null })
   const workspaceStrip = { tiles: workspaceLinks.offered.map((w) => ({ ...w, signal: signals[w.key] ?? null })), absent: workspaceLinks.absent, platform: isSuperadmin }
   const decisionRail = <DecisionRail authority={rail.authority} heldSendTotals={isSuperadmin ? null : (data.heldSendTotals ?? null)} autoHandled={handledAutomaticallyFor(data.exceptionsFirst)} />
@@ -520,15 +565,20 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // "Finish setup — N of M done" and next step, and the checklist is the first card under the hero — it sat after the panel,
   // below the fold, while an empty tenant's hero read "All clear".
   const setupLead = setupLeadFor(setupReadiness)
-  const setupCard = setupLead && setupReadiness ? <CriticalSetupMeter readiness={setupReadiness} heading="Finish your setup" /> : null
+  const setupCard = setupLead && setupReadiness ? <CriticalSetupMeter readiness={setupReadiness} heading="Finish your setup" foldSteps /> : null
 
   return (
     <DecisionQueueProvider initial={rail.actions} live={rail.authority.mode === "decide"}>
       {/* EXCEPTIONS FIRST (wave 108D) — the page LEADS with the sentence and the ranked list (wave 159: always rendered, so a
           view the loader could not build is SAID, never a missing card). */}
       <div className="mx-4 mt-4 sm:mx-6">
-        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} />
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} />
       </div>
+      {agentPulse ? (
+        <div className="mx-4 mt-4 sm:mx-6">
+          <YourAgentsCard pulse={agentPulse.pulse} refused={agentPulse.refused} unit={agentPulse.unit} coachHref={coachHref} teamHref={teamHref} />
+        </div>
+      ) : null}
       {tenantHalt?.halted && (
         <div className="mx-6 mt-4">
           <AutonomyHaltBanner reason={tenantHalt.reason} haltedAt={tenantHalt.haltedAt} />

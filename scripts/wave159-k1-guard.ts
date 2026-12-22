@@ -293,8 +293,11 @@ async function main() {
       /Next best action/.test(text) && /Assigned manager/.test(text) && ["transaction_at_risk", "campaign_overspend", "os_health"].every((k) => text.includes(owner(k))), ["transaction_at_risk", "campaign_overspend", "os_health"].map(owner))
     check("§D 'what matters right now' is answered in full: situation (title + why), source, how long it has waited, money at risk, the person's part, and a one-click door",
       /Source/.test(text) && /Waiting\s+2 days/.test(text) && /\$12,500/.test(text) && /Your part:/.test(text) && /href="\/dashboard\/transactions"/.test(h), text.slice(0, 400))
-    check("§D four stat cards from the loader's numbers (Needs you 3 · Money at risk $12,900 · Oldest waiting · Handled automatically 12)",
-      /Needs you\s+3/.test(text) && /Money at risk\s+\$12,900/.test(text) && /Oldest waiting\s+2 days/.test(text) && /Handled automatically\s+12/.test(text), text.slice(0, 600))
+    // PIN MOVED, RULE KEPT (wave 159 round QZ, lane FR-A): "Needs you" is still the loader's number, now the SUM of what the
+    // ranked rows stand for (1 + 1 + the os_health row's 2 failed jobs = 4) — the review read "1 item needs you" beside "2
+    // approvals past the SLA" and asked for ONE number. needsYouCount (exceptions-first-panel.tsx) is the rule.
+    check("§D four stat cards from the loader's numbers (Needs you 4 = 1 + 1 + 2 · Money at risk $12,900 · Oldest waiting · Handled automatically 12)",
+      /Needs you\s+4/.test(text) && /Money at risk\s+\$12,900/.test(text) && /Oldest waiting\s+2 days/.test(text) && /Handled automatically\s+12/.test(text), text.slice(0, 600))
     check("§D an area that could not be read is SAID and not counted as clear; a withheld one says why", /Billing anomalies could not be read right now, so it is not counted as clear/.test(text) && /Agent capacity problems is not shown in this view/.test(text))
     const nullHtml = await render({ view: null })
     const nt = typeof nullHtml === "string" ? visibleText(nullHtml) : ""
