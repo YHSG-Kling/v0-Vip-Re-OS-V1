@@ -58,6 +58,7 @@
 import "server-only"
 import { findVerifiedConsent } from "./consent"
 import { isVideoUrl } from "@/lib/video/broll-url"
+import { consentRequiredFor } from "./contract"
 
 type AnyClient = { from: (t: string) => any }
 
@@ -73,48 +74,73 @@ export type VideoAvatarConsentCheck =
   | { ok: false; refusal: VideoAvatarConsentRefusal }
 
 const NO_CONSENT_MESSAGE =
-  "This agent's avatar source is a recorded video clip, and D-ID requires a " +
-  "verified on-camera consent statement (the three-word passcode read aloud) " +
-  "before a video can be used to drive a talking avatar. Record consent in " +
-  "Settings → Voice & Avatar, or switch to a photo-sourced avatar."
+  "This agent's face needs a verified on-camera consent statement (the " +
+  "three-word passcode read aloud) before a photo or a video of them can drive " +
+  "a talking avatar. Record consent in Twin Studio."
 
 const NO_IDENTITY_MESSAGE =
-  "Video-sourced avatar render refused — no agent identity was available to " +
-  "check consent against. Fail-closed: an unverifiable consent state is " +
-  "treated as unconsented, never as consented."
+  "Avatar render refused — the agent's identity or face records could not be " +
+  "read to check consent against. Fail-closed: an unverifiable consent state " +
+  "is treated as unconsented, never as consented."
+
+/** Is this PHOTO one of the agent's own STORED faces — the twin source (agent_avatar_assets.source_url) or the profile
+ *  photo (agent_voice_profiles.did_photo_url)? Compared without the query string (a signed url and its object are one face).
+ *  `null` = the read failed (the caller then cannot tell whose face it is, and refuses). */
+async function isAgentsStoredFace(svc: AnyClient, agentId: string, url: string): Promise<boolean | null> {
+  const bare = (u: string | null | undefined) => (u ?? "").split("?")[0]
+  try {
+    const [assets, profiles] = await Promise.all([
+      svc.from("agent_avatar_assets").select("source_url").eq("agent_id", agentId),
+      svc.from("agent_voice_profiles").select("did_photo_url").eq("agent_id", agentId),
+    ])
+    if (assets?.error || profiles?.error) return null
+    const mine = [...(assets?.data ?? []).map((r: any) => r.source_url), ...(profiles?.data ?? []).map((r: any) => r.did_photo_url)]
+    return mine.some((u) => !!u && bare(u) === bare(url))
+  } catch { return null }
+}
 
 /**
- * Gate a talking-avatar submission whose source is a VIDEO url. Returns
- * `{ok:true}` immediately for a photo/non-video source (not this gate's
- * question — a photo twin consents at app/api/did/create-avatar) or a resolved D-ID
- * `actorId`/V4 `avatar_id` path (those already went through
- * app/api/did/create-avatar's own gate when the avatar was minted).
+ * Gate a talking-avatar submission whose source is a raw PHOTO or VIDEO url (the name predates photo coverage; kept so its
+ * callers do not move). Returns `{ok:true}` immediately with no source url, or for a resolved D-ID `actorId`/V4 `avatar_id`
+ * path (those went through app/api/did/create-avatar's own gate, which refuses either kind without consent, when the
+ * avatar was minted) — an AI stock presenter is such a path and is never the agent.
  *
- * `sourceUrl` is the resolved avatar source URL the caller is about to hand
- * D-ID (never the raw column — callers already merge did_video_url /
- * did_photo_url before this point, so this function never re-derives which
- * column won; it only asks "does THIS url look like a video").
+ * WHICH sources need the agent's on-camera consent (lib/did/contract.ts consentRequiredFor — wave 159 round QZ, owner: "a
+ * twin needs consent first"):
+ *   · a VIDEO — always (it drives a real person's motion); with no agent identity it is refused (fail closed).
+ *   · a PHOTO that is the agent's OWN face — the caller says so (`agentsOwnFace`: it read the agent's face records itself,
+ *     lib/providers/dispatch.ts, lib/video/render-from-approval.ts), or it is one of the agent's stored faces
+ *     (isAgentsStoredFace — so every path that pulls agent_voice_profiles.did_photo_url through lib/video/presenter-media.ts
+ *     or lib/video/video-identity.ts into lib/did generateVideo is asked at that one door). Before, a photo passed unchecked.
+ *   · a PHOTO that is NOT the agent's — a generated or stock headshot (lib/kernel/assistant-starter.ts renders the AI
+ *     assistant's generated face with no agent) — is nobody's likeness to consent for, and is not asked.
+ *   · a photo with a speaking agent named whose identity cannot be resolved, or whose faces cannot be read: refused —
+ *     "nobody could check" is never "not their face".
+ * Live held 0 avatar assets, 0 voice profiles and 0 consents when the photo arm landed, so no agent's existing videos pause.
  */
 export async function requireConsentForVideoAvatarSource(
   svc: AnyClient,
   agentId: string | null,
   sourceUrl: string | null | undefined,
+  opts: { agentsOwnFace?: boolean; speakerNamed?: boolean } = {},
 ): Promise<VideoAvatarConsentCheck> {
-  if (!sourceUrl || !isVideoUrl(sourceUrl)) return { ok: true }
+  if (!sourceUrl) return { ok: true }
+  const kind = isVideoUrl(sourceUrl) ? "video" : "photo"
+  if (!consentRequiredFor(kind)) return { ok: true }
+  const refuse = (message: string): VideoAvatarConsentCheck => ({
+    ok: false,
+    refusal: { kind: "ConsentRequired", status: 428, needsConsent: true, message },
+  })
 
-  if (!agentId) {
-    return {
-      ok: false,
-      refusal: { kind: "ConsentRequired", status: 428, needsConsent: true, message: NO_IDENTITY_MESSAGE },
-    }
+  if (kind === "photo" && !opts.agentsOwnFace) {
+    if (!agentId) return opts.speakerNamed ? refuse(NO_IDENTITY_MESSAGE) : { ok: true }
+    const own = await isAgentsStoredFace(svc, agentId, sourceUrl)
+    if (own === null) return refuse(NO_IDENTITY_MESSAGE)
+    if (!own) return { ok: true }
   }
 
+  if (!agentId) return refuse(NO_IDENTITY_MESSAGE)
   const consent = await findVerifiedConsent(svc, agentId)
-  if (!consent) {
-    return {
-      ok: false,
-      refusal: { kind: "ConsentRequired", status: 428, needsConsent: true, message: NO_CONSENT_MESSAGE },
-    }
-  }
+  if (!consent) return refuse(NO_CONSENT_MESSAGE)
   return { ok: true }
 }

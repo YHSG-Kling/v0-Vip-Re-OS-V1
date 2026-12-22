@@ -2297,12 +2297,14 @@ async function dispatchVideoViaDID({
   // app/api/did/create-avatar already enforces for the persistent-avatar path.
   // A V4 expressive presenter uses `avatar_id`, not this raw sourceUrl — that
   // avatar was already gated at creation time (create-avatar mints it, never
-  // this dispatch), so the check only applies to the non-V4 video-source
-  // branch. Refused BEFORE the ElevenLabs TTS call so a refused render does
-  // not also spend TTS cost on audio nobody can use.
-  if (isVideoSource && presenterTypeForTwin(didProfile.did_avatar_id) !== "expressive") {
+  // this dispatch), so the check applies to every non-V4 source: the video AND,
+  // since wave 159 round QZ, the photo (`did_photo_url` is written with no
+  // consent step either; consentRequiredFor is true for both kinds). Refused
+  // BEFORE the ElevenLabs TTS call so a refused render does not also spend TTS
+  // cost on audio nobody can use.
+  if (presenterTypeForTwin(didProfile.did_avatar_id) !== "expressive") {
     const { requireConsentForVideoAvatarSource } = await import("@/lib/did/avatar-consent-gate")
-    const consentCheck = await requireConsentForVideoAvatarSource(supabase, agentRecordId, sourceUrl)
+    const consentCheck = await requireConsentForVideoAvatarSource(supabase, agentRecordId, sourceUrl, { agentsOwnFace: true })
     if (!consentCheck.ok) {
       return { success: false, providerKey: "did", error: consentCheck.refusal.message }
     }

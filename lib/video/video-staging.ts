@@ -931,7 +931,11 @@ async function resolveStudioPresenters(svc: Db, a: { brokerageId: string; row: R
   }
 
   const options = [stock, twin, street]
-  const asked = a.cut?.presenter.mode ?? null
+  // The presenter asked for: a saved cut first; else the one STAMPED at commission (video_metadata.presenter — lib/video/
+  // video-director.ts, lane VT: a described video planned with an AI stock presenter must open in the Studio with that presenter,
+  // not the twin); else the twin when it is ready, the stock presenter otherwise. An unknown stamped mode is ignored.
+  const stamped = (a.row?.video_metadata as { presenter?: { mode?: unknown } } | null | undefined)?.presenter?.mode
+  const asked = a.cut?.presenter.mode ?? (options.some((o) => o.mode === stamped) ? (stamped as string) : null)
   const chosen = asked ? options.find((o) => o.mode === asked)! : twin.ready ? twin : stock
   return { options, chosen }
 }

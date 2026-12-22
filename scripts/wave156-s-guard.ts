@@ -661,6 +661,10 @@ async function main() {
     const dispatch = await load("lib/providers/dispatch.ts")
     const seedVoice = (db: MemClient) => {
       // Wave 158 (158G): a premade voice — see the resolveSelfVoice override's note (metering, not voice identity, is proven here).
+      // Wave 159 round QZ: the agent's own photo drives a talking face only with their recorded on-camera consent
+      // (lib/did/avatar-consent-gate.ts — dispatch asks it for the agent's stored photo). This round proves metering and
+      // hosting, so the agent has recorded it; the refusal without it is proven in test:wave159-vt (VT1b).
+      db.tables.agent_did_consents = [{ id: "consent-156s", agent_id: AGENT, did_consent_id: "cns_156s", consent_text: "fixture", status: "verified", verified_at: "2026-01-01T00:00:00.000Z", language: "en", source_url: null }]
       db.tables.agent_voice_profiles = [{ agent_id: AGENT, elevenlabs_voice_id: "EXAVITQu4vr4xnSDxMaL", did_photo_url: "https://bucket.example.test/agent.jpg", did_video_url: null, did_avatar_id: null, default_expression: "happy", expression_intensity: 0.7 }]
       const prev = (db as any).storage
       ;(db as any).storage = { from: (bucket: string) => ({ ...(prev?.from?.(bucket) ?? {}), upload: async () => ({ error: null }), getPublicUrl: (p: string) => ({ data: { publicUrl: `https://public.example.test/media/${p}` } }) }) }
