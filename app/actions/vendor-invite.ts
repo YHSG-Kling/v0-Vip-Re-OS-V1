@@ -407,6 +407,23 @@ export async function acceptVendorInviteAction(
     console.warn(`[acceptVendorInvite] contacts.vendor_id link threw (seat unaffected): ${(e as Error).message}`)
   }
 
+  // ── THE PARTNER THIS VENDOR WAS PROMOTED FROM BECOMES A PLATFORM USER (wave 159 Dec 22, lane SP) ──
+  // Owner, verbatim: "a partner can become a vendor and part of the vendor marketplace and a user of the platform". A partner
+  // promoted through createVendorRecord (fromPartnerId) carries referral_partners.vendor_id; this seat activation is the moment
+  // that person becomes a platform user, so the EXISTING column referral_partners.user_id is linked here — same tenant as the
+  // invitation, only onto an unlinked partner, counted. Never a contact: becoming a vendor or a user confers no contact type.
+  // Non-fatal like the seat contact link above: the seat is the invitation's contract; a refused link is said, not thrown.
+  {
+    const { data: partnersLinked, error: partnerLinkErr } = await svc.from("referral_partners")
+      .update({ user_id: user.id, updated_at: new Date().toISOString() })
+      .eq("vendor_id", invitation.vendor_id as string)
+      .eq("brokerage_id", invitation.brokerage_id as string)
+      .is("user_id", null)
+      .select("id")
+    if (partnerLinkErr) console.warn(`[acceptVendorInvite] referral_partners.user_id link refused (seat unaffected): ${partnerLinkErr.message}`)
+    else if ((partnersLinked ?? []).length > 0) console.info(`[acceptVendorInvite] ${(partnersLinked ?? []).length} partner row(s) of vendor ${invitation.vendor_id} now carry this user`)
+  }
+
   // ── THE VENDOR'S GLOBAL PLATFORM IDENTITY — the writer that never existed ──
   // (§1.2, built 2026-08-27.) vendor_marketplace_profiles is the table the
   // ENTIRE vendor platform rail keys on: requireVendorProfile in

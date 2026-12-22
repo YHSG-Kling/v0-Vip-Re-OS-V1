@@ -17,9 +17,17 @@
  *      carries the 'sphere' tag. REGRESSION CONTROL: lane CT's roster (type + sphere tag) admits the sphere-only row on the
  *      same fixture — the defect is real here, so the proof is not vacuous.
  *   C  THE WRITER GATE (pure): lifetimeTypeWriteVerdict declines Lifetime Customer without the verified-close stamp.
- *   D  THE REAL DOOR captureContact, driven: a sphere-only person lands with NO type and the 'sphere' tag; a "past client"
- *      ask lands with no type, the 'lifetime_review' flag and the reason in notes; a buyer still lands a buyer; a merge never
- *      fills the type with lifetime.
+ *   D  THE REAL DOOR captureContact, driven: a sphere-only person with no business is NOT a contact (MOVED PIN, lane SP —
+ *      below); a "past client" ask lands with no type, the 'lifetime_review' flag and the reason in notes; a buyer still lands
+ *      a buyer; a merge never fills the type with lifetime.
+ *
+ * MOVED PIN (wave 159 Dec 22, lane SP — owner: "sphere is only a contact if they buy or sell with us, otherwise they are a
+ * partner"). D pinned "a FRIEND (sphere-only) lands with NO type and the 'sphere' tag" — an untyped contact. The stricter rule
+ * (lib/contact-types.ts sphereTagWriteVerdict, enforced in captureContact) files that friend in the partner store and writes
+ * NO contacts row; the check now asserts that, and a REGRESSION CONTROL proves the old landing (an untyped contact carrying
+ * only the relationship tag — isRelationshipOnly) is exactly what the verdict refuses. The merge check that rode the friend's
+ * contact now merges onto the past-client ask's contact (the rule it holds is unchanged: a merge never fills the type with an
+ * unproven lifetime). scripts/wave159-sp-guard.ts (test:wave159-sp) proves the partner store, the close carry and the census.
  *   E  THE REAL CLOSE: a CLOSED transaction (deriveTransactionRollup) → lifetimeConversionVerdict 'convert' →
  *      promoteDealContactsToLifetime stamps type + lifecycle_state — the sphere-tagged person IS now a lifetime customer.
  *      NEGATIVE: an open deal is 'not_closed' and promotes nobody; another tenant's promotion matches 0 (counted).
@@ -189,11 +197,15 @@ async function main() {
     G.__CV.svc = svc
     const drive = (p: Record<string, unknown>) => quiet(() => cap.captureContact({ brokerageId: A, ownerAgentId: AGENT_A, source: "web_form", last_name: "Lane", tcpa_consent: false, ...p } as never, { client: svc, effects } as never))
     const byId = (id: string | undefined) => rows(svc, "contacts").find((c) => c.id === id)
-    const rSphere = await drive({ first_name: "Fran", email: "fran.friend@example.test", contact_type: "friend" })
-    const sphereRow = byId(rSphere.contactId)
-    check("a FRIEND (sphere-only) lands with NO type and the 'sphere' tag — never lifetime_customer",
-      !!sphereRow && (sphereRow.contact_type ?? null) === null && (sphereRow.tags ?? []).includes("sphere") && !ct.isLifetimeRelationshipType(sphereRow.contact_type, sphereRow.tags),
-      { type: sphereRow?.contact_type, tags: sphereRow?.tags })
+    const rSphere = await drive({ first_name: "Fran", email: "fran.friend@example.test", contact_type: "friend" }).then(() => null, (e: { code?: string; partnerId?: string }) => e)
+    const franPartner = rows(svc, "referral_partners").find((p) => p.id === rSphere?.partnerId)
+    check("MOVED PIN (lane SP) — a FRIEND with no business is NOT a contact: no contacts row, filed as an informal sphere partner (CAPTURE_ROUTED_TO_PARTNER) — never lifetime_customer",
+      rSphere?.code === cap.CAPTURE_ROUTED_TO_PARTNER && rows(svc, "contacts").length === 0 && !!franPartner && franPartner.agreement_type === "informal" && franPartner.active === true,
+      { code: rSphere?.code, contacts: rows(svc, "contacts").length, partner: franPartner })
+    const friendTags = ct.classifyContactType("friend").tags
+    check("REGRESSION CONTROL — the OLD landing (an untyped contact carrying only the 'sphere' tag) is relationship-only, and the sphere rule now refuses it as a contact",
+      ct.isRelationshipOnly(null, friendTags) && friendTags.includes("sphere") && ct.sphereTagWriteVerdict({ tags: friendTags }).contact === false
+      && ct.sphereTagWriteVerdict({ tags: friendTags, closedDeals: 1 }).contact === true)
     const rPast = await drive({ first_name: "Pat", email: "pat.past@example.test", contact_type: "past_client" })
     const pastRow = byId(rPast.contactId)
     check("a door ASKED for Lifetime Customer ('past_client') with no closed deal lands UNSET, flagged 'lifetime_review', the reason in notes",
@@ -203,10 +215,11 @@ async function main() {
       ct.classifyContactType("past_client").type === "lifetime_customer")
     const rBuyer = await drive({ first_name: "Bea", email: "bea.buyer@example.test", contact_type: "buyer" })
     check("POSITIVE CONTROL — the same door still types a buyer a buyer", byId(rBuyer.contactId)?.contact_type === "buyer", byId(rBuyer.contactId)?.contact_type)
-    const rMerge = await drive({ first_name: "Fran", email: "fran.friend@example.test", contact_type: "lifetime_customer" })
-    const merged = byId(rSphere.contactId)
-    check("a returning sphere member asking to be Lifetime Customer MERGES and stays UNSET (the merge fills an empty type, never with an unproven lifetime)",
-      rMerge.action === "merged" && rMerge.contactId === rSphere.contactId && (merged?.contact_type ?? null) === null && rows(svc, "contacts").length === 3,
+    // Lane SP: the merge rides the past-client ask's contact (the friend above is a partner, not a contact any more).
+    const rMerge = await drive({ first_name: "Pat", email: "pat.past@example.test", contact_type: "lifetime_customer" })
+    const merged = byId(rPast.contactId)
+    check("a returning person asking to be Lifetime Customer MERGES and stays UNSET (the merge fills an empty type, never with an unproven lifetime)",
+      rMerge.action === "merged" && rMerge.contactId === rPast.contactId && (merged?.contact_type ?? null) === null && rows(svc, "contacts").length === 2,
       { action: rMerge.action, type: merged?.contact_type, n: rows(svc, "contacts").length })
   }
 

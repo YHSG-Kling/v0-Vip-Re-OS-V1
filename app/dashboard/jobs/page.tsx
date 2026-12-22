@@ -11,7 +11,7 @@ import { createClient } from "@/lib/supabase/server"
 import { JOB_CATALOG } from "@/lib/kernel/jobs"
 import { JobsClient } from "./jobs-client"
 import { createServiceClient } from "@/lib/supabase/service"
-import { rankSphereActions } from "@/lib/sphere/next-best-actions"
+import { listSpherePartners, rankSphereActions } from "@/lib/sphere/next-best-actions"
 
 export const dynamic = "force-dynamic"
 
@@ -41,6 +41,18 @@ export default async function JobsPage() {
         limit: 6,
       }).catch(() => [])
     : []
+  // SPHERE PARTNERS — NOT CONTACTS (wave 159 Dec 22, lane SP): a sphere member with no business is in the partner store, so
+  // the contact list above cannot hold them. Read explicitly, kept apart (partnerId, never contactId), counted nowhere as a
+  // contact. A refused read is SAID on the card, never rendered as "no partners".
+  let spherePartners: Awaited<ReturnType<typeof listSpherePartners>> = []
+  let spherePartnersError: string | null = null
+  if (profile?.brokerage_id) {
+    try {
+      spherePartners = await listSpherePartners(createServiceClient(), { brokerageId: profile.brokerage_id, agentId: (agentRow as { id: string } | null)?.id ?? null, limit: 6 })
+    } catch (e) {
+      spherePartnersError = e instanceof Error ? e.message : String(e)
+    }
+  }
 
   return (
     <div className="mx-auto max-w-5xl px-6 py-8">
@@ -55,6 +67,8 @@ export default async function JobsPage() {
           label: [l.address, l.city].filter(Boolean).join(", ") || l.id,
         }))}
         sphereActions={sphereActions}
+        spherePartners={spherePartners}
+        spherePartnersError={spherePartnersError}
       />
     </div>
   )

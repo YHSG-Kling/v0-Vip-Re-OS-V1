@@ -25,7 +25,7 @@ import { peopleDataProfileToContactColumns, HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS 
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
 import { resolveLeadAcquisitionCost } from './acquisition-cost'
 import { ENUM_VOCABULARIES, normalizeEnumValue } from '@/lib/data-steward/value-normalizer'
-import { canonicalContactType, isStorableContactType, writableContactType, lifetimeTypeWriteVerdict, LIFETIME_CUSTOMER_TYPE, LIFETIME_REVIEW_TAG, type ContactTypeChoice } from "@/lib/contact-types"
+import { canonicalContactType, isStorableContactType, writableContactType, lifetimeTypeWriteVerdict, sphereTagWriteVerdict, LIFETIME_CUSTOMER_TYPE, LIFETIME_REVIEW_TAG, type ContactTypeChoice } from "@/lib/contact-types"
 import { normalizeContactPersona } from "@/lib/campaigns/contact-sources"
 import { pickUserOffice } from "@/lib/kernel/resolve-user-office"
 import { withActionLedger } from "@/lib/kernel/action-ledger"
@@ -452,9 +452,12 @@ async function convertLeadOnce(
       lead_temperature:     normalizeEnumValue('lead_temperature', data.lead.lead_temperature).value,
       preferred_channel:    normalizeEnumValue('preferred_channel', data.lead.preferred_channel).value,
       // A lead that CLAIMED Lifetime Customer converts "not set" and is flagged for a person (wave 159, lane CV).
+      // Lane SP (wave 159 Dec 22): a relationship tag (sphere / referral_partner) on the LEAD does not ride onto the contact — the
+      // 'sphere' tag stands on a contact only with a recorded close (sphereTagWriteVerdict; the close carry adds it then). The
+      // lead row keeps its own tags, so nothing is dropped. Every other tag rides as before.
       tags: leadClaimsLifetime(data.lead.motivation_type, data.lead.lead_type)
-        ? [...new Set([...(Array.isArray(data.lead.tags) ? data.lead.tags : []), LIFETIME_REVIEW_TAG])]
-        : (data.lead.tags ?? null),
+        ? [...new Set([...(Array.isArray(data.lead.tags) ? sphereTagWriteVerdict({ tags: data.lead.tags }).contactTags : []), LIFETIME_REVIEW_TAG])]
+        : (Array.isArray(data.lead.tags) ? sphereTagWriteVerdict({ tags: data.lead.tags }).contactTags : (data.lead.tags ?? null)),
       // MAPPED, not copied — see the exceptions block above.
       lifecycle_state:      'new',
 

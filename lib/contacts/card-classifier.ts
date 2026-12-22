@@ -55,7 +55,9 @@ export const CARD_SUBJECT_TYPES: readonly CardSubjectType[] = ["sphere", "agent"
 export type PreScanChoice = CardSubjectType | "auto"
 /** WHICH domain entity a scan became — the truthful answer to "what did this card get saved as". `none` is a
  *  sphere / unclassified card kept as a scan row on purpose (never a contact). */
-export type ScanEntity = { kind: "contact" | "vendor" | "recruit" | "none"; id: string | null }
+/** Wave 159 Dec 22 (lane SP): `partner` — a scanned card is a PARTNER (public.referral_partners) unless it IS an existing contact.
+ *  `vendor` / `recruit` remain for scans routed before that ruling (business_card_scans.routed_entity_type keeps them). */
+export type ScanEntity = { kind: "contact" | "vendor" | "recruit" | "partner" | "none"; id: string | null }
 /** PURE — the pre-scan choice a caller may pass, or null (the 3-way legacy `target` still counts as a choice). */
 export function resolvePreScanChoice(subjectType: unknown, legacyTarget?: unknown): { kind: "explicit"; type: CardSubjectType } | { kind: "auto" } | null {
   if (subjectType === "auto") return { kind: "auto" }
