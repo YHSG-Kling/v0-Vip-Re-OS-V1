@@ -212,13 +212,19 @@ export function buildFixtures(): Db {
   db.contacts = contacts
 
   // ── leads (brokerage-owned; the Lead Desk) ─────────────────────────────────────────────────────────────────────
+  // Wave 159 round QZ (lane FR-C): a lead's email matches its name ("lucia.haddad@…", not "lead24@…"), at its own example
+  // domain so no lead collides with a contact's address; and the four newest leads came in this week, so the Readiness column
+  // varies (three "Ready to assign", one "AI qualifying" with enrichment still pending) instead of one state on every row.
   for (let i = 0; i < 24; i++) {
     const [city, zip] = pick(CITIES)
+    const first = FIRST[(i * 3 + 5) % FIRST.length], last = LAST[(i * 5 + 3) % LAST.length]
+    const thisWeek = i >= 20
     put("leads", {
-      id: fx("e1", i + 1), brokerage_id: TENANT, first_name: FIRST[(i * 3 + 5) % FIRST.length], last_name: LAST[(i * 5 + 3) % LAST.length], email: `lead${i + 1}@mail.example`, phone: `(555) 017-${String(4100 + i * 13).slice(-4)}`,
+      id: fx("e1", i + 1), brokerage_id: TENANT, first_name: first, last_name: last, email: `${first.toLowerCase()}.${last.toLowerCase()}@inbox.example`, phone: `(555) 017-${String(4100 + i * 13).slice(-4)}`,
       lifecycle_state: pick(["unconsented", "isa_qualifying", "isa_qualifying", "consented", "long_term_nurture"]), lead_temperature: pick(["hot", "warm", "cold"]), urgency_level: pick(["hot", "warm", "cool"]),
       timeline: pick(["1-3_months", "3-6_months", "6-12_months"]), source: pick(["Website — home value", "Open house sign-in", "Zillow referral", "Facebook lead ad", "Past client referral"]), source_origin: "brokerage", source_family: "lead",
-      city, state: "FL", zip_code: zip, tcpa_consent: i % 3 !== 0, agent_id: null, contact_id: null, is_active: true, status: "active", lead_score: 40 + ((i * 17) % 55), created_at: iso(-30 + i), updated_at: iso(-(i % 6)),
+      city, state: "FL", zip_code: zip, tcpa_consent: i % 3 !== 0, agent_id: null, contact_id: null, is_active: true, status: "active", lead_score: 40 + ((i * 17) % 55), created_at: iso(thisWeek ? -(26 - i) : -30 + i), updated_at: iso(-(i % 6)),
+      ...(i === 23 ? { enrichment_status: "pending" } : {}),
     })
   }
 
@@ -337,6 +343,25 @@ export function buildFixtures(): Db {
     earnest_money: 10000, down_payment_percent: 10, financing_type: "conventional", inspection_period_days: 10, financing_contingency_days: 21, closing_date: day(34), response_deadline: iso(1, 17),
     seller_net_estimate: SELLER_PRIVATE.sellerNetEstimate, seller_presentation_note: SELLER_PRIVATE.sellerPresentationNote, submitted_at: iso(-1), created_at: iso(-2), updated_at: iso(-1),
   })
+
+  // ── buyer offer requests + an outside-listing offer in a counter round (wave 159 round QZ, lane FR-C) ─────────────────
+  // /dashboard/offers showed two empty states for a tenant with buyers, so nobody could judge the page. Aisha Morgan (Jordan's
+  // buyer) asked in her portal for an offer on a Port Wren home, and Jordan's offer on a home listed by another brokerage is in
+  // round 2: the listing agent countered and the buyer has not answered yet.
+  put("offer_intents", { id: fx("e6", 1), brokerage_id: TENANT, agent_id: buyerAgent.agentId, contact_id: buyerId, listing_id: null, property_address: "42 Heron Bay Way, Port Wren, FL 34201", status: "requested", source: "buyer_portal", offer_id: null, metadata: {}, created_at: iso(-0.3), updated_at: iso(-0.3), acknowledged_at: null })
+  const outsideRoot = fx("f9", 2), outsideCounter = fx("f9", 3)
+  put("offers", {
+    id: outsideRoot, brokerage_id: TENANT, agent_id: buyerAgent.agentId, contact_id: buyerId, listing_id: null, parent_offer_id: null, property_address: "88 Saltmeadow Lane, Bayhollow, FL 34215",
+    offer_price: 512000, offer_type: "standard", current_round: 1, status: "countered", has_counter: true, earnest_money: 10000, financing_type: "conventional", closing_date: day(40),
+    metadata: { outside_listing_agent_email: "dana.kirk@baysidehomes.example", outside_loop: { counterparty: { verified_by: "agent_confirmed" } } }, submitted_at: iso(-4), created_at: iso(-5), updated_at: iso(-1),
+  })
+  put("offers", {
+    id: outsideCounter, brokerage_id: TENANT, agent_id: buyerAgent.agentId, contact_id: buyerId, listing_id: null, parent_offer_id: outsideRoot, property_address: "88 Saltmeadow Lane, Bayhollow, FL 34215",
+    offer_price: 527500, offer_type: "counter", current_round: 2, status: "submitted", earnest_money: 15000, financing_type: "conventional", closing_date: day(40),
+    metadata: { outside_loop: { issued_by: "seller_side" } }, submitted_at: iso(-1), created_at: iso(-1), updated_at: iso(-1),
+  })
+  put("outside_offer_messages", { id: fx("e7", 1), brokerage_id: TENANT, offer_id: outsideRoot, head_offer_id: outsideRoot, direction: "outbound", kind: "offer_packet", status: "sent", counterparty_email: "dana.kirk@baysidehomes.example", subject: "Offer — 88 Saltmeadow Lane", document_ids: [], sent_at: iso(-4), created_at: iso(-4) })
+  put("outside_offer_messages", { id: fx("e7", 2), brokerage_id: TENANT, offer_id: outsideRoot, head_offer_id: outsideRoot, direction: "inbound", kind: "seller_reply", status: "confirmed", classification: "counter", recommended_action: "record_counter", counterparty_email: "dana.kirk@baysidehomes.example", subject: "Re: Offer — 88 Saltmeadow Lane", document_ids: [], received_at: iso(-1), resolved_at: iso(-1), created_at: iso(-1) })
 
   // ── newsletters: one sent issue, one the editorial review held, one draft ──────────────────────────────────────
   const nl = (n: number, r: Row) => put("newsletter_campaigns", { id: fx("fa", n), brokerage_id: TENANT, agent_id: PERSONAS.agent.agentId, created_by: PERSONAS.agent.userId, is_ai_generated: true, brand_compliance_passed: true, ...r })

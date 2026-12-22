@@ -17,6 +17,10 @@ import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 import { isInEscrow } from "@/lib/transactions/transaction-status"
 import { statusLabel } from "@/lib/kernel/status-override"
 import { resolveClosingDates } from "@/lib/transactions/closing-dates"
+// The ONE AI-off line (names who can turn it on) and the tenant-admin roster that decides whether this viewer asks their broker
+// or asks support (wave 159 round QZ, lane FR-C).
+import { aiOffNotice, AI_OFF_SUPPORT_HREF } from "@/lib/ai/ai-error"
+import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import {
   Home,
   DollarSign,
@@ -107,20 +111,26 @@ function dealsByListing(rows: Array<Record<string, any>>): Record<string, Listin
   return out
 }
 
-/** The listing's own cover when no photo is on file: its street number and street over the brand color — a title, never a
- *  grey box with a house glyph — with the brokerage's logo in the corner when one is on file. */
+/** The listing's own cover when no photo is on file: a house mark over its street number on the brand color, with the
+ *  brokerage's logo in the corner when one is on file. The street name is NOT repeated here (wave 159 round QZ, lane FR-C): the
+ *  full address is the row's heading right beside it, and a 48 px tile could only print it cut ("Marsh Hawk…"). A listing with
+ *  no street number falls back to the house mark alone — the heading beside it still names it. */
 function ListingCover({ address, logoUrl }: { address: string | null; logoUrl: string | null }) {
   const a = String(address ?? "").split(",")[0].trim()
   const m = /^(\d+[A-Za-z]?)\s+(.*)$/.exec(a)
   const number = m ? m[1] : null
-  const street = (m ? m[2] : a) || "Address not set"
   return (
-    <div className="relative flex h-full w-full flex-col items-center justify-center bg-primary px-1 text-center text-primary-foreground" data-listing-cover>
+    <div className="relative flex h-full w-full flex-col items-center justify-center gap-0.5 bg-primary px-1 text-center text-primary-foreground" data-listing-cover>
+      <Home className="h-3.5 w-3.5 opacity-80 sm:h-4 sm:w-4" aria-hidden="true" />
       {number && <span className="text-sm font-bold leading-none sm:text-base">{number}</span>}
-      <span className="mt-0.5 line-clamp-2 text-[9px] font-medium leading-tight opacity-90 sm:text-[10px]">{street}</span>
       {logoUrl && <img src={logoUrl} alt="" className="absolute bottom-0.5 right-0.5 h-2.5 w-auto max-w-[60%] object-contain opacity-80" />}
     </div>
   )
+}
+
+/** A dollar amount as the tiles print it ($830K, $1.2M). */
+function compactUsd(n: number): string {
+  return n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `$${(n / 1_000).toFixed(0)}K` : `$${n.toLocaleString()}`
 }
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bgColor: string }> = {
@@ -145,7 +155,7 @@ export default async function ListingsPage() {
   // "Finishing your account setup" — a failure drawn as an onboarding state.
   const [{ data: agentRecord, error: agentError }, { data: userProfile, error: profileError }] = await Promise.all([
     supabase.from("agents").select("id").eq("user_id", user.id).maybeSingle(),
-    supabase.from("users").select("first_name, last_name, brokerage_id").eq("id", user.id).maybeSingle(),
+    supabase.from("users").select("first_name, last_name, brokerage_id, user_type").eq("id", user.id).maybeSingle(),
   ])
   if (agentError || profileError) return <ListingsLoadFailure brokerageName={null} />
 
@@ -234,6 +244,11 @@ export default async function ListingsPage() {
     l => l.lifecycle_stage === "COMING_SOON_PREP" || l.lifecycle_stage === "COMING_SOON_ACTIVE"
   )
   const totalVolume = activeListings.reduce((sum, l) => sum + (l.list_price || 0), 0)
+  // Under-contract volume — the deal's contract price where one is on file, else the list price (wave 159 round QZ, lane FR-C):
+  // Total Volume read a bare "—" above two contracts worth $830,000. It is the active list volume PLUS what is under contract,
+  // and the tile says which is which.
+  const contractVolume = pendingListings.reduce((sum, l) => sum + (dealByListing[l.id]?.price ?? l.list_price ?? 0), 0)
+  const boardVolume = totalVolume + contractVolume
   // Derive DOM from stage_updated_at as a proxy (no days_on_market column). A listing with NO stage date has an UNKNOWN
   // days on market — it is left out of the average, never counted as a real 0; with none known the tile reads "—", as
   // Total Volume already does (wave 159 round QZ, lane FH).
@@ -243,6 +258,10 @@ export default async function ListingsPage() {
     : null
   const hasListings = board.length > 0
   const aiConfigured = !!process.env.AI_GATEWAY_API_KEY
+  // WHO can turn AI on (wave 159 round QZ, lane FR-C, owner ruling): an agent asks their broker and is never pointed at a page
+  // they cannot open; a tenant admin asks support. The seat is the session's own users row.
+  const viewerIsTenantAdmin = TENANT_ADMIN_USER_TYPES.has(String((userProfile as { user_type?: string | null } | null)?.user_type ?? "").toLowerCase())
+  const aiOff = { brokerageName, viewerIsTenantAdmin }
 
   return (
     <div className="space-y-6">
@@ -281,9 +300,12 @@ export default async function ListingsPage() {
         ) : hasListings ? (
           /* Both tools write with an AI model; with no provider configured they could only fail, so the strip says why they
              are not here instead of offering two buttons that end in an error (wave 159 round QZ, lane FQ4). */
-          <p className="flex items-center gap-2 self-center text-xs text-muted-foreground">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 self-center text-xs text-muted-foreground" data-ai-off>
             <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-            AI price analysis and opportunity scans are off — no AI provider is configured.
+            <span>{aiOffNotice("AI price analysis", aiOff)}</span>
+            {viewerIsTenantAdmin && (
+              <Link href={AI_OFF_SUPPORT_HREF} className="font-medium text-foreground underline underline-offset-2">Ask support</Link>
+            )}
           </p>
         ) : (
           /* Nothing to analyze yet. The agent still learns both tools exist, from one visible line that says why they are not
@@ -328,13 +350,13 @@ export default async function ListingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm text-muted-foreground">Total Volume</p>
-                  <p className="text-2xl font-bold text-foreground">
-                    {totalVolume >= 1_000_000
-                      ? `$${(totalVolume / 1_000_000).toFixed(1)}M`
-                      : totalVolume >= 1_000
-                      ? `$${(totalVolume / 1_000).toFixed(0)}K`
-                      : totalVolume > 0 ? `$${totalVolume.toLocaleString()}` : "—"}
-                  </p>
+                  <p className="text-2xl font-bold text-foreground" data-total-volume>{boardVolume > 0 ? compactUsd(boardVolume) : "—"}</p>
+                  {/* What the number is made of — "—" never sits alone above priced contracts (lane FR-C). */}
+                  {contractVolume > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      ${contractVolume.toLocaleString()} under contract{totalVolume > 0 ? ` · $${totalVolume.toLocaleString()} active` : ""}
+                    </p>
+                  )}
                 </div>
                 <DollarSign className="h-8 w-8 text-blue-500 opacity-50" />
               </div>
@@ -355,6 +377,11 @@ export default async function ListingsPage() {
                   {/* "—" with a reason: active listings with no start date on file are not averaged as 0 (lane FQ4). */}
                   {avgDaysOnMarket == null && activeListings.length > 0 && (
                     <p className="text-xs text-muted-foreground">No start date on file</p>
+                  )}
+                  {/* "—" with a reason when every listing is past the market (under contract, sold): the average is over ACTIVE
+                      listings, and there are none right now (lane FR-C). */}
+                  {avgDaysOnMarket == null && activeListings.length === 0 && hasListings && (
+                    <p className="text-xs text-muted-foreground">Counts active listings — none on the market now</p>
                   )}
                 </div>
                 <TrendingUp className="h-8 w-8 text-purple-500 opacity-50" />
@@ -501,10 +528,21 @@ export default async function ListingsPage() {
                               </Button>
                             </Link>
                           )}
-                          <ListingStatusSelect
-                            listingId={listing.id}
-                            currentStatus={listing.status}
-                          />
+                          {/* A listing whose deal is IN ESCROW takes its status from the deal (the badge above): a select reading
+                              the listing row's own "Active" beside an "Under Contract" badge told one row two statuses (wave 159
+                              round QZ, lane FR-C). The deal is where that status moves, so the row links there instead. */}
+                          {deal ? (
+                            <Link href={`/dashboard/transactions/${deal.id}`} data-status-follows-deal>
+                              <Button variant="ghost" size="sm" className="h-7 text-xs min-h-touch sm:min-h-0">
+                                Open the deal
+                              </Button>
+                            </Link>
+                          ) : (
+                            <ListingStatusSelect
+                              listingId={listing.id}
+                              currentStatus={listing.status}
+                            />
+                          )}
                           <CmaHistorySheet
                             listingId={listing.id}
                             agentId={agentId}
@@ -550,6 +588,7 @@ export default async function ListingsPage() {
               state={refListing.state}
               agentId={agentId}
               aiConfigured={aiConfigured}
+              aiOffLine={aiOffNotice("AI market prediction", aiOff)}
             />
           )
         })()}

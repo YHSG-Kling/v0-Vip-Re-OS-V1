@@ -21,6 +21,9 @@ import { getSellerCoaching } from "@/lib/seller-coaching/coaching-generator"
 // on /dashboard/voice/isa: this is the aggregate pattern across the week.
 import { getCoachingTips } from "@/app/actions/assistant"
 import { byPriorityDesc } from "@/lib/kernel/priority-rank"
+// The ONE AI-off line and who can turn AI on (wave 159 round QZ, lane FR-C).
+import { aiOffNotice, AI_OFF_SUPPORT_HREF } from "@/lib/ai/ai-error"
+import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 
 export const dynamic = "force-dynamic"
 
@@ -125,12 +128,19 @@ export default async function CoachingPage() {
     const sellerEmbed = (listing as any).seller
     const sellerPersona = (Array.isArray(sellerEmbed) ? sellerEmbed[0] : sellerEmbed)?.contact_persona ?? null
     const { seller: _omit, ...listingRow } = listing as any
-    const coaching = await getSellerCoaching(
-      listingRow.lifecycle_stage ?? "pre_listing",
-      sellerPersona as any,
-      brokerageId
-    )
-    return { listing: listingRow, coaching }
+    // WAVE 159 round QZ (lane FR-C): a seller card that cannot be written (a model call that failed) is left off and COUNTED,
+    // as the buyer cards are — it used to THROW out of the page and take every section with it to the error screen.
+    try {
+      const coaching = await getSellerCoaching(
+        listingRow.lifecycle_stage ?? "pre_listing",
+        sellerPersona as any,
+        brokerageId
+      )
+      return { listing: listingRow, coaching }
+    } catch (err) {
+      console.error("[coaching] seller card not loaded:", (err as Error)?.message ?? err)
+      return null
+    }
   })
 
   // WAVE 159 (Y4, addendum §2B): this agent's own teachable moments — tenant and person from the SESSION above.
@@ -166,16 +176,35 @@ export default async function CoachingPage() {
   const liveShares = moments.flatMap((m) => (m.sharedClients ?? []).map((g) => ({ momentId: m.momentId, contactId: g.contactId, contactName: contactName.get(g.contactId) ?? "A client", mentorName: m.mentor?.name ?? "your mentor", expiresAt: g.expiresAt })))
   const myArticles = myArticleRows.map((a) => ({ id: a.id, title: a.title, summary: a.summary, body: a.body, status: a.status, teamScoped: !!a.team_id }))
 
-  const [buyerCoachingRows, sellerCoachingResults] = await Promise.all([
+  const [buyerCoachingRows, sellerCoachingRows] = await Promise.all([
     Promise.all(buyerCoachingPromises),
     Promise.all(sellerCoachingPromises),
   ])
+  const sellerCoachingResults = sellerCoachingRows.filter((r): r is NonNullable<typeof r> => r !== null)
+  const sellerCoachingUnread = sellerCoachingRows.length - sellerCoachingResults.length
   const buyerCoachingResults = buyerCoachingRows.filter((r): r is NonNullable<typeof r> => r !== null)
   // round Z review (C6): the comment above promised a count and nothing counted — the cards the door refused, as a number only
   const buyerCoachingUnread = buyerCoachingRows.length - buyerCoachingResults.length
   // supabase-js RESOLVES a refused read (CLAUDE.md §3): a refused buyer list is said on the page, never shown as an empty pipeline
   if (buyerContactsResult.error) console.error("[coaching] buyer list not read:", buyerContactsResult.error.message)
   const buyerListUnread = !!buyerContactsResult.error
+
+  // AI OFF IS SAID, ONCE, AND THE PAGE STILL RENDERS (wave 159 round QZ, lane FR-C). With no AI provider the playbooks are the
+  // static ones (the coaching engines no longer call — or throw — without a provider) and the page says so in one plain line
+  // that names who can turn it on: an agent asks their broker; a tenant admin asks support. Role and brokerage name are the
+  // SESSION's own rows; a refused read only drops the name ("your brokerage") and the support link — never the notice.
+  let aiOff: { line: string; supportHref: string | null } | null = null
+  if (!process.env.AI_GATEWAY_API_KEY) {
+    const [{ data: me }, { data: firm }] = await Promise.all([
+      service.from("users").select("user_type").eq("id", user.id).maybeSingle(),
+      brokerageId ? service.from("brokerages").select("name").eq("id", brokerageId).maybeSingle() : Promise.resolve({ data: null }),
+    ])
+    const viewerIsTenantAdmin = TENANT_ADMIN_USER_TYPES.has(String((me as { user_type?: string | null } | null)?.user_type ?? "").toLowerCase())
+    aiOff = {
+      line: aiOffNotice("AI coaching", { brokerageName: (firm as { name?: string | null } | null)?.name ?? null, viewerIsTenantAdmin }),
+      supportHref: viewerIsTenantAdmin ? AI_OFF_SUPPORT_HREF : null,
+    }
+  }
 
   return (
     <>
@@ -189,6 +218,8 @@ export default async function CoachingPage() {
       buyerCoachingUnread={buyerCoachingUnread}
       buyerListUnread={buyerListUnread}
       sellerCoaching={sellerCoachingResults}
+      sellerCoachingUnread={sellerCoachingUnread}
+      aiOff={aiOff}
       interventions={interventions}
       suggestions={suggestions}
       callCoachingTips={coachingTipsResult?.tips ?? []}

@@ -59,8 +59,10 @@ export function BuyerOfferRequestsList({
 
   if (intents.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
-        {emptyMessage}
+      // 14 px at the muted-foreground contrast, centered in a readable measure (wave 159 round QZ, lane FR-C): it was 12 px on
+      // one ~1,070 px line inside the dashed box, hard to read.
+      <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground" data-offer-requests-empty>
+        <p className="mx-auto max-w-[640px]">{emptyMessage}</p>
       </div>
     )
   }

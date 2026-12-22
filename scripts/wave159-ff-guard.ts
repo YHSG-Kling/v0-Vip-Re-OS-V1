@@ -351,7 +351,9 @@ async function main() {
   const startBtns = okHtml.match(/<button[^>]*data-start-offer[^>]*>[\s\S]*?<\/button>/g) ?? []
   check("O the header carries ONE primary \"Start an offer\" (the subtitle's \"start the offer yourself\" is now a button)", startBtns.length >= 1 && visible(startBtns[0] ?? "") === "Start an offer" && /\bbg-primary\b/.test(startBtns[0] ?? ""), startBtns[0] ?? okText.slice(0, 200))
   check("O the header stacks below sm (flex-col, sm:flex-row) so the H1 is never squeezed beside the button at 390", /<div class="[^"]*\bflex-col\b[^"]*\bsm:flex-row\b[^"]*"><div class="min-w-0"><h1/.test(okHtml))
-  check("O the outside-offers empty line NAMES its next step and offers the same picker", /Next step: start an offer for a buyer, then enter the address of the property listed elsewhere/.test(okText) && startBtns.length >= 2 && /Start an offer on an outside listing/.test(okText), okText.slice(-400))
+  // Wave 159 round QZ (lane FR-C): the pin moved from "…on an outside listing" to the label that names how this button differs
+  // from the header's one start action. The rule is unchanged: the empty line names its next step and offers the same picker.
+  check("O the outside-offers empty line NAMES its next step and offers the same picker", /Next step: start an offer for a buyer, then enter the address of the property listed elsewhere/.test(okText) && startBtns.length >= 2 && /Start an offer on a home listed by another brokerage/.test(okText), okText.slice(-400))
   check("O the buyer-requests empty line says how a request arrives (the buyer's portal) and the way to start one", /A request lands here when one of your buyers presses .submit an offer. in their buyer portal/.test(okText))
   // StartOfferButton MOVED into outside-offer-threads.tsx (wave 159 QZ lane FK, import budget): the picker is the file's
   // tail from its own first helper, newOfferHref, on. Fail closed — no helper, nothing to judge, every check below is red.

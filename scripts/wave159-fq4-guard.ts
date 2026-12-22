@@ -318,8 +318,11 @@ async function main() {
       /157 Tidewater Drive/.test(l1c.text) && /Contract status unavailable/.test(l1c.text) && !/couldn.t load your listings/.test(l1c.text), l1c.text.slice(0, 400))
     const l2 = await drivePage(LP.default, client({ listings: [listing()] }))
     const cover = /<div[^>]*data-listing-cover[^>]*>([\s\S]*?)<\/div>/.exec(l2.html)?.[1] ?? ""
-    check("L2 NEGATIVE — a listing with no photo shows its TITLED cover (\"157\" over \"Tidewater Drive\"), not a generic house glyph",
-      /157/.test(visible(cover)) && /Tidewater Drive/.test(visible(cover)) && !/<img\b/.test(cover), cover.slice(0, 200) || "no data-listing-cover on the row")
+    // Wave 159 round QZ (lane FR-C): the cover no longer repeats the street name — a 48 px tile could only print it cut
+    // ("Marsh Hawk…"), and the full address is the row's heading beside it. The rule is unchanged: a listing with no photo is
+    // identified by its own street number, never a bare glyph; the pin moved from "157 over Tidewater Drive" to "157".
+    check("L2 NEGATIVE — a listing with no photo shows its own cover with its street number (\"157\"), not a bare glyph, and no street name cut to fit",
+      /\b157\b/.test(visible(cover)) && !/Tidewater/.test(visible(cover)) && !/<img\b/.test(cover), cover.slice(0, 200) || "no data-listing-cover on the row")
     const PHOTO = "https://photos.example.test/157.jpg"
     const l2b = await drivePage(LP.default, client({ listings: [listing({ primary_photo_url: PHOTO })] }))
     check("L2 POSITIVE CONTROL — a listing WITH a photo shows that photo and no cover", l2b.html.includes(`src="${PHOTO}"`) && !/data-listing-cover/.test(l2b.html), l2b.html.match(/<img[^>]*>/g) ?? "no <img>")

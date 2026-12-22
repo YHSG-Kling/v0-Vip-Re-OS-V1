@@ -313,8 +313,10 @@ async function main() {
       const on = render(h(MI.MarketIntelligencePanel, { city: "Port Wren", state: "FL", agentId: AGENT, aiConfigured: true }))
       const disabled = (html: string) => (html.match(/<button[^>]*disabled=""/g) ?? []).length
       check("H1 NEGATIVE (red at base) — the button says \"Find underpriced homes\" (no \"Arbitrage\" anywhere a person reads)", /Find underpriced homes/.test(visible(on)) && !/arbitrage/i.test(visible(on)), visible(on).slice(0, 200))
-      check("H2 NEGATIVE (red at base) — with no AI provider the card says so and BOTH buttons are disabled", /no AI provider is configured/.test(visible(off)) && disabled(off) === 2, { text: visible(off).slice(0, 300), disabled: disabled(off) })
-      check("H2 POSITIVE CONTROL — with a provider, no unavailable line and both buttons live", !/no AI provider/.test(visible(on)) && disabled(on) === 0, { disabled: disabled(on) })
+      // Wave 159 round QZ (lane FR-C): the pin moved from "no AI provider is configured" (implementation wording, no next step) to
+      // the ONE AI-off notice, which names who can turn it on. The rule is unchanged: off → the card says so, both buttons disabled.
+      check("H2 NEGATIVE (red at base) — with no AI provider the card says so and BOTH buttons are disabled", /AI market prediction is turned off for your brokerage — ask your broker to turn it on/.test(visible(off)) && disabled(off) === 2, { text: visible(off).slice(0, 300), disabled: disabled(off) })
+      check("H2 POSITIVE CONTROL — with a provider, no unavailable line and both buttons live", !/turned off for/.test(visible(on)) && disabled(on) === 0, { disabled: disabled(on) })
     } else check("H1 the Market Intelligence panel loads", false, MI.__err)
     check("H2b the listings page tells the panel whether AI is configured (decided on the server)", /<MarketIntelligencePanel[\s\S]{0,200}aiConfigured=\{/.test(code("app/dashboard/listings/page.tsx")))
     const IA = await load("app/components/shared/intent-affordance.tsx")

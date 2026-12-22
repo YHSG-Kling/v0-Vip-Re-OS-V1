@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { Loader2, TrendingUp, TrendingDown, Zap, BarChart3 } from "lucide-react"
 import { predictMarketShift, findMarketArbitrage } from "@/app/actions/ai-predictions"
+import { aiOffNotice } from "@/lib/ai/ai-error"
 
 interface MarketIntelligencePanelProps {
   city: string
@@ -15,14 +16,19 @@ interface MarketIntelligencePanelProps {
   /** Decided on the SERVER (whether a model provider key exists — the test app/dashboard/transactions/page.tsx makes for
    *  the risk scan); only the boolean crosses to the client. Absent → treated as configured, as before. */
   aiConfigured?: boolean
+  /** The AI-off line, worded on the SERVER for this viewer and brokerage (lib/ai/ai-error.ts aiOffNotice — it names who can turn
+   *  it on). Absent → the same line for "your brokerage", addressed to an agent. */
+  aiOffLine?: string
 }
 
 /** The line shown when a run did not come back (wave 159 round QZ, lane FL): a click used to clear the panel and show
  *  nothing, which reads as "no signals" rather than "it did not run". */
 export const MARKET_RUN_FAILED = "This didn't run just now — the AI service or your listing feed may be unavailable. Try again in a moment."
-export const MARKET_AI_UNAVAILABLE = "Market predictions are unavailable here — no AI provider is configured."
+// Wave 159 round QZ (lane FR-C): "no AI provider is configured" was implementation wording addressed to an agent, with no next
+// step. The line is now the ONE AI-off notice (lib/ai/ai-error.ts aiOffNotice), which says who can turn it on.
+export const MARKET_AI_UNAVAILABLE = aiOffNotice("AI market prediction")
 
-export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = true }: MarketIntelligencePanelProps) {
+export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = true, aiOffLine }: MarketIntelligencePanelProps) {
   const [shiftData, setShiftData] = useState<any>(null)
   const [arbitrageData, setArbitrageData] = useState<any>(null)
   const [loadingShift, setLoadingShift] = useState(false)
@@ -109,7 +115,7 @@ export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = t
         </div>
         {!aiConfigured && (
           <p role="status" className="text-xs text-muted-foreground" data-market-ai-unavailable>
-            {MARKET_AI_UNAVAILABLE}
+            {aiOffLine ?? MARKET_AI_UNAVAILABLE}
           </p>
         )}
         {aiConfigured && runFailed && !loadingShift && !loadingArbitrage && (
