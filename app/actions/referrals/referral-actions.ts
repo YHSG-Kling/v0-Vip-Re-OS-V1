@@ -191,17 +191,17 @@ export async function createReferral(params: CreateReferralParams): Promise<{ id
     throw new Error("A referral comes from a current customer or a referral partner. Choose who gave you the name.")
   }
   if (referrerContactId) {
-    const { data: rc, error: rcErr } = await db.from("contacts").select("id").eq("id", referrerContactId).eq("brokerage_id", brokerageId).maybeSingle()
-    if (rcErr) throw new Error(`Could not check the referring customer: ${rcErr.message}`)
-    if (!rc) throw new Error("The referring customer is not a contact in your brokerage.")
+    const { data: referringCustomer, error: referringCustomerErr } = await db.from("contacts").select("id").eq("id", referrerContactId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (referringCustomerErr) throw new Error(`Could not check the referring customer: ${referringCustomerErr.message}`)
+    if (!referringCustomer) throw new Error("The referring customer is not a contact in your brokerage.")
   }
   // "If they are customers of an agent then they can refer them to the agent" (owner, 2026-12-21): a customer's referral
   // is credited to THEIR agent, not to whichever seat typed it in.
   const referralAgentId = (referrerContactId ? await referrerCustomerAgentId(db, { brokerageId, contactId: referrerContactId }) : null) ?? agentId
   if (partnerIdIn) {
-    const { data: rp, error: rpErr } = await db.from("referral_partners").select("id").eq("id", partnerIdIn).eq("brokerage_id", brokerageId).maybeSingle()
-    if (rpErr) throw new Error(`Could not check the referral partner: ${rpErr.message}`)
-    if (!rp) throw new Error("The referral partner is not in your brokerage.")
+    const { data: referralPartner, error: referralPartnerErr } = await db.from("referral_partners").select("id").eq("id", partnerIdIn).eq("brokerage_id", brokerageId).maybeSingle()
+    if (referralPartnerErr) throw new Error(`Could not check the referral partner: ${referralPartnerErr.message}`)
+    if (!referralPartner) throw new Error("The referral partner is not in your brokerage.")
   }
 
   // Step 1: the referred person is a brokerage LEAD until they contact the agent directly (owner, 2026-12-21: "a referral
