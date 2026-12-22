@@ -3484,12 +3484,20 @@ async function main() {
       && src("lib/kernel/client-welcome.ts").includes("{ body: fallback.body }")
       && src("lib/kernel/client-welcome.ts").includes("Journey step"))
     const { classifyCardSubject } = await import("../lib/contacts/card-classifier")
-    check("BUSINESS CARD → VENDOR (owner directive) — an inspector's card routes to the VENDOR book with the live CHECK category, a blank card defaults to the human-reviewed contact path; the action creates a PENDING vendors row and keeps company/title (previously dropped)",
+    const { partnerTypeForCardProfession } = await import("../lib/referrals/partner-vocabulary")
+    check("BUSINESS CARD → PARTNER (owner 2026-12-22; was → VENDOR) — an inspector's card is classified with the live CHECK category and files a PARTNER keeping that profession, a blank card is never assumed a contact; no scan creates a vendors row (a partner is promoted to one later), company/title kept",
       classifyCardSubject({ title: "Senior Home Inspector", company: "Acme Inspections LLC" }).subjectType === "vendor"
       && classifyCardSubject({ title: "Senior Home Inspector", company: "Acme Inspections LLC" }).category === "inspector"
       && classifyCardSubject({ title: "Loan Officer NMLS 12345", company: null }).category === "lender"
       && classifyCardSubject({ title: null, company: null }).subjectType === "unknown" /* 2026-09-10 owner ruling: a blank card is never assumed a contact */
-      && src("app/actions/business-card/business-card-actions.ts").includes('status: "pending"')
+      // MOVED PIN (wave 159 Dec 22, lane SP — owner: "a partner can become a vendor and part of the vendor marketplace and a user
+      // of the platform"). OLD RULE: the action created a PENDING vendors row. NEW RULE: it files a PARTNER whose partner_type keeps
+      // the profession (inspector → home_inspector, lender → mortgage_broker); the vendors row comes later, through the existing
+      // vendor door (lib/kernel/vendors.ts createVendorRecord, fromPartnerId → referral_partners.vendor_id).
+      && partnerTypeForCardProfession({ vendorCategory: classifyCardSubject({ title: "Senior Home Inspector", company: "Acme Inspections LLC" }).category }) === "home_inspector"
+      && partnerTypeForCardProfession({ vendorCategory: classifyCardSubject({ title: "Loan Officer NMLS 12345", company: null }).category }) === "mortgage_broker"
+      && !/from\("vendors"\)\.insert/.test(src("app/actions/business-card/business-card-actions.ts"))
+      && /fromPartnerId/.test(src("lib/kernel/vendors.ts"))
       && src("app/actions/business-card/business-card-actions.ts").includes("classifyCardSubject")
       && src("app/actions/business-card/business-card-actions.ts").includes("From their card:"))
     const { composeLocalLifestyle } = await import("../lib/kernel/local-lifestyle")
@@ -3507,8 +3515,14 @@ async function main() {
       && src("lib/kernel/manager-registry.ts").includes("local_lifestyle_poi:"))
     check("CARD TRIAGE IS THREE-WAY (owner rule: 'other agents are users') — a realtor's card routes to the RECRUITING pipeline (status 'prospect', live CHECK), never the client CRM; the QBR has a SPOKEN TWIN on the same loader (keep-one), principal-gated by voice too",
       classifyCardSubject({ title: "Realtor", company: "Sunrise Realty" }).subjectType === "agent"
-      && src("app/actions/business-card/business-card-actions.ts").includes('from("recruits")')
-      && src("app/actions/business-card/business-card-actions.ts").includes('status: "prospect"')
+      // MOVED PIN (wave 159 Dec 22, lane SP — owner: "There are many partners including when a busienss card is scanned"; "a
+      // partner can become a vendor and part of the vendor marketplace and a user of the platform"). OLD RULE: a realtor's card
+      // inserted a recruits row (status 'prospect'). NEW RULE: it files a PARTNER typed real_estate_agent (never the client CRM,
+      // never a recruits row); the recruiting pipeline's own door (lib/recruit-pipeline/recruit-processor.ts) files prospects.
+      && partnerTypeForCardProfession({ realEstateAgent: classifyCardSubject({ title: "Realtor", company: "Sunrise Realty" }).subjectType === "agent" }) === "real_estate_agent"
+      && /fileRelationshipPartner\(supabase, \{/.test(src("app/actions/business-card/business-card-actions.ts"))
+      && !/from\("recruits"\)\.insert/.test(src("app/actions/business-card/business-card-actions.ts"))
+      && /from\("recruits"\)\.insert/.test('await supabase.from("recruits").insert({ status: "prospect" })')
       && src("lib/voice/team-command-names.ts").includes('"quarterly_review"')
       && src("lib/voice/team-commands.ts").includes("loadQuarterlyReview")
       && src("lib/voice/team-commands.ts").includes("isTenancyPrincipal")

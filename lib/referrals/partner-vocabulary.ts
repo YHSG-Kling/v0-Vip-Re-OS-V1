@@ -105,3 +105,26 @@ export function referralAgreementTypeLabel(v: string | null | undefined): string
   if (!v) return "—"
   return REFERRAL_AGREEMENT_TYPES.find((t) => t.value === v)?.label ?? v
 }
+
+/**
+ * PURE — the referral_partners.partner_type a scanned card's PROFESSION files under (wave 159 Dec 22, lane SP — owner: "There are
+ * many partners including when a business card is scanned"; "a partner can become a vendor and part of the vendor marketplace and
+ * a user of the platform"). The card reader detects the profession (lib/contacts/card-classifier.ts classifyCardSubject: a
+ * vendors.category trade, or a real estate agent); this maps it onto the live CHECK's nine values so a later promotion to the
+ * vendor bench can use it. A trade with no partner type of its own (a photographer, a stager, a mover …) and a card with no
+ * profession (a friend) file as 'other' — the profession itself stays on the scan and in the partner's notes. Never invents one.
+ */
+const CARD_TRADE_PARTNER_TYPE: Readonly<Record<string, ReferralPartnerType>> = Object.freeze({
+  lender: "mortgage_broker", refinance_lender: "mortgage_broker",
+  title: "title_company",
+  inspector: "home_inspector",
+  attorney: "attorney",
+  insurance: "insurance_agent",
+  property_management: "property_manager",
+  contractor: "contractor", plumber: "contractor", roofer: "contractor", hvac: "contractor", electrician: "contractor",
+  painter: "contractor", flooring: "contractor", handyman: "contractor",
+})
+export function partnerTypeForCardProfession(input: { vendorCategory?: string | null; realEstateAgent?: boolean }): ReferralPartnerType {
+  if (input.realEstateAgent) return "real_estate_agent"
+  return CARD_TRADE_PARTNER_TYPE[String(input.vendorCategory ?? "").trim().toLowerCase()] ?? "other"
+}

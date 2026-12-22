@@ -37,6 +37,8 @@ const ENTITY_LABEL: Record<ScanEntity["kind"], string> = {
   contact: "Contact",
   vendor: "Vendor (bench, pending verification)",
   recruit: "Recruiting prospect",
+  // Wave 159 Dec 22 (lane SP): every card that is not an existing contact is a PARTNER (Referral Partners).
+  partner: "Partner (Referral Partners)",
   none: "No record — kept as a scan",
 }
 function entityHref(e: ScanEntity | null | undefined): string | null {
@@ -44,6 +46,7 @@ function entityHref(e: ScanEntity | null | undefined): string | null {
   if (e.kind === "contact") return `/crm?contact=${e.id}`
   if (e.kind === "vendor") return `/dashboard/vendors?vendor=${e.id}`
   if (e.kind === "recruit") return "/dashboard/agent/refer"
+  if (e.kind === "partner") return "/dashboard/referrals"
   return null
 }
 
@@ -673,7 +676,7 @@ export default function BusinessCardsPage() {
                   href={entityHref(result.entity)!}
                   className="inline-flex items-center gap-1 text-sm text-primary underline underline-offset-2"
                 >
-                  {result.entity.kind === "contact" ? "View contact record" : result.entity.kind === "vendor" ? "Open on the vendor bench" : "Open your recruiting pipeline"}
+                  {result.entity.kind === "contact" ? "View contact record" : result.entity.kind === "vendor" ? "Open on the vendor bench" : result.entity.kind === "partner" ? "Open Referral Partners" : "Open your recruiting pipeline"}
                   <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                   </svg>

@@ -15,7 +15,7 @@ import { mergeIdentityFields } from '@/lib/data-steward/field-steward'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
 import { recruitContactRefusal } from '@/lib/recruiting/stale-recruit-policy'
 // WAVE 159 (lane 159T, OC-14/OC-16): THE ONE contact-type mapping (pure) — four types, persona, tags, never a vendor/recruit.
-import { classifyContactType, lifetimeTypeWriteVerdict, canonicalContactType, LIFETIME_CUSTOMER_TYPE } from '@/lib/contact-types'
+import { classifyContactType, lifetimeTypeWriteVerdict, canonicalContactType, LIFETIME_CUSTOMER_TYPE, PARTNER_ROUTED_TAGS, sphereTagWriteVerdict, relationshipPartnerType, type SphereTagWriteVerdict } from '@/lib/contact-types'
 // PURE — no server-only, no SCHEMA_SNAPSHOT at module scope (see that file's
 // own header note) — safe as a static import into this shared pipeline file.
 import { localeToElevenLabsLanguage } from '@/lib/video/multilingual-reel'
@@ -146,6 +146,12 @@ export interface CaptureContactParams {
   // proposals so a hallucinated value can never arrive here). On merge these
   // fill-if-empty only — an import never overwrites an existing classification.
   contact_type?: string | null
+  /**
+   * Wave 159 Dec 22 (lane SP): the door's OWN evidence that this person bought or sold with us — today an import row's close date
+   * or closings count (lib/contact-types.ts importRowCloseEvidence). Read only by the sphere rule (sphereTagWriteVerdict): a
+   * sphere ask carrying it is kept as a contact, flagged for lifetime review. A claim — it never sets a type.
+   */
+  businessEvidence?: string | null
   lead_temperature?: string | null
   lender_status?: string | null
   preferred_channel?: 'phone' | 'email' | 'sms' | null
@@ -291,6 +297,14 @@ export interface CaptureContactOptions {
 
 /** The `code` on the error captureContact throws when `mayMerge` withholds a merge (nothing was written). */
 export const CAPTURE_MERGE_WITHHELD = 'capture_merge_withheld'
+
+/**
+ * Wave 159 Dec 22 (lane SP — owner: "sphere is only a contact if they buy or sell with us, otherwise they are a partner"). The
+ * `code` on the error captureContact throws when the sphere rule FILED THE PERSON AS A PARTNER: no contacts row was written, the
+ * person is in the partner store (public.referral_partners — `partnerId`, `partnerAction` 'filed' | 'existing' on the error), and
+ * the message is the reason to show. The caller counts it — it is neither a failure nor a contact.
+ */
+export const CAPTURE_ROUTED_TO_PARTNER = 'capture_routed_to_partner'
 
 export interface CaptureContactResult {
   contactId: string
@@ -541,7 +555,9 @@ export async function captureContact(
   // rides the notes on a create and on a merge (the merge fills an empty type only, so it can no longer fill this one).
   // A relationship spelling ("friend", "sphere", "agent") already lands as a TAG with no type above — it never reaches here.
   const lifetimeAsk = lifetimeTypeWriteVerdict({ requested: typing.type, current: null, tags: typing.tags })
-  const typeTags = lifetimeAsk.declined ? [...typing.tags, lifetimeAsk.declined.tag] : typing.tags
+  // `let`: the sphere rule below (lane SP) may narrow the relationship tags a contact may carry.
+  let typeTags = lifetimeAsk.declined ? [...typing.tags, lifetimeAsk.declined.tag] : typing.tags
+  const askedTypeSpelling = params.contact_type ?? null
   const lifetimeDeclineNote = lifetimeAsk.declined ? `Asked to file as Lifetime Customer — not set: ${lifetimeAsk.declined.reason}` : null
   params = {
     ...params,
@@ -570,12 +586,64 @@ export async function captureContact(
   const columns = captureColumns(params)
   const teamHint = params.teamId ?? null
 
+  // ── WAVE 159 DEC 22 (lane SP): A SPHERE MEMBER IS A CONTACT ONLY ONCE THEY BUY OR SELL WITH US ─────────────────────────
+  // Owner, 2026-12-22: "sphere is only a contact if they buy or sell with us, otherwise they are a partner." Every door reaches
+  // this chokepoint, so the rule lives here once (the pure verdict: lib/contact-types.ts sphereTagWriteVerdict). A relationship
+  // ask (a 'sphere' / 'friend' / 'family' / 'agent' / 'referral_partner' spelling — classifyContactType's TAG, no type) is
+  // identity-checked FIRST (fail closed: a refused candidate read throws, nothing is written); the evidence is the SAME close
+  // evidence lifetime uses — the matched contact's verified-close stamp or stored lifetime type, or a recorded closed transaction
+  // naming them (lib/kernel/lifetime-conversion.ts readClosedDealsForContact) — or the import row's own words
+  // (params.businessEvidence). Without it: NO contacts row; the person is filed in the partner store (public.referral_partners,
+  // the survivor — lib/referrals/referral-record.ts fileRelationshipPartner, idempotent) with the door's notes kept, and the
+  // capture throws CAPTURE_ROUTED_TO_PARTNER for the caller to count — never dropped, never an untyped contact. With it: the
+  // contact is written and keeps the 'sphere' tag; 'referral_partner' never lands on a contact (the partner store holds it).
+  const relationshipAsk = typing.type === null && typing.tags.some((t) => PARTNER_ROUTED_TAGS.includes(t))
+  let relationshipContactTags: string[] | null = null
+  if (relationshipAsk) {
+    const relCandidates = await findCaptureCandidates(supabase, params.brokerageId, params)
+    const relIdentity = bestCaptureMatch(relCandidates, params)
+    const relMatch = relIdentity.verdict === 'match' && relIdentity.id ? relCandidates.find((c) => c.id === relIdentity.id) ?? null : null
+    let closedDeals = 0
+    if (relMatch) {
+      const { readClosedDealsForContact } = await import('@/lib/kernel/lifetime-conversion')
+      const closed = await readClosedDealsForContact(supabase, { brokerageId: params.brokerageId, contactId: String(relMatch.id) })
+      if (closed.error) throw new Error(`Closed-transaction read refused (${closed.error}) — the sphere rule cannot decide; nothing was written`)
+      closedDeals = closed.deals.length
+    }
+    const sphereRule: SphereTagWriteVerdict = sphereTagWriteVerdict({ tags: typing.tags, type: typing.type, current: relMatch, closedDeals, rowStatesClose: params.businessEvidence ?? null })
+    if (sphereRule.partner) {
+      // The keeper (referral_partners.agent_id, agents.id): the door's owner hint, else the matched contact's agent — VERIFIED in
+      // this tenant by the one assignment helper, which falls back to the brokerage's rules. Never a body-supplied id unchecked.
+      const keeper = (await resolveAgentForContact({
+        brokerageId: params.brokerageId, ownerAgentId: ownerAgentHint ?? (relMatch?.agent_id as string | null | undefined) ?? null,
+        teamId: teamHint, source: params.source, contactType: null, client: supabase,
+      })).agentId
+      if (!keeper) throw new Error(`No agent in brokerage ${params.brokerageId} to keep this partner — nothing was created or filed`)
+      const { fileRelationshipPartner } = await import('@/lib/referrals/referral-record')
+      const filed = await fileRelationshipPartner(supabase, {
+        brokerageId: params.brokerageId, agentId: keeper,
+        firstName: params.first_name ?? null, lastName: params.last_name ?? null,
+        email: params.email ?? null, phone: params.phone ?? null, phoneSecondary: params.phone_secondary ?? null,
+        partnerType: sphereRule.partner.kind === 'sphere' ? relationshipPartnerType(askedTypeSpelling) : 'other',
+        agreementType: sphereRule.partner.agreementType,
+        notes: [`Filed by ${params.source} on ${new Date().toISOString().slice(0, 10)} as ${sphereRule.partner.kind === 'sphere' ? `sphere of influence ("${String(askedTypeSpelling ?? '').trim()}")` : 'a referral partner'}.`, params.notes ?? null].filter(Boolean).join('\n'),
+      })
+      if (!sphereRule.contact) {
+        throw Object.assign(new Error(sphereRule.reason ?? 'Filed as a partner — not a contact.'), { code: CAPTURE_ROUTED_TO_PARTNER, partnerId: filed.partnerId, partnerAction: filed.action })
+      }
+    }
+    relationshipContactTags = sphereRule.contactTags
+    typeTags = [...sphereRule.contactTags, ...(lifetimeAsk.declined ? [lifetimeAsk.declined.tag] : [])]
+    if (sphereRule.reason) params = { ...params, notes: [params.notes ?? null, sphereRule.reason].filter(Boolean).join('\n') || null }
+  }
+
   // ── Lead-conversion fast path ────────────────────────────────────────────
   // When a contact is being promoted from a lead record the lead was already
   // deduplicated and enriched. Skip directly to CREATE and skip enrichment
   // queue — the caller (contact-creator.ts) owns that data transfer.
+  // Lane SP: a relationship ask never takes it — its identity was checked above and decides merge vs create.
   const isLeadConversion =
-    (!!params.fromLeadId || LEAD_CONVERSION_SOURCES.has(params.source)) && params.staffCreate !== true
+    (!!params.fromLeadId || LEAD_CONVERSION_SOURCES.has(params.source)) && params.staffCreate !== true && !relationshipAsk
 
   if (isLeadConversion) {
     const assignment = await resolveAgentForContact({
@@ -781,6 +849,11 @@ export async function captureContact(
       ...(lifetimeDeclineNote && canonicalContactType(existing?.contact_type ?? null) !== LIFETIME_CUSTOMER_TYPE ? [lifetimeDeclineNote] : []),
     ]
     const mergedNotes = [existing?.notes, ...noteAdditions].filter(Boolean).join('\n')
+    // Lane SP: the sphere rule ADMITTED the relationship onto this contact (it has bought or sold with us) — the 'sphere' tag
+    // joins the stored tags (a union: nothing stored is dropped). Every other merge writes no tags, as before.
+    const storedTags: string[] = Array.isArray(existing?.tags) ? existing.tags : []
+    const relationshipTagsToAdd = (relationshipContactTags ?? []).filter((t) => !storedTags.includes(t))
+    const mergedTags = relationshipTagsToAdd.length ? [...storedTags, ...relationshipTagsToAdd] : null
 
     // FAIL CLOSED (CLAUDE.md §4). This payload CARRIES TCPA CONSENT — it upgrades
     // an existing contact to consented (and moves preferred_channel to phone with
@@ -798,6 +871,7 @@ export async function captureContact(
         ...situationFill.patch,
         source: existing?.source || params.source,
         ...(mergedNotes ? { notes: mergedNotes } : {}),
+        ...(mergedTags ? { tags: mergedTags } : {}),
         // Assign agent if not already set
         ...(mergeAgentId && !existing?.agent_id ? { agent_id: mergeAgentId } : {}),
         // Only upgrade preferred_channel if consent was just given

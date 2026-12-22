@@ -335,7 +335,11 @@ async function main() {
     check("source: the confirmed scan stamps reviewed_by (the human) + reviewed_at; a confirmed HELD scan is routed through the SAME routing body as a confident scan", /reviewed_by: auth\.userId/.test(confirm) && /routeClassifiedCard\(\{/.test(confirm) && /human: true/.test(confirm))
     check("source: exactly ONE captureContact call site (the identity/dedup layer), source business_card, only confident readings reach its columns",
       (actions.match(/\bcaptureContact\s*\(/g) ?? []).length === 1 && /source: "business_card"/.test(actions) && /first_name: confident\.first_name \?\? null/.test(actions) && /stampCardProvenance\(supabase, \{ brokerageId, contactId, extraction/.test(actions))
-    check("source: the BUSINESS_CARD_APPROVED emits carry human_confirmed (evidence of who decided)", (actions.match(/human_confirmed: args\.human/g) ?? []).length >= 4)
+    // RE-ASSERTED (wave 159 Dec 22, lane SP): pinned as a COUNT (≥ 4) while five routing branches stood; a scan now files a partner
+    // or merges an existing contact (two emits). The RULE, derived: EVERY BUSINESS_CARD_APPROVED emit carries human_confirmed.
+    const approvedEmits = actions.split(/emitKernelEvent\(\{/).slice(1).map((b) => b.slice(0, b.indexOf("}).then(") > 0 ? b.indexOf("}).then(") : 900)).filter((b) => /event: KernelEvent\.BUSINESS_CARD_APPROVED\b/.test(b))
+    check(`source: every BUSINESS_CARD_APPROVED emit (${approvedEmits.length}) carries human_confirmed (evidence of who decided)`, approvedEmits.length >= 2 && approvedEmits.every((b) => /human_confirmed: args\.human/.test(b)))
+    check("POSITIVE CONTROL: an approved emit without human_confirmed is caught", !["event: KernelEvent.BUSINESS_CARD_APPROVED,\n metadata: { scanId }"].every((b) => /human_confirmed: args\.human/.test(b)))
     const page = stripped(CARD_PAGE)
     check("surface: 'Report extraction error' is WIRED to the correction form (confirmBusinessCardScan), not a toast that flags nothing",
       /confirmBusinessCardScan\(/.test(page) && !/toast\(\{ title: "Feedback received"/.test(page) && /Report extraction error/.test(page) && /setConfirmTarget\(\{ scanId: result\.scanId/.test(page))

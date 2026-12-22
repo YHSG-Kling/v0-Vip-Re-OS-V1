@@ -4,7 +4,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { recordReferral } from "@/lib/referrals/referral-record"
+import { insertReferralPartner, recordReferral } from "@/lib/referrals/referral-record"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
@@ -548,30 +548,18 @@ export async function createPartner(params: CreatePartnerParams): Promise<{ id: 
     }
   }
 
-  const { data, error } = await db
-    .from("referral_partners")
-    .insert({
-      agent_id: agentId,
-      brokerage_id: brokerageId,
-      partner_name: params.partnerName,
-      partner_type: params.partnerType,
-      agreement_type: params.agreementType,
-      email: params.email?.trim() || null,
-      phone: params.phone?.trim() || null,
-      agreement_date: params.agreementDate || null,
-      commission_split_percentage: params.commissionSplitPercentage ?? null,
-      referral_fee_flat: params.referralFeeFlat ?? null,
-      notes: params.notes?.trim() || null,
-      total_referrals_sent: 0,
-      total_referrals_received: 0,
-      total_value_generated: 0,
-      active: true,
-    })
-    .select("id")
-    .single()
-
-  if (error || !data) throw new Error(`Failed to create partner: ${error?.message ?? "no row"}`)
-  return { id: data.id }
+  // TOMBSTONE (wave 159 Dec 22, lane SP — §1 case 1): the referral_partners INSERT that stood here moved VERBATIM to the ONE
+  // partner insert, lib/referrals/referral-record.ts insertReferralPartner, which the sphere route (captureContact →
+  // fileRelationshipPartner — owner: "sphere is only a contact if they buy or sell with us, otherwise they are a partner") shares.
+  // This door's gates above (staff seat, vocabulary, RESPA) still run first; the row it writes is unchanged.
+  if (!agentId) throw new Error("Agent profile not found. Please complete onboarding.")
+  return insertReferralPartner(db, {
+    brokerageId, agentId,
+    partnerName: params.partnerName, partnerType: params.partnerType, agreementType: params.agreementType,
+    email: params.email, phone: params.phone, agreementDate: params.agreementDate || null,
+    commissionSplitPercentage: params.commissionSplitPercentage ?? null, referralFeeFlat: params.referralFeeFlat ?? null,
+    notes: params.notes,
+  })
 }
 
 /**

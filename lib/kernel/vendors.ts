@@ -82,6 +82,8 @@ export interface KernelVendorResult<T = void> {
   success:  boolean
   data?:    T
   error?:   string
+  /** Lane SP: the record was written but a follow-on link was not (said, never silent). */
+  warning?: string
 }
 
 // loadVendorWorkspace output
@@ -167,6 +169,13 @@ export interface CreateVendorRecordInput {
   email?:       string
   website?:     string
   notes?:       string
+  /**
+   * Wave 159 Dec 22 (lane SP — owner: "a partner can become a vendor and part of the vendor marketplace and a user of the
+   * platform"). The PARTNER this vendor is promoted from (referral_partners.id, same tenant): the new vendor's id is written to
+   * that partner's vendor_id — the existing link column — so the partner and the bench row stay one person. Promotion is this
+   * existing door, never a side effect of a scan. Becoming a vendor never makes anyone a Contact.
+   */
+  fromPartnerId?: string | null
 }
 
 export interface UpdateVendorRecordInput {
@@ -447,16 +456,32 @@ export async function createVendorRecord(
     return { success: false, error: insertError?.message ?? "Failed to create vendor." }
   }
 
+  // PROMOTED FROM A PARTNER (lane SP): link the partner to this bench row through referral_partners.vendor_id — tenant-pinned,
+  // only onto an unlinked partner, and COUNTED (an UPDATE that matches nothing resolves like one that landed — CLAUDE.md §3).
+  let partnerLinkWarning: string | null = null
+  if (input.fromPartnerId) {
+    const { data: linked, error: linkErr } = await supabase
+      .from("referral_partners")
+      .update({ vendor_id: vendor.id, updated_at: new Date().toISOString() })
+      .eq("id", input.fromPartnerId)
+      .eq("brokerage_id", brokerageId)
+      .is("vendor_id", null)
+      .select("id")
+    if (linkErr) partnerLinkWarning = `The vendor was created, but linking it to the partner was refused: ${linkErr.message}`
+    else if ((linked ?? []).length !== 1) partnerLinkWarning = "The vendor was created, but the partner was not linked — it is not in your brokerage or is already linked to a vendor."
+    if (partnerLinkWarning) console.error(`[vendors] createVendorRecord partner link (${input.fromPartnerId}): ${partnerLinkWarning}`)
+  }
+
   await emitLifecycleEvent(supabase, {
     brokerageId,
     actorUserId:  agentUserId,
     entityType:   "vendor",
     entityId:     vendor.id,
     event:        KernelEvent.VENDOR_RECORD_CREATED,
-    metadata:     { name, category },
+    metadata:     { name, category, ...(input.fromPartnerId ? { from_partner_id: input.fromPartnerId, partner_linked: partnerLinkWarning === null } : {}) },
   })
 
-  return { success: true, data: { vendorId: vendor.id } }
+  return { success: true, data: { vendorId: vendor.id }, ...(partnerLinkWarning ? { warning: partnerLinkWarning } : {}) }
 }
 
 // ─── COMMAND 3: updateVendorRecord ───────────────────────────────────────────

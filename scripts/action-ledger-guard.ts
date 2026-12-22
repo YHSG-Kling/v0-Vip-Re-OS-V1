@@ -833,13 +833,16 @@ async function main() {
     for (const [rel, ev] of [["lib/offers/offer-extractor.ts", "OFFER_AI_EXTRACTED"], ["app/actions/video-voice.ts", "VOICE_CLONE_PROFILE_CREATED"], ["app/actions/business-card/business-card-actions.ts", "BUSINESS_CARD_APPROVED"]] as const) {
       const blocks = emitBlocks(stripComments(read(rel))).filter((b) => new RegExp(`event:\\s*KernelEvent\\.${ev}\\b`).test(b.blk))
       check(`${rel}: ${ev} has an emit that fans out (no auditOnly) and carries the fan-out's own fields`,
-        blocks.some((b) => !/auditOnly:\s*true/.test(b.blk)) && (ev !== "BUSINESS_CARD_APPROVED" || blocks.some((b) => /routed_to: "recruit"[^]*?classified_by/.test(b.blk))))
+        blocks.some((b) => !/auditOnly:\s*true/.test(b.blk)) && (ev !== "BUSINESS_CARD_APPROVED" || blocks.some((b) => /routed_to: "referral_partner"[^]*?classified_by/.test(b.blk))))
+      // MOVED PIN (wave 159 Dec 22, lane SP): the fan-out's own fields were asserted on the RECRUIT emit; a scan no longer files a
+      // recruit (owner: "There are many partners including when a busienss card is scanned") — the same fields ride the PARTNER emit.
     }
     // Wave 102C — the 14 merged pairs: ONE emit each, fanning out (no auditOnly), carrying the row's
     // metadata as the SUPERSET payload the reactor reads by named key, and no processKernelEvent of that
     // event left behind in the module. The superset is asserted on a named key per site.
     const MERGED_102C: Array<[string, string, RegExp]> = [
-      ["app/actions/business-card/business-card-actions.ts", "BUSINESS_CARD_APPROVED", /routed_to: "vendor"[^]*?subject_user_type/],
+      // MOVED PIN (wave 159 Dec 22, lane SP): was the VENDOR emit; a scan files a partner, never a vendors row — same superset key.
+      ["app/actions/business-card/business-card-actions.ts", "BUSINESS_CARD_APPROVED", /routed_to: "referral_partner"[^]*?subject_user_type/],
       ["lib/voice/voice-clone-training.ts", "VOICE_CLONE_READY", /quality_score/], // wave 155 (155S1): moved, body unchanged, out of the "use server" file (app/actions/video-voice.ts) where it was a public endpoint
       ["app/actions/video/generate-script.ts", "SCRIPT_GENERATED", /approval_status/],
       ["app/actions/video-generation.ts", "SCRIPT_GENERATED", /approval_status/],

@@ -12,12 +12,12 @@ import { emitKernelEvent } from '@/lib/kernel/emit'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
 // WAVE 159 (lane 159T, OC-14): the ONE contact-type mapping — an imported "Investor" / "PCS" / "Relocation" column carries
 // its PERSONA onto the contact (the type itself is decided by captureContact's same mapping; one of the four or not set).
-import { classifyContactType, LIFETIME_CUSTOMER_TYPE } from '@/lib/contact-types'
+import { classifyContactType, importRowCloseEvidence, LIFETIME_CUSTOMER_TYPE, PARTNER_ROUTED_TAGS } from '@/lib/contact-types'
 // WAVE 159 (lane 159T, R2B-06): the seat gate derives from the EXISTING rosters (never a restated list) and the merge reach is the
 // ONE contact reach primitive.
 import { LEAD_DESK_USER_TYPES } from '@/lib/auth/lead-visibility'
 import { assertCanActOnContact } from '@/lib/auth/contact-access'
-import { CAPTURE_MERGE_WITHHELD } from '@/lib/contact-pipeline/contact-capture'
+import { CAPTURE_MERGE_WITHHELD, CAPTURE_ROUTED_TO_PARTNER } from '@/lib/contact-pipeline/contact-capture'
 import { staffConsentAttestation } from '@/lib/contact-pipeline/staff-consent-attestation'
 // WAVE 159 DEC 22 (lane RF, owner §4): a "Referral" row is classified from its own evidence, and a referred person runs THE ONE
 // governed referral workflow (direct book → the referrer's agent's contact; general → a brokerage lead), never the partner tag.
@@ -116,6 +116,8 @@ async function processImportRows(params: {
   let referralNeedsClassification = 0
   let lifetimeReviewFlagged = 0
   let lifetimeConverted = 0
+  // Wave 159 Dec 22 (lane SP): sphere / referral-partner rows with no business filed in the partner store — not contacts.
+  let partnersFiled = 0
   const purchasedList = (importRow as { list_cost_usd?: number | string | null }).list_cost_usd != null
   const errorDetails: { row: number; error: string }[] = []
 
@@ -185,6 +187,19 @@ async function processImportRows(params: {
         referralNeedsClassification++
         auditLines.push(`Referral: the row says referral but not who referred whom (${referral.evidence.join('; ')}) — kept and flagged for classification; no type or partner tag guessed`)
       }
+      // A SPHERE ROW (wave 159 Dec 22, lane SP — owner: "sphere is only a contact if they buy or sell with us, otherwise they are a
+      // partner"). The relayed spelling captureContact will read — a 'Sphere' / 'Friend' / 'Family' / 'SOI' / 'Agent' cell, or the
+      // row's own referral-partner evidence — is a relationship ask. The row's OWN completed buy/sell evidence (a close / sale /
+      // purchase date, a closings count — importRowCloseEvidence) rides to captureContact as businessEvidence: with it the person
+      // stays a contact and keeps the sphere tag, and the lifetime ask is settled below like any other (a recorded closed
+      // transaction converts, otherwise 'lifetime_review'); without it captureContact files the partner and creates no contact.
+      const captureType = referral.role === 'partner' ? 'referral_partner' : (enumValues.contact_type ?? enums.relayed.contact_type ?? null)
+      const relationshipRow = classifyContactType(captureType).tags.some((t) => PARTNER_ROUTED_TAGS.includes(t))
+      const rowCloseEvidence = relationshipRow ? importRowCloseEvidence(r) : null
+      if (rowCloseEvidence) {
+        lifetimeAsk = lifetimeAsk ?? rowCloseEvidence
+        auditLines.push(`Relationship: the row says this person bought or sold with you (${rowCloseEvidence}) — kept as a contact, the relationship kept too; Lifetime Customer waits for a recorded closed transaction`)
+      }
       const combinedNotes = [notes, ...auditLines, consentClaim.note].filter(Boolean).join('\n')
       const channel = enumValues.preferred_channel as 'phone' | 'email' | 'sms' | undefined
 
@@ -234,6 +249,7 @@ async function processImportRows(params: {
         // captureContact reads it through classifyContactType — a contacts.tags TAG with type NULL, or the vendor refusal.
         // A "Referral" cell is HELD (normalizeRowEnums `held`, owner §4): only the row's evidence of a PARTNER files the tag.
         contact_type: referral.role === 'partner' ? 'referral_partner' : (enumValues.contact_type ?? enums.relayed.contact_type ?? null),
+        businessEvidence: rowCloseEvidence,
         ...(referral.role === 'referrer' || referral.role === 'needs_classification'
           ? { metadata: { import_referral: { role: referral.role, evidence: referral.evidence, import_id: params.importId } } }
           : {}),
@@ -275,6 +291,11 @@ async function processImportRows(params: {
         alreadyInBrokerage++
         continue
       }
+      // Lane SP: a sphere / referral-partner row with no business was FILED AS A PARTNER (no contact) — counted, not failed.
+      if ((err as { code?: string } | null)?.code === CAPTURE_ROUTED_TO_PARTNER) {
+        partnersFiled++
+        continue
+      }
       failed++
       errorDetails.push({
         row: i + 1,
@@ -314,13 +335,14 @@ async function processImportRows(params: {
       referral_needs_classification: referralNeedsClassification,
       lifetime_review_flagged: lifetimeReviewFlagged,
       lifetime_converted_from_closed_transaction: lifetimeConverted,
+      partners_filed: partnersFiled,
       total: params.rows.length,
     },
   })
 
   return {
     created, merged, failed, alreadyInBrokerage, consentClaimsNotApplied, referralsRecorded, referralNeedsClassification,
-    lifetimeReviewFlagged, lifetimeConverted,
+    lifetimeReviewFlagged, lifetimeConverted, partnersFiled,
     consentNote: consentClaimsNotApplied > 0 || purchasedList
       ? `${consentClaimsNotApplied} row(s) claimed consent; an import never records consent (kept as your note on the contact)${purchasedList ? '. This is a purchased list: a purchased list is never consent.' : '.'}`
       : null,
@@ -332,7 +354,9 @@ type ImportResult = { created: number; merged: number; failed: number; alreadyIn
   referralsRecorded?: number; referralNeedsClassification?: number
   /** Wave 159 Dec 22 (lane RF): rows that asked for Lifetime Customer — flagged for review (no type), or converted by the
    *  verified-close writer because a recorded closed transaction in this tenant names the person. */
-  lifetimeReviewFlagged?: number; lifetimeConverted?: number }
+  lifetimeReviewFlagged?: number; lifetimeConverted?: number
+  /** Wave 159 Dec 22 (lane SP): sphere / referral-partner rows with no bought-or-sold evidence, filed in Referral Partners — not contacts. */
+  partnersFiled?: number }
 
 
 // ─── createImportRecord ────────────────────────────────────────────────────────

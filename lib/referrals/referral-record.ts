@@ -24,6 +24,8 @@ import {
   CAPTURE_MERGE_WITHHELD, type CaptureClient, type CaptureContactEffects, type IdentityVerdict,
 } from "@/lib/contact-pipeline/contact-capture" // the referred person's landing + THE identity verdict, folded below
 import { foldNameForMatch } from "@/lib/lead-pipeline/fuzzy-matcher"
+import { isReferralAgreementType, isReferralPartnerType } from "@/lib/referrals/partner-vocabulary" // the live CHECK's vocabulary (lane SP: the one partner insert)
+import { SPHERE_PARTNER_AGREEMENT_TYPE } from "@/lib/contact-types"
 
 export interface ReferralRecordInput {
   brokerageId: string
@@ -906,4 +908,166 @@ export async function importReferrerInBook(svc: CaptureClient, p: { brokerageId:
   const hits = ((data ?? []) as Array<{ id: string; first_name?: string | null; last_name?: string | null }>)
     .filter((c) => foldNameForMatch(`${c.first_name ?? ""} ${c.last_name ?? ""}`) === parts.join(" ") || (foldNameForMatch(c.first_name) === first && foldNameForMatch(c.last_name) === last))
   return hits.length === 1 ? hits[0].id : null
+}
+
+// ═══ THE PARTNER STORE — public.referral_partners (wave 159 Dec 22, lane SP) ═════════════════════════════════════════════════════
+// Owner, 2026-12-22: "sphere is only a contact if they buy or sell with us, otherwise they are a partner." The partner store is the
+// SURVIVOR for "a partner, not a client" (lib/contact-types.ts sphereTagWriteVerdict names why), so the person a sphere ask files
+// with no business lands HERE — and so does the staff dialog's partner. ONE insert serves both.
+
+/** A referral_partners row to insert. agent_id is agents.id (NOT NULL); the vocabulary is the live CHECK's (partner-vocabulary). */
+export interface ReferralPartnerInsert {
+  brokerageId: string
+  agentId: string
+  partnerName: string
+  partnerType: string
+  /** null = no arrangement on record (an import's claim, a sphere member's is 'informal'). Never a fee or an agreement invented. */
+  agreementType: string | null
+  email?: string | null
+  phone?: string | null
+  agreementDate?: string | null
+  commissionSplitPercentage?: number | null
+  referralFeeFlat?: number | null
+  notes?: string | null
+  /** Lane SP: a scanned card's company and printed address; the platform user the card belongs to, when one matched. */
+  companyName?: string | null
+  address?: string | null
+  userId?: string | null
+}
+
+/**
+ * THE ONE referral_partners INSERT (wave 159 Dec 22, lane SP — §1 case 1, the duplicate merged onto the survivor). TOMBSTONE: the
+ * insert lived inline in app/actions/referrals/referral-actions.ts createPartner; it moved here VERBATIM so the sphere route
+ * (captureContact → fileRelationshipPartner) and the staff dialog write one shape. createPartner keeps its own gates (staff seat,
+ * vocabulary messages, RESPA) BEFORE it calls this. The vocabulary is checked here again, in the CHECK's terms, so no caller can
+ * reach the insert with a value the live CHECK refuses (PGRST would refuse the whole row). Throws on a refusal.
+ */
+export async function insertReferralPartner(db: CaptureClient, p: ReferralPartnerInsert): Promise<{ id: string }> {
+  if (!isReferralPartnerType(p.partnerType)) throw new Error(`"${p.partnerType}" is not a storable partner type — nothing was filed`)
+  if (p.agreementType !== null && !isReferralAgreementType(p.agreementType)) throw new Error(`"${p.agreementType}" is not a storable agreement type — nothing was filed`)
+  if (!p.agentId) throw new Error("A partner is kept by an agent (referral_partners.agent_id) — no agent, nothing was filed")
+  const { data, error } = await db
+    .from("referral_partners")
+    .insert({
+      agent_id: p.agentId,
+      brokerage_id: p.brokerageId,
+      partner_name: p.partnerName,
+      partner_type: p.partnerType,
+      agreement_type: p.agreementType,
+      email: p.email?.trim() || null,
+      phone: p.phone?.trim() || null,
+      agreement_date: p.agreementDate || null,
+      commission_split_percentage: p.commissionSplitPercentage ?? null,
+      referral_fee_flat: p.referralFeeFlat ?? null,
+      notes: p.notes?.trim() || null,
+      ...(p.companyName?.trim() ? { company_name: p.companyName.trim() } : {}),
+      ...(p.address?.trim() ? { address: p.address.trim() } : {}),
+      ...(p.userId ? { user_id: p.userId } : {}),
+      total_referrals_sent: 0,
+      total_referrals_received: 0,
+      total_value_generated: 0,
+      active: true,
+    })
+    .select("id")
+    .single()
+  if (error || !data) throw new Error(`Failed to create partner: ${error?.message ?? "no row"}`)
+  return { id: (data as { id: string }).id }
+}
+
+function partnerTenDigits(p: unknown): string | null {
+  const d = String(p ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "")
+  return d.length === 10 ? d : null
+}
+
+/**
+ * The tenant's ACTIVE partners that share an identity key with a person — CANDIDATES, never a verdict (bestCaptureMatch decides).
+ * Separate `.ilike` reads (the capture's own rule — a raw value is never spliced into an `.or()` string): the email exactly
+ * (case-insensitive, wildcards escaped) and each ten-digit phone as an in-order digit pattern confirmed here. partner_name is one
+ * column; the identity verdict reads it split into first / last. FAIL CLOSED: a refused read THROWS — "nobody checked" never
+ * becomes "a new partner" or "not a partner".
+ */
+async function findPartnerCandidates(
+  db: CaptureClient,
+  brokerageId: string,
+  person: { email?: string | null; phone?: string | null; phone_secondary?: string | null },
+  opts: { agreementType?: string } = {},
+): Promise<Array<Record<string, any>>> {
+  const email = String(person.email ?? "").trim().toLowerCase()
+  const tens = [...new Set([person.phone, person.phone_secondary].map(partnerTenDigits).filter((d): d is string => !!d))]
+  const base = () => {
+    let q = db.from("referral_partners").select("id, partner_name, email, phone, agreement_type, active, notes").eq("brokerage_id", brokerageId).eq("active", true)
+    if (opts.agreementType) q = q.eq("agreement_type", opts.agreementType)
+    return q
+  }
+  const reads: Array<{ what: string; q: any; confirm?: (row: Record<string, any>) => boolean }> = []
+  if (email) reads.push({ what: "email", q: base().ilike("email", email.replace(/[\\%_]/g, (c) => `\\${c}`)) })
+  for (const d of tens) reads.push({ what: "phone", q: base().ilike("phone", `%${d.split("").join("%")}`), confirm: (row) => partnerTenDigits(row.phone) === d })
+  const byId = new Map<string, Record<string, any>>()
+  for (const r of reads) {
+    const { data, error } = await r.q.limit(25)
+    if (error) throw new Error(`Partner identity read (${r.what}) refused — nothing was filed or carried: ${error.message}`)
+    for (const row of (data ?? []) as Array<Record<string, any>>) {
+      if (!row?.id || (r.confirm && !r.confirm(row))) continue
+      const parts = String(row.partner_name ?? "").trim().split(/\s+/).filter(Boolean)
+      byId.set(row.id, { ...row, first_name: parts[0] ?? null, last_name: parts.slice(1).join(" ") || null })
+    }
+  }
+  return [...byId.values()]
+}
+
+/** THE identity verdict over the tenant's active SPHERE partners (agreement 'informal') for one person — the close carry's read. */
+export async function matchSpherePartner(
+  db: CaptureClient,
+  brokerageId: string,
+  person: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null; phone_secondary?: string | null },
+): Promise<{ verdict: IdentityVerdict; partnerId: string | null; notes: string | null; candidateIds: string[] }> {
+  const candidates = await findPartnerCandidates(db, brokerageId, person, { agreementType: SPHERE_PARTNER_AGREEMENT_TYPE })
+  if (candidates.length === 0) return { verdict: "new", partnerId: null, notes: null, candidateIds: [] }
+  const m = bestCaptureMatch(candidates, person)
+  const hit = m.verdict === "match" && m.id ? candidates.find((c) => c.id === m.id) ?? null : null
+  return { verdict: m.verdict, partnerId: hit?.id ?? null, notes: (hit?.notes as string | null | undefined) ?? null, candidateIds: m.candidateIds }
+}
+
+/**
+ * FILE A PERSON IN THE PARTNER STORE (the sphere route — captureContact, when sphereTagWriteVerdict says `partner`). Idempotent:
+ * an active partner who IS this person (THE identity verdict) is returned as `existing` and nothing is inserted; otherwise ONE
+ * row through insertReferralPartner. A sphere member is filed 'informal' (no standing arrangement), an import-evidenced referral
+ * partner with NO agreement (the row's claim is not an agreement). Never a fee, never an agreement date. Throws on a refusal.
+ */
+export async function fileRelationshipPartner(
+  db: CaptureClient,
+  p: {
+    brokerageId: string
+    /** agents.id that keeps the partner. */
+    agentId: string
+    firstName: string | null
+    lastName: string | null
+    email: string | null
+    phone: string | null
+    phoneSecondary?: string | null
+    partnerType: string
+    agreementType: string | null
+    notes: string | null
+    /** A scanned card's company (the partner's name when the card names no person) and printed address. */
+    companyName?: string | null
+    address?: string | null
+    /** The platform user (users.id) the person already is, when one matched — referral_partners.user_id. */
+    userId?: string | null
+  },
+): Promise<{ partnerId: string; action: "filed" | "existing" }> {
+  const person = { first_name: p.firstName, last_name: p.lastName, email: p.email, phone: p.phone, phone_secondary: p.phoneSecondary ?? null }
+  const candidates = await findPartnerCandidates(db, p.brokerageId, person)
+  const m = bestCaptureMatch(candidates, person)
+  if (m.verdict === "match" && m.id) return { partnerId: m.id, action: "existing" }
+  const partnerName = [p.firstName, p.lastName].map((s) => String(s ?? "").trim()).filter(Boolean).join(" ") || String(p.companyName ?? "").trim()
+  if (!partnerName) throw new Error("A partner needs a name — nothing was filed")
+  // AMBIGUOUS (possible duplicates, never merged on a guess): filed as a new partner, exactly as the capture files an ambiguous
+  // person as a new contact — and the note names the candidates so a person resolves it.
+  const possible = m.verdict === "ambiguous" && m.candidateIds.length > 0 ? `Possible duplicate of partner ${m.candidateIds.join(", ")} — a person resolves it.` : null
+  const { id } = await insertReferralPartner(db, {
+    brokerageId: p.brokerageId, agentId: p.agentId, partnerName, partnerType: p.partnerType, agreementType: p.agreementType,
+    email: p.email, phone: p.phone ?? p.phoneSecondary ?? null, notes: [p.notes, possible].filter(Boolean).join("\n") || null,
+    companyName: p.companyName ?? null, address: p.address ?? null, userId: p.userId ?? null,
+  })
+  return { partnerId: id, action: "filed" }
 }
