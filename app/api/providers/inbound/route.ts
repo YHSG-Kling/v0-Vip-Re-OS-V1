@@ -54,7 +54,7 @@ import { processOptOutFromVerifiedInbound } from "@/lib/ai-isa/opt-out-writer"
 import { detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
-import { inboundSenderMatch, type InboundSenderMatch } from "@/lib/contact-pipeline/inbound-sender-match"
+import { inboundSenderMatch, senderPhoneDigitForms, type InboundSenderMatch } from "@/lib/contact-pipeline/inbound-sender-match"
 
 export const dynamic = "force-dynamic"
 
@@ -138,6 +138,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // ── Step 2: Normalize identifiers for matching ─────────────────────────────
   const emailNorm = inbound.fromEmail?.toLowerCase().trim() ?? null
   const phoneDigits = inbound.fromPhone?.replace(/\D/g, "") ?? null
+  // phone_digits is GENERATED from whatever was typed (contacts and leads: regexp_replace(phone, '\D', '')), so "+1 555 019 7731"
+  // is stored as 11 digits and "555-019-7731" as 10. A carrier always sends E.164 (+1…), so an exact match missed every contact
+  // saved without the country code, and Step 5 then minted the sender as a NEW person (wave 159 Dec 22, measured on the live
+  // schema). Both North American forms are asked for; the identity verdict below still decides whether the rows are one person.
+  const phoneForms = senderPhoneDigitForms(phoneDigits)
 
   // ── Step 3: Match CONTACT first (contacts are primary) ─────────────────────
   let entityType: "contact" | "lead" | null = null
@@ -153,12 +158,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     if (emailNorm && phoneDigits) {
       contactQuery = contactQuery.or(
-        `email.eq.${emailNorm},phone_digits.eq.${phoneDigits}`
+        `email.eq.${emailNorm},phone_digits.in.(${phoneForms.join(",")})`
       )
     } else if (emailNorm) {
       contactQuery = contactQuery.eq("email", emailNorm)
     } else if (phoneDigits) {
-      contactQuery = contactQuery.eq("phone_digits", phoneDigits)
+      contactQuery = contactQuery.in("phone_digits", phoneForms)
     }
 
     // THE IDENTITY VERDICT for an inbound sender (wave 159 Dec 22, owner §6 — "a shared phone or email is not proof of one
@@ -186,12 +191,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     if (emailNorm && phoneDigits) {
       leadQuery = leadQuery.or(
-        `email.eq.${emailNorm},phone_digits.eq.${phoneDigits}`
+        `email.eq.${emailNorm},phone_digits.in.(${phoneForms.join(",")})`
       )
     } else if (emailNorm) {
       leadQuery = leadQuery.eq("email", emailNorm)
     } else if (phoneDigits) {
-      leadQuery = leadQuery.eq("phone_digits", phoneDigits)
+      leadQuery = leadQuery.in("phone_digits", phoneForms)
     }
 
     // The same verdict for an open lead (see Step 3): two open leads on one household number are two people, not one.

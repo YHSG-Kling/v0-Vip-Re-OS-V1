@@ -647,6 +647,16 @@ async function main() {
   check("IR-X2f a held identity returns BEFORE Step 5 (no texting contact, no unknown-sender lead minted) and files the Data Steward review",
     heldIdx > -1 && step5Idx > heldIdx && /recordIdentityReview\(/.test(routeCode.slice(heldIdx, step5Idx))
     && /return NextResponse\.json\(\{ linked: false, identity: identityHeld\.verdict \}\)/.test(routeCode.slice(heldIdx, step5Idx)))
+  const { senderPhoneDigitForms } = await import("../lib/contact-pipeline/inbound-sender-match")
+  check("IR-X2g a carrier's +1 number also finds a contact saved without the country code (and back) — both North American forms",
+    senderPhoneDigitForms("15550197731").join() === "15550197731,5550197731" && senderPhoneDigitForms("5550197731").join() === "5550197731,15550197731"
+    && senderPhoneDigitForms("447700900123").join() === "447700900123" && senderPhoneDigitForms(null).length === 0)
+  check("IR-X2h the router asks phone_digits for every form (never one exact digits string) on both lookups",
+    (routeCode.match(/phone_digits\.in\.\(\$\{phoneForms\.join\(","\)\}\)/g) ?? []).length === 2
+    && (routeCode.match(/\.in\("phone_digits", phoneForms\)/g) ?? []).length === 2 && !/phone_digits\.eq\.\$\{phoneDigits\}/.test(routeCode)
+    && !/\.eq\("phone_digits", phoneDigits\)/.test(routeCode))
+  check("IR-X2h REGRESSION CONTROL — the finder sees the old exact-digits match in a specimen",
+    /phone_digits\.eq\.\$\{phoneDigits\}/.test("`email.eq.${emailNorm},phone_digits.eq.${phoneDigits}`"))
   check("IR-X2 REGRESSION CONTROL — the finder sees the old unread single-row sender read in a specimen",
     /(contactQuery|leadQuery)\.maybeSingle\(\)/.test("const { data: contact } = await contactQuery.maybeSingle()"))
 

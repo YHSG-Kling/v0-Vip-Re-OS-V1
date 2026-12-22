@@ -32,3 +32,17 @@ export function inboundSenderMatch(
     reason: `more than one ${type === 'contact' ? 'contact' : 'open lead'} shares this sender's email or phone`,
   }
 }
+
+/**
+ * PURE — the stored digit forms one inbound number can have. contacts.phone_digits and leads.phone_digits are generated from
+ * the typed phone, so a North American number saved without "+1" is 10 digits while the carrier sends 11. Returns the digits
+ * as sent plus the other North American form ("1"+10 ⇄ 10); any other length is asked for as sent. Digits only, so the
+ * values are safe inside a PostgREST `in.(…)` list.
+ */
+export function senderPhoneDigitForms(digits: string | null | undefined): string[] {
+  const d = (digits ?? "").replace(/\D/g, "")
+  if (!d) return []
+  if (d.length === 11 && d.startsWith("1")) return [d, d.slice(1)]
+  if (d.length === 10) return [d, `1${d}`]
+  return [d]
+}
