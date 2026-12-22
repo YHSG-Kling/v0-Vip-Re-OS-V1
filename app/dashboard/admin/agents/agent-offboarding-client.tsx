@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { UserMinus, Loader2, ArrowRightLeft, Archive, AlertTriangle, CalendarClock } from "lucide-react"
+import { UserMinus, Loader2, ArrowRightLeft, AlertTriangle, CalendarClock } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import {
   previewAgentDeactivation, deactivateAgent,
@@ -16,9 +16,9 @@ import type { BookTransferRow, BookTransferScope } from "@/lib/agents/agent-book
 
 type Agent = { id: string; name: string; isActive: boolean }
 type Plan = {
-  counts: { systemAcquired: number; agentBook: number; leads: number; activeDeals: number }
+  counts: { systemAcquired: number; agentBook: number; leads: number; activeDeals: number; spherePartners: number | null; professionalPartners: number | null }
+  partnersUnread?: string
 }
-type Disposition = "reassign" | "archive"
 
 export function AgentOffboardingClient({ roster }: { roster: Agent[] }) {
   const { toast } = useToast()
@@ -26,7 +26,6 @@ export function AgentOffboardingClient({ roster }: { roster: Agent[] }) {
   const [target, setTarget] = useState<Agent | null>(null)
   const [plan, setPlan] = useState<Plan | null>(null)
   const [successor, setSuccessor] = useState<string>("")
-  const [disposition, setDisposition] = useState<Disposition>("reassign")
   const [loadingPlan, setLoadingPlan] = useState(false)
   const [pending, startTransition] = useTransition()
 
@@ -91,7 +90,7 @@ export function AgentOffboardingClient({ roster }: { roster: Agent[] }) {
   const activeOthers = (id: string) => agents.filter((a) => a.isActive && a.id !== id)
 
   async function openFor(agent: Agent) {
-    setTarget(agent); setPlan(null); setSuccessor(""); setDisposition("reassign"); setLoadingPlan(true)
+    setTarget(agent); setPlan(null); setSuccessor(""); setLoadingPlan(true)
     const r = await previewAgentDeactivation(agent.id)
     setLoadingPlan(false)
     if (r.ok) setPlan(r.plan as Plan)
@@ -100,19 +99,20 @@ export function AgentOffboardingClient({ roster }: { roster: Agent[] }) {
 
   function confirm() {
     if (!target) return
+    // The agent's own sourced contacts and sphere partners are held for them (owner, 2026-12-22, "Agent keeps them") — they
+    // never need a successor; only the brokerage's contacts, leads and in-flight deals do.
     const needsSuccessor =
-      !!plan && (plan.counts.systemAcquired > 0 || plan.counts.leads > 0 || plan.counts.activeDeals > 0 ||
-        (disposition === "reassign" && plan.counts.agentBook > 0))
+      !!plan && (plan.counts.systemAcquired > 0 || plan.counts.leads > 0 || plan.counts.activeDeals > 0)
     if (needsSuccessor && !successor) {
       toast({ title: "Pick a successor agent", description: "The brokerage's system leads and in-flight deals must go to someone.", variant: "destructive" })
       return
     }
     startTransition(async () => {
-      const r = await deactivateAgent({ agentId: target.id, successorAgentId: successor || null, agentBookDisposition: disposition })
+      const r = await deactivateAgent({ agentId: target.id, successorAgentId: successor || null })
       if (r.ok) {
         toast({
           title: `${target.name} deactivated`,
-          description: `${r.result.reassignedContacts} contact(s) + ${r.result.reassignedLeads} lead(s) reassigned · ${r.result.archivedContacts} archived${r.result.inFlightForcedReassign > 0 ? ` · ${r.result.inFlightForcedReassign} in-flight deal(s) protected` : ""}${r.result.reassignedDealRoles > 0 ? ` · ${r.result.reassignedDealRoles} deal role(s) moved` : ""}${r.result.reassignedOpenTasks > 0 ? ` · ${r.result.reassignedOpenTasks} open task(s) moved` : ""}${r.result.reintroductionsProposed > 0 ? ` · ${r.result.reintroductionsProposed} client re-intro(s) queued for approval` : ""}.`,
+          description: `${r.result.reassignedContacts} contact(s) + ${r.result.reassignedLeads} lead(s) reassigned · ${r.result.archivedContacts} of their own contact(s) and ${r.result.heldSpherePartners} sphere partner(s) held for them${r.result.moveRefusals.length ? ` · ${r.result.moveRefusals.length} refusal(s): ${r.result.moveRefusals.join("; ")}` : ""}${r.result.inFlightForcedReassign > 0 ? ` · ${r.result.inFlightForcedReassign} in-flight deal(s) protected` : ""}${r.result.reassignedDealRoles > 0 ? ` · ${r.result.reassignedDealRoles} deal role(s) moved` : ""}${r.result.reassignedOpenTasks > 0 ? ` · ${r.result.reassignedOpenTasks} open task(s) moved` : ""}${r.result.reintroductionsProposed > 0 ? ` · ${r.result.reintroductionsProposed} client re-intro(s) queued for approval` : ""}.`,
         })
         setAgents((cur) => cur.map((a) => (a.id === target.id ? { ...a, isActive: false } : a)))
         setTarget(null); setPlan(null)
@@ -127,9 +127,10 @@ export function AgentOffboardingClient({ roster }: { roster: Agent[] }) {
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2"><UserMinus className="h-6 w-6" /> Agent off-boarding</h1>
         <p className="text-muted-foreground text-sm mt-1">
-          Deactivate an agent without orphaning their book. System-acquired leads always move to a successor; the
-          agent&apos;s own sphere/referral book can be reassigned or archived per their contract. In-flight deals are
-          always protected — never archived mid-transaction.
+          Deactivate an agent without orphaning their book. The brokerage&apos;s contacts and leads always move to a successor,
+          and the professional partners stay with the brokerage. The agent keeps their own sphere and past clients: the contacts
+          they sourced and their sphere partners are held for them (no automation, no successor) until they download them.
+          In-flight deals are always protected — never dropped mid-transaction.
         </p>
       </div>
 
@@ -213,7 +214,7 @@ export function AgentOffboardingClient({ roster }: { roster: Agent[] }) {
               ? "Contacts, leads, in-flight deal roles, open tasks, active listings, upcoming events and alerts move to the covering agent and are recorded so they come back on the end date. The covering agent's introduction to each client is queued for their approval (withdrawn if still unapproved when the book comes back). Anything you re-point during the window stays where you put it. Drip sequences follow the contact: the next step goes out from whoever holds the contact."
               : booksKeepActive
                 ? "The whole book moves for good to the receiving agent, a warm re-introduction is queued for approval, and the agent stays active with their login and seat — use this for a role change or restructure, not a departure."
-                : "Runs the off-boarding flow with the agent's own book reassigned (not archived): the successor inherits everything, a warm re-introduction is queued for approval, and the agent is deactivated."}
+                : "Runs the off-boarding flow: the brokerage's contacts, leads and open work move to the receiving agent with a warm re-introduction queued for approval, the agent's own sourced contacts and sphere partners are held for them (the agent keeps their sphere), and the agent is deactivated."}
           </p>
           {transfersError && <p className="text-xs text-destructive">{transfersError}</p>}
           {transfers && transfers.length > 0 && (
@@ -255,13 +256,13 @@ export function AgentOffboardingClient({ roster }: { roster: Agent[] }) {
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                   <Stat label="System leads" value={plan.counts.systemAcquired} hint="→ successor" />
-                  <Stat label="Agent book" value={plan.counts.agentBook} hint="reassign / archive" />
+                  <Stat label="Agent book" value={plan.counts.agentBook} hint="held for the agent" />
                   <Stat label="Leads" value={plan.counts.leads} hint="→ successor" />
                   <Stat label="In-flight deals" value={plan.counts.activeDeals} hint="always protected" />
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Successor agent (inherits system leads, in-flight deals{disposition === "reassign" ? " & the agent's book" : ""})</Label>
+                  <Label>Successor agent (inherits the brokerage&apos;s contacts, leads and in-flight deals)</Label>
                   <Select value={successor} onValueChange={setSuccessor}>
                     <SelectTrigger><SelectValue placeholder="Choose an active agent…" /></SelectTrigger>
                     <SelectContent>
@@ -270,20 +271,14 @@ export function AgentOffboardingClient({ roster }: { roster: Agent[] }) {
                   </Select>
                 </div>
 
-                <div className="space-y-2">
-                  <Label>The agent&apos;s own book ({plan.counts.agentBook} contact{plan.counts.agentBook === 1 ? "" : "s"} they personally sourced)</Label>
-                  <div className="flex gap-2">
-                    <Button type="button" variant={disposition === "reassign" ? "default" : "outline"} size="sm" onClick={() => setDisposition("reassign")}>
-                      <ArrowRightLeft className="h-4 w-4 mr-1" /> Reassign to successor
-                    </Button>
-                    <Button type="button" variant={disposition === "archive" ? "default" : "outline"} size="sm" onClick={() => setDisposition("archive")}>
-                      <Archive className="h-4 w-4 mr-1" /> Archive (per contract)
-                    </Button>
-                  </div>
+                <div className="space-y-1">
+                  <Label>The agent&apos;s own book — they keep it</Label>
                   <p className="text-xs text-muted-foreground">
-                    {disposition === "archive"
-                      ? "Archived contacts stop all automation and are preserved as history — the agent's book leaves with them. Any with a live deal are still moved to the successor."
-                      : "The agent's own book is reassigned to the successor along with the brokerage's system leads."}
+                    {plan.counts.agentBook} contact{plan.counts.agentBook === 1 ? "" : "s"} they personally sourced
+                    {plan.counts.spherePartners === null ? " (their sphere partners could not be read — none will be held; try again)" : ` and ${plan.counts.spherePartners} sphere partner${plan.counts.spherePartners === 1 ? "" : "s"}`} are
+                    held for them: automation stops, nobody else works them, and they can download them (names, contact details and
+                    opt-outs — never consent, messages or deal files). Any with a live deal still move to the successor with the deal.
+                    {plan.counts.professionalPartners !== null && plan.counts.professionalPartners > 0 ? ` ${plan.counts.professionalPartners} professional partner(s) stay with the brokerage.` : ""}
                   </p>
                 </div>
 
