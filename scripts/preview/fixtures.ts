@@ -428,10 +428,12 @@ export function buildFixtures(): Db {
       signal_source: "broker_assigned", signal_metadata: {}, dismissed_at: null, created_at: iso(-12),
     }))
   // Jordan's video scripts — one each draft, waiting for review, approved (the live approval_status CHECK)
-  ;([["draft", "market_update", "December in Port Wren: what buyers are seeing"], ["pending_review", "buyer_education", "Three costs first-time buyers forget"], ["approved", "agent_intro", "Meet Jordan Reyes, Coastline Collective"]] as const).forEach(([status, type, title], i) =>
+  // (round QZ, lane FR-B: each script has its OWN body — all three read "…Open on the marina, then the three points in plain words",
+  // reviewer S1; each still opens on its title, as a real script does, which the catalog card no longer repeats)
+  ;([["draft", "market_update", "December in Port Wren: what buyers are seeing", "Open on the marina at dusk, then this month's three numbers: new listings, days on market and the price per square foot near the water."], ["pending_review", "buyer_education", "Three costs first-time buyers forget", "Start at a kitchen table with a closing statement: the inspection, the first year of insurance and the HOA dues, each in plain words."], ["approved", "agent_intro", "Meet Jordan Reyes, Coastline Collective", "Walk the boardwalk and say who I help, how long I have sold in Port Wren, and the best way to reach me."]] as const).forEach(([status, type, title, body], i) =>
     put("video_scripts_library", {
       id: fx("e3", i + 1), brokerage_id: TENANT, agent_id: PERSONAS.agent.agentId, created_by: PERSONAS.agent.userId, contact_id: null, listing_id: null, template_id: null,
-      title, script_type: type, script_content: `${title}. Open on the marina, then the three points in plain words, then how to reach me.`, duration_target_seconds: 60 + i * 15,
+      title, script_type: type, script_content: `${title}. ${body}`, duration_target_seconds: 60 + i * 15,
       brand_voice_tone: "warm and plain", ai_generated: true, is_active: true, approval_status: status, approved_at: status === "approved" ? iso(-2) : null, approved_by: status === "approved" ? PERSONAS.owner.userId : null,
       rejected_at: null, rejected_by: null, rejection_reason: null, compliance_review_notes: null, required_brand_assets: [], created_at: iso(-8 + i * 2), updated_at: iso(-2 + i),
     }))

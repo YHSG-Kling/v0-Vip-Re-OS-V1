@@ -27,6 +27,7 @@ import { documentOpenHref } from "@/lib/storage/signed-doc-url"
 import { MANAGERS, PLATFORM_MANAGERS } from "@/lib/kernel/manager-registry"
 import { CHANNEL_LABEL } from "@/app/components/layout/plain-label"
 import { toCanonicalRole } from "@/lib/security/types"
+import { AD_CREATIVE_PENDING_APPROVAL_STATUSES } from "@/lib/kernel/approval-pending"
 
 type Db = SupabaseClient<any, any, any>
 type Row = Record<string, any>
@@ -754,8 +755,14 @@ export const CONTENT_CATALOG_SOURCES: readonly CatalogSource[] = [
     } },
   { table: "ad_creative_variations", family: "campaign", owner: null, parent: { table: "ad_campaigns", fk: "ad_campaign_id", ownerColumn: "agent_user_id", kind: "user" }, orderColumn: "created_at", artifacts: ["ad_creative"],
     columns: ["id", "ad_campaign_id", "variation_name", "headline", "primary_text", "call_to_action", "destination_url", "media_asset_url", "approval_status", "source_marketing_asset_id", "generated_from", "created_at"],
-    map: (r) => ({ title: s(r.variation_name) ?? s(r.headline), artifactType: "ad_creative", artifact: "ad_creative", channels: ["paid_ads"], rawStatus: s(r.approval_status),
-      status: r.approval_status === "draft" ? "draft" : approval(r.approval_status, "outcome_unknown"), preview: clip(r.primary_text ?? r.headline), thumbnailUrl: s(r.media_asset_url),
+    // round QZ (lane FR-B): ONE approval vocabulary. A creative's `draft` IS its place in the approval queue — every writer stages a new
+    // creative as `draft` for review before any spend (AD_CREATIVE_PENDING_APPROVAL_STATUSES, lib/kernel/approval-pending.ts, which the
+    // Command Center's queue reads) — so it reads "Awaiting approval" here too; it read "Draft" while the owner's Command Center showed
+    // the same creative as a proposed approval 12 days old (reviewer S1). Its title is its HEADLINE, the words a person ran; the A/B
+    // variation name ("Variation 1", "Organic winner — auto") leads the preview, so it still says which variation and still finds it.
+    map: (r) => ({ title: s(r.headline) ?? s(r.variation_name), artifactType: "ad_creative", artifact: "ad_creative", channels: ["paid_ads"], rawStatus: s(r.approval_status),
+      status: (AD_CREATIVE_PENDING_APPROVAL_STATUSES as readonly unknown[]).includes(r.approval_status) ? "awaiting_approval" : approval(r.approval_status, "outcome_unknown"),
+      preview: clip([s(r.headline) ? s(r.variation_name) : null, s(r.primary_text) ?? (s(r.headline) ? null : s(r.variation_name))].filter(Boolean).join(" · ") || null), thumbnailUrl: s(r.media_asset_url),
       destinationUrls: s(r.destination_url) ? [r.destination_url] : [], format: s(r.call_to_action),
       origin: s(r.source_marketing_asset_id) ? { table: "marketing_assets", id: r.source_marketing_asset_id } : null, link: "/dashboard/marketing/studio?tab=ads" }) },
   { table: "lifetime_customer_touchpoints", family: "journey", owner: { column: "agent_id", kind: "agent" }, orderColumn: "created_at", contactColumn: "contact_id", artifacts: ["journey_touchpoint"],

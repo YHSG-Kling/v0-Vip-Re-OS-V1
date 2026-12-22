@@ -44,11 +44,22 @@ type Variants = Extract<Awaited<ReturnType<typeof getArtifactChannelVariantsActi
 const CHANNEL_LABEL: Record<string, string> = { email: "Email", sms: "Text message", portal: "Their portal", direct_mail: "Mail" }
 const STATE_LABEL: Record<string, string> = { draft: "Draft", render_failed: "Render failed", rendered_verified: "Rendered & verified", approved: "Approved", delivered: "Delivered" }
 
-/** PURE — a stored presentation in the chooser, the part that tells two apart FIRST (round QZ pass 2, lane FQ2: at 390 the select cut
- *  "120 Marsh Hawk Lane, Port Wren, FL · 6 sli" — every presentation of one listing starts with the same address; reviewer S2). */
+/** PURE — a stored presentation in the chooser: WHICH HOME first, then what tells two decks of that home apart. Round QZ pass 2 (lane
+ *  FQ2) put the build date first because at 390 the select cut "120 Marsh Hawk Lane, Port Wren, FL · 6 sli"; that cut the address
+ *  instead — "built Nov 1, 2026 · 6 slides · 120 Marsh Haw…", the one fact that says which presentation it is (reviewer S2, round QZ
+ *  lane FR-B). The option now leads with the street (the city and state are the same on every deck of one listing), then the build
+ *  date, then the slide count; the chosen one is ALSO written out in full under the select (presentationChosenLine), where it wraps. */
+function presentationBuilt(builtAt: string | null): string | null {
+  return builtAt && /^\d{4}-\d{2}-\d{2}/.test(builtAt) ? `built ${new Date(`${builtAt.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : null
+}
 function presentationOptionLabel(p: { address: string; builtAt: string | null; slides: number }): string {
-  const built = p.builtAt && /^\d{4}-\d{2}-\d{2}/.test(p.builtAt) ? `built ${new Date(`${p.builtAt.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : null
-  return [built, p.slides ? `${p.slides} slides` : "no deck", p.address].filter(Boolean).join(" · ")
+  const street = (p.address ?? "").split(",")[0]?.trim() || p.address
+  return [street, presentationBuilt(p.builtAt), p.slides ? `${p.slides} slides` : "no deck"].filter(Boolean).join(" · ")
+}
+/** PURE — the chosen presentation in full, under the select: the whole address, its slides and when it was built. */
+function presentationChosenLine(p: { address: string; builtAt: string | null; slides: number }): string {
+  const built = presentationBuilt(p.builtAt)
+  return `${p.address} — ${p.slides ? `${p.slides} slides` : "no slides yet"}${built ? `, ${built}` : ""}`
 }
 /** PURE — the made-PDF list's empty line names the next step of the tab that is OPEN (it said "choose a copy" on the Book tab). */
 function emptyShelfLine(kind: Kind): string {
@@ -64,7 +75,7 @@ function bookCreateBlocker(books: ReadonlyArray<unknown>, book: { ready: boolean
   return book.ready ? null : "Approve every chapter first."
 }
 /** @proofSeam test:wave159-fq2 drives these; their production caller is ArtifactPdfStudio below. */
-export const artifactPdfStudioProofSeam = { presentationOptionLabel, emptyShelfLine, bookCreateBlocker }
+export const artifactPdfStudioProofSeam = { presentationOptionLabel, presentationChosenLine, emptyShelfLine, bookCreateBlocker }
 
 export default function ArtifactPdfStudio() {
   const [data, setData] = useState<Studio | null>(null)
@@ -123,12 +134,14 @@ export default function ArtifactPdfStudio() {
 
   return (
     <section className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5" aria-label="Create a book or presentation">
-      <div ref={panelRef} className="flex scroll-mt-4 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 max-w-3xl">
-          <h2 className="text-lg font-semibold">Create → Book / Presentation</h2>
-          <p className="text-sm text-muted-foreground">Print-ready PDFs in your brand: a book from your approved chapters, or a slide deck from your stored presentation or your own outline. Figures, dates and names come only from your records — nothing is invented, and a photo without a recorded right to use it is left out.</p>
+      {/* round QZ (lane FR-B): Close sits on the TITLE's row at every width — below sm it wrapped under the description and read as the
+          panel's first action, above the three choices (reviewer S2) */}
+      <div ref={panelRef} className="scroll-mt-4 space-y-1">
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="min-w-0 text-lg font-semibold">Create → Book / Presentation</h2>
+          {kind ? <button type="button" className="min-h-touch shrink-0 rounded-md border px-3 text-sm hover:bg-muted" onClick={() => setKind(null)}>Close</button> : null}
         </div>
-        {kind ? <button type="button" className="min-h-touch rounded-md border px-3 text-sm hover:bg-muted" onClick={() => setKind(null)}>Close</button> : null}
+        <p className="max-w-3xl text-sm text-muted-foreground">Print-ready PDFs in your brand: a book from your approved chapters, or a slide deck from your stored presentation or your own outline. Figures, dates and names come only from your records — nothing is invented, and a photo without a recorded right to use it is left out.</p>
       </div>
 
       <div className="flex flex-wrap gap-2 text-sm" role="tablist" aria-label="What to create">
@@ -197,6 +210,7 @@ export default function ArtifactPdfStudio() {
               <option value="">Choose a presentation…</option>
               {(data?.presentations ?? []).map((p) => <option key={p.id} value={p.id} disabled={p.slides === 0}>{presentationOptionLabel(p)}</option>)}
             </select>
+            {(() => { const chosen = (data?.presentations ?? []).find((p) => p.id === presentationId); return chosen ? <span className="block text-xs text-muted-foreground" data-presentation-chosen>{presentationChosenLine(chosen)}</span> : null })()}
           </label>
           <label className="space-y-1 text-sm">Slide size
             <select className={input} value={deckSize} onChange={(e) => setDeckSize(e.target.value)}>{DECK_SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>

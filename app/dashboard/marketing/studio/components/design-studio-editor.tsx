@@ -122,6 +122,52 @@ function downloadBase64(base64: string, mime: string, fileName: string) {
 }
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "unknown")
 const clock = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "unknown")
+/** PURE — how long ago, to the second while it is recent (round QZ, lane FR-B: the restore dialog stamped both saves "8:54 AM", in two
+ *  formats, so the time could not say which was newer — reviewer S2). Older than a day falls back to the date and time. */
+function ago(iso: string | null | undefined, now: number = Date.now()): string {
+  if (!iso) return "at an unknown time"
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return "at an unknown time"
+  const s = Math.max(0, Math.round((now - t) / 1000))
+  if (s < 60) return s <= 1 ? "just now" : `${s} seconds ago`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m} min ago`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h} h ${m % 60} min ago`
+  return when(iso)
+}
+/** PURE — the Layers list's names, each one TELLING ITS LAYER APART (round QZ, lane FR-B: the tri-fold listed "Accent rule" twice and
+ *  "Section label" twice with nothing to say which was which — reviewer S2). A name used once is shown as it is; a repeated text
+ *  layer adds its own words, any other repeated layer its place in the list ("Accent rule 2 of 2"). The stored name never changes. */
+function layerListNames(layers: ReadonlyArray<Pick<DesignLayer, "id" | "name" | "kind"> & { text?: unknown }>): Map<string, string> {
+  const count = new Map<string, number>()
+  for (const l of layers) count.set(l.name, (count.get(l.name) ?? 0) + 1)
+  const seen = new Map<string, number>()
+  const out = new Map<string, string>()
+  for (const l of layers) {
+    const n = count.get(l.name) ?? 0
+    if (n < 2) { out.set(l.id, l.name); continue }
+    const k = (seen.get(l.name) ?? 0) + 1
+    seen.set(l.name, k)
+    const words = l.kind === "text" && typeof l.text === "string" ? l.text.replace(/\s+/g, " ").trim() : ""
+    out.set(l.id, words ? `${l.name} · “${words.length > 28 ? `${words.slice(0, 27)}…` : words}”` : `${l.name} ${k} of ${n}`)
+  }
+  // two text layers with the same words still need telling apart
+  const shown = new Map<string, number>()
+  for (const v of out.values()) shown.set(v, (shown.get(v) ?? 0) + 1)
+  const again = new Map<string, number>()
+  for (const [id, v] of out) if ((shown.get(v) ?? 0) > 1) { const k = (again.get(v) ?? 0) + 1; again.set(v, k); out.set(id, `${v} (${k} of ${shown.get(v)})`) }
+  return out
+}
+/** PURE — one side of a merge choice in words a person can compare (round QZ, lane FR-B: the row "its background · Yours | Theirs"
+ *  showed neither value — reviewer S2): a color by its brand label or its hex, a number, short words; null when it cannot be said. */
+function conflictSideWords(v: unknown): string | null {
+  if (typeof v === "string" && isDesignColor(v)) return Object.prototype.hasOwnProperty.call(COLOR_TOKEN_LABEL, v) ? COLOR_TOKEN_LABEL[v as keyof typeof COLOR_TOKEN_LABEL] : v.toUpperCase()
+  if (typeof v === "number" && Number.isFinite(v)) return String(Math.round(v * 10) / 10)
+  if (typeof v === "boolean") return v ? "yes" : "no"
+  if (typeof v === "string" && v.trim()) { const t = v.replace(/\s+/g, " ").trim(); return `“${t.length > 24 ? `${t.slice(0, 23)}…` : t}”` }
+  return null
+}
 /** Several SVGs share one HTML document: give each one's clip and gradient ids their own prefix so no SVG paints with another's. */
 const scopeIds = (svg: string, prefix: string) => svg.replace(/ id="([^"]+)"/g, ` id="${prefix}$1"`).replace(/url\(#([^)]+)\)/g, `url(#${prefix}$1)`)
 const rgba = (hex: string, a: number) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})` }
@@ -444,6 +490,14 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
 
   // ── a conflict: merge, keep mine (theirs is kept as a version), or reload theirs — never a silent overwrite ──────────────
   // A RESTORE that met a newer save is not a merge: load the latest, and (if asked) restore the version on top of it.
+  /** round QZ (lane FR-B): call off a restore that met a newer save. Nothing was restored and nothing of this tab's is unsaved (doRestore
+   *  flushed first), so closing changes nothing; the next save of an edit made here meets the newer save as an ordinary conflict. */
+  const cancelRestore = () => {
+    const c = conflict
+    if (!c?.restore) return
+    conflictRef.current = false; setConflict(null)
+    setMessage(`Nothing was restored. The design was saved again since you opened it, so your next save will ask how to combine the two.`)
+  }
   const resolveConflict = async (mode: ConflictChoice) => {
     const c = conflict
     if (!c || !opened) return
@@ -1058,7 +1112,7 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
   }
 
   const conflictDialog = conflict ? (
-    <Modal label={restoring ? "A restore met a newer save" : "Resolve a save conflict"} onClose={() => undefined} size="lg" focusFirst={false}>
+    <Modal label={restoring ? "A restore met a newer save" : "Resolve a save conflict"} onClose={restoring ? cancelRestore : () => undefined} size="lg" focusFirst={false}>
       <div className="flex items-start gap-3">
         <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-vip-caution/20 text-vip-champagne">{restoring ? <History className="h-4 w-4" aria-hidden /> : <GitMerge className="h-4 w-4" aria-hidden />}</span>
         <div className="min-w-0">
@@ -1066,7 +1120,7 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
           <p className="mt-1 text-sm text-white/70">{restoring
             // round QZ (lane FD): one word per thing — the named version by its NAME (and when it was named), "save" and
             // "revision" only for the automatic saves; the old sentence put "revision 1" and "version 1" side by side
-            ? (conflict.current ? `The design was saved again ${conflict.current.savedByYou ? "by you in another tab" : "by a colleague"} at ${clock(conflict.current.savedAt)}, after you opened it. Restoring “${restoring.name}”${restoring.at ? ` (saved ${when(restoring.at)})` : ""} now would replace that save before you have seen it.` : conflict.message)
+            ? (conflict.current ? `The design was saved again ${conflict.current.savedByYou ? "by you in another tab" : "by a colleague"} ${ago(conflict.current.savedAt)}, after you opened it. Restoring “${restoring.name}”${restoring.at ? ` (saved ${ago(restoring.at)})` : ""} now would replace that save before you have seen it.` : conflict.message)
             : conflict.current ? `Revision ${conflict.current.revision} was saved ${conflict.current.savedByYou ? "by you in another tab" : "by a colleague"} at ${clock(conflict.current.savedAt)}, after you started from revision ${conflict.startedFrom}. Nothing was overwritten — choose how to combine the two.` : conflict.message}</p>
         </div>
       </div>
@@ -1077,7 +1131,7 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
             {conflict.current ? (
               <figure className="rounded-lg border border-white/10 bg-black/25 p-2">
                 <div aria-hidden className="flex h-44 items-center justify-center overflow-hidden rounded bg-white/5 [&>svg]:h-full [&>svg]:w-auto" dangerouslySetInnerHTML={{ __html: svgOf(conflict.current.doc, Math.min(pageIndex, conflict.current.doc.pages.length - 1), 220, "rs-") }} />
-                <figcaption className="mt-2 text-xs font-medium text-white/75">The latest save · revision {conflict.current.revision} · {clock(conflict.current.savedAt)}</figcaption>
+                <figcaption className="mt-2 text-xs font-medium text-white/75">The latest save · revision {conflict.current.revision} · saved {ago(conflict.current.savedAt)}</figcaption>
               </figure>
             ) : null}
             <figure className="rounded-lg border border-vip-champagne/30 bg-black/25 p-2">
@@ -1088,9 +1142,19 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
               ) : (
                 <div className="flex h-44 items-center justify-center rounded bg-white/5 text-xs text-white/55"><Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" aria-hidden />Reading its preview…</div>
               )}
-              <figcaption className="mt-2 text-xs font-medium text-white/75">What the restore brings back · “{restoring.name}”{restoring.at ? ` · saved ${when(restoring.at)}` : ""}</figcaption>
+              <figcaption className="mt-2 text-xs font-medium text-white/75">What the restore brings back · “{restoring.name}”{restoring.at ? ` · saved ${ago(restoring.at)}` : ""}</figcaption>
             </figure>
           </div>
+          {/* round QZ (lane FR-B): what the restore would replace, in words — the dialog showed two pictures and no difference (reviewer S2) */}
+          {conflict.current && restoring.doc ? (() => {
+            const lines = diffDesignDocuments(restoring.doc, conflict.current.doc, 4)
+            return lines.length ? (
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3" data-restore-diff>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/60">Revision {conflict.current.revision} changed, since “{restoring.name}”</p>
+                <ul className="mt-1.5 space-y-0.5 text-xs text-white/75">{lines.map((d, i) => <li key={i}>{d}</li>)}</ul>
+              </div>
+            ) : null
+          })() : null}
           <div className="rounded-lg border border-vip-champagne/25 bg-vip-champagne/[0.06] p-4">
             <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-vip-champagne">A restore is not a merge</p>
             <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-sm text-white/80">
@@ -1123,10 +1187,18 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
               <ul className="mt-2 max-h-48 space-y-1.5 overflow-auto pr-1">
                 {conflictView.merged.conflicts.map((x) => {
                   const v = conflict.choices[x.key] ?? "theirs"
+                  // round QZ (lane FR-B): each side SAYS its value — a swatch and a name for a color — so the choice is made from the
+                  // row, not by spotting the difference in two 210 px thumbnails (reviewer S2)
+                  const mineW = conflictSideWords(x.mine), theirsW = conflictSideWords(x.theirs)
+                  const chip = (c: unknown) => (typeof c === "string" && isDesignColor(c) && brand ? <span aria-hidden className="inline-block h-3 w-3 shrink-0 rounded-sm border border-white/30" style={{ background: resolveColor(c, brand) ?? "transparent" }} /> : null)
+                  const side = (who: string, c: unknown, w: string | null) => <span className="inline-flex items-center gap-1.5">{chip(c)}{who}{w ? <span className="sr-only">: {w}</span> : null}</span>
                   return (
                     <li key={x.key} className="flex items-center gap-3 rounded-md border border-white/10 bg-black/20 px-3 py-2">
-                      <span className="min-w-0 flex-1 text-xs text-white/80">{x.label}</span>
-                      <Seg label={`Keep for ${x.label}`} value={v} options={[["mine", "Yours"], ["theirs", "Theirs"]]} onChange={(nv) => setConflict({ ...conflict, choices: { ...conflict.choices, [x.key]: nv as "mine" | "theirs" } })} />
+                      <span className="min-w-0 flex-1 text-xs text-white/80">
+                        {x.label}
+                        {mineW || theirsW ? <span className="mt-0.5 block text-white/60" data-conflict-sides>Yours: {mineW ?? "something else"} · Theirs: {theirsW ?? "something else"}</span> : null}
+                      </span>
+                      <Seg label={`Keep for ${x.label}`} value={v} options={[["mine", side("Yours", x.mine, mineW)], ["theirs", side("Theirs", x.theirs, theirsW)]]} onChange={(nv) => setConflict({ ...conflict, choices: { ...conflict.choices, [x.key]: nv as "mine" | "theirs" } })} />
                     </li>
                   )
                 })}
@@ -1137,6 +1209,9 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
       ) : null}
       {conflict.current && conflict.message && !/changed elsewhere/i.test(conflict.message) ? <p role="alert" className="mt-3 rounded-md border border-red-400/30 bg-red-400/10 p-2 text-xs text-red-200">{conflict.message}</p> : null}
       <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
+        {/* round QZ (lane FR-B): a restore can be called off — nothing was restored and nothing of this tab's is unsaved (reviewer S2:
+            two stops and no way back to editing). A save conflict has no Cancel: this tab's edit is unsaved until it is resolved. */}
+        {restoring ? <button type="button" onClick={cancelRestore} disabled={!!busy} className={`${btnGhost} mr-auto`}>Cancel — keep editing</button> : null}
         {conflictChoices(conflict).map((choice, i, all) => (
           <button key={choice} type="button" onClick={() => void resolveConflict(choice)} disabled={!!busy} className={all.length > 1 && i === all.length - 1 ? btnPrimary : btnGhost}>
             {choiceIcon[choice] ?? null}{CHOICE_LABEL[choice]}{choice === "keep_mine" ? <span className="text-white/50">(theirs kept as a version)</span> : null}
@@ -1243,6 +1318,7 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
     }
   }
 
+  const listName = layerListNames([...page.layers].reverse())
   const layerRow = (l: DesignLayer, depth: number) => {
     // the s-guard reads this literal: each row says whether it is part of the selection
     const selectedId = sel.includes(l.id) ? l.id : null
@@ -1263,13 +1339,13 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
           ) : (
             <button type="button" aria-pressed={l.id === selectedId} onClick={(e) => rowClick(e, [l.id])} onDoubleClick={() => l.kind !== "imprint" && setRenaming(l.id)} onMouseEnter={() => setHoverId(l.id)} onMouseLeave={() => setHoverId(null)} title={l.kind === "imprint" ? "The compliance imprint — locked" : "Double-click to rename"} className={`flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-1 text-left ${ringCls} ${l.hidden ? "text-white/55" : "text-white/85"}`}>
               <span className={selectedId ? "text-vip-champagne" : "text-white/55"}>{layerIcon(l)}</span>
-              <span className="min-w-0 break-words leading-snug">{l.name}</span>
+              <span className="min-w-0 break-words leading-snug">{listName.get(l.id) ?? l.name}</span>
             </button>
           )}
           {l.kind !== "imprint" ? (
             <>
-              <button type="button" onClick={() => apply(toggleLayerFlag(doc, pageIndex, l.id, "hidden"))} aria-label={`${l.hidden ? "Show" : "Hide"} ${l.name}`} aria-pressed={!!l.hidden} className={`${btnTiny} ${l.hidden ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"}`}>{l.hidden ? <EyeOff className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}</button>
-              <button type="button" onClick={() => apply(toggleLayerFlag(doc, pageIndex, l.id, "locked"))} aria-label={`${l.locked ? "Unlock" : "Lock"} ${l.name}`} aria-pressed={!!l.locked} className={`${btnTiny} ${l.locked ? "opacity-100 text-vip-champagne" : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"}`}>{l.locked ? <Lock className="h-3.5 w-3.5" aria-hidden /> : <LockOpen className="h-3.5 w-3.5" aria-hidden />}</button>
+              <button type="button" onClick={() => apply(toggleLayerFlag(doc, pageIndex, l.id, "hidden"))} aria-label={`${l.hidden ? "Show" : "Hide"} ${listName.get(l.id) ?? l.name}`} aria-pressed={!!l.hidden} className={`${btnTiny} ${l.hidden ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"}`}>{l.hidden ? <EyeOff className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}</button>
+              <button type="button" onClick={() => apply(toggleLayerFlag(doc, pageIndex, l.id, "locked"))} aria-label={`${l.locked ? "Unlock" : "Lock"} ${listName.get(l.id) ?? l.name}`} aria-pressed={!!l.locked} className={`${btnTiny} ${l.locked ? "opacity-100 text-vip-champagne" : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"}`}>{l.locked ? <Lock className="h-3.5 w-3.5" aria-hidden /> : <LockOpen className="h-3.5 w-3.5" aria-hidden />}</button>
             </>
           ) : <span className="flex h-6 w-6 shrink-0 items-center justify-center text-vip-champagne/80" role="img" aria-label="Required and locked" title="Required on every piece — locked"><Lock className="h-3.5 w-3.5" aria-hidden /></span>}
         </div>
@@ -2458,7 +2534,8 @@ function GalleryView({ brand, listing, purpose, onPurpose, busy, onPick, listing
     <section aria-labelledby="ds-gallery" className="space-y-4">
       <div>
         <h3 id="ds-gallery" className="text-base font-semibold">Start from a template</h3>
-        <p className="text-sm text-muted-foreground">Every template is drawn in your brand kit&apos;s colors and fonts, and every one is original to this platform. {photosShown
+        {/* round QZ (lane FR-B): a reading measure — at 1440 the line ran the modal's full 1,370 px (reviewer S2) */}
+        <p className="max-w-3xl text-sm text-muted-foreground">Every template is drawn in your brand kit&apos;s colors and fonts, and every one is original to this platform. {photosShown
           ? <>Previews use {listing ? "this listing's facts" : "a sample listing"} with sample photos; your design starts from the template, and you choose its photos.</>
           : <>Previews use {listing ? "this listing's facts" : "a sample listing"}; photo spaces stay empty until you choose your photos in the design.</>}</p>
       </div>
@@ -2472,10 +2549,12 @@ function GalleryView({ brand, listing, purpose, onPurpose, busy, onPick, listing
               {choices.map((l) => <option key={l.id} value={l.id}>{where(l)}{l.price ? ` · $${Math.round(l.price).toLocaleString("en-US")}` : ""}</option>)}
             </select>
           </label>
-          {listingsError ? <p role="alert" className="text-sm text-destructive">{listingsError} Pick a sample, or try again later.</p> : !choices.length ? <p className="text-sm text-muted-foreground">You have no listings to design for yet.</p> : null}
+          {listingsError ? <p role="alert" className="text-sm text-destructive">{listingsError} Pick a sample, or try again later.</p> : !choices.length ? <p className="text-sm text-muted-foreground">You have no listings to design for yet.</p> : listing ? <p role="status" className="min-h-touch flex items-center text-sm text-muted-foreground">Listing pieces start filled in with its address, price and facts.</p> : null}
         </div>
       ) : null}
-      {listing ? (
+      {/* round QZ (lane FR-B): with the select above, the banner only repeated the listing it names (reviewer S2) — the select carries
+          the one line beside it; the banner stays where there is no select to name the listing */}
+      {listing && !onListing ? (
         <p role="status" className="rounded-xl border border-border bg-muted/40 p-3 text-sm">Listing pieces start filled in with <span className="font-semibold">{[listing.address, listing.city].filter(Boolean).join(", ") || "this listing"}</span>: its address, price and facts.</p>
       ) : null}
       {/* one horizontal scroller below sm (seven chips took three rows at 390), wrapping from sm up. Round QZ pass 2 (lane FQ2):
@@ -2565,4 +2644,6 @@ export const designStudioEditorProofSeam = { mergeForConflict, conflictAfterRefu
   ExportControls, inertOutside,
   // round QZ pass 2 (lane FQ2): test:wave159-fq2 drives the sample-photo effect through React's development double-run, the card's
   // second line and sample tag, the review view's width banner and its blocker lines, and the dialogs' own Tab order
-  sampleGalleryPhotosEffect, galleryCardSub, galleryTag, reviewCanDo, blockerLine, holdInertOutside, dialogTabStops, nextDialogStop }
+  sampleGalleryPhotosEffect, galleryCardSub, galleryTag, reviewCanDo, blockerLine, holdInertOutside, dialogTabStops, nextDialogStop,
+  // round QZ (lane FR-B): the Layers list's telling-apart names, a merge choice's side in words, and the restore dialog's "how long ago"
+  layerListNames, conflictSideWords, ago }

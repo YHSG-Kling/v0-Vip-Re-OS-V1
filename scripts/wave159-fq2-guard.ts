@@ -446,9 +446,16 @@ async function main() {
     return [none === null && /<img[^>]*src="\/d\/1\/poster.png"/.test(pdf) && /Printable PDF/.test(pdf) && cap({ media: { kind: "newsletter", state: "none" } }) === null, pdf.slice(0, 160)]
   })
   const seamP = PDF?.artifactPdfStudioProofSeam ?? { __err: PDF?.__err ?? "artifactPdfStudioProofSeam absent" }
-  await t("D5 NEGATIVE · a stored presentation is told apart FIRST (its date and slide count before the address the select cut off at 390)", () => {
-    const label = need(seamP, "presentationOptionLabel", "artifactPdfStudioProofSeam")({ address: "120 Marsh Hawk Lane, Port Wren, FL", builtAt: "2026-12-01T10:00:00Z", slides: 6 })
-    return [label === "built Dec 1, 2026 · 6 slides · 120 Marsh Hawk Lane, Port Wren, FL", label]
+  // Round QZ (lane FR-B): the rule MOVED on reviewer S2's next reading — date-first cut the address at 390 ("built Nov 1, 2026 · 6 slides
+  // · 120 Marsh Haw…"), the one fact that says which presentation it is. The option now names the home first (its street — the city is
+  // the same on every deck of one listing), then the build date that tells two decks of one home apart, then the count; and the chosen
+  // presentation is written out in full under the select, where it wraps, so nothing is lost at any width.
+  await t("D5 NEGATIVE · a stored presentation names its HOME first (the street), then the build date that tells two decks apart, then the slide count — and the chosen one is written out in full under the select", () => {
+    const p = { address: "120 Marsh Hawk Lane, Port Wren, FL", builtAt: "2026-12-01T10:00:00Z", slides: 6 }
+    const label = need(seamP, "presentationOptionLabel", "artifactPdfStudioProofSeam")(p)
+    const full = need(seamP, "presentationChosenLine", "artifactPdfStudioProofSeam")(p)
+    const wired = /data-presentation-chosen>\{presentationChosenLine\(chosen\)\}/.test(code(PDF_STUDIO))
+    return [label === "120 Marsh Hawk Lane · built Dec 1, 2026 · 6 slides" && full === "120 Marsh Hawk Lane, Port Wren, FL — 6 slides, built Dec 1, 2026" && wired, { label, full, wired }]
   })
   await t("D6 NEGATIVE · the book's Create is there and says why it is off: no book → why, a book not approved → \"Approve every chapter first.\", ready → nothing; the empty shelf names the OPEN tab's next step (the book tab said \"choose a copy\")", () => {
     const why = need(seamP, "bookCreateBlocker", "artifactPdfStudioProofSeam"), shelf = need(seamP, "emptyShelfLine", "artifactPdfStudioProofSeam")

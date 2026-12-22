@@ -1772,7 +1772,9 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
             print "Marketing Studio" a second time, wears the app's primary token instead of violet, and its "New Campaign" is a
             secondary action (the Command Center's "Design Studio" is the page's one primary). While the Command Center is EMPTY,
             its one empty state offers "New campaign" itself, so the hero's trigger steps aside (the dialog stays mounted). */}
-        <Card className="border shadow-sm bg-card">
+        {/* round QZ (lane FR-B): the card has a TITLE — the line that says what the studio holds, set as one (it was a grey caption
+            under an icon, so the card read untitled; reviewer S1) — and no card padding on top of the header's own (py-0) */}
+        <Card className="border shadow-sm bg-card py-0">
           <CardHeader className="py-4">
             <div className="flex items-center justify-between flex-wrap gap-4">
               <div className="flex min-w-0 items-center gap-4">
@@ -1781,7 +1783,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                 </div>
                 <div className="min-w-0">
                   <h1 className="sr-only">Marketing Studio</h1>
-                  <p className="text-sm text-muted-foreground">
+                  <p className="text-base font-semibold text-foreground" data-studio-hero-title>
                     Campaigns, content and their schedule in one place
                   </p>
                   {cadence && (
@@ -1897,102 +1899,105 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
           {/* round QZ pass 2 (lane FQ2): fifteen tabs (Calculators has its own now) — eight to a row from md, so two rows, not three.
               Below md they are ONE row that scrolls sideways (five rows of three took ~350 px of a 390 phone's first screen — reviewer
               S2), the last one fading under the edge as the cue, and the open tab is brought into view (the tab-strip effect beside isLoading, above) */}
+          {/* round QZ (lane FR-B): each cell is `flex-none` — the shared TabsTrigger is `flex-1` (flex-basis 0%), which VOIDS the fixed
+              width, so at 390 fifteen cells shared ~330 px (~18 px each) and the labels printed on top of each other, the open tab an
+              icon-only sliver and "Calculators" clipped (reviewers S1, S2: 24 / 28 text overlaps). flex: none restores the 92 px cell. */}
           <div ref={tabStripRef} className="min-w-0">
           <TabsList className="flex w-full justify-start gap-1 overflow-x-auto h-auto bg-muted p-2 rounded-xl [-webkit-mask-image:linear-gradient(to_right,#000_calc(100%_-_2.5rem),transparent)] [mask-image:linear-gradient(to_right,#000_calc(100%_-_2.5rem),transparent)] md:grid md:grid-cols-8 md:overflow-visible md:[-webkit-mask-image:none] md:[mask-image:none]">
             <TabsTrigger
               value="ad-os"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Rocket className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Ad OS</span>
             </TabsTrigger>
             <TabsTrigger
               value="overview"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <LayoutDashboard className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Overview</span>
             </TabsTrigger>
             <TabsTrigger
               value="campaigns"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Megaphone className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Campaigns</span>
             </TabsTrigger>
             <TabsTrigger
               value="assets"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Image className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Assets</span>
             </TabsTrigger>
             <TabsTrigger
               value="calendar"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <CalendarIcon className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Calendar</span>
             </TabsTrigger>
             <TabsTrigger
               value="newsletters"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Mail className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Newsletters</span>
             </TabsTrigger>
             <TabsTrigger
               value="qr"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <QrCode className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">QR Links</span>
             </TabsTrigger>
             <TabsTrigger
               value="mail"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Truck className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Direct Mail</span>
             </TabsTrigger>
             <TabsTrigger
               value="blog"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Newspaper className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Blog</span>
             </TabsTrigger>
             <TabsTrigger
               value="podcast"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Mic className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Podcast</span>
             </TabsTrigger>
             <TabsTrigger
               value="omnichannel"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Sparkles className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Omnichannel</span>
             </TabsTrigger>
             <TabsTrigger
               value="ops"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Activity className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Ops</span>
             </TabsTrigger>
             <TabsTrigger
               value="lab"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Sparkles className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Content Lab</span>
             </TabsTrigger>
             <TabsTrigger
               value="command"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Search className="h-4 w-4" />
               {/* round QZ pass 2 (lane FQ2): ONE name — the tab is the studio's Catalog (it was "Command Center" here and "Content &
@@ -2001,7 +2006,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
             </TabsTrigger>
             <TabsTrigger
               value="calculators"
-              className="w-[5.75rem] shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Calculator className="h-4 w-4" />
               <span className="text-xs whitespace-normal leading-tight text-center">Calculators</span>

@@ -384,7 +384,12 @@ async function main() {
   }
   const pvHtml = PV.default ? render(h(PV.default, { presentation: pres })) : ""
   const headerRow = /<div class="mx-auto max-w-5xl px-4 py-3 ([^"]*)"/.exec(pvHtml)?.[1] ?? ""
-  check("P the header row STACKS below sm (flex-col → sm:flex-row) — the address keeps the full width on a phone", /\bflex-col\b/.test(headerRow) && /\bsm:flex-row\b/.test(headerRow), headerRow || (pvHtml.slice(0, 200) || absent("PresentationViewer")))
+  // Round QZ (lane FR-B): the rule this check holds — the address keeps its own full-width row, never squeezed by the actions — now
+  // holds at EVERY width. From sm up the header went back to one row, and at 1440 the seller note (a full sentence that could not
+  // shrink) pushed the address off the left edge and Present off the right, with the page scrolling sideways (reviewer S3). The pin
+  // moves from "stacks below sm" to "stacks at every width": flex-col, and no breakpoint turns it back into one row.
+  check("P the header STACKS at every width (flex-col, no sm/md/lg flex-row) — the address keeps its own full-width row, the actions wrap beneath it", /\bflex-col\b/.test(headerRow) && !/\b(?:sm|md|lg|xl):flex-row\b/.test(headerRow), headerRow || (pvHtml.slice(0, 200) || absent("PresentationViewer")))
+  check("P the slide count and Present stay together at the end of the actions row and never shrink (the seller note beside them wraps)", /data-presentation-actions[^>]*>[\s\S]*?<div class="[^"]*\bshrink-0\b[^"]*">[\s\S]*?\d+ \/ \d+[\s\S]*?Present/.test(pvHtml), pvHtml.slice(pvHtml.indexOf("data-presentation-actions"), pvHtml.indexOf("data-presentation-actions") + 600))
   const actionsRow = /<div class="([^"]*)"[^>]*data-presentation-actions/.exec(pvHtml)?.[1] ?? /<div class="(flex items-center gap-2 shrink-0)">/.exec(pvHtml)?.[1] ?? ""
   check("P the actions (the seller note, the slide count, Present) WRAP under the address instead of running off the right edge", /\bflex-wrap\b/.test(actionsRow) && !/(^|\s)shrink-0(\s|$)/.test(actionsRow), actionsRow)
   check("P the agent line truncates on one line (it wrapped one word per line)", /<p class="text-xs text-muted-foreground truncate">Jordan Reyes · Larkhaven Realty Group<\/p>/.test(pvHtml))

@@ -148,7 +148,8 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const sla = evaluateApprovalSla(c.created_at ?? null, now)
       return {
         id: c.id, queue: "ad_creative", brokerageId: c.brokerage_id, actionType: "approve_ad_creative",
-        rationale: `Paid-ad creative "${c.variation_name ?? c.headline ?? "Untitled"}" — review the headline + copy + CTA before it can run as a paid ad.`,
+        // round QZ (lane FR-B): named by its HEADLINE, as the studio's catalog names it (one name per creative on every screen)
+        rationale: `Paid-ad creative "${c.headline ?? c.variation_name ?? "Untitled"}" — review the headline + copy + CTA before it can run as a paid ad.`,
         actionInput: {
           ad_campaign_id: c.ad_campaign_id ?? null, variation_name: c.variation_name ?? null,
           headline: c.headline ?? null, primary_text: c.primary_text ?? null, description: c.description ?? null,
