@@ -19,7 +19,7 @@
 // policy). Missing / unreadable → convert at close (today's behaviour), SAID in `source`.
 
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { LIFETIME_CUSTOMER_TYPE, LIFETIME_REVIEW_TAG } from "@/lib/contact-types"
+import { LIFETIME_CUSTOMER_TYPE, LIFETIME_REVIEW_TAG, sphereTagWriteVerdict, type ContactIntent } from "@/lib/contact-types"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 
 type Svc = SupabaseClient<any, any, any>
@@ -122,7 +122,8 @@ export async function promoteDealContactsToLifetime(
 
   // 1b. Wave 159 Dec 22 (lane SP): a SPHERE PARTNER on this deal bought or sold with us — the relationship moves onto the
   //     contact and the partner row retires. Before the schedule's early returns, so it runs on every conversion.
-  result.sphere = await carrySpherePartnersOntoDealContacts(svc, { brokerageId: args.brokerageId, transactionId: args.transactionId, contactIds, nowIso })
+  //     Wave 159 Dec 22 (lane SP2): a sphere partner is PERSONAL — matched within the deal agent's own sphere (agentRecordId).
+  result.sphere = await carrySpherePartnersOntoDealContacts(svc, { brokerageId: args.brokerageId, transactionId: args.transactionId, contactIds, dealAgentId: args.agentRecordId, nowIso })
 
   // 2. The post-close nurture schedule — ONCE per transaction.
   if (!args.agentRecordId) {
@@ -299,16 +300,19 @@ export async function readClosedDealsForContact(
  * at it). The contact's TYPE is the deal's and its lifetime status is lane CV's rule; nothing here types anyone. Idempotent: a
  * retired partner is not found again. An ambiguous match carries nothing and says so. Tenant-pinned, every write counted. Never
  * throws: a refusal is logged by name and returned, and never unwinds the close.
+ * Wave 159 Dec 22 (lane SP2 — integrator's audit finding B): a sphere partner is PERSONAL to the agent who keeps it, so the read is
+ * the DEAL AGENT's own sphere (dealAgentId, agents.id — transactions.agent_id). With no deal agent nothing is carried, said.
  */
 async function carrySpherePartnersOntoDealContacts(
   svc: Svc,
-  args: { brokerageId: string; transactionId: string; contactIds: string[]; nowIso?: string },
+  args: { brokerageId: string; transactionId: string; contactIds: string[]; dealAgentId: string | null; nowIso?: string },
 ): Promise<{ carried: number; warnings: string[] }> {
   const out = { carried: 0, warnings: [] as string[] }
   const contactIds = Array.from(new Set(args.contactIds.filter(Boolean)))
   if (contactIds.length === 0) return out
   const nowIso = args.nowIso ?? new Date().toISOString()
   try {
+    if (!args.dealAgentId) { out.warnings.push("no deal agent (agents.id) — a sphere partner is personal to its agent, so none was carried"); return out }
     const { data: people, error: peopleErr } = await svc.from("contacts").select("id, first_name, last_name, email, phone, phone_secondary, tags")
       .in("id", contactIds).eq("brokerage_id", args.brokerageId)
     if (peopleErr) { out.warnings.push(`deal contacts read refused (${peopleErr.message}) — no sphere partner carried`); return out }
@@ -316,20 +320,16 @@ async function carrySpherePartnersOntoDealContacts(
     if (withKeys.length === 0) return out
     const { matchSpherePartner } = await import("@/lib/referrals/referral-record")
     for (const c of withKeys) {
-      const m = await matchSpherePartner(svc, args.brokerageId, c)
+      const m = await matchSpherePartner(svc, args.brokerageId, args.dealAgentId, c)
       if (m.verdict === "ambiguous") out.warnings.push(`contact ${c.id}: ${m.candidateIds.length} sphere partners could be this person — none carried; a person resolves it`)
       if (m.verdict !== "match" || !m.partnerId) continue
-      const tags: string[] = Array.isArray(c.tags) ? c.tags : []
-      if (!tags.includes("sphere")) {
-        const { data: tagged, error: tagErr } = await svc.from("contacts").update({ tags: [...tags, "sphere"], updated_at: nowIso })
-          .eq("id", c.id).eq("brokerage_id", args.brokerageId).select("id")
-        if (tagErr || (tagged ?? []).length !== 1) { out.warnings.push(`contact ${c.id}: the sphere relationship was not carried (${tagErr?.message ?? "matched nothing"}) — the partner stays active`); continue }
-      }
-      const note = `${nowIso.slice(0, 10)}: bought or sold with us — now contact ${c.id} (transaction ${args.transactionId}); the sphere relationship moved onto the contact.`
-      const { data: retired, error: retireErr } = await svc.from("referral_partners")
-        .update({ active: false, notes: [m.notes, note].filter(Boolean).join("\n"), updated_at: nowIso })
-        .eq("id", m.partnerId).eq("brokerage_id", args.brokerageId).eq("active", true).select("id")
-      if (retireErr || (retired ?? []).length !== 1) { out.warnings.push(`partner ${m.partnerId}: not retired after the carry (${retireErr?.message ?? "matched nothing"})`); continue }
+      // The deal being converted IS the recorded close (closedDeals 1) — the verdict's close evidence.
+      const step = await carrySpherePartnerOntoContact(svc, {
+        brokerageId: args.brokerageId, contact: { id: c.id, tags: c.tags }, partner: { id: m.partnerId, notes: m.notes }, evidence: { closedDeals: 1 },
+        note: `${nowIso.slice(0, 10)}: bought or sold with us — now contact ${c.id} (transaction ${args.transactionId}); the sphere relationship moved onto the contact.`,
+        nowIso,
+      })
+      if (step.warning) { out.warnings.push(step.warning); continue }
       out.carried++
     }
   } catch (e) {
@@ -337,6 +337,45 @@ async function carrySpherePartnersOntoDealContacts(
   }
   for (const w of out.warnings) console.error(`[lifetime-conversion] sphere partner carry (transaction ${args.transactionId}): ${w}`)
   return out
+}
+
+/**
+ * THE CLOSE CARRY'S PARTNER STEP, for ONE contact (wave 159 Dec 22, lane SP2 — extracted VERBATIM from
+ * carrySpherePartnersOntoDealContacts above so the sphere partner's stated intent, lib/referrals/referral-record.ts
+ * recordSpherePartnerIntent, closes the partner out the SAME way). THE VERDICT FIRST: lib/contact-types.ts sphereTagWriteVerdict
+ * must admit the 'sphere' relationship on this contact for the evidence given — a recorded close (the deal) or the person's
+ * stated buy / sell intent to their own agent; anything else carries nothing. Then the 'sphere' tag joins the stored tags (a
+ * union; counted) and the partner retires (active = false, the note appended; counted, only while active). Never throws.
+ */
+export async function carrySpherePartnerOntoContact(
+  svc: Pick<Svc, "from">,
+  p: {
+    brokerageId: string
+    contact: { id: string; tags?: unknown }
+    partner: { id: string; notes?: string | null }
+    evidence: { closedDeals?: number; statedIntent?: ContactIntent | null }
+    note: string
+    nowIso?: string
+  },
+): Promise<{ carried: boolean; warning: string | null }> {
+  const nowIso = p.nowIso ?? new Date().toISOString()
+  try {
+    const verdict = sphereTagWriteVerdict({ tags: ["sphere"], closedDeals: p.evidence.closedDeals ?? 0, statedIntent: p.evidence.statedIntent ?? null })
+    if (!verdict.contactTags.includes("sphere")) return { carried: false, warning: `contact ${p.contact.id}: no business evidence admits the sphere relationship — the partner stays active` }
+    const tags: string[] = Array.isArray(p.contact.tags) ? (p.contact.tags as string[]) : []
+    if (!tags.includes("sphere")) {
+      const { data: tagged, error: tagErr } = await svc.from("contacts").update({ tags: [...tags, "sphere"], updated_at: nowIso })
+        .eq("id", p.contact.id).eq("brokerage_id", p.brokerageId).select("id")
+      if (tagErr || (tagged ?? []).length !== 1) return { carried: false, warning: `contact ${p.contact.id}: the sphere relationship was not carried (${tagErr?.message ?? "matched nothing"}) — the partner stays active` }
+    }
+    const { data: retired, error: retireErr } = await svc.from("referral_partners")
+      .update({ active: false, notes: [p.partner.notes, p.note].filter(Boolean).join("\n"), updated_at: nowIso })
+      .eq("id", p.partner.id).eq("brokerage_id", p.brokerageId).eq("active", true).select("id")
+    if (retireErr || (retired ?? []).length !== 1) return { carried: false, warning: `partner ${p.partner.id}: not retired after the carry (${retireErr?.message ?? "matched nothing"})` }
+    return { carried: true, warning: null }
+  } catch (e) {
+    return { carried: false, warning: `sphere partner carry failed: ${e instanceof Error ? e.message : String(e)}` }
+  }
 }
 
 // The contacts.tags flag a row carries when it ASKED for Lifetime Customer and no completed business is on record (owner §4:

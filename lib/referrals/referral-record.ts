@@ -25,7 +25,7 @@ import {
 } from "@/lib/contact-pipeline/contact-capture" // the referred person's landing + THE identity verdict, folded below
 import { foldNameForMatch } from "@/lib/lead-pipeline/fuzzy-matcher"
 import { isReferralAgreementType, isReferralPartnerType } from "@/lib/referrals/partner-vocabulary" // the live CHECK's vocabulary (lane SP: the one partner insert)
-import { SPHERE_PARTNER_AGREEMENT_TYPE } from "@/lib/contact-types"
+import { CONTACT_INTENTS, SPHERE_PARTNER_AGREEMENT_TYPE, type ContactIntent } from "@/lib/contact-types"
 
 export interface ReferralRecordInput {
   brokerageId: string
@@ -503,13 +503,12 @@ async function runReferralIntake(svc: CaptureClient, input: RecordReferralInput,
   const bookAgentId = referrerAgentId
   const wantsBook = !!bookAgentId && (!input.requestedAgentId || input.requestedAgentId === bookAgentId)
   let creditedAgentId: string | null = (wantsBook ? bookAgentId : input.requestedAgentId) ?? bookAgentId ?? input.fallbackAgentId ?? null
-  type Seat = { id: string; team_id: string | null; is_active: boolean }
-  let seat: Seat | null = null
+  let seat: BookSeat | null = null
   if (wantsBook && (email || phone)) {
-    const { data, error } = await svc.from("agents").select("id, team_id, is_active").eq("id", bookAgentId).eq("brokerage_id", tenant).maybeSingle()
-    if (error) out.warnings.push(`receiving agent's seat unreadable (${error.message}) — no direct assignment; the brokerage's policy applies`)
-    seat = (data ?? null) as Seat | null
-    if (!error && (!seat || seat.is_active !== true)) {
+    const read = await readBookSeat(svc, tenant, bookAgentId as string)
+    if (read.error) out.warnings.push(`receiving agent's seat unreadable (${read.error}) — no direct assignment; the brokerage's policy applies`)
+    seat = read.seat
+    if (!read.error && (!seat || seat.is_active !== true)) {
       out.exceptions.push("inactive_seat")
       await raiseReferralException(svc, out, { brokerageId: tenant, reason: "inactive_seat", entityType: "contact", entityId: input.referrer.contactId as string, detail: { requested_agent_id: bookAgentId } })
     }
@@ -518,88 +517,14 @@ async function runReferralIntake(svc: CaptureClient, input: RecordReferralInput,
 
   if (direct) {
     out.branch = "direct_book"
-    const agentId = seat!.id
-    creditedAgentId = agentId
-    // 1 — THE VERDICT over the tenant's contacts (a refused read → unresolved → the contact is still created, flagged).
-    let verdict: ReturnType<typeof bestCaptureMatch>
-    try {
-      verdict = bestCaptureMatch(await findCaptureCandidates(svc, tenant, person), person)
-    } catch {
-      verdict = bestCaptureMatch(null, person)
-    }
-    let contactId: string | null = null
-    if (verdict.verdict === "match" && verdict.id) {
-      const { data: held, error: heldErr } = await svc.from("contacts").select("id, agent_id").eq("id", verdict.id).eq("brokerage_id", tenant).maybeSingle()
-      if (heldErr) return { ...out, refused: "capture_failed", reason: `the matched contact could not be re-read (${heldErr.message}) — nothing recorded` }
-      contactId = verdict.id
-      out.how = "existing_contact"
-      if ((held as { agent_id?: string | null } | null)?.agent_id !== agentId) {
-        // RR-06: never duplicated, never transferred — the referral links to the person and the assignment authority decides.
-        out.exceptions.push("ownership_conflict")
-        await raiseReferralException(svc, out, { brokerageId: tenant, reason: "ownership_conflict", entityType: "contact", entityId: contactId, detail: { requested_agent_id: agentId } })
-      }
-    } else {
-      try {
-        const captured = await (deps.capture ?? captureContact)({
-          brokerageId: tenant,
-          ownerAgentId: agentId,
-          skipAutoAssign: true, // never the Lead Desk / round robin — the referrer's own agent, or nobody
-          teamId: seat!.team_id ?? null,
-          first_name: person.first_name, last_name: person.last_name, email, phone, phone_secondary: phoneSecondary,
-          source: "referral",
-          source_channel: input.channel,
-          tcpa_consent: false, // a referral is never consent (owner §5) — permission comes from the person, on the record
-          metadata: { referral_intake: { channel: input.channel, direct_book: true, referrer_contact_id: input.referrer.contactId ?? null } },
-        }, {
-          client: svc,
-          onIdentityUnresolved: "create",
-          // A race that turned this person into a match merges only onto THIS agent's own contact; anything else is withheld.
-          mayMerge: async (existingId) => {
-            const { data } = await svc.from("contacts").select("agent_id").eq("id", existingId).eq("brokerage_id", tenant).maybeSingle()
-            return (data as { agent_id?: string | null } | null)?.agent_id === agentId
-          },
-          // No unsolicited automated touch on a person who has not contacted us (owner §5): no portal invite, no welcome, no
-          // welcome video from the capture — the Arbiter decides the first touch (introduction through the referrer, or a
-          // permitted channel). Enrichment and the CONTACT_CAPTURED fan-out ride as on every capture.
-          effects: { ...(deps.captureEffects ?? {}), portalInvite: async () => undefined, welcome: async () => undefined, welcomeVideo: async () => undefined },
-        })
-        contactId = captured.contactId
-        out.how = captured.action === "merged" ? "existing_contact" : "contact"
-        if (captured.identity?.verdict === "ambiguous") out.exceptions.push("identity_ambiguous")
-        if (captured.identity?.verdict === "unresolved") out.exceptions.push("identity_unresolved")
-      } catch (e) {
-        const code = (e as { code?: string })?.code
-        if (code === CAPTURE_MERGE_WITHHELD) {
-          out.exceptions.push("ownership_conflict")
-          out.warnings.push("the referred person is already another agent's contact — linked for the assignment authority, not duplicated or transferred")
-          return { ...out, refused: "capture_failed", reason: "the referred person is already another agent's contact — an ownership decision is needed (nothing duplicated)" }
-        }
-        return { ...out, refused: "capture_failed", reason: `the referred contact could not be created: ${e instanceof Error ? e.message : String(e)}` }
-      }
-    }
-    out.referredContactId = contactId
-
-    // A matching OPEN lead (by the verdict, both phones) is promoted exactly once; a possible duplicate is linked, never closed.
-    if (contactId && !out.exceptions.includes("identity_unresolved")) {
-      const confirmed = await confirmOpenLeadsForPerson(svc, { brokerageId: tenant, person })
-      out.warnings.push(...confirmed.warnings)
-      const closed = await closeLeadsOntoContact(svc, { brokerageId: tenant, contactId, leadIds: confirmed.matched })
-      out.warnings.push(...closed.warnings)
-      out.leadsClosed.push(...closed.closed)
-      out.referredLeadId = closed.closed[0] ?? null
-      if (confirmed.ambiguous.length || confirmed.unresolved) {
-        const review = await recordIdentityReview(svc, {
-          brokerageId: tenant, entity: { type: "contact", id: contactId }, verdict: confirmed.unresolved ? "unresolved" : "ambiguous",
-          reasons: confirmed.unresolved ? ["open_lead_read_refused", "no_lead_closed"] : ["possible_duplicate_open_lead", "no_lead_closed"],
-          candidates: confirmed.ambiguous.map((id) => ({ type: "lead" as const, id })), source: "referral",
-        })
-        out.warnings.push(...review.warnings)
-        if (!out.exceptions.includes("identity_ambiguous")) out.exceptions.push(confirmed.unresolved ? "identity_unresolved" : "identity_ambiguous")
-      }
-    }
-
-    // Enrichment through the canonical engine — read back, never assumed; queued here when the capture's fan-out did not.
-    if (contactId && out.how !== "existing_contact") out.enrichmentQueued = await ensureEnrichmentQueued(svc, tenant, contactId, deps, out.warnings)
+    creditedAgentId = seat!.id
+    // Wave 159 Dec 22 (lane SP2): the direct-book landing moved VERBATIM into landDirectBookContact below, so the sphere
+    // partner's stated intent (recordSpherePartnerIntent — owner: "Their agent directly") runs the SAME steps.
+    const landed = await landDirectBookContact(svc, deps, out, {
+      tenant, seat: seat!, person, source: "referral", channel: input.channel, otherAgentsContact: "link",
+      metadata: { referral_intake: { channel: input.channel, direct_book: true, referrer_contact_id: input.referrer.contactId ?? null } },
+    })
+    if (landed.refused) return { ...out, refused: landed.refused, reason: landed.reason }
   } else if (email || phone) {
     out.branch = "general"
     const landed = await landReferredPerson(svc, {
@@ -709,25 +634,170 @@ async function ensureEnrichmentQueued(svc: CaptureClient, tenant: string, contac
   return (await read()) ?? null
 }
 
-/** An exception on a direct referral (ownership / inactive seat) — the Data Steward's feed line, ids only. */
+/** An exception on a direct referral (ownership / inactive seat) — the Data Steward's feed line, ids only. Wave 159 Dec 22 (lane
+ *  SP2): the sphere partner's stated intent raises the SAME exception (`sphere_intent`); an inactive keeping agent names the
+ *  partner (entityType referral_partner — no contact exists yet, so contact_id stays empty). */
 async function raiseReferralException(
-  svc: CaptureClient, out: RecordReferralResult,
-  p: { brokerageId: string; reason: "ownership_conflict" | "inactive_seat"; entityType: "contact"; entityId: string; detail: Record<string, unknown> },
+  svc: CaptureClient, out: { warnings: string[] },
+  p: { brokerageId: string; reason: "ownership_conflict" | "inactive_seat"; entityType: "contact" | "referral_partner"; entityId: string; detail: Record<string, unknown>; path?: "referral" | "sphere_intent" },
 ): Promise<void> {
   try {
     const { publishManagerSignal } = await import("@/lib/kernel/manager-signals")
+    const sphere = p.path === "sphere_intent"
     const sig = await publishManagerSignal({
       brokerageId: p.brokerageId, fromManager: "data_steward", toManager: "ai_isa", signalType: "referral_exception_escalated",
       message: p.reason === "ownership_conflict"
-        ? "A direct referral names a person who is already another agent's contact (or nobody's) — linked, not duplicated or transferred. The assignment authority decides."
-        : "A direct referral was addressed to an agent whose seat is not active — no new assignment was made; the referrer and the requested agent are kept. Choose an authorized substitute.",
-      entityType: p.entityType, entityId: p.entityId, contactId: p.entityId,
-      payload: { reason: p.reason, ...p.detail },
+        ? (sphere
+            ? "A sphere partner said they want to buy or sell, and they are already another agent's contact (or nobody's) — not duplicated or transferred. The assignment authority decides."
+            : "A direct referral names a person who is already another agent's contact (or nobody's) — linked, not duplicated or transferred. The assignment authority decides.")
+        : (sphere
+            ? "A sphere partner said they want to buy or sell, and the agent who keeps them has no active seat — no contact was created and nobody was reassigned. Choose an authorized substitute."
+            : "A direct referral was addressed to an agent whose seat is not active — no new assignment was made; the referrer and the requested agent are kept. Choose an authorized substitute."),
+      entityType: p.entityType, entityId: p.entityId, contactId: p.entityType === "contact" ? p.entityId : null,
+      payload: { reason: p.reason, ...(sphere ? { path: "sphere_intent" } : {}), ...p.detail },
     }, svc as never)
     if (!sig.ok) out.warnings.push(`referral exception not published: ${sig.reason ?? "unknown"}`)
   } catch (e) {
     out.warnings.push(`referral exception publish threw: ${e instanceof Error ? e.message : String(e)}`)
   }
+}
+
+/** The book agent's seat, read IN THIS TENANT (agents.id). A refused read is RETURNED — each caller says what it means for it. */
+type BookSeat = { id: string; team_id: string | null; is_active: boolean }
+async function readBookSeat(svc: CaptureClient, tenant: string, agentId: string): Promise<{ seat: BookSeat | null; error: string | null }> {
+  const { data, error } = await svc.from("agents").select("id, team_id, is_active").eq("id", agentId).eq("brokerage_id", tenant).maybeSingle()
+  return { seat: error ? null : ((data ?? null) as BookSeat | null), error: error?.message ?? null }
+}
+
+/** The fields the direct-book landing reports on (RecordReferralResult and SphereIntentResult both carry them). */
+type DirectBookOut = {
+  how: string; exceptions: ReferralException[]; warnings: string[]; leadsClosed: string[]
+  referredContactId: string | null; referredLeadId: string | null; enrichmentQueued: boolean | null
+}
+
+/**
+ * THE DIRECT-BOOK LANDING (owner §5: "A referral from an agent's existing book of business directed to that same agent is a directly
+ * assigned Contact, not a general brokerage Lead") — moved VERBATIM out of runReferralIntake (wave 159 Dec 22, lane SP2) so the
+ * sphere partner who says they want to buy / sell (owner: "Their agent directly") becomes the keeping agent's contact through the
+ * SAME steps, never a second path:
+ *   1. THE VERDICT over the tenant's contacts (a refused read → unresolved → the contact is still created, flagged).
+ *   2. A match held by THIS agent is linked (no duplicate); one held by ANOTHER agent (or nobody) is never duplicated or
+ *      transferred — the ownership exception (RR-06). `otherAgentsContact` "link" (a referral: the row still points at them) or
+ *      "refuse" (the sphere path: nothing further is written).
+ *   3. Otherwise captureContact — this agent as owner, skipAutoAssign (no Lead Desk, no round robin), the seat's team, NO consent,
+ *      no unsolicited automated welcome / portal invite / video; a race that makes it a match merges only onto this agent's own
+ *      contact. A stated intent (`contactType`, the sphere path) is the new contact's type, and lands on this agent's EXISTING
+ *      contact through the capture's own lossless merge (fill-if-empty; a different stored type is kept, the conflict noted).
+ *   4. A matching OPEN lead is promoted onto the contact exactly once; a possible duplicate is linked, never closed.
+ *   5. Enrichment through the canonical engine.
+ */
+async function landDirectBookContact(
+  svc: CaptureClient, deps: RecordReferralDeps, out: DirectBookOut,
+  p: {
+    tenant: string
+    seat: { id: string; team_id: string | null }
+    person: { first_name: string | null; last_name: string | null; email: string | null; phone: string | null; phone_secondary: string | null }
+    source: string
+    channel: string
+    metadata: Record<string, unknown>
+    contactType?: ContactIntent | null
+    otherAgentsContact: "link" | "refuse"
+  },
+): Promise<{ refused?: "capture_failed"; reason?: string }> {
+  const { tenant, person } = p
+  const agentId = p.seat.id
+  // 1 — THE VERDICT over the tenant's contacts (a refused read → unresolved → the contact is still created, flagged).
+  let verdict: ReturnType<typeof bestCaptureMatch>
+  try {
+    verdict = bestCaptureMatch(await findCaptureCandidates(svc, tenant, person), person)
+  } catch {
+    verdict = bestCaptureMatch(null, person)
+  }
+  const capture = async (): Promise<{ contactId: string | null; refused?: "capture_failed"; reason?: string }> => {
+    try {
+      const captured = await (deps.capture ?? captureContact)({
+        brokerageId: tenant,
+        ownerAgentId: agentId,
+        skipAutoAssign: true, // never the Lead Desk / round robin — the referrer's own agent, or nobody
+        teamId: p.seat.team_id ?? null,
+        first_name: person.first_name, last_name: person.last_name, email: person.email, phone: person.phone, phone_secondary: person.phone_secondary,
+        ...(p.contactType ? { contact_type: p.contactType } : {}),
+        source: p.source,
+        source_channel: p.channel,
+        tcpa_consent: false, // a referral is never consent (owner §5) — permission comes from the person, on the record
+        metadata: p.metadata,
+      }, {
+        client: svc,
+        onIdentityUnresolved: "create",
+        // A race that turned this person into a match merges only onto THIS agent's own contact; anything else is withheld.
+        mayMerge: async (existingId) => {
+          const { data } = await svc.from("contacts").select("agent_id").eq("id", existingId).eq("brokerage_id", tenant).maybeSingle()
+          return (data as { agent_id?: string | null } | null)?.agent_id === agentId
+        },
+        // No unsolicited automated touch on a person who has not contacted us (owner §5): no portal invite, no welcome, no
+        // welcome video from the capture — the Arbiter decides the first touch (introduction through the referrer, or a
+        // permitted channel). Enrichment and the CONTACT_CAPTURED fan-out ride as on every capture.
+        effects: { ...(deps.captureEffects ?? {}), portalInvite: async () => undefined, welcome: async () => undefined, welcomeVideo: async () => undefined },
+      })
+      out.how = captured.action === "merged" ? "existing_contact" : "contact"
+      if (captured.identity?.verdict === "ambiguous") out.exceptions.push("identity_ambiguous")
+      if (captured.identity?.verdict === "unresolved") out.exceptions.push("identity_unresolved")
+      return { contactId: captured.contactId }
+    } catch (e) {
+      const code = (e as { code?: string })?.code
+      if (code === CAPTURE_MERGE_WITHHELD) {
+        out.exceptions.push("ownership_conflict")
+        out.warnings.push("the referred person is already another agent's contact — linked for the assignment authority, not duplicated or transferred")
+        return { contactId: null, refused: "capture_failed", reason: "the referred person is already another agent's contact — an ownership decision is needed (nothing duplicated)" }
+      }
+      return { contactId: null, refused: "capture_failed", reason: `the referred contact could not be created: ${e instanceof Error ? e.message : String(e)}` }
+    }
+  }
+  let contactId: string | null = null
+  if (verdict.verdict === "match" && verdict.id) {
+    const { data: held, error: heldErr } = await svc.from("contacts").select("id, agent_id").eq("id", verdict.id).eq("brokerage_id", tenant).maybeSingle()
+    if (heldErr) return { refused: "capture_failed", reason: `the matched contact could not be re-read (${heldErr.message}) — nothing recorded` }
+    contactId = verdict.id
+    out.how = "existing_contact"
+    if ((held as { agent_id?: string | null } | null)?.agent_id !== agentId) {
+      // RR-06: never duplicated, never transferred — the referral links to the person and the assignment authority decides.
+      out.exceptions.push("ownership_conflict")
+      await raiseReferralException(svc, out, { brokerageId: tenant, reason: "ownership_conflict", entityType: "contact", entityId: contactId, detail: { requested_agent_id: agentId }, path: p.otherAgentsContact === "refuse" ? "sphere_intent" : "referral" })
+      if (p.otherAgentsContact === "refuse") return { refused: "capture_failed", reason: "they are already another agent's contact — not duplicated or transferred; the assignment authority decides" }
+    } else if (p.contactType) {
+      const merged = await capture()
+      if (merged.refused) return merged
+      contactId = merged.contactId ?? contactId
+    }
+  } else {
+    const made = await capture()
+    if (made.refused) return made
+    contactId = made.contactId
+  }
+  out.referredContactId = contactId
+
+  // A matching OPEN lead (by the verdict, both phones) is promoted exactly once; a possible duplicate is linked, never closed.
+  if (contactId && !out.exceptions.includes("identity_unresolved")) {
+    const confirmed = await confirmOpenLeadsForPerson(svc, { brokerageId: tenant, person })
+    out.warnings.push(...confirmed.warnings)
+    const closed = await closeLeadsOntoContact(svc, { brokerageId: tenant, contactId, leadIds: confirmed.matched })
+    out.warnings.push(...closed.warnings)
+    out.leadsClosed.push(...closed.closed)
+    out.referredLeadId = closed.closed[0] ?? null
+    if (confirmed.ambiguous.length || confirmed.unresolved) {
+      const review = await recordIdentityReview(svc, {
+        brokerageId: tenant, entity: { type: "contact", id: contactId }, verdict: confirmed.unresolved ? "unresolved" : "ambiguous",
+        reasons: confirmed.unresolved ? ["open_lead_read_refused", "no_lead_closed"] : ["possible_duplicate_open_lead", "no_lead_closed"],
+        candidates: confirmed.ambiguous.map((id) => ({ type: "lead" as const, id })), source: "referral",
+      })
+      out.warnings.push(...review.warnings)
+      if (!out.exceptions.includes("identity_ambiguous")) out.exceptions.push(confirmed.unresolved ? "identity_unresolved" : "identity_ambiguous")
+    }
+  }
+
+  // Enrichment through the canonical engine — read back, never assumed; queued here when the capture's fan-out did not.
+  if (contactId && out.how !== "existing_contact") out.enrichmentQueued = await ensureEnrichmentQueued(svc, tenant, contactId, deps, out.warnings)
+  return {}
 }
 
 /**
@@ -822,32 +892,52 @@ export async function promoteReferralLeadOnDirectContact(
   // THE INQUIRY'S SCOPE — channel-specific, inquiry-only (never marketing, never the tcpa_* flags).
   let consentEventId: string | null = null
   if (p.channel) {
-    try {
-      const { persistContactConsent } = await import("@/lib/kernel/compliance/require-contact-consent")
-      const persisted = await persistContactConsent({
-        client: svc as never,
-        brokerageId: p.brokerageId,
-        contactId,
-        agentId: ref?.agent_id ?? p.agentIdHint ?? null,
-        consented: true,
-        channel: p.channel === "email" ? "email" : "phone",
-        consentText: `The person contacted the agent directly by ${p.channel} — an inquiry they started. Permission to answer this inquiry on this channel only; not consent to marketing.`,
-        consentSource: "direct_inquiry",
-        stampPartyColumns: false,
-        scope: {
-          purposes: ["requested_information"],
-          channels: [p.channel === "email" ? "email" : p.channel],
-          evidence: { consent_box: "direct_inquiry", basis: "person_initiated_inquiry", marketing: false, lead_id: p.leadId, provider_ref: p.providerRef ?? null },
-          idempotencyKey: `direct-inquiry:${p.leadId}:${p.channel}`,
-        },
-      })
-      if (persisted.ok) consentEventId = persisted.consentEventId ?? null
-      else warnings.push(`direct-inquiry scope not recorded: ${persisted.error ?? "unknown"}`)
-    } catch (e) {
-      warnings.push(`direct-inquiry scope not recorded: ${e instanceof Error ? e.message : String(e)}`)
-    }
+    const scoped = await recordDirectInquiryScope(svc, {
+      brokerageId: p.brokerageId, contactId, agentId: ref?.agent_id ?? p.agentIdHint ?? null, channel: p.channel,
+      consentText: `The person contacted the agent directly by ${p.channel} — an inquiry they started. Permission to answer this inquiry on this channel only; not consent to marketing.`,
+      evidence: { lead_id: p.leadId, provider_ref: p.providerRef ?? null },
+      idempotencyKey: `direct-inquiry:${p.leadId}:${p.channel}`,
+    })
+    consentEventId = scoped.consentEventId
+    if (scoped.warning) warnings.push(scoped.warning)
   }
   return { contactId, warnings, consentEventId, verdict }
+}
+
+/**
+ * THE DIRECT-INQUIRY SCOPE — one consent-ledger row for THIS channel and THIS scope (purposes ['requested_information'], evidence
+ * consent_box 'direct_inquiry', basis person_initiated_inquiry, marketing false; never the contact's tcpa_* flags). Moved VERBATIM
+ * out of promoteReferralLeadOnDirectContact (wave 159 Dec 22, lane SP2) so the sphere partner's stated intent records the SAME
+ * scope ("inquiry-scoped only"). Never throws: a refusal is returned as a warning.
+ */
+async function recordDirectInquiryScope(
+  svc: CaptureClient,
+  p: { brokerageId: string; contactId: string; agentId: string | null; channel: "sms" | "voice" | "email"; consentText: string; evidence: Record<string, unknown>; idempotencyKey: string },
+): Promise<{ consentEventId: string | null; warning: string | null }> {
+  try {
+    const { persistContactConsent } = await import("@/lib/kernel/compliance/require-contact-consent")
+    const persisted = await persistContactConsent({
+      client: svc as never,
+      brokerageId: p.brokerageId,
+      contactId: p.contactId,
+      agentId: p.agentId,
+      consented: true,
+      channel: p.channel === "email" ? "email" : "phone",
+      consentText: p.consentText,
+      consentSource: "direct_inquiry",
+      stampPartyColumns: false,
+      scope: {
+        purposes: ["requested_information"],
+        channels: [p.channel === "email" ? "email" : p.channel],
+        evidence: { consent_box: "direct_inquiry", basis: "person_initiated_inquiry", marketing: false, ...p.evidence },
+        idempotencyKey: p.idempotencyKey,
+      },
+    })
+    if (persisted.ok) return { consentEventId: persisted.consentEventId ?? null, warning: null }
+    return { consentEventId: null, warning: `direct-inquiry scope not recorded: ${persisted.error ?? "unknown"}` }
+  } catch (e) {
+    return { consentEventId: null, warning: `direct-inquiry scope not recorded: ${e instanceof Error ? e.message : String(e)}` }
+  }
 }
 
 // ═══ IMPORTS — WHO IS WHO IN A "REFERRAL" ROW (wave 159 Dec 22, lane RF — owner §4) ═════════════════════════════════════════════
@@ -985,19 +1075,24 @@ function partnerTenDigits(p: unknown): string | null {
  * (case-insensitive, wildcards escaped) and each ten-digit phone as an in-order digit pattern confirmed here. partner_name is one
  * column; the identity verdict reads it split into first / last. FAIL CLOSED: a refused read THROWS — "nobody checked" never
  * becomes "a new partner" or "not a partner".
+ * WHOSE PARTNERS (wave 159 Dec 22, lane SP2 — the integrator's audit finding B): a SPHERE partner (agreement 'informal') is
+ * PERSONAL — matched only among the keeping agent's own sphere partners (`sphereOf`, agents.id), so agent B filing a friend agent A
+ * already keeps gets a row of B's own, never A's. A PROFESSIONAL partner (no agreement / reciprocal / one_way / paid — the
+ * brokerage's bench) stays ONE per brokerage: matched across the tenant's bench, never against anyone's sphere row.
  */
 async function findPartnerCandidates(
   db: CaptureClient,
   brokerageId: string,
   person: { email?: string | null; phone?: string | null; phone_secondary?: string | null },
-  opts: { agreementType?: string } = {},
+  opts: { sphereOf?: string | null } = {},
 ): Promise<Array<Record<string, any>>> {
   const email = String(person.email ?? "").trim().toLowerCase()
   const tens = [...new Set([person.phone, person.phone_secondary].map(partnerTenDigits).filter((d): d is string => !!d))]
   const base = () => {
-    let q = db.from("referral_partners").select("id, partner_name, email, phone, agreement_type, active, notes").eq("brokerage_id", brokerageId).eq("active", true)
-    if (opts.agreementType) q = q.eq("agreement_type", opts.agreementType)
-    return q
+    const q = db.from("referral_partners").select("id, agent_id, partner_name, email, phone, agreement_type, active, notes").eq("brokerage_id", brokerageId).eq("active", true)
+    return opts.sphereOf
+      ? q.eq("agreement_type", SPHERE_PARTNER_AGREEMENT_TYPE).eq("agent_id", opts.sphereOf)
+      : q.or(`agreement_type.is.null,agreement_type.neq.${SPHERE_PARTNER_AGREEMENT_TYPE}`)
   }
   const reads: Array<{ what: string; q: any; confirm?: (row: Record<string, any>) => boolean }> = []
   if (email) reads.push({ what: "email", q: base().ilike("email", email.replace(/[\\%_]/g, (c) => `\\${c}`)) })
@@ -1015,13 +1110,16 @@ async function findPartnerCandidates(
   return [...byId.values()]
 }
 
-/** THE identity verdict over the tenant's active SPHERE partners (agreement 'informal') for one person — the close carry's read. */
+/** THE identity verdict over ONE AGENT's active SPHERE partners (agreement 'informal', agent_id = keeperAgentId) for one person —
+ *  the close carry's read (the deal agent's own sphere — lane SP2, finding B). No agent → throws: a sphere is never read tenant-wide. */
 export async function matchSpherePartner(
   db: CaptureClient,
   brokerageId: string,
+  keeperAgentId: string,
   person: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null; phone_secondary?: string | null },
 ): Promise<{ verdict: IdentityVerdict; partnerId: string | null; notes: string | null; candidateIds: string[] }> {
-  const candidates = await findPartnerCandidates(db, brokerageId, person, { agreementType: SPHERE_PARTNER_AGREEMENT_TYPE })
+  if (!keeperAgentId) throw new Error("A sphere partner is personal to its agent — no agent named, nothing matched")
+  const candidates = await findPartnerCandidates(db, brokerageId, person, { sphereOf: keeperAgentId })
   if (candidates.length === 0) return { verdict: "new", partnerId: null, notes: null, candidateIds: [] }
   const m = bestCaptureMatch(candidates, person)
   const hit = m.verdict === "match" && m.id ? candidates.find((c) => c.id === m.id) ?? null : null
@@ -1056,7 +1154,8 @@ export async function fileRelationshipPartner(
   },
 ): Promise<{ partnerId: string; action: "filed" | "existing" }> {
   const person = { first_name: p.firstName, last_name: p.lastName, email: p.email, phone: p.phone, phone_secondary: p.phoneSecondary ?? null }
-  const candidates = await findPartnerCandidates(db, p.brokerageId, person)
+  // Lane SP2 (finding B): a sphere filing matches the keeping agent's OWN sphere; a professional filing, the brokerage's bench.
+  const candidates = await findPartnerCandidates(db, p.brokerageId, person, { sphereOf: p.agreementType === SPHERE_PARTNER_AGREEMENT_TYPE ? p.agentId : null })
   const m = bestCaptureMatch(candidates, person)
   if (m.verdict === "match" && m.id) return { partnerId: m.id, action: "existing" }
   const partnerName = [p.firstName, p.lastName].map((s) => String(s ?? "").trim()).filter(Boolean).join(" ") || String(p.companyName ?? "").trim()
@@ -1070,4 +1169,170 @@ export async function fileRelationshipPartner(
     companyName: p.companyName ?? null, address: p.address ?? null, userId: p.userId ?? null,
   })
   return { partnerId: id, action: "filed" }
+}
+
+// ═══ A SPHERE PARTNER WHO SAYS THEY WANT TO BUY OR SELL (wave 159 Dec 22, lane SP2) ═════════════════════════════════════════════
+// Owner, 2026-12-22 — asked "When a sphere friend says they want to buy, who gets them first?": "Their agent directly". It is the
+// SAME workflow as the direct book-of-business referral (owner §5): the keeping agent's contact at once — no Lead Desk, no round
+// robin, no AI ISA qualification first. No second path: the landing is landDirectBookContact (above, shared with
+// runReferralIntake), the partner closes out through the close carry's partner step (lib/kernel/lifetime-conversion.ts
+// carrySpherePartnerOntoContact, whose verdict — sphereTagWriteVerdict — admits the relationship on the stated intent), the scope
+// is the direct-inquiry rule's (recordDirectInquiryScope), and it is ledgered the way the referral door is (withActionLedger).
+// No AI / inbound path classifies a PARTNER's intent today (lib/communications/inbound-record.ts InboundPartyKind is
+// lead | contact | platform_prospect, and its classifier runs for a contact only), so the one entry point is the staff action
+// (app/actions/referrals/referral-actions.ts recordSpherePartnerIntentAction) — no classifier was built.
+
+export type SphereIntentRefusal =
+  | "no_tenant" | "bad_intent" | "partner_not_found" | "partner_read_refused" | "not_sphere" | "partner_inactive" | "no_identity"
+  | "seat_read_refused" | "inactive_seat" | "ownership_conflict" | "capture_failed" | "in_flight" | "ledger_refused"
+
+export interface SphereIntentInput {
+  /** The caller's VERIFIED tenant (a session) — never a request body. */
+  brokerageId: string
+  /** referral_partners.id — a SPHERE partner (agreement 'informal') of this tenant. */
+  partnerId: string
+  /** What the person said: buyer / seller / both (never lifetime_customer — that is a recorded close, lane CV). */
+  intent: string
+  /** users.id of the staff seat recording it — the ledger's actor, never the credit. */
+  enteredByUserId?: string | null
+  /** How the person told their agent, when it was a message or a call — the direct-inquiry scope is recorded on that channel
+   *  only (requested_information, never marketing). Absent (in person / not said) → no scope is recorded. */
+  inquiryChannel?: "sms" | "voice" | "email" | null
+}
+
+export interface SphereIntentResult {
+  ok: boolean
+  contactId: string | null
+  intent: ContactIntent | null
+  how: string
+  exceptions: ReferralException[]
+  /** Open brokerage leads of this person promoted onto the contact (exactly once). */
+  leadsClosed: string[]
+  enrichmentQueued: boolean | null
+  /** The partner row closed out (inactive, the note naming the contact) and the 'sphere' tag carried onto the contact. */
+  partnerRetired: boolean
+  consentEventId: string | null
+  replay?: boolean
+  refused?: SphereIntentRefusal
+  reason?: string
+  idempotencyKey: string
+  warnings: string[]
+}
+
+/** THE SPHERE PARTNER'S STATED INTENT → their keeping agent's assigned contact. Once per partner (the ledger key). Never throws. */
+export async function recordSpherePartnerIntent(svc: CaptureClient, input: SphereIntentInput, deps: RecordReferralDeps = {}): Promise<SphereIntentResult> {
+  const idempotencyKey = "sphere-intent:" + createHash("sha256").update([input.brokerageId, input.partnerId].join("§")).digest("hex").slice(0, 40)
+  const base: SphereIntentResult = {
+    ok: false, contactId: null, intent: null, how: "not_landed", exceptions: [], leadsClosed: [], enrichmentQueued: null,
+    partnerRetired: false, consentEventId: null, idempotencyKey, warnings: [],
+  }
+  if (!input.brokerageId) return { ...base, refused: "no_tenant", reason: "no verified tenant — nothing recorded" }
+  const intent = (CONTACT_INTENTS as readonly string[]).includes(String(input.intent ?? "")) ? (input.intent as ContactIntent) : null
+  if (!intent) return { ...base, refused: "bad_intent", reason: `"${String(input.intent ?? "")}" is not buying, selling or both — nothing recorded` }
+  if (!input.partnerId) return { ...base, intent, refused: "partner_not_found", reason: "no partner named — nothing recorded" }
+
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger<SphereIntentResult>(
+    {
+      brokerageId: input.brokerageId,
+      action: "referral.sphere_intent.record",
+      actor: input.enteredByUserId ? { type: "user", userId: input.enteredByUserId } : { type: "system", userId: null },
+      subject: { type: "referral_partner", id: input.partnerId },
+      idempotencyKey,
+      reasonCode: "HUMAN_REQUESTED",
+      reasonDetail: `sphere partner said: ${intent}`,
+      riskClass: "LOW_RISK_WRITE",
+      channel: "staff",
+      systemSource: "referral_intake",
+      detail: { partner_id: input.partnerId, intent, inquiry_channel: input.inquiryChannel ?? null },
+    },
+    () => runSpherePartnerIntent(svc, input, intent, deps, { ...base, intent }),
+    {
+      settle: (r) => r.ok && r.partnerRetired
+        ? { status: "executed", outcome: `sphere_intent_${r.how}`, provider: "referral_intake", providerRef: r.contactId }
+        : { status: "failed", outcome: r.refused ?? (r.ok ? "partner_not_retired" : "failed"), error: r.reason ?? (r.ok ? "the partner was not closed out — run again" : null) },
+      replay: (claim) => {
+        if (claim.kind === "refused") return { ...base, intent, refused: "ledger_refused", reason: `the action ledger refused the claim (${claim.error}) — nothing recorded (fail closed)` }
+        if (claim.kind === "in_flight") return { ...base, intent, refused: "in_flight", reason: "this partner's intent is being recorded right now — not recorded twice" }
+        const contactId = claim.entry.provider_ref ?? null
+        return contactId
+          ? { ...base, intent, ok: true, replay: true, contactId, partnerRetired: true, how: "replay" }
+          : { ...base, intent, refused: "capture_failed", reason: `an earlier attempt settled ${claim.entry.status} (${claim.entry.outcome ?? "no outcome"})` }
+      },
+    },
+    { client: svc as never },
+  )
+}
+
+async function runSpherePartnerIntent(svc: CaptureClient, input: SphereIntentInput, intent: ContactIntent, deps: RecordReferralDeps, base: SphereIntentResult): Promise<SphereIntentResult> {
+  const out: SphereIntentResult = { ...base, exceptions: [], leadsClosed: [], warnings: [] }
+  const tenant = input.brokerageId
+  // THE PARTNER, read IN THIS TENANT (another tenant's id is "not found", nothing of it echoed).
+  const { data, error } = await svc.from("referral_partners").select("id, agent_id, partner_name, email, phone, agreement_type, active, notes")
+    .eq("id", input.partnerId).eq("brokerage_id", tenant).maybeSingle()
+  if (error) return { ...out, refused: "partner_read_refused", reason: `the partner could not be read (${error.message}) — nothing recorded` }
+  if (!data) return { ...out, refused: "partner_not_found", reason: "that partner is not in this brokerage — nothing recorded" }
+  const partner = data as { id: string; agent_id?: string | null; partner_name?: string | null; email?: string | null; phone?: string | null; agreement_type?: string | null; active?: boolean | null; notes?: string | null }
+  if (partner.agreement_type !== SPHERE_PARTNER_AGREEMENT_TYPE) {
+    return { ...out, refused: "not_sphere", reason: "Only a sphere partner (agreement Informal) becomes their agent's contact this way. A professional partner is the brokerage's bench — nothing recorded." }
+  }
+  if (partner.active !== true) return { ...out, refused: "partner_inactive", reason: "This partner is no longer active (already carried onto a contact, or retired) — nothing recorded." }
+  const parts = String(partner.partner_name ?? "").trim().split(/\s+/).filter(Boolean)
+  const person = {
+    first_name: parts[0] ?? null, last_name: parts.slice(1).join(" ") || null,
+    email: String(partner.email ?? "").trim() || null, phone: String(partner.phone ?? "").trim() || null, phone_secondary: null,
+  }
+  if (!person.email && !person.phone) return { ...out, refused: "no_identity", reason: "Add an email or a phone to this partner first — a contact is identified by one. Nothing recorded." }
+
+  // THE KEEPING AGENT (referral_partners.agent_id) — ACTIVE seat in this tenant, or the referral's inactive-seat exception and
+  // nothing assigned (never a silent reassignment).
+  const read = partner.agent_id ? await readBookSeat(svc, tenant, partner.agent_id) : { seat: null, error: null }
+  if (read.error) return { ...out, refused: "seat_read_refused", reason: `the keeping agent's seat could not be checked (${read.error}) — nothing assigned` }
+  if (!read.seat || read.seat.is_active !== true) {
+    out.exceptions.push("inactive_seat")
+    await raiseReferralException(svc, out, { brokerageId: tenant, reason: "inactive_seat", entityType: "referral_partner", entityId: partner.id, detail: { keeping_agent_id: partner.agent_id ?? null, intent }, path: "sphere_intent" })
+    return { ...out, refused: "inactive_seat", reason: "The agent who keeps this partner has no active seat — no contact was created and nobody was reassigned. It is on the Data Steward's desk for an authorized substitute." }
+  }
+
+  // THE DIRECT-BOOK LANDING — the same steps as the direct book-of-business referral.
+  const book: DirectBookOut = { how: "not_landed", exceptions: out.exceptions, warnings: out.warnings, leadsClosed: out.leadsClosed, referredContactId: null, referredLeadId: null, enrichmentQueued: null }
+  const landed = await landDirectBookContact(svc, deps, book, {
+    tenant, seat: read.seat, person, source: "sphere_partner", channel: "sphere_intent", contactType: intent, otherAgentsContact: "refuse",
+    metadata: { sphere_intent: { partner_id: partner.id, intent, recorded_by_user_id: input.enteredByUserId ?? null } },
+  })
+  out.how = book.how
+  out.enrichmentQueued = book.enrichmentQueued
+  if (landed.refused) return { ...out, refused: out.exceptions.includes("ownership_conflict") ? "ownership_conflict" : "capture_failed", reason: landed.reason }
+  const contactId = book.referredContactId
+  if (!contactId) return { ...out, refused: "capture_failed", reason: "no contact was landed — nothing closed out" }
+  out.contactId = contactId
+
+  // THE PARTNER CLOSES OUT exactly as the close carry closes it (inactive, a note naming the contact; the sphere tag joins).
+  const { data: c, error: cErr } = await svc.from("contacts").select("id, tags").eq("id", contactId).eq("brokerage_id", tenant).maybeSingle()
+  if (cErr || !c) {
+    out.warnings.push(`the contact could not be re-read for the sphere carry (${cErr?.message ?? "not found"}) — the partner stays active; run it again`)
+  } else {
+    const { carrySpherePartnerOntoContact } = await import("@/lib/kernel/lifetime-conversion")
+    const verb = intent === "both" ? "buy and sell" : intent === "seller" ? "sell" : "buy"
+    const step = await carrySpherePartnerOntoContact(svc as never, {
+      brokerageId: tenant, contact: c as { id: string; tags?: unknown }, partner: { id: partner.id, notes: partner.notes ?? null }, evidence: { statedIntent: intent },
+      note: `${new Date().toISOString().slice(0, 10)}: said they want to ${verb} — now contact ${contactId} of their own agent; the sphere relationship moved onto the contact.`,
+    })
+    out.partnerRetired = step.carried
+    if (step.warning) out.warnings.push(step.warning)
+  }
+
+  // PERMISSION — inquiry-scoped only (the direct-inquiry rule): tcpa_consent stays false; a scope is recorded only on the
+  // channel the person used, and only for answering them.
+  if (input.inquiryChannel) {
+    const scoped = await recordDirectInquiryScope(svc, {
+      brokerageId: tenant, contactId, agentId: read.seat.id, channel: input.inquiryChannel,
+      consentText: `The person told their agent by ${input.inquiryChannel} that they want to ${intent === "both" ? "buy and sell" : intent === "seller" ? "sell" : "buy"} — an inquiry they started. Permission to answer this inquiry on this channel only; not consent to marketing.`,
+      evidence: { partner_id: partner.id, stated_intent: intent, recorded_by_user_id: input.enteredByUserId ?? null },
+      idempotencyKey: `sphere-intent:${partner.id}:${input.inquiryChannel}`,
+    })
+    out.consentEventId = scoped.consentEventId
+    if (scoped.warning) out.warnings.push(scoped.warning)
+  }
+  return { ...out, ok: true }
 }

@@ -18,9 +18,9 @@
  * MEASURED AT GENERATION: 502 tables, 1020 columns.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-12-16
+ * generated: 2026-12-22
  * source: public.live_check_constraints_json()
- * body-sha256: 2b5673494d6bd874fbade89cbd3fadc22cb3554cb2962de90ec796fe1860fd0e
+ * body-sha256: 216fd5e7d916f7486012a19bef26b9ede656128fc5ed98f870487dfa9c544537
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -1596,7 +1596,7 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
   },
   referral_partners: {
     agreement_type: ["informal", "one_way", "paid", "reciprocal"],
-    partner_type: ["attorney", "contractor", "home_inspector", "insurance_agent", "mortgage_broker", "other", "property_manager", "real_estate_agent", "title_company"],
+    partner_type: ["attorney", "contractor", "home_inspector", "insurance_agent", "mortgage_broker", "other", "property_manager", "real_estate_agent", "sphere", "title_company"],
   },
   referral_payouts: {
     basis: ["flat", "percent"],

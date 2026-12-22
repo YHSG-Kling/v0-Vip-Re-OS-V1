@@ -4,7 +4,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { insertReferralPartner, recordReferral } from "@/lib/referrals/referral-record"
+import { insertReferralPartner, recordReferral, recordSpherePartnerIntent } from "@/lib/referrals/referral-record"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
@@ -20,7 +20,10 @@ import {
   isReferralAgreementType,
   REFERRAL_PARTNER_TYPES,
   REFERRAL_AGREEMENT_TYPES,
+  referralPartnerTypeLabel,
+  vendorCategoriesForPartnerType,
 } from "@/lib/referrals/partner-vocabulary"
+import { VENDOR_CATEGORY_LABELS } from "@/lib/kernel/vendor-categories"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -52,6 +55,11 @@ export type ReferralPartnerRow = {
   total_value_generated: number
   active: boolean
   created_at: string
+  /** Lane SP2: the existing link columns — the vendors row this partner was promoted onto, and the platform user they are. */
+  vendor_id?: string | null
+  user_id?: string | null
+  /** Lane SP2: the recruits row an agent partner was added to (raw_recruit_prospects source 'referral_partner'), when known. */
+  recruit_id?: string | null
 }
 
 export type ReferralRow = {
@@ -594,6 +602,7 @@ export async function deletePartner(partnerId: string): Promise<void> {
 export async function listPartnersWithReferrals(): Promise<{
   partners: ReferralPartnerRow[]
   referrals: ReferralRow[]
+  recruitLinkError?: string
 }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -620,12 +629,15 @@ export async function listPartnersWithReferrals(): Promise<{
     { data: partners, error: partnersError },
     { data: referrals, error: referralsError },
   ] = await Promise.all([
+    // Lane SP2: INACTIVE partners stay on the list (the screen marks them; a retired sphere partner names the contact they
+    // became). Every picker that offers a partner filters to active ones — listReferrerChoices below, the referral and
+    // calculator pickers on app/dashboard/agent/referrals/page.tsx, the credit-pipeline picker.
     db
       .from("referral_partners")
       .select("*")
       .eq("agent_id", agentId)
       .eq("brokerage_id", brokerageId)
-      .eq("active", true)
+      .order("active", { ascending: false })
       .order("created_at", { ascending: false }),
     db
       .from("referrals")
@@ -639,9 +651,25 @@ export async function listPartnersWithReferrals(): Promise<{
   if (partnersError) throw new Error(`Could not load referral partners: ${partnersError.message}`)
   if (referralsError) throw new Error(`Could not load referrals: ${referralsError.message}`)
 
+  // Lane SP2: which agent partners are already in recruiting (the intake row the staff action wrote — source 'referral_partner',
+  // source_record_id = the partner). A refused read is SAID (recruitLinkError), never rendered as "not in recruiting".
+  const rows = (partners ?? []) as ReferralPartnerRow[]
+  const agentPartnerIds = rows.filter((p) => p.partner_type === "real_estate_agent").map((p) => p.id)
+  let recruitLinkError: string | null = null
+  if (agentPartnerIds.length > 0) {
+    const { data: raws, error: rawErr } = await db.from("raw_recruit_prospects").select("source_record_id, recruit_id")
+      .eq("brokerage_id", brokerageId).eq("source", PARTNER_RECRUIT_SOURCE).in("source_record_id", agentPartnerIds)
+    if (rawErr) recruitLinkError = `Could not check which partners are already in recruiting: ${rawErr.message}`
+    else {
+      const byPartner = new Map(((raws ?? []) as Array<{ source_record_id: string; recruit_id: string | null }>).map((r) => [r.source_record_id, r.recruit_id]))
+      for (const p of rows) if (byPartner.has(p.id)) p.recruit_id = byPartner.get(p.id) ?? null
+    }
+  }
+
   return {
-    partners: (partners ?? []) as ReferralPartnerRow[],
+    partners: rows,
     referrals: (referrals ?? []) as ReferralRow[],
+    ...(recruitLinkError ? { recruitLinkError } : {}),
   }
 }
 
@@ -662,7 +690,9 @@ export async function listReferrerChoices(): Promise<{
   const [c, p] = await Promise.all([
     supabase.from("contacts").select("id, first_name, last_name, deleted_at").eq("brokerage_id", brokerageId)
       .order("last_name", { ascending: true }).limit(500),
-    supabase.from("referral_partners").select("id, partner_name").eq("brokerage_id", brokerageId)
+    // Lane SP2: only ACTIVE partners can be named as the referrer — a retired partner (carried onto a contact, or removed)
+    // stays visible on the partner list, never in this picker.
+    supabase.from("referral_partners").select("id, partner_name").eq("brokerage_id", brokerageId).eq("active", true)
       .order("partner_name", { ascending: true }).limit(200),
   ])
   if (c.error) throw new Error(`Could not load customers: ${c.error.message}`)
@@ -673,4 +703,210 @@ export async function listReferrerChoices(): Promise<{
   const partners = ((p.data ?? []) as Array<{ id: string; partner_name: string | null }>)
     .map((r) => ({ id: r.id, name: (r.partner_name ?? "").trim() || "Unnamed partner" }))
   return { customers, partners }
+}
+
+// ═══ PARTNER PROMOTIONS — through the EXISTING doors, from a staff click (wave 159 Dec 22, lane SP2) ═════════════════════════════
+// Owner, 2026-12-22: "a partner can become a vendor and part of the vendor marketplace and a user of the platform"; "a partner is a
+// partner that may help us with a transaction or could become a customer"; asked who gets a sphere friend who wants to buy: "Their
+// agent directly". Nothing here is automatic and no door is new: the vendor door (lib/kernel/vendors.ts createVendorRecord with
+// fromPartnerId — the same verification and onboarding as a vendor added by hand), the vendor seat invite (app/actions/
+// vendor-invite.ts inviteVendorToPlatformAction, reached from the partner card), the recruiting intake (lib/recruit-pipeline/
+// recruit-processor.ts processRawRecruit) and the direct-book workflow (lib/referrals/referral-record.ts recordSpherePartnerIntent).
+// The tenant is the SESSION's (getStaffAgentContext — the vendor door's own gate); a refusal is said in words, fail closed.
+
+/** raw_recruit_prospects.source for an agent partner added to recruiting (source_record_id = referral_partners.id — the link). */
+const PARTNER_RECRUIT_SOURCE = "referral_partner"
+
+export type PartnerActionResult = {
+  success: boolean
+  error?: string
+  warning?: string | null
+  vendorId?: string | null
+  /** promotePartnerToVendor: the partner was already linked to this vendor — no second vendor was created. */
+  alreadyLinked?: boolean
+  /** promotePartnerToVendor: several vendor categories fit this partner type — staff choose one (nothing was created). */
+  chooseCategory?: Array<{ value: string; label: string }>
+  recruitId?: string | null
+  contactId?: string | null
+}
+
+type PartnerSeat = { ok: true; userId: string; brokerageId: string; agentId: string | null } | { ok: false; error: string }
+async function partnerStaffSeat(): Promise<PartnerSeat> {
+  const ctx = await getStaffAgentContext()
+  if (!ctx.isAuthenticated || !ctx.userId) return { ok: false, error: "Sign in with a staff account to manage partners." }
+  if (!ctx.brokerageId) return { ok: false, error: "Partners are managed by brokerage staff. Sign in with a staff account." }
+  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? null }
+}
+
+type PartnerRecord = { id: string; agent_id: string | null; partner_name: string | null; company_name: string | null; email: string | null; phone: string | null; partner_type: string | null; agreement_type: string | null; vendor_id: string | null; user_id: string | null; active: boolean | null; notes: string | null }
+async function readTenantPartner(db: ReturnType<typeof createServiceClient>, brokerageId: string, partnerId: string): Promise<{ partner: PartnerRecord | null; error: string | null }> {
+  const { data, error } = await db.from("referral_partners")
+    .select("id, agent_id, partner_name, company_name, email, phone, partner_type, agreement_type, vendor_id, user_id, active, notes")
+    .eq("id", partnerId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { partner: null, error: `The partner could not be read (${error.message}) — nothing changed.` }
+  return { partner: (data ?? null) as PartnerRecord | null, error: null }
+}
+
+/**
+ * PARTNER → VENDOR (owner: "a partner can become a vendor and part of the vendor marketplace"). The partner's name (its company
+ * when it has one), email and phone are carried; partner_type maps onto vendors.category through the DERIVED inverse of the card
+ * map (lib/referrals/partner-vocabulary.ts vendorCategoriesForPartnerType) — one candidate is used, several are offered for staff
+ * to choose, none is REFUSED in words (never guessed). The vendor door itself refuses another tenant's partner and an already-linked
+ * one (returning its vendor — no second vendor). Ledgered here (referral.partner.promote_vendor) beside the door's own
+ * VENDOR_RECORD_CREATED event.
+ */
+export async function promotePartnerToVendor(input: { partnerId: string; category?: string | null }): Promise<PartnerActionResult> {
+  const seat = await partnerStaffSeat()
+  if (!seat.ok) return { success: false, error: seat.error }
+  const db = createServiceClient()
+  const read = await readTenantPartner(db, seat.brokerageId, String(input?.partnerId ?? ""))
+  if (read.error) return { success: false, error: read.error }
+  const partner = read.partner
+  if (!partner) return { success: false, error: "That partner is not in your brokerage — no vendor was created." }
+  if (partner.vendor_id) return { success: false, alreadyLinked: true, vendorId: partner.vendor_id, error: "This partner is already a vendor — no second vendor was created." }
+  const candidates = vendorCategoriesForPartnerType(partner.partner_type)
+  if (candidates.length === 0) {
+    return {
+      success: false,
+      error: partner.partner_type === "real_estate_agent"
+        ? "A real estate agent is not a vendor category — an agent joins the platform through recruiting (Add to recruiting). No vendor was created."
+        : `"${referralPartnerTypeLabel(partner.partner_type)}" has no vendor category — no vendor was created.`,
+    }
+  }
+  const asked = String(input?.category ?? "").trim()
+  if (!asked && candidates.length > 1) {
+    return { success: false, chooseCategory: candidates.map((c) => ({ value: c, label: VENDOR_CATEGORY_LABELS[c] })), error: "Choose the vendor category for this partner — nothing was created yet." }
+  }
+  const category = asked || candidates[0]
+  if (!(candidates as readonly string[]).includes(category)) {
+    return { success: false, error: `"${category}" is not a vendor category for a ${referralPartnerTypeLabel(partner.partner_type)} — choose one of: ${candidates.map((c) => VENDOR_CATEGORY_LABELS[c]).join(", ")}. Nothing was created.` }
+  }
+  const name = String(partner.company_name ?? "").trim() || String(partner.partner_name ?? "").trim()
+  if (!name) return { success: false, error: "This partner has no name or company to list as a vendor — nothing was created." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const act = async (): Promise<PartnerActionResult> => {
+    const { createVendorRecord } = await import("@/lib/kernel/vendors")
+    const made = await createVendorRecord({
+      brokerageId: seat.brokerageId, agentUserId: seat.userId, name, category,
+      email: partner.email ?? undefined, phone: partner.phone ?? undefined,
+      notes: `Promoted from referral partner ${String(partner.partner_name ?? name).trim()} on ${new Date().toISOString().slice(0, 10)}.`,
+      fromPartnerId: partner.id,
+    })
+    if (!made.success) return { success: false, error: made.error ?? "The vendor was not created.", alreadyLinked: made.data?.alreadyLinked === true, vendorId: made.data?.vendorId ?? null }
+    return { success: true, vendorId: made.data?.vendorId ?? null, warning: made.warning ?? null }
+  }
+  const r = await ledgerSessionAction({ brokerageId: seat.brokerageId, action: "referral.partner.promote_vendor", actor: { type: "user", userId: seat.userId }, subject: { type: "referral_partner", id: partner.id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { category } }, act)
+  return r.success || r.error ? r : { success: false, error: "The promotion was not recorded — nothing was created." }
+}
+
+/**
+ * AGENT PARTNER → RECRUITING (owner: "… and a user of the platform"). A real estate agent partner is written through the
+ * recruiting pipeline's own intake door — a raw_recruit_prospects row (source 'referral_partner', source_record_id = the partner:
+ * the live UNIQUE (source, source_record_id) makes it once per partner) promoted by processRawRecruit, which runs the member /
+ * suspended / declined / duplicate verdict. The partner id also rides into recruits.notes: recruits has NO partner link column.
+ * A partner who already is a platform user (referral_partners.user_id) is refused. Never a contact.
+ */
+export async function addPartnerToRecruiting(input: { partnerId: string }): Promise<PartnerActionResult> {
+  const seat = await partnerStaffSeat()
+  if (!seat.ok) return { success: false, error: seat.error }
+  const db = createServiceClient()
+  const read = await readTenantPartner(db, seat.brokerageId, String(input?.partnerId ?? ""))
+  if (read.error) return { success: false, error: read.error }
+  const partner = read.partner
+  if (!partner) return { success: false, error: "That partner is not in your brokerage — nothing was added to recruiting." }
+  if (partner.partner_type !== "real_estate_agent") return { success: false, error: `Only a real estate agent partner can be recruited — this partner is a ${referralPartnerTypeLabel(partner.partner_type)}. Nothing was added.` }
+  if (partner.user_id) return { success: false, error: "This partner is already a user of the platform — nothing was added to recruiting." }
+  const parts = String(partner.partner_name ?? "").trim().split(/\s+/).filter(Boolean)
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const act = async (): Promise<PartnerActionResult> => {
+    const { processRawRecruit } = await import("@/lib/recruit-pipeline/recruit-processor")
+    let rawId: string | null = null
+    const { data: inserted, error: insErr } = await db.from("raw_recruit_prospects").insert({
+      brokerage_id: seat.brokerageId,
+      market_id: null,
+      source: PARTNER_RECRUIT_SOURCE,
+      source_record_id: partner.id,
+      // Written already CLAIMED ('processing'), never 'pending': the lead-scraping cron promotes every 'pending' raw row WITHOUT a
+      // tenant (processRawRecruit(raw.id) — the market's brokerage, else a PLATFORM prospect), so a pending partner row could be
+      // taken as a platform prospect before this door promotes it into THIS tenant.
+      processing_status: "processing",
+      raw_data: { referral_partner_id: partner.id, added_by_user_id: seat.userId },
+      normalized_preview: {
+        firstName: parts[0] ?? null, lastName: parts.slice(1).join(" ") || null,
+        email: partner.email ?? null, phone: partner.phone ?? null, currentBrokerage: partner.company_name ?? null,
+        notes: `Added from referral partner ${partner.id} on ${new Date().toISOString().slice(0, 10)}.`,
+      },
+    }).select("id").single()
+    if (insErr) {
+      if (insErr.code !== "23505") return { success: false, error: `The recruiting intake refused this partner (${insErr.message}) — nothing was added.` }
+      // Already taken in once (the UNIQUE (source, source_record_id)): that row — its recruit, or a re-run of its promotion.
+      const { data: prior, error: priorErr } = await db.from("raw_recruit_prospects").select("id, recruit_id")
+        .eq("source", PARTNER_RECRUIT_SOURCE).eq("source_record_id", partner.id).eq("brokerage_id", seat.brokerageId).maybeSingle()
+      if (priorErr || !prior) return { success: false, error: `This partner was already taken into recruiting, and that intake could not be read (${priorErr?.message ?? "not in your brokerage"}).` }
+      const p = prior as { id: string; recruit_id: string | null }
+      if (p.recruit_id) return { success: true, recruitId: p.recruit_id, warning: "Already in recruiting — nothing new was added." }
+      rawId = p.id
+    } else rawId = (inserted as { id: string }).id
+    const promoted = await processRawRecruit(rawId, seat.brokerageId)
+    if (promoted.recruitId) return { success: true, recruitId: promoted.recruitId, warning: promoted.action === "created" ? null : promoted.reason }
+    return { success: false, error: `Not added to recruiting: ${promoted.reason}.` }
+  }
+  const r = await ledgerSessionAction({ brokerageId: seat.brokerageId, action: "referral.partner.add_to_recruiting", actor: { type: "user", userId: seat.userId }, subject: { type: "referral_partner", id: partner.id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, act)
+  return r.success || r.error ? r : { success: false, error: "Not recorded — nothing was added to recruiting." }
+}
+
+/**
+ * A SPHERE PARTNER SAYS THEY WANT TO BUY / SELL / BOTH (owner: "Their agent directly"). Staff record what the person said; the
+ * workflow (recordSpherePartnerIntent — the direct-book referral's own steps) makes them an assigned contact of the agent who
+ * keeps the partner, closes the partner out, and ledgers it. `inquiryChannel` is how the person told their agent — a scope for
+ * answering them on that channel only; no channel, no scope. Never consent to market.
+ */
+export async function recordSpherePartnerIntentAction(input: { partnerId: string; intent: string; inquiryChannel?: string | null }): Promise<PartnerActionResult & { exceptions?: string[] }> {
+  const seat = await partnerStaffSeat()
+  if (!seat.ok) return { success: false, error: seat.error }
+  const channel = input?.inquiryChannel === "sms" || input?.inquiryChannel === "voice" || input?.inquiryChannel === "email" ? input.inquiryChannel : null
+  const r = await recordSpherePartnerIntent(createServiceClient() as never, {
+    brokerageId: seat.brokerageId, partnerId: String(input?.partnerId ?? ""), intent: String(input?.intent ?? ""),
+    enteredByUserId: seat.userId, inquiryChannel: channel,
+  })
+  if (!r.ok) return { success: false, error: r.reason ?? "Not recorded.", exceptions: r.exceptions }
+  return { success: true, contactId: r.contactId, warning: r.warnings.length ? r.warnings.join("; ") : null, exceptions: r.exceptions }
+}
+
+/**
+ * UPDATE THE PARTNER A SCAN FILED (lane SP's open item a): the post-scan sheet edits the partner the card already filed instead of
+ * creating a second one. This agent's own partner in this tenant, vocabulary-checked, notes APPENDED (never overwritten), no fee
+ * fields (a fee goes through createPartner's RESPA gate), counted (a matched-nothing update is refused in words).
+ */
+export async function updatePartner(input: { partnerId: string; partnerType?: string | null; agreementType?: string | null; notes?: string | null }): Promise<{ id: string }> {
+  const seat = await partnerStaffSeat()
+  if (!seat.ok) throw new Error(seat.error)
+  if (!seat.agentId) throw new Error("Agent profile not found. Please complete onboarding.")
+  const patch: Record<string, unknown> = {}
+  if (input?.partnerType) {
+    if (!isReferralPartnerType(input.partnerType)) throw new Error(`"${input.partnerType}" is not a storable partner type. Choose one of: ${REFERRAL_PARTNER_TYPES.map((t) => t.value).join(", ")}`)
+    patch.partner_type = input.partnerType
+  }
+  if (input?.agreementType) {
+    if (!isReferralAgreementType(input.agreementType)) throw new Error(`"${input.agreementType}" is not a storable agreement type. Choose one of: ${REFERRAL_AGREEMENT_TYPES.map((t) => t.value).join(", ")}`)
+    patch.agreement_type = input.agreementType
+  }
+  const db = createServiceClient()
+  const read = await readTenantPartner(db, seat.brokerageId, String(input?.partnerId ?? ""))
+  if (read.error) throw new Error(read.error)
+  if (!read.partner || read.partner.agent_id !== seat.agentId) throw new Error("That partner is not one of yours in this brokerage — nothing changed.")
+  const note = String(input?.notes ?? "").trim()
+  if (note) patch.notes = [read.partner.notes, note].filter(Boolean).join("\n")
+  if (Object.keys(patch).length === 0) return { id: read.partner.id }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const act = async (): Promise<{ success: boolean; error?: string }> => {
+    const { data: updated, error } = await db.from("referral_partners").update({ ...patch, updated_at: new Date().toISOString() })
+      .eq("id", read.partner!.id).eq("brokerage_id", seat.brokerageId).eq("agent_id", seat.agentId as string).select("id")
+    if (error) return { success: false, error: `The partner was not updated: ${error.message}` }
+    if (!updated || updated.length !== 1) return { success: false, error: "The partner was not updated — it matched no row of yours." }
+    return { success: true }
+  }
+  const r = await ledgerSessionAction({ brokerageId: seat.brokerageId, action: "referral.partner.update", actor: { type: "user", userId: seat.userId }, subject: { type: "referral_partner", id: read.partner.id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, act)
+  if (!r.success) throw new Error(r.error ?? "The partner was not updated: not recorded")
+  return { id: read.partner.id }
 }

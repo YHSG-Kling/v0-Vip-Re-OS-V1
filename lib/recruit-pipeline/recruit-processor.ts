@@ -47,6 +47,10 @@ interface RawRecruitPreview {
   annualVolume?: number | null
   city?: string | null
   state?: string | null
+  /** Wave 159 Dec 22 (lane SP2): what the intake knows that has no column — a referral partner's id ("Added from referral partner
+   *  <id>") rides into recruits.notes, because recruits has no partner link column (raw_recruit_prospects.source_record_id holds
+   *  the partner id on the raw row). */
+  notes?: string | null
 }
 
 async function setStatus(
@@ -205,6 +209,7 @@ export async function processRawRecruit(
       annual_volume:    preview.annualVolume ?? null,
       status:           "prospect",
       referral_source:  raw.source,
+      notes:            preview.notes?.trim() || null,
     })
     .select("id")
     .single()

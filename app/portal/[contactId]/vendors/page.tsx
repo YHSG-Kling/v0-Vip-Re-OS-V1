@@ -417,10 +417,11 @@ export default async function ClientVendorsPage({
                               <Badge className="bg-amber-100 text-amber-800 text-[10px] border-amber-200">Preferred</Badge>
                             )}
                           </h4>
-                          {v.rating && (
-                            <div className="flex items-center gap-1 text-xs mt-0.5">
+                          {v.rating != null && v.review_count > 0 && (
+                            <div className="flex items-center gap-1 text-xs mt-0.5" title={`Average of ${v.review_count} recorded review${v.review_count === 1 ? "" : "s"}`}>
                               <Star className="h-3 w-3 fill-yellow-400 text-yellow-700" />
                               <span className="font-medium">{Number(v.rating).toFixed(1)}</span>
+                              <span className="text-muted-foreground">({v.review_count})</span>
                             </div>
                           )}
                         </div>
