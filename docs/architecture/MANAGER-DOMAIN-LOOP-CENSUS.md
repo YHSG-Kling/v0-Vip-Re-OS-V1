@@ -10,7 +10,7 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 202 · `registry-only` 0 · `proof-unregistered` 0 — of 1621 rows, over 5532 source files.
+Classes: `loop-complete` 755 · `read-surface` 436 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 210 · `registry-only` 0 · `proof-unregistered` 0 — of 1631 rows, over 5532 source files.
 
 ## Deal Coordinator (`deal_coordinator`) — 119 domains
 
@@ -305,7 +305,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `seller_box_kit_and_deck_versions_round_y` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-y1a` |
 | `seller_buyer_journeys_and_channel_variants_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zd2` |
 
-## Sphere Manager (`sphere_of_influence`) — 26 domains
+## Sphere Manager (`sphere_of_influence`) — 27 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -330,6 +330,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `lifetime_ledger` | read-surface | action `actions/lifetime-npv.ts` (+1) | — | `current.ts` | — | — | — | — | — | `test:lifetime-ledger` |
 | `referral_os_reachability` | read-surface | page `referrals` | A | `page.tsx` +1 | — | — | — | — | — | `test:referral-os-reachability` |
 | `referral_status_vocabulary` | read-surface | action `actions/referrals/referral-actions.ts` (+1) | — | `referral-status.ts` | — | — | — | — | — | `test:referral-consolidation` |
+| `referred_person_lead_until_direct_contact` | read-surface | action `actions/referrals/referral-actions.ts` (+1) | — | `referred-person.ts` | — | — | — | — | — | `test:referred-person` |
 | `relationship_health` | read-surface | cron `api/cron/proactive-intelligence` (+3) | — | `relationship-health.ts` | — | — | — | — | — | `test:relationship-health` |
 | `vendor_review_moderation` | read-surface | action `actions/vendor-marketplace.ts` (+1) | — | `vendor-review-moderation.ts` | — | — | — | — | — | `test:vendor-review` |
 | `referral_appreciation` | partial (no closure) | cron `api/cron/proactive-intelligence` (+1) | — | `referral-appreciation.ts` | agent_client_messages | 104 reader(s) | — | — | — | `test:referral-appreciation` |
@@ -500,7 +501,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `topic_claim_office_scope` | guard-only | — | — | — | — | — | — | — | — | `test:topic-claim-scope` |
 | `trend_rights_and_source_independence_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zd1` |
 
-## Asset Manager (`asset_manager`) — 120 domains
+## Asset Manager (`asset_manager`) — 123 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -511,10 +512,10 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `client_documents` | loop-complete | cron `api/cron/ads-manager-sweep` (+1) | G | `ad-outcome-loop.ts` +11 | ai_video_projects, listing_media, marketing_assets +3 | 258 reader(s) | ✓ | — | — | `test:asset-production` |
 | `custom_video_archetypes` | loop-complete | action `actions/custom-video.ts` | A | `custom-video.ts` +9 | ai_video_projects, asset_manager_actions, asset_persona_renders +3 | 183 reader(s) | — | ✓ | ✓ | `test:custom-video-archetypes` |
 | `design_studio_in_the_one_command_center` | loop-complete | action `actions/marketing-studio.ts` | A | `marketing-studio.ts` +2 | campaign_calendar, marketing_asset_qr_links, marketing_assets +3 | 54 reader(s) | ✓ | — | ✓ | `test:wave159-s` |
-| `did_webhook` | loop-complete | cron `api/cron/poll-did-avatars` (+1) | — | `avatar-completion.ts` +2 | agent_avatar_assets, agent_voice_profiles, notifications | 138 reader(s) | ✓ | — | — | `test:did-webhook` |
+| `did_webhook` | loop-complete | cron `api/cron/poll-did-avatars` (+1) | — | `avatar-completion.ts` +2 | agent_avatar_assets, agent_voice_profiles, notifications | 139 reader(s) | ✓ | — | — | `test:did-webhook` |
 | `dual_portal` | loop-complete | reactor `lib/kernel/event-reactor.ts` (+1) | — | `dual-intent-linker.ts` +1 | contacts, journey_states, portal_access_logs | 609 reader(s) | ✓ | — | — | `test:dual-portal` |
 | `expressive_video_loop` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | AEGR | `seller-update-reel-producer.ts` +12 | ad_manager_actions, ai_isa_activities, ai_video_projects +15 | 971 reader(s) | ✓ | — | — | `test:partners-meeting-reel` |
-| `face_render_seam` | loop-complete | cron `api/cron/health-check` (+1) | R | `SimliFaceSession.tsx` +8 | agent_avatar_assets, api_response_logs, live_agent_sessions | 34 reader(s) | — | ✓ | — | `test:face-render-seam` |
+| `face_render_seam` | loop-complete | cron `api/cron/health-check` (+1) | R | `SimliFaceSession.tsx` +8 | agent_avatar_assets, api_response_logs, live_agent_sessions | 35 reader(s) | — | ✓ | — | `test:face-render-seam` |
 | `media_intelligence` | loop-complete | cron `api/cron/ad-performance-sync` (+1) | GR | `ad-performance-ingest.ts` +7 | ad_campaigns, ad_performance, ai_tool_usage +4 | 182 reader(s) | ✓ | — | ✓ | `test:media-intelligence` |
 | `mls_ads_cuts` | loop-complete | action `actions/listing-video.ts` | — | `listing-video.ts` +13 | ai_video_projects, blog_posts, listing_media +4 | 272 reader(s) | ✓ | ✓ | — | `test:mls-ads-cuts` |
 | `multilingual_reels` | loop-complete | action `actions/contacts.ts` | ADGR | `contacts.ts` +21 | activities, agent_intro_videos, ai_message_drafts +19 | 949 reader(s) | ✓ | ✓ | ✓ | `test:multilingual-reel` |
@@ -524,11 +525,11 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `render_queue_recovery` | loop-complete | cron `api/cron/composition-render-queue` (+1) | G | `index.ts` +4 | remotion_composition_renders, remotion_compositions | 41 reader(s) | ✓ | ✓ | — | `test:render-queue-recovery` |
 | `section_render` | loop-complete | cron `api/cron/presentation-section-drip` (+1) | DR | `customer-facing-guard.ts` +1 | listing_presentations, notifications, presentation_sections | 113 reader(s) | ✓ | — | — | `test:section-render` |
 | `shared_image_library` | loop-complete | cron `api/cron/billing-dunning` (+1) | — | `video-create-client.tsx` +4 | ai_video_projects, notifications, platform_dunning_events +2 | 228 reader(s) | ✓ | ✓ | — | `test:platform-ops` |
-| `simli_receipts_provider_billing_and_the_xara_decision` | loop-complete | action `actions/agent-deactivation.ts` (+1) | — | `voice-consent.ts` | agent_avatar_assets, agent_voice_consents, narration_cache +1 | 88 reader(s) | ✓ | — | — | `test:wave159-m` |
+| `simli_receipts_provider_billing_and_the_xara_decision` | loop-complete | action `actions/agent-deactivation.ts` (+1) | — | `voice-consent.ts` | agent_avatar_assets, agent_voice_consents, narration_cache +1 | 89 reader(s) | ✓ | — | — | `test:wave159-m` |
 | `situational_reel_vocabulary` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EG | `contact-sources.ts` +2 | ad_manager_actions, ai_isa_activities, ai_video_projects +12 | 961 reader(s) | ✓ | — | — | `test:situational-reel-vocabulary` |
 | `tv_spot` | loop-complete | cron `api/cron/director-reel-render` (+1) | P | `vibe-ctv.ts` +9 | ad_campaigns, ai_video_projects, approval_items | 142 reader(s) | ✓ | — | — | `test:tv-spot` |
-| `twin_lifecycle` | loop-complete | cron `api/cron/did-result-url-rehost-sweep` (+1) | — | `result-url-rehost-sweep.ts` | agent_avatar_assets, agent_voice_profiles, ai_video_projects | 147 reader(s) | — | ✓ | — | `test:twin-lifecycle` |
-| `vendor_media_rehost` | loop-complete | action `actions/external-services.ts` | AR | `external-services.ts` +5 | agent_avatar_assets, agent_voice_profiles, notifications | 138 reader(s) | ✓ | — | — | `test:public-bucket-egress` |
+| `twin_lifecycle` | loop-complete | cron `api/cron/did-result-url-rehost-sweep` (+1) | — | `result-url-rehost-sweep.ts` | agent_avatar_assets, agent_voice_profiles, ai_video_projects | 148 reader(s) | — | ✓ | — | `test:twin-lifecycle` |
+| `vendor_media_rehost` | loop-complete | action `actions/external-services.ts` | AR | `external-services.ts` +5 | agent_avatar_assets, agent_voice_profiles, notifications | 139 reader(s) | ✓ | — | — | `test:public-bucket-egress` |
 | `vercel_blob_retired` | loop-complete | action `actions/documents.ts` | AR | `documents.ts` | activities, client_documents, compliance_checks +2 | 158 reader(s) | ✓ | — | — | `test:vercel-blob-retired` |
 | `video_finish_spec` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | AEGR | `seller-update-reel-producer.ts` +12 | ad_manager_actions, ai_isa_activities, ai_video_projects +15 | 971 reader(s) | ✓ | — | — | `test:partners-meeting-reel` |
 | `video_hook_window` | loop-complete | cron `api/cron/composition-render-queue` (+1) | — | `composition-geometry.ts` +6 | notifications, remotion_composition_renders, remotion_compositions | 119 reader(s) | ✓ | — | — | `test:video-hook-window` |
@@ -569,6 +570,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `section_narration` | read-surface | page `portal/listing-plan/[id]` (+1) | — | `customer-facing-guard.ts` +1 | — | — | — | ✓ | — | `test:section-narration` |
 | `speech_route_single_metering` | read-surface | action `actions/phone-provisioning.ts` (+1) | — | `speech-route.ts` | — | — | — | — | — | `test:wave157-g` |
 | `topic_video_cadence` | read-surface | action `actions/video/topic-video-cadence.ts` | — | `topic-video-cadence.ts` +3 | — | — | — | — | — | `test:topic-video-cadence` |
+| `twin_consent_stock_presenter_one_twilio_form_vt` | read-surface | cron `api/cron/approval-push` (+2) | — | `avatar-consent-gate.ts` | — | — | — | — | — | `test:wave159-vt` |
 | `twin_greeting` | read-surface | cron `api/cron/poll-did-avatars` (+1) | — | `agent-presenter.ts` +1 | — | — | — | — | — | `test:did-integration` |
 | `video_assembly_timeline` | read-surface | cron `api/cron/director-reel-render` (+1) | — | `composition-geometry.ts` +10 | — | — | — | — | — | `test:video-assembly` |
 | `video_broll` | read-surface | route `api/internal/remotion/render-just-listed` (+1) | — | `body-visual-model.ts` +1 | — | — | — | — | — | `test:video-broll` |
@@ -590,14 +592,14 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `capture_dns_pin` | partial (no closure) | cron `api/cron/marketing-image-regen` (+1) | — | `screenshot-capture.ts` +1 | marketing_assets | 29 reader(s) | — | — | — | `test:capture-dns-pin` |
 | `content_contract` | partial (no closure) | cron `api/cron/director-reel-render` (+1) | — | `explainer-diagram.ts` +5 | presentation_sections, remotion_composition_renders | 47 reader(s) | — | — | — | `test:content-contract` |
 | `content_studio` | partial (no closure) | cron `api/cron/brokerage-intelligence-mine` (+1) | — | `content-studio.ts` +1 | ai_video_projects | 101 reader(s) | — | — | — | `test:content-studio` |
-| `did_agent_presenter` | partial (no closure) | cron `api/cron/did-agent-sync` (+1) | — | `agent-presenter.ts` +2 | agent_avatar_assets, agent_voice_profiles | 55 reader(s) | — | — | — | `test:did-integration` |
-| `did_egress_gateway` | partial (no closure) | cron `api/cron/did-agent-sync` (+1) | R | `agents.ts` +2 | agent_avatar_assets, agent_voice_profiles | 55 reader(s) | — | — | — | `test:did-egress` |
+| `did_agent_presenter` | partial (no closure) | cron `api/cron/did-agent-sync` (+1) | — | `agent-presenter.ts` +2 | agent_avatar_assets, agent_voice_profiles | 56 reader(s) | — | — | — | `test:did-integration` |
+| `did_egress_gateway` | partial (no closure) | cron `api/cron/did-agent-sync` (+1) | R | `agents.ts` +2 | agent_avatar_assets, agent_voice_profiles | 56 reader(s) | — | — | — | `test:did-egress` |
 | `format_learning` | partial (no closure) | cron `api/cron/brokerage-intelligence-mine` (+1) | — | `format-learning.ts` +1 | ai_video_projects | 101 reader(s) | — | — | — | `test:format-learning` |
 | `geo_reel_autopublish` | partial (no closure) | cron `api/cron/geo-reel-autopublish` (+1) | — | `publish-video-landing.ts` +1 | ai_video_projects, remotion_composition_renders | 127 reader(s) | — | — | — | `test:geo-reel-pages` |
 | `hook_ab` | partial (no closure) | cron `api/cron/brokerage-intelligence-mine` (+1) | — | `format-learning.ts` +1 | ai_video_projects | 101 reader(s) | — | — | — | `test:hook-ab` |
 | `narration_orchestrator` | partial (no closure) | cron `api/cron/presentation-section-drip` (+2) | — | `section-narration-orchestrator.ts` | remotion_composition_renders | 40 reader(s) | — | — | — | `test:narration-orchestrator` |
 | `podcast_episode_audio` | partial (no closure) | cron `api/cron/listing-promo-hybrid-composite` (+1) | — | `episode-audio-spec.ts` +3 | podcast_distribution_log | 2 reader(s) | — | — | — | `test:podcast-episode-audio` |
-| `public_website_agent` | partial (no closure) | cron `api/cron/did-agent-sync` (+1) | — | `agents.ts` +1 | agent_avatar_assets, agent_voice_profiles | 55 reader(s) | — | — | — | `test:public-agent` |
+| `public_website_agent` | partial (no closure) | cron `api/cron/did-agent-sync` (+1) | — | `agents.ts` +1 | agent_avatar_assets, agent_voice_profiles | 56 reader(s) | — | — | — | `test:public-agent` |
 | `remotion_asset_math_simulator` | partial (no closure) | cron `api/cron/composition-render-queue` (+1) | R | `composition-geometry.ts` +10 | remotion_composition_renders, remotion_compositions | 41 reader(s) | — | — | — | `test:remotion-asset-math` |
 | `screenshot_capture` | partial (no closure) | cron `lib/kernel/cron-dispatch.ts` | — | `screenshot-capture.ts` +10 | marketing_assets | 29 reader(s) | — | — | — | `test:screenshot-capture` |
 | `topic_pool_video` | partial (no closure) | cron `api/cron/director-reel-render` (+1) | — | `topic-bank.ts` +4 | ai_video_projects, content_topic_bank | 120 reader(s) | — | — | — | `test:topic-pool-video` |
@@ -618,6 +620,8 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `real_video_pipeline_rendition_contract_and_authorized_voice` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-v` |
 | `review_repairs_studio_command_center_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zrc` |
 | `running_app_design_studio_fd` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fd` |
+| `running_app_studio_gallery_presentation_fq2` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fq2` |
+| `running_app_video_twin_ads_phone_r4` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-r4` |
 | `saved_scripts_reach_the_render_wizard` | guard-only | — | — | — | — | — | — | — | — | `test:sweep` |
 | `template_gallery_in_the_app_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qt` |
 | `trifold_and_print_contract_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zt` |
@@ -625,7 +629,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `video_surface_consolidation` | guard-only | — | — | — | — | — | — | — | — | `test:video-surface-consolidation` |
 | `voice_clone_lifecycle` | guard-only | — | — | — | — | — | — | — | — | `test:voice-clone-lifecycle` |
 
-## Ads Manager (`ads_manager`) — 15 domains
+## Ads Manager (`ads_manager`) — 16 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -644,6 +648,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `ad_creative_consent` | partial (no closure) | cron `api/cron/ads-manager-sweep` (+1) | P | `ad-creative-engine.ts` +2 | ad_campaigns, ad_creative_variations, ad_lead_form_legal_content +1 | 63 reader(s) | — | — | — | `test:ad-creative-consent` |
 | `lifetime_audience_promotion` | partial (no closure) | cron `api/cron/audience-sync-runner` (+1) | — | `audience-sync.ts` | audience_members | 2 reader(s) | — | — | — | `test:lifetime-audience` |
 | `lookalike_audience` | partial (no closure) | cron `api/cron/lookalike-audience` (+1) | — | `lookalike-audience.ts` | ad_campaigns, lead_scraping_keywords | 39 reader(s) | — | — | — | `test:lookalike` |
+| `live_vocabularies_ads_predictions_ai_sender_fxv` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fxv` |
 
 ## AI ISA (`ai_isa`) — 104 domains
 
@@ -754,7 +759,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `office_chat_and_kb_recall` | guard-only | — | — | — | — | — | — | — | — | `test:knowledge-lead-wiring` |
 | `spend_lead_and_portal_doors_use_the_one_gate` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-f3` |
 
-## Data Steward (`data_steward`) — 546 domains
+## Data Steward (`data_steward`) — 548 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -871,7 +876,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `parent_child_graph` | loop-complete | cron `api/cron/source-conversion-learning` (+1) | P | `exceptions-first.ts` +4 | activities, audit_log, client_friendly_updates +13 | 1256 reader(s) | ✓ | ✓ | ✓ | `test:parent-child-graph` |
 | `permit_prelisting_intent_lane` | loop-complete | cron `api/cron/lead-scraping` | GR | `route.ts` +58 | agent_credentials, agentic_invocation_log, api_response_logs +10 | 132 reader(s) | ✓ | ✓ | — | `test:scrapers` |
 | `person_identity` | loop-complete | action `actions/lead-intelligence.ts` | R | `lead-intelligence.ts` +6 | activities, ai_message_drafts, behavioral_signals +17 | 769 reader(s) | ✓ | — | — | `test:person-identity` |
-| `platform_live_agent` | loop-complete | cron `api/cron/connector-health` (+1) | D | `embed-widget.tsx` +13 | agent_avatar_assets, agent_voice_profiles, platform_reception_calls +1 | 77 reader(s) | ✓ | ✓ | — | `test:platform-live-agent` |
+| `platform_live_agent` | loop-complete | cron `api/cron/connector-health` (+1) | D | `embed-widget.tsx` +13 | agent_avatar_assets, agent_voice_profiles, platform_reception_calls +1 | 78 reader(s) | ✓ | ✓ | — | `test:platform-live-agent` |
 | `platform_prospect_funnel` | loop-complete | action `actions/superadmin/platform-growth.ts` | ADGR | `platform-growth.ts` +15 | calendar_events, notifications, open_house_rsvp_tracking +5 | 202 reader(s) | ✓ | ✓ | — | `test:platform-prospect-funnel` |
 | `platform_reception` | loop-complete | cron `api/cron/ai-callback-dispatch` (+1) | AR | `call-intelligence.ts` +12 | activities, call_analyses, call_whisper_logs +7 | 333 reader(s) | ✓ | ✓ | — | `test:voice-lane` |
 | `platform_saas_operations` | loop-complete | cron `api/cron/lead-scraping` (+1) | AGR | `missions.ts` +2 | mission_events, missions, notifications | 95 reader(s) | ✓ | ✓ | ✓ | `test:saas-operations` |
@@ -934,7 +939,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `support_sla_csat` | loop-complete | cron `api/cron/billing-dunning` (+1) | — | `dunning.ts` +3 | notifications, platform_dunning_events, subscriptions +1 | 133 reader(s) | ✓ | ✓ | — | `test:platform-ops` |
 | `support_ticket_loop` | loop-complete | cron `api/cron/platform-sentinel` (+1) | GR | `support-sla.ts` +2 | notifications, support_ticket_messages, support_tickets | 99 reader(s) | ✓ | ✓ | — | `test:capability-closure` |
 | `swallowed_refusal_census` | loop-complete | action `actions/admin/invitations.ts` (+1) | — | `users.ts` +1 | agent_commission_profiles, agent_onboarding, agents +8 | 1457 reader(s) | ✓ | ✓ | — | `test:swallowed-refusal-census` |
-| `tenant_config_reads` | loop-complete | cron `api/cron/publish-newsletters` (+1) | — | `brand-voice.ts` +3 | compliance_events | 15 reader(s) | ✓ | — | — | `test:tenant-config-reads` |
+| `tenant_config_reads` | loop-complete | cron `api/cron/director-reel-render` (+1) | — | `brand-voice.ts` +3 | compliance_events | 15 reader(s) | ✓ | — | — | `test:tenant-config-reads` |
 | `tenant_connections_hub` | loop-complete | cron `api/cron/credential-refresh` (+1) | — | `zoom.ts` +3 | notifications, platform_credentials, social_media_accounts | 173 reader(s) | ✓ | — | — | `test:crm-pull` |
 | `tenant_creation` | loop-complete | cron `api/cron/onboarding-health` (+1) | — | `resolve-user-role.ts` +2 | agent_commission_profiles, agent_onboarding, agents +5 | 1126 reader(s) | ✓ | ✓ | — | `test:tenant-creation` |
 | `tenant_facing_copy` | loop-complete | action `actions/tenant-connections.ts` | GR | `tenant-connections.ts` +5 | notifications, platform_credentials, support_tickets | 150 reader(s) | ✓ | ✓ | — | `test:tenant-facing-copy` |
@@ -1265,7 +1270,9 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `retrospective_capability_maturity_audit` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-za` |
 | `rls_public_grant` | guard-only | — | — | — | — | — | — | — | — | `test:rls-public-grant` |
 | `round_y_review_identity_and_tenancy` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yra` |
+| `running_app_command_center_briefing_fq13` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-r1-fq13` |
 | `running_app_followups_fl` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fl` |
+| `running_app_onboarding_comms_portals_s7` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-r5-s7` |
 | `running_app_people_roles_coordinator_compliance_support_fi` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fi` |
 | `running_app_review_c_followups_fp2` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fp2` |
 | `schema_cache_provenance` | guard-only | — | — | — | — | — | — | — | — | `test:schema-cache-drift` |
@@ -1383,7 +1390,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `round_y_review_coaching_and_knowledge` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yrd` |
 | `running_app_coaching_academy_videos_support_fq6` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fq6` |
 
-## Compliance Officer (`compliance_officer`) — 137 domains
+## Compliance Officer (`compliance_officer`) — 139 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1453,7 +1460,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `video_script_compliance_escalation` | loop-complete | action `actions/video/create-video-project.ts` | A | `create-video-project.ts` +2 | ai_video_projects, video_scripts_library | 105 reader(s) | — | ✓ | — | `test:video-script-compliance-lane` |
 | `video_script_prohibited_phrase_first` | loop-complete | action `actions/compliance-phrases.ts` | A | `compliance-phrases.ts` +7 | ai_video_projects, prohibited_phrases, seller_updates +2 | 111 reader(s) | — | ✓ | — | `test:script-compliance-first` |
 | `wave155_e2e_canaries` | loop-complete | cron `api/cron/content-intel-apify` (+1) | AEP | `quiz.ts` +10 | agent_badges, circle_tactic_shares, content_topic_bank +6 | 241 reader(s) | ✓ | — | ✓ | `test:wave155-e2e-canaries` |
-| `wave155_security_p0` | loop-complete | action `actions/admin/run-scrape-test.ts` | AD | `run-scrape-test.ts` +14 | agent_mentor_relationships, agent_voice_profiles, ai_agent_templates +10 | 130 reader(s) | ✓ | ✓ | ✓ | `test:wave155-security-p0` |
+| `wave155_security_p0` | loop-complete | action `actions/admin/run-scrape-test.ts` | AD | `run-scrape-test.ts` +14 | agent_mentor_relationships, agent_voice_profiles, ai_agent_templates +10 | 131 reader(s) | ✓ | ✓ | ✓ | `test:wave155-security-p0` |
 | `workflow_intake_door_consolidation` | loop-complete | action `actions/voice-assistant/draft-offer-from-voice.ts` | — | `draft-offer-from-voice.ts` +4 | documents, tasks, voice_commands +1 | 122 reader(s) | ✓ | — | — | `test:opposite-missing` |
 | `writerless_gate_reads` | loop-complete | cron `api/cron/earnings-rollup` (+1) | — | `cap-progress.ts` +1 | activities, agent_cap_tracking, agent_commissions +4 | 154 reader(s) | ✓ | — | — | `test:writerless-gate` |
 | `ai_disclosure_export` | read-surface | route `api/admin/compliance/ai-disclosures/export` | — | `route.ts` +1 | — | — | — | — | — | `test:ai-disclosure-export` |
@@ -1522,10 +1529,12 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `round_y_review_consent_voice_marketing` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yrb` |
 | `route_manifest_and_shared_shell_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qu0` |
 | `running_app_command_center_by_role_fa` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fa` |
+| `running_app_preview_fixtures_fx` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fx` |
+| `running_app_shell_sh` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-sh` |
 | `staff_admin_support_doors_reach_and_platform_role` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-a4` |
 | `website_acknowledgment_cookie_choices_and_phone_is_not_consent` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-e1` |
 
-## Finance Manager (`finance_manager`) — 112 domains
+## Finance Manager (`finance_manager`) — 113 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1636,6 +1645,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `commission_dispute` | guard-only | — | — | — | — | — | — | — | — | `test:commission-dispute` |
 | `earned_commission_survives_a_tenant_change` | guard-only | — | — | — | — | — | — | — | — | `test:wave157-e-commission` |
 | `running_app_agent_home_and_coaching_fb` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fb` |
+| `running_app_books_compliance_coordinator_settings_fq5` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-r3-fq5` |
 | `running_app_financials_academy_videos_support_fg` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fg` |
 | `running_app_one_billing_vocabulary_fq7` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fq7` |
 | `running_app_platform_directory_and_billing_fj` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fj` |
@@ -1656,7 +1666,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `continuity_receipts` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1043 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
 | `cron_decision_door` | loop-complete | cron `api/cron/buyer-reel-deliver` | A | `route.ts` +7 | cron_execution_logs, cron_health_snapshot, platform_settings | 24 reader(s) | ✓ | ✓ | — | `test:cron-decision-door` |
 | `cron_status_vocabulary` | loop-complete | cron `lib/kernel/cron-dispatch.ts` | — | `cron-kernel.ts` +5 | cron_execution_logs, cron_health_snapshot | 8 reader(s) | ✓ | — | — | `test:cron-status-vocabulary` |
-| `did_agent_sync` | loop-complete | cron `lib/kernel/cron-dispatch.ts` | — | `connector-gateway.ts` +5 | agent_avatar_assets, agent_voice_profiles, api_response_logs | 59 reader(s) | — | ✓ | — | `test:did-live-agent` |
+| `did_agent_sync` | loop-complete | cron `lib/kernel/cron-dispatch.ts` | — | `connector-gateway.ts` +5 | agent_avatar_assets, agent_voice_profiles, api_response_logs | 60 reader(s) | — | ✓ | — | `test:did-live-agent` |
 | `exception_center` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1043 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
 | `exceptions_first_interface` | loop-complete | cron `api/cron/ads-manager-sweep` (+1) | P | `ad-manager.ts` +2 | ad_campaigns, ad_manager_actions, users | 780 reader(s) | ✓ | ✓ | ✓ | `test:exceptions-first` |
 | `executive_mission_controller` | loop-complete | cron `api/cron/lead-scraping` (+1) | ADGR | `app-capability-registry.ts` +6 | mission_events, missions, notifications +1 | 100 reader(s) | ✓ | ✓ | ✓ | `test:mission-controller` |
