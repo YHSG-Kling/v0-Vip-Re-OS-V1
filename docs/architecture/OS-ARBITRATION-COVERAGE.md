@@ -44,8 +44,8 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | contract step (A1) | existing component (live code) |
 |---|---|
 | OBSERVE (triggers) | `dispatchDueCrons` @ lib/kernel/cron-dispatch.ts:429 · `emitKernelEvent` @ lib/kernel/emit.ts:155 · `publishManagerSignal` @ lib/kernel/manager-signals.ts:71 · `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:340 |
-| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3726 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
-| BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3711 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
+| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3728 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
+| BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3713 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
 | CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:108 · `approverFor` @ lib/kernel/approval-authority.ts:137 |
 | COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1897 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
 | EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:430 · `dispatchSms` @ lib/providers/dispatch.ts:431 · `callConnector` @ lib/agentic-os/connector-gateway.ts:312 |
@@ -64,10 +64,10 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | P6 marketing · content · channels · ads | 1022 | 1009 | 0 | 2 |
 | P7 listings · shopping agent · MLS / IDX | 555 | 551 | 0 | 2 |
 | P8 offers · transactions · documents · closing | 1001 | 992 | 0 | 1 |
-| P9 commission · settlement · brokerage finance | 504 | 495 | 0 | 6 |
+| P9 commission · settlement · brokerage finance | 519 | 510 | 0 | 6 |
 | P10 recruiting · gamification · support · ops | 1037 | 1009 | 0 | 7 |
 
-Unclassified rows (no plane matcher): 234.
+Unclassified rows (no plane matcher): 233.
 
 ## 4. The A7.1 surfaces
 
@@ -79,7 +79,7 @@ Unclassified rows (no plane matcher): 234.
 | Platform provider fabric | 253 | 247 | 0 | 3 | `server_action:app/actions/ai-calendar-management.ts#syncCalendar` @ app/actions/ai-calendar-management.ts:935 |
 | Platform security | 416 | 399 | 0 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
 | Kernel supervisor / mission board | 162 | 154 | 0 | 8 | `manager_signal:mission_escalated` @ lib/kernel/signal-registry.ts:34 |
-| Manager-to-manager bus | 929 | 921 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
+| Manager-to-manager bus | 933 | 925 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
 | Cron / scheduling / watchers | 285 | 282 | 0 | 3 | `cron:/api/cron/marketing-agent-weekly` @ app/api/cron/marketing-agent-weekly/route.ts:33 |
 | Natural-language and voice command | 323 | 319 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:887 |
 | Raw external research | 56 | 48 | 0 | 8 | `capability:vendor:web_research` @ vendor manifest (buildFullActionManifest) |
@@ -108,7 +108,7 @@ Unclassified rows (no plane matcher): 234.
 | Brokerage finance | 108 | 106 | 0 | 2 | `http:/api/accounting/sync` @ app/api/accounting/sync/route.ts:26 |
 | ROI and budgets | 26 | 25 | 0 | 1 | `server_action:app/actions/phone-provisioning.ts#setTelephoneSpendCapAction` @ app/actions/phone-provisioning.ts:436 |
 | Gamification / Academy | 188 | 176 | 0 | 2 | `server_action:app/actions/academy.ts#addTemplateFeedback` @ app/actions/academy.ts:274 |
-| Recruitment / onboarding | 88 | 85 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
+| Recruitment / onboarding | 86 | 83 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
 | Sphere / lifetime / reviews | 135 | 131 | 0 | 0 | `kernel_event:anniversary_triggered` @ lib/kernel/event-fanout.ts:661 |
 | Support / education | 25 | 23 | 0 | 0 | `server_action:app/actions/knowledge/search.ts#backfillAllEmbeddings` @ app/actions/knowledge/search.ts:824 |
 | Operations and incidents | 656 | 648 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |

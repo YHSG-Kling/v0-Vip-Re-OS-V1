@@ -620,12 +620,18 @@ async function main() {
     const exLate = absent ? { r: null, threw: null as string | null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 } }, deps(PAST_WINDOW)))
     check("export NEGATIVE: a request from a different tenant's session, from another agent, or after the window is refused", exOther.r?.ok === false && exSomeoneElse.r?.ok === false && exLate.r?.ok === false, { exOther: exOther.r, exSomeoneElse: exSomeoneElse.r, exLate: exLate.r })
     const contactsBefore = JSON.stringify(T("contacts"))
-    const rel = absent ? { r: null, threw: null as string | null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["sphere_contacts", "authored_assets", "books"] }, deps(AFTER_P)))
-    const relAgain = absent ? { r: null, threw: null as string | null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["sphere_contacts", "authored_assets", "books"] }, deps(AFTER_P)))
+    // Wave 159 FX-A (owner, 2026-12-22, "Agent keeps them"): sphere contacts are the AGENT's now (custodian 'agent'), so the
+    // both-parties items are authored assets and books — the pin moved from three requests to two, and asking the brokerage to
+    // release sphere contacts is the REGRESSION CONTROL (the old rule's request is now refused: they are downloaded, not released).
+    const rel = absent ? { r: null, threw: null as string | null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["authored_assets", "books"] }, deps(AFTER_P)))
+    const relAgain = absent ? { r: null, threw: null as string | null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["authored_assets", "books"] }, deps(AFTER_P)))
     const relBad = absent ? { r: null, threw: null as string | null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["brokerage_contacts"] }, deps(AFTER_P)))
-    check("release: the both-parties items become THREE recorded requests to the brokerage (tasks), repeated asks add none, and nothing is copied",
-      rel.r?.requested === 3 && relAgain.r?.requested === 0 && relAgain.r?.already === 3 && T("tasks").filter((t) => t.brokerage_id === B1 && t.source === "sponsor_conversion_release_request").length === 3 && JSON.stringify(T("contacts")) === contactsBefore, { rel: rel.r, relAgain: relAgain.r })
+    const relOld = absent ? { r: null, threw: null as string | null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["sphere_contacts"] }, deps(AFTER_P)))
+    check("release: the both-parties items become TWO recorded requests to the brokerage (tasks), repeated asks add none, and nothing is copied",
+      rel.r?.requested === 2 && relAgain.r?.requested === 0 && relAgain.r?.already === 2 && T("tasks").filter((t) => t.brokerage_id === B1 && t.source === "sponsor_conversion_release_request").length === 2 && JSON.stringify(T("contacts")) === contactsBefore, { rel: rel.r, relAgain: relAgain.r })
     check("release NEGATIVE: a brokerage-controlled item (brokerage contacts) cannot be requested as portable", relBad.r?.ok === false && relBad.r.code === "not_releasable", relBad.r)
+    check("release REGRESSION CONTROL (old rule: sphere contacts needed the brokerage's release): asking for them is now refused as not_releasable and says they are already the person's — no task filed",
+      relOld.r?.ok === false && relOld.r.code === "not_releasable" && /already yours/.test(relOld.r.error ?? "") && T("tasks").filter((t) => t.brokerage_id === B1 && t.source === "sponsor_conversion_release_request").length === 2, relOld.r)
     mem = saveMem; G.__E.mem = mem
   }
 

@@ -9,7 +9,7 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 ## 1. Denominators
 
 - Capabilities annotated: **71**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 236. Sampled call sites re-read: 305 (+ 9 plane sites).
-- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1634**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
+- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1635**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
 - Acceptance map: **269** rows (W159 75 · OC 60 · G159 134). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
 - OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3225 — working 3099 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2854.
 - Proof ownership baseline: 0 unowned proofs.
@@ -56,7 +56,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 | 156 | 21 | 4 | 0 |
 | 157 | 22 | 6 | 0 |
 | 158 | 12 | 1 | 0 |
-| 159 | 124 | 17 | 0 |
+| 159 | 126 | 17 | 0 |
 | < 137 (dependencies) | 251 | 1 | 0 |
 
 ## 4. Capabilities by wave band
@@ -493,7 +493,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE157-FINAL-REPORT.md + owner sheet + DIRECTIVE §11.1 row 157 (157E).
 - Registry ids: `md:earned_commission_survives_a_tenant_change`, `md:sponsor_cancel_self_pay_conversion`, `md:departing_agent_deal_mobility`. Proofs (derived): `test:wave157-e-commission`, `test:wave157-e`, `test:wave158-a`.
 - Chain: deactivation → issueSponsorConversionOffers → respond / activate → settlement route (brokeragePayoutRoute).
-- Evidence (re-read every run): `lib/kernel/sponsor-conversion.ts:591` defines `issueSponsorConversionOffers`; `app/actions/agent-deactivation.ts:120` calls `issueSponsorConversionOffers`; `lib/commission/settlement-ledger.ts:292` defines `brokeragePayoutRoute`; `lib/kernel/financial.ts:1552` calls `brokeragePayoutRoute`.
+- Evidence (re-read every run): `lib/kernel/sponsor-conversion.ts:610` defines `issueSponsorConversionOffers`; `app/actions/agent-deactivation.ts:121` calls `issueSponsorConversionOffers`; `lib/commission/settlement-ledger.ts:292` defines `brokeragePayoutRoute`; `lib/kernel/financial.ts:1552` calls `brokeragePayoutRoute`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Deterministic; complete.
 
 **`closing_gifts`** — Closing gifts by tenant policy, handed off at the final walkthrough.
