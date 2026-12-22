@@ -55,7 +55,7 @@ export function QuarterlyReviewCard({ review, pulse }: { review: QuarterlyReview
  *  Ortega — each: 1 overdue task; …"), so five identical sentences never read as a template (wave 159 round QZ, lane FR-A — the
  *  review, owner: "Who needs a hand this week lists five agents with the same line, word for word"). Order: the pulse's own
  *  ranking (the first agent of each group decides where the group sits). */
-export function groupPulse(pulse: readonly PulseEntry[]): Array<{ key: string; names: string[]; reasons: string[] }> {
+function groupPulse(pulse: readonly PulseEntry[]): Array<{ key: string; names: string[]; reasons: string[] }> {
   const groups = new Map<string, { key: string; names: string[]; reasons: string[] }>()
   for (const p of pulse) {
     const k = p.reasons.join("; ")
@@ -69,7 +69,7 @@ export function groupPulse(pulse: readonly PulseEntry[]): Array<{ key: string; n
 const nameList = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`)
 
 /** The pulse lines — shared by the quarterly review and the Command Center's "Your agents" card (one rendering, one grouping). */
-export function AgentPulseLines({ pulse, className }: { pulse: readonly PulseEntry[]; className?: string }) {
+function AgentPulseLines({ pulse, className }: { pulse: readonly PulseEntry[]; className?: string }) {
   return (
     <ul className={className}>
       {groupPulse(pulse).map((g) => (
