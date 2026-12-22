@@ -70,9 +70,20 @@ function MetricTile({ metric }: { metric: SmarterMetric }) {
     metric.unit === "score" ? metric.thisWeek.toFixed(0) :
     String(metric.thisWeek)
 
+  // A count that fell to ZERO says what that means in words, never "0 ↘ -100%" (wave 159 round QZ, lane FR-A — the review:
+  // "Call coaching insights 0 ↘ -100%" carries no information).
+  if (metric.unit === "count" && metric.thisWeek === 0) {
+    return (
+      <div className="bg-white/60 rounded p-2 border border-purple-100" data-smarter-zero="">
+        <p className="text-xs text-muted-foreground line-clamp-1">{metric.label}</p>
+        <p className="mt-0.5 text-sm text-foreground">{metric.insight || "None this week"}</p>
+      </div>
+    )
+  }
+
   return (
     <div className="bg-white/60 rounded p-2 border border-purple-100">
-      <p className="text-[11px] text-muted-foreground line-clamp-1">{metric.label}</p>
+      <p className="text-xs text-muted-foreground line-clamp-1">{metric.label}</p>
       <div className="flex items-baseline gap-2 mt-0.5">
         <span className="text-lg font-semibold">{formatted}</span>
         <span className={`text-xs flex items-center gap-0.5 ${trendColor}`}>

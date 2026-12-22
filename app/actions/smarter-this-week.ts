@@ -345,7 +345,7 @@ async function getCoachingInsightsMetric(
     trend: classifyTrend(delta),
     unit: "count",
     insight: thisWeek === 0
-      ? "No new call coaching insights this week"
+      ? "No calls analyzed this week"
       : `${thisWeek} actionable insight${thisWeek === 1 ? "" : "s"} from your calls this week`,
   }
 }

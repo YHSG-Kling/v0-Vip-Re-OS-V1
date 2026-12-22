@@ -773,6 +773,11 @@ ${JSON.stringify(dataSnapshot, null, 2)}`
         // When the task has no description, say WHEN it is due — "Task requires attention" said nothing (wave 159 round QZ,
         // fix lane FQ1). The overdue test is the one tasksOverdue above counts by.
         context: t.description || taskDueWords(t.due_date, today),
+        // The task itself is the one-click path (wave 159 round QZ, lane FR-A — the review: the "Next best action" card for an
+        // overdue task had no button). buildAgentPriorityCtas turns this into "Complete task" → /dashboard/tasks/{id}.
+        entity_type: "task",
+        entity_id: t.id,
+        action_type: "complete_task",
       })) as PriorityAction[],
       // No market line is invented when the AI could not write one (wave 159 round QZ, lane R1): the constant "Review your
       // active pipeline for opportunities." printed as "Market pulse:" on the agent home beside the real Market Pulse card —

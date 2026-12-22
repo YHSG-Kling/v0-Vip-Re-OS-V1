@@ -199,7 +199,7 @@ const ACT_AS_HREF = "/dashboard/superadmin/brokerages"
 // it as cards (decisionRailFor `delegated`). These lines are for the moment when none waiting is theirs.
 const REVIEW_LINE: Readonly<Record<string, string>> = {
   compliance_officer: "Nothing waiting is yours to decide right now — a client message in the offices you cover appears here as a card. You correct other work on its own page; payment stays with a broker or the brokerage owner.",
-  team_lead: "Nothing your teams have waiting is yours to decide right now — a client message of one of your agents appears here as a card.",
+  team_lead: "Nothing your team has waiting is yours to decide right now — a client message of one of your agents appears here as a card.",
   broker_admin: "Nothing in your offices is yours to decide right now — a client message there appears here as a card.",
   agent: "Nothing waiting on your work is yours to decide right now — a message to one of your own clients appears here as a card.",
 }
@@ -374,6 +374,25 @@ export interface ExceptionsFirstPanelProps {
   setup?: SetupLead | null
   /** The setup checklist itself (CriticalSetupMeter), placed as the first card under the hero. */
   setupCard?: ReactNode
+  /** One suggested next step for a hero with nothing ranked (wave 159 round QZ, lane FR-A — the review, team lead: "the hero
+   *  offers no next step at all"): the agent of this seat's own scope who most needs a hand (the adoption pulse), as a link. */
+  suggestion?: HeroSuggestion | null
+}
+
+/** A suggested next step for an empty hero — words and a link, never a decision. */
+export interface HeroSuggestion { title: string; why: string; href: string; label: string }
+
+/** PURE — an area's label inside a sentence: the first letter lowered unless the word is an acronym ("OS health incidents",
+ *  never "oS health incidents" — wave 159 round QZ, lane FR-A). */
+function inSentence(label: string): string {
+  return /^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)
+}
+
+/** PURE — how many things need the person: each ranked item counts what it stands for (a "2 approvals past the SLA" row is two),
+ *  so the lead sentence, the Needs-you figure and the decision rail count the same work (wave 159 round QZ, lane FR-A — the
+ *  review: "1 item needs you" and NEEDS YOU 1 beside "Decisions for you 2" and "2 approvals past the SLA"). */
+export function needsYouCount(exceptions: ReadonlyArray<Pick<RankedException, "count">>): number {
+  return exceptions.reduce((n, x) => n + Math.max(1, x.count), 0)
 }
 
 /** The tenant's unfinished setup, as the hero says it (wave 159 round QZ, fix lane FQ1 — the owner's empty tenant read "ALL CLEAR
@@ -401,9 +420,10 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
+  const needsYou = needsYouCount(exceptions)
   const top = exceptions[0] ?? null
   const money = exceptions.filter((x) => x.exposureCents !== null)
   const moneyCents = money.reduce((s, x) => s + (x.exposureCents ?? 0), 0)
@@ -441,16 +461,16 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
   const headline = !view
     ? "Your priorities could not be ranked right now."
     : scopeUnchecked
-      ? `The exception checks cover the whole brokerage, not one ${level.toLowerCase()}, so nothing in this view is counted as clear. Your own pages are linked below.`
+      ? `These checks look at the whole brokerage, so they cannot clear one ${level.toLowerCase()} yet. Your own pages are linked below.`
       : nothingChecked
         ? `${activitySentence} No exception area could be checked in this view, so nothing here is counted as clear.`
         : setup && exceptions.length === 0
           ? `${activitySentence} Your setup is ${setup.done} of ${setup.total} done — finish it first.`
-          : `${activitySentence} ${needsYouSentence(exceptions.length)}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}${withheld.length ? ` ${withheld.length === 1 ? "One area was" : `${withheld.length} areas were`} not checked${forThisScope}.` : ""}`
+          : `${activitySentence} ${needsYouSentence(needsYou)}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}${withheld.length ? ` ${withheld.length === 1 ? "One area was" : `${withheld.length} areas were`} not checked${forThisScope}.` : ""}`
   const usablePages = (workspaces && !workspaces.platform ? workspaces.tiles : []).slice(0, 4)
 
   const stats: Array<{ label: string; value: string; hint: string }> = [
-    { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : exceptions.length.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : "Ranked by urgency" },
+    { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : needsYou.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : "Ranked by urgency" },
     { label: "Money at risk", value: money.length ? usd(moneyCents) : "Not measured", hint: money.length ? `Across ${pluralize(money.length, "item")} that ${money.length === 1 ? "carries" : "carry"} a dollar figure` : "No item here carries a dollar figure" },
     { label: "Oldest waiting", value: waitingFor(oldest, now) ?? (exceptions.length ? "Unknown" : "Nothing waiting"), hint: oldest ? "Since it first needed a person" : "No waiting time recorded" },
     { label: "Handled automatically", value: handled === null ? "Unknown" : handled.toLocaleString("en-US"), hint: handled === null ? "The count is not available" : `Actions ${when}` },
@@ -475,7 +495,9 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           <p className="mt-4 max-w-2xl text-body leading-relaxed text-muted-foreground" role="status">{headline}</p>
         </div>
         <div className="flex min-w-0 flex-col items-start gap-1 sm:ml-auto sm:items-end">
-          <p className="inline-flex min-h-touch max-w-full items-center gap-2 rounded-full border border-border bg-card px-4 text-sm text-foreground shadow-panel">
+          {/* A plain label below sm (wave 159 round QZ, lane FR-A — at 390 the full-width bordered pill read as a disabled input);
+              the pill from sm up. It is text, never a control. */}
+          <p className="inline-flex max-w-full items-center gap-2 text-sm text-foreground sm:min-h-touch sm:rounded-full sm:border sm:border-border sm:bg-card sm:px-4 sm:shadow-panel">
             <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-vip-champagne" />
             <span className="font-semibold">{role.label}</span>
             <span aria-hidden="true" className="text-muted-foreground">·</span>
@@ -559,7 +581,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 {!view
                   ? "The ranking could not be built for this load. The approval queue and the managers' work below still show what is waiting."
                   : scopeUnchecked
-                    ? `The ${pluralize(withheld.length, "area")} this page ranks — ${withheld.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(", ")} — each cover${withheld.length === 1 ? "s" : ""} the whole brokerage, so ${withheld.length === 1 ? "it is" : "they are"} not checked for ${shape === "team" ? "one team" : "one office"} and nothing here is counted as clear. ${usablePages.length ? "Start with your own work:" : "Your own work is on the pages in your menu."}`
+                    ? `The ${pluralize(withheld.length, "area")} this page ranks — ${withheld.map((c) => inSentence(c.label)).join(", ")} — each cover${withheld.length === 1 ? "s" : ""} the whole brokerage, so ${withheld.length === 1 ? "it is" : "they are"} not checked for ${shape === "team" ? "one team" : "one office"} and nothing here is counted as clear. ${usablePages.length ? "Start with your own work:" : "Your own work is on the pages in your menu."}`
                     : nothingChecked
                       ? areaCount
                         ? `None of the ${pluralize(areaCount, "exception area")} could be read for this view, so none is counted as clear. Each one below says why.`
@@ -577,6 +599,15 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                       ))}
                     </ul>
                   )}
+                </div>
+              )}
+              {/* Nothing ranked is not "nothing to do": the one suggested next step from this seat's own scope (the agent who most
+                  needs a hand), as a link — never a decision (wave 159 round QZ, lane FR-A). */}
+              {suggestion && view && !scopeUnchecked && (
+                <div className="mt-4 rounded-2xl border border-border bg-background p-4" data-hero-suggestion="">
+                  <p className="text-sm font-semibold text-foreground">Suggested next: {suggestion.title}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">{suggestion.why}</p>
+                  <a href={suggestion.href} className={`mt-3 inline-flex min-h-touch items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground ${FOCUS_RING}`}>{suggestion.label}<span aria-hidden="true">→</span></a>
                 </div>
               )}
               {queueWaiting !== null && queueWaiting > 0 && (
@@ -745,7 +776,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 ))}
               </ul>
               <p className="mt-2 text-caption text-muted-foreground">
-                Counted: every action your people and the AI managers took through the governed record for this {view.scope === "team" ? "team" : "brokerage"}, {when}.
+                Counted: every action your people and the AI managers took through the governed record for this {view.scope === "team" ? "team" : view.scope === "narrow" ? "view (its own contacts and listings)" : "brokerage"}, {when}.
                 {a?.status === "counted" && a.blindSpots.length > 0 ? ` Not every action is counted: ${pluralize(a.blindSpots.length, "known gap")} (see the standup below).` : ""}
               </p>
               <p className="mt-1 text-caption text-muted-foreground">The managers&apos; standup is below, collapsed.</p>
@@ -817,6 +848,16 @@ function youLine(g: { you: { may: boolean; why: string; within?: string | null }
   return `You may not decide this — ${why}.${g.askWho ? ` Ask ${g.askWho}.` : ""}`
 }
 
+/** PURE — "It would go to", said so it cannot read as contradicting "You" (wave 159 round QZ, lane FR-A — the review, office
+ *  broker: "You may decide this for clients in your office" beside "It would go to: Dana Whitfield (owner)", with no reason the
+ *  broker could act on). The general question names no client, so the one selection picks the seat that covers the WHOLE
+ *  brokerage; when the viewer decides it for part of the brokerage, the line says that the pick is for a client outside it. */
+function goesToLine(g: { decidedBy: string | null; you: { may: boolean; within?: string | null } }): string {
+  if (!g.decidedBy) return ""
+  if (g.you.may || !g.you.within) return g.decidedBy
+  return `${g.decidedBy} — no client is named here, so it goes to the seat that covers the whole brokerage. For ${g.you.within}, you may decide it yourself.`
+}
+
 /** The people list is the viewer's LENS as the server resolved it (inspectDecisionAuthority → inspectorLens): everyone for a
  *  tenant-wide seat; an office broker's own office, a team lead's own team, each plus whom its decisions go up to; nobody when
  *  the lens could not be resolved (fail closed, said once). */
@@ -873,7 +914,7 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             <div><dt className="text-xs text-muted-foreground">Who decides</dt><dd className="text-foreground">{g.who}</dd></div>
             <div><dt className="text-xs text-muted-foreground">You</dt><dd className="text-foreground" data-you={g.you.may ? "yes" : g.you.within ? "within" : "no"}>{youLine(g)}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">It would go to</dt><dd className="text-foreground">{g.decidedBy ?? "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">It would go to</dt><dd className="text-foreground" data-goes-to={g.you.within && g.decidedBy ? "within" : undefined}>{g.decidedBy ? goesToLine(g) : "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
             <div><dt className="text-xs text-muted-foreground">Why</dt><dd className="text-foreground">{g.reason.charAt(0).toUpperCase() + g.reason.slice(1)}.</dd></div>
             <div><dt className="text-xs text-muted-foreground">The AI ISA and other machines</dt><dd className="text-foreground">{g.machine}</dd></div>
             <div><dt className="text-xs text-muted-foreground">Where it is decided</dt><dd className="text-foreground">{g.door}</dd></div>

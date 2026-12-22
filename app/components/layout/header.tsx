@@ -64,7 +64,12 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
   const roles = userContext?.roles as readonly string[] | undefined
   const transactions = findTransactionsNavItem(navigation?.sidebarItems)
   const page = shellPageContext(pathname, navigation?.sidebarItems ?? [], roles, badgeCounts?.pending_approvals ?? null)
-  const chip = navScopeChip(badgeCounts ? scope ?? null : { kind: 'unknown', narrowed: true }, roles, { scope: scopeName })
+  // No chip until the badge route has ANSWERED (wave 159 round QZ, lane FR-A — the review: the same agent's newsletters page read
+  // an amber "Access not confirmed" at 390 and "Your own work" at 1440, the owner's Command Center read it at every width, while
+  // their data was on screen: the shot was taken while the route was still resolving). Still resolving is not "unconfirmed":
+  // the chip says nothing until the scope is known, and the menu stays fail-closed meanwhile (app-shell.tsx scopeNavigation).
+  // A route that answered with a refused scope still reads "Access not confirmed" (navScopeChip, unchanged).
+  const chip = badgeCounts ? navScopeChip(scope ?? null, roles, { scope: scopeName }) : null
   // The page's name (wave 159 round QZ, lane SH — SH1): its own menu's words, else its name in the one route → label source
   // (navigation-config.ts pageTitleFor, through shellPageContext) — a refused page reads its own name, not "Workspace".
   const current = page.title ?? page.crumbs[page.crumbs.length - 1]?.label

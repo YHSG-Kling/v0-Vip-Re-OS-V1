@@ -363,23 +363,36 @@ async function resolveScopedEntities(
   supabase: ReturnType<typeof createServiceClient>,
   scope: EgressScope,
   brokerageId: string,
-): Promise<{ contactIds: string[]; listingIds: string[] }> {
+): Promise<{ contactIds: string[]; listingIds: string[]; owners: ScopedOwners }> {
   // WAVE 150 (lane 150DAC, C34): a hierarchy scope may admit SEVERAL offices / teams (scope.locationIds /
   // scope.teamIds); a refused read narrows to nothing (fail closed — the empty list filters to NO_MATCH_UUID).
-  const ids = (cs: { data: unknown; error: { message: string } | null }, ls: { data: unknown; error: { message: string } | null }) => {
+  // WAVE 159 round QZ (lane FR-A): the scope's AGENTS too (agents.id + their users.id) — the owners of the content this scope
+  // may see (a team agent's newsletter is the team's work, though no team contact or listing names it). A refused agents
+  // read owns nobody.
+  const NOBODY: ScopedOwners = { agentIds: [], userIds: [] }
+  const ownersOf = (as: { data: unknown; error: { message: string } | null }): ScopedOwners => {
+    if (as.error) {
+      console.error(`[command-center] scoped agents read refused — no agent's content is shown for this scope: ${as.error.message}`)
+      return NOBODY
+    }
+    const rows = (as.data ?? []) as Array<{ id: string; user_id: string | null }>
+    return { agentIds: rows.map((r) => r.id), userIds: rows.map((r) => r.user_id).filter((u): u is string => !!u) }
+  }
+  const ids = (cs: { data: unknown; error: { message: string } | null }, ls: { data: unknown; error: { message: string } | null }, as: { data: unknown; error: { message: string } | null }) => {
     if (cs.error || ls.error) {
       console.error(`[command-center] scoped entity read refused — showing nothing for this scope: ${(cs.error ?? ls.error)!.message}`)
-      return { contactIds: [], listingIds: [] }
+      return { contactIds: [], listingIds: [], owners: NOBODY }
     }
-    return { contactIds: ((cs.data ?? []) as any[]).map((r) => r.id), listingIds: ((ls.data ?? []) as any[]).map((r) => r.id) }
+    return { contactIds: ((cs.data ?? []) as any[]).map((r) => r.id), listingIds: ((ls.data ?? []) as any[]).map((r) => r.id), owners: ownersOf(as) }
   }
   if (scope.kind === "location" && scope.locationId) {
     const offices = scope.locationIds?.length ? scope.locationIds : [scope.locationId]
-    const [cs, ls] = await Promise.all([
+    const [cs, ls, as] = await Promise.all([
       supabase.from("contacts").select("id").eq("brokerage_id", brokerageId).in("location_id", offices),
       supabase.from("listings").select("id").eq("brokerage_id", brokerageId).in("location_id", offices),
+      supabase.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).in("location_id", offices),
     ])
-    return ids(cs, ls)
+    return ids(cs, ls, as)
   }
   if (scope.kind === "team" && scope.teamId) {
     const teams = scope.teamIds?.length ? scope.teamIds : [scope.teamId]
@@ -392,13 +405,16 @@ async function resolveScopedEntities(
     const slice = await resolveTeamSliceContactScope(supabase, { brokerageId, teamIds: teams })
     if (!slice.ok) {
       console.error(`[command-center] team roster read refused — showing nothing for this scope: ${slice.reason}`)
-      return { contactIds: [], listingIds: [] }
+      return { contactIds: [], listingIds: [], owners: NOBODY }
     }
-    const [cs, ls] = await Promise.all([
+    // The team's agents are the ONE precedence rule's (slice.scope.agentIds — the agents on a led team NOW).
+    const teamAgentIds = slice.scope.kind === "team" ? slice.scope.agentIds : []
+    const [cs, ls, as] = await Promise.all([
       supabase.from("contacts").select("id").eq("brokerage_id", brokerageId).or(teamContactOrFilter(slice.scope) ?? `id.eq.${NO_MATCH_UUID}`),
       supabase.from("listings").select("id").eq("brokerage_id", brokerageId).in("team_id", teams),
+      supabase.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).in("id", teamAgentIds.length ? teamAgentIds : [NO_MATCH_UUID]),
     ])
-    return ids(cs, ls)
+    return ids(cs, ls, as)
   }
   if (scope.kind === "agent" && scope.agentUserId) {
     // scope.agentUserId is a USER id; map it to this brokerage's agent row(s), then
@@ -406,15 +422,19 @@ async function resolveScopedEntities(
     const { data: agentRows } = await supabase
       .from("agents").select("id").eq("brokerage_id", brokerageId).eq("user_id", scope.agentUserId)
     const agentIds = (agentRows ?? []).map((r: any) => r.id)
-    if (agentIds.length === 0) return { contactIds: [], listingIds: [] }
+    if (agentIds.length === 0) return { contactIds: [], listingIds: [], owners: NOBODY }
     const [cs, ls] = await Promise.all([
       supabase.from("contacts").select("id").eq("brokerage_id", brokerageId).in("agent_id", agentIds),
       supabase.from("listings").select("id").eq("brokerage_id", brokerageId).in("agent_id", agentIds),
     ])
-    return { contactIds: (cs.data ?? []).map((r: any) => r.id), listingIds: (ls.data ?? []).map((r: any) => r.id) }
+    return { contactIds: (cs.data ?? []).map((r: any) => r.id), listingIds: (ls.data ?? []).map((r: any) => r.id), owners: { agentIds, userIds: [scope.agentUserId] } }
   }
-  return { contactIds: [], listingIds: [] }
+  return { contactIds: [], listingIds: [], owners: NOBODY }
 }
+
+/** The agents a team / office / agent scope covers — agents.id and their users.id — the owners its content approvals are cut to
+ *  (lib/kernel/approval-sources.ts loadContentApprovalActions `owners`). */
+interface ScopedOwners { agentIds: string[]; userIds: string[] }
 
 /**
  * THE ONE BUILDER of the brokerage twin snapshot (brokerage-twin guard M2). Loads the twin's seam modules
@@ -458,8 +478,10 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
   let sessionIdFilter: string[] | null = null
   let contactIdFilter: string[] | null = null
   let scopedEntityIds: string[] | null = null
+  let scopedOwners: ScopedOwners | null = null
   if (entityScoped && brokerageId) {
-    const { contactIds, listingIds } = await resolveScopedEntities(supabase, scope!, brokerageId)
+    const { contactIds, listingIds, owners } = await resolveScopedEntities(supabase, scope!, brokerageId)
+    scopedOwners = owners
     scopedEntityIds = [...contactIds, ...listingIds]
     contactIdFilter = contactIds.length ? contactIds : [NO_MATCH_UUID]
     const entityIds = [...contactIds, ...listingIds]
@@ -521,11 +543,16 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
   // send/publish cron only ships the 'approved' value, so a pending row cannot
   // reach a consumer.
   const now = new Date()
-  // Content approvals (social / email / direct-mail) are brokerage-level marketing,
-  // not tied to one agent's book — withheld from a team/agent scope.
+  // Content approvals (social / email / direct-mail …): the whole queue for a brokerage-wide viewer. A team / office / agent
+  // scope sees the items its OWN agents own (wave 159 round QZ, lane FR-A — the review: a team lead's board read "Waiting on
+  // someone else: 0" while their agent Jordan Reyes's newsletter had waited 9 days in the owner's queue). Cut by the owner
+  // column each content table carries (approval-sources.ts CONTENT_OWNER — the same column the decision door crosses to the
+  // reach rule); an item with no owner column stays the tenant-wide seat's (fail closed). No resolved agents → nothing.
   const contentPromise = brokerageWide
     ? loadContentApprovalActions(supabase, { scope: tenant, limit, now })
-    : Promise.resolve([] as Awaited<ReturnType<typeof loadContentApprovalActions>>)
+    : scopedOwners && (scopedOwners.agentIds.length || scopedOwners.userIds.length)
+      ? loadContentApprovalActions(supabase, { scope: tenant, limit, now, owners: scopedOwners })
+      : Promise.resolve([] as Awaited<ReturnType<typeof loadContentApprovalActions>>)
 
   // Deal-critical managers' proposed client messages (seller/buyer updates) awaiting
   // human approval — nothing reaches a client until released here.

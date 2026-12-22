@@ -71,9 +71,11 @@ export function GlobalSearch() {
         onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}
         placeholder="Search records…"
         title="Search contacts, listings, leads and transactions you can see"
-        className="h-9 w-full rounded-md border border-gray-200 bg-gray-100 pl-8 pr-10 text-sm text-gray-900 placeholder:text-gray-600"
+        className="h-9 w-full rounded-md border border-gray-200 bg-gray-100 pl-8 pr-2 text-sm text-gray-900 placeholder:text-gray-600 xl:pr-10"
       />
-      <span className="pointer-events-none absolute right-2 top-2.5 text-xs text-gray-600" aria-hidden>⌘K</span>
+      {/* The ⌘K hint waits for the wider box (from 1280px): at 768 it took the room the placeholder needed and the box read
+          "Search record" (wave 159 round QZ, lane FR-A). The palette's own button and the help popover still say ⌘K. */}
+      <span className="pointer-events-none absolute right-2 top-2.5 hidden text-xs text-gray-600 xl:inline" aria-hidden>⌘K</span>
       {open && query.trim().length >= 2 && (
         <div id="global-record-search-results" role="listbox" aria-busy={busy}
           className="absolute z-50 mt-1 max-h-96 w-full overflow-y-auto rounded-md border border-gray-200 bg-white p-2 text-sm shadow-lg">

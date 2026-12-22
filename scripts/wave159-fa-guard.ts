@@ -420,7 +420,9 @@ async function main() {
     const office = (q: number) => (PanelEF && narrow ? plainText(render(h(PanelEF, { view: narrow, shape: "office_broker", scopeLabel: "Harbor Office", now: new Date("2026-12-16T00:00:00Z"), workspaces: ws, queueWaiting: q }))) : "")
     const empty = office(0), waiting = office(2)
     check("FA7 NEGATIVE with nothing to decide, no \"Open the approval queue\"; no \"could not be read\" beside \"not shown\"; no \"Unknown\" tiles — one plain sentence and the seat's own pages",
-      /The exception checks cover the whole brokerage, not one office, so nothing in this view is counted as clear/.test(empty) && !/Open the approval queue/.test(empty) && !/could not be read/.test(empty) && !/\bUnknown\b/.test(empty) && /Deals/.test(empty), empty.slice(0, 600))
+      // PIN MOVED, RULE KEPT (wave 159 round QZ, lane FR-A — the review asked for this plainer sentence): still one sentence
+      // saying the checks are brokerage-wide and clear nothing for one office.
+      /These checks look at the whole brokerage, so they cannot clear one office yet\./.test(empty) && !/Open the approval queue/.test(empty) && !/could not be read/.test(empty) && !/\bUnknown\b/.test(empty) && /Deals/.test(empty), empty.slice(0, 600))
     check("FA7 POSITIVE (control) with decisions waiting, the queue door is offered and says how many", /Open the approval queue \(2 decisions waiting\)/.test(waiting), waiting.slice(0, 300))
   }
 
