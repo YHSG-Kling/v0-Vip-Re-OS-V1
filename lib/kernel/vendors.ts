@@ -332,10 +332,10 @@ export async function loadVendorWorkspace(
   ] = await Promise.all([
     supabase
       .from("vendors")
-      .select("id, name, email, phone, website, category, notes, rating, brokerage_id")
+      .select("id, name, email, phone, website, category, notes, brokerage_id")
       .or(`brokerage_id.eq.${brokerageId},brokerage_id.is.null`)
-      .order("rating", { ascending: false, nullsFirst: false })
-      .limit(limit),
+      .order("name")
+      .limit(1000),
     supabase
       .from("vendor_assignments")
       .select(`
@@ -353,7 +353,7 @@ export async function loadVendorWorkspace(
         id, vendor_id, transaction_id, listing_id, contact_id, brokerage_id,
         service_type, scheduled_date, cost, status, booked_by, completed_at,
         agent_rating, notes,
-        vendors ( id, name, category, rating ),
+        vendors ( id, name, category ),
         transactions ( id, property_address )
       `)
       .eq("brokerage_id", brokerageId)
@@ -362,16 +362,16 @@ export async function loadVendorWorkspace(
     // ONE vendor table since m355 — curation lives on these rows.
     supabase
       .from("vendors")
-      .select("id, name, category, phone, email, website, notes, rating, brokerage_id")
+      .select("id, name, category, phone, email, website, notes, brokerage_id")
       .eq("brokerage_id", brokerageId)
-      .order("rating", { ascending: false, nullsFirst: false }),
+      .order("name"),
     supabase
       .from("vendor_bookings")
       .select(`
         id, vendor_id, transaction_id, listing_id, brokerage_id,
         service_type, scheduled_date, cost, status, completed_at,
         agent_rating, notes,
-        vendors ( id, name, category, rating ),
+        vendors ( id, name, category ),
         transactions ( id, property_address )
       `)
       .eq("brokerage_id", brokerageId)
@@ -381,14 +381,19 @@ export async function loadVendorWorkspace(
       .limit(20),
   ])
 
+  // TOMBSTONE: these reads selected and ordered by vendors.rating. Survivor: withReviewRatings / withEmbeddedReviewRatings
+  // (lib/kernel/vendor-rating-governance.ts) — the star and the order come from the vendor_ratings review rollup, in memory.
+  const { withReviewRatings, withEmbeddedReviewRatings, byReviewRating } = await import("@/lib/kernel/vendor-rating-governance")
+  const rate = async (rows: any) => (await withReviewRatings(supabase, brokerageId, rows as Array<{ id: string }> | null)).sort(byReviewRating)
+
   return {
     success: true,
     data: {
-      vendors:        (vendorsRes.data ?? []) as VendorRow[],
+      vendors:        (await rate(vendorsRes.data)).slice(0, limit) as unknown as VendorRow[],
       assignments:    (assignmentsRes.data ?? []) as unknown as VendorAssignmentRow[],
-      recentBookings: (bookingsRes.data ?? []) as unknown as VendorBookingRow[],
-      directory:      (directoryRes.data ?? []) as VendorDirectoryRow[],
-      pendingRatings: (pendingRes.data ?? []) as unknown as VendorBookingRow[],
+      recentBookings: (await withEmbeddedReviewRatings(supabase, brokerageId, bookingsRes.data, "vendors")) as VendorBookingRow[],
+      directory:      (await rate(directoryRes.data)) as unknown as VendorDirectoryRow[],
+      pendingRatings: (await withEmbeddedReviewRatings(supabase, brokerageId, pendingRes.data, "vendors")) as VendorBookingRow[],
     },
   }
 }
@@ -1004,15 +1009,15 @@ export async function loadPartnerDirectory(
     // ONE vendor table since m355 — curation lives on these rows.
     supabase
       .from("vendors")
-      .select("id, name, category, phone, email, website, notes, rating, brokerage_id")
+      .select("id, name, category, phone, email, website, notes, brokerage_id")
       .eq("brokerage_id", brokerageId)
-      .order("rating", { ascending: false, nullsFirst: false }),
+      .order("name"),
     supabase
       .from("vendors")
-      .select("id, name, email, phone, website, category, notes, rating, brokerage_id")
+      .select("id, name, email, phone, website, category, notes, brokerage_id")
       .eq("brokerage_id", brokerageId)
-      .order("rating", { ascending: false, nullsFirst: false })
-      .limit(50),
+      .order("name")
+      .limit(1000),
     supabase
       .from("referral_partners")
       // No contact_name/contact_email/contact_phone/status columns: name→company_name,
@@ -1022,11 +1027,15 @@ export async function loadPartnerDirectory(
       .order("partner_name"),
   ])
 
+  // TOMBSTONE: both vendors reads ordered by vendors.rating; survivor lib/kernel/vendor-rating-governance.ts withReviewRatings.
+  const { withReviewRatings, byReviewRating } = await import("@/lib/kernel/vendor-rating-governance")
+  const rate = async (rows: any) => (await withReviewRatings(supabase, brokerageId, rows as Array<{ id: string }> | null)).sort(byReviewRating)
+
   return {
     success: true,
     data: {
-      directory:        (directoryRes.data ?? []) as VendorDirectoryRow[],
-      preferredVendors: (preferredRes.data ?? []) as VendorRow[],
+      directory:        (await rate(directoryRes.data)) as unknown as VendorDirectoryRow[],
+      preferredVendors: (await rate(preferredRes.data)).slice(0, 50) as unknown as VendorRow[],
       referralPartners: (referralRes.data ?? []) as ReferralPartnerRow[],
     },
   }

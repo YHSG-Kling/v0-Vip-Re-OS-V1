@@ -40,12 +40,14 @@ async function gatherVendorSignals(svc: Svc, brokerageId: string): Promise<Map<s
 
   // Rating aggregates (authoritative bookings count + rating live here).
   const { data: ratings } = await svc.from("vendor_ratings")
-    .select("vendor_id, avg_agent_rating, avg_client_rating, five_star_count, total_bookings")
+    .select("vendor_id, avg_agent_rating, avg_client_rating, review_avg, five_star_count, total_bookings")
     .eq("brokerage_id", brokerageId).limit(2000)
   for (const r of (ratings ?? []) as any[]) {
     const s = bump(r.vendor_id)
     const rs = [r.avg_agent_rating, r.avg_client_rating].filter((x) => typeof x === "number" && x > 0)
     s.avgRating = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null
+    // No booking rating → the approved-review average (same rollup row). TOMBSTONE: the fallback was vendors.rating.
+    if (s.avgRating == null && typeof r.review_avg === "number" && r.review_avg > 0) s.avgRating = r.review_avg
     s.totalBookings = typeof r.total_bookings === "number" ? r.total_bookings : null
     s.fiveStarRatio = r.total_bookings > 0 && typeof r.five_star_count === "number" ? r.five_star_count / r.total_bookings : null
   }
@@ -72,7 +74,7 @@ export async function runVendorRecruitmentScout(
   const now = params.now ?? new Date()
 
   const { data: vendors } = await svc.from("vendors")
-    .select("id, name, category, rating, status")
+    .select("id, name, category, status")
     .eq("brokerage_id", params.brokerageId).limit(1000)
   if (!vendors || vendors.length === 0) return out
 
@@ -91,8 +93,6 @@ export async function runVendorRecruitmentScout(
   const signals = await gatherVendorSignals(svc, params.brokerageId)
   const enriched = candidates.map((v) => {
     const s = signals.get(v.id) ?? { totalBookings: null, totalSpend: null, avgRating: null, fiveStarRatio: null }
-    // Fall back to the vendor's own directory rating when no review aggregates exist (honest: still may be null).
-    if (s.avgRating == null && typeof v.rating === "number" && v.rating > 0) s.avgRating = v.rating
     return { id: v.id, name: v.name, category: v.category, ...s }
   })
 

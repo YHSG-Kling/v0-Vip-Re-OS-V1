@@ -14,7 +14,7 @@ interface PerformanceMetrics {
   totalJobs: number
   completedJobs: number
   completionRate: number
-  avgRating: number
+  avgRating: number | null
   onTimeRate: number
   thisMonth: number
   lastMonth: number
@@ -34,19 +34,21 @@ export function JobPerformancePanel({ vendorId }: JobPerformancePanelProps) {
         .select("id, status, created_at, completed_at, scheduled_date")
         .eq("vendor_id", vendorId)
 
-      // Get vendor rating
-      const { data: vendor } = await supabase
-        .from("vendors")
-        .select("rating")
-        .eq("id", vendorId)
+      // Get vendor rating — the vendor_ratings review rollup; null = not yet rated (never 0 stars).
+      // TOMBSTONE: read vendors.rating; survivor: the rollup (pattern of app/dashboard/vendors/page.tsx).
+      const { data: rollup } = await supabase
+        .from("vendor_ratings")
+        .select("review_avg, review_count")
+        .eq("vendor_id", vendorId)
         .maybeSingle()
+      const rating: number | null = rollup && Number(rollup.review_count) > 0 && Number(rollup.review_avg) > 0 ? Number(rollup.review_avg) : null
 
       if (!bookings) {
         setMetrics({
           totalJobs: 0,
           completedJobs: 0,
           completionRate: 0,
-          avgRating: vendor?.rating || 0,
+          avgRating: rating,
           onTimeRate: 0,
           thisMonth: 0,
           lastMonth: 0,
@@ -81,7 +83,7 @@ export function JobPerformancePanel({ vendorId }: JobPerformancePanelProps) {
         totalJobs,
         completedJobs,
         completionRate,
-        avgRating: vendor?.rating || 0,
+        avgRating: rating,
         onTimeRate,
         thisMonth,
         lastMonth,
@@ -124,7 +126,7 @@ export function JobPerformancePanel({ vendorId }: JobPerformancePanelProps) {
           <span className="text-sm font-medium">Your Rating</span>
           <div className="flex items-center gap-2">
             <Star className="h-4 w-4 fill-yellow-400 text-yellow-700" />
-            <span className="font-bold">{metrics.avgRating.toFixed(1)}</span>
+            <span className="font-bold">{metrics.avgRating?.toFixed(1) ?? "Not yet rated"}</span>
             <span className="text-sm text-muted-foreground">/ 5</span>
           </div>
         </div>

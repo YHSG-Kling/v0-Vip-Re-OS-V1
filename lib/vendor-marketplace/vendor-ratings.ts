@@ -17,8 +17,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 
 /**
  * Recompute the vendor_ratings aggregate row for one (vendor, brokerage) from
- * the vendor_bookings ratings, and mirror the agent average onto
- * vendors.rating. Callers pass the client whose privileges fit their door:
+ * the vendor_bookings ratings. Callers pass the client whose privileges fit their door:
  * session client for agent-side actions, service client for the portal action
  * (which gates on isContactSelf BEFORE calling — gate first, then service
  * client, per lib/kernel/manager-registry.ts).
@@ -95,20 +94,7 @@ export async function recalculateVendorRatingsCore(
     }
   }
 
-  // Also update the main vendors table rating. vendors.rating carries a CHECK
-  // (0 <= rating <= 5) — an out-of-range average is refused outright, and a
-  // silent write here kept the directory showing the previous star rating with
-  // no sign the recompute had been rejected.
-  if (avgAgentRating) {
-    const { error: ratingError } = await supabase
-      .from("vendors")
-      .update({ rating: avgAgentRating })
-      .eq("id", vendorId)
-    if (ratingError) {
-      console.error(
-        `[vendor-ratings] vendors.rating update REFUSED for vendor ${vendorId} (value ${avgAgentRating}):`,
-        ratingError.message,
-      )
-    }
-  }
+  // TOMBSTONE (wave 159, lane VR): this mirrored avgAgentRating onto vendors.rating. No reader is left on that column;
+  // the booking average lives in vendor_ratings.avg_agent_rating (upserted above) and the displayed star is
+  // lib/kernel/vendor-rating-governance.ts withReviewRatings.
 }

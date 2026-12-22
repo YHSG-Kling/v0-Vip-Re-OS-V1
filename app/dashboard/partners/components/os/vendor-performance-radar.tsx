@@ -12,10 +12,10 @@ interface VendorPerformanceRadarProps {
 
 interface VendorMetrics {
   totalVendors: number
-  avgRating: number
+  avgRating: number | null
   topPerformers: number
   underPerformers: number
-  byCategory: { category: string; count: number; avgRating: number }[]
+  byCategory: { category: string; count: number; avgRating: number | null }[]
 }
 
 export function VendorPerformanceRadar({ brokerageId }: VendorPerformanceRadarProps) {
@@ -27,16 +27,17 @@ export function VendorPerformanceRadar({ brokerageId }: VendorPerformanceRadarPr
       const supabase = createClient()
 
       // Get all active vendors
+      // TOMBSTONE: rating was vendors.rating; survivor: the vendor_ratings rollup (pattern of app/dashboard/vendors/page.tsx).
       const { data: vendors } = await supabase
         .from("vendors")
-        .select("id, category, rating, status")
+        .select("id, category, status")
         .eq("brokerage_id", brokerageId)
         .eq("status", "active")
 
       if (!vendors || vendors.length === 0) {
         setMetrics({
           totalVendors: 0,
-          avgRating: 0,
+          avgRating: null,
           topPerformers: 0,
           underPerformers: 0,
           byCategory: [],
@@ -45,29 +46,37 @@ export function VendorPerformanceRadar({ brokerageId }: VendorPerformanceRadarPr
         return
       }
 
-      // Calculate metrics
+      // Calculate metrics — over RATED vendors only: unrated is neither 0 stars nor an under-performer.
+      const { data: rollRows, error: rollErr } = await supabase
+        .from("vendor_ratings")
+        .select("vendor_id, review_avg, review_count")
+        .eq("brokerage_id", brokerageId)
+        .in("vendor_id", vendors.map((v: any) => v.id))
+      const ratingById = new Map<string, number>()
+      if (!rollErr) {
+        for (const r of (rollRows ?? []) as Array<{ vendor_id: string; review_avg: number | null; review_count: number | null }>) {
+          const avg = Number(r.review_avg)
+          if (avg > 0 && Number(r.review_count) > 0) ratingById.set(r.vendor_id, avg)
+        }
+      }
+      const mean = (xs: number[]) => (xs.length ? xs.reduce((x, y) => x + y, 0) / xs.length : null)
+      const ratingsOf = (rows: any[]) => rows.map((v) => ratingById.get(v.id)).filter((r): r is number => r != null)
+
       const totalVendors = vendors.length
-      const avgRating = vendors.reduce((sum: number, v: any) => sum + (v.rating || 0), 0) / totalVendors
-      const topPerformers = vendors.filter((v: any) => (v.rating || 0) >= 4).length
-      const underPerformers = vendors.filter((v: any) => (v.rating || 0) < 3).length
+      const rated = ratingsOf(vendors)
+      const avgRating = mean(rated)
+      const topPerformers = rated.filter((r) => r >= 4).length
+      const underPerformers = rated.filter((r) => r < 3).length
 
       // Group by category
-      const categoryMap = new Map<string, { count: number; totalRating: number }>()
+      const categoryMap = new Map<string, any[]>()
       vendors.forEach((v: any) => {
         const cat = v.category || "Other"
-        const existing = categoryMap.get(cat) || { count: 0, totalRating: 0 }
-        categoryMap.set(cat, {
-          count: existing.count + 1,
-          totalRating: existing.totalRating + (v.rating || 0),
-        })
+        categoryMap.set(cat, [...(categoryMap.get(cat) ?? []), v])
       })
 
       const byCategory = Array.from(categoryMap.entries())
-        .map(([category, data]) => ({
-          category,
-          count: data.count,
-          avgRating: data.totalRating / data.count,
-        }))
+        .map(([category, rows]) => ({ category, count: rows.length, avgRating: mean(ratingsOf(rows)) }))
         .sort((a, b) => b.count - a.count)
         .slice(0, 5)
 
@@ -125,7 +134,7 @@ export function VendorPerformanceRadar({ brokerageId }: VendorPerformanceRadarPr
           <span className="text-sm font-medium">Network Rating</span>
           <div className="flex items-center gap-2">
             <Star className="h-4 w-4 fill-yellow-400 text-yellow-700" />
-            <span className="font-bold">{metrics.avgRating.toFixed(1)}</span>
+            <span className="font-bold">{metrics.avgRating?.toFixed(1) ?? "Not yet rated"}</span>
             <span className="text-sm text-muted-foreground">/ 5</span>
           </div>
         </div>
@@ -161,7 +170,7 @@ export function VendorPerformanceRadar({ brokerageId }: VendorPerformanceRadarPr
               </div>
               <div className="flex items-center gap-1">
                 <Star className="h-3 w-3 fill-yellow-400 text-yellow-700" />
-                <span>{cat.avgRating.toFixed(1)}</span>
+                <span>{cat.avgRating?.toFixed(1) ?? "Not yet rated"}</span>
               </div>
             </div>
           ))}
