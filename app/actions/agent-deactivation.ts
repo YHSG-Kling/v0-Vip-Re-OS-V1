@@ -3,7 +3,8 @@
 // app/actions/agent-deactivation.ts
 // ─────────────────────────────────────────────────────────────────────────────
 // Admin user-management actions for deactivating an agent and consciously handling
-// their book (reassign to a successor / archive the agent's own contract book). Gated
+// their book (the brokerage's contacts and leads to a successor; the agent's own sourced
+// contacts and sphere partners HELD for them — owner, 2026-12-22, "Agent keeps them"). Gated
 // to brokerage admins/brokers — a regular agent can never reassign another agent's book.
 
 import { createServiceClient } from '@/lib/supabase/service'
@@ -97,12 +98,13 @@ export async function previewAgentDeactivation(
   return { ok: true, plan }
 }
 
-/** Execute the deactivation: reassign system book + leads + in-flight deals to the
- *  successor; reassign-or-archive the agent's own book per disposition; deactivate. */
+/** Execute the deactivation: reassign the brokerage's contacts + leads + in-flight deals to the successor; HOLD the agent's own
+ *  custody (their sourced contacts and sphere partners) for them — owner, 2026-12-22, "Agent keeps them"; deactivate.
+ *  `agentBookDisposition` is retired by that ruling: still accepted from older clients, never read. */
 export async function deactivateAgent(input: {
   agentId: string
   successorAgentId: string | null
-  agentBookDisposition: AgentBookDisposition
+  agentBookDisposition?: AgentBookDisposition
 }): Promise<{ ok: true; result: DeactivationResult } | { ok: false; reason: string }> {
   const auth = await requireAdmin()
   if (!auth.ok) return { ok: false, reason: auth.reason }
@@ -130,7 +132,6 @@ export async function deactivateAgent(input: {
     agentId: input.agentId,
     userId,
     successorAgentId: input.successorAgentId,
-    agentBookDisposition: input.agentBookDisposition,
     actorUserId: auth.actorUserId,
     revokeLikeness: await likenessRevocation(),
   })

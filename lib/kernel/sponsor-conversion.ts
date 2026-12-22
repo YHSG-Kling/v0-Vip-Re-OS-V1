@@ -48,6 +48,7 @@ import { PRODUCER_SEAT_ROLES, SEAT_OFF_STATUS, normalizeCatalogSeatLimit } from 
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES, TENANT_COMMERCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 import { SPONSOR_OFFER_LINK_PURPOSE, signPurposeToken, verifyPurposeToken } from "@/lib/security/secret-crypto"
+import { classifyContactOwnership, classifyPartnerCustody, isHeldForDepartedAgent } from "@/lib/agents/agent-deactivation"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Svc = any
@@ -96,8 +97,19 @@ export const SPONSOR_CONVERSION_ROUTES: Readonly<Record<SponsorConversionTouch, 
 // ── THE CUSTODY MATRIX (D14) — item by item ──────────────────────────────────────────────────────────────────────────────
 //
 // custodian: former_brokerage = stays with the brokerage that paid (it is the data controller / licensed supervisor);
-//            agent = the person's own; both_parties = moves only with the brokerage's written release AND the person's request
-//            (and, for a client record, the client's own consent).
+//            agent = the person's own; both_parties = moves only with the brokerage's written release AND the person's request.
+//
+// OWNER RULING (2026-12-22, verbatim): "Agent keeps them" — the answer to "When an agent leaves, do their sphere partners and
+// past clients go with them?", offered with the industry norm "the agent keeps their personal sphere and past clients; the
+// brokerage keeps its leads and the professional bench". So the contacts the agent SOURCED (sphere_contacts — their sphere AND
+// their own past clients: every contact_type a sourced contact can carry, lifetime_customer / buyer / seller / both, so past
+// clients need no row of their own) and their sphere PARTNERS (sphere_partners) are custodian 'agent': no brokerage release is
+// needed. The brokerage keeps brokerage_contacts, its leads and its professional partners. The limits that are LAW do not move:
+// deal files and signatures, communications (TCPA / CAN-SPAM evidence) and marketing consent (given under the old brokerage's
+// identity) stay; opt-outs TRAVEL with every moved person (copied, never dropped); the old brokerage keeps its own history row.
+// What the person takes is exactly identity + relationship + opt-outs (exportSponsorOwnItems) — never a consent row, a
+// communication or a deal document. Agent custody is HELD for them on departure, never handed to a successor
+// (lib/agents/agent-deactivation.ts executeAgentDeactivation).
 // cls: the transfer-rail class this item already carries (lib/kernel/brokerage-transfer.ts CHILD_TRANSFER_CLASSES).
 // moved_by_this_module: always false — conversion moves the SEAT, never a record. A whole brokerage CRM is never copied.
 
@@ -121,14 +133,15 @@ export interface SponsorCustodyItem {
 export const SPONSOR_CUSTODY_KEYS = [
   "brokerage_contacts", "sphere_contacts", "deal_uploads", "communications", "authored_assets", "client_calendar", "personal_calendar",
   "own_profile", "connected_calendar", "qr_codes", "books", "connected_accounts", "pending_deals", "earned_commissions", "opt_outs",
+  "sphere_partners", "professional_partners", "marketing_consent",
 ] as const
 export type SponsorCustodyKey = (typeof SPONSOR_CUSTODY_KEYS)[number]
 
 export const SPONSOR_CUSTODY_MATRIX: readonly SponsorCustodyItem[] = Object.freeze([
   { key: "brokerage_contacts", item: "Contacts the brokerage acquired (system-sourced leads, brokerage-assigned clients)", tables: ["contacts", "leads"], custodian: "former_brokerage", cls: "explicit_transfer",
     movesWhen: "never — the brokerage reassigns them to a successor agent (agent-deactivation); the departing seat keeps no access", retained: true, retention: "client relationship and consent evidence of the brokerage", moved_by_this_module: false },
-  { key: "sphere_contacts", item: "Contacts the agent personally sourced (their sphere — contacts.source_agent_id)", tables: ["contacts"], custodian: "both_parties", cls: "explicit_transfer",
-    movesWhen: "the person asks (a RECORDED release request to the brokerage), the brokerage releases them in writing AND each client consents; then they are re-created in the new account (opt-outs copied, never dropped)", retained: true, retention: "the brokerage keeps its own history of the relationship", moved_by_this_module: false },
+  { key: "sphere_contacts", item: "Contacts the agent personally sourced — their sphere and their own past clients (contacts.source_agent_id; any contact type)", tables: ["contacts"], custodian: "agent", cls: "explicit_transfer",
+    movesWhen: "the person's own (owner, 2026-12-22: \"Agent keeps them\") — no brokerage release; held for them on departure (never reassigned to a successor; a client with a deal in flight still moves with the deal) and downloadable by them during the window: identity, relationship and opt-outs only (opt-outs copied, never dropped) — never a consent record, a communication or a deal document; the new account records its own consent", retained: true, retention: "the brokerage keeps its own history row of the relationship", moved_by_this_module: false },
   { key: "deal_uploads", item: "Uploads tied to a client, listing or deal (documents, client documents)", tables: ["documents", "client_documents", "transaction_documents"], custodian: "former_brokerage", cls: "explicit_transfer",
     movesWhen: "only on an explicit, evidenced release (third-party PII and signatures)", retained: true, retention: "deal-file record retention binds the supervising brokerage", moved_by_this_module: false },
   { key: "communications", item: "Communications sent or received under the brokerage's identity", tables: ["communications", "email_sends", "messages"], custodian: "former_brokerage", cls: "historical_immutable",
@@ -154,7 +167,13 @@ export const SPONSOR_CUSTODY_MATRIX: readonly SponsorCustodyItem[] = Object.free
   { key: "earned_commissions", item: "Earned commissions", tables: ["commission_distributions", "agent_commissions"], custodian: "former_brokerage", cls: "not_transferable",
     movesWhen: "never — commission custody follows the executed agreements and the payout topology (lane 157F); a subscription or sponsor change never rewrites it", retained: true, retention: "financial records", moved_by_this_module: false },
   { key: "opt_outs", item: "Opt-outs and do-not-contact entries", tables: ["contact_suppression_list"], custodian: "former_brokerage", cls: "follows_parent",
-    movesWhen: "copied (never moved) alongside any released contact, so the new account is never more permissive", retained: true, retention: "the person's own request", moved_by_this_module: false },
+    movesWhen: "copied (never moved) with every person who goes with the agent — each sourced contact and sphere partner in the download carries its own — so the new account is never more permissive", retained: true, retention: "the person's own request", moved_by_this_module: false },
+  { key: "sphere_partners", item: "Sphere partners — the people the agent filed as their sphere (referral_partners of partner type 'sphere', agent_id = the agent)", tables: ["referral_partners"], custodian: "agent", cls: "explicit_transfer",
+    movesWhen: "the person's own (owner, 2026-12-22: \"Agent keeps them\") — no brokerage release; held for them on departure (inactive, never reassigned) and downloadable by them during the window: identity, relationship and opt-outs only", retained: true, retention: "the brokerage keeps its own history row of the partner", moved_by_this_module: false },
+  { key: "professional_partners", item: "Professional partners — lenders, inspectors, title, other agents (every referral_partners row of another partner type, whatever its agreement)", tables: ["referral_partners"], custodian: "former_brokerage", cls: "explicit_transfer",
+    movesWhen: "never — the brokerage keeps its professional bench; the departing seat keeps no access", retained: true, retention: "the brokerage's partner and referral-fee records", moved_by_this_module: false },
+  { key: "marketing_consent", item: "Marketing consent records (given under the brokerage's identity)", tables: ["contact_consent_events"], custodian: "former_brokerage", cls: "historical_immutable",
+    movesWhen: "never — consent was given to the former brokerage; a person who goes with the agent arrives with no consent beyond what the new account records itself", retained: true, retention: "consent evidence of the brokerage", moved_by_this_module: false },
 ]) as readonly SponsorCustodyItem[]
 
 /** PURE: what the offer says continues for the person vs what stays with the former brokerage. Derived from the matrix. */
@@ -850,9 +869,11 @@ async function custodyFacts(svc: Svc, sponsor: string, userId: string): Promise<
       if (error) return { openDealRoles, heldContacts, openLeads, queuedSends: 0, error: `deals read refused: ${error.message}` }
       openDealRoles += (data ?? []).length
     }
-    const { data: c, error: cErr } = await svc.from("contacts").select("id").eq("brokerage_id", sponsor).eq("agent_id", agentId).is("deleted_at", null)
+    // Only the BROKERAGE's contacts are reassignment work for the controller. The ones the agent sourced are the agent's own
+    // (owner, 2026-12-22, "Agent keeps them" — SPONSOR_CUSTODY_MATRIX sphere_contacts): held for them, never handed to a successor.
+    const { data: c, error: cErr } = await svc.from("contacts").select("id, source_agent_id").eq("brokerage_id", sponsor).eq("agent_id", agentId).is("deleted_at", null)
     if (cErr) return { openDealRoles, heldContacts, openLeads, queuedSends: 0, error: `contacts read refused: ${cErr.message}` }
-    heldContacts = (c ?? []).length
+    heldContacts = ((c ?? []) as Array<{ source_agent_id: string | null }>).filter((x) => classifyContactOwnership(x, { agentId, userId }) === "system_acquired").length
     const { data: l, error: lErr } = await svc.from("leads").select("id").eq("brokerage_id", sponsor).eq("agent_id", agentId)
     if (lErr) return { openDealRoles, heldContacts, openLeads, queuedSends: 0, error: `leads read refused: ${lErr.message}` }
     openLeads = (l ?? []).length
@@ -1338,13 +1359,24 @@ export async function planSponsorDepartureCustody(svc: Svc, p: { sponsorBrokerag
     return error ? null : (data ?? []).length
   }
   const { data: cs, error: cErr } = agentId ? await svc.from("contacts").select("id, source_agent_id").eq("brokerage_id", p.sponsorBrokerageId).eq("agent_id", agentId).is("deleted_at", null) : { data: [], error: null }
-  const sourced = cErr ? null : ((cs ?? []) as Array<{ source_agent_id: string | null }>).filter((c) => c.source_agent_id === p.userId || c.source_agent_id === agentId).length
-  const brokerageContacts = cErr || sourced === null ? null : (cs ?? []).length - sourced
+  const brokerageContacts = cErr ? null : ((cs ?? []) as Array<{ source_agent_id: string | null }>).filter((c) => classifyContactOwnership(c, { agentId: agentId ?? "", userId: p.userId }) === "system_acquired").length
+  // sphere_contacts is what the agent SOURCED, wherever it sits now (a client whose deal moved it to a successor is still theirs).
+  const sourcedBy = [p.userId, ...(agentId ? [agentId] : [])]
+  const { data: sc, error: scErr } = await svc.from("contacts").select("id").eq("brokerage_id", p.sponsorBrokerageId).in("source_agent_id", sourcedBy).is("deleted_at", null).is("privacy_anonymized_at", null)
+  const sourced = scErr ? null : (sc ?? []).length
+  // Partners by custody (classifyPartnerCustody — the one sphere predicate): the agent's sphere (active, or held for them on departure)
+  // vs the professional bench.
+  const { data: ps, error: pErr } = agentId ? await svc.from("referral_partners").select("id, partner_type, active, notes").eq("brokerage_id", p.sponsorBrokerageId).eq("agent_id", agentId) : { data: [], error: null }
+  const partners = pErr ? null : ((ps ?? []) as Array<{ partner_type: string | null; active: boolean | null; notes: string | null }>)
+  const spherePartners = partners === null ? null : partners.filter((x) => classifyPartnerCustody(x) === "sphere_partner" && (x.active !== false || isHeldForDepartedAgent(x))).length
+  const professionalPartners = partners === null ? null : partners.filter((x) => classifyPartnerCustody(x) === "professional_partner").length
   const openDeals = agentId ? await count("transactions", "agent_id", agentId, (q) => q.in("status", TRANSACTION_STATUSES_OPEN as unknown as string[])) : 0
   const { data: me, error: meErr } = await svc.from("users").select("id").eq("id", p.userId).limit(1)
   const counts: Partial<Record<SponsorCustodyKey, number | null>> = {
     brokerage_contacts: brokerageContacts,
     sphere_contacts: sourced,
+    sphere_partners: spherePartners,
+    professional_partners: professionalPartners,
     authored_assets: await count("marketing_assets", "agent_user_id", p.userId, (q) => q.is("contact_id", null).is("listing_id", null)),
     client_calendar: await count("calendar_events", "agent_user_id", p.userId, (q) => q.not("entity_id", "is", null)),
     personal_calendar: await count("calendar_events", "agent_user_id", p.userId, (q) => q.is("entity_id", null)),
@@ -1414,7 +1446,7 @@ async function issueControllerWork(svc: Svc, deps: SponsorConversionDeps, offer:
   if ((facts.heldContacts > 0 || facts.openLeads > 0) && !has(null, CONTROLLER_BOOK_TASK_SOURCE)) {
     const { error } = await svc.from("tasks").insert({
       brokerage_id: offer.brokerage_id, transaction_id: null, title: "Reassign a departed agent's contacts and leads",
-      description: `${facts.heldContacts} contact(s) and ${facts.openLeads} lead(s) are still assigned to an agent who left for their own account. They are your brokerage's records — reassign or archive them (Team → deactivate agent). The departed agent has no access to them.`,
+      description: `${facts.heldContacts} contact(s) and ${facts.openLeads} lead(s) are still assigned to an agent who left for their own account. They are your brokerage's records — reassign or archive them (Team → deactivate agent). The departed agent has no access to them. Contacts the agent sourced themselves and their sphere partners are theirs and are held for them — they are not counted here and are not reassigned.`,
       assignee_type: "brokerage_admin", assigned_to_agent_id: null, priority: "high", status: "pending", source: CONTROLLER_BOOK_TASK_SOURCE,
       auto_generated: true, due_date: due, tags, created_at: iso(now), updated_at: iso(now),
     })
@@ -1560,6 +1592,30 @@ export async function escalateUndecidedControllerWork(svc: Svc, deps: SponsorCon
 
 // ── 10. THE PERSON'S OWN ITEMS (D14: only what is theirs; a both-parties item is a RECORDED request, never a silent copy) ──
 
+/** One opt-out / do-not-contact entry COPIED from the former brokerage's suppression list (never its id, never moved). */
+export interface AgentCustodySuppression { channel: string | null; suppression_reason: string | null; source: string | null; created_at: string | null; email: string | null; phone: string | null; mailing_address_key: string | null }
+
+/** A person the agent SOURCED (sphere_contacts): identity + relationship + opt-outs — owner, 2026-12-22. Never a consent
+ *  record, a communication or a deal document; the new account records its own consent. */
+export interface AgentCustodyContact {
+  identity: Record<(typeof AGENT_CUSTODY_CONTACT_IDENTITY)[number], unknown>
+  relationship: { kind: "sourced_contact"; contact_type: string | null; since: string | null }
+  opt_outs: { flags: Record<(typeof AGENT_CUSTODY_CONTACT_OPT_OUT_FLAGS)[number], unknown>; suppressions: AgentCustodySuppression[] }
+}
+/** A sphere partner (sphere_partners): identity + relationship + opt-outs — the same three things, nothing else. */
+export interface AgentCustodyPartner {
+  identity: Record<(typeof AGENT_CUSTODY_PARTNER_IDENTITY)[number], unknown>
+  relationship: { kind: "sphere_partner"; partner_type: string | null; agreement_type: string | null; since: string | null }
+  opt_outs: { suppressions: AgentCustodySuppression[] }
+}
+
+/** THE ONLY columns a person who goes with the agent carries (each list is the whole of its part; the select strings in
+ *  exportSponsorOwnItems name exactly these). Consent columns (tcpa_consent*), notes, financials and every deal / message
+ *  column are absent BY CONSTRUCTION — scripts/wave159-fx-a-guard.ts holds the lists and the driven bundle to that. */
+export const AGENT_CUSTODY_CONTACT_IDENTITY = ["first_name", "last_name", "preferred_name", "email", "phone", "phone_secondary", "address", "city", "state", "zip_code", "mailing_address", "mailing_city", "mailing_state", "mailing_zip"] as const
+export const AGENT_CUSTODY_CONTACT_OPT_OUT_FLAGS = ["email_opt_out", "email_unsubscribed", "email_unsubscribed_at", "sms_opt_out", "sms_unsubscribed", "sms_unsubscribed_at", "phone_opt_out", "phone_secondary_opt_out", "call_stop_flag", "direct_mail_opt_out", "video_opt_out", "dnc_status", "phone_secondary_dnc_status", "opt_out_channels", "opt_out_reason", "opt_out_source", "opted_out_at"] as const
+export const AGENT_CUSTODY_PARTNER_IDENTITY = ["partner_name", "company_name", "email", "phone", "address"] as const
+
 export interface SponsorExportBundle {
   generated_at: string
   offer_id: string
@@ -1568,7 +1624,13 @@ export interface SponsorExportBundle {
     own_profile: { user: Record<string, unknown> | null; agent: Record<string, unknown> | null }
     personal_calendar: Array<Record<string, unknown>>
     connected_accounts: Array<{ platform: string | null; account_name: string | null }>
+    /** Owner, 2026-12-22 ("Agent keeps them"): the contacts the agent sourced — their sphere and their own past clients. */
+    sphere_contacts: AgentCustodyContact[]
+    /** …and their sphere partners (classifyPartnerCustody). */
+    sphere_partners: AgentCustodyPartner[]
   }
+  /** What the receiving account must do with the people above (it records its own consent; it applies every opt-out). */
+  receiving_account: string
   not_included: string[]
 }
 
@@ -1582,20 +1644,88 @@ async function ownOfferForActor(svc: Svc, offerId: string, actor: { userId: stri
   return { ok: true, offer }
 }
 
-/** The person downloads the items the custody matrix classifies as THEIRS (custodian 'agent') — their rows only, no client record, no
- *  token, an audit receipt on the action ledger. Brokerage-controlled and both-parties items are named as not included. */
+const pick = <K extends string>(row: Record<string, any>, keys: readonly K[]): Record<K, unknown> =>
+  Object.fromEntries(keys.map((k) => [k, row[k] ?? null])) as Record<K, unknown>
+const phoneDigits = (p: unknown): string => String(p ?? "").replace(/\D/g, "").slice(-10)
+const lc = (e: unknown): string => String(e ?? "").trim().toLowerCase()
+
+/** The former brokerage's opt-outs for these people, COPIED (by contact id, email or phone). A refused read refuses the export —
+ *  a person must never arrive in the new account more permissive than they left (fail closed). */
+async function suppressionsFor(svc: Svc, brokerageId: string, people: { contactIds: string[]; emails: string[]; phones: string[] }): Promise<{ rows: Array<Record<string, any>>; error: string | null }> {
+  const cols = "id, contact_id, channel, suppression_reason, source, created_at, email, phone, mailing_address_key"
+  const byId = new Map<string, Record<string, any>>()
+  const phoneForms = [...new Set(people.phones.flatMap((p) => { const d = phoneDigits(p); return d.length === 10 ? [String(p), d, `1${d}`, `+1${d}`] : [String(p)] }).filter(Boolean))]
+  const emailForms = [...new Set(people.emails.flatMap((e) => [String(e).trim(), lc(e)]).filter(Boolean))]
+  const asks: Array<[string, string[]]> = [["contact_id", people.contactIds], ["email", emailForms], ["phone", phoneForms]]
+  for (const [col, vals] of asks) {
+    for (let i = 0; i < vals.length; i += 200) {
+      const { data, error } = await svc.from("contact_suppression_list").select(cols).eq("brokerage_id", brokerageId).in(col, vals.slice(i, i + 200))
+      if (error) return { rows: [], error: error.message }
+      for (const r of (data ?? []) as Array<Record<string, any>>) byId.set(String(r.id), r)
+    }
+  }
+  return { rows: [...byId.values()], error: null }
+}
+
+const copySuppression = (r: Record<string, any>): AgentCustodySuppression => ({
+  channel: r.channel ?? null, suppression_reason: r.suppression_reason ?? null, source: r.source ?? null, created_at: r.created_at ?? null,
+  email: r.email ?? null, phone: r.phone ?? null, mailing_address_key: r.mailing_address_key ?? null,
+})
+
+/** The person downloads the items the custody matrix classifies as THEIRS (custodian 'agent') — their rows only, no BROKERAGE client
+ *  record, no token, an audit receipt on the action ledger. Owner, 2026-12-22 ("Agent keeps them"): that now includes the contacts
+ *  they sourced (their sphere and past clients) and their sphere partners — each as identity + relationship + opt-outs, and NEVER a
+ *  consent record, a communication or a deal document. Brokerage-controlled and both-parties items are named as not included. */
 export async function exportSponsorOwnItems(svc: Svc, input: { offerId: string; actor: { userId: string; brokerageId: string | null } }, deps: SponsorConversionDeps = {}): Promise<{ ok: boolean; code?: string; error?: string; bundle?: SponsorExportBundle }> {
   const now = (deps.now ?? (() => new Date()))()
   const g = await ownOfferForActor(svc, input.offerId, input.actor, now)
   if (!g.ok) return { ok: false, code: g.code, error: g.error }
   const offer = g.offer
   const uid = offer.subject_user_id
-  const [{ data: u }, { data: a }, { data: cal }, { data: cred }] = await Promise.all([
+  const [{ data: u }, { data: a }, { data: cal }, { data: cred }, { data: seat, error: seatErr }] = await Promise.all([
     svc.from("users").select("first_name, last_name, email, phone").eq("id", uid).maybeSingle(),
     svc.from("agents").select("license_number, license_state, license_expiry, bio, languages, specializations, years_experience, phone_mobile").eq("user_id", uid).limit(1),
     svc.from("calendar_events").select("title, start_at, end_at, location, event_type, timezone_name, entity_id, entity_type, attendees").eq("brokerage_id", offer.brokerage_id).eq("agent_user_id", uid).is("entity_id", null),
     svc.from("platform_credentials").select("platform, account_name").eq("agent_user_id", uid),
+    // The agent row IN THE FORMER BROKERAGE: sphere partners key on agents.id; a sourced contact on either id.
+    svc.from("agents").select("id").eq("brokerage_id", offer.brokerage_id).eq("user_id", uid).limit(1),
   ])
+  if (seatErr) return { ok: false, code: "unreadable", error: `Your agent record could not be read (${seatErr.message}) — nothing was exported.` }
+  const agentId = ((seat ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  // AGENT CUSTODY (owner, 2026-12-22). Every read is pinned to the former brokerage; a refused one refuses the download.
+  const { data: sc, error: scErr } = await svc.from("contacts")
+    .select("id, first_name, last_name, preferred_name, email, phone, phone_secondary, address, city, state, zip_code, mailing_address, mailing_city, mailing_state, mailing_zip, contact_type, created_at, email_opt_out, email_unsubscribed, email_unsubscribed_at, sms_opt_out, sms_unsubscribed, sms_unsubscribed_at, phone_opt_out, phone_secondary_opt_out, call_stop_flag, direct_mail_opt_out, video_opt_out, dnc_status, phone_secondary_dnc_status, opt_out_channels, opt_out_reason, opt_out_source, opted_out_at, source_agent_id")
+    .eq("brokerage_id", offer.brokerage_id).in("source_agent_id", [uid, ...(agentId ? [agentId] : [])]).is("deleted_at", null).is("privacy_anonymized_at", null)
+  if (scErr) return { ok: false, code: "unreadable", error: `The contacts you sourced could not be read (${scErr.message}) — nothing was exported.` }
+  const sourced = ((sc ?? []) as Array<Record<string, any>>).filter((c) => classifyContactOwnership(c as { source_agent_id: string | null }, { agentId: agentId ?? "", userId: uid }) === "agent_book")
+  const { data: ps, error: psErr } = agentId
+    ? await svc.from("referral_partners").select("id, partner_name, company_name, email, phone, address, partner_type, agreement_type, created_at, active, notes")
+      .eq("brokerage_id", offer.brokerage_id).eq("agent_id", agentId)
+    : { data: [], error: null }
+  if (psErr) return { ok: false, code: "unreadable", error: `Your sphere partners could not be read (${psErr.message}) — nothing was exported.` }
+  // The sphere only (classifyPartnerCustody — the one sphere predicate), still a partner or HELD for the departed agent — never the professional bench, and never
+  // a partner retired for another reason (lane SP's carry onto a contact at close; that person travels as a contact if sourced).
+  const partners = ((ps ?? []) as Array<Record<string, any>>).filter((p) => classifyPartnerCustody(p as { partner_type: string | null }) === "sphere_partner" && (p.active !== false || isHeldForDepartedAgent(p as { active: boolean | null; notes: string | null })))
+  const sup = await suppressionsFor(svc, offer.brokerage_id, {
+    contactIds: sourced.map((c) => String(c.id)),
+    emails: [...sourced.flatMap((c) => [c.email]), ...partners.map((p) => p.email)].filter(Boolean),
+    phones: [...sourced.flatMap((c) => [c.phone, c.phone_secondary]), ...partners.map((p) => p.phone)].filter(Boolean),
+  })
+  if (sup.error) return { ok: false, code: "unreadable", error: `The opt-outs could not be read (${sup.error}) — nothing was exported, so nobody arrives more permissive than they left.` }
+  const matches = (r: Record<string, any>, who: { contactId?: string; emails: unknown[]; phones: unknown[] }) =>
+    (!!who.contactId && r.contact_id === who.contactId) ||
+    (!!r.email && who.emails.some((e) => !!e && lc(e) === lc(r.email))) ||
+    (!!r.phone && phoneDigits(r.phone).length >= 7 && who.phones.some((p) => !!p && phoneDigits(p) === phoneDigits(r.phone)))
+  const sphereContacts: AgentCustodyContact[] = sourced.map((c) => ({
+    identity: pick(c, AGENT_CUSTODY_CONTACT_IDENTITY),
+    relationship: { kind: "sourced_contact", contact_type: c.contact_type ?? null, since: c.created_at ?? null },
+    opt_outs: { flags: pick(c, AGENT_CUSTODY_CONTACT_OPT_OUT_FLAGS), suppressions: sup.rows.filter((r) => matches(r, { contactId: String(c.id), emails: [c.email], phones: [c.phone, c.phone_secondary] })).map(copySuppression) },
+  }))
+  const spherePartners: AgentCustodyPartner[] = partners.map((p) => ({
+    identity: pick(p, AGENT_CUSTODY_PARTNER_IDENTITY),
+    relationship: { kind: "sphere_partner", partner_type: p.partner_type ?? null, agreement_type: p.agreement_type ?? null, since: p.created_at ?? null },
+    opt_outs: { suppressions: sup.rows.filter((r) => matches(r, { emails: [p.email], phones: [p.phone] })).map(copySuppression) },
+  }))
   const bundle: SponsorExportBundle = {
     generated_at: iso(now), offer_id: offer.id, former_brokerage: offer.terms?.sponsor?.name ?? null,
     items: {
@@ -1607,17 +1737,28 @@ export async function exportSponsorOwnItems(svc: Svc, input: { offerId: string; 
         return linked ? { start_at: e.start_at ?? null, end_at: e.end_at ?? null, timezone_name: e.timezone_name ?? null, title: "Busy" } : { title: e.title ?? null, start_at: e.start_at ?? null, end_at: e.end_at ?? null, location: e.location ?? null, event_type: e.event_type ?? null, timezone_name: e.timezone_name ?? null }
       }),
       connected_accounts: ((cred ?? []) as Array<{ platform: string | null; account_name: string | null }>).map((c) => ({ platform: c.platform ?? null, account_name: c.account_name ?? null })),
+      sphere_contacts: sphereContacts,
+      sphere_partners: spherePartners,
     },
+    receiving_account: "Add these people to your new account as your own, through its normal contact and partner forms. They arrive with NO marketing consent — consent given to your former brokerage does not travel; ask each person again. Apply every opt-out listed with them before any message is sent.",
     not_included: SPONSOR_CUSTODY_MATRIX.filter((m) => m.custodian !== "agent").map((m) => `${m.item} — ${m.custodian === "both_parties" ? "ask the brokerage to release it" : "stays with the brokerage"}`),
   }
   return ledgered<{ ok: boolean; error?: string; bundle?: SponsorExportBundle }>(svc, {
     brokerageId: offer.brokerage_id, action: "sponsor_conversion.export.download", actor: { type: "user", userId: uid },
     subjectId: offer.id, key: `sponsor_conversion:export:${offer.id}:${iso(now)}`, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
-    detail: { items: ["own_profile", "personal_calendar", "connected_calendar", "connected_accounts"], personal_calendar: bundle.items.personal_calendar.length, connected_accounts: bundle.items.connected_accounts.length, tokens_exported: 0, client_records_exported: 0 },
+    detail: {
+      items: ["own_profile", "personal_calendar", "connected_calendar", "connected_accounts", "sphere_contacts", "sphere_partners"],
+      personal_calendar: bundle.items.personal_calendar.length, connected_accounts: bundle.items.connected_accounts.length,
+      sphere_contacts: sphereContacts.length, sphere_partners: spherePartners.length,
+      opt_outs_copied: sphereContacts.reduce((n, c) => n + c.opt_outs.suppressions.length, 0) + spherePartners.reduce((n, p) => n + p.opt_outs.suppressions.length, 0),
+      tokens_exported: 0, brokerage_client_records_exported: 0, consent_records_exported: 0, communications_exported: 0, deal_documents_exported: 0,
+    },
   }, async () => ({ ok: true, bundle }), (why) => ({ ok: false, error: `the download receipt could not be recorded (${why}) — nothing was exported` }))
 }
 
-/** A both-parties item (sphere contacts, authored assets, books) is REQUESTED from the brokerage — a recorded task, never a copy. */
+/** A both-parties item (authored assets, books) is REQUESTED from the brokerage — a recorded task, never a copy. Sphere contacts
+ *  left this list with the owner's 2026-12-22 ruling ("Agent keeps them"): they are the person's own and are downloaded, so asking
+ *  the brokerage to release them is refused as not_releasable (it would put a permission in front of what is already theirs). */
 export async function requestSponsorItemsRelease(svc: Svc, input: { offerId: string; actor: { userId: string; brokerageId: string | null }; items: string[] }, deps: SponsorConversionDeps = {}): Promise<{ ok: boolean; code?: string; error?: string; requested: number; already: number }> {
   const now = (deps.now ?? (() => new Date()))()
   const g = await ownOfferForActor(svc, input.offerId, input.actor, now)
@@ -1625,7 +1766,8 @@ export async function requestSponsorItemsRelease(svc: Svc, input: { offerId: str
   const offer = g.offer
   const keys = [...new Set((input.items ?? []).map(String))]
   const bad = keys.filter((k) => SPONSOR_CUSTODY_MATRIX.find((m) => m.key === k)?.custodian !== "both_parties")
-  if (!keys.length || bad.length) return { ok: false, code: "not_releasable", error: bad.length ? `Only items that need both parties' permission can be requested (${bad.join(", ")} cannot).` : "Choose what to request.", requested: 0, already: 0 }
+  const yours = bad.filter((k) => SPONSOR_CUSTODY_MATRIX.find((m) => m.key === k)?.custodian === "agent")
+  if (!keys.length || bad.length) return { ok: false, code: "not_releasable", error: bad.length ? `Only items that need both parties' permission can be requested (${bad.join(", ")} cannot${yours.length ? ` — ${yours.join(", ")} ${yours.length === 1 ? "is" : "are"} already yours: download ${yours.length === 1 ? "it" : "them"}` : ""}).` : "Choose what to request.", requested: 0, already: 0 }
   const existing = await openTasksBySource(svc, offer.brokerage_id, [RELEASE_REQUEST_TASK_SOURCE])
   if (existing.error) return { ok: false, code: "write_refused", error: existing.error, requested: 0, already: 0 }
   let requested = 0, already = 0
@@ -1635,7 +1777,7 @@ export async function requestSponsorItemsRelease(svc: Svc, input: { offerId: str
     const item = SPONSOR_CUSTODY_MATRIX.find((m) => m.key === k)!
     const { error } = await svc.from("tasks").insert({
       brokerage_id: offer.brokerage_id, transaction_id: null, title: `A departing agent asks you to release: ${item.item}`,
-      description: `${item.movesWhen}. Nothing has been copied. Approve or decline the release; a released client still needs their own consent.`,
+      description: `${item.movesWhen}. Nothing has been copied. Approve or decline the release.`,
       assignee_type: "brokerage_admin", assigned_to_agent_id: null, priority: "medium", status: "pending", source: RELEASE_REQUEST_TASK_SOURCE,
       auto_generated: false, due_date: day10(new Date(Date.parse(offer.window_ends_at))), tags: ["sponsor_conversion", `offer:${offer.id}`, tag, `departed_user:${offer.subject_user_id}`], created_at: iso(now), updated_at: iso(now),
     })

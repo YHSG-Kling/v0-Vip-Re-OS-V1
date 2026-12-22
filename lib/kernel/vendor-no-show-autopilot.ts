@@ -90,8 +90,10 @@ export async function runVendorNoShowAutopilot(
   // since m355. It used to be a second query against the same table standing in
   // for a flag that lived on a different one, which meant every approved vendor
   // counted as preferred and the backup pick was never actually preference-first.
-  const { data: benchRows } = await svc.from("vendors").select("id, name, category, email, rating, preferred").eq("brokerage_id", params.brokerageId).limit(500)
-  const bench: BenchVendor[] = (benchRows ?? []) as BenchVendor[]
+  const { data: benchRows } = await svc.from("vendors").select("id, name, category, email, preferred").eq("brokerage_id", params.brokerageId).limit(500)
+  // TOMBSTONE: rating was vendors.rating; survivor withReviewRatings (lib/kernel/vendor-rating-governance.ts).
+  const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  const bench: BenchVendor[] = (await withReviewRatings(svc, params.brokerageId, benchRows as any[])) as BenchVendor[]
   const preferredVendorIds = new Set<string>(
     ((benchRows ?? []) as Array<{ id: string; preferred?: boolean | null }>)
       .filter((r) => r.preferred === true)
@@ -133,7 +135,7 @@ export async function runVendorNoShowAutopilot(
         subject: `${failed?.name ?? "Your vendor"} missed the ${svcLabel} appointment — backup ready`,
         body: [
           `The ${svcLabel} booking with ${failed?.name ?? "the vendor"} passed its scheduled date without being completed, so I marked it a no-show (it now counts against their reliability).`,
-          `Recommended backup: ${backup.name}${backup.rating != null ? ` (rated ${backup.rating}/5)` : ""} — same category, ready to go.`,
+          `Recommended backup: ${backup.name}${backup.rating != null ? ` (rated ${Number(backup.rating).toFixed(1)}/5)` : ""} — same category, ready to go.`,
           `Want me to send them a quote-and-availability request to re-book?`,
         ].join("\n\n"),
         rationale: `${dedupeTag} — recommend backup ${backup.name}; review before it goes out.`,

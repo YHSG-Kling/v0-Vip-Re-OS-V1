@@ -276,13 +276,16 @@ export async function getContact(contactId: string, agentId: string) {
     if (typeof vendorId === "string" && vendorId) {
       const { data: vendorRow, error: vendorError } = await supabase
         .from("vendors")
-        .select("rating, platform_vendor_id")
+        .select("platform_vendor_id")
         .eq("id", vendorId)
         .maybeSingle()
       if (vendorError) {
         console.error("[getContact] vendor bridge read refused — rating/service_areas omitted:", vendorError.message)
       } else if (vendorRow) {
-        rating = (vendorRow.rating as number | null) ?? null
+        // TOMBSTONE: rating was vendors.rating; survivor lib/kernel/vendor-rating-governance.ts loadVendorReviewRatings.
+        const { loadVendorReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+        const { ratings } = await loadVendorReviewRatings(supabase, (contact as Record<string, unknown>).brokerage_id as string | null, [vendorId])
+        rating = ratings.get(vendorId)?.avg ?? null
         // Coverage hangs off the GLOBAL identity (vendors.platform_vendor_id →
         // vendor_service_areas.platform_vendor_id) — the two-hop
         // lib/vendors/vendor-service-area.ts documents and

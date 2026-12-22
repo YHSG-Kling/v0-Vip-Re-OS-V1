@@ -937,7 +937,7 @@ export function VendorDirectoryClient({
   }
 
   const renderStars = (rating: number | null) => {
-    if (!rating) return <span className="text-muted-foreground text-sm">No ratings</span>
+    if (!rating) return <span className="text-muted-foreground text-sm">Not yet rated</span>
     return (
       <div className="flex items-center gap-1">
         {[1, 2, 3, 4, 5].map((star) => (

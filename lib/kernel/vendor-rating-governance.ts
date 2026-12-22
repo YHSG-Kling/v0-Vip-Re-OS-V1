@@ -141,6 +141,57 @@ export async function loadSuppressedVendorIds(svc: Svc, brokerageId: string): Pr
   }
 }
 
+// ── THE ONE DISPLAY / RANKING RATING (wave 159, lane VR) ─────────────────────────
+// A vendor's star is vendor_ratings.review_avg beside review_count, in the caller's brokerage — the pattern of
+// app/dashboard/vendors/page.tsx and lib/vendor-marketplace/resolve-contact-vendors.ts. Never vendors.rating.
+// No approved review on record → null ("not yet rated"), never 0 and never 5. `client` is the caller's own
+// (session or service), so tenancy stays whatever the caller's read already was. §3: a refusal is returned.
+
+export async function loadVendorReviewRatings(
+  client: any, brokerageId: string | null | undefined, vendorIds: string[],
+): Promise<{ ratings: Map<string, { avg: number; count: number }>; error: string | null }> {
+  const ratings = new Map<string, { avg: number; count: number }>()
+  const ids = [...new Set(vendorIds.filter(Boolean))]
+  if (!brokerageId || ids.length === 0) return { ratings, error: null }
+  const { data, error } = await client.from("vendor_ratings")
+    .select("vendor_id, review_avg, review_count")
+    .eq("brokerage_id", brokerageId)
+    .in("vendor_id", ids)
+  if (error) {
+    console.error("[vendor-ratings] review rollup read refused:", error.message)
+    return { ratings, error: error.message }
+  }
+  for (const r of (data ?? []) as Array<{ vendor_id: string; review_avg: number | null; review_count: number | null }>) {
+    const avg = Number(r.review_avg), count = Number(r.review_count)
+    if (Number.isFinite(avg) && avg > 0 && Number.isFinite(count) && count > 0) ratings.set(r.vendor_id, { avg, count })
+  }
+  return { ratings, error: null }
+}
+
+/** Vendor rows with `rating` / `review_count` filled from the rollup (a refused read leaves them unrated). */
+export async function withReviewRatings<T extends { id: string }>(
+  client: any, brokerageId: string | null | undefined, rows: readonly T[] | null | undefined,
+): Promise<Array<T & { rating: number | null; review_count: number }>> {
+  const list = rows ?? []
+  const { ratings } = await loadVendorReviewRatings(client, brokerageId, list.map((r) => r.id))
+  return list.map((r) => ({ ...r, rating: ratings.get(r.id)?.avg ?? null, review_count: ratings.get(r.id)?.count ?? 0 }))
+}
+
+/** The same, for rows that carry the vendor as a PostgREST embed under `key` (the embed must select `id`). */
+export async function withEmbeddedReviewRatings(
+  client: any, brokerageId: string | null | undefined, rows: readonly any[] | null | undefined, key: string,
+): Promise<any[]> {
+  const list = rows ?? []
+  const rated = await withReviewRatings(client, brokerageId, list.map((r) => r[key]).filter(Boolean) as Array<{ id: string }>)
+  const byId = new Map(rated.map((v) => [v.id, v]))
+  return list.map((r) => (r[key] ? { ...r, [key]: byId.get(r[key].id) ?? r[key] } : r))
+}
+
+/** Best review average first, unrated last — ordered in memory because the rollup is a second table. */
+export function byReviewRating(a: { rating?: number | null }, b: { rating?: number | null }): number {
+  return (b.rating ?? -1) - (a.rating ?? -1)
+}
+
 export interface RatingGovernanceResult {
   scored: number
   suppressed: number

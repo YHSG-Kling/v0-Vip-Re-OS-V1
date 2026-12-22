@@ -74,7 +74,7 @@ function buildGetMyVendorStatusTool(ctx: UserTypeSeatContext & { vendorId: strin
       // scripts/schema-snapshot.ts; `vendor_bookings` holds the dates already
       // booked, read by get_my_jobs_and_bookings). Exposed here, honestly labelled,
       // rather than as a second tool that would imply a calendar.
-      const { data: vendor, error: vErr } = await svc.from("vendors").select("id, name, category, status, rating, preferred, verified_at, estimated_turnaround_days").eq("id", ctx.vendorId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      const { data: vendor, error: vErr } = await svc.from("vendors").select("id, name, category, status, preferred, verified_at, estimated_turnaround_days").eq("id", ctx.vendorId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
       if (vErr) return { success: false, error: vErr.message }
       if (!vendor) return { success: false, error: "Your vendor account is not on this brokerage's bench" }
       const [a, i, p] = await Promise.all([
@@ -85,9 +85,12 @@ function buildGetMyVendorStatusTool(ctx: UserTypeSeatContext & { vendorId: strin
       ])
       const firstError = a.error ?? i.error ?? p.error
       if (firstError) return { success: false, error: firstError.message }
+      // TOMBSTONE: rating was vendors.rating; survivor lib/kernel/vendor-rating-governance.ts withReviewRatings (null = not yet rated).
+      const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+      const [rated] = await withReviewRatings(svc, ctx.brokerageId, [vendor])
       return {
         success: true,
-        vendor: { name: vendor.name, category: vendor.category, status: vendor.status, rating: vendor.rating, preferred: vendor.preferred, verifiedAt: vendor.verified_at },
+        vendor: { name: vendor.name, category: vendor.category, status: vendor.status, rating: rated.rating ?? "not yet rated", preferred: vendor.preferred, verifiedAt: vendor.verified_at },
         availability: {
           estimatedTurnaroundDays: (vendor as { estimated_turnaround_days?: number | null }).estimated_turnaround_days ?? null,
           note: "typical turnaround in days is the only availability the OS stores (set it with update_my_availability); booked dates are in get_my_jobs_and_bookings — no vendor calendar exists",

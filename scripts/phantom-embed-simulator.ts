@@ -263,7 +263,7 @@ const PROBES: Probe[] = [
     name: "BOOK: a REFUSED bench read is distinguishable from an empty bench",
     run: (pkg) => {
       const iErr = pkg.indexOf("if (benchError)")
-      const iEmpty = pkg.search(/if \(!vendors \|\| vendors\.length === 0\)/)
+      const iEmpty = pkg.search(/if \(vendors\.length === 0\)/)
       return /error: benchError/.test(pkg) && iErr > 0 && iEmpty > iErr
     },
   },
@@ -488,9 +488,11 @@ function autoBookLayer() {
   check("AB3 a vendor just below the threshold is not",
     isAutoBookable({ rating: MIN_AUTO_BOOK_RATING - 0.01 }) === false)
 
-  check("AB4 the auto-pick reads the SHARED constant, not a re-typed literal",
-    automation.includes('.gte("rating", MIN_AUTO_BOOK_RATING)')
-      && !/\.gte\("rating",\s*3\.75\)/.test(automation))
+  // Wave 159 (lane VR): the floor moved from SQL `.gte("rating", …)` on vendors.rating (a column nothing keeps) to
+  // isAutoBookable over the vendor_ratings rollup. Same rule: the auto-pick holds the SHARED threshold, never a literal.
+  const autoPickHoldsShared = (s: string) =>
+    s.includes(".filter((v) => isAutoBookable(v))") && !/rating\s*>=?\s*3\.75|\.gte\("rating"/.test(s)
+  check("AB4 the auto-pick reads the SHARED constant, not a re-typed literal", autoPickHoldsShared(automation))
 
   check("AB5 the recommendation list does NOT hide the rest of the approved bench",
     !/getVendorRecommendations[\s\S]*?\.gte\("rating"/.test(automation))
@@ -507,10 +509,9 @@ function autoBookLayer() {
     panel.includes("v.unmeasured") && panel.includes("autoBookBlockedReason"))
 
   // NEGATIVE CONTROL — re-introduce the drift the constant exists to prevent.
-  const drifted = automation.replace('.gte("rating", MIN_AUTO_BOOK_RATING)', '.gte("rating", 3.75)')
+  const drifted = automation.replace(".filter((v) => isAutoBookable(v))", ".filter((v) => (v.rating ?? 0) >= 3.75)")
   check("NEGATIVE CONTROL a re-typed 3.75 literal fails AB4 — went RED as required",
-    !(drifted.includes('.gte("rating", MIN_AUTO_BOOK_RATING)')
-      && !/\.gte\("rating",\s*3\.75\)/.test(drifted)))
+    drifted !== automation && !autoPickHoldsShared(drifted))
 }
 
 async function main() {

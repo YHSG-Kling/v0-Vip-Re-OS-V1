@@ -140,8 +140,10 @@ async function readTenantAgent(svc: Svc, brokerageId: string, agentId: string) {
 /**
  * reassignAgentBooks — THE tenant door. Temporary: ledger first, then contacts +
  * the shared move set, then coverage on the away agent; auto-reverts on the
- * daily sweep. Permanent: the deactivation survivor (disposition "reassign")
- * plus a ledger row. Every write counted; audited on lifecycle_events.
+ * daily sweep. Permanent: the deactivation survivor plus a ledger row — the agent
+ * LEAVES, so their own custody (sourced contacts, sphere partners) is held for them
+ * and never reaches the receiving agent (owner, 2026-12-22, "Agent keeps them").
+ * Every write counted; audited on lifecycle_events.
  */
 export async function reassignAgentBooks(svc: Svc, input: ReassignAgentBooksInput): Promise<ReassignAgentBooksResult> {
   const base: ReassignAgentBooksResult = {
@@ -215,18 +217,21 @@ export async function reassignAgentBooks(svc: Svc, input: ReassignAgentBooksInpu
     }
   }
 
-  // ── PERMANENT = the deactivation survivor ("an agent leaves") + a ledger row ──
+  // ── PERMANENT = the deactivation survivor ("an agent leaves") + a ledger row. It used to pass agentBookDisposition
+  //    "reassign" so the successor inherited the agent's own book; the owner's 2026-12-22 ruling ("Agent keeps them")
+  //    retired that choice — the survivor holds agent custody for the departing agent and moves only the brokerage's. ──
   if (input.scope === "permanent") {
     const res = await executeAgentDeactivation(svc, {
       brokerageId, agentId: from.agent.id, userId: from.agent.user_id, successorAgentId: to.agent.id,
-      agentBookDisposition: "reassign", actorUserId, revokeLikeness: input.revokeLikeness,
+      actorUserId, revokeLikeness: input.revokeLikeness,
     })
     if (!res.ok) return { ...base, error: res.reason ?? "The permanent reassignment was refused." }
     const { data: ledger, error: ledgerErr } = await svc.from("agent_book_transfers").insert({
       brokerage_id: brokerageId, from_agent_id: from.agent.id, to_agent_id: to.agent.id, scope: "permanent", status: "permanent",
       reason: input.reason ?? null, until_at: null, created_by: actorUserId,
       moved: {
-        contacts_reassigned: res.reassignedContacts, contacts_archived: res.archivedContacts, leads: res.reassignedLeads,
+        contacts_reassigned: res.reassignedContacts, contacts_archived: res.archivedContacts,
+        sphere_partners_held_for_agent: res.heldSpherePartners, professional_partners_kept: res.professionalPartnersKept, leads: res.reassignedLeads,
         deal_roles: res.reassignedDealRoles, tasks: res.reassignedOpenTasks, listings: res.reassignedListings,
         calendar_events: res.reassignedCalendarEvents, property_alerts: res.reassignedPropertyAlerts,
       },

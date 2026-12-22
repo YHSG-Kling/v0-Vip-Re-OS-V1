@@ -9,14 +9,30 @@
 //     ASSIGNED this agent to work it. The brokerage owns the relationship; on departure it
 //     ALWAYS moves to the successor agent (never archived — it's a brokerage asset).
 //   • AGENT BOOK — the agent personally SOURCED the relationship (their sphere/referral/
-//     past client). Per many agent contracts this book leaves WITH the agent, so the admin
-//     may choose to ARCHIVE it (stop all automation, preserve history) instead of handing
-//     it to another agent — OR still reassign it if the contract says the brokerage keeps it.
+//     past client). OWNER RULING (2026-12-22, verbatim): "Agent keeps them" — asked "when an
+//     agent leaves, do their sphere partners and past clients go with them?" with the industry
+//     norm "the agent keeps their personal sphere and past clients; the brokerage keeps its
+//     leads and the professional bench". So the agent book is AGENT CUSTODY
+//     (lib/kernel/sponsor-conversion.ts SPONSOR_CUSTODY_MATRIX sphere_contacts / sphere_partners):
+//     it is NEVER reassigned to a successor. It is HELD for the departing agent — the archive
+//     write (stop all automation, preserve the brokerage's own history row) — until they export
+//     it (exportSponsorOwnItems). The admin's old reassign-or-archive choice for this book is
+//     retired by that ruling (AgentBookDisposition below).
+//   • SPHERE PARTNERS — referral_partners whose partner_type is 'sphere' (m1591, owner "Add sphere
+//     type"; lane SP: a sphere person is a PARTNER until they buy or sell with us), read ONLY by
+//     isSpherePartnerRow below, whose agent_id is the departing agent: agent custody too, held
+//     the same way (active = false + the hold note). Every other partner (lender, inspector,
+//     title, another agent — even one whose agreement is 'informal') is the brokerage's
+//     professional bench and is not touched here (classifyPartnerCustody).
 // The single, defensible signal for "the agent brought this relationship" is
 // contacts.source_agent_id (the system's record of who sourced it).
 //
 // HARD RULE: a contact with an IN-FLIGHT transaction is NEVER archived — a live deal must
-// always land with the successor so the client is never dropped mid-transaction.
+// always land with the successor so the client is never dropped mid-transaction. The deal is
+// the brokerage's (pending_deals, former_brokerage custody), so an agent-sourced client WITH an
+// open deal is the one agent-book contact that still moves — recorded as
+// reassign_inflight_override, and still in the agent's export (the relationship is theirs; the
+// deal file is not). The 2026-12-22 ruling does not speak to this case: it is an owner decision.
 //
 // NOT server-only (the simulator drives it end-to-end); only ever writes through a
 // caller-supplied/service client.
@@ -227,6 +243,43 @@ export function classifyContactOwnership(
   return "system_acquired"
 }
 
+/** Which side of the custody line a referral partner sits on when its agent leaves (owner, 2026-12-22, "Agent keeps them"). */
+export type PartnerCustody = "sphere_partner" | "professional_partner"
+
+/**
+ * isSpherePartnerRow — THE ONE PLACE this code decides "sphere": referral_partners.partner_type 'sphere' (m1591, applied live;
+ * owner, "Add sphere type"). The agreement is NOT the signal — 'informal' is offered to every professional partner too, and an
+ * 'informal' lender is the brokerage's. Never compare the type anywhere else.
+ */
+function isSpherePartnerRow(partner: { partner_type: string | null | undefined }): boolean {
+  // The integrator points this at isSpherePartner (lib/contact-types.ts, lane FX-B) once both lanes merge.
+  return partner.partner_type === "sphere"
+}
+
+/**
+ * classifyPartnerCustody — PURE. A partner is the agent's SPHERE only when isSpherePartnerRow says so; every other partner — any
+ * professional type, whatever its agreement, and one with no type at all — is the brokerage's professional bench. Same
+ * conservative direction as classifyContactOwnership: moving a record to the agent's custody needs positive proof.
+ */
+export function classifyPartnerCustody(partner: { partner_type: string | null | undefined }): PartnerCustody {
+  return isSpherePartnerRow(partner) ? "sphere_partner" : "professional_partner"
+}
+
+/** The note a HELD sphere partner carries (referral_partners.active = false + this line): it says why the brokerage no longer
+ *  works the partner, and it is how the agent's export tells a held partner from one retired for another reason (lane SP's
+ *  carry onto a contact at close). Written only here. */
+export const AGENT_CUSTODY_HOLD_NOTE = "Held for the departed agent — agent custody (owner ruling 2026-12-22: the agent keeps their sphere); the brokerage does not work this partner."
+
+/** PURE: is this partner row held for a departed agent (the note above, on an inactive row)? */
+export function isHeldForDepartedAgent(partner: { active?: boolean | null; notes?: string | null }): boolean {
+  return partner.active === false && typeof partner.notes === "string" && partner.notes.includes(AGENT_CUSTODY_HOLD_NOTE)
+}
+
+/**
+ * RETIRED for the agent's own book by the owner's 2026-12-22 ruling ("Agent keeps them"). It used to let the admin hand
+ * the agent-sourced contacts to the successor ('reassign') or archive them ('archive'). Agent custody is now HELD for the
+ * departing agent whatever is passed; the field stays on the wire so existing callers compile, and nothing reads it.
+ */
 export type AgentBookDisposition = "reassign" | "archive"
 
 interface PlannedContact {
@@ -235,15 +288,28 @@ interface PlannedContact {
   hasActiveTransaction: boolean
 }
 
+interface PlannedPartner {
+  id: string
+  custody: PartnerCustody
+}
+
 export interface DeactivationPlan {
   agentId: string
   contacts: PlannedContact[]
   leadIds: string[]
+  /** The departing agent's ACTIVE referral partners, split by custody. Null when the read was refused (never "none"). */
+  partners: PlannedPartner[] | null
+  partnersUnread?: string
   counts: {
     systemAcquired: number
+    /** Agent-sourced contacts — agent custody, held for the departing agent (an in-flight one still moves, see the header). */
     agentBook: number
     leads: number
     activeDeals: number
+    /** Agent custody: held for the departing agent. Null = the partner read was refused. */
+    spherePartners: number | null
+    /** The brokerage's professional bench: stays, untouched. Null = the partner read was refused. */
+    professionalPartners: number | null
   }
 }
 
@@ -298,15 +364,30 @@ export async function planAgentDeactivation(
     .eq("agent_id", agentId)
   const leadIds = ((leadRows ?? []) as Array<{ id: string }>).map((r) => r.id)
 
+  // The departing agent's active partners (referral_partners.agent_id is agents.id). A refused read is SAID (null), never 0.
+  const { data: partnerRows, error: partnerErr } = await svc
+    .from("referral_partners")
+    .select("id, partner_type")
+    .eq("brokerage_id", brokerageId)
+    .eq("agent_id", agentId)
+    .eq("active", true)
+  const partners: PlannedPartner[] | null = partnerErr
+    ? null
+    : ((partnerRows ?? []) as Array<{ id: string; partner_type: string | null }>).map((p) => ({ id: p.id, custody: classifyPartnerCustody(p) }))
+
   return {
     agentId,
     contacts: planned,
     leadIds,
+    partners,
+    ...(partnerErr ? { partnersUnread: `the partner read was refused (${partnerErr.message})` } : {}),
     counts: {
       systemAcquired: planned.filter((c) => c.ownership === "system_acquired").length,
       agentBook: planned.filter((c) => c.ownership === "agent_book").length,
       leads: leadIds.length,
       activeDeals: planned.filter((c) => c.hasActiveTransaction).length,
+      spherePartners: partners ? partners.filter((p) => p.custody === "sphere_partner").length : null,
+      professionalPartners: partners ? partners.filter((p) => p.custody === "professional_partner").length : null,
     },
   }
 }
@@ -315,7 +396,13 @@ export interface DeactivationResult {
   ok: boolean
   reason?: string
   reassignedContacts: number
+  /** Agent-custody contacts HELD for the departing agent (owner, 2026-12-22): the archive write — status archived, automation
+   *  off, agent_id left on the departing agent, never a successor. Counted from the write's `.select("id")`. */
   archivedContacts: number
+  /** Sphere partners (classifyPartnerCustody) HELD for the departing agent: active = false + AGENT_CUSTODY_HOLD_NOTE. Counted. */
+  heldSpherePartners: number
+  /** Professional partners (any other agreement) — the brokerage's bench, left exactly as they were. */
+  professionalPartnersKept: number
   reassignedLeads: number
   inFlightForcedReassign: number
   agentDeactivated: boolean
@@ -355,12 +442,14 @@ export interface DeactivationResult {
 
 /**
  * executeAgentDeactivation — the governed operation. Reassigns system-acquired contacts +
- * leads to the successor; for the agent's own book follows the admin's disposition
- * (reassign or archive) EXCEPT an in-flight deal is always reassigned; deactivates the
- * agent; notifies the successor; audits every move; and signals the Deal Coordinator to
- * realign the transaction team for any in-flight deal that changed hands.
+ * leads to the successor; HOLDS the agent's own custody for them (owner, 2026-12-22, "Agent
+ * keeps them": their sourced contacts and their sphere partners are never handed to the
+ * successor) EXCEPT an agent-sourced client with an in-flight deal, which still moves with
+ * the deal; leaves the professional partners as the brokerage's; deactivates the agent;
+ * notifies the successor; audits every move and every hold; and signals the Deal Coordinator
+ * to realign the transaction team for any in-flight deal that changed hands.
  *
- * Idempotent: a re-run finds the agent already inactive + the book already moved and no-ops.
+ * Idempotent: a re-run finds the agent already inactive + the book already moved / held and no-ops.
  */
 export async function executeAgentDeactivation(
   svc: Svc,
@@ -369,16 +458,17 @@ export async function executeAgentDeactivation(
     agentId: string
     userId: string | null
     successorAgentId: string | null
-    agentBookDisposition: AgentBookDisposition
+    /** RETIRED (owner, 2026-12-22) — accepted so existing callers compile; agent custody is held whatever it says. */
+    agentBookDisposition?: AgentBookDisposition
     actorUserId?: string | null
     /** Wave 159 (159M; 159V): the likeness-revocation door, bound by the server action with the provider deletion calls
      *  (law 3: this module imports no vendor path). Absent → nothing is withdrawn and likenessNotRevoked says so. */
     revokeLikeness?: RevokeAgentLikeness | null
   },
 ): Promise<DeactivationResult> {
-  const { brokerageId, agentId, userId, successorAgentId, agentBookDisposition, actorUserId } = params
+  const { brokerageId, agentId, userId, successorAgentId, actorUserId } = params
   const result: DeactivationResult = {
-    ok: false, reassignedContacts: 0, archivedContacts: 0, reassignedLeads: 0,
+    ok: false, reassignedContacts: 0, archivedContacts: 0, heldSpherePartners: 0, professionalPartnersKept: 0, reassignedLeads: 0,
     inFlightForcedReassign: 0, agentDeactivated: false, reintroductionsProposed: 0, reassignedDealRoles: 0,
     reassignedOpenTasks: 0, reassignedListings: 0, reassignedCalendarEvents: 0, reassignedPropertyAlerts: 0, moveRefusals: [],
     likenessRevocation: null, seatEnded: false, membershipsRevoked: 0, rosterRowsEnded: 0,
@@ -390,13 +480,12 @@ export async function executeAgentDeactivation(
   const plan = await planAgentDeactivation(svc, { brokerageId, agentId, userId })
 
   // A successor is REQUIRED whenever anything must be reassigned (system-acquired contacts,
-  // leads, in-flight deals, or an agent-book 'reassign' disposition). Archive-only of a book
-  // with no system assets + no leads + no deals is the only successor-free path.
+  // leads, in-flight deals). The agent's own custody (sourced contacts, sphere partners) never
+  // needs one — it is held for the departing agent, never handed over (owner, 2026-12-22).
   const needsSuccessor =
     plan.counts.systemAcquired > 0 ||
     plan.counts.leads > 0 ||
-    plan.counts.activeDeals > 0 ||
-    (agentBookDisposition === "reassign" && plan.counts.agentBook > 0)
+    plan.counts.activeDeals > 0
   if (needsSuccessor && !successorAgentId) {
     return { ...result, reason: "a successor agent is required to reassign this agent's system book / leads / in-flight deals" }
   }
@@ -412,13 +501,13 @@ export async function executeAgentDeactivation(
   }
 
   const nowIso = new Date().toISOString()
-  const audit = async (entityId: string, action: string, meta: Record<string, unknown>) => {
+  const audit = async (entityId: string, action: string, meta: Record<string, unknown>, entityType: "contact" | "referral_partner" = "contact") => {
     // THE ONE EMITTER (wave 101C): emitKernelEvent's client seam writes the echo on the injected
     // client (with lineage), audit-only; sentinelWrite still ledgers a loss via asWriteResult.
     const kernelEmit = await import("@/lib/kernel/emit")
     await sentinelWrite(svc, kernelEmit.emitKernelEvent({
       client: svc, auditOnly: true,
-      event: "AGENT_DEACTIVATION_REASSIGN", brokerageId, entityType: "contact", entityId,
+      event: "AGENT_DEACTIVATION_REASSIGN", brokerageId, entityType, entityId,
       metadata: { action, from_agent: agentId, to_agent: successorAgentId, by: actorUserId ?? null, ...meta },
       createdAt: nowIso,
     }).then(kernelEmit.asWriteResult), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
@@ -426,31 +515,64 @@ export async function executeAgentDeactivation(
 
   // ── Contacts ──
   for (const c of plan.contacts) {
-    const mustReassign = c.ownership === "system_acquired" || c.hasActiveTransaction || agentBookDisposition === "reassign"
+    // The brokerage's contacts move to the successor; so does an agent-sourced client with a deal IN FLIGHT (the deal is the
+    // brokerage's — the HARD RULE in the header). Every other agent-sourced contact is the agent's and is HELD for them.
+    const mustReassign = c.ownership === "system_acquired" || c.hasActiveTransaction
     if (mustReassign) {
       if (!successorAgentId) continue // guarded above; defensive
-      const { error } = await svc.from("contacts")
+      const { data: moved, error } = await svc.from("contacts")
         .update({ agent_id: successorAgentId, updated_at: nowIso })
         .eq("id", c.id).eq("brokerage_id", brokerageId)
-      if (!error) {
-        result.reassignedContacts += 1
-        reassignedContactIds.push(c.id)
-        if (c.hasActiveTransaction && c.ownership === "agent_book" && agentBookDisposition === "archive") {
-          result.inFlightForcedReassign += 1
-          await audit(c.id, "reassign_inflight_override", { ownership: c.ownership, note: "in-flight deal — never archived" })
-        } else {
-          await audit(c.id, "reassign", { ownership: c.ownership })
-        }
+        .select("id")
+      if (error || (moved ?? []).length !== 1) {
+        result.moveRefusals.push(`contacts ${c.id}: not reassigned (${error?.message ?? "it matched no row"})`)
+        continue
+      }
+      result.reassignedContacts += 1
+      reassignedContactIds.push(c.id)
+      if (c.ownership === "agent_book") {
+        result.inFlightForcedReassign += 1
+        await audit(c.id, "reassign_inflight_override", { ownership: c.ownership, custody: "agent", note: "in-flight deal — the deal is the brokerage's; the relationship stays in the agent's export" })
+      } else {
+        await audit(c.id, "reassign", { ownership: c.ownership })
       }
     } else {
-      // agent_book + archive disposition + no in-flight deal → ARCHIVE (stop all automation,
-      // preserve history). The agent's personal book leaves with them per contract.
-      const { error } = await svc.from("contacts")
+      // AGENT CUSTODY, no deal in flight → HELD for the departing agent (owner, 2026-12-22, "Agent keeps them"): the archive
+      // write stops every automation and keeps the brokerage's own history row; agent_id stays on the departing agent (whose
+      // seat ends below, so their read access ends too) — never a successor. Idempotent: an already-held row is not counted.
+      const { data: held, error } = await svc.from("contacts")
         .update({ status: "archived", ai_outreach_paused: true, isa_reengage_allowed: false, updated_at: nowIso })
-        .eq("id", c.id).eq("brokerage_id", brokerageId)
-      if (!error) {
+        .eq("id", c.id).eq("brokerage_id", brokerageId).eq("agent_id", agentId)
+        .or("status.is.null,status.neq.archived")
+        .select("id")
+      if (error) { result.moveRefusals.push(`contacts ${c.id}: not held (${error.message})`); continue }
+      if ((held ?? []).length === 1) {
         result.archivedContacts += 1
-        await audit(c.id, "archive", { ownership: c.ownership })
+        await audit(c.id, "hold_for_departing_agent", { ownership: c.ownership, custody: "agent", to_agent: null })
+      }
+    }
+  }
+
+  // ── Partners (owner, 2026-12-22): a SPHERE partner (classifyPartnerCustody) is the agent's and is HELD for them — active = false
+  //    with the hold note, so no brokerage list or nurture works it — and a PROFESSIONAL partner is the brokerage's bench and is
+  //    left exactly as it is. No partner is ever handed to a successor here. Every hold is counted and audited. ──
+  if (plan.partners === null) {
+    result.moveRefusals.push(`referral_partners: ${plan.partnersUnread ?? "the partner read was refused"} — no sphere partner was held`)
+  } else {
+    result.professionalPartnersKept = plan.partners.filter((p) => p.custody === "professional_partner").length
+    for (const p of plan.partners.filter((x) => x.custody === "sphere_partner")) {
+      const { data: cur, error: readErr } = await svc.from("referral_partners").select("id, notes")
+        .eq("id", p.id).eq("brokerage_id", brokerageId).eq("agent_id", agentId).maybeSingle()
+      if (readErr || !cur) { result.moveRefusals.push(`referral_partners ${p.id}: not held (${readErr?.message ?? "it matched no row"})`); continue }
+      const notes = [(cur as { notes?: string | null }).notes, `${nowIso.slice(0, 10)}: ${AGENT_CUSTODY_HOLD_NOTE}`].filter(Boolean).join("\n")
+      const { data: held, error } = await svc.from("referral_partners")
+        .update({ active: false, notes, updated_at: nowIso })
+        .eq("id", p.id).eq("brokerage_id", brokerageId).eq("agent_id", agentId).eq("active", true)
+        .select("id")
+      if (error) { result.moveRefusals.push(`referral_partners ${p.id}: not held (${error.message})`); continue }
+      if ((held ?? []).length === 1) {
+        result.heldSpherePartners += 1
+        await audit(p.id, "hold_for_departing_agent", { custody: "agent", partner: "sphere", to_agent: null }, "referral_partner")
       }
     }
   }
@@ -470,7 +592,8 @@ export async function executeAgentDeactivation(
     result.reassignedListings = moved.listings.length
     result.reassignedCalendarEvents = moved.calendarEvents.length
     result.reassignedPropertyAlerts = moved.propertyAlerts.length
-    result.moveRefusals = moved.refused
+    // APPEND, never assign: the contact and partner refusals above are already in this list (an assignment erased them).
+    result.moveRefusals.push(...moved.refused)
   }
 
   // ── Deactivate the agent — THE SEAT AND THE MEMBERSHIP END IN ONE STEP (wave 159 round QZ, lane QM2; CROSS-LANE from lane QC1,

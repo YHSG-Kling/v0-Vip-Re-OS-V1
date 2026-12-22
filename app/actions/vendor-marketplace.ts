@@ -66,7 +66,6 @@ export async function searchVendors(filters: {
       website,
       category,
       notes,
-      rating,
       brokerage_id,
       created_at
     `)
@@ -99,15 +98,16 @@ export async function searchVendors(filters: {
     query = query.ilike("name", `%${filters.name}%`)
   }
 
-  if (filters.minRating) {
-    query = query.gte("rating", filters.minRating)
-  }
-
-  const { data: vendors, error } = await query
-    .order("rating", { ascending: false, nullsFirst: false })
-    .limit(filters.limit || 50)
+  // TOMBSTONE: the min-rating filter and the order ran on vendors.rating in SQL. Survivor: withReviewRatings
+  // (lib/kernel/vendor-rating-governance.ts) — filtered, ordered and cut to the limit in memory.
+  const { data: benchRows, error } = await query.order("name").limit(1000)
 
   if (error) throw error
+  const { withReviewRatings, byReviewRating } = await import("@/lib/kernel/vendor-rating-governance")
+  const vendors = (await withReviewRatings(supabase, brokerageId, benchRows))
+    .filter((v) => !filters.minRating || (v.rating != null && v.rating >= filters.minRating))
+    .sort(byReviewRating)
+    .slice(0, filters.limit || 50)
 
   // Get vendor ratings for each vendor
   const vendorIds = vendors?.map(v => v.id) || []
@@ -187,13 +187,14 @@ export async function checkVendorAvailability(input: {
 
   const { data: vendors, error } = await supabase
     .from("vendors")
-    .select("id, name, category, rating, preferred, display_priority, estimated_turnaround_days")
+    .select("id, name, category, preferred, display_priority, estimated_turnaround_days") // TOMBSTONE: rating now from withReviewRatings
     .eq("brokerage_id", brokerageId)
     .eq("status", "active")
     .eq("category", filter.category)
 
   if (error) throw error
-  const bench = vendors ?? []
+  const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance") // lib/kernel/vendor-rating-governance.ts
+  const bench = await withReviewRatings(supabase, brokerageId, vendors)
   if (bench.length === 0) {
     return { consideredCount: 0, availableCount: 0, availableVendors: [], busyVendorIds: [] }
   }
@@ -218,7 +219,7 @@ export async function checkVendorAvailability(input: {
   return {
     consideredCount: bench.length,
     availableCount: available.length,
-    availableVendors: available.map(({ display_priority: _dp, ...v }) => v),
+    availableVendors: available.map(({ display_priority: _dp, review_count: _rc, ...v }) => v),
     busyVendorIds,
   }
 }
@@ -251,13 +252,14 @@ export async function matchVendorToTransaction(input: {
 
   const { data: vendors, error } = await supabase
     .from("vendors")
-    .select("id, name, category, rating, preferred, display_priority, estimated_turnaround_days, phone, email")
+    .select("id, name, category, preferred, display_priority, estimated_turnaround_days, phone, email") // TOMBSTONE: rating now from withReviewRatings
     .eq("brokerage_id", brokerageId)
     .eq("status", "active")
     .eq("category", filter.category)
 
   if (error) throw error
-  let bench = vendors ?? []
+  const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance") // lib/kernel/vendor-rating-governance.ts
+  let bench = await withReviewRatings(supabase, brokerageId, vendors)
   if (bench.length === 0) return null
 
   if (input.neededOn) {
@@ -330,9 +332,8 @@ export async function getSuggestedVendorsByStage(stage: string) {
       email,
       phone,
       category,
-      rating,
       brokerage_id
-    `)
+    `) // TOMBSTONE: rating now from withReviewRatings (lib/kernel/vendor-rating-governance.ts)
     .eq("category", filter.category)
 
   // Filter: brokerage vendors OR global vendors
@@ -342,11 +343,10 @@ export async function getSuggestedVendorsByStage(stage: string) {
     query = query.is("brokerage_id", null)
   }
 
-  const { data: vendors } = await query
-    .order("rating", { ascending: false, nullsFirst: false })
-    .limit(5)
+  const { data: vendors } = await query.order("name").limit(1000)
 
-  return vendors || []
+  const { withReviewRatings, byReviewRating } = await import("@/lib/kernel/vendor-rating-governance")
+  return (await withReviewRatings(supabase, brokerageId, vendors)).sort(byReviewRating).slice(0, 5)
 }
 
 // ============================================
@@ -438,14 +438,16 @@ export async function getVendorBookingsForTransaction(transactionId: string) {
     .from("vendor_bookings")
     .select(`
       *,
-      vendors:vendor_id(id, name, email, phone, category, rating)
+      vendors:vendor_id(id, name, email, phone, category)
     `)
     .eq("transaction_id", transactionId)
     .eq("brokerage_id", u.brokerage_id)
     .order("scheduled_date", { ascending: false })
 
   if (error) throw error
-  return bookings || []
+  // TOMBSTONE: the embed selected vendors.rating; survivor lib/kernel/vendor-rating-governance.ts withEmbeddedReviewRatings.
+  const { withEmbeddedReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  return withEmbeddedReviewRatings(supabase, u.brokerage_id, bookings, "vendors")
 }
 
 export async function getCompletedBookingsForRating() {
@@ -558,6 +560,11 @@ export async function rateVendorBooking(data: {
 
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("Not authenticated")
+  // wave 159 (Dec 22): the staff-seat floor, as at getVendorRecommendations below (159F6). This writes an APPROVED review,
+  // and since lane VR the review rollup is the ONE star a vendor shows and is auto-booked on — so a vendor seat (or a
+  // client seat, which has its own door: rateVendorBookingAsClient) must not reach it. Refused before any read or write.
+  const seat = await requireStaffCaller()
+  if (!seat.ok && seat.reason !== "no_brokerage") throw new Error(seat.error)
 
   const { data: profile } = await supabase
     .from("users")
@@ -595,8 +602,12 @@ export async function rateVendorBooking(data: {
     booking: { requestedBy: (booking as any).booked_by, contactId: (booking as any).contact_id },
   })
 
-  // Insert vendor review (agent booking rating — a verified, in-house review; auto-approved).
-  const { error: reviewError } = await supabase
+  // Insert vendor review (agent booking rating — a verified, in-house review; auto-approved). Written on the SERVICE
+  // client: the gate is above (staff seat, booking read scoped to the caller's own brokerage), and m1595 takes write
+  // access to vendor_reviews / vendor_ratings away from browser seats — the server is their only writer.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { error: reviewError } = await svc
     .from("vendor_reviews")
     .insert({
       vendor_id: booking.vendor_id,
@@ -621,7 +632,7 @@ export async function rateVendorBooking(data: {
   // app/actions/contact-vendor-booking.ts :: rateVendorBookingAsClient — §6, one
   // shared aggregate computation.
   const { recalculateVendorRatingsCore } = await import("@/lib/vendor-marketplace/vendor-ratings")
-  await recalculateVendorRatingsCore(supabase, booking.vendor_id, booking.brokerage_id)
+  await recalculateVendorRatingsCore(svc, booking.vendor_id, booking.brokerage_id)
   await recomputeVendorReviewStats(booking.vendor_id, booking.brokerage_id)
 
   // Revalidate inside function to avoid module-level server dependency
@@ -1165,9 +1176,10 @@ export async function getVendorCostComparison(serviceType: string) {
   if (!filter.ok) return []
 
   // Get vendors matching the service type
+  // TOMBSTONE: rating now from withReviewRatings (lib/kernel/vendor-rating-governance.ts), not vendors.rating.
   const { data: vendors } = await supabase
     .from("vendors")
-    .select("id, name, category, rating")
+    .select("id, name, category")
     .or(`brokerage_id.eq.${profile.brokerage_id},brokerage_id.is.null`)
     .eq("category", filter.category)
 
@@ -1197,7 +1209,8 @@ export async function getVendorCostComparison(serviceType: string) {
     costMap.set(booking.vendor_id, existing)
   }
 
-  return vendors.map(vendor => {
+  const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  return (await withReviewRatings(supabase, profile.brokerage_id, vendors)).map(vendor => {
     const stats = costMap.get(vendor.id)
     return {
       ...vendor,
@@ -1208,7 +1221,7 @@ export async function getVendorCostComparison(serviceType: string) {
     }
   }).sort((a, b) => {
     // Sort by rating first, then by avg cost
-    if (b.rating !== a.rating) return (b.rating || 0) - (a.rating || 0)
+    if (b.rating !== a.rating) return (b.rating ?? -1) - (a.rating ?? -1)
     return (a.avg_cost || Infinity) - (b.avg_cost || Infinity)
   })
 }
@@ -1247,7 +1260,7 @@ export async function getAllVendorBookings(limit: number = 50) {
     .from("vendor_bookings")
     .select(`
       *,
-      vendors:vendor_id(id, name, category, rating),
+      vendors:vendor_id(id, name, category),
       transactions:transaction_id(id, property_address)
     `)
     .eq("brokerage_id", profile.brokerage_id)
@@ -1257,7 +1270,9 @@ export async function getAllVendorBookings(limit: number = 50) {
   if (vendorIdFilter) query = query.eq("vendor_id", vendorIdFilter)
 
   const { data: bookings } = await query
-  return bookings || []
+  // TOMBSTONE: the embed selected vendors.rating; survivor lib/kernel/vendor-rating-governance.ts withEmbeddedReviewRatings.
+  const { withEmbeddedReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  return withEmbeddedReviewRatings(supabase, profile.brokerage_id, bookings, "vendors")
 }
 
 // ============================================
