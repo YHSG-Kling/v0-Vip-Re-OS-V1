@@ -121,13 +121,24 @@ async function main() {
   check("the portal maps the four onto its four journeys, one each; a relationship tag spelling maps to none",
     portal.every((p) => p !== null) && new Set(portal).size === 4 && same(portal as string[], PORTAL_CONTACT_TYPES)
     && portalContactTypeOf("sphere") === null && portalContactTypeOf("referral_partner") === null, portal)
-  const RELATIONSHIP = ["sphere", "soi", "friend", "family", "personal", "agent", "realtor", "broker", "referral", "referral_partner"]
+  // Pin moved at the RF/CV merge (wave 159 Dec 22): a bare "referral" no longer becomes the referral_partner tag. Owner §4 —
+  // "A source column reading `Referral` is ambiguous … Never automatically file a referred person as a referral partner" —
+  // so lane RF classifies it from the row's evidence and otherwise keeps the row flagged. The rule this check holds is
+  // unchanged (a relationship spelling is never a TYPE); only the explicit 'referral_partner' spelling is the partner tag.
+  const RELATIONSHIP = ["sphere", "soi", "friend", "family", "personal", "agent", "realtor", "broker", "referral_partner"]
+  const AMBIGUOUS_REFERRAL = ["referral", "referral_source", "referred", "partner"]
   const readings = RELATIONSHIP.map((s) => ({ s, r: ct.classifyContactType(s) }))
-  check("every relationship spelling (sphere, friend, family, agent, realtor, broker, referral …) classifies to a TAG with NO type",
+  check("every relationship spelling (sphere, friend, family, agent, realtor, broker, referral_partner) classifies to a TAG with NO type",
     readings.every(({ r }) => r.type === null && r.tags.length > 0 && r.tags.every((t) => t === "sphere" || t === "referral_partner")),
     readings.filter(({ r }) => r.type !== null || r.tags.length === 0).map(({ s }) => s))
+  const ambiguous = AMBIGUOUS_REFERRAL.map((s) => ({ s, r: ct.classifyContactType(s) }))
+  check("a bare 'referral' (who: referred person, referrer or partner?) gets NO type and NO tag, and is flagged for a person — never auto-filed as referral_partner",
+    ambiguous.every(({ r }) => r.type === null && r.tags.length === 0 && r.referralUnclassified === true),
+    ambiguous.filter(({ r }) => !(r.type === null && r.tags.length === 0 && r.referralUnclassified === true)).map(({ s, r }) => ({ s, type: r.type, tags: r.tags })))
+  check("REGRESSION CONTROL — the explicit 'referral_partner' spelling still IS the partner tag, so the ambiguity rule above is not a blanket drop",
+    ct.classifyContactType("referral_partner").tags.includes("referral_partner") && ct.classifyContactType("referral_partner").referralUnclassified !== true)
   check("…and none of them is a lifetime customer, by spelling or by the tag it becomes",
-    readings.every(({ s, r }) => !ct.isLifetimeRelationshipType(s) && !ct.isLifetimeRelationshipType(null, r.tags)))
+    [...readings, ...ambiguous].every(({ s, r }) => !ct.isLifetimeRelationshipType(s) && !ct.isLifetimeRelationshipType(null, r.tags)))
   check("POSITIVE CONTROL — the classifier still TYPES a real type and a retired lifetime spelling ('past_client' → lifetime_customer)",
     ct.classifyContactType("buyer").type === "buyer" && ct.classifyContactType("past_client").type === "lifetime_customer")
   check("no fifth type: 'sphere', 'referral_partner', 'vendor', 'other' are not storable, and an unknown type stays unset (null), never a guess",
