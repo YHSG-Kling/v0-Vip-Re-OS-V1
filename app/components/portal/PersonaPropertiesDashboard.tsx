@@ -140,6 +140,8 @@ interface PersonaPropertiesDashboardProps {
     listing_date: string | null
   } | null
   brand?: TenantMark | null // the tenant's mark for a home with no photo (a titled cover, HomeCover.tsx) — plain data
+  /** The contact's own agent's first name — whom a match card with no photo says to ask ("Photos coming — ask Jordan"). */
+  agentFirstName?: string | null
 }
 
 // Persona-specific tab configurations
@@ -324,6 +326,7 @@ export default function PersonaPropertiesDashboard({
   buyerInferredPrefs = null,
   sellerListing = null,
   brand = null,
+  agentFirstName = null,
 }: PersonaPropertiesDashboardProps) {
   const { toast } = useToast()
   const [isPending, startTransition] = useTransition()
@@ -1052,67 +1055,70 @@ export default function PersonaPropertiesDashboard({
     const fit = homeFitForBuyer({ price: property.list_price ?? property.price, city: property.city, score: property.matchScore ?? property.ai_match_score }, criteria)
     const stored = [property.match_reasons, property.matchReasons].flatMap((r) => (Array.isArray(r) ? r : [])).filter((r): r is string => typeof r === "string" && !/price|budget|afford/i.test(r))
     const reasons = [...new Set([...fit.reasons, ...stored])].slice(0, 3)
+    // The card's badges, drawn OVER a photo or IN the compact header row when there is none (wave 159 round QZ, lane FR-D:
+    // with no photo the card opened on a ~190 px band of brand color, under a white strip, saying only the address the body
+    // repeats). The fit notes and the save / rate buttons sit in the body in both cases.
+    const statusBadge = property.daysOnMarket !== undefined ? (
+      <Badge className={property.daysOnMarket <= 3 ? 'bg-green-500' : property.daysOnMarket > 30 ? 'bg-amber-500' : 'bg-blue-500'}>
+        {property.daysOnMarket <= 3 ? 'New' : property.daysOnMarket > 30 ? 'Motivated' : `${property.daysOnMarket}d`}
+      </Badge>
+    ) : null
+    const capRateBadge = investmentMetrics ? (
+      <div className={`rounded-full px-3 py-1 flex items-center gap-1 ${investmentMetrics.meetsTarget ? 'bg-green-700 text-white' : 'bg-amber-700 text-white'}`}>
+        <TrendingUp className="w-4 h-4" aria-hidden="true" />
+        <span className="font-bold text-sm">{investmentMetrics.capRate}% Cap</span>
+      </div>
+    ) : null
+    const fitScoreBadge = fit.score != null && !investmentMetrics ? <FitBadge score={fit.score} size="sm" /> : null
     return (
-      <Card key={property.id || property.mlsNumber} className="overflow-hidden hover:shadow-lg transition-shadow">
+      <Card key={property.id || property.mlsNumber} className="gap-0 overflow-hidden py-0 hover:shadow-lg transition-shadow">
         <HomeCover photoUrl={property.listing_photos?.[0] || property.photos?.[0] || property.primary_photo_url || property.image || null}
-          title={property.property_address || property.address || "Saved home"} subtitle={property.city ?? null} brand={brand} className="h-48">
-          {fit.score != null && !investmentMetrics && (
-            <div className="absolute top-3 left-3 bg-white/95 rounded-full shadow-md px-1 py-0.5">
-              <FitBadge score={fit.score} size="sm" />
-            </div>
-          )}
-          {fit.notes.length > 0 && !investmentMetrics && (
-            <div className="absolute top-3 left-3 right-3 flex flex-wrap gap-1.5">{fit.notes.map((note) => <span key={note} className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900 shadow-md" data-fit-note="">{note}</span>)}</div>
-          )}
-
-          {investmentMetrics && (
-            <div className={`absolute top-3 left-3 rounded-full px-3 py-1 shadow-md flex items-center gap-1 ${investmentMetrics.meetsTarget ? 'bg-green-700 text-white' : 'bg-amber-700 text-white'}`}>
-              <TrendingUp className="w-4 h-4" />
-              <span className="font-bold text-sm">{investmentMetrics.capRate}% Cap</span>
-            </div>
-          )}
-          
-          {/* Status Badge */}
-          {property.daysOnMarket !== undefined && (
-            <Badge className={`absolute top-3 right-3 ${property.daysOnMarket <= 3 ? 'bg-green-500' : property.daysOnMarket > 30 ? 'bg-amber-500' : 'bg-blue-500'}`}>
-              {property.daysOnMarket <= 3 ? 'New' : property.daysOnMarket > 30 ? 'Motivated' : `${property.daysOnMarket}d`}
-            </Badge>
-          )}
-          
-          {/* Quick Actions */}
-          <div className="absolute bottom-3 right-3 flex gap-2">
-            <Button 
-              size="icon" 
-              variant="secondary" 
-              className="h-8 w-8 rounded-full"
-              aria-label="Save property" onClick={() => handleSaveProperty(property)}
-            >
-              <Heart className="w-4 h-4" />
-            </Button>
-            <Button 
-              size="icon" 
-              variant="secondary" 
-              className="h-8 w-8 rounded-full"
-              aria-label="Rate property"
-              onClick={() => {
-                setSelectedProperty(property)
-                setShowRatingDialog(true)
-              }}
-            >
-              <ThumbsUp className="w-4 h-4" />
-            </Button>
-          </div>
+          title={property.property_address || property.address || "Saved home"} subtitle={property.city ?? null} brand={brand} className="h-48"
+          compact={{
+            note: `Photos coming — ask ${agentFirstName?.trim() || "your agent"}`,
+            aside: fitScoreBadge || capRateBadge || statusBadge ? <div className="flex shrink-0 flex-col items-end gap-1">{fitScoreBadge}{capRateBadge}{statusBadge}</div> : null,
+          }}>
+          {fitScoreBadge && <div className="absolute top-3 left-3 bg-white/95 rounded-full shadow-md px-1 py-0.5">{fitScoreBadge}</div>}
+          {capRateBadge && <div className="absolute top-3 left-3 shadow-md rounded-full">{capRateBadge}</div>}
+          {statusBadge && <div className="absolute top-3 right-3">{statusBadge}</div>}
         </HomeCover>
         <CardContent className="p-4 space-y-3">
-          <div className="flex items-start justify-between">
-            <div>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
               <p className="text-xl font-bold">${(property.list_price || property.price || 0).toLocaleString()}</p>
               <p className="text-sm text-muted-foreground flex items-center gap-1">
-                <MapPin className="w-3 h-3" />
+                <MapPin className="w-3 h-3 shrink-0" />
                 {[property.property_address || property.address, property.city].filter(Boolean).join(", ")}
               </p>
             </div>
+            {/* Quick Actions */}
+            <div className="flex shrink-0 gap-2">
+              <Button
+                size="icon"
+                variant="outline"
+                className="h-9 w-9 rounded-full"
+                aria-label="Save property" onClick={() => handleSaveProperty(property)}
+              >
+                <Heart className="w-4 h-4" />
+              </Button>
+              <Button
+                size="icon"
+                variant="outline"
+                className="h-9 w-9 rounded-full"
+                aria-label="Rate property"
+                onClick={() => {
+                  setSelectedProperty(property)
+                  setShowRatingDialog(true)
+                }}
+              >
+                <ThumbsUp className="w-4 h-4" />
+              </Button>
+            </div>
           </div>
+          {/* What rules the home out, named ("Over your budget by $118k", "$13.5k over “Port Wren 3-bed under $560k”"). */}
+          {fit.notes.length > 0 && !investmentMetrics && (
+            <div className="flex flex-wrap gap-1.5">{fit.notes.map((note) => <span key={note} className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900" data-fit-note="">{note}</span>)}</div>
+          )}
           {/* Why it fits — what the buyer's own criteria say for it, then the matcher's reasons (a stored price claim is left
               out: "inside your price range" rode on the $758,000 home). It was one identical "✨ 3+ bedrooms" on every card. */}
           {reasons.length > 0 && !investmentMetrics && (
@@ -1475,12 +1481,12 @@ export default function PersonaPropertiesDashboard({
             {/* Stacks below sm: at 390 the input was squeezed to "Describe you" beside a 140 px button. */}
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="relative min-w-0 flex-1">
+                {/* A placeholder that fits (wave 159 round QZ, lane FR-D): the example ran past the box and was cut mid-word at
+                    360 / 390 / 768 ("…under $4"). The examples are the "Try:" chips below; the box is named for screen readers. */}
                 <Input
                   type="text"
-                  placeholder={persona === "investor" 
-                    ? "Describe your ideal investment... (e.g., 'duplex under $500k with 8% cap rate potential')"
-                    : "Describe your dream home... (e.g., '3 bedroom near good schools under $400k')"
-                  }
+                  aria-label="Search in your own words"
+                  placeholder={persona === "investor" ? "Describe your ideal investment" : "Describe your dream home"}
                   value={naturalQuery}
                   onChange={(e) => setNaturalQuery(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleSmartSearch()}

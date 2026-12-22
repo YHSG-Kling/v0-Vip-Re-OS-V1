@@ -5,7 +5,7 @@
 // with the BEST in each row flagged as a strength (them-first — never a "worst"). "Get my agent's
 // take" is the only thing that pings the agent — using the tool itself is quiet (signal, not noise).
 
-import { useMemo, useState, useTransition, type CSSProperties } from "react"
+import { useMemo, useRef, useState, useTransition, type CSSProperties, type ReactNode } from "react"
 import { Scale, CheckCircle2, Users } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -65,6 +65,15 @@ export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { c
     }))
   const loan = useLoanAssumptions()
   const comparison = useMemo(() => compareHomes(inputs, loan.values), [JSON.stringify(inputs), loan.values])
+  // "Add loan figures" under Est. /mo unfolds the loan row below and puts the cursor in its first field.
+  const loanRef = useRef<HTMLDetailsElement>(null)
+  function openLoanFigures() {
+    const d = loanRef.current
+    if (!d) return
+    d.open = true
+    d.scrollIntoView({ block: "nearest", behavior: "smooth" })
+    d.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true })
+  }
   // WAVE 159 round QZ (lane FE, measured on the running app): the hint printed the ENGINE's input labels —
   // "To compare monthly payments: Enter a value: Down payment ($); Enter a value: …" — five times "Enter a value", and a
   // dollar unit under the field labelled "Down payment (%)". It now names the form's own fields, units and all.
@@ -113,7 +122,8 @@ export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { c
             )
           })}
         </div>
-        <p className="text-[11px] text-muted-foreground">Pick 2–4 homes to line them up. Estimates only — your agent and lender confirm the real numbers.</p>
+        {/* 12 px, not 11: it was the smallest text on the page (wave 159 round QZ, lane FR-D). */}
+        <p className="text-xs text-muted-foreground">Pick 2–4 homes to line them up. Estimates only — your agent and lender confirm the real numbers.</p>
 
         {/* Side-by-side. One column below 400 px (at 360 two columns were ~150 px and "Price$389,000" ran together); from 400 px
             one column per home. Each home is its own size container, so a narrow card stacks label over value. */}
@@ -127,7 +137,13 @@ export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { c
               <p className="text-sm font-medium truncate" title={h.address}>{h.address}</p>
               <div className="space-y-1 text-xs">
                 <Row label="Price" value={money(h.price)} />
-                <Row label="Est. /mo" value={h.monthlyPayment != null ? money(h.monthlyPayment) : "—"} />
+                {/* No payment until the buyer gives their own loan figures (wave 156: none is assumed). The row said only "—",
+                    with the way to fill it a folded row further down (round QZ, lane FR-D); it now opens that row. */}
+                <Row label="Est. /mo" value={h.monthlyPayment != null ? money(h.monthlyPayment) : (
+                  <button type="button" onClick={openLoanFigures} className="font-medium text-primary underline-offset-2 hover:underline" data-add-loan-figures="">
+                    Add loan figures
+                  </button>
+                )} />
                 <Row label="$/sq ft" value={h.pricePerSqft != null ? money(h.pricePerSqft) : "—"} />
                 <Row label="Beds / baths" value={`${h.bedrooms ?? "—"} / ${h.bathrooms ?? "—"}`} />
                 <Row label="Sq ft" value={h.sqft ? h.sqft.toLocaleString() : "—"} />
@@ -140,7 +156,7 @@ export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { c
                 <div className="flex flex-wrap gap-1 pt-1">
                   {h.highlights.map((hl) => (
                     // The Badge primitive is nowrap + shrink-0: "Best value per sq ft" ran past the card edge at 360 / 390.
-                    <Badge key={hl} className="bg-green-100 text-green-800 text-[10px] flex items-center gap-1 h-auto max-w-full shrink whitespace-normal text-left">
+                    <Badge key={hl} className="bg-green-100 text-green-800 text-xs flex items-center gap-1 h-auto max-w-full shrink whitespace-normal text-left">
                       <CheckCircle2 className="h-3 w-3" />{hl}
                     </Badge>
                   ))}
@@ -152,7 +168,7 @@ export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { c
 
         {/* The loan figures sit UNDER the homes, folded (lane FQ3: the page opened on six empty calculator fields above the
             homes they compare). Payments stay "—" until the buyer adds their own figures — none is assumed (wave 156). */}
-        <details className="rounded-lg border p-3" data-compare-loan="">
+        <details ref={loanRef} className="rounded-lg border p-3" data-compare-loan="">
           <summary className="cursor-pointer text-sm font-medium">Compare monthly payments — add your loan figures</summary>
           <div className="space-y-2 pt-3">
             <LoanAssumptionsFields values={loan.values} set={loan.set} idPrefix="compare" />
@@ -170,7 +186,7 @@ export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { c
   )
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({ label, value }: { label: string; value: ReactNode }) {
   // Label over value in a narrow card; side by side once the card is 11rem wide. The value never breaks ("3 /" then "3").
   return (
     <div className="flex flex-col @[11rem]:flex-row @[11rem]:items-center @[11rem]:justify-between @[11rem]:gap-2" data-compare-row="">

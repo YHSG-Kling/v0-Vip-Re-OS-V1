@@ -63,6 +63,11 @@ export default async function ShowingsPage({ params }: Props) {
   const insightsAgentId = listing.agent_id ?? agentId ?? ""
   const thirtyDaysAgo = new Date(Date.now() - 30*24*60*60*1000).toISOString().split('T')[0]
   const today = new Date().toISOString().split('T')[0]
+  // Is an AI model reachable at all? The same test the listings and deals pages make (a model call without the gateway key
+  // throws "AI_GATEWAY_API_KEY is not configured"). WAVE 159 round QZ (lane FR-D): with no key the insights card printed
+  // "unavailable right now" — a missing setup read as a passing outage — and every render logged the failed call. Without a
+  // key the call is not made and the card says the feature is not set up, with the next step.
+  const aiConfigured = !!process.env.AI_GATEWAY_API_KEY
 
   const [mode, requests, showings, analytics, feedbackCards, insightsResult] = await Promise.all([
     resolveShowingMode({ listingId, agentUserId, brokerageId }),
@@ -70,8 +75,9 @@ export default async function ShowingsPage({ params }: Props) {
     getListingShowings(listingId),
     getShowingAnalytics(listingId),
     getShowingFeedbackCards(listingId),
-    getAIShowingInsights(insightsAgentId, { start: thirtyDaysAgo, end: today }, { listingId }),
+    aiConfigured ? getAIShowingInsights(insightsAgentId, { start: thirtyDaysAgo, end: today }, { listingId }) : null,
   ])
+  const sentimentWindow = sentimentWindowFacts(showings.success ? showings.showings ?? [] : null)
 
   // Both AI cards render INSIDE ShowingsClient's padded layout, below the title (they sat above it, flush to the screen edges
   // — wave 159 round QZ, lane FE). The card states a failed read as a failure (ShowingIntelligenceCard, showings-client.tsx).
@@ -87,13 +93,46 @@ export default async function ShowingsPage({ params }: Props) {
       feedbackCards={feedbackCards}
       intelligence={
         <>
-          <ShowingIntelligenceCard result={insightsResult} listingId={listingId} windowDays={30} />
+          <ShowingIntelligenceCard result={insightsResult} listingId={listingId} windowDays={30} aiConfigured={aiConfigured} />
           {/* On-demand seller sentiment. The action behind it re-checks the
               caller's brokerage against the listing's; this page has already done
-              the same, but the gate lives in the action, not here. */}
-          <SellerSentimentPanel listingId={listingId} />
+              the same, but the gate lives in the action, not here. It needs no AI
+              model (ratings, counts and keyword themes without one), so it stays
+              when AI is not set up — it is offered only when its window holds feedback. */}
+          <SellerSentimentPanel
+            listingId={listingId}
+            aiConfigured={aiConfigured}
+            feedbackInWindow={sentimentWindow.feedbackInWindow}
+            awaitingFeedbackAt={sentimentWindow.awaitingFeedbackAt}
+            className={aiConfigured ? undefined : "lg:col-span-2"}
+          />
         </>
       }
     />
   )
+}
+
+/**
+ * PURE. What the seller-sentiment summary's 7-day window holds, read from the showings this page already loaded — the SAME
+ * window the builder reads (lib/listings/showing-sentiment.ts buildShowingSentimentSummary: showings whose scheduled_at is in
+ * the last 7 days, and the showing_feedback rows under them). WAVE 159 round QZ (lane FR-D): "Build summary" was offered
+ * beside "1 completed showing, no feedback collected yet" — a summary of feedback the page itself said did not exist.
+ * `awaitingFeedbackAt` is the latest completed showing with no feedback (the one to collect on first). A refused read
+ * (`null`) is UNKNOWN, not zero: the button then stays offered and the action's own gate answers.
+ */
+function sentimentWindowFacts(
+  rows: Array<{ scheduled_at?: string | null; status?: string | null; showing_feedback?: unknown }> | null,
+  now: number = Date.now(),
+): { feedbackInWindow: number | null; awaitingFeedbackAt: string | null } {
+  if (!rows) return { feedbackInWindow: null, awaitingFeedbackAt: null }
+  const start = now - 7 * 86_400_000
+  const feedbackOf = (r: { showing_feedback?: unknown }) => (Array.isArray(r.showing_feedback) ? r.showing_feedback.length : r.showing_feedback ? 1 : 0)
+  let feedbackInWindow = 0
+  let awaitingFeedbackAt: string | null = null
+  for (const r of rows) {
+    const t = r.scheduled_at ? Date.parse(r.scheduled_at) : NaN
+    if (Number.isFinite(t) && t >= start && t <= now) feedbackInWindow += feedbackOf(r)
+    if (r.status === "completed" && feedbackOf(r) === 0 && r.scheduled_at && Number.isFinite(t) && (!awaitingFeedbackAt || t > Date.parse(awaitingFeedbackAt))) awaitingFeedbackAt = r.scheduled_at
+  }
+  return { feedbackInWindow, awaitingFeedbackAt }
 }

@@ -47,7 +47,7 @@ export default function ShowingRequestsPanel({
 
   if (requests.length === 0) {
     return (
-      <div className="px-6 py-8 text-center text-sm text-muted-foreground">
+      <div className="px-6 py-3 text-sm text-muted-foreground">
         No pending showing requests.
       </div>
     )

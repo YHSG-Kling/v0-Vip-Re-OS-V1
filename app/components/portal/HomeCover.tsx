@@ -27,6 +27,13 @@ export interface HomeCoverProps {
   brand?: TenantMark | null
   className?: string
   children?: ReactNode
+  /**
+   * With NO photo, draw a ~56 px header row instead of the tall titled band (wave 159 round QZ, lane FR-D: on the buyer's
+   * match cards the band was ~190 px of brand color saying only the address the card body repeats). The row carries the
+   * tenant's mark, the title, `note` under it ("Photos coming — ask Jordan") and `aside` (the card's badge and buttons) IN
+   * FLOW — the overlay `children` are drawn only over a photo. A photo that fails to load falls back to this row too.
+   */
+  compact?: { note?: ReactNode; aside?: ReactNode }
 }
 
 /** The tenant's logo when it has one, else its initials — the mark on a cover and in the portal header. */
@@ -53,7 +60,7 @@ export function TenantMarkBadge({ brand, size = "sm" }: { brand: TenantMark; siz
   )
 }
 
-export function HomeCover({ photoUrl, title, subtitle, brand, className = "", children }: HomeCoverProps) {
+export function HomeCover({ photoUrl, title, subtitle, brand, className = "", children, compact }: HomeCoverProps) {
   const [broken, setBroken] = useState(false)
   const src = typeof photoUrl === "string" && photoUrl.trim() && !photoUrl.startsWith("/placeholder") ? photoUrl : null
 
@@ -69,6 +76,18 @@ export function HomeCover({ photoUrl, title, subtitle, brand, className = "", ch
 
   const color = safeBrandColor(brand?.color)
   const ink = readableTextOn(color)
+  if (compact) {
+    return (
+      <div className="flex min-h-14 items-center gap-3 border-b border-t-4 px-4 py-2" style={{ borderTopColor: color }} data-home-cover="titled" data-home-cover-compact="">
+        {brand ? <TenantMarkBadge brand={brand} /> : null}
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold leading-tight break-words" data-home-cover-title="">{title}</p>
+          {compact.note ? <p className="text-xs text-muted-foreground">{compact.note}</p> : null}
+        </div>
+        {compact.aside}
+      </div>
+    )
+  }
   return (
     <div
       className={`relative overflow-hidden ${className}`}
