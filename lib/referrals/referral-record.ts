@@ -18,7 +18,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { DEFAULT_REFERRAL_STATUS, REFERRAL_TERMINAL_WON, type ReferralStatus } from "@/lib/referrals/referral-status"
-import { captureContact, closeLeadsOntoContact, findCaptureCandidates, findOpenLeadsForPerson, type CaptureClient } from "@/lib/contact-pipeline/contact-capture" // the referred person's landing, folded below
+import { bestCaptureMatch, captureContact, closeLeadsOntoContact, findCaptureCandidates, findOpenLeadsForPerson, type CaptureClient } from "@/lib/contact-pipeline/contact-capture" // the referred person's landing, folded below
 
 export interface ReferralRecordInput {
   brokerageId: string
@@ -163,10 +163,13 @@ export async function landReferredPerson(
   const phone = (p.phone ?? "").trim() || null
   if (!p.brokerageId || (!email && !phone)) { out.warnings.push("no tenant or no email/phone — nothing to land"); return out }
 
-  // Already a contact here (they have done business, or contacted the agent before): the referral points at them.
+  // Already a contact here (they have done business, or contacted the agent before): the referral points at them — only
+  // when the capture's own same-person verdict says it IS them (bestCaptureMatch: an exact email, or name + email + phone
+  // at the dedup threshold). A shared household phone alone, under another name and email, is someone else: they land below.
   try {
     const existing = await findCaptureCandidates(svc, p.brokerageId, { email, phone })
-    if (existing[0]?.id) { out.contactId = String(existing[0].id); out.how = "existing_contact"; return out }
+    const match = bestCaptureMatch(existing, { first_name: p.firstName, last_name: p.lastName, email, phone })
+    if (match.samePerson && match.id) { out.contactId = String(match.id); out.how = "existing_contact"; return out }
   } catch (e) {
     out.warnings.push(`contact lookup refused (${e instanceof Error ? e.message : String(e)}) — landing as a lead`)
   }
