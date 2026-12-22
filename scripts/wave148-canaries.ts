@@ -324,14 +324,19 @@ group("148B", "one consent component, suppression sync, one intake door", [
       const mints0 = G.__W148.mints
       return withSvc(null, async () => {
         const r1 = await cap.captureContact({ brokerageId: A, creatorUserId: "u-a1", source: "web_form", first_name: "Jane", last_name: "Doe", email: "Jane.Doe@Example.com", tcpa_consent: false } as never, { client: svc, effects } as never)
-        const r2 = await cap.captureContact({ brokerageId: A, source: "qr_scan", first_name: "Janie", last_name: "Doe", email: "jane.doe@example.com", tcpa_consent: false } as never, { client: svc, effects } as never)
+        // WAVE 159 Dec 22 (lane RF, owner §6) — RE-POINTED: "Janie" on Jane's address was called the same person; a shared email
+        // with a conflicting name now requires corroboration. The dedupe rule is held with the same first name (r2), and the
+        // household case is held below (r3: a separate contact, verdict ambiguous, Jane's record linked as the candidate).
+        const r2 = await cap.captureContact({ brokerageId: A, source: "qr_scan", first_name: "Jane", last_name: "Doe", email: "jane.doe@example.com", tcpa_consent: false } as never, { client: svc, effects } as never)
+        const nAfterR2 = rows(svc, "contacts").length, welcomesAfterR2 = welcomes.length
+        const r3 = await cap.captureContact({ brokerageId: A, source: "web_form", first_name: "Janie", last_name: "Doe", email: "JANE.DOE@example.com", tcpa_consent: false } as never, { client: svc, effects } as never) as any
         const shut = seed({ refuse: { contacts: "permission denied" } })
         let threw = ""
         try { await cap.captureContact({ brokerageId: A, source: "web_form", first_name: "Ref", last_name: "Used", email: "r@x.test", tcpa_consent: false } as never, { client: shut, effects } as never) } catch (e) { threw = e instanceof Error ? e.message : String(e) }
         return {
-          positive: r1.action === "created" && rows(svc, "contacts").length === 1,
-          negative: r2.action === "merged" && r2.contactId === r1.contactId && rows(svc, "contacts").length === 1 && welcomes.length === 1 && /refused/.test(threw) && rows(shut, "contacts").length === 0,
-          detail: JSON.stringify({ r1: r1.action, r2: r2.action, n: rows(svc, "contacts").length, welcomes: welcomes.length, threw, serviceClientMintAttempts: G.__W148.mints - mints0 }),
+          positive: r1.action === "created" && r3.action === "created" && r3.contactId !== r1.contactId && r3.identity?.verdict === "ambiguous" && (r3.identity?.candidateIds ?? []).includes(r1.contactId),
+          negative: r2.action === "merged" && r2.contactId === r1.contactId && nAfterR2 === 1 && welcomesAfterR2 === 1 && /refused/.test(threw) && rows(shut, "contacts").length === 0,
+          detail: JSON.stringify({ r1: r1.action, r2: r2.action, r3: r3.action, r3verdict: r3.identity?.verdict ?? null, nAfterR2, welcomesAfterR2, threw, serviceClientMintAttempts: G.__W148.mints - mints0 }),
           note: `service-client mint attempts during the captures: ${G.__W148.mints - mints0} (each refused by the seam; the best-effort CONTACT_SCORED fan-out)`,
         }
       })

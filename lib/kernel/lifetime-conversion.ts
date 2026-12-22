@@ -85,6 +85,9 @@ export interface PromoteLifetimeResult {
   /** The schedule already existed for this transaction — nothing re-inserted (no duplicate conversions). */
   skippedExistingTouchpoints: boolean
   errors: string[]
+  /** Wave 159 Dec 22 (lane SP): sphere partners carried onto the deal's contacts (carrySpherePartnersOntoDealContacts). Its
+   *  warnings are logged by name there and kept apart from `errors`, which stay the conversion's own. */
+  sphere?: { carried: number; warnings: string[] }
 }
 
 /**
@@ -116,6 +119,10 @@ export async function promoteDealContactsToLifetime(
     result.promoted = (promoted ?? []).length
     if (result.promoted < contactIds.length) result.errors.push(`lifetime promotion matched ${result.promoted} of ${contactIds.length} contacts in brokerage ${args.brokerageId}`)
   }
+
+  // 1b. Wave 159 Dec 22 (lane SP): a SPHERE PARTNER on this deal bought or sold with us — the relationship moves onto the
+  //     contact and the partner row retires. Before the schedule's early returns, so it runs on every conversion.
+  result.sphere = await carrySpherePartnersOntoDealContacts(svc, { brokerageId: args.brokerageId, transactionId: args.transactionId, contactIds, nowIso })
 
   // 2. The post-close nurture schedule — ONCE per transaction.
   if (!args.agentRecordId) {
@@ -259,6 +266,79 @@ export async function releaseLifetimeConversionOnPayout(
   return { released: true, reason: "payout recorded — lifetime conversion released", promotion }
 }
 
+/**
+ * THE ONE CLOSED-DEAL EVIDENCE READER (wave 159 Dec 22, lane SP — extracted verbatim from settleLifetimeAskOnRecordedClose below,
+ * which now calls it). "Closed" is the contact surface's own rule (lib/contacts/transaction-rollup.ts deriveTransactionRollup):
+ * status 'closed' AND a close_date on record, with the person on EITHER side of the deal — buyer, seller or primary contact.
+ * Most recent first. Tenant-pinned. A refused read is RETURNED (`error`), never read as "no deals": the lifetime settle flags the
+ * row for review, and the sphere rule (captureContact) refuses to decide on it. Never throws.
+ */
+export async function readClosedDealsForContact(
+  svc: { from: (table: string) => any },
+  p: { brokerageId: string; contactId: string },
+): Promise<{ deals: Array<{ id: string; agent_id?: string | null; status?: string | null; close_date?: string | null }>; error: string | null }> {
+  const { data: deals, error: dealErr } = await svc.from("transactions").select("id, agent_id, status, close_date")
+    .eq("brokerage_id", p.brokerageId).eq("status", "closed")
+    .or(`buyer_contact_id.eq.${p.contactId},seller_contact_id.eq.${p.contactId},contact_id.eq.${p.contactId}`)
+    .limit(25)
+  if (dealErr) return { deals: [], error: dealErr.message }
+  const closedDeals = ((deals ?? []) as Array<{ id: string; agent_id?: string | null; status?: string | null; close_date?: string | null }>)
+    .filter((d) => d.status === "closed" && !!d.close_date)
+    .sort((a, b) => String(b.close_date).localeCompare(String(a.close_date)))
+  return { deals: closedDeals, error: null }
+}
+
+/**
+ * A SPHERE PARTNER WHO BUYS OR SELLS WITH US IS THE DEAL'S CONTACT NOW (wave 159 Dec 22, lane SP — owner: "sphere is only a
+ * contact if they buy or sell with us, otherwise they are a partner"). Runs INSIDE promoteDealContactsToLifetime — the close hook
+ * lane CV uses, shared by the transaction close, the stage machine's close, the payout release and the import's recorded-close
+ * settle — so it is wired once and runs wherever a deal's conversion lands. For each contact on the deal: the tenant's ACTIVE
+ * sphere partner who is the same person (THE identity verdict, bestCaptureMatch, through lib/referrals/referral-record.ts
+ * matchSpherePartner) is carried onto the contact — the 'sphere' tag joins its tags (the relationship is kept) — and the partner
+ * row is retired (active = false, a note naming the contact and the transaction; never deleted — referrals.partner_id may point
+ * at it). The contact's TYPE is the deal's and its lifetime status is lane CV's rule; nothing here types anyone. Idempotent: a
+ * retired partner is not found again. An ambiguous match carries nothing and says so. Tenant-pinned, every write counted. Never
+ * throws: a refusal is logged by name and returned, and never unwinds the close.
+ */
+async function carrySpherePartnersOntoDealContacts(
+  svc: Svc,
+  args: { brokerageId: string; transactionId: string; contactIds: string[]; nowIso?: string },
+): Promise<{ carried: number; warnings: string[] }> {
+  const out = { carried: 0, warnings: [] as string[] }
+  const contactIds = Array.from(new Set(args.contactIds.filter(Boolean)))
+  if (contactIds.length === 0) return out
+  const nowIso = args.nowIso ?? new Date().toISOString()
+  try {
+    const { data: people, error: peopleErr } = await svc.from("contacts").select("id, first_name, last_name, email, phone, phone_secondary, tags")
+      .in("id", contactIds).eq("brokerage_id", args.brokerageId)
+    if (peopleErr) { out.warnings.push(`deal contacts read refused (${peopleErr.message}) — no sphere partner carried`); return out }
+    const withKeys = ((people ?? []) as Array<Record<string, any>>).filter((c) => c.email || c.phone || c.phone_secondary)
+    if (withKeys.length === 0) return out
+    const { matchSpherePartner } = await import("@/lib/referrals/referral-record")
+    for (const c of withKeys) {
+      const m = await matchSpherePartner(svc, args.brokerageId, c)
+      if (m.verdict === "ambiguous") out.warnings.push(`contact ${c.id}: ${m.candidateIds.length} sphere partners could be this person — none carried; a person resolves it`)
+      if (m.verdict !== "match" || !m.partnerId) continue
+      const tags: string[] = Array.isArray(c.tags) ? c.tags : []
+      if (!tags.includes("sphere")) {
+        const { data: tagged, error: tagErr } = await svc.from("contacts").update({ tags: [...tags, "sphere"], updated_at: nowIso })
+          .eq("id", c.id).eq("brokerage_id", args.brokerageId).select("id")
+        if (tagErr || (tagged ?? []).length !== 1) { out.warnings.push(`contact ${c.id}: the sphere relationship was not carried (${tagErr?.message ?? "matched nothing"}) — the partner stays active`); continue }
+      }
+      const note = `${nowIso.slice(0, 10)}: bought or sold with us — now contact ${c.id} (transaction ${args.transactionId}); the sphere relationship moved onto the contact.`
+      const { data: retired, error: retireErr } = await svc.from("referral_partners")
+        .update({ active: false, notes: [m.notes, note].filter(Boolean).join("\n"), updated_at: nowIso })
+        .eq("id", m.partnerId).eq("brokerage_id", args.brokerageId).eq("active", true).select("id")
+      if (retireErr || (retired ?? []).length !== 1) { out.warnings.push(`partner ${m.partnerId}: not retired after the carry (${retireErr?.message ?? "matched nothing"})`); continue }
+      out.carried++
+    }
+  } catch (e) {
+    out.warnings.push(`sphere partner carry failed: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  for (const w of out.warnings) console.error(`[lifetime-conversion] sphere partner carry (transaction ${args.transactionId}): ${w}`)
+  return out
+}
+
 // The contacts.tags flag a row carries when it ASKED for Lifetime Customer and no completed business is on record (owner §4:
 // "preserve the row and flag classification for resolution") is LIFETIME_REVIEW_TAG, imported above from lib/contact-types.ts —
 // one spelling (CLAUDE.md §6). TOMBSTONE: a local copy of the same literal lived here until the RF/CV merge.
@@ -288,16 +368,9 @@ export async function settleLifetimeAskOnRecordedClose(
   const c = row as { contact_type?: string | null; lifecycle_state?: string | null; tags?: string[] | null }
   if (c.lifecycle_state === LIFETIME_CUSTOMER_TYPE || c.contact_type === LIFETIME_CUSTOMER_TYPE) return { outcome: "already", transactionId: null, warnings }
 
-  // "Closed" is the contact surface's own rule (lib/contacts/transaction-rollup.ts deriveTransactionRollup): status 'closed' AND
-  // a close_date on record — the most recent such deal names the close.
-  const { data: deals, error: dealErr } = await svc.from("transactions").select("id, agent_id, status, close_date")
-    .eq("brokerage_id", p.brokerageId).eq("status", "closed")
-    .or(`buyer_contact_id.eq.${p.contactId},seller_contact_id.eq.${p.contactId},contact_id.eq.${p.contactId}`)
-    .limit(25)
-  if (dealErr) warnings.push(`closed-transaction read refused (${dealErr.message}) — flagged for review, never typed on a guess`)
-  const closedDeals = (dealErr ? [] : ((deals ?? []) as Array<{ id: string; agent_id?: string | null; status?: string | null; close_date?: string | null }>))
-    .filter((d) => d.status === "closed" && !!d.close_date)
-    .sort((a, b) => String(b.close_date).localeCompare(String(a.close_date)))
+  // THE ONE closed-deal evidence reader (readClosedDealsForContact, below) — the sphere rule reads the same.
+  const { deals: closedDeals, error: dealErr } = await readClosedDealsForContact(svc, p)
+  if (dealErr) warnings.push(`closed-transaction read refused (${dealErr}) — flagged for review, never typed on a guess`)
   const deal = closedDeals[0] ?? null
   const closeDate = deal?.close_date ?? null
   if (deal && closeDate) {

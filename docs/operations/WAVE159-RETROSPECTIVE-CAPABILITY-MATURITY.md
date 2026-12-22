@@ -9,7 +9,7 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 ## 1. Denominators
 
 - Capabilities annotated: **71**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 236. Sampled call sites re-read: 305 (+ 9 plane sites).
-- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1633**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
+- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1634**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
 - Acceptance map: **269** rows (W159 75 · OC 60 · G159 134). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
 - OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3225 — working 3099 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2854.
 - Proof ownership baseline: 0 unowned proofs.
@@ -56,7 +56,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 | 156 | 21 | 4 | 0 |
 | 157 | 22 | 6 | 0 |
 | 158 | 12 | 1 | 0 |
-| 159 | 123 | 17 | 0 |
+| 159 | 124 | 17 | 0 |
 | < 137 (dependencies) | 251 | 1 | 0 |
 
 ## 4. Capabilities by wave band
@@ -198,7 +198,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE147 final report: unavailable — traced from open-loop inventory excerpts (147*) and current source.
 - Registry ids: `md:consented_intake`, `md:one_door_consent`, `olk:147A-SO-01`, `acc:W159-48`, `acc:OC-C55`. Proofs (derived): `test:consented-intake`, `test:one-door-consent`.
 - Chain: public form / ad lead / open house → captureConsentedContact → captureContact (one door) → consent rows → suppression gates at dispatch.
-- Evidence (re-read every run): `lib/contact-pipeline/contact-capture.ts:1434` defines `captureConsentedContact`; `lib/ads/ad-lead-intake.ts:90` calls `captureConsentedContact`; `lib/contact-pipeline/contact-capture.ts:446` defines `captureContact`; `app/actions/seller-open-house.ts:893` calls `captureContact`.
+- Evidence (re-read every run): `lib/contact-pipeline/contact-capture.ts:1508` defines `captureConsentedContact`; `lib/ads/ad-lead-intake.ts:90` calls `captureConsentedContact`; `lib/contact-pipeline/contact-capture.ts:460` defines `captureContact`; `app/actions/seller-open-house.ts:893` calls `captureContact`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Consent must stay deterministic (M2 complete). 147A-SO-01 (a duplicated upsert half) is the open-loop item this door absorbed.
 
 **`movement_intelligence`** — Movement intelligence: real-world signals (moves, permits, life events) advance or safely hold a journey, incl. incomplete or reversed signals.
@@ -643,7 +643,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (Y5, T) + CLAUDE.md §5 + acceptance OC-C18 / OC-C19 / G159-N11.
 - Registry ids: `md:zip_territories_and_coordinator_pools`, `md:lead_assignment_method`, `md:contact_taxonomy_lead_is_not_contact_and_auto_enrich_once`, `acc:OC-C18`, `acc:OC-C19`, `acc:G159-N11`. Proofs (derived): `test:wave159-y5`, `test:assignment-method`, `test:wave159-t`.
 - Chain: lead → evaluateCanonicalLeadEligibility → ISA qualification → autoAssignLead (tier / territory) → resolveAgentForContact → contact; TC → applyTcAssignmentPools.
-- Evidence (re-read every run): `lib/lead-assignment/tier-routing.ts:562` defines `autoAssignLead`; `app/actions/lead-assignment/assign-lead.ts:148` calls `autoAssignLead`; `lib/lead-assignment/contact-assignment.ts:103` defines `resolveAgentForContact`; `lib/contact-pipeline/contact-capture.ts:581` calls `resolveAgentForContact`; `lib/transactions/tc-pool.ts:586` defines `applyTcAssignmentPools`.
+- Evidence (re-read every run): `lib/lead-assignment/tier-routing.ts:562` defines `autoAssignLead`; `app/actions/lead-assignment/assign-lead.ts:148` calls `autoAssignLead`; `lib/lead-assignment/contact-assignment.ts:103` defines `resolveAgentForContact`; `lib/contact-pipeline/contact-capture.ts:649` calls `resolveAgentForContact`; `lib/transactions/tc-pool.ts:586` defines `applyTcAssignmentPools`.
 - Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Assignment is (and should stay) deterministic. R6 Y5: leads carry no office column, so multi-office routing is by territory only.
 
 **`buyer_shopping_handoff`** — Buyer shopping handoff: preferences and external listings yield matches and a tour plan; a tour recap and the buyer's search story follow; handoff to Deal Coordinator at contract (RA10).

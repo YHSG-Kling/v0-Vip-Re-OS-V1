@@ -389,9 +389,15 @@ export async function createOrUpdateContactFromDirectIntake(
       },
     )
   } catch (e) {
-    const { CAPTURE_MERGE_WITHHELD } = await import("@/lib/contact-pipeline/contact-capture")
+    const { CAPTURE_MERGE_WITHHELD, CAPTURE_ROUTED_TO_PARTNER } = await import("@/lib/contact-pipeline/contact-capture")
     if ((e as { code?: string } | null)?.code === CAPTURE_MERGE_WITHHELD) {
       return { success: false, error: "This person is already in the brokerage, on a record you cannot edit. Nothing was changed." }
+    }
+    // Wave 159 Dec 22 (lane SP — owner: "sphere is only a contact if they buy or sell with us, otherwise they are a partner"): a
+    // sphere / referral-partner ask with no bought-or-sold evidence created NO contact; the person was filed in Referral Partners.
+    // Said in the verdict's own words — not a failure to retry, and nothing of another record is echoed.
+    if ((e as { code?: string } | null)?.code === CAPTURE_ROUTED_TO_PARTNER) {
+      return { success: false, error: e instanceof Error ? e.message : "Filed as a partner — not a contact." }
     }
     return { success: false, error: e instanceof Error ? e.message : String(e) }
   }

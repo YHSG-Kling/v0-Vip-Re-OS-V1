@@ -621,10 +621,14 @@ async function storeTelephoneConnection(svc: any, input: { brokerageId: string; 
  * config.revoked_at) so the history of who connected what stays; the resolver never reads an inactive row, so nothing is sent
  * on a revoked account. Counted (CLAUDE.md §3): `revoked` is how many rows changed — 0 means nothing matched.
  */
-export async function revokeTelephoneConnection(svc: any, match: { accountSid: string; connectAppSid?: string | null; brokerageId?: string; owner?: TelephoneOwner }, now = new Date()): Promise<{ ok: true; revoked: number } | { ok: false; error: string }> {
+export async function revokeTelephoneConnection(svc: any, match: { accountSid: string; connectAppSid?: string | null; brokerageId: string; owner?: TelephoneOwner }, now = new Date()): Promise<{ ok: true; revoked: number } | { ok: false; error: string }> {
   if (!ACCOUNT_SID.test(match.accountSid)) return { ok: false, error: "no account" }
-  let q = svc.from("platform_credentials").select("id, config, brokerage_id, owner_type, owner_id").eq("platform", "twilio_byo").eq("account_id", match.accountSid).eq("is_active", true)
-  if (match.brokerageId) q = q.eq("brokerage_id", match.brokerageId)
+  // ONE tenant, always (wave 159 Dec 22): the filter used to apply only when an id was passed, so a missing id revoked the
+  // account in EVERY tenant that held it. The Deauthorize callback resolves the tenants first and revokes per tenant
+  // (app/api/webhooks/twilio-connect-deauthorize/route.ts); a blank id refuses here.
+  const tenant = String(match.brokerageId ?? "").trim()
+  if (!tenant) return { ok: false, error: "no tenant" }
+  let q = svc.from("platform_credentials").select("id, config, brokerage_id, owner_type, owner_id").eq("platform", "twilio_byo").eq("account_id", match.accountSid).eq("is_active", true).eq("brokerage_id", tenant)
   if (match.owner) q = q.eq("owner_type", match.owner.type).eq("owner_id", match.owner.id)
   const { data: rows, error } = await q
   if (error) return { ok: false, error: error.message }

@@ -452,6 +452,124 @@ export function lifetimeTypeWriteVerdict(input: {
   }
 }
 
+// ── A SPHERE MEMBER IS A CONTACT ONLY ONCE THEY BUY OR SELL WITH US (wave 159 Dec 22, lane SP) ─────────────────────────────
+// Owner, 2026-12-22: "sphere is only a contact if they buy or sell with us, otherwise they are a partner." It refines lane CV's
+// ruling ("a person is only classified as a contact type if they have ever done business with the agent/team/brokerage so there
+// must be listed as a sphere of influence or partner"). The business is the SAME close evidence lifetime uses: the verified-close
+// stamp or a stored lifetime type (lifetimeTypeWriteVerdict above), or a recorded closed transaction naming the person on either
+// side of a deal (lib/kernel/lifetime-conversion.ts readClosedDealsForContact). Without it, the person is a PARTNER: filed in the
+// partner store, never an untyped contact, never dropped.
+//
+// SURVIVOR (§6, one vocabulary per function) — public.referral_partners. FINDING: the contacts 'referral_partner' TAG (m1361's
+// landing for the retired type) and the referral_partners table were two spellings of one idea, "a partner, not a client". A
+// tagged contacts row is still a CONTACT — on the contact book, in its counts and production numbers — so the tag cannot say "not
+// a contact"; the partner store can, and it is what referrals.partner_id, relationship_edges 'referral_partner', the referrer
+// picker, the agreement watch and the reciprocity runner already read. No door writes the tag any more (captureContact routes it
+// to the store; scripts/wave159-sp-guard.ts holds the census). SPHERE_RELATIONSHIP_TAGS keeps READING it, so a legacy row (live
+// count 0 on 2026-12-22) is never mis-rostered.
+
+/** referral_partners.agreement_type a sphere member with no business is filed under (partner-vocabulary: "Informal — no standing arrangement"). */
+export const SPHERE_PARTNER_AGREEMENT_TYPE = "informal" as const
+
+/** The relationship tags that, without business evidence, file a person in the partner store instead of the contact book. */
+export const PARTNER_ROUTED_TAGS: readonly string[] = SPHERE_RELATIONSHIP_TAGS
+
+export interface SphereTagWriteVerdict {
+  /** The ask carries a relationship tag (sphere / referral_partner) — the rule applies. */
+  applies: boolean
+  /** May a contacts row be written (created or merged)? Only on business evidence, for a typed (buyer / seller / both) ask, or
+   *  onto a person ALREADY in the book with a type (a buyer mid-deal stays a contact; the sphere tag still waits for the close). */
+  contact: boolean
+  /** The tags the contact may carry: the ask's other tags, plus 'sphere' only with business evidence. Never 'referral_partner'. */
+  contactTags: string[]
+  /** File (or find) the person in the partner store — the relationship kept where it belongs. */
+  partner: { kind: "sphere" | "referral_partner"; agreementType: typeof SPHERE_PARTNER_AGREEMENT_TYPE | null } | null
+  /** Only the import row's own words show the close: the contact is kept, Lifetime Customer waits for a recorded close (CV). */
+  lifetimeReview: boolean
+  /** Said to the person who asked (a form's message, an import's audit line, the partner row's note). */
+  reason: string | null
+}
+
+/**
+ * PURE — THE SPHERE RULE. May the 'sphere' relationship stand on a CONTACT? Only when the person has bought or sold with us
+ * (evidence: `current` carries the verified-close stamp or a stored lifetime type, or `closedDeals` > 0). An import row that
+ * itself states a completed buy/sell (`rowStatesClose`, importRowCloseEvidence) is also kept as a contact — flagged
+ * lifetimeReview, because the row's word is a claim that only a recorded close confirms (lane CV). Otherwise the person is a
+ * PARTNER: `contact` false, `partner` set. A 'referral_partner' ask always files the partner (the survivor); the tag itself
+ * never lands on a contact.
+ */
+export function sphereTagWriteVerdict(input: {
+  tags: readonly string[] | null
+  /** The type the door asked for (after classifyContactType); a buyer / seller / both ask is a contact on its own. */
+  type?: ContactTypeChoice | null
+  /** The matched stored contact, when the person is already in the book. A NEW person has none — and so no close. */
+  current?: { contact_type?: string | null; lifecycle_state?: string | null } | null
+  /** Recorded closed transactions naming the person (buyer, seller or client side). */
+  closedDeals?: number
+  /** The import row's own evidence of a completed buy/sell ("Close Date=2024-05-01"), when there is some. */
+  rowStatesClose?: string | null
+}): SphereTagWriteVerdict {
+  const tags = [...(input.tags ?? [])]
+  const relationship = tags.filter((t) => PARTNER_ROUTED_TAGS.includes(t))
+  if (relationship.length === 0) return { applies: false, contact: true, contactTags: tags, partner: null, lifetimeReview: false, reason: null }
+  const verified = (input.current?.lifecycle_state ?? "") === LIFETIME_LIFECYCLE_STATE
+    || canonicalContactType(input.current?.contact_type) === LIFETIME_CUSTOMER_TYPE
+    || (input.closedDeals ?? 0) > 0
+  const claimed = !verified && !!String(input.rowStatesClose ?? "").trim()
+  const business = verified || claimed
+  const typed = (input.type ?? null) !== null
+  // Already a typed contact (a buyer or seller mid-deal): they stay a contact — the label never demotes anyone — but the 'sphere'
+  // tag still waits for the close; the relationship is kept in the partner store and carried onto them when the deal closes.
+  const alreadyTyped = canonicalContactType(input.current?.contact_type) !== null
+  const sphereAsked = relationship.includes("sphere")
+  const partnerAsked = relationship.includes("referral_partner")
+  const contact = business || typed || alreadyTyped
+  const contactTags = [...tags.filter((t) => !PARTNER_ROUTED_TAGS.includes(t)), ...(sphereAsked && business ? ["sphere"] : [])]
+  const partner: SphereTagWriteVerdict["partner"] = partnerAsked
+    ? { kind: "referral_partner", agreementType: null }
+    : sphereAsked && !business ? { kind: "sphere", agreementType: SPHERE_PARTNER_AGREEMENT_TYPE } : null
+  const reason = !contact
+    ? (partnerAsked
+        ? "A referral partner is kept in Referral Partners, not in the contact book — no agreement or fee was created from this."
+        : "Not added as a contact: someone in your sphere is a contact only once they buy or sell with you. Kept as a sphere partner (Referral Partners); they become a contact, keeping the sphere relationship, when a closed transaction is recorded for them.")
+    : claimed
+      ? `Kept as a contact with the sphere relationship: the import says they bought or sold with you (${String(input.rowStatesClose).trim()}). Lifetime Customer waits for a recorded closed transaction.`
+      : partnerAsked ? "A referral partner is kept in Referral Partners; the contact record does not carry the partner tag."
+      : sphereAsked && !business ? "Already a contact; the sphere relationship is kept in Referral Partners and joins this contact when a closed transaction is recorded for them." : null
+  return { applies: true, contact, contactTags, partner, lifetimeReview: claimed && contact, reason }
+}
+
+/** PURE — the referral_partners.partner_type a sphere spelling files under: a known agent / realtor / broker is a real estate agent. */
+export function relationshipPartnerType(raw: string | null | undefined): "real_estate_agent" | "other" {
+  const key = String(raw ?? "").trim().toLowerCase().replace(/[\s/&-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "")
+  return ["agent", "realtor", "real_estate_agent", "broker"].includes(key) ? "real_estate_agent" : "other"
+}
+
+/** Import columns that state a COMPLETED buy or sell (a date) or a count of them. */
+const ROW_CLOSE_DATE_KEYS = ["close_date", "closed_date", "closing_date", "date_closed", "sold_date", "sale_date", "date_sold", "purchase_date", "purchased_date", "date_purchased", "last_close_date", "last_closing_date", "last_closing", "last_sale_date", "last_transaction_date"]
+const ROW_CLOSE_COUNT_KEYS = ["closings", "closed_deals", "deals_closed", "transactions_closed", "closed_transactions", "number_of_closings", "past_transactions", "homes_bought", "homes_sold", "times_bought", "times_sold"]
+const ROW_CLOSE_FLAG_KEYS = ["past_client", "bought_with_us", "sold_with_us", "client_closed"]
+
+/**
+ * PURE — the import row's OWN evidence that this person bought or sold with us: a close / sale / purchase date, a closings count
+ * above zero, or an explicit past-client flag. Returns the evidence ("Close Date=2024-05-01") or null. A CLAIM, never a type:
+ * sphereTagWriteVerdict keeps such a person as a contact flagged for lifetime review, and lane CV's settle step converts them
+ * only when a recorded closed transaction in this tenant names them.
+ */
+export function importRowCloseEvidence(row: Record<string, unknown> | null | undefined): string | null {
+  const no = /^(n|no|none|false|0|n\/a|na|-|never)$/i
+  for (const [k, v] of Object.entries(row ?? {})) {
+    if (v === null || v === undefined) continue
+    const text = String(v).trim()
+    if (!text || no.test(text)) continue
+    const key = k.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")
+    if (ROW_CLOSE_DATE_KEYS.includes(key)) return `${k.trim()}=${text}`
+    if (ROW_CLOSE_COUNT_KEYS.includes(key) && Number(text.replace(/[^0-9.]/g, "")) > 0) return `${k.trim()}=${text}`
+    if (ROW_CLOSE_FLAG_KEYS.includes(key) && /^(y|yes|true|x|1)$/i.test(text)) return `${k.trim()}=${text}`
+  }
+  return null
+}
+
 /**
  * THE TWO SIDES of a represented contact (wave 108 owner ruling: the Shopping Agent reads BUYER
  * contacts, the Listing Concierge reads SELLER contacts; a dual-sided move — 'both' — is on both).

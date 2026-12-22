@@ -153,7 +153,7 @@ function sectionA() {
     /export async function captureContact\(\s*params: CaptureContactParams,\s*opts: CaptureContactOptions = \{\}/.test(cap) && /client: supabase,?\s*\}\)/.test(cap) && /queueContactEnrichmentAndScore\([^)]*\{ client: p\.client(, notify)?(, enqueue: p\.enqueue)? \}/.test(cap))
   // WAVE 159 (lane 159T, R-06 round 2): `enqueue: p.enqueue` was added — the create path passes false (the reactor's
   // CONTACT_CAPTURED branch is the ONE enqueue); the client is still threaded into the score step exactly as before.
-  check("captureConsentedContact hands ITS client to captureContact (the capture rides the client the tenant was gated with)", /\}, \{ client: svc, effects: opts\.effects \}\)/.test(cap))
+  check("captureConsentedContact hands ITS client to captureContact (the capture rides the client the tenant was gated with)", /\}, \{ client: svc, effects: opts\.effects(?:, [^{}]*)?\s*\}\)/.test(cap) && !/\}, \{ client: createServiceClient\(\)/.test(cap))
   check("resolveAgentForContact accepts the injected client", /client\?: \{ from: \(table: string\) => any \}/.test(src("lib/lead-assignment/contact-assignment.ts")) && /input\.client \?\? createServiceClient\(\)/.test(src("lib/lead-assignment/contact-assignment.ts")))
 }
 
@@ -330,11 +330,16 @@ async function sectionD() {
   // contacts.phone_digits is GENERATED live; the in-memory row carries what the database would derive.
   jane.phone_digits = "5125550100"
   const r2 = await cap.captureContact({
-    brokerageId: A, creatorUserId: "u-a2", source: "qr_scan", first_name: "Janie", last_name: "Doe", email: "jane.doe@example.com", phone: "512-555-0199",
+    brokerageId: A, creatorUserId: "u-a2", source: "qr_scan", first_name: "Jane", last_name: "Doe", email: "jane.doe@example.com", phone: "512-555-0199",
     tcpa_consent: false, timeline: "1-3_months",
   }, { client: svc, effects })
   const after = rows(svc, "contacts")
-  check("DEDUPE BEFORE INSERT: the same email (another case, another phone, a nickname) is the SAME person — merged, no second contact",
+  // WAVE 159 Dec 22 (lane RF, owner §6) — RE-POINTED to the stricter rule. This case used "Janie" on Jane's address and called
+  // the different first name "a nickname": the owner ruled that a shared email with a conflicting name is NOT proof of one
+  // person ("shared email and conflicting names require corroboration"). The dedupe rule held here is the one that survives —
+  // the same email in another case, with another phone, and NO conflicting name, is the same person. The Janie case is held
+  // below as its own assertion (a new contact, the first untouched, the candidate linked for review).
+  check("DEDUPE BEFORE INSERT: the same email (another case, another phone, no conflicting name) is the SAME person — merged, no second contact",
     r2.action === "merged" && r2.contactId === r1.contactId && after.length === 1, JSON.stringify({ a: r2.action, n: after.length }))
   check("PRIOR HISTORY PRESERVED: the first owner / creator / timeline stay; the new answers are kept as conflict notes, never dropped",
     after[0].agent_id === AGENT_A && after[0].source_agent_id === "u-a1" && after[0].timeline === "3-6_months" && /1-3_months/.test(after[0].notes ?? "") && /512-555-0199/.test(after[0].notes ?? ""), String(after[0].notes))
@@ -343,6 +348,21 @@ async function sectionD() {
   check("the phone in another spelling finds the same person through phone_digits", r3.action === "merged" && rows(svc, "contacts").length === 1)
   const inj = await cap.captureContact({ brokerageId: A, source: "web_form", first_name: "Mal", last_name: "Lory", email: "mal@x.test,id.not.is.null", tcpa_consent: false }, { client: svc, effects })
   check("FILTER INJECTION: an email carrying or-grammar widens nothing — a new contact, never a merge into someone else", inj.action === "created" && inj.contactId !== r1.contactId)
+  {
+    // OWNER §6 — a SHARED EMAIL WITH A CONFLICTING FIRST NAME and nothing corroborating (another phone): a household member, a
+    // parent and child on one inbox. Not merged and not dropped: a new contact stands, the first contact keeps everything, and
+    // the possible duplicate is LINKED for the Data Steward's review (ids only).
+    const before = JSON.stringify(rows(svc, "contacts").find((c) => c.id === r1.contactId))
+    const n0 = rows(svc, "contacts").length
+    const hh = await cap.captureContact({ brokerageId: A, source: "web_form", first_name: "Janie", last_name: "Doe", email: "JANE.DOE@example.com", phone: "512-555-0177", tcpa_consent: false }, { client: svc, effects })
+    const made = rows(svc, "contacts").find((c) => c.id === hh.contactId)
+    check("SHARED EMAIL, CONFLICTING FIRST NAME (owner §6): not merged — a NEW contact, the first contact untouched, the candidate linked for review",
+      hh.action === "created" && hh.contactId !== r1.contactId && rows(svc, "contacts").length === n0 + 1
+        && JSON.stringify(rows(svc, "contacts").find((c) => c.id === r1.contactId)) === before
+        && hh.identity?.verdict === "ambiguous" && (hh.identity?.candidateIds ?? []).includes(r1.contactId)
+        && Array.isArray(made?.metadata?.identity_review?.candidates) && made.metadata.identity_review.candidates.some((x: { id: string }) => x.id === r1.contactId),
+      JSON.stringify({ action: hh.action, verdict: hh.identity?.verdict, review: made?.metadata?.identity_review ?? null }).slice(0, 400))
+  }
   const shut = seed({}, { refuse: { contacts: "permission denied" } })
   let threw = ""
   try { await cap.captureContact({ brokerageId: A, source: "web_form", first_name: "Ref", last_name: "Used", email: "r@x.test", tcpa_consent: false }, { client: shut, effects }) } catch (e) { threw = e instanceof Error ? e.message : String(e) }
