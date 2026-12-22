@@ -754,7 +754,10 @@ export function scanInMemoryVocabulary(rawSrc: string, file: string): MemVocabVi
     // `row.column === "lit"` / `!==` / `==` / `!=`, and the mirrored literal-first form.
     const cmp = new RegExp(`${R}\\s*(?:\\?\\?\\s*[^\\s)]+\\s*)?\\)?\\s*(?:===|!==|==|!=)\\s*["']([^"'\\n]*)["']`, "g")
     let m: RegExpExecArray | null
-    while ((m = cmp.exec(src))) flag(m[1], m[2], "compare")
+    // A `typeof row.column === "string"` test compares the value's TYPE NAME, not the value (wave 159 Dec 22: the finder read
+    // it as a comparison and accused live code — contact-capture.ts's situation-timeline type guard). Skipped by its prefix;
+    // the controls below hold both sides (the typeof form is silent, the same literal compared to the VALUE is still flagged).
+    while ((m = cmp.exec(src))) { if (/\btypeof\s*\(?\s*$/.test(src.slice(Math.max(0, m.index - 12), m.index))) continue; flag(m[1], m[2], "compare") }
     const cmpRev = new RegExp(`["']([^"'\\n]*)["']\\s*(?:===|!==|==|!=)\\s*${R}`, "g")
     while ((m = cmpRev.exec(src))) flag(m[2], m[1], "compare")
 
@@ -903,6 +906,12 @@ check("accepts the CORRECTED comparison (the live CHECK's own values)",
 const readOf = (table: string, cols: string, body: string) =>
   `const { data: rows } = await svc.from("${table}").select(${cols})\n` +
   `const list = (rows ?? []) as Row[]\n` + body
+check("a `typeof row.column === \"string\"` TYPE test is not a value comparison (the timeline guard in contact-capture.ts)",
+  scanInMemoryVocabulary(readOf("showings", `"buyer_interest_level"`,
+    `const n = list.filter((r) => typeof r.buyer_interest_level === "string" && typeof (r.buyer_interest_level) === "string").length`), "t").length === 0)
+check("POSITIVE CONTROL — the same literal compared to the VALUE is still flagged (the typeof skip is not a blindfold)",
+  scanInMemoryVocabulary(readOf("showings", `"buyer_interest_level"`,
+    `const n = list.filter((r) => r.buyer_interest_level === "string").length`), "t").length === 1)
 check("a column the file never SELECTS is not judged",
   scanInMemoryVocabulary(readOf("showings", `"id, scheduled_date"`,
     `const n = list.filter((r) => r.buyer_interest_level === "interested").length`), "t").length === 0)

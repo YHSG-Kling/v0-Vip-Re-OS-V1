@@ -54,6 +54,8 @@ function sourceFiles(): string[] {
     for (const entry of readdirSync(dir)) {
       if (SKIP.has(entry)) continue
       const p = join(dir, entry)
+      // Lane worktrees are OTHER checkouts of the repo, not this tree's source (170 of them locally; none in CI).
+      if (p === join(ROOT, ".claude", "worktrees")) continue
       if (statSync(p).isDirectory()) walk(p)
       else if (/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(entry)) out.push(p)
     }
@@ -189,7 +191,7 @@ if (RUN_NEGATIVE) {
 
 console.log(
   `\n RESULT: ${passed} passed, ${failed} failed` +
-    `\n  denominator: ${files.length} source files scanned (excluded: ${[...SKIP].join(", ")}).` +
+    `\n  denominator: ${files.length} source files scanned (excluded: ${[...SKIP].join(", ")}, .claude/worktrees).` +
     "\n  Import sites are counted on COMMENT-STRIPPED source with string literals masked," +
     "\n  so tombstones and guard fixtures naming @vercel/blob are correctly not counted." +
     (RUN_NEGATIVE ? "" : "\n  Run with --negative to exercise the positive control."),
