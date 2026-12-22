@@ -937,6 +937,22 @@ export async function getShowingCommunicationsAction(showingId: string) {
   return { success: true, communications: data ?? [] }
 }
 
+/** The feedback request's form when no AI model is configured — the five things the personalised prompt below asks for, in
+ *  plain words. Module-private (not exported: every export of a "use server" file is a public endpoint). */
+function standardFeedbackForm() {
+  return {
+    subject: "How was the showing?",
+    message: "Thanks for showing the home. A few quick answers help the seller and me a great deal.",
+    questions: [
+      { id: "q1", text: "Overall impression (1–10)?", type: "rating" },
+      { id: "q2", text: "What did your buyers like, and what did they not?", type: "text" },
+      { id: "q3", text: "How interested are they?", type: "multiple_choice", options: ["Very", "Somewhat", "Not at all"] },
+      { id: "q4", text: "Any questions or concerns about the home or the price?", type: "text" },
+      { id: "q5", text: "Would they like to see it again or make an offer?", type: "multiple_choice", options: ["See it again", "Make an offer", "No"] },
+    ],
+  }
+}
+
 /**
  * AI Showing Feedback Collection
  * Generates personalized feedback requests and analyzes responses
@@ -967,8 +983,11 @@ export async function aiCollectShowingFeedback(showingId: string) {
       return { success: false, error: "Showing not found" }
     }
 
-    // Generate personalized feedback request
-    const { text: feedbackRequest } = await generateText({
+    // Generate personalized feedback request. WAVE 159 round QZ (lane FR-D): "Collect Feedback" is the showings page's
+    // primary action on a completed showing, and without an AI model it THREW ("AI_GATEWAY_API_KEY is not configured") —
+    // the request was never recorded. With no model the request carries the plain standard form below instead (degrade,
+    // never throw); with one, the personalised form as before.
+    const { text: feedbackRequest } = !process.env.AI_GATEWAY_API_KEY ? { text: JSON.stringify(standardFeedbackForm()) } : await generateText({
       brokerageId: spendActor.brokerageId,
       userId: spendActor.userId || null,
       model: "openai/gpt-4o-mini",

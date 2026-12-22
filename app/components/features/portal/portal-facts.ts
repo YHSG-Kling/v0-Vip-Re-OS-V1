@@ -45,7 +45,7 @@ export const SHOWING_REQUEST_VERB = "Request a showing"
 // ─── what the buyer has already told us (budget, areas) ───────────────────────────────────────────────────────────────
 
 export interface BuyerSearchFactInputs {
-  smartSearches?: ReadonlyArray<{ is_active?: boolean | null; min_price?: number | null; max_price?: number | null; cities?: string[] | null }> | null
+  smartSearches?: ReadonlyArray<{ is_active?: boolean | null; min_price?: number | null; max_price?: number | null; cities?: string[] | null; alert_name?: string | null }> | null
   inferredPrefs?: { inferred_min_price?: number | null; inferred_max_price?: number | null; inferred_cities?: string[] | null; confidence_score?: number | null } | null
 }
 
@@ -75,6 +75,14 @@ export interface BuyerCriteria {
   /** The areas the buyer named (saved searches first, else learned), as written, de-duplicated. */
   areas: string[]
   areasSource: string | null
+  /**
+   * The buyer's active saved searches ONE BY ONE — each a price range FOR its areas (wave 159 round QZ, lane FR-D). Present
+   * only when the budget above came from saved searches. The union above is what the budget card prints; a home is judged
+   * against the searches that cover its area, so "Inside your budget" can no longer borrow one search's ceiling for another
+   * search's town (a $573,500 Bayhollow home was "Inside your budget" on a $640,000 ceiling that covers Larkhaven Beach only,
+   * while the one search covering Bayhollow capped at $560,000).
+   */
+  searches?: Array<{ name: string | null; minPrice: number | null; maxPrice: number | null; cities: string[] }>
 }
 
 /**
@@ -105,6 +113,14 @@ export function buyerCriteria(input: BuyerSearchFactInputs): BuyerCriteria {
     budgetSource: fromSearch ? searchSource : fromLearned ? learnedSource : null,
     areas: searchCities.length ? searchCities : learnedCities,
     areasSource: searchCities.length ? searchSource : learnedCities.length ? learnedSource : null,
+    searches: fromSearch
+      ? searches.map((s) => ({
+          name: typeof s.alert_name === "string" && s.alert_name.trim() ? s.alert_name.trim() : null,
+          minPrice: positive(s.min_price),
+          maxPrice: positive(s.max_price),
+          cities: [...new Set((s.cities ?? []).map((c) => String(c).trim()).filter(Boolean))],
+        }))
+      : [],
   }
 }
 
@@ -170,13 +186,36 @@ export function homeFitForBuyer(
   const city = String(home?.city ?? "").trim()
   const known = areas.length > 0 && city !== ""
   const outsideAreas = known && !areas.includes(cityKey(city))
-  const notes = [overBudgetBy !== null ? `Over your budget by ${compactUsd(overBudgetBy)}` : null, outsideAreas ? "Outside your areas" : null].filter((n): n is string => !!n)
+  // Per saved search (lane FR-D): inside the overall ceiling and inside the areas, the home is judged against the searches
+  // that COVER its area (one naming its city, or one with no areas). The tightest one whose range admits the price is NAMED
+  // as the reason; when every covering search caps below the price, the home is over the budget the buyer set for that area
+  // — said with the search's name, and the stored score is withheld as for any home outside the criteria.
+  let budgetReason: string | null = price !== null && max !== null ? "Inside your budget" : null
+  let areaBudgetNote: string | null = null
+  const searches = (criteria?.searches ?? []).filter((s) => s.maxPrice !== null || s.minPrice !== null || s.cities.length > 0)
+  if (price !== null && overBudgetBy === null && !outsideAreas && searches.length > 0) {
+    const covering = searches.filter((s) => s.cities.length === 0 || city === "" || s.cities.some((c) => cityKey(c) === cityKey(city)))
+    const admits = covering.filter((s) => s.maxPrice === null || price <= s.maxPrice)
+    if (admits.length > 0) {
+      const best = [...admits].sort((a, b) => (a.maxPrice ?? Infinity) - (b.maxPrice ?? Infinity))[0]
+      const range = best.minPrice !== null && best.maxPrice !== null ? `${compactUsd(best.minPrice)}–${compactUsd(best.maxPrice)}`
+        : best.maxPrice !== null ? `up to ${compactUsd(best.maxPrice)}` : null
+      budgetReason = range ? `Inside ${searchLabel(best.name)} (${range})` : `Matches ${searchLabel(best.name)}`
+    } else if (covering.length > 0) {
+      const nearest = [...covering].sort((a, b) => (b.maxPrice ?? 0) - (a.maxPrice ?? 0))[0]
+      if (nearest.maxPrice !== null) areaBudgetNote = `${compactUsd(price - nearest.maxPrice)} over ${searchLabel(nearest.name)}`
+    }
+  }
+  const notes = [overBudgetBy !== null ? `Over your budget by ${compactUsd(overBudgetBy)}` : null, areaBudgetNote, outsideAreas ? "Outside your areas" : null].filter((n): n is string => !!n)
   const withinCriteria = notes.length === 0
   const reasons = withinCriteria
-    ? [known ? `In ${city}, one of your areas` : null, price !== null && max !== null ? "Inside your budget" : null].filter((r): r is string => !!r)
+    ? [known ? `In ${city}, one of your areas` : null, budgetReason].filter((r): r is string => !!r)
     : []
   return { overBudgetBy, outsideAreas, withinCriteria, notes, score: withinCriteria ? stored : null, reasons }
 }
+
+/** A saved search as a reader names it: its own name in quotes, else "your saved search". */
+const searchLabel = (name: string | null) => (name ? `“${name}”` : "your saved search")
 
 // ─── the seller's listing activity: a count nobody took is never printed as 0 ──────────────────────────────────────
 

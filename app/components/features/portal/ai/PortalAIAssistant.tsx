@@ -256,7 +256,10 @@ export default function PortalAIAssistant({
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div data-floating-launcher="" className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-3">
+    // Below sm the launcher sits 16 px off the bottom edge, not 24 (wave 159 round QZ, lane FR-D): at 360 its box reached up
+    // over "84/100", the last value of the buyer's compare table on the first screen. The phone's standard corner margin; the
+    // end-of-page clearance in app/portal/[contactId]/layout.tsx (h-28) still covers it.
+    <div data-floating-launcher="" className="fixed bottom-4 right-6 z-50 flex flex-col items-end gap-3 sm:bottom-6">
 
       {/* Chat window */}
       {isOpen && !isMinimized && (

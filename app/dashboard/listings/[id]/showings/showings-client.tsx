@@ -203,8 +203,9 @@ export default function ShowingsClient({
         {/* Left: requests + confirmed showings */}
         <div className="flex flex-1 flex-col gap-6">
           {/* Pending requests — manual mode only */}
+          {/* gap-0: the header's own pb-3 is the gap (the primitive's gap-6 left ~200 px of card around one empty line). */}
           {mode.mode === "manual" && (
-            <Card>
+            <Card className="gap-0">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <CalendarCheck className="h-4 w-4" />
@@ -229,7 +230,7 @@ export default function ShowingsClient({
           )}
 
           {/* Confirmed showings — the anchor the intelligence card's "View showings" lands on. */}
-          <Card id="showings-list" className="scroll-mt-20">
+          <Card id="showings-list" className="scroll-mt-20 gap-0">
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <BarChart2 className="h-4 w-4" />
@@ -319,6 +320,7 @@ export interface ShowingInsightsResult {
 }
 
 export type ShowingIntelligenceState =
+  | { kind: "not_set_up" }
   | { kind: "unavailable" }
   | { kind: "empty" }
   | { kind: "ready"; total: number; completed: number; feedback: number; summary: string | null; strengths: string[]; improvements: string[]; recommendations: string[] }
@@ -326,8 +328,10 @@ export type ShowingIntelligenceState =
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").slice(0, 3) : [])
 const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
 
-/** PURE. Which of the three states a result is. Anything but an explicit success is UNAVAILABLE (fail closed). */
-export function showingIntelligenceState(result: ShowingInsightsResult | null | undefined): ShowingIntelligenceState {
+/** PURE. Which state a result is. No AI model configured is NOT SET UP (a fact about setup, never "right now"); otherwise
+ *  anything but an explicit success is UNAVAILABLE (fail closed). */
+export function showingIntelligenceState(result: ShowingInsightsResult | null | undefined, aiConfigured = true): ShowingIntelligenceState {
+  if (!aiConfigured) return { kind: "not_set_up" }
   if (!result || result.success !== true || !result.insights) return { kind: "unavailable" }
   const i = result.insights
   const total = count(i.totalShowings)
@@ -340,16 +344,34 @@ export function showingIntelligenceState(result: ShowingInsightsResult | null | 
 }
 
 export const SHOWING_INTELLIGENCE_UNAVAILABLE = "Showing intelligence is unavailable right now"
+/** WAVE 159 round QZ (lane FR-D): with no AI model configured the card said "unavailable right now" — a setup gap read as a
+ *  passing outage, with no next step, on a full card. AI is platform-covered (the brokerage holds no model key it could
+ *  enter in Settings), so the next step is support. One line, spanning the row. */
+export const SHOWING_INTELLIGENCE_NOT_SET_UP = "Showing intelligence isn't set up for your brokerage yet"
 
 const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
 
-export function ShowingIntelligenceCard({ result, listingId, windowDays = 30 }: { result: ShowingInsightsResult | null | undefined; listingId: string; windowDays?: number }) {
-  const state = showingIntelligenceState(result)
+export function ShowingIntelligenceCard({ result, listingId, windowDays = 30, aiConfigured = true }: { result: ShowingInsightsResult | null | undefined; listingId: string; windowDays?: number; aiConfigured?: boolean }) {
+  const state = showingIntelligenceState(result, aiConfigured)
   const listHref = `/dashboard/listings/${listingId}/showings#showings-list`
+  if (state.kind === "not_set_up") {
+    return (
+      <Card data-showing-intelligence={state.kind} className="gap-0 py-3 lg:col-span-2">
+        <CardContent className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <Eye className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <p className="text-muted-foreground" role="status">
+            {SHOWING_INTELLIGENCE_NOT_SET_UP} — the showings and feedback below don&apos;t need it.
+          </p>
+          <Link href="/support" className="font-medium text-primary underline-offset-2 hover:underline">Ask support to turn it on</Link>
+        </CardContent>
+      </Card>
+    )
+  }
   return (
     <Card data-showing-intelligence={state.kind}>
       <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center gap-2">
+        {/* Wraps at 390 instead of splitting into two cramped columns (round QZ, lane FR-D). */}
+        <CardTitle className="text-sm flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <Eye className="h-4 w-4 text-indigo-600" aria-hidden="true" />
           Showing Intelligence
           <span className="text-xs font-normal text-muted-foreground">· this listing, last {windowDays} days</span>
