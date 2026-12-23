@@ -33,8 +33,6 @@ interface ShowingRequestInput {
   preferredDateTime: string
   notes?: string
   sessionToken?: string
-  /** @deprecated pre-148 clients — the bare box. Superseded by `consent` (C15). */
-  tcpaConsent?: boolean
   /** THE ONE CONSENT COMPONENT's submission (C15 — wave 148, lane 148B). The wording is re-rendered here, never the body's. */
   consent?: unknown
   /** NAR Code of Ethics Article 16 disclosure. Captured on the public form; persisted on
@@ -374,11 +372,15 @@ export async function logLandingSession(params: {
  * per connection), then the tenant's OWN opt-in: the listing is publicly visible (publiclyVisibleListingStatuses, not
  * deleted) — the brokerage of THAT row, never anything the visitor sent. Null = refused; the caller writes nothing.
  */
-async function landingDoor(surface: string, listingId: string): Promise<{ brokerageId: string; basis: string } | null> {
+/** The cap a public contact-creating form carries — the same as app/api/forms/submit/route.ts (20 per 10 minutes per
+ *  connection). Held on the instance, like every public door's (lib/security/public-rate-limit.ts). */
+const FORM_CAP = { limit: 20, windowMs: 10 * 60_000 }
+
+async function landingDoor(surface: string, listingId: string, cap: { limit: number; windowMs: number } = { limit: 60, windowMs: 60_000 }): Promise<{ brokerageId: string; basis: string } | null> {
   if (typeof listingId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(listingId)) return null
   const { decidePublicDoor, publicCallerIp } = await import("@/lib/security/public-rate-limit")
   const door = await decidePublicDoor({
-    surface, callerKey: await publicCallerIp(), cap: { limit: 60, windowMs: 60_000 },
+    surface, callerKey: await publicCallerIp(), cap,
     optIn: async () => {
       const { data, error } = await createServiceClient().from("listings").select("brokerage_id").eq("id", listingId)
         .in("status", publiclyVisibleListingStatuses()).is("deleted_at", null).maybeSingle()
@@ -621,6 +623,10 @@ export async function submitListingInquiry(input: { listingId: string; name: str
   const name = String(input.name ?? "").trim()
   const phone = String(input.phone ?? "").trim()
   if (!email || !name) return { success: false, error: "Please give your name and email." }
+  // The public form doors' own per-connection cap (FORM_CAP) and the listing's publication, before anything is written.
+  if (!(await landingDoor("listing-inquiry", input.listingId, FORM_CAP))) {
+    return { success: false, error: "Listing not found, or too many submissions from this connection — try again shortly." }
+  }
   const { data: listing, error: listingErr } = await svc.from("listings").select("id, brokerage_id, agent_id").eq("id", input.listingId)
     .in("status", publiclyVisibleListingStatuses()).is("deleted_at", null).maybeSingle()
   if (listingErr) return { success: false, error: "This listing could not be checked just now — nothing was sent. Please try again." }
@@ -671,8 +677,12 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
   //    was told "Listing not found"; and its insert named no brokerage_id (NOT NULL), so it failed for everyone. Gate first
   //    — the per-connection cap and a publicly visible, unarchived listing (C12) — then the service client, under the tenant
   //    of THAT row, never anything the body sent.
-  const door = await landingDoor("listing-showing-request", input.listingId)
-  if (!door) return { success: false, error: "Listing not found" }
+  // THE INTAKE (wave 159 round QZ, lane SC3d): this is not a second door. The person goes through the ONE consented
+  // intake every public form uses (captureConsentedContact below); showing_requests is the distinct record linked to it.
+  const door = await landingDoor("listing-showing-request", input.listingId, FORM_CAP)
+  if (!door) return { success: false, error: "Listing not found, or too many submissions from this connection — try again shortly." }
+  const requestedDate = new Date(input.preferredDateTime)
+  if (Number.isNaN(requestedDate.getTime())) return { success: false, error: "Please choose a date and time for your showing." }
   const supabase = createServiceClient()
   const { data: listing, error: listingError } = await supabase
     .from("listings")
@@ -693,13 +703,13 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
   // read on the service client (display names only), exactly as getListingConsentBrand hands the page.
   const listingBrand = await resolveConsentBrand(createServiceClient(), { agentId: listing.agent_id ?? null, brokerageId: listing.brokerage_id })
   const listingC15 = consentGrantsFromComponent(input.consent, { door: "showing_request", brandName: listingBrand, provided: { email: !!input.email?.trim(), phone: !!input.phone?.trim() } })
-  if (listingC15.submission && !listingC15.submission.service_delivery) {
+  // INQUIRY-SCOPED permission only (requested_information + property_inquiry, from the component's first box); marketing is
+  // its own unticked boxes. TOMBSTONE (wave 159, lane SC3d): the blanket "calls, texts, and emails regarding real estate
+  // services" fallback for a client that sent no component is gone — the one public form always sends it.
+  if (!listingC15.submission?.service_delivery) {
     return { success: false, error: "Please tick the first consent box (the service follow-up) so the agent can confirm your showing." }
   }
-  const LISTING_LANDING_CONSENT_TEXT = "I agree to receive calls, texts, and emails regarding real estate services. Consent is not required for purchase."
-  const listingConsents = listingC15.submission
-    ? listingC15.grants
-    : [{ family: "phone" as const, given: input.tcpaConsent === true, text: LISTING_LANDING_CONSENT_TEXT, textVersion: "listing_landing:v1", purposes: ["property_inquiry" as const] }]
+  const listingConsents = listingC15.grants
   const consentGiven = listingConsents.some((g) => g.family === "phone" && g.given)
 
   // NAR Article 16: persist the representation disclosure on enrichment_profile so
@@ -753,7 +763,6 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
   }
 
   // 2. Insert showing request
-  const requestedDate = new Date(input.preferredDateTime)
   const { data: showingRequest, error: showingError } = await supabase
     .from("showing_requests")
     .insert({

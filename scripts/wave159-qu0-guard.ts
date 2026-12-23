@@ -482,8 +482,7 @@ async function main() {
     // prefixes), so a new tenant page that skips the shape turns this red; each exclusion names why.
     const TENANT_ROOTS = ["app/site", "app/p", "app/team", "app/recruiting", "app/widget", "app/home-value", "app/forms", "app/lm", "app/open-house", "app/blog", "app/v", "app/qr", "app/embed", "app/showings/feedback", "app/buyer-intake", "app/search/join", "app/unsubscribe", "app/portal/listing-plan", "app/listing", "app/listings"]
     const EXCLUDED: Record<string, string> = {
-      "app/listings/[listingId]/page.tsx": "lane SC3c owns this page's title (it is consolidating /listing/[slug] onto it)",
-      "app/listing/[slug]/page.tsx": "lane SC3c is folding this route into /listings/[listingId]",
+      "app/listing/[slug]/page.tsx": "renders nothing: a permanent redirect to /listings/[listingId], which is judged; its static metadata is only the not-found tab and names no tenant",
     }
     const pagesUnder = (dir: string): string[] => {
       const abs = join(ROOT, dir); if (!existsSync(abs)) return []
