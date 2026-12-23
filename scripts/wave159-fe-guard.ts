@@ -16,6 +16,8 @@
  *   D. SHOWINGS  a failed insights read says so (fail closed) · the insights are THIS listing's, in the session tenant
  *                (the real action, driven on a fake database) · the AI cards sit inside the page layout, below the title ·
  *                the feedback empty state does not ask for a completed showing · "Buyer's agent not recorded".
+ *   E–H. SC3b    Schedule Showing picks from the agent's contacts (no UUID) · the kiosk names the brokerage and agent ·
+ *                "Free guides" lists guides only · a refused public-listing read is "try again", not a 404.
  *
  * Red at base:  W159FE_ROOT=<the round-QZ base tree> NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fe-guard.ts
  * Run:          NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fe-guard.ts
@@ -82,7 +84,7 @@ const BY_SPEC: Record<string, string> = {
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
   "next/link": `export default function Link(p) { const R = ${S}.React; const { href, children, prefetch, replace, scroll, shallow, passHref, legacyBehavior, ...rest } = p; return R.createElement('a', { ...rest, href: typeof href === 'string' ? href : String(href?.pathname ?? '#') }, children) }`,
-  "next/navigation": `export const usePathname = () => ${S}.pathname; export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {}, back() {} }); export const useSearchParams = () => new URLSearchParams(); export function redirect(){ throw new Error('redirect') }; export function notFound(){ throw new Error('notFound') }`,
+  "next/navigation": `export const usePathname = () => ${S}.pathname; export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {}, back() {} }); export const useSearchParams = () => new URLSearchParams(); export function redirect(){ throw new Error('redirect') }; export function notFound(){ throw new Error('notFound') }; export function permanentRedirect(){ throw new Error('redirect') }`,
   "@/lib/supabase/server": `export async function createClient(){ return ${S}.db }`,
   "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db }`,
   "@/lib/vendor-marketplace/resolve-contact-vendors": `export function buildVendorAudienceTags(){ return { audienceTags: [], stage: 'listing' } }; export async function resolveContactVendors(){ return ${S}.vendors }`,
@@ -401,6 +403,88 @@ async function main() {
       SC.default ? visible(render(h(SC.default, { listing: { id: "l1", address: "157 Tidewater Drive", city: null, state: null, agent_id: AG1, lifecycle_stage: "active", showing_instructions: null }, brokerageId: B1, agentUserId: AG1, mode: { mode: "manual" }, initialRequests: [], initialShowings: [{ ...done, buyer_agent_name: "Rosa Kim" }], analytics: null, feedbackCards: [] }))).includes("Rosa Kim") : false)
     check("D9 the canary control still sees what it hunts: the agent's own showings page receives the listing's instructions (positive control kept intact)",
       /showing_instructions: showingInstructions/.test(pg))
+  }
+
+  // ═══ E–H. LANE SC3b (the residuals lane SC3 named) ══════════════════════════════════════════════════════════════════
+  section("E · Schedule Showing picks a buyer from the agent's contacts")
+  {
+    const SC = await load("app/dashboard/listings/[id]/showings/showings-client.tsx")
+    const src = code("app/dashboard/listings/[id]/showings/showings-client.tsx")
+    const asksForId = (t: string) => /Buyer Contact ID|Contact UUID/.test(t)
+    check("E1 NEGATIVE (red at base) — the dialog no longer asks the agent to type a contact UUID", !!src && !asksForId(src))
+    check("E1 POSITIVE CONTROL — the finder sees the old field", asksForId('<Label htmlFor="contact-id">Buyer Contact ID</Label>') && asksForId('placeholder="Contact UUID..."'))
+    const PL = await load("app/components/dashboard/listings/showings/confirmed-showings-list.tsx")
+    const P = PL.ShowingContactPicker
+    const base = { error: null, query: "", selected: null, onQuery() {}, onSelect() {} }
+    const mia = { id: "con-pk-1", first_name: "Mia", last_name: "Hollis", email: "mia@example.test", phone: null }
+    const list = P ? render(h(P, { ...base, contacts: [mia] })) : ""
+    check("E2 POSITIVE (red at base) — the dialog's picker lists a contact by name and email, keyed on contacts.id (the column createShowing reads)",
+      /data-contact-id="con-pk-1"/.test(list) && visible(list).includes("Mia Hollis") && visible(list).includes("mia@example.test")
+        && /<ShowingContactPicker\b/.test(src) && /contactId: contact\.id\b/.test(src) && /\.eq\("id", params\.contactId\)/.test(code("app/actions/showings.ts")),
+      P ? list.slice(0, 300) : absent("ShowingContactPicker"))
+    const refused = P ? visible(render(h(P, { ...base, contacts: [], error: "permission denied" }))) : ""
+    const empty = P ? visible(render(h(P, { ...base, contacts: [] }))) : ""
+    check("E3 a REFUSED read says so and is never drawn as \"no contacts\"; a real empty book says it has none",
+      refused.includes("could not be read") && !refused.includes("no contacts yet") && empty.includes("You have no contacts yet"), { refused, empty })
+    check("E4 the list is the session-gated getContacts (agent sees own contacts only) — no lead reader on the page",
+      /getContacts\(\{ search: contactQuery/.test(src) && !/from "@\/app\/actions\/(leads?|crm)\b/.test(src)
+        && /userType === "agent" && agentId\) \{\s*query = query\.eq\("agent_id", agentId\)/.test(code("app/actions/contacts.ts")))
+  }
+
+  section("F · the open-house kiosk says who receives the details")
+  {
+    const K = await load("app/open-house/[eventId]/signin/sign-in-kiosk.tsx")
+    const event = { id: "e1", title: "Open house", propertyAddress: "12 Marsh Hawk Lane", eventDate: "2026-12-27", brokerageName: "Larkhaven Realty", agent: { displayName: "Rosa Kim", photoUrl: null }, branding: null }
+    const text = K.SignInKiosk ? visible(render(h(K.SignInKiosk, { event }))) : ""
+    const onlyAgent = (t: string) => /used only by/i.test(t)
+    check("F1 NEGATIVE (red at base) — the kiosk no longer says the details are used only by the agent", !!text && !onlyAgent(text), K.__err ?? text.slice(-300))
+    check("F1 POSITIVE CONTROL — the finder sees the old line", onlyAgent("Your info is kept private and used only by Rosa Kim."))
+    check("F2 POSITIVE (red at base) — it names the brokerage the consent names, and its agent",
+      text.includes("Your details go to Larkhaven Realty and its agent Rosa Kim."), K.__err ?? text.slice(-300))
+  }
+
+  section("G · the public website's \"Free guides\" are guides")
+  {
+    const SITE = await load("app/site/[slug]/page.tsx")
+    const form = (slug: string, name: string, magnet_type: string) => ({ slug, name, magnet_type, brokerage_id: "b1", is_active: true })
+    const siteWith = async (forms: Row[]) => {
+      G.__FE.db = fakeDb({ brokerages: [{ id: "b1", slug: "larkhaven", name: "Larkhaven Realty", status: "active" }], lead_capture_forms: forms })
+      try { return render(await SITE.default({ params: Promise.resolve({ slug: "larkhaven" }), searchParams: Promise.resolve({}) })) } catch (e) { return `THREW ${String((e as Error)?.message ?? e)}` }
+    }
+    const html = SITE.default ? await siteWith([form("ask", "Ask us about a home", "generic_form"), form("open", "Open house RSVP", "open_house"), form("value", "Home value report", "home_valuation"), form("buy", "First-home guide", "buyer_guide")]) : ""
+    const list = html.match(/Free guides<\/h2>[\s\S]*?<\/ul>/)?.[0] ?? ""
+    check("G1 POSITIVE CONTROL — a guide form is listed under Free guides (the finder reads the real list)", list.includes("First-home guide"), SITE.__err ?? html.slice(0, 300))
+    check("G1 NEGATIVE (red at base) — the contact form, the RSVP form and the valuation form are not listed as guides",
+      !!list && !list.includes("Ask us about a home") && !list.includes("Open house RSVP") && !list.includes("Home value report"), visible(list))
+    check("G2 POSITIVE — the valuation form still opens from its own button", /href="[^"]*value"[^>]*>\s*Get my home evaluation/.test(html))
+    const none = SITE.default ? await siteWith([form("ask", "Ask us about a home", "generic_form")]) : ""
+    check("G2 NEGATIVE (red at base) — with only a contact form there is no \"Free guides\" section", !!none && !none.startsWith("THREW") && !none.includes("Free guides"), none.slice(0, 200))
+  }
+
+  section("H · /listings/<id>: a refused read is not \"not found\"")
+  {
+    const PG = await load("app/listings/[listingId]/page.tsx")
+    const id = "44444444-4444-4444-8444-444444444444"
+    const tables = { listings: [{ id, brokerage_id: "b1", status: "active", address: "12 Marsh Hawk Lane", city: "Port Wren", state: "FL", zip: "32000", list_price: 389000, agent_id: null }], brokerages: [{ id: "b1", name: "Larkhaven Realty" }] }
+    const open = async (refuse: string[] = [], at = id) => {
+      G.__FE.db = fakeDb(tables, new Set(refuse))
+      const quiet = console.error
+      console.error = () => {}
+      try {
+        const el = await PG.default({ params: Promise.resolve({ listingId: at }) })
+        const meta = await PG.generateMetadata({ params: Promise.resolve({ listingId: at }) })
+        return { text: visible(render(el)), title: String(meta?.title), threw: "" }
+      } catch (e) { return { text: "", title: "", threw: String((e as Error)?.message ?? e) } } finally { console.error = quiet }
+    }
+    const ok = PG.default ? await open() : null
+    check("H1 POSITIVE CONTROL — a readable public listing renders its street", !!ok && ok.text.includes("12 Marsh Hawk Lane"), PG.__err ?? ok)
+    const refused = PG.default ? await open(["listings"]) : null
+    check("H2 NEGATIVE (red at base) — a REFUSED listing read is not a 404 and is not titled \"Listing Not Found\"",
+      !!refused && refused.threw === "" && refused.title !== "Listing Not Found", PG.__err ?? refused)
+    check("H2 POSITIVE (red at base) — it says the listing could not be loaded and offers Try again, printing nothing of the row",
+      !!refused && refused.text.includes("This listing could not be loaded") && refused.text.includes("Try again") && !refused.text.includes("Marsh Hawk"), refused)
+    const gone = PG.default ? await open([], "55555555-5555-4555-8555-555555555555") : null
+    check("H3 a listing confirmed absent is still not found", gone?.threw === "notFound", gone)
   }
 
   console.log(`\n${passed} passed, ${failed} failed · ${failed === 0 ? "WAVE159_FE_PASS" : "WAVE159_FE_FAIL"}${AT_BASE ? ` (ROOT=${ROOT})` : ""}`)
