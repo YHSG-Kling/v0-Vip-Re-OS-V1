@@ -64,33 +64,138 @@ async function readTeamCapLedger(
   })
 }
 
+// ══ THE DEAL'S TEAM OF RECORD (wave 159 Dec 23, lane MN — QZ12 / QZ36, a wrong-payout risk) ═══════════════════════════════════
+//
+// WAS: the team step read `agents.team_id` at CALCULATION time. A deal closed while the agent was on Team A and recalculated
+// after they moved to Team B paid Team B — the team the agent was not on for that deal — and took Team A's share away.
+// Lane QM2 already made the commission record carry its team (commission_splits.metadata.team_id, stamped by
+// lib/kernel/financial.ts createCommissionRecord through the ONE precedence rule) and the team P&L credit it there
+// (lib/finance/team-pl-writer.ts). The waterfall now reads the deal's team the same way, from the records the deal has:
+//   1. the commission record's stamp (QM2)                                  — 'commission_record'
+//   2. the agent's DATED roster row in force on the deal's date             — 'membership_on_deal_date'
+//      (team_members.effective_from / effective_to: a move ENDS the old row, lib/kernel/tenant-creation.ts moveSeatToTeam)
+//   3. the deal's FIRST recorded calculation (commission_calculations.engine_inputs.team_of_record, which stage 11 now writes;
+//      an older row's team_agreement.teamId)                               — 'first_calculation' (an explicit null = no team)
+//   4. only for a deal with NO record: the agent's team today (agents.team_id), SAID in the finding — 'current_team'.
+// A HOLD, never a guess: a refused read of any record, two records naming different teams (the stamp and the dated roster, or
+// two stamps, or two dated rows on one day), or a recorded team that is no longer in this brokerage refuses a FINAL by name
+// (the waterfall's hold pattern — stage 03b) and a preview pays no team and says why.
+// Undated roster rows speak only of NOW (is_active), so they are not a record of the deal; on a deal whose team is RECORDED a
+// member split is paid only from that team's rows.
+
+type TeamOfRecordSource = NonNullable<WaterfallContext['teamOfRecord']>['source']
+interface TeamOfRecordResolution {
+  teamId: string | null; source: TeamOfRecordSource; findings: string[]; hold: string | null
+  /** true when a RECORD (or the current team's own dates) decided the team: member splits are then paid only from that team's rows. */
+  restrictMembers: boolean
+}
+
+const YMD_PREFIX = /^\d{4}-\d{2}-\d{2}/
+const isDatedMembership = (m: { effective_from?: unknown; effective_to?: unknown }) =>
+  (typeof m.effective_from === 'string' && YMD_PREFIX.test(m.effective_from)) || (typeof m.effective_to === 'string' && YMD_PREFIX.test(m.effective_to))
+const distinctIds = (xs: Array<unknown>): string[] => Array.from(new Set(xs.filter((x): x is string => typeof x === 'string' && x.length > 0)))
+
+async function resolveTeamOfRecord(
+  supabase: ReturnType<typeof createServiceClient>,
+  context: WaterfallContext,
+  memberRows: Array<Record<string, any>>,
+  asOf: string,
+): Promise<TeamOfRecordResolution> {
+  const findings: string[] = []
+  const hold = (why: string): TeamOfRecordResolution => ({ teamId: null, source: 'none', findings: [...findings, why], hold: why, restrictMembers: true })
+  const pinned = (table: string, cols: string) => supabase.from(table).select(cols)
+    .eq('brokerage_id', context.brokerageId).eq('transaction_id', context.transactionId).eq('agent_id', context.agentId)
+
+  // 1. The commission record's stamp. Read with its error: a refused read is "unknown", never "no team".
+  const { data: splitRows, error: splitErr } = await pinned('commission_splits', 'metadata')
+  if (splitErr) return hold(`the deal's commission record (commission_splits) could not be read, so its team of record is unknown: ${splitErr.message}`)
+  const stamped = distinctIds(((splitRows ?? []) as Array<{ metadata?: { team_id?: unknown } | null }>).map((r) => r?.metadata?.team_id))
+  if (stamped.length > 1) return hold(`the deal's commission records name ${stamped.length} different teams (${stamped.join(', ')}) — a person decides which team this deal belongs to`)
+
+  // 2. The agent's dated roster in force on the deal's date (the rows applyTeamSplit already read, tenant-pinned).
+  const dated = distinctIds(memberRows.filter((m) => isDatedMembership(m) && memberInEffectOn(m, asOf)).map((m) => m.team_id))
+  if (dated.length > 1) return hold(`the agent's dated team memberships put them on ${dated.length} teams on ${asOf} (${dated.join(', ')}) — a person decides which team this deal belongs to`)
+  if (stamped[0] && dated[0] && stamped[0] !== dated[0]) {
+    return hold(`the deal's commission record names team ${stamped[0]} but the agent's membership on ${asOf} names team ${dated[0]} — correct the membership dates or the record, then recalculate`)
+  }
+
+  // 3. The deal's FIRST recorded calculation (earliest first): its team_of_record, else (a row written before it) team_agreement.
+  const { data: calcRows, error: calcErr } = await pinned('commission_calculations', 'engine_inputs, calculated_at')
+    .order('calculated_at', { ascending: true }).limit(50)
+  if (calcErr) return hold(`the deal's earlier calculations (commission_calculations) could not be read, so its team of record is unknown: ${calcErr.message}`)
+  let firstCalc: { teamId: string | null } | null = null
+  for (const r of (calcRows ?? []) as Array<{ engine_inputs?: Record<string, any> | null }>) {
+    const ei = r?.engine_inputs ?? null
+    const tor = ei?.team_of_record
+    if (tor && typeof tor === 'object' && 'team_id' in tor) { firstCalc = { teamId: typeof tor.team_id === 'string' && tor.team_id ? tor.team_id : null }; break }
+    const legacy = ei?.team_agreement?.teamId
+    if (typeof legacy === 'string' && legacy) { firstCalc = { teamId: legacy }; break }
+  }
+
+  // The agent's team TODAY — the fallback for a deal with no record, and otherwise only the finding that names a move.
+  const { data: agentRow, error: agentErr } = await supabase.from('agents').select('team_id')
+    .eq('id', context.agentId).eq('brokerage_id', context.brokerageId).maybeSingle()
+  const current: string | null | undefined = agentErr ? undefined : (((agentRow as { team_id?: string | null } | null)?.team_id) ?? null)
+
+  let teamId: string | null
+  let source: TeamOfRecordSource
+  if (stamped[0]) { teamId = stamped[0]; source = 'commission_record' }
+  else if (dated[0]) { teamId = dated[0]; source = 'membership_on_deal_date' }
+  else if (firstCalc) { teamId = firstCalc.teamId; source = 'first_calculation' }
+  else {
+    if (current === undefined) return hold(`the deal has no team of record and the agent's current team could not be read (${agentErr?.message ?? 'refused'}) — nothing is paid to a team on a guess`)
+    // The current team's OWN dated rows can say the agent was not on it on the deal's date (they joined after, or left before):
+    // then the deal has no team — the current team is never paid for a deal from outside the agent's period on it.
+    const currentRows = memberRows.filter((m) => current && m.team_id === current)
+    if (current && currentRows.some(isDatedMembership) && !currentRows.some((m) => isDatedMembership(m) && memberInEffectOn(m, asOf))) {
+      findings.push(`the agent's current team ${current} has membership dates that do not include ${asOf} — the agent was not on it for this deal, so no team is paid`)
+      return { teamId: null, source: 'none', findings, hold: null, restrictMembers: true }
+    }
+    findings.push(current
+      ? `no team of record on this deal (no commission record stamp, no dated membership on ${asOf}, no earlier calculation) — the agent's current team ${current} (agents.team_id) was used`
+      : `no team of record on this deal and the agent is on no team now — no team is paid`)
+    // No record: the roster reads exactly as before (member splits by their own rows) — only the lead's team is the fallback.
+    return { teamId: current, source: current ? 'current_team' : 'none', findings, hold: null, restrictMembers: false }
+  }
+  const named = (t: string | null) => (t ? `team ${t}` : 'no team')
+  if (firstCalc && source !== 'first_calculation' && firstCalc.teamId !== teamId) {
+    findings.push(`an earlier calculation of this deal priced it with ${named(firstCalc.teamId)}; this one follows the deal's ${source === 'commission_record' ? 'commission record' : `membership on ${asOf}`} (${named(teamId)})`)
+  }
+  if (current !== undefined && current !== teamId) findings.push(`the agent is now on ${named(current)}; this deal pays its team of record (${named(teamId)}, from the ${source.replace(/_/g, ' ')})`)
+  if (teamId) {
+    // A recorded team must still be a team of THIS brokerage — a team that cannot be read is a hold, never "no team".
+    const { data: teamRow, error: teamErr } = await supabase.from('teams').select('id, deleted_at').eq('id', teamId).eq('brokerage_id', context.brokerageId).maybeSingle()
+    if (teamErr) return hold(`the deal's team of record ${teamId} could not be read: ${teamErr.message}`)
+    if (!teamRow || (teamRow as { deleted_at?: string | null }).deleted_at) {
+      return hold(`the deal's team of record ${teamId} is not a team of this brokerage any more — a person decides who is paid the team's share`)
+    }
+  }
+  return { teamId, source, findings, hold: null, restrictMembers: true }
+}
+
 /**
  * Resolve the closing agent's team-lead override agreement (owner rule: a team
  * lead's commission agreement applies to the team's agents). Returns null when the
  * agent has no team, no effective agreement, no positive split, or the lead cannot
  * be resolved to an AGENTS id — in every such case the override is inert.
  *
- * ID-SPACE: transactions.agent_id (context.agentId) is an agents.id; agents.team_id
- * → teams.id; teams.team_lead_id is a USERS id, so it is resolved to the lead's
+ * ID-SPACE: transactions.agent_id (context.agentId) is an agents.id; the team is the
+ * DEAL'S TEAM OF RECORD (resolveTeamOfRecord above — wave 159 Dec 23, lane MN; it used to be
+ * agents.team_id read at calculation time) → teams.id; teams.team_lead_id is a USERS id, so it is resolved to the lead's
  * agents.id (agents.user_id → agents.id) so the pure math + the distribution FK
  * (commission_distributions.agent_id → agents.id) stay in one id-space.
  */
 async function resolveTeamLeadAgreement(
   supabase: ReturnType<typeof createServiceClient>,
   context: WaterfallContext,
+  teamId: string | null,
 ): Promise<TeamLeadAgreement | null> {
   // Every read below destructures AND checks `error`: supabase-js resolves a
   // failed query, so an unchecked read makes a refusal look like "this agent has
   // no team". A throw here is caught by the caller's best-effort catch and
   // reported — the override is simply not applied, which never charges the agent
-  // for a cut we could not prove was owed.
-  const { data: agentRow, error: agentRowError } = await supabase
-    .from('agents')
-    .select('team_id')
-    .eq('id', context.agentId)
-    .maybeSingle()
-  if (agentRowError) throw new Error(`[team-split] agents lookup failed: ${agentRowError.message}`)
-  const teamId = (agentRow as any)?.team_id as string | null
+  // for a cut we could not prove was owed. (The TEAM itself is no longer read here: an unresolvable team of record holds the
+  // calculation before this runs — resolveTeamOfRecord.)
   if (!teamId) return null
 
   const { data: team, error: teamError } = await supabase
@@ -99,6 +204,7 @@ async function resolveTeamLeadAgreement(
     // note on TeamLeadAgreement.
     .select('id, team_lead_id, team_split_type, team_split_percent, team_split_value, terms_effective_date, cap_amount')
     .eq('id', teamId)
+    .eq('brokerage_id', context.brokerageId)
     .maybeSingle()
   if (teamError) throw new Error(`[team-split] teams lookup failed: ${teamError.message}`)
   if (!team || !(team as any).team_lead_id) return null
@@ -202,7 +308,8 @@ async function resolveTeamLeadAgreement(
  * its cut of a team agent's net, sourced from the agent, paid to the lead.
  */
 export async function applyTeamSplit(
-  context: WaterfallContext
+  context: WaterfallContext,
+  mode: 'preview' | 'final' = 'final',
 ): Promise<WaterfallContext> {
   const supabase = createServiceClient()
 
@@ -219,7 +326,34 @@ export async function applyTeamSplit(
     throw new Error(`[team-split] Failed to fetch team members: ${error.message}`)
   }
   const memberAsOf = context.agreement?.asOf ?? new Date().toISOString().slice(0, 10)
-  const teamMembers = (memberRows ?? []).filter((m: any) => memberInEffectOn(m, memberAsOf))
+
+  // THE DEAL'S TEAM OF RECORD (wave 159 Dec 23, lane MN — QZ12). Resolved BEFORE anything is paid, and OUTSIDE the override's
+  // best-effort catch below: a hold must reach the engine, never be swallowed into "the agent keeps their full net".
+  const ofRecord = await resolveTeamOfRecord(supabase, context, (memberRows ?? []) as Array<Record<string, any>>, memberAsOf)
+  for (const f of ofRecord.findings) console.warn(`[team-split] ${context.transactionId}: ${f}`)
+  if (ofRecord.hold) {
+    if (mode === 'final') throw new Error(`[commission-engine:team-of-record] ${ofRecord.hold}`)
+    // A PREVIEW pays no team and says why — the agent's net is shown untouched, never a guessed team's cut.
+    return {
+      ...context,
+      agentFinalNetCents: context.agentNetCents,
+      companyObligations: [...(context.companyObligations ?? [])],
+      teamDistributions: [],
+      teamCapStatus: 'n/a',
+      teamAmountTowardsCap: 0,
+      teamCapTeamId: null,
+      teamOfRecord: { teamId: null, source: 'none', findings: ofRecord.findings },
+    }
+  }
+  const teamMembers = (memberRows ?? []).filter((m: any) => {
+    if (!memberInEffectOn(m, memberAsOf)) return false
+    // On a deal whose team is RECORDED, a member split is paid only from THAT team's rows — never another team's.
+    if (ofRecord.restrictMembers && m.team_id !== ofRecord.teamId) {
+      ofRecord.findings.push(`a member split on team ${m.team_id ?? '(none)'} was not paid: this deal belongs to ${ofRecord.teamId ? `team ${ofRecord.teamId}` : 'no team'}`)
+      return false
+    }
+    return true
+  })
 
   const teamDistributions: DistributionRecord[] = []
   const companyObligations: CompanyObligationRecord[] = [...(context.companyObligations ?? [])]
@@ -355,7 +489,7 @@ export async function applyTeamSplit(
   let teamCapTeamId: string | null = null
   let teamAgreementEvidence: WaterfallContext['teamAgreement'] = context.teamAgreement
   try {
-    const agreement = await resolveTeamLeadAgreement(supabase, context)
+    const agreement = await resolveTeamLeadAgreement(supabase, context, ofRecord.teamId)
     // Net available to the lead's cut is what remains after member deductions.
     const netForLead = context.agentNetCents - totalTeamDeductionCents
     const { leadCents, distribution } = resolveTeamLeadOverride(netForLead, context.agentId, agreement)
@@ -440,5 +574,6 @@ export async function applyTeamSplit(
     teamAmountTowardsCap,
     teamCapTeamId,
     teamAgreement: teamAgreementEvidence,
+    teamOfRecord: { teamId: ofRecord.teamId, source: ofRecord.source, findings: ofRecord.findings },
   }
 }

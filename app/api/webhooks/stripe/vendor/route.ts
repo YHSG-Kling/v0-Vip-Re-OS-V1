@@ -223,7 +223,9 @@ async function parkVendorEvent(
  * RECEIPT (G13): the write runs inside withActionLedger, actor = the provider of record (system / stripe_webhook),
  * keyed `stripe_vendor:<event.id>` — a redelivered event replays the first outcome and adds no second row; a failed
  * write re-claims on Stripe's retry. Tenant of the receipt = the vendor seat's users.brokerage_id read from OUR row,
- * never from event metadata. A seat with no tenant is applied exactly as before, unledgered, and said (a finding).
+ * never from event metadata. A seat with NO TENANT OF RECORD (or a profile / seat read that was refused) is HELD, never
+ * applied unledgered (wave 159 Dec 23, lane MN — RA13): an escalated exception on the tenantless ledger (self_heal_events,
+ * once per event), parked by the route, answered 500 — see the TOMBSTONE at the branch below.
  * A non-acting claim (in flight / unknown / ledger refused) applies nothing and answers 500 so Stripe redelivers.
  */
 async function applyVendorSubscriptionEvent(input: {
@@ -253,16 +255,41 @@ async function applyVendorSubscriptionEvent(input: {
   const { data: prof, error: profErr } = await svc.from("vendor_marketplace_profiles").select("user_id").eq("id", input.vendorProfileId).maybeSingle()
   const vendorUserId = (prof as { user_id?: string | null } | null)?.user_id ?? null
   let brokerageId: string | null = null
+  let seatErr: { message: string } | null = null
   if (vendorUserId) {
-    const { data: seat, error: seatErr } = await svc.from("users").select("brokerage_id").eq("id", vendorUserId).maybeSingle()
+    const seatRead = await svc.from("users").select("brokerage_id").eq("id", vendorUserId).maybeSingle()
+    seatErr = seatRead.error
     if (seatErr) console.error(`[Vendor Webhook] vendor seat tenant read refused — receipt cannot be keyed: ${seatErr.message}`)
-    brokerageId = (seat as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+    brokerageId = (seatRead.data as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
   }
   if (!brokerageId) {
-    console.warn(`[Vendor Webhook] FINDING — vendor profile ${input.vendorProfileId} has no tenant of record${profErr ? ` (${profErr.message})` : ""}; applied without a ledger receipt`)
-    const w = await write()
-    if (!w.saved) return { held: w.error ?? `the vendor's status for ${input.eventId} was not saved` } // a refusal is not a 200 (wave 159 round Z)
-    return result
+    // TOMBSTONE (wave 159 Dec 23, lane MN — RA13): this branch used to APPLY the event "exactly as before, unledgered" — no receipt
+    // to order it (an older 'active' delivered after a cancellation reinstated the vendor), and a REFUSED profile or seat read
+    // read as "no tenant" and applied blind. Survivor: the HELD path below + parkVendorEvent (this file) + the ingress
+    // reconciler's subscription lane (lib/kernel/ingress-reconciliation.ts replayParkedStripeVendorEvent), which reconciles ONLY
+    // from a `stripe_vendor:<event id>` receipt and otherwise ages the letter to a person. The action ledger cannot hold it:
+    // agent_action_ledger.brokerage_id is NOT NULL with an FK to brokerages (measured live 2026-12-23) and a marketplace vendor
+    // profile has no tenant of its own (lib/vendors/vendor-platform-identity.ts), so a receipt here would have to be filed under
+    // a tenant that does not own it. Nothing is applied without a receipt: the event is HELD as a named exception (500 — Stripe
+    // redelivers; parked by its verified event id; a person fixes the seat's tenant and the redelivery applies it ledgered).
+    const why = profErr ? `the vendor profile could not be read (${profErr.message})`
+      : !prof ? `vendor profile ${input.vendorProfileId} does not exist`
+      : !vendorUserId ? `vendor profile ${input.vendorProfileId} has no seat`
+      : seatErr ? `the vendor seat's tenant could not be read (${seatErr.message})`
+      : `the vendor seat of profile ${input.vendorProfileId} belongs to no brokerage`
+    console.error(`[Vendor Webhook] EXCEPTION — ${input.eventType} ${input.eventId} HELD, not applied: ${why}`)
+    // The exception is LEDGERED at once on the platform's tenantless ledger (self_heal_events, the same flow the reconciler
+    // escalates — FLOW_CONTRACTS.stripe_vendor_event_orphan), once per event: a redelivery of the same held event adds no row.
+    const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+    const subject = `stripe_vendor:${input.eventId}`
+    const { data: prior, error: priorErr } = await svc.from("self_heal_events").select("id").is("brokerage_id", null).eq("subject", subject).eq("outcome", "escalated").limit(1)
+    if (priorErr || !Array.isArray(prior) || prior.length === 0) {
+      await recordSelfHeal(svc, {
+        brokerageId: null, domain: "data_flow", subject, action: "none", outcome: "escalated",
+        detail: { flow: "stripe_vendor_event_orphan", provider: "stripe", lane: "subscription", event_type: input.eventType, vendor_profile_id: input.vendorProfileId, reason: `no_tenant_of_record: ${why}`, applied: false },
+      })
+    }
+    return { held: `no_tenant_of_record: ${why} — the event was held, not applied without a receipt; give the vendor's seat its brokerage, then redeliver the event` }
   }
 
   // WAVE 159 round Z (lane ZB, RA13 — out-of-order delivery): Stripe does not promise order, so a `subscription.updated (active)`
