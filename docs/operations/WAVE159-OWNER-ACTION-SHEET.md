@@ -708,6 +708,12 @@ and none of them is MET.
   - AFTER: read back live 2026-12-23, probes rolled back, 0 probe rows remain. Positive: both read policies are SELECT to authenticated; a server write lands; the vendor seat still reads its brokerage's review and rollup. Negative: the vendor seat's review insert, review delete and rollup update are refused (42501); anon and authenticated hold SELECT only; a seat of no brokerage reads 0 reviews.
   - ROLLBACK: the file's own ROLLBACK, Packet — m1595 "Rollback" (exact, one transaction).
   - OWNER QUESTION, not in this packet: `vendor_bookings_vendor_update_own` still lets a vendor seat set `agent_rating` / `client_rating` on its own bookings from a browser (independent review P2; owner items).
+- m1596 status: NOT APPLIED — `m1596-no-ai-seat-may-approve-a-support-grant.sql` (Wave 159 Dec 23, lane AU; gate N25, the residual of m1401).
+  - What it does: the database refuses a support-session approval, break-glass or review whose author is the AI ISA or any machine seat (architectural law 4: a machine executes and never authorises). Packet — m1596.
+  - Needs first: nothing; m1401 was applied live on 2026-12-16; 0 support-grant rows and 0 support sessions live.
+  - BEFORE: read 2026-12-23 — the function's md5 is `853f76c0c48ee235ea968784927c2aee` and its staff test is `platform_role IS NOT NULL`, so both `ai_isa_system` seats pass it; in a rolled-back probe the AI ISA's approval and break-glass were ACCEPTED. Packet — m1596 "BEFORE readback".
+  - AFTER: proved in one rolled-back live block 2026-12-23, 0 rows remain and the function is unchanged. Positive: a human staff member's approval of another person's session is accepted; other audit rows written by the machine still pass. Negative: the AI ISA's approval, break-glass and review are refused ("An AI seat never approves"), and so is a staff member while a tenant names them as its AI ISA; a NULL author and an UPDATE are still refused.
+  - ROLLBACK: the file's own ROLLBACK, Packet — m1596 "Rollback" (m1401's body byte for byte; in the probe it restored md5 `853f76c0…`).
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 

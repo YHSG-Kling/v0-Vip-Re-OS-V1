@@ -184,7 +184,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE146 final report: unavailable (not in tree or git history) — traced from open-loop inventory excerpts (146R-*) and current source.
 - Registry ids: `md:publication_approval_authority`, `md:marketing_approver_authority`, `acc:OC-C05`, `acc:OC-C06`. Proofs (derived): `test:ads-tv-connections`, `test:marketing-approver`.
 - Chain: artifact / ad / post → decideMarketingApproval / requirePublishApprover → approval queue → publish door → ledger.
-- Evidence (re-read every run): `lib/kernel/approval-authority.ts:387` defines `decideMarketingApproval`; `lib/documents/artifact-producer.ts:177` calls `decideMarketingApproval`; `lib/kernel/approval-authority.ts:264` defines `requirePublishApprover`; `lib/ads/ctv-campaign.ts:922` calls `requirePublishApprover`.
+- Evidence (re-read every run): `lib/kernel/approval-authority.ts:431` defines `decideMarketingApproval`; `lib/documents/artifact-producer.ts:177` calls `decideMarketingApproval`; `lib/kernel/approval-authority.ts:305` defines `requirePublishApprover`; `lib/ads/ctv-campaign.ts:922` calls `requirePublishApprover`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Authority is deterministic and complete at M2 (a privileged approval is not an intelligence deficit, §11.2).
 
 **`capability_audit`** — A capability audit: every capability has an owner, a door, a reader and recovery coverage (no ghost features).
