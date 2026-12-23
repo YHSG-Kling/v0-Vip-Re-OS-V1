@@ -209,6 +209,9 @@ function world(opts: { tenant?: Row; ownership?: Row | null; grants?: Row[]; ext
       widget("w-t2", "pub-t2", T2, AGENT_B, null, TWIN_B, [SITE_A]),
     ],
     agent_avatar_assets: [twin(TWIN, AGENT, T1), twin(TWIN_B, AGENT_B, T2)],
+    // OWNER RULING 28 (2026-12-23, "Require consent for both"): no face animates unless its owner's on-camera consent is on record
+    // and live. Both twins' faces were minted under their owners' consent (app/api/did/create-avatar asks it), so the world records it.
+    agent_did_consents: [AGENT, AGENT_B].map((a, i) => ({ id: `dc-yra-${i}`, agent_id: a, did_consent_id: "SIMULATED", consent_text: "SIMULATED", status: "verified", verified_at: "2026-05-01T00:00:00.000Z", language: "en", source_url: null, revoked_at: null })),
     tenant_custom_domains: [
       ...(ownership ? [{ id: "dom-a", brokerage_id: T1, domain: HOST_A, status: "pending_dns", created_at: at(-3), added_by: U_ADMIN, last_checked_at: null, verified_at: null, error_detail: null,
         verification: { site_routing: false, challenges: [], ownership, grants: opts.grants ?? [grant("g-agent", "agent", AGENT, ["website", "voice"]), grant("g-team", "team", TEAM, ["voice"])] } }] : []),
@@ -313,6 +316,14 @@ async function main() {
         refused.length === 4 && refused.every((r) => r.body?.code === "ticket_used") && rows.length === 1 && G.__YRA.did === 2, { refused: refused.length, rows: rows.length, did: G.__YRA.did })
       check(`A5 POSITIVE (${label}) the winner is bound to its provider session and returns it`,
         ok[0]?.body?.sessionId === rows[0]?.id && rows[0]?.did_session_ref === "did-agent-SIMULATED" && rows[0]?.metadata?.mint === "minted", { body: ok[0]?.body, row: rows[0] })
+    }
+    // R28 REGRESSION CONTROL: with the twin owner's on-camera consent NOT on record no POST mints — refused before the claim's paid
+    // call (owner ruling 28: the pre-gate avatar exception no longer animates a face).
+    {
+      const m = world({ extra: { agent_did_consents: [] } }); reset(m)
+      const r = await mint("pub-agent", tk())
+      check("R28 REGRESSION CONTROL with no on-camera consent on record the embed is refused (409), naming the next step, with ZERO mints and ZERO D-ID calls",
+        r.r?.status === 409 && G.__YRA.mints === 0 && G.__YRA.did === 0 && /no on-camera consent on record/.test(String(r.body?.error)), { status: r.r?.status, body: r.body, mints: G.__YRA.mints })
     }
     // A failed mint after the claim: the ticket STAYS spent, the row is closed and says so; a fresh ticket still works.
     {

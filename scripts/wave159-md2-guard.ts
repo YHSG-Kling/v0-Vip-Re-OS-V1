@@ -1222,7 +1222,10 @@ async function main() {
       check("MD2d P1-2 POSITIVE CONTROL the same avatar with the consent standing is allowed — the judgment still passes a consented face", p1?.ok === true, p1)
       const mMissing = world(); mMissing.tables.agent_did_consents = []
       const p2 = await ask(mMissing)
-      check("MD2d P1-2 POSITIVE an agent with NO consent ever recorded (a pre-gate avatar) keeps the previous rules — nothing recorded to withdraw (the pre-ledger rule, OI-Y8-1)", p2?.ok === true, p2)
+      // MOVED (owner ruling 28, 2026-12-23, "Require consent for both"): MD2d pinned a never-recorded owner as keeping the old rules
+      // (the OI-Y8-1 analog). That exception is RETIRED — the pin now records the old rule as failing.
+      check("MD2d P1-2 → R28 REGRESSION CONTROL an agent with NO on-camera consent ever recorded (a pre-gate avatar) is now REFUSED — the old 'keeps the previous rules' fails — with the next step named",
+        p2?.ok === false && /no on-camera consent on record/.test(String(p2?.tenantMessage)) && /Twin Studio/.test(String(p2?.tenantMessage)), p2)
     }
     if (refusal) {
       const legacy = (props: Row = {}): Row => ({ brokerage_id: T1, agent_user_id: AGENT_USER, composition_id: "AgentTalkingHeadReel", used_did_avatar: true,
@@ -1337,8 +1340,11 @@ async function main() {
         p2a?.ok === true && p2b?.ok === true, { p2a, p2b })
       const p3 = await run(() => gateFn(ew({ other: "verified" }), null, PX, { speakerNamed: false, tenantId: T1 }))
       const p4 = await run(() => gateFn(ew({ other: "none" }), null, PX, { speakerNamed: false, tenantId: T1 }))
-      check("MD2e POSITIVE (stated, unchanged) another tenant's face whose owner did NOT withdraw — consent standing, or never recorded — draws no verdict from this narrow rule: allowed, as today",
-        p3?.ok === true && p4?.ok === true, { p3, p4 })
+      check("MD2e POSITIVE another tenant's face whose owner's consent STANDS draws no refusal here: allowed, as today", p3?.ok === true, { p3 })
+      // MOVED (owner ruling 28): MD2e first pinned a NEVER-recorded consent of another tenant's agent as allowed. Ruling 28 retires
+      // that — a known face whose owner has no consent on record does not animate; the verdict still names nobody.
+      check("MD2e → R28 REGRESSION CONTROL another tenant's known face whose owner NEVER recorded an on-camera consent is now refused (the MD2e 'allowed' fails), naming nobody",
+        p4?.ok === false && /not on record/.test(String(p4?.refusal?.message)) && ![AGENT_B, AGENT_B_USER, T2, "Bayview"].some((x) => String(p4?.refusal?.message).includes(x)), { p4 })
       const c1 = await run(() => gateFn(ew(), null, "https://cdn.other-tenant.example/a-different-headshot.jpg", { speakerNamed: false, tenantId: T1 }))
       check("MD2e POSITIVE CONTROL the refusal is the URL's, not a blanket one: the same world, another photo on the same host, is allowed — and the finder still sees the withdrawn one",
         c1?.ok === true && n2.r?.ok === false, { c1 })
@@ -1493,6 +1499,94 @@ async function main() {
       const e2 = await run(() => refusal(pw({ newDefault: true }), prow({ likenessSource: P5 })))
       check("MD2d P2-6 POSITIVE CONTROL the photo still a face record renders (null)", e2 === null, e2)
     }
+
+    // ═══ §O MD2e R28 — owner ruling 28 (2026-12-23, "Require consent for both"): no face animates unless its owner's on-camera
+    // consent is on record and live — the pre-gate D-ID avatar exception is retired, at the render door, the live session and Simli.
+    section("§O MD2e R28 — no face animates without its owner's on-camera consent on record and live (render, session, Simli)")
+    {
+      const pre = (): MemClient => { const m = world(); m.tables.agent_did_consents = []; return m } // AGENT's avatar, minted before the gate
+      const gone = (): MemClient => offCamera(world())
+      const R28 = /no on-camera consent on record/
+      const NEXT = /Twin Studio \(\/dashboard\/settings\/twin-studio\)/
+      const renderRow = (): Row => ({ brokerage_id: T1, agent_user_id: AGENT_USER, composition_id: "AgentTalkingHeadReel", used_did_avatar: true,
+        input_props: { ...reel, agentName: "Sample Agent", avatarVideoUrl: "https://media.example/r28-clip.mp4", likenessId: FACE, likenessUse: "video_narration" } })
+      if (refusal) {
+        const r1 = await run(() => refusal(pre(), renderRow()))
+        check("MD2e R28 NEGATIVE (RED AT BASE) RENDER: a pre-gate D-ID avatar whose owner never recorded an on-camera consent is refused terminally, naming the next step (record it in Twin Studio, with the link) — nothing deleted",
+          r1?.terminal === true && R28.test(String(r1?.reason)) && NEXT.test(String(r1?.reason)) && /nothing was deleted/.test(String(r1?.reason)), r1)
+        const r2 = await run(() => refusal(world(), renderRow()))
+        check("MD2e R28 POSITIVE RENDER: with the owner's verified on-camera consent the same render is allowed (null)", r2 === null, r2)
+        const r3 = await run(() => refusal(gone(), renderRow()))
+        check("MD2e R28 CONTROL RENDER: a WITHDRAWN consent is refused, unchanged (the withdrawal answer, not the not-on-record one)", r3?.terminal === true && WITHDREW.test(String(r3?.reason)) && !R28.test(String(r3?.reason)), r3)
+      }
+      if (dls) {
+        const sess = (m: MemClient) => run(() => dls(m, { agentId: AGENT, tenantId: T1, voiceId: STOCK, likenessId: FACE }))
+        const s1 = await sess(pre())
+        check("MD2e R28 NEGATIVE (RED AT BASE) SESSION: the live door asked for that same D-ID face refuses it — likeness_not_allowed, with the next step",
+          s1?.ok === false && s1?.code === "likeness_not_allowed" && R28.test(String(s1?.tenantMessage)) && NEXT.test(String(s1?.tenantMessage)), s1)
+        const s2 = await sess(world())
+        check("MD2e R28 POSITIVE SESSION: with the verified consent the live face is allowed", s2?.ok === true, s2)
+        const s3 = await sess(gone())
+        check("MD2e R28 CONTROL SESSION: a withdrawn consent is refused, unchanged", s3?.ok === false && s3?.code === "likeness_not_allowed" && WITHDREW.test(String(s3?.tenantMessage)), s3)
+        const simli = (m: MemClient) => run(() => dls(m, { agentId: AGENT, tenantId: T1, voiceId: STOCK, requireOnCameraConsent: true }))
+        const m1 = await simli(pre())
+        check("MD2e R28 NEGATIVE (RED AT BASE: the answer named no next step) SIMLI: a Simli face with no on-camera consent on record is refused, naming the next step",
+          m1?.ok === false && m1?.code === "likeness_not_allowed" && R28.test(String(m1?.tenantMessage)) && NEXT.test(String(m1?.tenantMessage)), m1)
+        const m2 = await simli(world())
+        check("MD2e R28 POSITIVE SIMLI: with the verified consent the Simli face speaks", m2?.ok === true, m2)
+        const m3 = await simli(gone())
+        check("MD2e R28 CONTROL SIMLI: a withdrawn consent is refused, unchanged", m3?.ok === false && WITHDREW.test(String(m3?.tenantMessage)), m3)
+      }
+      if (gateFn) {
+        // THE PHOTO PRESENTER: the speaker's own stored photo with no consent on record is refused (unchanged since QZ), now with the link.
+        const g0 = pw(); g0.tables.agent_did_consents = g0.tables.agent_did_consents.filter((r) => r.agent_id !== AG5)
+        const ph = await run(() => gateFn(g0, AG5, P5, { agentsOwnFace: true }))
+        check("MD2e R28 NEGATIVE PHOTO: the agent's own photo with no on-camera consent on record is refused, naming the next step with the link", ph?.ok === false && NEXT.test(String(ph?.refusal?.message)), ph)
+      }
+      // ═══ MD2e R29 — owner ruling 29 (2026-12-23, "yes, re-consent re-enables older avatars"): the OWNER's new live consent
+      // re-enables NEW renders and sessions of the avatars made from their footage; what the withdrawal cancelled stays cancelled;
+      // another person's consent never re-enables anyone's.
+      const reconsent = (m: MemClient, agent: string, id: string): MemClient => {
+        m.tables.agent_did_consents.push({ id, agent_id: agent, did_consent_id: `SIMULATED-${id}`, consent_text: "SIMULATED", status: "verified", verified_at: at(0), language: "en", source_url: null, revoked_at: null, revoked_by_user_id: null })
+        return m
+      }
+      if (refusal && dls) {
+        const q0 = await run(() => refusal(gone(), renderRow()))
+        check("MD2e R29 CONTROL before re-consent the withdrawn owner's avatar is refused (the world sees the withdrawal)", q0?.terminal === true && WITHDREW.test(String(q0?.reason)), q0)
+        const back = (): MemClient => reconsent(gone(), AGENT, "dc-1b")
+        const q1 = await run(() => refusal(back(), renderRow()))
+        const q2 = await run(() => dls(back(), { agentId: AGENT, tenantId: T1, voiceId: STOCK, likenessId: FACE }))
+        const q3 = await run(() => dls(back(), { agentId: AGENT, tenantId: T1, voiceId: STOCK, requireOnCameraConsent: true }))
+        check("MD2e R29 POSITIVE withdraw, then the SAME agent records a new verified consent: a NEW render of the old avatar is allowed, and a NEW live session (D-ID face and Simli) too",
+          q1 === null && q2?.ok === true && q3?.ok === true, { q1, q2, q3 })
+        const colleague = (): MemClient => reconsent(gone(), AGENT2, "dc-colleague")
+        const q4 = await run(() => refusal(colleague(), renderRow()))
+        const q5 = await run(() => dls(colleague(), { agentId: AGENT, tenantId: T1, voiceId: STOCK, likenessId: FACE }))
+        check("MD2e R29 NEGATIVE a COLLEAGUE's new verified consent never re-enables this agent's avatar — render and session still refused as withdrawn",
+          q4?.terminal === true && WITHDREW.test(String(q4?.reason)) && q5?.ok === false && WITHDREW.test(String(q5?.tenantMessage)), { q4, q5 })
+      }
+      if (withdrawConsent && requeue && refusal) {
+        // DRIVEN through the withdrawal door: AG5's D-ID avatar (minted from AG5's footage, recorded on their profile) has a queued
+        // render and an open session; the press cancels and ends them; AG5 then records a new consent.
+        const DA9 = "did-avatar-r29-f5", RD9 = "bbbbbbbb-0000-4000-8000-0000000000e9", LS9 = "eeeeeeee-0000-4000-8000-0000000000e9"
+        const m9 = pw({ renders: [{ id: RD9, ...prow({ likenessId: DA9 }), render_status: "queued", used_voiceover: false, retry_count: 0 }] })
+        m9.tables.agent_voice_profiles.push({ id: "vp-r29", agent_id: AG5, brokerage_id: T1, elevenlabs_voice_id: null, training_status: "ready", is_default: true, did_avatar_id: DA9 })
+        m9.tables.live_agent_sessions.push(session(LS9, AG5, { likeness_id: DA9 }))
+        G.__MD2.mem = m9; G.__MD2.write = { userId: AG5U, actorUserId: AG5U, agentId: AG5, brokerageId: T1, userType: "agent", isImpersonating: false, impersonatorUserId: null, readOnly: false }
+        let w9: any
+        try { w9 = await run(() => withdrawConsent()) } finally { G.__MD2.write = null }
+        reconsent(m9, AG5, "dc-f5-new")
+        for (let t = 0; t < 3; t++) await run(() => requeue(m9)) // three ticks of the requeue cron after the re-consent
+        check("MD2e R29 NEGATIVE the render CANCELLED at the withdrawal stays cancelled after the re-consent (three requeue ticks later), and the ended session stays ended — nothing is revived",
+          w9?.ok === true && rr(m9, RD9)?.render_status === "cancelled" && ls(m9, LS9)?.status === "ended", { w9: JSON.stringify(w9).slice(0, 200), RD9: rr(m9, RD9)?.render_status, LS9: ls(m9, LS9)?.status })
+        const q6 = await run(() => refusal(m9, { ...prow({ likenessId: DA9 }), render_status: "queued" }))
+        check("MD2e R29 POSITIVE … while a NEW render of that same avatar, asked after the re-consent, is allowed (null)", q6 === null, q6)
+      }
+      const srcR = stripComments(src("lib/did/speech-route.ts"))
+      const fallback = (x: string) => /if \(c\.state === "withdrawn"\) return \{ ok: false, tenantMessage: ON_CAMERA_WITHDRAWN_REFUSAL \}\s*\n\s*if \(c\.state !== "verified"\) return \{ ok: false, tenantMessage: ON_CAMERA_NOT_ON_RECORD_REFUSAL \}/.test(x)
+      check("MD2e R28 POSITIVE (read from source) the ONE face judgment refuses every state but 'verified' (the never-recorded branch is gone)", fallback(srcR))
+      check("MD2e R28 POSITIVE CONTROL the finder rejects the judgment with the not-on-record refusal removed", !fallback(srcR.replace(/if \(c\.state !== "verified"\) return \{ ok: false, tenantMessage: ON_CAMERA_NOT_ON_RECORD_REFUSAL \}/, "")))
+    }
   }
 
   section("no network, no provider")
@@ -1534,7 +1628,15 @@ async function main() {
   · §M: the task inserts of the withdrawal (lib/did/voice-consent.ts) name no assignee, so live (tasks.assigned_to_agent_id is NOT
     NULL) every request to a person is refused — simulated here with that refusal; the answer now says so and names support.
     revokeTwinLikenessEverywhere keeps its inner voice door's task ids but not its errors, so an unwritten request from THAT
-    door is not in the answer (lane TR2c owns the file).`)
+    door is not in the answer (lane TR2c owns the file).
+  · §N (MD2e, the photo gate): a stored face is matched by its exact bare url (lib/did/media-url bareMediaUrl), which keeps the
+    naming query parameters — a resize or crop parameter added to the same headshot defeats the match and the photo is judged as
+    a stock / unknown photo (not asked). The platform-wide read is a LIKE on the path prefix (a superset), narrowed in code.
+    Another tenant's face whose consent STANDS draws no refusal; its owner is never named to the caller.
+  · §O (MD2e R28/R29, owner rulings 28 and 29): no face animates without its owner's on-camera consent on record and live — the
+    pre-gate exception MD2d kept is retired (live read 2026-12-23: 0 avatar or profile rows, 0 agents, so nothing pauses). A NEW
+    verified consent of the SAME agent re-enables their avatars for new renders and sessions only; what a withdrawal cancelled
+    stays cancelled (driven through three requeue ticks). Re-consent is judged per owning agent — a colleague's never counts.`)
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed) { console.log(`FAILED:\n  - ${fails.join("\n  - ")}`); process.exitCode = 1 }
 }

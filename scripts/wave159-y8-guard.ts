@@ -202,6 +202,9 @@ function world(o: { ledger: boolean }, mem: MemOptions = {}): MemClient {
       is_default: true, approval_status: "approved", did_agent_id: null, label: `${n} twin`, source_type: "photo", created_at: "2026-05-01T00:00:00.000Z",
     })),
     agent_voice_consents: consents,
+    // OWNER RULING 28 (2026-12-23, "Require consent for both"): no face animates unless its owner's on-camera consent is on record
+    // and live. Every face here was minted under its owner's consent (app/api/did/create-avatar asks it), so the world records it.
+    agent_did_consents: [...FACED].map((n) => ({ id: `dc-${n}`, agent_id: `a-${n}`, did_consent_id: "SIMULATED", consent_text: "SIMULATED", status: "verified", verified_at: "2026-05-01T00:00:00.000Z", language: "en", source_url: null, revoked_at: null })),
     teams: [], locations: [], ai_identity_profiles: [], ai_isa_settings: [], tasks: [], narration_cache: [], vendor_usage_tracking: [],
     agent_action_ledger: [], ai_video_projects: [], video_render_log: [], contacts: [],
   }, { unique: { agent_action_ledger: [["idempotency_key"]] }, uuidIds: true, stampCreatedAt: true, ...mem })
@@ -319,6 +322,13 @@ async function main() {
       check("POSITIVE CONTROL · a clone + face granted for EXACTLY this website → allowed as the agent's digital twin, citing its ledger row and version (the stock result above is not the gate always saying \"stock\")",
         c?.allowed === true && c.voice?.kind === "clone" && c.grant?.rowId === "vc-ada" && c.grant?.version === GV && c.presentation?.mayPresentAsAgent === true
           && c.presentation?.persona === "agents_digital_twin" && c.presentation?.disclosure === route.TWIN_DISCLOSURE && /^twin grant vc-ada/.test(c.likeness?.evidence ?? ""), c)
+      // R28 REGRESSION CONTROL: the same granted twin with its owner's on-camera consent NOT on record is refused — a grant alone
+      // no longer animates a face (owner ruling 28).
+      const kept = db.tables.agent_did_consents; db.tables.agent_did_consents = []
+      const r28 = await check2(db, { voiceId: "clone-ada", likenessId: "avt-ada", speakerUserId: "u-ada", use: "live_avatar_agent", channel: "website_embed", domain: "ada-homes.example", phase: "playback" })
+      db.tables.agent_did_consents = kept
+      check("R28 REGRESSION CONTROL · the same twin, granted for this website, with no on-camera consent on record → refused likeness_not_allowed, naming the next step",
+        r28.r?.allowed === false && r28.r?.code === "likeness_not_allowed" && /no on-camera consent on record/.test(r28.r?.tenantMessage ?? ""), r28.r)
     }
   }
 

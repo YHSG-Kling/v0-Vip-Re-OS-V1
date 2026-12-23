@@ -945,9 +945,11 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
     }
     // Wave 159 round Y review (B1, owner item OI-Y8-1): a twin with a face but NO recorded voice consent and no grant row was
     // set up before the ledger — there is nothing recorded for this door to withdraw, and saying "no active grant" would let
-    // the person believe the face is gone. Said as it is, pointing at the person who can remove it by hand.
+    // the person believe the face is gone. OWNER RULING 28 (2026-12-23, "Require consent for both"): that face animates only
+    // while its owner's ON-CAMERA consent stands, so withdrawing THAT consent (withdrawMyOnCameraConsent, on the same page)
+    // switches it off — said, with support for removing it outright.
     if (withdrawn === 0 && !voiceId && likenessIds.length > 0) {
-      return { ok: false, error: "This twin's face was set up before grants were recorded, so there is no recorded grant here to withdraw and its face is not switched off by this button. Contact support to have the face removed." }
+      return { ok: false, error: "This twin's face was set up before grants were recorded, so there is no recorded grant here to withdraw. Its face is used only while your on-camera consent stands: withdraw your on-camera consent on this page to switch it off, or contact support to have the face removed." }
     }
     if (withdrawn === 0) return { ok: false, error: "There was no active grant to withdraw." }
     revalidatePath("/dashboard/settings/twin-studio")

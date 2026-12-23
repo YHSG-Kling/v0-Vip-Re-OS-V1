@@ -78,7 +78,7 @@ export type VideoAvatarConsentCheck =
 const NO_CONSENT_MESSAGE =
   "This agent's face needs a verified on-camera consent statement (the " +
   "three-word passcode read aloud) before a photo or a video of them can drive " +
-  "a talking avatar. Record consent in Twin Studio."
+  "a talking avatar. Record consent in Settings → Twin Studio (/dashboard/settings/twin-studio) — nothing was deleted."
 
 const NO_IDENTITY_MESSAGE =
   "Avatar render refused — the agent's identity or face records could not be " +
@@ -144,6 +144,10 @@ async function faceOwnersOf(url: string, tenantId: string | null): Promise<{ inT
 /** Lane MD2e: the one verdict another tenant's face gives — no identity, no tenant, nothing of theirs. */
 const WITHDRAWN_FACE_MESSAGE =
   "That photo or video is a person's face whose owner withdrew their on-camera consent, so it can't be used to make an avatar video."
+/** Owner ruling 28: the other verdict — a known face whose owner has no on-camera consent on record (no identity either). */
+const NOT_ON_RECORD_FACE_MESSAGE =
+  "That photo or video is a person's face whose on-camera consent is not on record, so it can't be used to make an avatar video. " +
+  "Its owner can record their consent in Settings → Twin Studio (/dashboard/settings/twin-studio)."
 
 /**
  * Gate a talking-avatar submission whose source is a raw PHOTO or VIDEO url (the name predates photo coverage; kept so its
@@ -166,9 +170,10 @@ const WITHDRAWN_FACE_MESSAGE =
  *     or profile media (faceOwnersOf) needs THAT agent's standing consent, whoever speaks — and with no speaker named at
  *     all. Before, only the speaker's records were asked, so a withdrawn agent's headshot pasted by anyone else animated.
  *     The colleague is found by THEIR AGENT's brokerage (lane MD2e), so a profile row whose brokerage_id is null still counts.
- *   · ANY OTHER AGENT'S STORED FACE, ANYWHERE (lane MD2e): asked only whether its owner WITHDREW their on-camera consent —
- *     withdrawn (or unreadable) refuses, with no word of whose face it is; a standing or never-recorded consent of another
- *     tenant's agent draws no verdict here (today's rule for a photo that is not the speaker's: not asked).
+ *   · ANY OTHER AGENT'S STORED FACE, ANYWHERE (lane MD2e): asked only whether its owner's on-camera consent stands —
+ *     withdrawn, never recorded (owner ruling 28, "Require consent for both") or unreadable refuses, with no word of whose face
+ *     it is; a STANDING consent of another tenant's agent draws no refusal here. A photo that is nobody's face record (a stock
+ *     or generated headshot) is not asked.
  * Live held 0 avatar assets, 0 voice profiles and 0 consents when the photo arm landed, so no agent's existing videos pause.
  */
 export async function requireConsentForVideoAvatarSource(
@@ -188,7 +193,8 @@ export async function requireConsentForVideoAvatarSource(
   // WHOSE FACE, PLATFORM-WIDE (lane MD2d, P0-2; lane MD2e). A face of THIS tenant's agent (by the agent's brokerage — a null
   // row brokerage is resolved, never trusted) needs that agent's standing consent, whoever speaks. A face of ANY OTHER agent is
   // asked the one narrow question — did its owner WITHDRAW? — and answers only refused / not refused (a refused read: refused).
-  // Asked with or without a tenant: a withdrawn face must not animate anywhere. The speaker's own consent is still asked below.
+  // Asked with or without a tenant: a withdrawn face must not animate anywhere — nor, by owner ruling 28, a known face whose owner
+  // has no consent on record (a standing consent of another tenant's agent draws no refusal). The speaker's own is asked below.
   const tenant = (opts.tenantId ?? "").trim() || null
   const found = await faceOwnersOf(sourceUrl, tenant)
   if (found === null) return refuse(NO_IDENTITY_MESSAGE)
@@ -199,6 +205,8 @@ export async function requireConsentForVideoAvatarSource(
     const c = await readOnCameraConsent(found.plat as never, owner)
     if (c.state === "unreadable") return refuse(NO_IDENTITY_MESSAGE)
     if (c.state === "withdrawn") return refuse(WITHDRAWN_FACE_MESSAGE)
+    // OWNER RULING 28 ("Require consent for both"): a known face whose owner has NO consent on record does not animate either.
+    if (c.state !== "verified") return refuse(NOT_ON_RECORD_FACE_MESSAGE)
   }
   if (kind === "photo" && !opts.agentsOwnFace && agentId && found.inTenant.includes(agentId)) opts = { ...opts, agentsOwnFace: true }
 

@@ -186,7 +186,8 @@ export async function POST(request: NextRequest) {
   const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
   const { createServiceClient } = await import("@/lib/supabase/service")
   // The face the session will show is asked too (PR #52 review, 2026-12-12): a withdrawn or ended face grant refuses here,
-  // whichever voice the twin speaks in — in-app, a face with no grant rows keeps the pre-ledger rule (resolveLikenessOwnership).
+  // whichever voice the twin speaks in — in-app, a face with no grant rows keeps the pre-ledger GRANT rule, once its owner's
+  // on-camera consent stands (owner ruling 28 — no face animates without it; resolveLikenessOwnership asks both).
   // ONE question, asked twice (lane MD2, P0-2): here, before anything is paid for, and again once the session row exists.
   // `simli` (lane MD2d, P1-1): the Simli fail-over shows a face made from the agent's photo, so its re-check also requires the
   // agent's on-camera consent to stand (decideLiveAgentSpeech requireOnCameraConsent) — the grant alone never read it.
