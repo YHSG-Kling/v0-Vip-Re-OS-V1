@@ -60,7 +60,6 @@
     "lib/agentic-os/invocation-log.ts": 1,
     "lib/agentic-os/mcp-tools.ts": 2,
     "lib/agentic-os/vendor-ownership.ts": 2,
-    "lib/agents/agent-deactivation.ts": 1,
     "lib/agents/buyer-match-reel-producer.ts": 1,
     "lib/agents/buyer-reel-delivery.ts": 2,
     "lib/agents/education-delivery-producer.ts": 6,
@@ -132,7 +131,6 @@
     "lib/commission/cda-discrepancy.ts": 2,
     "lib/commission/ledger-sync.ts": 5,
     "lib/commission/reconcile-tracking.ts": 2,
-    "lib/commission/settlement-ledger.ts": 1,
     "lib/communication/tcpa-gate.ts": 2,
     "lib/communications/inbound-record.ts": 2,
     "lib/competitive-intel/brand-listening.ts": 1,
@@ -673,7 +671,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14776,
+  "census": 14867,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -790,7 +788,7 @@
     "app/actions/analytics.ts": 5,
     "app/actions/appraisal-defense.ts": 1,
     "app/actions/approval-sla.ts": 1,
-    "app/actions/artifact-pdf-actions.ts": 10,
+    "app/actions/artifact-pdf-actions.ts": 11,
     "app/actions/asset-manager-resolutions.ts": 2,
     "app/actions/assistant.ts": 5,
     "app/actions/auth/signup-brokerage.ts": 1,
@@ -1126,7 +1124,7 @@
     "app/actions/quarterly-review.ts": 1,
     "app/actions/recruiting-roi.ts": 10,
     "app/actions/referrals/agent-referral-actions.ts": 2,
-    "app/actions/referrals/referral-actions.ts": 8,
+    "app/actions/referrals/referral-actions.ts": 12,
     "app/actions/referrals/referral-appreciation.ts": 3,
     "app/actions/repair-negotiation-copilot.ts": 2,
     "app/actions/reporting-kernel.ts": 10,
@@ -1325,7 +1323,7 @@
     "app/actions/voice-avatar-settings.ts": 4,
     "app/actions/voice-call-bridge.ts": 2,
     "app/actions/voice-dial-batch.ts": 3,
-    "app/actions/voice-tenancy.ts": 3,
+    "app/actions/voice-tenancy.ts": 8,
     "app/actions/walkthrough-outcome.ts": 1,
     "app/actions/weekly-insights.ts": 1,
     "app/actions/whats-new.ts": 1,
@@ -1740,6 +1738,7 @@
     "app/api/webhooks/sendgrid-events/route.ts": 1,
     "app/api/webhooks/skyslope/route.ts": 1,
     "app/api/webhooks/stripe/vendor/route.ts": 1,
+    "app/api/webhooks/twilio-connect-deauthorize/route.ts": 2,
     "app/api/webhooks/twilio-sms-status/route.ts": 1,
     "app/api/webhooks/twitter/route.ts": 2,
     "app/api/webhooks/whatsapp/route.ts": 2,
@@ -2152,7 +2151,7 @@
     "app/dashboard/admin/command-center/missions-card.tsx": 1,
     "app/dashboard/admin/command-center/network-benchmarks-card.tsx": 1,
     "app/dashboard/admin/command-center/policy-decisions-panel.tsx": 1,
-    "app/dashboard/admin/command-center/quarterly-review-card.tsx": 1,
+    "app/dashboard/admin/command-center/quarterly-review-card.tsx": 2,
     "app/dashboard/admin/command-center/scope-switcher.tsx": 1,
     "app/dashboard/admin/command-center/team-announcement-composer.tsx": 1,
     "app/dashboard/admin/command-center/trust-meter.tsx": 1,
@@ -2222,7 +2221,7 @@
     "app/dashboard/admin/phone-settings/phone-settings-client.tsx": 1,
     "app/dashboard/admin/phone-settings/phone-test-card.tsx": 1,
     "app/dashboard/admin/phone-settings/pick-or-port-card.tsx": 1,
-    "app/dashboard/admin/phone-settings/twilio-byo-card.tsx": 1,
+    "app/dashboard/admin/phone-settings/twilio-byo-card.tsx": 3,
     "app/dashboard/admin/privacy/requests/dsar-row-actions.tsx": 1,
     "app/dashboard/admin/scrape-diagnostics/intent-phrase-card.tsx": 1,
     "app/dashboard/admin/scrape-diagnostics/scrape-diagnostics-client.tsx": 1,
@@ -3004,7 +3003,6 @@
     "app/settings/email-templates/template-preview.tsx": 1,
     "app/settings/general/brokerage-affiliation-card.tsx": 1,
     "app/settings/lifecycle-promos/tabs.tsx": 1,
-    "app/settings/phone/phone-connect-form.tsx": 1,
     "app/settings/users/brokerage-adoption-card.tsx": 2,
     "app/settings/users/sso-connection-card.tsx": 1,
     "app/settings/users/users-management-client.tsx": 2,
@@ -3128,7 +3126,7 @@
     "lib/agentic-os/vendor-ownership.ts": 3,
     "lib/agents/agent-books.ts": 5,
     "lib/agents/agent-client-messages.ts": 5,
-    "lib/agents/agent-deactivation.ts": 8,
+    "lib/agents/agent-deactivation.ts": 10,
     "lib/agents/agent-for-user.ts": 1,
     "lib/agents/asset-manager-actions.ts": 3,
     "lib/agents/asset-manager.ts": 1,
@@ -3279,7 +3277,7 @@
     "lib/assistant/smart-suggestion.ts": 1,
     "lib/audiences/audience-sync.ts": 3,
     "lib/auth/agent-work-oversight.ts": 25,
-    "lib/auth/authorize-for-user.ts": 1,
+    "lib/auth/authorize-for-user.ts": 2,
     "lib/auth/contact-access.ts": 2,
     "lib/auth/crm-contact-staff.ts": 1,
     "lib/auth/deal-work-ownership.ts": 2,
@@ -3434,7 +3432,7 @@
     "lib/commission/adjustment-vocabulary.ts": 4,
     "lib/commission/agent-concession.ts": 9,
     "lib/commission/agreement-onboarding.ts": 4,
-    "lib/commission/agreement-terms.ts": 6,
+    "lib/commission/agreement-terms.ts": 7,
     "lib/commission/agreement-total-rate.ts": 1,
     "lib/commission/cap-resolver.ts": 13,
     "lib/commission/cda-coach-rule.ts": 3,
@@ -3451,7 +3449,7 @@
     "lib/commission/payment-tracker.ts": 4,
     "lib/commission/payout-topology.ts": 11,
     "lib/commission/reconcile-tracking.ts": 8,
-    "lib/commission/referral-payout.ts": 3,
+    "lib/commission/referral-payout.ts": 4,
     "lib/commission/revenue-share-model.ts": 6,
     "lib/commission/settlement-ledger.ts": 11,
     "lib/commission/team-lead-split.ts": 5,
@@ -3468,7 +3466,7 @@
     "lib/commission/waterfall/09-revenue-share.ts": 1,
     "lib/commission/waterfall/10-fees.ts": 1,
     "lib/commission/waterfall/11-validate-persist.ts": 1,
-    "lib/communication/call-compliance.ts": 2,
+    "lib/communication/call-compliance.ts": 3,
     "lib/communication/call-disclosures.ts": 4,
     "lib/communication/phone-reachability.ts": 1,
     "lib/communication/tcpa-gate.ts": 5,
@@ -3477,7 +3475,7 @@
     "lib/communication-spine/message-normalizer.ts": 2,
     "lib/communication-spine/message-persister.ts": 1,
     "lib/communication-spine/role-validator.ts": 1,
-    "lib/communications/inbound-record.ts": 5,
+    "lib/communications/inbound-record.ts": 6,
     "lib/communications/inbound-reply-executors.ts": 4,
     "lib/communications/inbound-responder.ts": 2,
     "lib/communications/send-invitation.ts": 3,
@@ -3540,7 +3538,7 @@
     "lib/connections/zoom.ts": 24,
     "lib/constants/index.ts": 3,
     "lib/constants/us-states.ts": 1,
-    "lib/contact-pipeline/contact-capture.ts": 13,
+    "lib/contact-pipeline/contact-capture.ts": 17,
     "lib/contact-pipeline/staff-consent-attestation.ts": 3,
     "lib/contact-promotion/acquisition-cost.ts": 1,
     "lib/contact-promotion/contact-creator.ts": 3,
@@ -3556,7 +3554,7 @@
     "lib/contact-promotion/qualification.ts": 2,
     "lib/contact-promotion/welcome-avatar-video.ts": 1,
     "lib/contact-promotion/welcome-situation.ts": 2,
-    "lib/contact-types.ts": 14,
+    "lib/contact-types.ts": 22,
     "lib/contact-validation.ts": 3,
     "lib/contacts/accessibility-preferences.ts": 5,
     "lib/contacts/buyer-stage.ts": 1,
@@ -3610,7 +3608,7 @@
     "lib/db/best-effort.ts": 1,
     "lib/deal-health/category-weights.ts": 2,
     "lib/deal-health/health-scorer.ts": 1,
-    "lib/design-studio/design-document.ts": 73,
+    "lib/design-studio/design-document.ts": 74,
     "lib/design-studio/design-store.ts": 14,
     "lib/design-studio/gallery-link.ts": 2,
     "lib/design-studio/template-copy.ts": 2,
@@ -3619,11 +3617,11 @@
     "lib/did/avatar-completion.ts": 4,
     "lib/did/avatar-consent-gate.ts": 1,
     "lib/did/consent.ts": 4,
-    "lib/did/context-markers.ts": 3,
+    "lib/did/context-markers.ts": 7,
     "lib/did/contract.ts": 18,
     "lib/did/gateway.ts": 2,
     "lib/did/index.ts": 1,
-    "lib/did/live-session-metering.ts": 12,
+    "lib/did/live-session-metering.ts": 13,
     "lib/did/platform-live-agent.ts": 5,
     "lib/did/result-url-rehost-sweep.ts": 1,
     "lib/did/speech-route.ts": 19,
@@ -3650,7 +3648,7 @@
     "lib/direct-mail/unsubscribe-token.ts": 5,
     "lib/direct-mail/variant-bandit.ts": 4,
     "lib/documents/artifact-pdf.ts": 19,
-    "lib/documents/artifact-producer.ts": 11,
+    "lib/documents/artifact-producer.ts": 12,
     "lib/documents/artifact-restructure.ts": 1,
     "lib/documents/auto-filer.ts": 3,
     "lib/documents/auto-populate-participants.ts": 1,
@@ -3962,7 +3960,7 @@
     "lib/intelligence/predictor-outcome.ts": 2,
     "lib/intelligence/prompt-calibrator.ts": 2,
     "lib/intelligence/qbr-invitation.ts": 5,
-    "lib/intelligence/quarterly-review-loader.ts": 1,
+    "lib/intelligence/quarterly-review-loader.ts": 2,
     "lib/intelligence/quarterly-review.ts": 1,
     "lib/intelligence/reaper-net.ts": 3,
     "lib/intelligence/reaper-runs-ledger.ts": 2,
@@ -4011,7 +4009,7 @@
     "lib/kernel/adapters/financial.ts": 1,
     "lib/kernel/addressing.ts": 1,
     "lib/kernel/ads.ts": 9,
-    "lib/kernel/agent-coaching.ts": 15,
+    "lib/kernel/agent-coaching.ts": 16,
     "lib/kernel/agent-identity-resolver.ts": 3,
     "lib/kernel/agent-identity.ts": 5,
     "lib/kernel/agent-onboarding.ts": 9,
@@ -4027,7 +4025,7 @@
     "lib/kernel/appointment-noshow-autopilot.ts": 4,
     "lib/kernel/appraisal-negotiation.ts": 1,
     "lib/kernel/appraiser-packet.ts": 2,
-    "lib/kernel/approval-authority.ts": 39,
+    "lib/kernel/approval-authority.ts": 40,
     "lib/kernel/approval-queue-aggregator.ts": 7,
     "lib/kernel/approval-sla.ts": 3,
     "lib/kernel/approval-sources.ts": 4,
@@ -4073,7 +4071,7 @@
     "lib/kernel/compliance/active-representation.ts": 3,
     "lib/kernel/compliance/check-suppression.ts": 3,
     "lib/kernel/compliance/consent-component.ts": 21,
-    "lib/kernel/compliance/outbound-predicates.ts": 4,
+    "lib/kernel/compliance/outbound-predicates.ts": 7,
     "lib/kernel/compliance/representation-gate.ts": 20,
     "lib/kernel/compliance/require-contact-consent.ts": 14,
     "lib/kernel/compliance/unsubscribe-link.ts": 2,
@@ -4153,7 +4151,7 @@
     "lib/kernel/lender-linkage.ts": 14,
     "lib/kernel/lifecycle-promo-policy.ts": 2,
     "lib/kernel/lifecycle.ts": 1,
-    "lib/kernel/lifetime-conversion.ts": 6,
+    "lib/kernel/lifetime-conversion.ts": 9,
     "lib/kernel/listing-archive.ts": 2,
     "lib/kernel/listing-inventory-radar.ts": 4,
     "lib/kernel/listing-marketing-week.ts": 1,
@@ -4297,14 +4295,14 @@
     "lib/kernel/vendor-no-show-autopilot.ts": 4,
     "lib/kernel/vendor-orchestration.ts": 5,
     "lib/kernel/vendor-price-intelligence.ts": 3,
-    "lib/kernel/vendor-rating-governance.ts": 6,
+    "lib/kernel/vendor-rating-governance.ts": 10,
     "lib/kernel/vendor-request.ts": 4,
     "lib/kernel/vendor-review-moderation.ts": 4,
     "lib/kernel/vendor-seat-contact.ts": 2,
     "lib/kernel/vendor-sla.ts": 2,
     "lib/kernel/vendor-subscription.ts": 6,
     "lib/kernel/vendor-verification.ts": 4,
-    "lib/kernel/vendors.ts": 8,
+    "lib/kernel/vendors.ts": 9,
     "lib/kernel/video-coordination.ts": 4,
     "lib/kernel/video.ts": 9,
     "lib/kernel/voice-delegation.ts": 20,
@@ -4350,7 +4348,7 @@
     "lib/lead-intelligence/visitor-identity-resolver.ts": 7,
     "lib/lead-intelligence/visitor-link-decision.ts": 1,
     "lib/lead-intelligence/visitor-site-binding.ts": 2,
-    "lib/lead-intent/inbound-lead-intent.ts": 1,
+    "lib/lead-intent/inbound-lead-intent.ts": 4,
     "lib/lead-intent/lead-opt-out.ts": 5,
     "lib/lead-magnets/ai-draft.ts": 5,
     "lib/lead-magnets/attribution.ts": 6,
@@ -4518,7 +4516,7 @@
     "lib/listings/seller-weekly-report.ts": 4,
     "lib/listings/showing-sentiment.ts": 1,
     "lib/listings/tier-assigner.ts": 10,
-    "lib/live-agent/face-render.ts": 4,
+    "lib/live-agent/face-render.ts": 5,
     "lib/managers/accuracy-gate.ts": 10,
     "lib/managers/autonomy-gate.ts": 6,
     "lib/managers/cross-referral.ts": 6,
@@ -4530,7 +4528,7 @@
     "lib/managers/team-argument-map.ts": 1,
     "lib/managers/teamwork-metrics.ts": 3,
     "lib/market-reports/contract.ts": 9,
-    "lib/market-reports/market-twin.ts": 1,
+    "lib/market-reports/market-twin.ts": 2,
     "lib/market-reports/producer.ts": 1,
     "lib/market-reports/prompts.ts": 2,
     "lib/market-reports/research.ts": 3,
@@ -4697,7 +4695,7 @@
     "lib/platform/platform-providers.ts": 3,
     "lib/platform/platform-sentinel.ts": 6,
     "lib/platform/platform-social.ts": 14,
-    "lib/platform/platform-staff-roster.ts": 14,
+    "lib/platform/platform-staff-roster.ts": 15,
     "lib/platform/product-brand.ts": 11,
     "lib/platform/product-content-autopilot.ts": 3,
     "lib/platform/product-content.ts": 6,
@@ -4871,10 +4869,10 @@
     "lib/recruiting/vendor-recruitment-scout.ts": 3,
     "lib/referrals/agent-referral.ts": 3,
     "lib/referrals/partner-agreement-watch.ts": 2,
-    "lib/referrals/partner-vocabulary.ts": 4,
+    "lib/referrals/partner-vocabulary.ts": 8,
     "lib/referrals/referral-reciprocity-runner.ts": 1,
     "lib/referrals/referral-reciprocity.ts": 3,
-    "lib/referrals/referral-record.ts": 6,
+    "lib/referrals/referral-record.ts": 13,
     "lib/referrals/referral-status.ts": 4,
     "lib/relocation/pcs-planner.ts": 1,
     "lib/relocation/pcs-portal-door.ts": 2,
@@ -4882,12 +4880,12 @@
     "lib/remotion/chromium-executable.ts": 4,
     "lib/remotion/code-revision.ts": 4,
     "lib/remotion/composition-cache.ts": 9,
-    "lib/remotion/composition-geometry.ts": 3,
+    "lib/remotion/composition-geometry.ts": 5,
     "lib/remotion/content-contract.ts": 9,
     "lib/remotion/media-host.ts": 3,
     "lib/remotion/music-filter-graph.ts": 10,
     "lib/remotion/music-mixer.ts": 6,
-    "lib/remotion/registry.ts": 11,
+    "lib/remotion/registry.ts": 12,
     "lib/remotion/render-cache.ts": 6,
     "lib/remotion/render-coordinator.ts": 1,
     "lib/remotion/render-decision.ts": 14,
@@ -4935,7 +4933,7 @@
     "lib/seller-equity/equity-estimate.ts": 2,
     "lib/seller-equity/move-readiness.ts": 1,
     "lib/seller-equity/scenarios.ts": 2,
-    "lib/services/communication.service.tsx": 4,
+    "lib/services/communication.service.tsx": 3,
     "lib/services/contact-management.service.ts": 5,
     "lib/services/content-generation.service.ts": 2,
     "lib/services/lead-management.service.ts": 6,
@@ -4967,7 +4965,7 @@
     "lib/sphere/lifetime-touchpoint-ledger.ts": 2,
     "lib/sphere/lifetime-touchpoint-reaper-policy.ts": 1,
     "lib/sphere/lifetime-touchpoint-reaper.ts": 1,
-    "lib/sphere/next-best-actions.ts": 2,
+    "lib/sphere/next-best-actions.ts": 3,
     "lib/sphere-resonance/run-resonance-scan.ts": 1,
     "lib/sphere-resonance/touchpoint-draft.ts": 1,
     "lib/state-forms/closing-participants.ts": 3,
@@ -5132,7 +5130,7 @@
     "lib/video/listing-promo-reactor.ts": 1,
     "lib/video/living-video-sweep.ts": 2,
     "lib/video/living-video.ts": 6,
-    "lib/video/media-variant-contract.ts": 10,
+    "lib/video/media-variant-contract.ts": 13,
     "lib/video/memory-video-composition.ts": 7,
     "lib/video/memory-video-gate.ts": 5,
     "lib/video/memory-video-render.ts": 1,
@@ -5151,7 +5149,7 @@
     "lib/video/public-video.ts": 3,
     "lib/video/realism-profile.ts": 24,
     "lib/video/reel-brand.ts": 2,
-    "lib/video/reel-voiceover.ts": 2,
+    "lib/video/reel-voiceover.ts": 3,
     "lib/video/render-cut.ts": 9,
     "lib/video/render-from-approval.ts": 1,
     "lib/video/repurpose-planner.ts": 3,
@@ -5180,7 +5178,7 @@
     "lib/video/video-thumbnail-embed.ts": 1,
     "lib/video/viral-script-share.ts": 1,
     "lib/video/youtube-publish.ts": 8,
-    "lib/voice/a2p-registration.ts": 21,
+    "lib/voice/a2p-registration.ts": 23,
     "lib/voice/broker-commands.ts": 3,
     "lib/voice/call-analysis.ts": 4,
     "lib/voice/call-coaching.ts": 1,
@@ -5215,7 +5213,7 @@
     "lib/voice/text-command.ts": 1,
     "lib/voice/tool-registry.ts": 5,
     "lib/voice/twilio-outbound.ts": 7,
-    "lib/voice/twilio-tenancy.ts": 4,
+    "lib/voice/twilio-tenancy.ts": 15,
     "lib/voice/twilio-voice.ts": 9,
     "lib/voice/voice-bus.ts": 3,
     "lib/voice/voice-clone-training.ts": 1,
@@ -6079,6 +6077,7 @@
       "createBuyerConsultationPackAction",
       "approveArtifactAction",
       "getArtifactChannelVariantsAction",
+      "getArtifactSocialVariantAction",
       "setBookEditionLayoutAction",
       "restructureArtifactAction"
     ],
@@ -8417,7 +8416,11 @@
       "createPartner",
       "deletePartner",
       "listPartnersWithReferrals",
-      "listReferrerChoices"
+      "listReferrerChoices",
+      "promotePartnerToVendor",
+      "addPartnerToRecruiting",
+      "recordSpherePartnerIntentAction",
+      "updatePartner"
     ],
     "app/actions/referrals/referral-appreciation.ts": [
       "setReferralAppreciationSettingAction",
@@ -9745,7 +9748,12 @@
     "app/actions/voice-tenancy.ts": [
       "getVoiceUsageAction",
       "getTwilioByoStatusAction",
-      "setTwilioByoCredsAction"
+      "setTwilioByoCredsAction",
+      "startTelephoneConnectAction",
+      "getTelephoneControlsAction",
+      "disconnectTelephoneAction",
+      "setTelephoneConnectionNumberAction",
+      "checkTelephoneRegistrationAction"
     ],
     "app/actions/walkthrough-outcome.ts": [
       "setWalkthroughOutcomeAction"
@@ -11040,6 +11048,10 @@
     ],
     "app/api/webhooks/stripe/vendor/route.ts": [
       "POST"
+    ],
+    "app/api/webhooks/twilio-connect-deauthorize/route.ts": [
+      "POST",
+      "GET"
     ],
     "app/api/webhooks/twilio-sms-status/route.ts": [
       "POST"
@@ -12359,7 +12371,8 @@
       "PolicyDecisionsPanel"
     ],
     "app/dashboard/admin/command-center/quarterly-review-card.tsx": [
-      "QuarterlyReviewCard"
+      "QuarterlyReviewCard",
+      "YourAgentsCard"
     ],
     "app/dashboard/admin/command-center/scope-switcher.tsx": [
       "ScopeSwitcher"
@@ -12569,7 +12582,9 @@
       "PickOrPortCard"
     ],
     "app/dashboard/admin/phone-settings/twilio-byo-card.tsx": [
-      "TwilioByoCard"
+      "TwilioByoCard",
+      "TelephoneConnectCard",
+      "PhoneConnectForm"
     ],
     "app/dashboard/admin/privacy/requests/dsar-row-actions.tsx": [
       "DSARRowActions"
@@ -15034,9 +15049,6 @@
     "app/settings/lifecycle-promos/tabs.tsx": [
       "LifecyclePromoSettingsTabs"
     ],
-    "app/settings/phone/phone-connect-form.tsx": [
-      "PhoneConnectForm"
-    ],
     "app/settings/users/brokerage-adoption-card.tsx": [
       "BrokerageAdoptionCard",
       "DealMobilityCard"
@@ -15592,6 +15604,8 @@
       "emptyMovedWork",
       "moveAgentWork",
       "classifyContactOwnership",
+      "classifyPartnerCustody",
+      "isHeldForDepartedAgent",
       "planAgentDeactivation",
       "executeAgentDeactivation",
       "proposeSuccessorIntroductions",
@@ -16598,7 +16612,8 @@
       "readListingPrivateTermsAsSystem"
     ],
     "lib/auth/authorize-for-user.ts": [
-      "authorizeForUser"
+      "authorizeForUser",
+      "authorizeTelephoneOwner"
     ],
     "lib/auth/contact-access.ts": [
       "assertCanActOnContact",
@@ -17623,7 +17638,8 @@
       "memberInEffectOn",
       "isHistoryUnavailable",
       "loadAgentAgreementAsOf",
-      "loadTeamTermsAsOf"
+      "loadTeamTermsAsOf",
+      "resolveTeamOfRecord"
     ],
     "lib/commission/agreement-total-rate.ts": [
       "resolveTotalCommissionRate"
@@ -17745,6 +17761,7 @@
       "reconcileSummariesAgainstLedger"
     ],
     "lib/commission/referral-payout.ts": [
+      "referringAgentLicenseOfRecord",
       "agreedReferralPct",
       "referralFeeCents",
       "pickReferralForDeal"
@@ -17822,6 +17839,7 @@
     ],
     "lib/communication/call-compliance.ts": [
       "stateFromPhone",
+      "recipientLocationEvidence",
       "checkQuietHours"
     ],
     "lib/communication/call-disclosures.ts": [
@@ -17859,6 +17877,7 @@
     "lib/communications/inbound-record.ts": [
       "recordInboundCommunication",
       "processInboundCommunication",
+      "proposeSpherePartnerIntentOnInbound",
       "recordInboundReArbitrationEvidence",
       "inboundCompletionRedrivers",
       "redriveInboundResponse"
@@ -18240,7 +18259,11 @@
       "resolveConsentBrand",
       "consentGrantsFromComponent",
       "queueContactEnrichmentAndScore",
-      "bestCaptureMatch"
+      "bestCaptureMatch",
+      "identityNamesConflict",
+      "judgeIdentityTiers",
+      "findIdentityTiers",
+      "resolveSenderIdentity"
     ],
     "lib/contact-pipeline/staff-consent-attestation.ts": [
       "staffConsentAttestation",
@@ -18310,6 +18333,14 @@
       "contactRosterOrFilter",
       "isOnContactRoster",
       "isLifetimeRelationshipType",
+      "isSphereManaged",
+      "isRelationshipOnly",
+      "lifetimeTypeWriteVerdict",
+      "isSpherePartner",
+      "sphereTagWriteVerdict",
+      "relationshipPartnerType",
+      "importRowPriorCloseVerdict",
+      "importRowCloseUnproven",
       "isBuyerSideContactType",
       "classifyContactType",
       "writableContactType",
@@ -18623,6 +18654,7 @@
     ],
     "lib/design-studio/design-document.ts": [
       "withCurrentArtifactType",
+      "marketSeriesVerdict",
       "advance1000",
       "layoutText",
       "placeLines",
@@ -18751,7 +18783,11 @@
     "lib/did/context-markers.ts": [
       "contactMarker",
       "embedSessionMarker",
-      "platformLiveSessionMarker"
+      "platformLiveSessionMarker",
+      "liveSessionEndedSignal",
+      "readLiveSessionEnded",
+      "liveSessionEndedMessage",
+      "watchLiveSession"
     ],
     "lib/did/contract.ts": [
       "classifyDidStatus",
@@ -18786,6 +18822,7 @@
       "heartbeatLiveAgentSession",
       "endLiveAgentSession",
       "terminateLiveAgentSession",
+      "tearDownLikenessSessions",
       "resolveOpenSimliSession",
       "issueSimliSpeechTurn",
       "claimSimliSpeechTurn",
@@ -18973,6 +19010,7 @@
       "recordArtifactDeliveriesInSentBody",
       "listArtifacts",
       "artifactChannelVariantsFor",
+      "artifactSocialVariantFor",
       "authorizeArtifactActor"
     ],
     "lib/documents/artifact-restructure.ts": [
@@ -20744,7 +20782,8 @@
       "composeQbrInvitation"
     ],
     "lib/intelligence/quarterly-review-loader.ts": [
-      "loadQuarterlyReview"
+      "loadQuarterlyReview",
+      "loadAdoptionPulse"
     ],
     "lib/intelligence/quarterly-review.ts": [
       "composeQuarterlyReview"
@@ -21034,6 +21073,7 @@
       "runAgentCoaching",
       "runAgentCoachingForAgent",
       "momentKindsFromCallFacts",
+      "helpForCustomerQuestion",
       "adoptPublishedCoachingCourse",
       "routeTeachableMoment",
       "recordMomentFeedback",
@@ -21149,6 +21189,7 @@
     ],
     "lib/kernel/approval-authority.ts": [
       "approverFor",
+      "machineDeciderRefusal",
       "requirePublishApprover",
       "decideMarketingApproval",
       "approvalInherits",
@@ -21514,6 +21555,9 @@
       "platformCommunicationChoices"
     ],
     "lib/kernel/compliance/outbound-predicates.ts": [
+      "optOutChannelEntries",
+      "optOutListStops",
+      "optOutListStopsChannel",
       "hasRecordedOptOut",
       "needsConsentInRestrictedState",
       "isEligibleForOutbound",
@@ -22128,7 +22172,10 @@
       "readLifetimeConversionPolicy",
       "promoteDealContactsToLifetime",
       "holdLifetimeConversionPendingPayout",
-      "releaseLifetimeConversionOnPayout"
+      "releaseLifetimeConversionOnPayout",
+      "readClosedDealsForContact",
+      "carrySpherePartnerOntoContact",
+      "settleLifetimeAskOnRecordedClose"
     ],
     "lib/kernel/listing-archive.ts": [
       "archiveListing",
@@ -23297,6 +23344,10 @@
       "computeRatingHealth",
       "healthByVendor",
       "loadSuppressedVendorIds",
+      "loadVendorReviewRatings",
+      "withReviewRatings",
+      "withEmbeddedReviewRatings",
+      "byReviewRating",
       "runVendorRatingGovernance",
       "runVendorRatingGovernanceAll"
     ],
@@ -23337,6 +23388,7 @@
     "lib/kernel/vendors.ts": [
       "loadVendorWorkspace",
       "createVendorRecord",
+      "linkPartnerToVendor",
       "updateVendorRecord",
       "assignVendorToListing",
       "assignVendorToTransaction",
@@ -23607,7 +23659,10 @@
       "pageHostRegisteredForTenant"
     ],
     "lib/lead-intent/inbound-lead-intent.ts": [
-      "evaluateInboundLeadSignal"
+      "evaluateInboundLeadSignal",
+      "inboundVerdictNeedsPerson",
+      "holdInboundForPerson",
+      "heldWhy"
     ],
     "lib/lead-intent/lead-opt-out.ts": [
       "applyLeadOptOut",
@@ -24649,6 +24704,7 @@
       "normalizeProviderOrder",
       "validateFaceProviderOrder",
       "resolveFaceRenderProvider",
+      "providerSessionClosers",
       "openSimliFailover"
     ],
     "lib/managers/accuracy-gate.ts": [
@@ -24737,7 +24793,8 @@
       "renderDatumTokens"
     ],
     "lib/market-reports/market-twin.ts": [
-      "loadMarketTwin"
+      "loadMarketTwin",
+      "loadMarketSeries"
     ],
     "lib/market-reports/producer.ts": [
       "produceMarketReport"
@@ -25818,6 +25875,7 @@
       "isPlatformActorRole",
       "platformActorKind",
       "isAiIsaSystemIdentity",
+      "isMachineActorSeat",
       "isPlatformSuperadminIdentity",
       "isResolvedPlatformSuperadmin",
       "resolvePlatformRoleIdentity",
@@ -26872,8 +26930,12 @@
     "lib/referrals/partner-vocabulary.ts": [
       "isReferralPartnerType",
       "isReferralAgreementType",
+      "agreementTypesForPartnerType",
+      "spherePartnerMoneyRefusal",
       "referralPartnerTypeLabel",
-      "referralAgreementTypeLabel"
+      "referralAgreementTypeLabel",
+      "partnerTypeForCardProfession",
+      "vendorCategoriesForPartnerType"
     ],
     "lib/referrals/referral-reciprocity-runner.ts": [
       "runReferralReciprocity"
@@ -26888,8 +26950,15 @@
       "landReferredPerson",
       "recordReferral",
       "promoteReferralLeadOnDirectContact",
+      "recordDirectInquiryScope",
       "classifyImportReferral",
-      "importReferrerInBook"
+      "importReferrerInBook",
+      "insertReferralPartner",
+      "matchSpherePartner",
+      "matchSpherePartnerInTenant",
+      "fileRelationshipPartner",
+      "linkScannedCardToOpenLeads",
+      "recordSpherePartnerIntent"
     ],
     "lib/referrals/referral-status.ts": [
       "isReferralStatus",
@@ -26933,7 +27002,9 @@
     "lib/remotion/composition-geometry.ts": [
       "compositionSeconds",
       "geometryFor",
-      "adPlacementOf"
+      "adPlacementOf",
+      "presenterDisclosureOf",
+      "stagedLikenessOf"
     ],
     "lib/remotion/content-contract.ts": [
       "isSupplied",
@@ -26979,6 +27050,7 @@
       "estimateCompositionCost",
       "recordRenderQueued",
       "recordRenderCompleted",
+      "cancelQueuedRendersForLikeness",
       "recoverStalledRenders",
       "requeueFailedRenders",
       "pickNextQueuedRender",
@@ -27254,8 +27326,7 @@
     "lib/services/communication.service.tsx": [
       "logCommunication",
       "sendCalculatorResults",
-      "sendCollaborativeSearchInvite",
-      "sendAnniversaryMessage"
+      "sendCollaborativeSearchInvite"
     ],
     "lib/services/contact-management.service.ts": [
       "deleteContact",
@@ -27420,7 +27491,8 @@
     ],
     "lib/sphere/next-best-actions.ts": [
       "scoreSignal",
-      "rankSphereActions"
+      "rankSphereActions",
+      "listSpherePartners"
     ],
     "lib/sphere-resonance/run-resonance-scan.ts": [
       "runDailySphereResonanceScan"
@@ -28401,7 +28473,10 @@
       "routePresenterClip",
       "planVideoStudio",
       "validateStudioCut",
-      "studioCutOf"
+      "studioCutOf",
+      "shortLinkVerdict",
+      "nonVideoThumbnail",
+      "planNonVideoSocialVariant"
     ],
     "lib/video/memory-video-composition.ts": [
       "memoryChapterSegments",
@@ -28524,7 +28599,8 @@
     ],
     "lib/video/reel-voiceover.ts": [
       "prepareReelVoiceover",
-      "stagedVoiceoverRefusal"
+      "stagedVoiceoverRefusal",
+      "stagedLikenessRefusal"
     ],
     "lib/video/render-cut.ts": [
       "compositionHasMlsCut",
@@ -28753,7 +28829,9 @@
       "tollfreeBusinessType",
       "runTollfreeVerification",
       "kickCarrierRegistration",
-      "assessPhoneTestReadiness"
+      "assessPhoneTestReadiness",
+      "registrationFromCampaignStatus",
+      "registrationOfNumber"
     ],
     "lib/voice/broker-commands.ts": [
       "voiceConvertLead",
@@ -28951,7 +29029,18 @@
       "resolveTenantTwilioCreds",
       "ensureTenantSubaccount",
       "rollupVoiceUsage",
-      "loadVoiceUsage"
+      "loadVoiceUsage",
+      "resolveTelephoneSender",
+      "telephoneOwnerOfRow",
+      "telephoneConnectionOfRow",
+      "last4",
+      "twilioConnectAppSid",
+      "twilioConnectAuthorizeUrl",
+      "issueConnectState",
+      "revokeTelephoneConnection",
+      "chooseConnectionNumber",
+      "syncConnectionRegistration",
+      "completeTelephoneConnect"
     ],
     "lib/voice/twilio-voice.ts": [
       "computeTwilioSignature",
