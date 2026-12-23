@@ -58,7 +58,7 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 |---|---|---|---|---|
 | P1 platform · billing · metering | 821 | 803 | 0 | 4 |
 | P2 tenant provisioning · seats · offices · websites | 395 | 382 | 0 | 3 |
-| P3 command center · NL / voice · tasks · approvals | 777 | 761 | 0 | 14 |
+| P3 command center · NL / voice · tasks · approvals | 781 | 765 | 0 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 537 | 517 | 0 | 17 |
 | P5 prospects · contacts · portal · conversation | 932 | 914 | 0 | 7 |
 | P6 marketing · content · channels · ads | 1024 | 1011 | 0 | 2 |
@@ -111,7 +111,7 @@ Unclassified rows (no plane matcher): 233.
 | Recruitment / onboarding | 87 | 84 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
 | Sphere / lifetime / reviews | 136 | 132 | 0 | 0 | `kernel_event:anniversary_triggered` @ lib/kernel/event-fanout.ts:661 |
 | Support / education | 25 | 23 | 0 | 0 | `server_action:app/actions/knowledge/search.ts#backfillAllEmbeddings` @ app/actions/knowledge/search.ts:824 |
-| Operations and incidents | 658 | 650 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
+| Operations and incidents | 660 | 652 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
 | Audit / security / production | 26 | 25 | 0 | 0 | `server_action:app/actions/campaign-readiness.ts#batchEvaluateContentReadiness` @ app/actions/campaign-readiness.ts:134 |
 
 ## 5. Human-versus-autonomy decision matrix (driven through the real deciders, SIMULATED inputs)
@@ -151,7 +151,7 @@ Unclassified rows (no plane matcher): 233.
 
 Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 0h → ok · 11.9h → ok · 12h → due · 23.9h → due · 24h → breached · 48h → breached; the per-kind rail breaches at 48h. A breach ESCALATES to a person; it never fires the held action.
 
-Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:744 → `checkSuppression` @ lib/providers/dispatch.ts:934 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:964 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1099 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1468 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2313.
+Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:744 → `checkSuppression` @ lib/providers/dispatch.ts:934 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:964 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1099 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1480 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2343.
 
 Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 75 rows hold for a human approver on the path; 2145 rows are decided by the signed-in person.
 

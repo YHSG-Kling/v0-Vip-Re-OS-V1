@@ -28,6 +28,8 @@ export interface LeadCallIntentResult {
   outcome: "converted" | "halted" | "nurtured" | "skipped"
   contactId?: string
   error?: string
+  /** The transcript was held for a person (lane TR2): no automated post-call follow-up runs on it. */
+  held?: boolean
 }
 
 /**
@@ -42,7 +44,7 @@ export async function routeLeadCallIntent(
   try {
     const { data: call } = await svc
       .from("voice_calls")
-      .select("id, lead_id, brokerage_id, transcription, direction")
+      .select("id, lead_id, brokerage_id, transcription, direction, phone_from")
       .eq("id", voiceCallId)
       .maybeSingle()
 
@@ -56,6 +58,19 @@ export async function routeLeadCallIntent(
       brokerageId: call.brokerage_id,
       message: transcript,
     })
+
+    // HELD (lane TR2) exactly as the email door holds: a transcript the classifier did not judge goes to a person.
+    const { inboundVerdictNeedsPerson, holdInboundForPerson, heldWhy } = await import("@/lib/lead-intent/inbound-lead-intent")
+    if (inboundVerdictNeedsPerson(routed)) {
+      // A refused read leaves the task unassigned (the brokerage's admins) — the hold still lands.
+      const { data: lead } = await svc.from("leads").select("agent_id, contact_id").eq("id", call.lead_id).eq("brokerage_id", call.brokerage_id).maybeSingle()
+      await holdInboundForPerson(svc, {
+        lead: { id: call.lead_id, brokerage_id: call.brokerage_id, agent_id: lead?.agent_id ?? null, contact_id: lead?.contact_id ?? null },
+        from: call.phone_from ?? "their call", subject: "Call transcript", body: transcript,
+        why: heldWhy(routed), writeActivity: routed.reason !== "instruction_held", titleWhy: "(the classifier could not judge it)",
+      })
+      return { outcome: routed.outcome, held: true, error: routed.error }
+    }
 
     return {
       outcome: routed.outcome,
