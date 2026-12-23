@@ -1153,6 +1153,118 @@ async function main() {
       !jobsRule('const { data: profile } = await supabase.from("users").select("brokerage_id")\nconst { data: agentRow } = await supabase.from("agents").select("id").eq("user_id", user.id).maybeSingle()\nawait rankSphereActions(createServiceClient(), { brokerageId: profile?.brokerage_id })\nawait listSpherePartners(createServiceClient(), {})'))
   }
 
+  console.log("\n[P · lane FX-C — owner ruling 4, \"Link and flag owner\": a card scan of an OPEN brokerage lead (driven through the card door)]")
+  {
+    const L = { handed: "00000000-0000-4000-8000-0000000de001", desk: "00000000-0000-4000-8000-0000000de002", amb: "00000000-0000-4000-8000-0000000de003", closed: "00000000-0000-4000-8000-0000000de004" }
+    const AGENT_OWN = "00000000-0000-4000-8000-0000000d0a02", AGENT_CAL = "00000000-0000-4000-8000-0000000d0a03"
+    const SC = { s1: "00000000-0000-4000-8000-0000000dce01", s2: "00000000-0000-4000-8000-0000000dce02", s3: "00000000-0000-4000-8000-0000000dce03", s4: "00000000-0000-4000-8000-0000000dce04", s5: "00000000-0000-4000-8000-0000000dce05", s6: "00000000-0000-4000-8000-0000000dce06", s7: "00000000-0000-4000-8000-0000000dce07" }
+    const scanRow = (id: string, agent: string) => ({ id, brokerage_id: A, agent_id: agent, contact_id: null, review_status: "pending", extracted_data: {}, subject_notes: null, card_subject_type: "sphere", classified_by: "picker", routed_entity_type: null })
+    const lead = (id: string, o: Record<string, unknown>) => ({ id, brokerage_id: A, contact_id: null, is_active: true, status: "new", agent_id: null, handed_to_agent_at: null, tags: [], ...o })
+    const svc = world({
+      agents: [
+        { id: AGENT_A, brokerage_id: A, user_id: "u-a1", is_active: true, status: "active", created_at: "2026-01-01T00:00:00Z" },
+        { id: AGENT_OWN, brokerage_id: A, user_id: "u-own", is_active: true, status: "active", created_at: "2026-01-01T00:00:00Z" },
+        { id: AGENT_CAL, brokerage_id: A, user_id: "u-cal", is_active: true, status: "active", created_at: "2026-01-01T00:00:00Z" },
+        { id: AGENT_B, brokerage_id: B, user_id: "u-b1", is_active: true, status: "active", created_at: "2026-01-01T00:00:00Z" },
+      ],
+      users: [
+        { id: "u-a1", brokerage_id: A, user_type: "agent", first_name: "Ann", last_name: "Agent", created_at: "2026-01-01T00:00:00Z" },
+        { id: "u-own", brokerage_id: A, user_type: "agent", first_name: "Owen", last_name: "Owner", created_at: "2026-01-01T00:00:00Z" },
+        { id: "u-cal", brokerage_id: A, user_type: "agent", first_name: "Cal", last_name: "Colleague", created_at: "2026-01-01T00:00:00Z" },
+        { id: "u-desk", brokerage_id: A, user_type: "broker", first_name: "Dee", last_name: "Desk", created_at: "2025-01-01T00:00:00Z" },
+        { id: "u-b1", brokerage_id: B, user_type: "agent", first_name: "Bea", last_name: "Broker", created_at: "2026-01-01T00:00:00Z" },
+      ],
+      leads: [
+        lead(L.handed, { first_name: "Lena", last_name: "Lead", email: "lena.lead@example.test", agent_id: AGENT_OWN, handed_to_agent_at: "2026-12-01T00:00:00Z", lead_type: "buyer", motivation_type: "buyer" }),
+        lead(L.desk, { first_name: "Otto", last_name: "Open", email: "otto.open@example.test", agent_id: AGENT_A }),
+        lead(L.amb, { first_name: "Sam", last_name: "Smith", email: "shared.box@example.test" }),
+        lead(L.closed, { first_name: "Ida", last_name: "Inactive", email: "ida.inactive@example.test", is_active: false }),
+      ],
+      business_card_scans: [scanRow(SC.s1, AGENT_A), scanRow(SC.s2, AGENT_A), scanRow(SC.s3, AGENT_CAL), scanRow(SC.s4, AGENT_A), scanRow(SC.s5, AGENT_A), scanRow(SC.s6, AGENT_A), scanRow(SC.s7, AGENT_A)],
+      sequence_enrollments: [{ id: "00000000-0000-4000-8000-0000000de0e1", brokerage_id: A, lead_id: L.handed, status: "active", current_step: 2, next_send_at: "2026-12-30T15:00:00Z" }],
+      vendors: [], recruits: [], referrals: [],
+    })
+    G.__SP.svc = svc
+    const asScanner = (userId: string, agentId: string) => { G.__SP.auth = { ok: true, userId, brokerageId: A, agentId } }
+    const { confirmBusinessCardScan } = await import("../app/actions/business-card/business-card-actions")
+    const scanCard = (scanId: string, fields: Record<string, string>, notes: string | null = null) => quiet(() => caught(confirmBusinessCardScan({ scanId, subjectType: "sphere" as never, fields, notes })))
+    const leadsBefore = JSON.stringify(rows(svc, "leads")), enrollBefore = JSON.stringify(rows(svc, "sequence_enrollments"))
+    const met = (leadId: string) => rows(svc, "activities").filter((a) => a.entity_type === "lead" && a.entity_id === leadId && a.activity_type === ct.MET_IN_PERSON_ACTIVITY_TYPE)
+    const bells = (leadId: string) => rows(svc, "notifications").filter((n) => n.entity_type === "lead" && n.entity_id === leadId)
+    const today = new Date().toISOString().slice(0, 10)
+
+    asScanner("u-a1", AGENT_A)
+    const r1 = await scanCard(SC.s1, { first_name: "Lena", last_name: "Lead", email: "lena.lead@example.test" }, "PRIVATE: met at golf, going through a divorce")
+    const lena = rows(svc, "referral_partners").find((p) => p.email === "lena.lead@example.test")
+    const res1 = (r1.v as any)?.result
+    check("POSITIVE — a confident match: the partner is filed (the sphere kind, the scanner its keeper) and LINKED to the open lead by the timeline fact \"Met in person by <agent> on <date> (business card scan)\" naming the partner and the scan",
+      r1.ok && !!lena && ct.isSpherePartner(lena) && met(L.handed).length === 1 && met(L.handed)[0].title === `Met in person by Ann Agent on ${today} (business card scan)`
+      && (met(L.handed)[0].metadata as any)?.partner_id === lena?.id && (met(L.handed)[0].metadata as any)?.scan_id === SC.s1 && met(L.handed)[0].brokerage_id === A && met(L.handed)[0].contact_id === null, { e: r1.e?.message, met: met(L.handed), lena })
+    check("…the scan and the result name the linked lead; the partner's notes name it too (no column, no migration)",
+      JSON.stringify(res1?.linkedLeadIds) === JSON.stringify([L.handed]) && JSON.stringify((rows(svc, "business_card_scans").find((s) => s.id === SC.s1)?.extracted_data as any)?.linked_lead_ids) === JSON.stringify([L.handed])
+      && String(lena?.notes ?? "").includes(`open lead ${L.handed}`), res1)
+    const b1 = bells(L.handed)
+    check("FLAG — the owner the lead was HANDED to (Owen) is flagged once, as a FACT: never the scanner's private notes, never an assignment or intent",
+      b1.length === 1 && b1[0].user_id === "u-own" && b1[0].brokerage_id === A && !/golf|divorce|PRIVATE/i.test(`${b1[0].title} ${b1[0].body}`) && !/assigned to you|interested|positive intent|ready to/i.test(String(b1[0].body)), b1)
+    check("NO HOLD / NO TRANSFER — the scan wrote NOTHING to the lead (not closed, converted, reassigned) and nothing to its sequence enrollment (no send schedule changed)",
+      JSON.stringify(rows(svc, "leads")) === leadsBefore && JSON.stringify(rows(svc, "sequence_enrollments")) === enrollBefore && rows(svc, "contacts").length === 0)
+    const rr = code("lib/referrals/referral-record.ts")
+    const linkFn = rr.slice(rr.indexOf("export async function linkScannedCardToOpenLeads("), rr.indexOf("export type SphereIntentRefusal"))
+    const HOLD_WRITE = /\.from\("(leads|sequence_enrollments|sequence_step_executions|campaign_sequences|drip_campaigns|campaign_enrollments)"\)\s*\.(update|insert|upsert|delete)\(/
+    check("NO HOLD (census, stripped source) — the link writer never writes leads or any sequence / nurture / drip table; POSITIVE CONTROL: the finder flags such a write",
+      linkFn.length > 500 && !HOLD_WRITE.test(linkFn) && HOLD_WRITE.test('.from("sequence_enrollments").update({ status: "paused" })') && HOLD_WRITE.test('.from("leads").update({ agent_id: x })'), linkFn.length)
+
+    const r2 = await scanCard(SC.s2, { first_name: "Lena", last_name: "Lead", email: "lena.lead@example.test" })
+    check("ONCE PER (lead, scanner) — the same agent scanning the same person again: the partner is found (one row), the fact recorded for the new scan, the owner NOT flagged again",
+      r2.ok && rows(svc, "referral_partners").filter((p) => p.email === "lena.lead@example.test").length === 1 && met(L.handed).length === 2 && bells(L.handed).length === 1, { met: met(L.handed).length, bells: bells(L.handed).length })
+    asScanner("u-cal", AGENT_CAL)
+    const r3 = await scanCard(SC.s3, { first_name: "Lena", last_name: "Lead", email: "lena.lead@example.test" })
+    check("POSITIVE CONTROL for the once-key — a DIFFERENT scanner (Cal) meeting the same lead flags the owner again (the key is lead + scanner, not lead alone)",
+      r3.ok && bells(L.handed).length === 2 && met(L.handed).some((a) => String(a.title).startsWith("Met in person by Cal Colleague")), bells(L.handed).length)
+    const again = await (await import("../lib/referrals/referral-record")).linkScannedCardToOpenLeads(svc as never, { brokerageId: A, scanId: SC.s3, scannerAgentId: AGENT_CAL, partnerId: String(rows(svc, "referral_partners").find((p) => p.agent_id === AGENT_CAL)?.id), person: { first_name: "Lena", last_name: "Lead", email: "lena.lead@example.test" } })
+    check("IDEMPOTENT — the same scan re-run writes nothing new (no second fact, no second flag)", JSON.stringify(again.linked) === JSON.stringify([L.handed]) && met(L.handed).length === 3 && bells(L.handed).length === 2, again)
+
+    asScanner("u-a1", AGENT_A)
+    const r4 = await scanCard(SC.s4, { first_name: "Otto", last_name: "Open", email: "otto.open@example.test" })
+    const b4 = bells(L.desk)
+    check("FLAG — a lead NOT handed to an agent flags the LEAD DESK (the ONE recipient rule) — never the producing agent the lead row names, never the scanner",
+      r4.ok && met(L.desk).length === 1 && b4.length >= 1 && b4.every((n) => n.user_id !== "u-a1") && b4.some((n) => n.user_id === "u-desk"), b4)
+
+    const r5 = await scanCard(SC.s5, { first_name: "Alex", last_name: "Other", email: "shared.box@example.test" })
+    const res5 = (r5.v as any)?.result
+    const alex = rows(svc, "referral_partners").find((p) => p.partner_name === "Alex Other")
+    check("AMBIGUOUS — a shared email under a conflicting name links NOTHING, flags nobody, and the scan result NAMES the candidate lead (ids only)",
+      r5.ok && met(L.amb).length === 0 && bells(L.amb).length === 0 && JSON.stringify(res5?.openLeadCandidates) === JSON.stringify([L.amb]) && /Possibly the same person as open lead/.test(String(res5?.openLeadNote))
+      && String(alex?.notes ?? "").includes(L.amb), { res5, notes: alex?.notes })
+    const r6 = await scanCard(SC.s6, { first_name: "Ida", last_name: "Inactive", email: "ida.inactive@example.test" })
+    const r7 = await scanCard(SC.s7, { first_name: "Stu", last_name: "Stranger", email: "stu.stranger@example.test" })
+    check("NEGATIVE — a DEACTIVATED lead and a stranger: no link, no flag (the finder is not linking everyone)",
+      r6.ok && r7.ok && met(L.closed).length === 0 && bells(L.closed).length === 0 && !(r7.v as any)?.result?.linkedLeadIds, { r6: (r6.v as any)?.result, r7: (r7.v as any)?.result })
+
+    // THE AI ISA reads the lead's timeline — tenant-scoped (census over stripped source: the tool builds its model surface).
+    const ctxSrc = blankStrings(stripComments(read("lib/ai-isa/customer-context-tools.ts")))
+    const ctxRaw = stripComments(read("lib/ai-isa/customer-context-tools.ts"))
+    const leadBranch = ctxRaw.slice(ctxRaw.indexOf("if (ctx.leadId) {"), ctxRaw.indexOf("No contact or lead is linked to this conversation yet"))
+    check("AI ISA CONTEXT — the get_my_context lead branch reads the lead's recent timeline from activities pinned to brokerage_id + entity 'lead' + ctx.leadId, titles only (no metadata), and returns it",
+      /\.from\("activities"\)[\s\S]{0,200}\.eq\("brokerage_id", ctx\.brokerageId\)\s*\.eq\("entity_type", "lead"\)\s*\.eq\("entity_id", ctx\.leadId\)/.test(leadBranch) && !/metadata/.test(leadBranch.slice(leadBranch.indexOf(".from(\"activities\")"))) && /recentActivity: \(leadActivities \?\? \[\]\)\.map/.test(leadBranch) && ctxSrc.length > 0)
+    check("POSITIVE CONTROL — the old lead branch (recentActivity: []) is what the rule rejects", !/recentActivity: \(leadActivities \?\? \[\]\)\.map/.test("recentActivity: [],"))
+
+    // AT CONVERSION — the linked SPHERE partner closes out onto the contact (the close carry); a PROFESSIONAL partner stays; no credit.
+    const cc = await import("../lib/contact-promotion/contact-creator")
+    const pro = { id: "00000000-0000-4000-8000-0000000de0f1", brokerage_id: A, agent_id: AGENT_A, partner_name: "Ivy Inspector", partner_type: "home_inspector", agreement_type: null, active: true, notes: null, email: "ivy.pro@example.test" }
+    rows(svc, "referral_partners").push(pro as Row)
+    rows(svc, "activities").push({ id: "00000000-0000-4000-8000-0000000de0f2", brokerage_id: A, entity_type: "lead", entity_id: L.handed, activity_type: ct.MET_IN_PERSON_ACTIVITY_TYPE, title: "Met in person by Ann Agent", status: "completed", metadata: { partner_id: pro.id, scan_id: "x", scanner_agent_id: AGENT_A } } as Row)
+    const leadRow = rows(svc, "leads").find((l) => l.id === L.handed) as Row
+    const conv = await quiet(() => caught(cc.createContactFromLead(svc as never, { leadId: L.handed, lead: leadRow as never, agentId: AGENT_OWN, brokerageId: A })))
+    const cid = (conv.v as any)?.contactId
+    const sphereLinked = rows(svc, "referral_partners").filter((p) => ct.isSpherePartner(p) && p.email === "lena.lead@example.test")
+    const contact = rows(svc, "contacts").find((c) => c.id === cid)
+    check("CONVERSION — the SPHERE partners linked to the lead close out onto the contact through THE close carry (inactive, a note naming the contact, the 'sphere' tag on the contact)",
+      conv.ok && !!cid && sphereLinked.length === 2 && sphereLinked.every((p) => p.active === false && String(p.notes ?? "").includes(`now contact ${cid}`)) && (contact?.tags as string[] ?? []).includes("sphere"), { e: conv.e?.message, conv: conv.v, sphereLinked: sphereLinked.map((p) => [p.active, p.notes]), tags: contact?.tags })
+    check("…a PROFESSIONAL partner linked to the same lead stays linked and active; NO assist credit (no referrals row, no fee, no production)",
+      (rows(svc, "referral_partners").find((p) => p.id === pro.id) as Row)?.active === true && rows(svc, "referrals").length === 0 && rows(svc, "referral_partners").every((p) => (p.referral_fee_flat ?? null) === null && (p.total_value_generated ?? 0) === 0))
+  }
+
   console.log("\n[E · CENSUS over comment-stripped lib/ + app/ — one partner insert, no partner-tag writer, one carry, every door routed]")
   const files = [...walk("lib"), ...walk("app")]
   // E1: no door writes the 'referral_partner' TAG onto a row. (Strings kept: the literal IS the token; comments stripped.)

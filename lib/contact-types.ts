@@ -499,6 +499,12 @@ export function isSpherePartner(row: { partner_type?: string | null } | null | u
   return String(row?.partner_type ?? "").trim() === SPHERE_PARTNER_TYPE
 }
 
+/** Lane FX-C (owner ruling 4, "Link and flag owner"): the LEAD-timeline fact a business-card scan of an open brokerage lead writes
+ *  (public.activities.activity_type — no CHECK on it, live; entity 'lead', metadata.partner_id the partner the card filed). The
+ *  writer is lib/referrals/referral-record.ts linkScannedCardToOpenLeads; the reader at conversion is
+ *  lib/contact-promotion/contact-creator.ts (a linked SPHERE partner closes out onto the contact). One spelling (CLAUDE.md §6). */
+export const MET_IN_PERSON_ACTIVITY_TYPE = "met_in_person" as const
+
 /** The agreement a sphere partner is written with: none standing ('informal'). Never 'paid', never a fee (m1591). */
 export const SPHERE_PARTNER_WRITTEN_AGREEMENT = "informal" as const
 

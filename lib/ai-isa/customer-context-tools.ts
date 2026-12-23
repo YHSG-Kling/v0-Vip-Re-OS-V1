@@ -142,6 +142,18 @@ function buildGetMyContextTool(ctx: CustomerContextToolsContext) {
           .eq("brokerage_id", ctx.brokerageId)
           .maybeSingle()
         if (error || !lead) return { success: false, error: error?.message ?? "Lead not found" }
+        // Lane FX-C (owner ruling 4): the lead's own recent TIMELINE — e.g. "Met in person by <agent> on <date> (business card
+        // scan)" — read TENANT-SCOPED (brokerage_id + entity 'lead' + this lead's id; a lead's activities carry no contact_id).
+        // Titles, types and dates only: never the metadata (ids of partners / scans / scanners) and never a note body. A refused
+        // read is said, not rendered as "nothing happened".
+        const { data: leadActivities, error: leadActErr } = await svc
+          .from("activities")
+          .select("activity_type, title, status, scheduled_at, completed_at, created_at")
+          .eq("brokerage_id", ctx.brokerageId)
+          .eq("entity_type", "lead")
+          .eq("entity_id", ctx.leadId)
+          .order("created_at", { ascending: false })
+          .limit(5)
         return {
           success: true,
           kind: "lead" as const,
@@ -149,7 +161,8 @@ function buildGetMyContextTool(ctx: CustomerContextToolsContext) {
           leadStage: lead.lead_stage,
           leadScore: lead.lead_score,
           lifecycleState: lead.lifecycle_state,
-          recentActivity: [],
+          recentActivity: (leadActivities ?? []).map((a: Record<string, unknown>) => ({ activity_type: a.activity_type, title: a.title, status: a.status, scheduled_at: a.scheduled_at, completed_at: a.completed_at ?? a.created_at })),
+          ...(leadActErr ? { recentActivityUnavailable: `the timeline could not be read (${leadActErr.message})` } : {}),
         }
       }
       return { success: false, error: "No contact or lead is linked to this conversation yet" }

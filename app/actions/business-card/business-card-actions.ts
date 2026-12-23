@@ -83,6 +83,12 @@ type ScanResultShape = {
   entity: ScanEntity
   /** Wave 159 Dec 22 (lane SP): the referral_partners row the card filed (or found) — every card that is not an existing contact. */
   partnerId?: string | null
+  /** Lane FX-C (owner ruling 4, "Link and flag owner"): open brokerage leads this card's person confidently IS — linked by a
+   *  lead-timeline fact, the owner flagged; the lead itself untouched. */
+  linkedLeadIds?: string[]
+  /** Lane FX-C: an AMBIGUOUS open-lead verdict links nothing — the candidates are named here (ids only) for a person to resolve. */
+  openLeadCandidates?: string[]
+  openLeadNote?: string
   /** Wave 143 (143D): set when the "agent" card is a colleague who already has a seat in THIS tenant — nothing was filed
    *  (entity `none`); the review surface can say "already on your team" instead of a bare "no record". */
   existingUserId?: string | null
@@ -512,9 +518,23 @@ async function routeClassifiedCard(args: {
       ].filter(Boolean).join(" ") || null,
     })
 
+    // LANE FX-C (owner ruling 4, verbatim: "Link and flag owner") — the card's person may be an OPEN brokerage lead. THE identity
+    // verdict over the open leads decides (lib/referrals/referral-record.ts linkScannedCardToOpenLeads): a confident match links the
+    // partner to the lead (a lead-timeline fact: "Met in person by <agent> on <date> (business card scan)") and flags the lead's
+    // owner once per (lead, scanner) — the lead is never closed, converted, reassigned or rescheduled; an ambiguous verdict links
+    // nothing and names the candidates. Confident readings only; the scanner's notes never reach the flag.
+    const { linkScannedCardToOpenLeads } = await import("@/lib/referrals/referral-record")
+    const leadLink = await linkScannedCardToOpenLeads(supabase, {
+      brokerageId, scanId: scanRef.id, scannerAgentId: agentId, partnerId: partner.partnerId,
+      person: { first_name: confident.first_name ?? null, last_name: confident.last_name ?? null, email: confident.email ?? null, phone: confident.phone ?? null },
+    })
+    if (leadLink.warnings.length) console.warn("[businessCardUpload] open-lead link:", leadLink.warnings.join(" | "))
+
     const { error: scanUpdatePartnerError } = await supabase.from("business_card_scans").update({
       extracted_data: {
         ...extracted, field_confidence: extraction.confidence, routed_to: "referral_partner", referral_partner_id: partner.partnerId, partner_action: partner.action,
+        ...(leadLink.linked.length ? { linked_lead_ids: leadLink.linked } : {}),
+        ...(leadLink.ambiguous.length ? { open_lead_candidates: leadLink.ambiguous } : {}),
         ...(profession ? { profession } : {}),
         ...(existingMember ? { existing_user_id: subjectUserId, existing_user_type: subjectUserType } : {}),
         ...(crosswalk ? { identity_crosswalk: crosswalk } : {}),
@@ -534,7 +554,11 @@ async function routeClassifiedCard(args: {
       agentUserId: null,
     }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
 
-    return { ...resultBase, contactId: null, vendorId: null, recruitId: null, partnerId: partner.partnerId, entity: { kind: "partner", id: partner.partnerId }, ...(existingMember ? { existingUserId: subjectUserId } : {}) }
+    return {
+      ...resultBase, contactId: null, vendorId: null, recruitId: null, partnerId: partner.partnerId, entity: { kind: "partner", id: partner.partnerId }, ...(existingMember ? { existingUserId: subjectUserId } : {}),
+      ...(leadLink.linked.length ? { linkedLeadIds: leadLink.linked } : {}),
+      ...(leadLink.ambiguous.length || leadLink.unresolved ? { openLeadCandidates: leadLink.ambiguous, openLeadNote: leadLink.unresolved ? "Whether this person is an open lead could not be checked (a read was refused) — nothing was linked." : `Possibly the same person as open lead ${leadLink.ambiguous.join(", ")} — a person resolves it; nothing was linked.` } : {}),
+    }
   }
 
   // THE EXCEPTION (lane SP): the card IS an existing contact (verdict `match` above) — whatever class it was picked as, it stays
