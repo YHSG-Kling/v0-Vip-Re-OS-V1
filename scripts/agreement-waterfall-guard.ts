@@ -271,7 +271,7 @@ async function main() {
   const rf = newDeal({ close: "2026-08-15", liveSplit: 70, versions: [{ effective_from: "2026-01-01", split: 70 }] })
   const REFERRER = uuid(), REF = uuid()
   rf.referrals = [{ id: REF, brokerage_id: rf.B, agent_id: rf.A, referring_agent_id: REFERRER, referral_fee_pct: 25, status: "received", referred_contact_id: rf.C, transaction_id: null, created_at: "2026-07-01T00:00:00Z", referral_agreement_document_id: "doc-referral-agreement", referral_agreement_executed_on: "2026-06-30" }]
-  rf.extra = { agents: [{ id: rf.A, brokerage_id: rf.B, user_id: rf.U, team_id: null }, { id: REFERRER, brokerage_id: rf.B, user_id: uuid(), team_id: null }] }
+  rf.extra = { agents: [{ id: rf.A, brokerage_id: rf.B, user_id: rf.U, team_id: null }, { id: REFERRER, brokerage_id: rf.B, user_id: uuid(), team_id: null, license_number: "SL-0000001" }] }
   const ref = await runEngine(seedDeal(rf), rf)
   const rd = rows(ref.svc, "commission_distributions")
   const refRow = rd.filter((r) => r.distribution_type === "referral")
@@ -363,7 +363,7 @@ async function main() {
   const pre = newDeal({ close: "2026-08-15", liveSplit: 80 })
   const PREREF = uuid(), PREFER = uuid()
   pre.referrals = [{ id: PREREF, brokerage_id: pre.B, agent_id: pre.A, referring_agent_id: PREFER, referral_fee_pct: 10, status: "received", referred_contact_id: pre.C, created_at: "2026-07-01T00:00:00Z", referral_agreement_document_id: "doc-referral-agreement", referral_agreement_executed_on: "2026-06-30" }]
-  pre.extra = { agents: [{ id: pre.A, brokerage_id: pre.B, user_id: pre.U, team_id: null }, { id: PREFER, brokerage_id: pre.B, user_id: uuid(), team_id: null }] }
+  pre.extra = { agents: [{ id: pre.A, brokerage_id: pre.B, user_id: pre.U, team_id: null }, { id: PREFER, brokerage_id: pre.B, user_id: uuid(), team_id: null, license_number: "SL-0000001" }] }
   const warns: string[] = []
   const w0 = console.warn; console.warn = (...a: unknown[]) => { warns.push(a.join(" ")) }
   const preSvc = canaryClient(seedDeal(pre) as never, { missingTables: ["agent_commission_profile_versions", "team_commission_profiles"], missingColumns: { referrals: ["transaction_id"] } })

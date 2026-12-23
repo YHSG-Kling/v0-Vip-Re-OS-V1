@@ -50,7 +50,7 @@ export async function run() {
   // OWNER RULING 9 (wave 145, lane 145Z — lane 145C Outside-lane 1): a referral payout requires an EXECUTED referral
   // agreement on record. The fixture now carries one (executed before the deal date) — the fixture is fixed, never the
   // rule: without it the payout correctly HOLDS ("no executed referral agreement is on record") and FINAL refuses.
-  rIn.extra = { agents: [{ id: REFERRER, brokerage_id: rIn.B, user_id: uuid(), team_id: null }], referrals: [{ id: REF_IN, brokerage_id: rIn.B, agent_id: rIn.A, referring_agent_id: REFERRER, partner_id: null, referral_fee_pct: 25, status: "received", referred_contact_id: rIn.C, transaction_id: null, created_at: "2026-07-01T00:00:00Z", referral_agreement_document_id: uuid(), referral_agreement_executed_on: "2026-06-30" }] }
+  rIn.extra = { agents: [{ id: REFERRER, brokerage_id: rIn.B, user_id: uuid(), team_id: null, license_number: "SL-0000001" }], referrals: [{ id: REF_IN, brokerage_id: rIn.B, agent_id: rIn.A, referring_agent_id: REFERRER, partner_id: null, referral_fee_pct: 25, status: "received", referred_contact_id: rIn.C, transaction_id: null, created_at: "2026-07-01T00:00:00Z", referral_agreement_document_id: uuid(), referral_agreement_executed_on: "2026-06-30" }] }
   const ri = await runEngine(rIn); svcs.push(ri.svc)
   const riRef = rowsOf(ri.svc, "commission_distributions").filter((r) => r.distribution_type === "referral")
   const again = await runEngine(rIn, { svc: ri.svc })
