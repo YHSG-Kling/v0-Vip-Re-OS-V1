@@ -75,6 +75,9 @@ export interface Twin {
    *  revoked_at, m1597) — when. Twin Studio then offers "end what still used it" again (withdrawMyOnCameraConsent re-runs its
    *  teardown on a withdrawn consent). Never set from a refused read. */
   faceConsentWithdrawnAt?: string
+  /** Lane MD2f: the withdrawal was made by the person viewing (agent_did_consents.revoked_by_user_id is their own user) — a yes/no,
+   *  never the id of whoever withdrew. */
+  faceConsentWithdrawnBySelf?: boolean
   /** Wave 159 (Y8, DG-02): what the twin grant ledger holds for this twin's FACE (its voice's grant rides voiceConsentRecord).
    *  "not_switched_on" = the ledger's columns are not applied yet (owner packet m1406); "unknown" = the read was refused. */
   likenessGrant?: {
@@ -114,7 +117,7 @@ function rowToTwin(row: any): Twin {
 
 /** Twins owned by the current agent — and (lane MD2d, P2-3) the agent's on-camera consent, which is the AGENT's, not a twin's: an
  *  agent whose presenter is only a profile photo (no twin row) has a consent to withdraw too, and Twin Studio offers it from this. */
-export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string; onCamera?: { state: "verified" | "withdrawn" | "missing" | "unknown"; withdrawnAt?: string } }> {
+export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string; onCamera?: { state: "verified" | "withdrawn" | "missing" | "unknown"; withdrawnAt?: string; withdrawnBySelf?: boolean } }> {
   const ctx = await resolveActingContext()
   if (!ctx.ok || !ctx.agentId) {
     return { twins: [], error: "Unauthorized" }
@@ -157,7 +160,7 @@ export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string; on
     // No consent: say WITHDRAWN apart from never recorded (lane MD2c) — the same one read, asked only on this branch.
     if (face === "missing") {
       const why = await import("@/lib/did/consent").then(({ readOnCameraConsent }) => readOnCameraConsent(supabase, ctx.agentId as string)).catch(() => null)
-      if (why?.state === "withdrawn") for (const t of twins) t.faceConsentWithdrawnAt = why.revokedAt
+      if (why?.state === "withdrawn") for (const t of twins) { t.faceConsentWithdrawnAt = why.revokedAt; t.faceConsentWithdrawnBySelf = !!why.revokedByUserId && why.revokedByUserId === ctx.userId }
     }
   }
   // Wave 159 (Y8, DG-02): each FACE's grant, from the ledger, in the session tenant — fail closed ("unknown"), and an unapplied
@@ -180,9 +183,9 @@ export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string; on
   // THE AGENT'S OWN ON-CAMERA CONSENT (lane MD2d, P2-3), through the one read; a read that cannot be made is "unknown", never
   // "verified". With twins it is what their cards already carry; with none it is read here.
   const onCamera = twins.length > 0
-    ? (twins[0].faceConsent === "verified" ? { state: "verified" as const } : twins[0].faceConsentWithdrawnAt ? { state: "withdrawn" as const, withdrawnAt: twins[0].faceConsentWithdrawnAt } : twins[0].faceConsent === "unknown" ? { state: "unknown" as const } : { state: "missing" as const })
+    ? (twins[0].faceConsent === "verified" ? { state: "verified" as const } : twins[0].faceConsentWithdrawnAt ? { state: "withdrawn" as const, withdrawnAt: twins[0].faceConsentWithdrawnAt, withdrawnBySelf: twins[0].faceConsentWithdrawnBySelf === true } : twins[0].faceConsent === "unknown" ? { state: "unknown" as const } : { state: "missing" as const })
     : await import("@/lib/did/consent").then(({ readOnCameraConsent }) => readOnCameraConsent(supabase, ctx.agentId as string))
-      .then((c) => (c.state === "verified" ? { state: "verified" as const } : c.state === "withdrawn" ? { state: "withdrawn" as const, withdrawnAt: c.revokedAt } : c.state === "missing" ? { state: "missing" as const } : { state: "unknown" as const }))
+      .then((c) => (c.state === "verified" ? { state: "verified" as const } : c.state === "withdrawn" ? { state: "withdrawn" as const, withdrawnAt: c.revokedAt, withdrawnBySelf: !!c.revokedByUserId && c.revokedByUserId === ctx.userId } : c.state === "missing" ? { state: "missing" as const } : { state: "unknown" as const }))
       .catch(() => ({ state: "unknown" as const }))
   return { twins, onCamera }
 }
