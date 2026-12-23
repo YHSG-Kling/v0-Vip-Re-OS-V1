@@ -262,7 +262,12 @@ export async function enqueueAvatarCompositionForProject(
   // then judges the agent's presenter (its stated fallback).
   const clipFace = typeof project.provider_avatar_id === "string" && project.provider_avatar_id.trim() ? project.provider_avatar_id.trim() : null
   const clipVoice = typeof project.provider_voice_id === "string" && project.provider_voice_id.trim() ? project.provider_voice_id.trim() : null
-  const faceStamp: Record<string, unknown> = clipFace ? { likenessId: clipFace, likenessUse: project.video_type === "presentation_chapter" ? "presentation_clips" : "video_narration" } : {}
+  // A PHOTO CLIP (no face id) is named by the photo it was made from (lane MD2c, P2-d): `presenter_source`, recorded at submit
+  // (lib/video/avatar-track-submit.ts, app/api/cron/director-reel-render), stamped as `likenessSource`, so the render door judges
+  // THAT photo's grant rather than the agent's current default. A legacy clip with nothing recorded is stamped nothing.
+  const clipPhoto = !clipFace && typeof meta.presenter_source === "string" && meta.presenter_source.trim() ? meta.presenter_source.trim() : null
+  const faceStamp: Record<string, unknown> = clipFace ? { likenessId: clipFace, likenessUse: project.video_type === "presentation_chapter" ? "presentation_clips" : "video_narration" }
+    : clipPhoto ? { likenessSource: clipPhoto } : {}
   const voiceStampFor = (base: Record<string, unknown> | null | undefined): Record<string, unknown> =>
     clipFace && clipVoice && !(typeof base?.narrationVoiceId === "string" && base.narrationVoiceId.trim()) ? { narrationVoiceId: clipVoice } : {}
   // ── WHO PRESENTS IT, IN THE FRAME (lane MD2b, P2-1 / P2-5) ───────────────────────────────────────────────────────────────
@@ -277,7 +282,7 @@ export async function enqueueAvatarCompositionForProject(
     const had = base?.presenter as { mode?: unknown } | null | undefined
     return had && typeof had === "object" && typeof had.mode === "string" ? {} : { presenter: { mode: commissioned?.mode === "ai_stock" ? "ai_stock" : "twin" } }
   }
-  if (clipFace) {
+  if (clipFace || clipPhoto) {
     const { stagedLikenessRefusal } = await import("@/lib/video/reel-voiceover")
     const refused = await stagedLikenessRefusal(supabase as never, {
       brokerage_id: project.brokerage_id, agent_user_id: await agentUserIdOf(), composition_id: compositionId,

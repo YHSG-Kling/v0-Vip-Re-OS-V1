@@ -374,9 +374,14 @@ export async function stagedVoiceoverRefusal(
 // STATED GAP (lane MD2b, reported to the owner): agent_did_consents records no withdrawal (its CHECK holds failed / pending /
 // verified only), so a photo presenter's own on-camera consent cannot be withdrawn — only the agent leaving, or the photo twin's
 // voice consent being withdrawn, ends it.
-// STATED BLIND SPOT: a render whose avatar clip was made from a face other than the agent's current presenter AND that carries
-// no `likenessId` (queued before this wave) is judged on the agent's current presenter; the withdrawal's render cancel
-// (lib/remotion/registry.ts cancelQueuedRendersForLikeness) still cancels it as the owner's unlabeled avatar render.
+// WHICH PHOTO (lane MD2c, P2-d): a photo clip has no D-ID face id, so the submit records the photo it was made from
+// (`provider_metadata.presenter_source`, lib/video/avatar-track-submit.ts and app/api/cron/director-reel-render) and the avatar
+// orchestrator stamps it as `likenessSource`; the door judges THAT photo — its on-camera consent, its twin's grant, and that it is
+// still one of the agent's face records (a twin removed since → terminal).
+// STATED BLIND SPOT: a render whose avatar clip names neither a face (`likenessId`) nor its photo (`likenessSource`) — every clip
+// submitted before lane MD2c, and a Partners' Meeting show the agent fronts — is judged on the agent's CURRENT presenter; the
+// withdrawal's render cancel (lib/remotion/registry.ts cancelQueuedRendersForLikeness) still cancels it as the owner's unlabeled
+// avatar render when it is queued at the withdrawal.
 
 export async function stagedLikenessRefusal(
   svc: import("@supabase/supabase-js").SupabaseClient<any, any, any>,
@@ -417,17 +422,32 @@ export async function stagedLikenessRefusal(
       // AN AGENT WHO LEFT TAKES THEIR FACE — resolveLikenessOwnership's rule, asked here for a face it cannot be handed by id.
       if (agent.is_active === false) return ended("it belongs to an agent who is no longer active here, so their face can't be used.")
       const { resolveAgentPresenterMedia } = await import("./presenter-media")
-      const media = await resolveAgentPresenterMedia({ agentUserId: row.agent_user_id, brokerageId: row.brokerage_id }, svc as never)
-      if (media.actorId) faces.push({ id: media.actorId, reach: didReach })
+      const { bareMediaUrl } = await import("@/lib/remotion/composition-geometry")
+      // The agents row was just read here, tenant-pinned and error-checked, so it is handed in and the identity resolver's
+      // instance cache is not asked; a read the presenter resolver could not make HOLDS the row — it is never read as "no avatar"
+      // (lane MD2c, P2-b: one refused asset read used to cancel the video for good).
+      const media = await resolveAgentPresenterMedia({ agentUserId: row.agent_user_id, brokerageId: row.brokerage_id, agentRecordId: agent.id }, svc as never)
+      if (media.unreadable) return held(media.unreadable)
+      // WHICH PHOTO (lane MD2c, P2-d): a clip that recorded the photo it was made from (`likenessSource`) is judged on THAT photo,
+      // never on the agent's current presenter — a new default photo, or a D-ID avatar set up since the clip was made.
+      const recorded = s.photoSource
+      if (media.actorId && !recorded) faces.push({ id: media.actorId, reach: didReach })
       else {
-        // The resolver swallows its reads (best-effort), so "no presenter" and "the reads failed" look alike — asked here.
         const [twins, profiles] = await Promise.all([
           svc.from("agent_avatar_assets").select("source_url, voice_id").eq("agent_id", agent.id).eq("brokerage_id", row.brokerage_id),
-          svc.from("agent_voice_profiles").select("agent_id").eq("agent_id", agent.id).limit(1),
+          svc.from("agent_voice_profiles").select("did_photo_url, did_video_url").eq("agent_id", agent.id),
         ])
         if (twins.error || profiles.error) return held(`the agent's avatar records could not be read: ${(twins.error ?? profiles.error)?.message}`)
-        const url = media.avatarImageUrl
+        const url = recorded ?? media.avatarImageUrl
         if (!url) return ended("the agent has no avatar set up any more, so there is no face to show. Set up a twin in Settings → Twin Studio, then re-create the video.")
+        if (recorded) {
+          // The recorded photo must still be one of the agent's own face records — a twin removed since takes its photo with it.
+          const known = new Set([
+            ...((twins.data ?? []) as Array<{ source_url: string | null }>).map((t) => bareMediaUrl(t.source_url)),
+            ...((profiles.data ?? []) as Array<{ did_photo_url: string | null; did_video_url: string | null }>).flatMap((p) => [bareMediaUrl(p.did_photo_url), bareMediaUrl(p.did_video_url)]),
+          ].filter((x): x is string => !!x))
+          if (!known.has(bareMediaUrl(recorded) ?? "")) return ended("the photo it was made from is no longer one of the agent's avatars (its twin was removed), so that face can't be used. Re-create the video from the agent's current twin in Settings → Twin Studio.")
+        }
         // A PHOTO / VIDEO PRESENTER: the decision lib/did/index.ts generateVideo asked before this clip was made (the agent's
         // VERIFIED on-camera consent, lib/did/avatar-consent-gate.ts) — the url came from the agent's own face records.
         const { requireConsentForVideoAvatarSource } = await import("@/lib/did/avatar-consent-gate")
@@ -441,10 +461,9 @@ export async function stagedLikenessRefusal(
         // THE TWIN IS ONE TWIN (resolveLikenessOwnership's rule, keyed here by the twin's source rather than a D-ID id): a photo
         // twin whose cloned voice's consent was withdrawn — what Twin Studio's withdrawal stamps for a twin with no D-ID face —
         // takes its face with it.
-        const bare = (u: string | null | undefined) => (u ?? "").split("?")[0]
         const { liveAgentSpeaksThroughOurKey } = await import("@/lib/did/speech-route")
         const twinVoices = [...new Set(((twins.data ?? []) as Array<{ source_url: string | null; voice_id: string | null }>)
-          .filter((t) => !!t.source_url && bare(t.source_url) === bare(url)).map((t) => (t.voice_id ?? "").trim())
+          .filter((t) => !!t.source_url && bareMediaUrl(t.source_url) === bareMediaUrl(url)).map((t) => (t.voice_id ?? "").trim())
           .filter((v) => v.length > 0 && liveAgentSpeaksThroughOurKey(v)))]
         if (twinVoices.length) {
           const { readVoiceConsent } = await import("@/lib/did/voice-consent")
@@ -453,9 +472,12 @@ export async function stagedLikenessRefusal(
             if (c.state === "unreadable") return held(`the twin's consent could not be read${c.detail ? `: ${c.detail}` : ""}`)
             if (c.state === "revoked" || c.state === "expired") return ended("its face is a twin whose owner withdrew their consent (or it has ended), so the face can't be used. A new twin, granted in Settings → Twin Studio, can front it.")
           }
+          // The clip SPEAKS in its own twin's voice: a recorded photo's twin voice is asked under the clip's use below (the agent's
+          // current default, and so media.voiceId, may be another twin's).
+          if (recorded) for (const v of twinVoices) if (v !== s.narratedVoiceId && v !== s.avatar.voiceId) voices.push({ id: v, reach: didReach })
         }
       }
-      if (media.voiceId && !s.avatar.voiceId && media.voiceId !== s.narratedVoiceId) voices.push({ id: media.voiceId, reach: didReach })
+      if (!recorded && media.voiceId && !s.avatar.voiceId && media.voiceId !== s.narratedVoiceId) voices.push({ id: media.voiceId, reach: didReach })
     }
     const { resolveLikenessOwnership, gateClonedVoice } = await import("@/lib/did/speech-route")
     for (const f of faces) {

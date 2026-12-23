@@ -333,6 +333,11 @@ export async function submitAvatarTrack(
         entity_type:  args.request.entity_type,
         entity_id:    args.request.entity_id,
         ...(args.voiceoverUrl ? { voiceover_url: args.voiceoverUrl } : {}),
+        // WHICH PHOTO the clip was made from (wave 159 Dec 23, lane MD2c — P2-d). A photo clip has no D-ID face id
+        // (provider_avatar_id is null), so this is the only record of whose face is in it: the bare url (no signed token) the
+        // resolver handed D-ID. lib/video/avatar-render-orchestrator.ts stamps it on the render, and the render door judges
+        // THAT photo's grant — not whichever photo the agent has as default by the time the clip finishes.
+        ...(!presenter.actorId && presenter.avatarImageUrl ? { presenter_source: (await import("@/lib/remotion/composition-geometry")).bareMediaUrl(presenter.avatarImageUrl) } : {}),
       },
     }).select("id").maybeSingle()
 

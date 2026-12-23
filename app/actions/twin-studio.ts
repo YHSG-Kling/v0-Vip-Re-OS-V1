@@ -831,6 +831,12 @@ export async function confirmMyTwinGrant(params: GrantChoice & { twinId: string;
   }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
 }
 
+/** A request to a person (a task) that the withdrawal could NOT record — lib/did/voice-consent.ts returns each such write in
+ *  its `errors` ("human task not written: …"). Not exported: a "use server" export is a public endpoint (CLAUDE.md §4). */
+function isUnrecordedRequestToAPerson(error: string): boolean {
+  return /\bnot (written|recorded)\b|could not be (written|recorded)/i.test(error)
+}
+
 /**
  * WITHDRAW MY TWIN'S GRANT — voice and face at once (DG-02 "revoke disables all paths at once"). The grant rows are stamped
  * withdrawn (every gate obeys on the next render, call or playback), cached narration in the voice is purged, the provider
@@ -854,11 +860,14 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
     const reaches: Array<{ liveSessionsEnded: string[]; embedSessionsEnded: string[]; rendersCancelled: string[] }> = []
     const teardownErrors: string[] = []
     const allErrors: string[] = []
+    // Requests to a person this withdrawal recorded (a task each), counted across both doors (lane MD2c, P1-2).
+    let handedToAPerson = 0
     if (voiceId) {
       const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: ctx.brokerageId, voiceId, revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter(), closeProviderSession })
       if (!r.ok) return { ok: false, error: r.error }
       withdrawn += r.reach.consentRowsWithdrawn
       allErrors.push(...r.reach.errors)
+      handedToAPerson += r.reach.humanTaskIds.length
       if (r.reach.liveReach) { reaches.push(r.reach.liveReach); teardownErrors.push(...r.reach.liveReach.errors) }
       // Already withdrawn, and the rows to retry the teardown from could not be read: the retry did not run — said so below.
       else if (r.reach.consentRowsWithdrawn === 0) teardownErrors.push(...r.reach.errors)
@@ -871,6 +880,7 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
       if (r.ok) {
         withdrawn += r.withdrawn
         allErrors.push(...r.errors)
+        handedToAPerson += r.humanTaskIds.length
         if (r.liveReach) { reaches.push(r.liveReach); teardownErrors.push(...r.liveReach.errors) }
       } else faceFailures.push(r.error)
     }
@@ -881,20 +891,39 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
     }
     const endedSaid = `${ended.liveSessions + ended.embedSessions} open session(s) ended and ${ended.renders} queued render(s) cancelled`
     const firstError = [...new Set(teardownErrors)][0]?.slice(0, 200)
-    // The person finishing a refused teardown is told by a task row — said only when one was written (§3: a refused insert resolves).
-    const whoFinishes = allErrors.some((e) => /human task not written/.test(e))
-      ? "The task asking a person to finish it could not be written either — press Withdraw again in a moment."
-      : "A task was written for a person to finish it; you can also press Withdraw again."
+    // ── EVERY ERROR THE WITHDRAWAL RETURNED IS IN THE ANSWER (lane MD2c, P1-2) ──────────────────────────────────────────────
+    // Two kinds. The TEARDOWN (open sessions, queued renders) is re-run by a second press (the doors' retry path), so only it is
+    // ever answered "press Withdraw again". Everything else — a request to a person that could not be recorded (the provider
+    // deletion of the voice and face exists ONLY as such a request), the narration-cache purge, the reach stamp — is never done by
+    // a second press (the retry path purges, deletes and asks nobody again), so it is said as not done, with who must do it.
+    // "Withdrawn everywhere" is said only when the withdrawal returned no error at all.
+    const teardownSet = new Set(teardownErrors)
+    const stuck = [...new Set(allErrors)].filter((e) => !teardownSet.has(e))
+    // Counted before de-duplication: two refused task inserts answer the same words and are still two requests nobody holds.
+    const unrecorded = allErrors.filter((e) => !teardownSet.has(e) && isUnrecordedRequestToAPerson(e)).length
+    const listed = (xs: string[]) => `${xs.slice(0, 3).map((e) => e.slice(0, 160)).join("; ")}${xs.length > 3 ? `; and ${xs.length - 3} more` : ""}`
+    const whoFinishes = firstError && unrecorded > 0
+      ? "Press Withdraw again to try that part again; the task asking a person to finish it could not be written either."
+      : firstError && handedToAPerson > 0 ? "A task was written for a person to finish it; you can also press Withdraw again to try that part again."
+      : "Press Withdraw again to try that part again."
+    // WHO finishes what a second press cannot: the person a written task asks, or — when no such request could be recorded —
+    // support, who hold the provider accounts (the voice and face are deleted there by hand: lib/did/voice-consent.ts).
+    const atProvider = voiceId && likenessIds.length ? "voice and face at the provider (ElevenLabs, D-ID / Simli)" : voiceId ? "voice at the provider (ElevenLabs)" : "face at the provider (D-ID / Simli)"
+    const whoElse = unrecorded === 0 && handedToAPerson > 0 ? " A task was written for a person to finish it."
+      : `${unrecorded === 0 ? "" : handedToAPerson === 0
+        ? ` None of the requests asking a person to finish this could be recorded, so nobody has been asked to delete this twin's ${atProvider}.`
+        : ` ${unrecorded} of ${handedToAPerson + unrecorded} requests asking a person to finish this could not be recorded — deleting this twin's ${atProvider} may be among them.`} Contact support and give them this message: they hold the provider accounts and can finish it.`
+    const notDone = stuck.length === 0 ? "" : ` Not done, and pressing Withdraw again will not do it: ${listed(stuck)}.${whoElse}`
     if (faceFailures.length > 0) {
       revalidatePath("/dashboard/settings/twin-studio")
-      return { ok: false, withdrawn, error: `${withdrawn > 0 ? `${withdrawn} grant(s) were withdrawn, but ` : ""}the grant for ${faceFailures.length === 1 ? "this twin's face" : `${faceFailures.length} of this twin's faces`} could not be withdrawn right now (${faceFailures[0]}). Try again — until it succeeds that face's grant still stands.` }
+      return { ok: false, withdrawn, error: `${withdrawn > 0 ? `${withdrawn} grant(s) were withdrawn, but ` : ""}the grant for ${faceFailures.length === 1 ? "this twin's face" : `${faceFailures.length} of this twin's faces`} could not be withdrawn right now (${faceFailures[0]}). Try again — until it succeeds that face's grant still stands.${notDone}` }
     }
     // ALREADY WITHDRAWN, TEARDOWN RE-RUN (the retry path of revokeClonedVoiceEverywhere / revokeTwinLikenessEverywhere): said as
     // what it did — never "no active grant", which reads as if nothing was ever granted or nothing still used it.
-    if (withdrawn === 0 && (reaches.length > 0 || firstError)) {
+    if (withdrawn === 0 && (reaches.length > 0 || firstError || stuck.length > 0)) {
       revalidatePath("/dashboard/settings/twin-studio")
-      if (reaches.length === 0) return { ok: false, withdrawn: 0, error: `This twin's grant was already withdrawn, so nothing new may use it — but what may still be using it could not be looked up to end it (${firstError}). Press Withdraw again in a moment.` }
-      if (firstError) return { ok: false, withdrawn: 0, ended, error: `This twin's grant was already withdrawn, so nothing new may use it. Ending what still used it was tried again — ${endedSaid} — but part of it was refused (${firstError}). ${whoFinishes}` }
+      if (reaches.length === 0 && firstError) return { ok: false, withdrawn: 0, error: `This twin's grant was already withdrawn, so nothing new may use it — but what may still be using it could not be looked up to end it (${firstError}). Press Withdraw again in a moment to try that part again.${notDone}` }
+      if (firstError || stuck.length > 0) return { ok: false, withdrawn: 0, ended, error: `This twin's grant was already withdrawn, so nothing new may use it. Ending what still used it was tried again — ${endedSaid}${firstError ? ` — but part of it was refused (${firstError}). ${whoFinishes}` : "."}${notDone}` }
       return { ok: true, withdrawn: 0, ended, message: `This twin's grant was already withdrawn. Ending what still used it was tried again: ${endedSaid}.` }
     }
     // Wave 159 round Y review (B1, owner item OI-Y8-1): a twin with a face but NO recorded voice consent and no grant row was
@@ -906,8 +935,8 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
     if (withdrawn === 0) return { ok: false, error: "There was no active grant to withdraw." }
     revalidatePath("/dashboard/settings/twin-studio")
     // The grant IS withdrawn (every gate refuses it from now) — but a teardown that was partly refused is said, not hidden.
-    if (firstError) return { ok: false, withdrawn, ended, error: `Your twin grant was withdrawn, so nothing new may use it — ${endedSaid}, but ending the rest was refused (${firstError}). ${whoFinishes}` }
-    return { ok: true, withdrawn, ended, message: `Your twin grant is withdrawn everywhere — ${endedSaid}.` }
+    if (firstError || stuck.length > 0) return { ok: false, withdrawn, ended, error: `Your twin grant was withdrawn, so nothing new may use it — ${endedSaid}${firstError ? `, but ending the rest was refused (${firstError}). ${whoFinishes}` : "."}${notDone}` }
+    return { ok: true, withdrawn, ended, message: `Your twin grant is withdrawn everywhere — ${endedSaid}.${handedToAPerson > 0 ? ` Deleting it at the provider is with a person: ${handedToAPerson} task(s) were written for it.` : ""}` }
   }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
 }
 
