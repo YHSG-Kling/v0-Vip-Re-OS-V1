@@ -606,7 +606,8 @@ const ROW_YES_RE = /^(y|yes|true|x|1)$/i
 
 /** PURE — a closing-date cell read STRICTLY: YYYY-MM-DD or M/D/YYYY (M/D/YY → 20YY), a real calendar day, 1900 or later, not after
  *  `now`. Anything else is null (unparseable or future — not evidence). */
-export function parseImportClosingDate(raw: unknown, now: Date = new Date()): string | null {
+// internal helper — called in-file by importRowCloseEvidence / importRowCloseUnproven (not exported: no other caller)
+function parseImportClosingDate(raw: unknown, now: Date = new Date()): string | null {
   const t = String(raw ?? "").trim()
   let y: number, m: number, d: number
   let hit = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?$/.exec(t)
