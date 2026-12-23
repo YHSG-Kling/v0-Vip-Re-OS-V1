@@ -1,3 +1,4 @@
+import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { getOpenHouseEventPublic } from "@/app/actions/seller-open-house"
 import { SignInKiosk } from "./sign-in-kiosk"
@@ -31,6 +32,15 @@ import { SignInKiosk } from "./sign-in-kiosk"
 
 interface Props {
   params: Promise<{ eventId: string }>
+}
+
+/** The tab is named for the event and its host, not the platform default (wave 159 round QZ, lane SC3). */
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { eventId } = await params
+  const event = await getOpenHouseEventPublic(eventId)
+  if (!event) return { title: "Open house not found" }
+  const title = [`Open house sign-in${event.listing ? ` — ${event.listing.address}` : ""}`, event.brokerageName].filter(Boolean).join(" | ")
+  return { title: { absolute: title } }
 }
 
 export default async function OpenHouseSignInPage({ params }: Props) {

@@ -357,6 +357,8 @@ export default async function ListingsPage() {
                       ${contractVolume.toLocaleString()} under contract{totalVolume > 0 ? ` · $${totalVolume.toLocaleString()} active` : ""}
                     </p>
                   )}
+                  {/* A "—" never sits alone: with no listings it says so (wave 159 round QZ, lane SC3). */}
+                  {!hasListings && <p className="text-xs text-muted-foreground">No listings yet</p>}
                 </div>
                 <DollarSign className="h-8 w-8 text-blue-500 opacity-50" />
               </div>
@@ -368,7 +370,8 @@ export default async function ListingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm text-muted-foreground">Avg Days on Market</p>
-                  <p className="text-2xl font-bold text-foreground" data-avg-dom>{avgDaysOnMarket ?? "—"}</p>
+                  {/* Listings on file but none on the market is a fact, said in words — not a dash (lane SC3). */}
+                  <p className="text-2xl font-bold text-foreground" data-avg-dom>{avgDaysOnMarket ?? (hasListings && activeListings.length === 0 ? "None active" : "—")}</p>
                   {avgDaysOnMarket != null && knownDoms.length < activeListings.length && (
                     <p className="text-xs text-muted-foreground">
                       from {knownDoms.length} of {activeListings.length} active listings with a start date
@@ -381,8 +384,9 @@ export default async function ListingsPage() {
                   {/* "—" with a reason when every listing is past the market (under contract, sold): the average is over ACTIVE
                       listings, and there are none right now (lane FR-C). */}
                   {avgDaysOnMarket == null && activeListings.length === 0 && hasListings && (
-                    <p className="text-xs text-muted-foreground">Counts active listings — none on the market now</p>
+                    <p className="text-xs text-muted-foreground">Days on market counts active listings only</p>
                   )}
+                  {!hasListings && <p className="text-xs text-muted-foreground">No listings yet</p>}
                 </div>
                 <TrendingUp className="h-8 w-8 text-purple-500 opacity-50" />
               </div>
