@@ -5,7 +5,7 @@
 
 ## 1. Totals (numerator / denominator)
 
-Rows: **3231** — working **3105** · partial **0** · missing **58** · owner-held **68**. Consequential rows: 2860.
+Rows: **3232** — working **3106** · partial **0** · missing **58** · owner-held **68**. Consequential rows: 2861.
 
 | population | rows / scanned |
 |---|---|
@@ -18,7 +18,7 @@ Rows: **3231** — working **3105** · partial **0** · missing **58** · owner-
 | provider_egress | 7 |
 | http | 126 |
 | webhook | 29 |
-| server_action | 2072 |
+| server_action | 2073 |
 | server_action (read-only, not rows) | 1212 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
@@ -34,7 +34,7 @@ Rows: **3231** — working **3105** · partial **0** · missing **58** · owner-
 | manager_signal | 339 | 339 | 0 | 0 |
 | orchestrator_event | 8 | 8 | 0 | 0 |
 | provider_egress | 7 | 7 | 0 | 0 |
-| server_action | 2072 | 2043 | 0 | 0 |
+| server_action | 2073 | 2044 | 0 | 0 |
 | webhook | 29 | 29 | 0 | 0 |
 
 Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
@@ -57,8 +57,8 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | plane | rows | working | partial | missing |
 |---|---|---|---|---|
 | P1 platform · billing · metering | 822 | 804 | 0 | 4 |
-| P2 tenant provisioning · seats · offices · websites | 396 | 383 | 0 | 3 |
-| P3 command center · NL / voice · tasks · approvals | 781 | 765 | 0 | 14 |
+| P2 tenant provisioning · seats · offices · websites | 397 | 384 | 0 | 3 |
+| P3 command center · NL / voice · tasks · approvals | 782 | 766 | 0 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 538 | 518 | 0 | 17 |
 | P5 prospects · contacts · portal · conversation | 932 | 914 | 0 | 7 |
 | P6 marketing · content · channels · ads | 1025 | 1012 | 0 | 2 |
@@ -77,11 +77,11 @@ Unclassified rows (no plane matcher): 233.
 | Organization and membership | 130 | 123 | 0 | 6 | `server_action:app/actions/admin/invitations.ts#revokeInvitationAction` @ app/actions/admin/invitations.ts:208 |
 | Tenant website / landing / IDX | 269 | 260 | 0 | 4 | `http:/api/form-wizard/intake-notes` @ app/api/form-wizard/intake-notes/route.ts:20 |
 | Platform provider fabric | 253 | 247 | 0 | 3 | `server_action:app/actions/ai-calendar-management.ts#syncCalendar` @ app/actions/ai-calendar-management.ts:935 |
-| Platform security | 416 | 399 | 0 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
+| Platform security | 417 | 400 | 0 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
 | Kernel supervisor / mission board | 162 | 154 | 0 | 8 | `manager_signal:mission_escalated` @ lib/kernel/signal-registry.ts:34 |
 | Manager-to-manager bus | 943 | 935 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
 | Cron / scheduling / watchers | 285 | 282 | 0 | 3 | `cron:/api/cron/marketing-agent-weekly` @ app/api/cron/marketing-agent-weekly/route.ts:33 |
-| Natural-language and voice command | 324 | 320 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:887 |
+| Natural-language and voice command | 325 | 321 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:887 |
 | Raw external research | 59 | 51 | 0 | 8 | `capability:vendor:web_research` @ vendor manifest (buildFullActionManifest) |
 | RawData and identity | 92 | 89 | 0 | 2 | `capability:vendor:lead_skip_trace` @ vendor manifest (buildFullActionManifest) |
 | Raw Lead to Lead | 102 | 102 | 0 | 0 | `server_action:app/actions/leads.ts#qualifyLead` @ app/actions/leads.ts:230 |
@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:759 → `checkSuppression` @ lib/providers/dispatch.ts:949 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:979 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1114 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1554 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2418.
 
-Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 75 rows hold for a human approver on the path; 2147 rows are decided by the signed-in person.
+Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 75 rows hold for a human approver on the path; 2148 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 
