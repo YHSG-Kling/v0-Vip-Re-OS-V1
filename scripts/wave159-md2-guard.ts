@@ -1262,7 +1262,9 @@ async function main() {
 
     // ── P0-2: the photo gate judges the TENANT's face records; the photo action requires the session ────────────────────────
     if (gateFn) {
-      const g = (m: MemClient, url: string) => run(() => gateFn(m, null, url, { speakerNamed: false, tenantId: T1 }))
+      // The face-owner read goes through the SERVICE client (createServiceClient() → G.__MD2.mem, lane MD2e), so the world under
+      // test is installed there too — a refused read is refused for that client as well.
+      const g = (m: MemClient, url: string) => { G.__MD2.mem = m; return run(() => gateFn(m, null, url, { speakerNamed: false, tenantId: T1 })) }
       const gw = pw(); withdrawOnCamera(gw)
       const t1 = await g(gw, `${P5}?token=ANOTHER-signed`)
       check("MD2d P0-2 NEGATIVE (RED AT BASE) no speaker named (the 'default' voice): a colleague's stored headshot whose owner WITHDREW is refused — judged against the TENANT's face records", t1?.ok === false, t1)
@@ -1291,6 +1293,55 @@ async function main() {
         check("MD2d P0-2 NEGATIVE (RED AT BASE) a signed-in agent animating a COLLEAGUE's withdrawn headshot in the 'default' voice is refused by the consent gate — nothing reaches D-ID",
           a2?.success === false && /consent/i.test(String(a2?.error)) && G.__MD2.fetches.length === f1, { a2, fetched: G.__MD2.fetches.slice(f1) })
       } finally { G.__MD2.user = null; if (prevKey === undefined) delete process.env.DID_API_KEY; else process.env.DID_API_KEY = prevKey }
+    }
+
+    // ── MD2e: the face-owner read reaches a NULL-brokerage colleague row and ANOTHER tenant's withdrawn face ──────────────────
+    if (gateFn) {
+      const PN = "https://media.example/colleague-null-brokerage.jpg", PX = "https://cdn.other-tenant.example/agent-b-headshot.jpg"
+      // AGENT2 (this tenant) keeps a profile photo on a row whose brokerage_id is NULL; AGENT_B (tenant T2) keeps a public headshot.
+      const ew = (o: { colleague?: "verified" | "none"; other?: "withdrawn" | "verified" | "none" } = {}): MemClient => {
+        const m = world()
+        m.tables.agent_voice_profiles.push({ id: "vp-n2", agent_id: AGENT2, brokerage_id: null, elevenlabs_voice_id: null, training_status: "ready", is_default: true, did_avatar_id: null, did_photo_url: `${PN}?token=SIMULATED-null-row` })
+        m.tables.agent_voice_profiles.push({ id: "vp-xb", agent_id: AGENT_B, brokerage_id: T2, elevenlabs_voice_id: null, training_status: "ready", is_default: true, did_avatar_id: null, did_photo_url: PX })
+        const dcRow = (id: string, agent: string, revoked: boolean): Row => ({ id, agent_id: agent, did_consent_id: `SIMULATED-${id}`, consent_text: "SIMULATED", status: "verified", verified_at: at(-60), language: "en", source_url: null, revoked_at: revoked ? at(-1) : null, revoked_by_user_id: revoked ? AGENT_B_USER : null })
+        if (o.colleague === "verified") m.tables.agent_did_consents.push(dcRow("dc-n2", AGENT2, false))
+        if ((o.other ?? "withdrawn") !== "none") m.tables.agent_did_consents.push(dcRow("dc-xb", AGENT_B, (o.other ?? "withdrawn") === "withdrawn"))
+        return (G.__MD2.mem = m)
+      }
+      const said = (x: any) => String(x?.refusal?.message ?? "")
+      // Everything the call printed, to prove nothing of the other tenant reaches the caller's logs either.
+      const heard = async (fn: () => Promise<any>) => {
+        const lines: string[] = [], keep = { log: console.log, error: console.error, warn: console.warn, info: console.info }
+        for (const k of ["log", "error", "warn", "info"] as const) (console as any)[k] = (...a: unknown[]) => { lines.push(a.map(String).join(" ")) }
+        try { return { r: await fn(), lines } } finally { Object.assign(console, keep) }
+      }
+      const n1 = await run(() => gateFn(ew(), null, `${PN}?token=PASTED`, { speakerNamed: false, tenantId: T1 }))
+      check("MD2e NEGATIVE (RED AT BASE) a COLLEAGUE's photo on a profile row whose brokerage_id is NULL is found through the agent's brokerage (agents.brokerage_id) — no on-camera consent of theirs, refused",
+        n1?.ok === false && n1?.refusal?.status === 428, n1)
+      // Called directly (not through run(), whose quiet() would swallow the logs this proof must read).
+      const n2 = await heard(async () => { try { return await gateFn(ew(), null, `${PX}?token=PASTED`, { speakerNamed: false, tenantId: T1 }) } catch (e) { return { __threw: String(e) } } })
+      const leaks = [AGENT_B, AGENT_B_USER, T2, "Bayview", "dc-xb", "vp-xb"]
+      check("MD2e NEGATIVE (RED AT BASE) ANOTHER tenant's agent's public headshot whose owner WITHDREW is refused here too — the verdict only: the answer and the logs carry no id, tenant or name of theirs",
+        n2.r?.ok === false && /withdrew their on-camera consent/.test(said(n2.r)) && !leaks.some((x) => said(n2.r).includes(x) || n2.lines.some((l) => l.includes(x))),
+        { r: n2.r, lines: n2.lines.slice(0, 5) })
+      const n3 = await run(() => gateFn(ew(), AGENT, PX, { agentsOwnFace: true }))
+      check("MD2e NEGATIVE (RED AT BASE) 'must not animate anywhere': a caller that names no tenant (the dispatch / approval callers) is refused the same withdrawn face",
+        n3?.ok === false && /withdrew their on-camera consent/.test(said(n3)), n3)
+      const n4 = await run(() => { const m = seam(ew(), { down: new Set(["agents"]) }); G.__MD2.mem = m; return gateFn(m, null, PX, { speakerNamed: false, tenantId: T1 }) })
+      check("MD2e NEGATIVE the owners' agent rows unreadable (whose tenant a face is cannot be told) REFUSES — never 'nobody's face'", n4?.ok === false, n4)
+      const p1 = await run(() => gateFn(ew({ colleague: "verified" }), null, `${PN}?token=PASTED`, { speakerNamed: false, tenantId: T1 }))
+      check("MD2e POSITIVE a CONSENTING colleague in the same tenant (the same null-brokerage row, their consent standing) is unaffected — allowed", p1?.ok === true, p1)
+      const p2a = await run(() => gateFn(ew(), null, "https://media.example/a-stock-headshot.jpg", { speakerNamed: false, tenantId: T1 }))
+      const p2b = await run(() => gateFn(ew(), AGENT, "https://images.example/unknown-person.jpg", { speakerNamed: true, tenantId: T1 }))
+      check("MD2e POSITIVE a stock or unknown photo keeps TODAY's behaviour — ALLOWED, not asked (nobody's face record), with no speaker and with a speaker named",
+        p2a?.ok === true && p2b?.ok === true, { p2a, p2b })
+      const p3 = await run(() => gateFn(ew({ other: "verified" }), null, PX, { speakerNamed: false, tenantId: T1 }))
+      const p4 = await run(() => gateFn(ew({ other: "none" }), null, PX, { speakerNamed: false, tenantId: T1 }))
+      check("MD2e POSITIVE (stated, unchanged) another tenant's face whose owner did NOT withdraw — consent standing, or never recorded — draws no verdict from this narrow rule: allowed, as today",
+        p3?.ok === true && p4?.ok === true, { p3, p4 })
+      const c1 = await run(() => gateFn(ew(), null, "https://cdn.other-tenant.example/a-different-headshot.jpg", { speakerNamed: false, tenantId: T1 }))
+      check("MD2e POSITIVE CONTROL the refusal is the URL's, not a blanket one: the same world, another photo on the same host, is allowed — and the finder still sees the withdrawn one",
+        c1?.ok === true && n2.r?.ok === false, { c1 })
     }
 
     // ── P0-1: /api/did/generate-video asks the gate for a body-supplied photo / video, and stamps the face it made ────────────

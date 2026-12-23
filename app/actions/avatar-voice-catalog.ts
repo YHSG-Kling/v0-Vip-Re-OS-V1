@@ -49,7 +49,7 @@ export async function createTalkingPhotoVideo(params: {
 
   // THE SESSION'S PERSON AND TENANT (wave 159 Dec 23 round B, lane MD2d — P0-2). A "use server" export is a public endpoint: an
   // anonymous POST, or a seat whose tenant could not be read, reached D-ID with an empty tenant — and lib/did generateVideo's
-  // consent gate judges a photo against the TENANT's agent face records (lib/did/avatar-consent-gate.ts tenantFaceOwners), so with
+  // consent gate judges a photo against the TENANT's agent face records (lib/did/avatar-consent-gate.ts faceOwnersOf), so with
   // no tenant a withdrawn agent's stored headshot animated. Both are required now, from the session, and a refused read refuses.
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
