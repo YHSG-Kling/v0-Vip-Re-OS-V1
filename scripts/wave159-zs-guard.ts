@@ -567,7 +567,7 @@ async function sectionConflict() {
 
 // ═══ §B BRAND, DATA, QR ══════════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionBrandData() {
-  section("B · Z03 brand kit from tenant records, QR from the ONE minter, verified fields held when unverified, market chart HELD")
+  section("B · Z03 brand kit from tenant records, QR from the ONE minter, verified fields held when unverified, the market chart from a DATED SERIES")
   const { D, S } = await modules()
   const w = await world()
   const A = actor(U_AG1, BA)
@@ -596,11 +596,80 @@ async function sectionBrandData() {
   })
   const ed = codeKeepStrings("app/dashboard/marketing/studio/components/design-studio-editor.tsx")
   await t("Z03 POSITIVE · the editor shows each data field's SOURCE and read time, and marks a field it cannot verify as held", () => [/Listing record/.test(ed) && /Brand kit/.test(ed) && /read at export/i.test(ed) && /held/i.test(ed), null])
-  await t("Z03 NEGATIVE · MARKET CHART is HELD: no chart layer kind exists (no dated-series data contract), and the editor says so instead of drawing one", () => {
-    const kinds = String(code("lib/design-studio/design-document.ts").match(/export type NewLayerKind = [^\n]+/)?.[0] ?? "")
-    return [kinds.length > 0 && !/chart/i.test(kinds) && /Market chart/.test(ed) && /HELD|Held/.test(ed), kinds]
+  // ── Z03 (wave 159, lane MD) — THE MARKET CHART, drawn only from a DATED SERIES. The pin that stood here ("MARKET CHART is HELD: no
+  // chart layer kind exists (no dated-series data contract), and the editor says so instead of drawing one") recorded the ABSENCE
+  // of the contract. The contract now exists (lib/design-studio/design-document.ts marketSeriesVerdict, run by the chart before a
+  // bar is composed), so the pin moved to the RULE — every reading dated and sourced, refused before render — and the old held state
+  // is kept below as a REGRESSION CONTROL that must now fail. Dates are relative to the clock where a fixed day would rot.
+  const DAY = 86_400_000, iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+  const FUTURE = iso(Date.now() + 40 * DAY)
+  const RS = "RentCast listing statistics (your stored readings)", MLS = "market_data (mls)"
+  const pt = (asOf: unknown, value: unknown, source: unknown = RS, sourceLabel?: string) => ({ asOf, value, source, ...(sourceLabel ? { sourceLabel } : {}) })
+  const SERIES = { zip: "32571", label: "Average days on market (listings)", unit: "days", points: [pt("2026-08-01", 41), pt("2026-09-01", 38), pt("2026-10-01", 33), pt("2026-11-01", 29)] }
+  const withPts = (points: unknown[], over: Record<string, unknown> = {}) => ({ ...SERIES, points, ...over })
+  const chartLayer = { kind: "field", id: "zschart", name: "Market chart", field: "market.chart", x: 190, y: 648, w: 280, h: 88, fontSize: 9, color: "ink", align: "left" }
+  const drawn = (series: unknown): any[] => D.expandDesignLayers([chartLayer], BRAND, null, { marketSeries: series }, true)
+  const bars = (ls: any[]) => ls.filter((l) => l.kind === "shape" && /^zschart\.bar-\d+$/.test(l.id))
+  const words = (ls: any[]) => ls.filter((l) => l.kind === "text").map((l) => String(l.text))
+  const HELD_LINE = String(D.MARKET_CHART_HELD_LINE ?? "(absent)")
+  const refusedBy = (series: unknown, re: RegExp) => { const v = D.marketSeriesVerdict(series, new Date()); return v.ok === false && v.refused.some((r: string) => re.test(r)) && bars(drawn(series)).length === 0 && words(drawn(series)).includes(HELD_LINE) }
+  await t("Z03 POSITIVE CONTROL · the bar finder sees the bars a clean series draws and the held-line finder sees the held line an empty one prints (neither reader is vacuous)", () => [bars(drawn(SERIES)).length > 0 && bars(drawn(null)).length === 0 && words(drawn(null)).includes(HELD_LINE), { bars: bars(drawn(SERIES)).length, held: words(drawn(null)) }])
+  await t("Z03 POSITIVE · MARKET CHART (RED AT BASE): a dated, sourced series DRAWS — one bar per reading scaled to the largest, its value above and its as-of month under each bar, the source line with the readings' dates at the foot", () => {
+    const ls = drawn(SERIES), b = bars(ls), w = words(ls)
+    const ratio = b.length === 4 ? b[3].h / b[0].h : 0
+    return [b.length === 4 && Math.abs(ratio - 29 / 41) < 0.02 && b.every((x: any, i: number) => i === 0 || x.h < b[i - 1].h) && ["Aug 2026", "Sep 2026", "Oct 2026", "Nov 2026", "41 days", "29 days"].every((x) => w.includes(x))
+      && w.includes(`Source: ${RS}, ZIP 32571, readings dated 2026-08-01 to 2026-11-01.`) && w.includes("AVERAGE DAYS ON MARKET (LISTINGS)") === false && w.includes("Average days on market (listings)"), { ratio, w }]
   })
-  await t("POSITIVE CONTROL · the chart finder would see a chart kind in a specimen", () => /chart/i.test(`export type NewLayerKind = "text" | "chart"`))
+  await t("Z03 NEGATIVE · a reading with NO as-of date is REFUSED BEFORE RENDER: no bar is composed, the held line prints, and the verdict names the reading", () => [refusedBy(withPts([pt("2026-08-01", 41), pt("", 38), pt("2026-10-01", 33)]), /reading 2 has no as-of date/) && refusedBy(withPts([pt("2026-08-01", 41), { value: 38, source: RS }]), /reading 2 has no as-of date/), D.marketSeriesVerdict(withPts([pt("2026-08-01", 41), pt("", 38)]))])
+  await t("Z03 NEGATIVE · a FUTURE-dated reading is REFUSED BEFORE RENDER (and so is one dated after the day the series was read)", () => [refusedBy(withPts([pt("2026-08-01", 41), pt(FUTURE, 38)]), /cannot come from the future/) && refusedBy(withPts([pt("2026-08-01", 41), pt("2026-09-01", 38)], { readAt: "2026-08-15" }), /after the day the series was read \(2026-08-15\)/), D.marketSeriesVerdict(withPts([pt("2026-08-01", 41), pt(FUTURE, 38)]))])
+  const mixed = withPts([pt("2026-08-01", 41), pt("2026-09-01", 38, MLS), pt("2026-10-01", 33), pt("2026-11-01", 29, MLS)])
+  const labeled = withPts([pt("2026-08-01", 41, RS, "A"), pt("2026-09-01", 38, MLS, "B"), pt("2026-10-01", 33, RS, "A"), pt("2026-11-01", 29, MLS, "B")])
+  await t("Z03 NEGATIVE · MIXED SOURCES with no labels are REFUSED BEFORE RENDER; the same readings LABELED draw, each bar carrying its label and the foot naming every source", () => {
+    const ls = drawn(labeled), w = words(ls)
+    return [refusedBy(mixed, /mixes 2 sources .* carry no source label/) && bars(ls).length === 4 && w.filter((x) => x === "A").length === 2 && w.filter((x) => x === "B").length === 2 && w.includes(`Sources: A = ${RS}; B = ${MLS}. ZIP 32571, readings dated 2026-08-01 to 2026-11-01.`)
+      && refusedBy(withPts([pt("2026-08-01", 41, RS, "A"), pt("2026-09-01", 38, MLS, "A")]), /name more than one source/), { mixed: D.marketSeriesVerdict(mixed), w }]
+  })
+  await t("Z03 NEGATIVE · the contract refuses what is not a dated series: a day that is not on the calendar, days out of order or repeated, one reading, a reading with no value, a reading with no source", () => [
+    refusedBy(withPts([pt("2026-02-30", 41), pt("2026-03-01", 38)]), /not a calendar day/) && refusedBy(withPts([pt("2026-09-01", 41), pt("2026-08-01", 38)]), /not after the reading before it/) && refusedBy(withPts([pt("2026-09-01", 41), pt("2026-09-01", 38)]), /not after the reading before it/)
+      && refusedBy(withPts([pt("2026-09-01", 41)]), /at least 2 dated readings/) && refusedBy(withPts([pt("2026-08-01", 41), pt("2026-09-01", Number.NaN)]), /reading 2 has no value/) && refusedBy(withPts([pt("2026-08-01", 41), pt("2026-09-01", 38, " ")]), /reading 2 names no source/), null])
+  // THE STORE, DRIVEN: the listing's ZIP, this tenant's stored readings (and another tenant's for the SAME ZIP, which must not appear)
+  w.db.tables.listings.find((l: any) => l.id === LST).zip = "32571"
+  const md = (b: string, day: string, dom: number, src = "rentcast") => ({ id: `md-${b.slice(-2)}-${day}`, brokerage_id: b, zip_code: "32571", data_date: day, source_type: src, avg_days_on_market: dom })
+  w.db.tables.market_data = [md(BA, "2026-09-01", 38), md(BA, "2026-08-01", 41), md(BA, "2026-10-01", 33), md(BB, "2026-10-15", 99), md(BB, "2026-11-01", 97)]
+  const withChart = (d: any) => { d.bindings = { ...(d.bindings ?? {}), listingId: LST }; d.pages[0].layers.find((l: any) => l.id === "p1").assetRef = { table: "marketing_assets", id: PHOTO1 }; d.pages[0].layers.push({ ...chartLayer }) }
+  const cc = await fixtureDesign(S, D, A, w.deps(), withChart)
+  const rc = cc.ok ? await S.readDesign(A, cc.id, w.deps()) : cc
+  await t("Z03 POSITIVE · THE STORE binds the bound listing ZIP's STORED readings as the chart's series — this tenant's rows only, oldest first, each with its own day and source; another tenant's readings for the same ZIP never reach the chart", () => {
+    const ms = rc?.preview?.marketSeries
+    return [!!ms && ms.points.map((p: any) => `${p.asOf}=${p.value}`).join() === "2026-08-01=41,2026-09-01=38,2026-10-01=33" && ms.points.every((p: any) => p.source === RS) && ms.zip === "32571" && D.marketSeriesVerdict(ms).ok === true, rc?.preview ?? rc]
+  })
+  const exportChart = async () => {
+    const r0 = await S.readDesign(A, cc.id, w.deps())
+    const q = r0.doc.pages[0].layers.find((l: any) => l.kind === "qr")
+    const placed = await S.placeDesignQr(A, { id: cc.id, pageIndex: 0, layerId: q.id, destinationUrl: "https://tidewater.example/9-gull-point" }, w.deps())
+    return S.exportDesign(A, { id: cc.id, format: "pdf", expectRevision: placed.revision }, w.deps())
+  }
+  const clean = await exportChart()
+  w.db.tables.market_data.push(md(BA, "2026-11-01", 29, "mls"))
+  const dirty = await exportChart()
+  await t("Z03 NEGATIVE · THE EXPORT holds a chart whose stored readings MIX sources with no labels and TELLS the person why; with one source it carries no chart warning", () => [
+    clean?.ok === true && !clean.warnings.some((x: string) => /market chart/i.test(x)) && dirty?.ok === true && dirty.warnings.some((x: string) => /The market chart is held and draws nothing: .*mixes 2 sources/.test(x)),
+    { clean: clean?.ok ? clean.warnings : clean, dirty: dirty?.ok ? dirty.warnings : dirty }])
+  // the readings table refuses (RLS-shaped, 42501) while every other table answers as before
+  const refuser = memSupabase({}, { refuse: { market_data: "SIMULATED: permission denied" } })
+  const refusingDb = new Proxy(w.db as any, { get: (target, k) => (k === "from" ? (tb: string) => (tb === "market_data" ? refuser.from(tb) : target.from(tb)) : target[k]) })
+  const exportVia = async (client: any) => {
+    const r0 = await S.readDesign(A, cc.id, w.deps())
+    const q = r0.doc.pages[0].layers.find((l: any) => l.kind === "qr")
+    const placed = await S.placeDesignQr(A, { id: cc.id, pageIndex: 0, layerId: q.id, destinationUrl: "https://tidewater.example/9-gull-point" }, w.deps())
+    return S.exportDesign(A, { id: cc.id, format: "pdf", expectRevision: placed.revision }, w.deps({ client }))
+  }
+  const refusedRead = await exportVia(refusingDb)
+  await t("Z03 NEGATIVE · an UNREADABLE readings table fails CLOSED: the chart draws nothing and the export says the readings could not be read", () => [refusedRead?.ok === true && refusedRead.warnings.some((x: string) => /market chart is held .*could not be read/.test(x)), refusedRead?.ok ? refusedRead.warnings : refusedRead])
+  await t("Z03 POSITIVE · the editor OFFERS the market chart as the dated-series field (its card adds `market.chart`) and says, in its own words, what is refused", () => [/onClick=\{\(\) => addField\("market\.chart"\)\}/.test(ed) && /Market chart/.test(ed) && /no date or a future date/.test(ed) && /two sources with no labels/.test(ed) && D.DESIGN_FIELDS["market.chart"] !== undefined, null])
+  const heldCard = (src: string) => /Market chart <span[^>]*>Held<\/span>/.test(src) && /Not offered/.test(src)
+  await t("REGRESSION CONTROL · the OLD pin's state now FAILS: the editor no longer shows the market chart as HELD and 'not offered'", () => [!heldCard(ed), null])
+  await t("POSITIVE CONTROL · the held-card finder recognises the old held card in a specimen", () => heldCard(`<p>Market chart <span className="x">Held</span></p><p>Not offered: the market reading a design binds to carries four dated figures</p>`))
 }
 
 // ═══ §E THE EDITOR (stripped source) ════════════════════════════════════════════════════════════════════════════════════
@@ -708,7 +777,7 @@ async function main() {
   console.log("  - The approve stamp is written here in approveAsset's shape (the door needs a session); its authority check (requireMarketingApprover) is driven for real.")
   console.log("  - The editor UI is not driven here (no DOM); its wiring is judged by stripped source and its look and behaviour by the lane's headless-Chromium renders (RENDERED, outside this guard).")
   console.log("  - PDF parity is judged by the PDF's own objects (shading types, blend and alpha states) and the PNG by pixels; the PDF is not rasterised here.")
-  console.log("  - The market chart is HELD by design: there is no dated-series data contract, so nothing is drawn — the guard proves the absence and the editor's held card.")
+  console.log("  - The market chart is drawn only from a DATED SERIES (wave 159, lane MD): the contract and the bars are driven in the document model and through the store's preview and PDF export (warnings) over the in-memory database; the PDF's bars are not read back from the bytes, and the editor's card is judged by stripped source. The series is this tenant's stored market_data readings — no provider is read, and a ZIP with fewer than two dated readings prints the held line.")
   process.exit(failed === 0 ? 0 : 1)
 }
 main()

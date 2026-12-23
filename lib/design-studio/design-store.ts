@@ -40,11 +40,11 @@
 import {
   DESIGN_SCHEMA, DESIGN_SIZES, DESIGN_ARTIFACT_TYPES, DESIGN_TEMPLATES, ICON_PATHS, PRINT_PPI_REFUSE, PRINT_PPI_WARN, designTemplateById, validateDesignStructure,
   designWords, designDigest, resolveField, imageRect, effectivePpi, shapePath, imprintLines, ehoMarkPath, placeLines, layoutText, resolveColor, pageSvg, bleedExtend,
-  DESIGN_SOURCED_FIELDS, sellerQrProblems, fieldShown, DESIGN_HELD_FIELDS, expandDesignLayers, withCurrentArtifactType, designWithoutMissingLogo,
+  DESIGN_SOURCED_FIELDS, sellerQrProblems, fieldShown, DESIGN_HELD_FIELDS, expandDesignLayers, withCurrentArtifactType, designWithoutMissingLogo, marketSeriesVerdict,
   // round Z (lane ZS): the professional editor's model, drawn in the PDF exactly as pageSvg draws it
   isRichText, layoutRichText, layerAlpha, maskOutline, gradientGeometry, dashPattern, normAngle, ITALIC_SLANT_DEG, IMAGE_MASKS, DESIGN_BLEND_MODES,
   type DesignDocument, type DesignBrand, type DesignListingFacts, type DesignImageRights, type ImageLayer, type DesignLayer, type DesignArtifactType,
-  type DesignBoundFacts, type DesignMarketFacts, type DesignCmaFacts, type DesignFieldKey,
+  type DesignBoundFacts, type DesignMarketFacts, type DesignCmaFacts, type DesignFieldKey, type DesignMarketSeries,
 } from "./design-document"
 
 type Db = { from: (t: string) => any; storage?: any }
@@ -71,6 +71,9 @@ export interface DesignDeps {
   /** THE market reading for one ZIP (default: lib/market-reports/market-twin.ts loadMarketTwin with NO provider read — the export
    *  reads what the tenant already holds and never spends a metered call). */
   marketTwin?: (svc: Db, a: { brokerageId: string; zip: string }) => Promise<{ zips: Array<Record<string, any>> } | null>
+  /** Z03 (wave 159, lane MD) — the DATED SERIES the market chart draws (default: lib/market-reports/market-twin.ts loadMarketSeries —
+   *  this tenant's stored readings for the ZIP, never a provider read). The chart's contract decides whether it is drawn. */
+  marketSeries?: (svc: Db, a: { brokerageId: string; zip: string }) => Promise<{ ok: true; series: DesignMarketSeries } | { ok: false; error: string }>
 }
 /** What the server holds when a save is refused as a conflict (round Z, lane ZS): the saved document and its revision, so the editor
  *  can MERGE the two edits or let the person choose — instead of throwing the refused edit away. `savedByYou` says whether the other
@@ -145,6 +148,16 @@ async function defaultListingScope(svc: Db, actor: DesignActor) {
 async function defaultMarketTwin(svc: Db, a: { brokerageId: string; zip: string }) {
   const { loadMarketTwin } = await import("@/lib/market-reports/market-twin")
   return loadMarketTwin(svc, { brokerageId: a.brokerageId, zips: [a.zip], allowProviderRead: false }) as unknown as { zips: Array<Record<string, any>> }
+}
+async function defaultMarketSeries(svc: Db, a: { brokerageId: string; zip: string }) {
+  const { loadMarketSeries } = await import("@/lib/market-reports/market-twin")
+  return loadMarketSeries(svc, { brokerageId: a.brokerageId, zip: a.zip })
+}
+/** The market chart's series for one ZIP, read through the seam; a refused or thrown read is a reason, never a chart. */
+async function marketSeriesFor(deps: DesignDeps, brokerageId: string, zip: string | null): Promise<{ series: DesignMarketSeries | null; error: string | null }> {
+  if (!zip) return { series: null, error: "the bound listing has no ZIP" }
+  const r = await (deps.marketSeries ?? defaultMarketSeries)(deps.client, { brokerageId, zip }).catch((e: unknown) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }))
+  return r.ok ? { series: r.series, error: null } : { series: null, error: r.error }
 }
 async function defaultOversees(svc: Db, actor: DesignActor, ownerUserId: string) {
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
@@ -523,12 +536,13 @@ export async function readDesign(actor: DesignActor, id: string, deps: DesignDep
   // and refuses on a refusal); each is keyed to the listing it was read for, so a re-bound piece never previews another's figures.
   const bound = new Set(((d.doc as DesignDocument)?.pages ?? []).flatMap((p) => p.layers.flatMap((l) => (l.kind === "field" ? [l.field] : []))))
   const boundListing = listings.items.find((l) => l.id === (d.doc as DesignDocument)?.bindings?.listingId) ?? null
-  let preview: { listingId: string; market: DesignMarketFacts | null; cma: DesignCmaFacts | null } | null = null
+  let preview: { listingId: string; market: DesignMarketFacts | null; cma: DesignCmaFacts | null; marketSeries: DesignMarketSeries | null } | null = null
   if (boundListing && [...bound].some((f) => f.startsWith("market.") || f.startsWith("cma."))) {
     const zip = boundListing.zip && /^\d{5}$/.test(boundListing.zip) ? boundListing.zip : null
     const twin = zip && [...bound].some((f) => f.startsWith("market.")) ? await (deps.marketTwin ?? defaultMarketTwin)(deps.client, { brokerageId: actor.brokerageId, zip }).catch(() => null) : null
     const sales = [...bound].some((f) => f.startsWith("cma.")) ? await cmaFactsOf(deps.client, actor.brokerageId, boundListing.id) : null
-    preview = { listingId: boundListing.id, market: zip ? marketFactsFrom(twin?.zips?.find((z) => String(z.zip) === zip)) : null, cma: sales?.ok ? sales.cma : null }
+    const series = bound.has("market.chart") ? await marketSeriesFor(deps, actor.brokerageId, zip) : null
+    preview = { listingId: boundListing.id, market: zip ? marketFactsFrom(twin?.zips?.find((z) => String(z.zip) === zip)) : null, cma: sales?.ok ? sales.cma : null, marketSeries: series?.series ?? null }
   }
   const { marketingApprovalReopened } = await import("@/lib/kernel/approval-authority")
   return {
@@ -944,6 +958,15 @@ async function prepareExport(actor: DesignActor, row: Row, deps: DesignDeps, for
   if ([...bound].some((f) => f.startsWith("market.")) && listing?.zip && /^\d{5}$/.test(listing.zip)) {
     const twin = await (deps.marketTwin ?? defaultMarketTwin)(deps.client, { brokerageId: actor.brokerageId, zip: listing.zip }).catch(() => null)
     facts.market = marketFactsFrom(twin?.zips?.find((z) => String(z.zip) === listing!.zip))
+  }
+  // Z03 (lane MD): the market chart — its dated series read for the listing's ZIP and held to the contract BEFORE render; a series it
+  // refuses (or a refused read) draws no bar: the chart prints its held line and the person exporting is told every reason.
+  if (bound.has("market.chart")) {
+    const zip = listing?.zip && /^\d{5}$/.test(listing.zip) ? listing.zip : null
+    const rs = await marketSeriesFor(deps, actor.brokerageId, zip)
+    facts.marketSeries = rs.series
+    const vd = marketSeriesVerdict(rs.series)
+    if (!vd.ok) warnings.push(`The market chart is held and draws nothing: ${rs.error ? `its readings could not be read (${rs.error})` : vd.refused.join("; ")}.`)
   }
   if ([...bound].some((f) => f.startsWith("market.")) && !Object.values(facts.market?.figures ?? {}).some(Boolean)) warnings.push("No market reading is on file for this listing's ZIP, so the market figures print blank. A figure is never filled in without its source.")
   // ZT2: the recent sales of the bound listing's own analysis — read only when a slide prints them; a refused read refuses the export

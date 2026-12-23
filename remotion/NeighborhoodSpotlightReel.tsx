@@ -44,7 +44,7 @@ import { QrOutroBadge } from "./components/QrOutroBadge"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaBadgeSlot, cinemaDisclosureStyle, cinemaFrame } from "../lib/video/cinema-finish"
 import { AdPlacementChrome, HookHeadline } from "./components/AdPlacementChrome"
-import { adPlacementOf } from "../lib/remotion/composition-geometry"
+import { adPlacementOf, presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 /** Clearance the presenter ring keeps above the highlight-chip row (the chips' own
  *  height — value 36 + label 14 + 6 + 32 padding ≈ 92 px — plus a body-step gap). */
@@ -106,6 +106,8 @@ export interface NeighborhoodSpotlightReelProps {
   sourceLine?:    string | null
   /** WAVE 159 (lane ZV) — an ad placement id (AD_PLACEMENTS). Present → re-framed + identity line. */
   placement?:     string | null
+  /** Who fronts the video and the line it must carry (lib/video/video-staging.ts) — BURNED into the frame (lane MD, Z17/QZ26). */
+  presenter?:     { mode?: string | null; disclosure?: string | null } | null
 }
 
 const FPS    = 30
@@ -121,7 +123,7 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
   neighborhood, tagline, highlights, brollClips, ctaLabel,
   agentName, agentPhone, voiceoverUrl, avatarVideoUrl, agentPhotoUrl,
   contextCues, brand, captionsCues, captionScript, qrCodeDataUrl, qrCaption, mlsClean,
-  hook, sourceLine, placement,
+  hook, sourceLine, placement, presenter,
 }) => {
   const frame    = useCurrentFrame()
   const showEho  = brand.showEhoMark ?? true
@@ -310,9 +312,10 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
         <AbsoluteFill />
       </Sequence>
 
-      {/* THE AD IDENTITY LINE (lane ZV) — only when a placement is named; hidden on the end card. */}
+      {/* THE AD IDENTITY LINE (lane ZV) — only when a placement is named; hidden on the end card. THE PRESENTER'S DISCLOSURE
+          (lane MD) rides the same layer on every frame before the end card, placement or not. */}
       <AdPlacementChrome placement={placement} brokerageName={brand.brokerageName} showEhoMark={showEho}
-        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} />
+        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} presenterDisclosure={presenterDisclosureOf({ presenter })} />
 
       {/* NO CAPTION OVER BRANDING (wave 57) — clip before the CTA/QR tile. */}
       <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brand.accentColor}

@@ -47,6 +47,7 @@ import { Loader2, Mic, MicOff, Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { toast } from "sonner"
+import { watchLiveSession, liveSessionEndedMessage } from "@/lib/did/context-markers"
 
 export interface SimliFaceSessionProps {
   sessionToken: string
@@ -238,6 +239,27 @@ export function SimliFaceSession({
       }).catch(() => {})
     }, HEARTBEAT_MS)
     return () => clearInterval(id)
+  }, [liveSessionId, heartbeatUrl, contactId])
+
+  // ── Z16 (wave 159 Dec 23, lane MD): THE SESSION WAS ENDED SERVER-SIDE — a withdrawn face or voice
+  // (lib/did/live-session-metering.ts tearDownLikenessSessions). The heartbeat door answers the ended signal to a status probe
+  // (lib/did/context-markers.ts watchLiveSession); the face stops NOW — the Simli client, the speech recognition — and the
+  // visitor keeps the text chat. Never the heartbeat itself: a probe stamps nothing and bills nothing.
+  useEffect(() => {
+    if (!liveSessionId) return
+    return watchLiveSession({
+      url: heartbeatUrl,
+      body: { liveSessionId, contactId: contactId ?? undefined },
+      onEnded: (reason) => {
+        reportUsage()
+        recognitionRef.current?.stop?.()
+        clientRef.current?.stop()
+        clientRef.current = null
+        if (videoRef.current) videoRef.current.srcObject = null
+        fail(liveSessionEndedMessage(reason))
+      },
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveSessionId, heartbeatUrl, contactId])
 
   // ── One turn: text → brain relay → PCM TTS → sendAudioData ──────────────

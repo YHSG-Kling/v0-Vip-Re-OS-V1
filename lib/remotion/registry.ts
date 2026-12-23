@@ -363,6 +363,49 @@ export async function recordRenderCompleted(args: {
   return { ok: true }
 }
 
+/**
+ * WAVE 159 Dec 23 (lane MD, Z16) — A QUEUED RENDER OF A WITHDRAWN LIKENESS IS CANCELLED, AND SAYS WHY. Called by the withdrawal
+ * doors (lib/did/voice-consent.ts) beside lib/did/live-session-metering.ts tearDownLikenessSessions. The render route also
+ * re-asks the voice at the door (stagedVoiceoverRefusal), but a queued face render waited in the queue reading as work to do.
+ * In THIS tenant, every `queued` row:
+ *   · whose props name a withdrawn face (likenessId / avatarId / presenterId) or voice (voiceId), whoever queued it; or
+ *   · queued by an owner of the likeness (agents.user_id) that uses an avatar or a voiceover with no likeness named in its props
+ *     (minted before the props carried one — cancelled, never guessed to be someone else's); or
+ *   · `allOfOwners` (an agent leaving): every avatar or voiceover render that owner queued.
+ * Moved queued → cancelled in ONE counted write (`.select()`), pinned to the tenant and to `queued`, so a render already claimed
+ * is never rewritten; error_message names who withdrew, why and when. A refused read or write is an error, never "nothing".
+ */
+export async function cancelQueuedRendersForLikeness(
+  svc: ReturnType<typeof createServiceClient>,
+  a: { brokerageId: string; ownerUserIds: readonly string[]; likenessIds?: readonly string[]; voiceIds?: readonly string[]; allOfOwners?: boolean; revokedByUserId: string | null; reason: string },
+): Promise<{ cancelled: string[]; errors: string[] }> {
+  const out = { cancelled: [] as string[], errors: [] as string[] }
+  const L = new Set((a.likenessIds ?? []).filter(Boolean)), V = new Set((a.voiceIds ?? []).filter(Boolean)), owners = new Set(a.ownerUserIds.filter(Boolean))
+  if (!L.size && !V.size && !owners.size) return out
+  const { data, error } = await svc.from("remotion_composition_renders")
+    .select("id, agent_user_id, used_did_avatar, used_voiceover, input_props").eq("brokerage_id", a.brokerageId).eq("render_status", "queued").limit(2000)
+  if (error) { out.errors.push(`the queued renders could not be read: ${error.message}`); return out }
+  const str = (p: Record<string, unknown>, k: string): string | null => (typeof p[k] === "string" && p[k] ? (p[k] as string) : null)
+  const ids = ((data ?? []) as Array<{ id: string; agent_user_id: string | null; used_did_avatar: boolean | null; used_voiceover: boolean | null; input_props: unknown }>).filter((r) => {
+    const p = (r.input_props && typeof r.input_props === "object" && !Array.isArray(r.input_props) ? r.input_props : {}) as Record<string, unknown>
+    const faces = ["likenessId", "avatarId", "presenterId"].map((k) => str(p, k)).filter((x): x is string => !!x), voice = str(p, "voiceId")
+    if (faces.some((f) => L.has(f)) || (voice && V.has(voice))) return true
+    if (!r.agent_user_id || !owners.has(r.agent_user_id)) return false
+    if (a.allOfOwners) return !!(r.used_did_avatar || r.used_voiceover)
+    return (!!r.used_did_avatar && faces.length === 0) || (!!r.used_voiceover && !voice)
+  }).map((r) => r.id)
+  if (!ids.length) return out
+  const when = new Date().toISOString()
+  const who = a.revokedByUserId ? `withdrawn by user ${a.revokedByUserId}` : "withdrawn"
+  const { data: moved, error: moveErr } = await svc.from("remotion_composition_renders")
+    .update({ render_status: "cancelled", error_message: `likeness_withdrawn: ${a.reason} (${who}, at ${when})`.slice(0, 500), completed_at: when })
+    .in("id", ids).eq("brokerage_id", a.brokerageId).eq("render_status", "queued").select("id")
+  if (moveErr) { out.errors.push(`the queued renders were not cancelled: ${moveErr.message}`); return out }
+  out.cancelled = ((moved ?? []) as Array<{ id: string }>).map((r) => r.id)
+  if (out.cancelled.length !== ids.length) out.errors.push(`${ids.length} queued renders matched, ${out.cancelled.length} cancelled (the rest were claimed in between — the render door re-asks the voice)`)
+  return out
+}
+
 interface RenderSweepOutcome {
   /** Rows this sweep moved, with why. */
   moved:   Array<{ id: string; reason: string }>

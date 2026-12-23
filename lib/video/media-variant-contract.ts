@@ -28,7 +28,7 @@
  */
 import { OUTPUT_FORMAT_CONFIG, type OutputFormat } from "@/lib/repurpose/types"
 import type { SocialOAuthProvider } from "@/lib/social/oauth-config"
-import { AD_PLACEMENTS, AD_PLACEMENT_IDS, geometryFor, type AdPlacementId } from "@/lib/remotion/composition-geometry"
+import { AD_PLACEMENTS, AD_PLACEMENT_IDS, STUDIO_AI_PRESENTER_DISCLOSURE, geometryFor, type AdPlacementId } from "@/lib/remotion/composition-geometry"
 import { compositionBookends, durationMetadata } from "./duration-model"
 import { safeInsets, type SafeInsets } from "./body-visual-model"
 import { VIDEO_AD_HOOK_WINDOW_SECONDS, onScreenCopyFromScript, spokenSentences, assessScriptStructure } from "./script-structure"
@@ -289,7 +289,9 @@ export const STUDIO_PRESENTER_LABEL: Record<StudioPresenterMode, string> = {
 }
 
 /** Shown beside every video an AI stock presenter fronts (and carried in its render props) — it is never passed off as a person. */
-export const STUDIO_AI_PRESENTER_DISCLOSURE = "AI presenter: a computer-generated face and voice, not a real person and not the agent."
+// MOVED (wave 159 Dec 23, lane MD): the sentence lives in lib/remotion/composition-geometry.ts STUDIO_AI_PRESENTER_DISCLOSURE, where the
+// frame that must print it can read it (presenterDisclosureOf); re-exported here so every caller keeps its import.
+export { STUDIO_AI_PRESENTER_DISCLOSURE }
 /** Shown beside a street-interview video — each person on camera signed a release (lib/video/video-staging.ts verifyOnCameraReleases). */
 export const STUDIO_STREET_TALK_DISCLOSURE = "Real people interviewed on camera, each with a signed on-camera release."
 
@@ -625,4 +627,135 @@ export function studioCutOf(providerMetadata: unknown): VideoStudioCut | null {
   if (!v.ok || !Number.isInteger(revision) || revision < 1) return null
   const st = s as Record<string, unknown>
   return { ...v.cut, revision, savedAt: typeof st.savedAt === "string" ? st.savedAt : null, savedBy: typeof st.savedBy === "string" ? st.savedBy : null }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// § NON-VIDEO VARIANTS — the thumbnail, the short link and the SOCIAL variant of an image, a PDF or a carousel
+//   (wave 159 Dec 23, lane MD — Z17 / QZ26)
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// The four PLACEMENTS above are a video's. A non-video artifact — one image (a flyer or a card still), a PDF (a report, a booklet),
+// or a carousel (two to ten slides) — had email, text, portal and mail variants (lib/documents/artifact-producer.ts) and no social
+// one, no thumbnail rule of its own and no short link. This is the ONE rule for all three kinds:
+//   · THE THUMBNAIL — an image is its own thumbnail; a carousel's is its first slide; a PDF's is its preview image (a PNG card
+//     pinned to the file's bytes: a preview of another version is refused). A vector or unknown file is never posted as one.
+//   · THE SHORT LINK — the artifact's QR short link (`/qr/<slug>` on the app's own origin, the qr_codes row, active), which
+//     resolves through the scan landing to the online copy. A post is PUBLIC, so the link may never be the per-recipient document
+//     door link (a sealed grant names one person) or a raw storage address — those are refused by name.
+//   · THE SOCIAL VARIANT — only a released, public-marketing file; the picture(s) the platform takes, the caption with the
+//     brokerage's name, its license line and the Equal Housing Opportunity line, and the short link where the full file lives (a
+//     PDF cannot ride a post, so a PDF without a short link is refused). It is an EXPORT HANDOFF: a person (or the social
+//     provider, simulated in this repo) posts it; nothing here posts.
+
+export const NON_VIDEO_ARTIFACT_KINDS = ["image", "pdf", "carousel"] as const
+export type NonVideoArtifactKind = (typeof NON_VIDEO_ARTIFACT_KINDS)[number]
+/** The platforms' carousel bounds (Instagram and LinkedIn both take 2–10 cards of one ratio). */
+export const SOCIAL_CAROUSEL_SLIDES = { min: 2, max: 10 } as const
+/** The longest caption the strictest common platform takes (Instagram, 2,200 characters). */
+export const SOCIAL_CAPTION_MAX = 2200
+
+export interface NonVideoMedia { url: string; width?: number | null; height?: number | null; mime?: string | null }
+export interface NonVideoArtifact {
+  kind: NonVideoArtifactKind
+  title: string
+  /** Only `public_marketing` may be posted; anything addressed to a person never is. */
+  privacyClass: string
+  /** Approved and current (not superseded, not a stale approval). */
+  released: boolean
+  /** An image: the one picture. A carousel: its slides, in order. A PDF: the file itself (never posted). */
+  media: NonVideoMedia[]
+  /** A PDF's preview image, with the bytes it describes. */
+  preview?: (NonVideoMedia & { ofSha256?: string | null }) | null
+  /** The file's own bytes (a PDF), so a preview of another version is refused. */
+  sha256?: string | null
+}
+export interface ShortLinkFacts { slug: string; scanUrl: string; targetUrl: string | null; active: boolean }
+
+const isImageMedia = (m: NonVideoMedia | null | undefined): boolean => {
+  if (!m?.url) return false
+  const mime = String(m.mime ?? "").toLowerCase()
+  if (mime) return /^image\/(png|jpe?g|webp)$/.test(mime)
+  return classifyMediaUrl(m.url) === "image" && !/\.(svg|heic|avif|gif)(\?|#|$)/i.test(m.url)
+}
+const ratioOf = (m: NonVideoMedia): number | null => (Number(m.width) > 0 && Number(m.height) > 0 ? Math.round((Number(m.width) / Number(m.height)) * 100) / 100 : null)
+
+/** PURE. The one link a public post may carry: the artifact's own short link on this origin — never a person's door link. */
+export function shortLinkVerdict(origin: string, link: ShortLinkFacts | null | undefined): { ok: true; url: string } | { ok: false; reason: string } {
+  if (!link) return { ok: false, reason: "no short link is minted for this file (its QR code)" }
+  if (!link.active) return { ok: false, reason: "the file's short link is retired" }
+  let u: URL, o: URL
+  try { u = new URL(link.scanUrl); o = new URL(origin) } catch { return { ok: false, reason: "the short link is not a web address" } }
+  if (u.pathname === "/api/documents/open" || u.searchParams.has("g")) return { ok: false, reason: "a document door link names one recipient — it is never put in a public post" }
+  if (/\/storage\/v1\/object\//.test(u.pathname)) return { ok: false, reason: "a raw storage address is never put in a public post" }
+  if (u.protocol !== "https:" || u.host !== o.host) return { ok: false, reason: "the short link is not on this app's own address" }
+  const m = /^\/qr\/([A-Za-z0-9_-]{4,64})$/.exec(u.pathname)
+  if (!m || m[1] !== link.slug) return { ok: false, reason: "the short link is not this file's QR landing" }
+  return { ok: true, url: `${o.origin}/qr/${link.slug}` }
+}
+
+/** PURE. The thumbnail of a non-video artifact, or why it has none. */
+export function nonVideoThumbnail(a: NonVideoArtifact): { ok: true; url: string; source: "the_image" | "first_slide" | "preview_image"; width: number | null; height: number | null } | { ok: false; reason: string } {
+  const dims = (m: NonVideoMedia) => ({ width: Number(m.width) > 0 ? Number(m.width) : null, height: Number(m.height) > 0 ? Number(m.height) : null })
+  if (a.kind === "image") {
+    const m = a.media[0]
+    if (a.media.length !== 1 || !isImageMedia(m)) return { ok: false, reason: "an image variant needs exactly one PNG, JPEG or WebP picture" }
+    return { ok: true, url: m.url, source: "the_image", ...dims(m) }
+  }
+  if (a.kind === "carousel") {
+    if (a.media.length < SOCIAL_CAROUSEL_SLIDES.min || a.media.length > SOCIAL_CAROUSEL_SLIDES.max) return { ok: false, reason: `a carousel has ${SOCIAL_CAROUSEL_SLIDES.min} to ${SOCIAL_CAROUSEL_SLIDES.max} slides (this one has ${a.media.length})` }
+    const bad = a.media.findIndex((m) => !isImageMedia(m))
+    if (bad >= 0) return { ok: false, reason: `slide ${bad + 1} is not a PNG, JPEG or WebP picture` }
+    const ratios = new Set(a.media.map(ratioOf).filter((r): r is number => r !== null))
+    if (ratios.size > 1) return { ok: false, reason: "the slides are not all one shape — a carousel shows every slide in the first one's frame" }
+    return { ok: true, url: a.media[0].url, source: "first_slide", ...dims(a.media[0]) }
+  }
+  const p = a.preview ?? null
+  if (!p) return { ok: false, reason: "the file has no preview image" }
+  if (!isImageMedia(p)) return { ok: false, reason: "the preview is not a PNG, JPEG or WebP picture" }
+  if (a.sha256 && p.ofSha256 && p.ofSha256 !== a.sha256) return { ok: false, reason: "the preview shows another version of the file" }
+  return { ok: true, url: p.url, source: "preview_image", ...dims(p) }
+}
+
+export interface NonVideoSocialVariant {
+  channel: "social"
+  route: "export_handoff"
+  kind: NonVideoArtifactKind
+  /** What the post carries, in order: the picture, the slides, or the PDF's preview. */
+  media: string[]
+  thumbnail: string
+  thumbnailSource: "the_image" | "first_slide" | "preview_image"
+  shortLink: string | null
+  caption: string
+  legal: string[]
+}
+
+/** PURE. The social variant of one non-video artifact, or every reason it may not be posted. */
+export function planNonVideoSocialVariant(i: {
+  artifact: NonVideoArtifact
+  origin: string
+  shortLink: ShortLinkFacts | null
+  legal: { brokerageName: string | null; licenseLine: string | null }
+  caption?: string | null
+}): { ok: true; variant: NonVideoSocialVariant } | { ok: false; refused: string[] } {
+  const a = i.artifact
+  const refused: string[] = []
+  if (!(NON_VIDEO_ARTIFACT_KINDS as readonly string[]).includes(a.kind)) refused.push(`"${a.kind}" is not an image, a PDF or a carousel`)
+  if (a.privacyClass !== "public_marketing") refused.push("only a public marketing file is posted — this one is addressed to a person")
+  if (!a.released) refused.push("the file is not released (approve the current version first)")
+  const thumb = nonVideoThumbnail(a)
+  if (!thumb.ok) refused.push(thumb.reason)
+  const link = i.shortLink ? shortLinkVerdict(i.origin, i.shortLink) : null
+  if (link && !link.ok) refused.push(link.reason)
+  if (a.kind === "pdf" && !link) refused.push("a PDF cannot ride a post — it needs its short link to the online copy")
+  const name = String(i.legal.brokerageName ?? "").trim()
+  if (!name) refused.push("the brokerage's name is not on file — a post must say who is advertising")
+  if (!i.legal.licenseLine) refused.push("the brokerage's license line is not on file — a required legal line cannot be printed")
+  const legal = [name && i.legal.licenseLine ? `${name} · ${i.legal.licenseLine}` : name, "Equal Housing Opportunity"].filter(Boolean)
+  const url = link && link.ok ? link.url : null
+  const head = [String(a.title ?? "").replace(/\s+/g, " ").trim(), String(i.caption ?? "").trim(), url ? (a.kind === "pdf" ? `Read it here: ${url}` : `More: ${url}`) : ""].filter(Boolean)
+  const caption = [...head, "", ...legal].join("\n")
+  if (caption.length > SOCIAL_CAPTION_MAX) refused.push(`the caption runs past ${SOCIAL_CAPTION_MAX} characters — the legal lines could be cut off`)
+  if (refused.length || !thumb.ok) return { ok: false, refused }
+  const media = a.kind === "pdf" ? [thumb.url] : a.media.map((m) => m.url)
+  return { ok: true, variant: { channel: "social", route: "export_handoff", kind: a.kind, media, thumbnail: thumb.url, thumbnailSource: thumb.source, shortLink: url, caption, legal } }
 }
