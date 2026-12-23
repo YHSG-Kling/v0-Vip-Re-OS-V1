@@ -309,12 +309,12 @@ export async function machineDeciderRefusalForSession(client?: Db): Promise<stri
   const failures: string[] = []
   let answered = 0
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
-  for (const load of [() => import("@/lib/identity"), () => import("@/lib/identity/get-agent-context")]) {
-    try {
-      const fn = ((await load()) as { getAgentContext?: ReadSession }).getAgentContext
-      if (typeof fn === "function" && !readers.includes(fn)) readers.push(fn)
-    } catch (e) { failures.push(why(e)) }
-  }
+  try {
+    const { getAgentContext } = await import("@/lib/identity")
+    if (typeof getAgentContext === "function") readers.push(getAgentContext)
+  } catch (e) { failures.push(why(e)) }
+  try { const { getAgentContext } = await import("@/lib/identity/get-agent-context"); if (typeof getAgentContext === "function" && !readers.includes(getAgentContext)) readers.push(getAgentContext) } catch (e) { failures.push(why(e)) }
+  // (named imports: only the session resolver itself is reached — scripts/sessionless-use-server-census.ts adjudicates exactly it)
   let seatId: string | null = null
   for (const read of readers) {
     try {
