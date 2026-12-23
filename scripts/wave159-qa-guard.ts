@@ -1123,6 +1123,15 @@ async function main() {
     check("QZ03 NEGATIVE the one-click grant is never offered to an agent, and nothing is recorded until a person clicks it (the controls loaded for the owner and the agent wrote no grant)",
       !!ag0?.ok && ag0.maySignGrants === false && !/Grant a standing policy/.test(offerAg) && own0?.routineCovered === false && /held for a person until a standing grant covers them/.test(offerOwn),
       { agentOffered: /Grant a standing policy/.test(offerAg), coveredBeforeClick: own0?.routineCovered })
+    // TR5 — a routine grant signed without voice drop: the signer is offered the one action, anyone else reads what it covers.
+    fresh()
+    await as(U.OWN, () => recordGrant({ purposes: ["ai_isa"], channels: ["email", "sms", "portal"], audiences: ["buyer", "seller"], maxPerDay: 50, effectiveFrom: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 30 * DAY).toISOString() }))
+    const gapHtml = async (uid: string) => { const c = ctlFor ? ((await quiet(() => ctlFor(Q.mem, { userId: uid, brokerageId: BA }))).r as any) : null; return Controls && c?.ok ? plainText(renderToStaticMarkup(React.createElement(Controls, { ...c, routineGrant: c.maySignGrants ? c.routineGrant : null }))) : "" }
+    const gapOwn = await gapHtml(U.OWN), gapAg = await gapHtml(U.AG1)
+    check("TR5 POSITIVE (RED AT BASE) the signer of an older routine grant is offered one action, \"Add voice drops to the standing policy\", saying the new grant keeps the cap and end date and revokes the old one",
+      /Add voice drops to the standing policy/.test(gapOwn) && /same 50 a day and the same end date/.test(gapOwn) && /revokes the old one/.test(gapOwn), { gapOwn: gapOwn.slice(-600) })
+    check("TR5 NEGATIVE (RED AT BASE) an agent sees what the grant covers and who can extend it, and no action",
+      /does not cover voice drops/.test(gapAg) && /broker, admin or compliance officer/.test(gapAg) && !/Add voice drops to the standing policy/.test(gapAg), { gapAg: gapAg.slice(-600) })
     // ── THE OPEN ESCALATIONS, rendered in the inspector (plain words: who, why, since when — no key, no id).
     fresh()
     const preE = select ? ((await quiet(() => select(Q.mem, { brokerageId: BA, domain: "routine_message", resource: { kind: "client_message", id: M.M2 } }))).r as any) : null

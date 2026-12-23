@@ -1269,6 +1269,82 @@ async function tr4(): Promise<void> {
     check(`TR4 NEGATIVE · a released draft with ${label} never reaches the provider and is never marked sent`, placed() === 0 && d.status !== "sent" && d.r?.status !== "sent", J({ d, placed: placed() }))
   }
   delete process.env.VOICEDROP_API_KEY
+
+  // ─── LANE TR5 — the release holds with a reason; an older grant is extended by one explicit, signed, superseding action ───
+  section("TR5 · release-time facts — a voice drop that cannot be sent is HELD for a person with its reason")
+  process.env.VOICEDROP_API_KEY = "fixture-not-a-key"
+  for (const [label, o, why] of [
+    ["no voice consent", { consent: ["sms"] }, /no voice consent/], ["quiet hours", { contact: { time_zone: NIGHT } }, /quiet hours/],
+    ["a suppressed number", { suppressed: true }, /suppressed/], ["an inactive seat", { agentStatus: "inactive" }, /seat_inactive/],
+    ["a do-not-call mark", { contact: { dnc_status: true } }, /do-not-call list/], ["no written consent flag", { contact: { tcpa_consent: false } }, /written consent/],
+  ] as const) {
+    const d = await draft(o as unknown as Parameters<typeof world>[0])
+    const reasons = J(d.r?.reasons ?? [])
+    check(`TR5 NEGATIVE (RED AT BASE) · ${label}: the draft stays waiting for a person, with that reason, and nothing is placed`, d.status === "proposed" && why.test(reasons) && placed() === 0, J({ d, placed: placed() }))
+  }
+  const clean = await draft({})
+  check("TR5 POSITIVE CONTROL · a draft with none of those is released to the provider step", placed() === 1 && clean.status !== "proposed", J({ clean, placed: placed() }))
+  delete process.env.VOICEDROP_API_KEY
+
+  section("TR5 · an older grant — offered once, superseded in one ledgered action, one daily cap across the switch")
+  const DOOR = await load("app/actions/command-center.ts")
+  const AGENT_SEAT = AGU
+  const as = (mem: MemClient, uid: string) => { (mem as any).auth = { getUser: async () => ({ data: { user: { id: uid, email: "seat@example.test" } }, error: null }) } }
+  const view = async (mem: MemClient, uid: string): Promise<any> => quiet(() => AUTH.loadAuthorityControls(mem, { userId: uid, brokerageId: B }))
+  const OLD = ["email", "sms", "portal"]
+  const extend = async (mem: MemClient, uid: string, gid = id("94", 1)): Promise<any> => { as(mem, uid); return quiet(() => DOOR.addVoiceDropsToStandingPolicyAction(gid)) }
+  const storedGrants = (mem: MemClient): Row[] => (rows(mem, "brokerage_settings")[0] as any).settings.publication_approval.machine_grants
+  const released50 = (mem: MemClient, n: number) => { for (let i = 0; i < n; i++) mem.tables.agent_action_ledger.push({ id: id("35", i + 1), brokerage_id: B, action: AUTH.MACHINE_GRANT_ACTIONS.release, status: "executed", detail: { grant_id: id("94", 1), channel: "email" }, created_at: iso(0), updated_at: iso(0) }) }
+
+  m = await world({ channels: OLD })
+  const own = await view(m, OWN), agentView = await view(m, AGENT_SEAT)
+  check("TR5 NEGATIVE (RED AT BASE) · a grant without voice drop is offered its extension to a signer, with its own cap and end date", own.voiceDropGap?.grantId === id("94", 1) && own.maySignGrants === true && own.voiceDropGap.maxPerDay === routine.maxPerDay, J(own.voiceDropGap))
+  check("TR5 NEGATIVE (RED AT BASE) · an ineligible viewer is told what it covers and is not a signer", agentView.maySignGrants === false && J(agentView.voiceDropGap?.channels) === J(OLD), J(agentView.voiceDropGap))
+  const before = J(storedGrants(m))
+  const refusedAgent = await extend(m, AGENT_SEAT)
+  check("TR5 NEGATIVE · an agent cannot take the action, and nothing is written", refusedAgent?.ok === false && J(storedGrants(m)) === before, J(refusedAgent))
+  storedGrants(m)[0].max_per_day = 150
+  const tampered = await extend(m, OWN)
+  check("TR5 NEGATIVE · a grant whose stored terms were changed after signing is not re-signed", tampered?.ok === false && storedGrants(m).length === 1, J(tampered))
+
+  m = await world({ channels: OLD })
+  const oldEnd = storedGrants(m)[0].expires_at
+  released50(m, routine.maxPerDay)
+  const done = await extend(m, OWN)
+  const stored = storedGrants(m), oldG = stored[0], newG = stored[1]
+  const ledgerOf = (action: string, gid: string) => rows(m, "agent_action_ledger").find((r) => r.action === action && r.status === "executed" && r.detail?.grant_id === gid)
+  const rec = ledgerOf(AUTH.MACHINE_GRANT_ACTIONS.record, newG?.id), rev = ledgerOf(AUTH.MACHINE_GRANT_ACTIONS.revoke, oldG.id)
+  check("TR5 POSITIVE · the action records a new grant: the old channels plus voice drop, the same cap, clients and end date, signed with `supersedes`",
+    done?.ok === true && stored.length === 2 && J([...newG.channels].sort()) === J([...OLD, "voice_drop"].sort()) && newG.max_per_day === oldG.max_per_day && newG.expires_at === oldEnd && J(newG.audiences) === J([...oldG.audiences].sort()) && newG.supersedes === oldG.id, J({ done, stored }))
+  check("TR5 POSITIVE CONTROL · the old grant is revoked and recorded; the two receipts name both ids", !!oldG.revoked_at && rec?.detail?.supersedes === oldG.id && rev?.detail?.superseded_by === newG.id, J({ rec: rec?.detail, rev: rev?.detail }))
+  const { digest: signedDigest, ...signedBody } = newG as any
+  const { supersedes: _link, ...unlinked } = signedBody
+  check("TR5 NEGATIVE (RED AT BASE) · the `supersedes` link is signed: removing it breaks the digest (a grant without one signs as before)",
+    (await AUTH.machineGrantDigest(signedBody)) === signedDigest && (await AUTH.machineGrantDigest(unlinked)) !== signedDigest, J(newG))
+  const again = await extend(m, OWN)
+  check("TR5 NEGATIVE · a second click replaces nothing: one new grant only, and the offer is gone", again?.ok === false && storedGrants(m).length === 2 && (await view(m, OWN)).voiceDropGap === null, J(again))
+  const fiftyFirst: any = await quiet(() => DSP.autonomyHoldFor({ brokerageId: B, contactId: CT, leadId: null, systemSource: "ai_isa_contact", channelPurpose: "campaign" }, "voice_drop"))
+  const capCount: any = await quiet(() => AUTH.machineGrantReleaseWithinCap(m, { brokerageId: B, grantId: newG?.id, maxPerDay: newG?.max_per_day }))
+  check("TR5 NEGATIVE (RED AT BASE) · 50 released under the old grant, then the switch: the 51st that day is held — by the send gate and by the in-claim count (never 50 + 50)",
+    fiftyFirst?.providerKey === "autonomy_gate" && capCount?.ok === true && capCount?.counted === routine.maxPerDay, J({ fiftyFirst: fiftyFirst ?? "not held", capCount }))
+  m.tables.agent_action_ledger.push({ id: id("35", 999), brokerage_id: B, action: AUTH.MACHINE_GRANT_ACTIONS.release, status: "proposed", detail: { grant_id: newG?.id }, created_at: iso(0), updated_at: iso(0) })
+  const over: any = await quiet(() => AUTH.machineGrantReleaseWithinCap(m, { brokerageId: B, grantId: newG?.id, maxPerDay: newG?.max_per_day }))
+  check("TR5 NEGATIVE (RED AT BASE) · a 51st claim under the new grant is over the one cap", over?.ok === false, J(over))
+  m = await world({ channels: OLD })
+  released50(m, routine.maxPerDay - 1)
+  await extend(m, OWN)
+  const fiftieth = await drop()
+  check("TR5 POSITIVE · after the switch a voice drop is released (49 before it, this is the 50th)", released(fiftieth), J(fiftieth))
+  // Every link counts, and a looped pair of links ends: one release under each grant, asked of the newest.
+  const chainCount = async (links: Array<[string, string | null]>, ask: string): Promise<any> => {
+    m = await world()
+    ;(rows(m, "brokerage_settings")[0] as any).settings.publication_approval.machine_grants = links.map(([g, prev]) => ({ id: g, digest: "x", signed_by: OWN, machine_user_id: ISA, purposes: [], channels: [], audiences: [], effective_from: iso(-DAY), expires_at: iso(DAY), ...(prev ? { supersedes: prev } : {}) }))
+    links.forEach(([g], i) => m.tables.agent_action_ledger.push({ id: id("36", i + 1), brokerage_id: B, action: AUTH.MACHINE_GRANT_ACTIONS.release, status: "executed", detail: { grant_id: g }, created_at: iso(0), updated_at: iso(0) }))
+    return quiet(() => AUTH.machineGrantReleaseWithinCap(m, { brokerageId: B, grantId: ask, maxPerDay: 50 }))
+  }
+  const three = await chainCount([["ga", null], ["gb", "ga"], ["gc", "gb"]], "gc"), loop = await chainCount([["ga", "gb"], ["gb", "ga"]], "ga"), oldest = await chainCount([["ga", null], ["gb", "ga"]], "ga")
+  check("TR5 POSITIVE CONTROL · the count follows every link (three grants, three releases), ends on a loop, and never counts a successor against its predecessor",
+    three?.counted === 3 && loop?.counted === 2 && oldest?.counted === 1, J({ three, loop, oldest }))
 }
 
 async function main() {

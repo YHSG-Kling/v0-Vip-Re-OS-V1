@@ -138,24 +138,10 @@ async function ensureCompliance(args: {
   }
   if (!kc) return { ok: false, reason: "recipient_not_found" }
 
-  // THE SENDING SEAT (owner rulings 25 and 27) — an inactive agent's drop is REFUSED, never sent from the brokerage line. The seat is
-  // the one the drop is attributed to, else the contact's own agent's (the same order lib/providers/dispatch.ts sendingSeatOf uses for
-  // a text), judged by the ONE seat-status predicate. An unread seat refuses.
-  let seatUserId = args.agentUserId ?? null
-  if (!seatUserId && kc.agent_id) {
-    const { data: ag, error: agError } = await svc.from("agents").select("user_id").eq("id", kc.agent_id).eq("brokerage_id", args.brokerageId).maybeSingle()
-    if (agError) return { ok: false, reason: `seat_unreadable: ${agError.message}` }
-    seatUserId = (ag?.user_id as string | null) ?? null
-  }
-  if (seatUserId) {
-    const { data: seat, error: seatError } = await svc.from("users").select("brokerage_id, status, deleted_at").eq("id", seatUserId).maybeSingle()
-    if (seatError) return { ok: false, reason: `seat_unreadable: ${seatError.message}` }
-    const { holdsWorkingSeatStatus } = await import("@/lib/kernel/seat-usage")
-    // Someone with no seat in THIS tenant (platform staff) has no line here, as for a text.
-    if (seat?.brokerage_id === args.brokerageId && !holdsWorkingSeatStatus(seat)) {
-      return { ok: false, reason: "seat_inactive: this seat is not active, so nothing was sent or dialed" }
-    }
-  }
+  // THE SENDING SEAT (owner rulings 25 and 27) — the ONE reader (lib/kernel/seat-usage.ts), also asked at the AI ISA's release.
+  const { sendingSeatRefusal } = await import("@/lib/kernel/seat-usage")
+  const seatRefusal = await sendingSeatRefusal(svc as any, { brokerageId: args.brokerageId, agentId: kc.agent_id ?? null, agentUserId: args.agentUserId ?? null })
+  if (seatRefusal) return { ok: false, reason: seatRefusal }
 
   const r = await evaluateOutbound({
     actorContext: { brokerageId: args.brokerageId, role: "agent", userId: args.brokerageId },

@@ -6,7 +6,7 @@ import type { DecisionRailAuthority } from "./exceptions-first-panel"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { approveAgentAction, rejectAgentAction, listHeldSendPageAction, recordMachineGrantAction, revokeMachineGrantAction, setDecisionCoverageAction } from "@/app/actions/command-center"
+import { approveAgentAction, rejectAgentAction, listHeldSendPageAction, recordMachineGrantAction, addVoiceDropsToStandingPolicyAction, revokeMachineGrantAction, setDecisionCoverageAction } from "@/app/actions/command-center"
 import { generateStandupAudio } from "@/app/actions/standup-audio"
 import { getManagerSessionDetail } from "@/app/actions/admin/manager-evals"
 import type { CommandCenterData, CommandCenterAction, CommandCenterSession, ManagerSessionDetail } from "@/lib/kernel/command-center"
@@ -1945,6 +1945,8 @@ export interface AuthorityControlsProps {
   routineGrant?: { purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; days: number } | null
   /** A grant in force already covers the AI ISA's own messages to clients. */
   routineCovered?: boolean
+  /** A routine grant in force that lacks voice drops: its terms for everyone, the one action only for maySignGrants. */
+  voiceDropGap?: { grantId: string; channels: string[]; maxPerDay: number; expiresAt: string } | null
 }
 
 const AC_CHANNELS: ReadonlyArray<{ key: string; label: string }> = [{ key: "email", label: "Email" }, { key: "sms", label: "Text message" }, { key: "portal", label: "Client portal" }, { key: "voice_drop", label: "Voice drop" }]
@@ -1974,7 +1976,7 @@ function acWords(list: ReadonlyArray<{ key: string; label: string }>, keys: read
 const AC_GROUP = "flex flex-wrap gap-x-4 gap-y-1 text-sm"
 const AC_GROUP_LEGEND = "mb-1 text-xs font-medium text-muted-foreground"
 
-export function AuthorityControls({ me, backupChoices, maySignGrants, grants, purposeChoices, routineGrant = null, routineCovered = false }: AuthorityControlsProps) {
+export function AuthorityControls({ me, backupChoices, maySignGrants, grants, purposeChoices, routineGrant = null, routineCovered = false, voiceDropGap = null }: AuthorityControlsProps) {
   const [pending, start] = useTransition()
   const [from, setFrom] = useState(acDateValue(me.awayFrom))
   const [until, setUntil] = useState(acDateValue(me.awayUntil))
@@ -2019,6 +2021,15 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
   }
   // ONE CLICK (wave 159 round QZ, lane QA): the routine class the server offers, recorded by THIS person through the same door —
   // signed, scoped, with an end and a ledger receipt. Never recorded without the click; the AI ISA's on/off switch is not a grant.
+  function addVoiceDrops() {
+    if (!voiceDropGap) return
+    setGrantMsg(null)
+    start(async () => {
+      const r = await addVoiceDropsToStandingPolicyAction(voiceDropGap.grantId)
+      setGrantMsg(r.ok ? "Voice drops added to the standing policy." : r.error)
+    })
+  }
+
   function recordRoutine() {
     if (!routineGrant) return
     setGrantMsg(null)
@@ -2062,6 +2073,10 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
       </div>
       {coverageMsg ? <p role="status" className="mt-2 text-sm text-foreground">{coverageMsg}</p> : null}
 
+      {!maySignGrants && voiceDropGap ? (
+        <p className="mt-6 border-t border-border pt-5 text-sm text-muted-foreground" data-voice-drop-gap="read-only">The AI ISA&apos;s standing policy covers {acWords(AC_CHANNELS, voiceDropGap.channels)}, up to {voiceDropGap.maxPerDay} a day until {acDay(voiceDropGap.expiresAt)}. It does not cover voice drops, so those are held for a person. A broker, admin or compliance officer whose reach covers the whole brokerage can add them.</p>
+      ) : null}
+
       {maySignGrants ? (
         <div className="mt-6 border-t border-border pt-5">
           <h3 className="text-base font-semibold text-foreground">What the AI ISA may send on its own</h3>
@@ -2075,10 +2090,11 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
                   <button type="button" disabled={pending} onClick={recordRoutine} className={`${AC_BUTTON} mt-2 bg-primary text-primary-foreground`}>Grant a standing policy for routine AI ISA messages</button>
                 </>
               ) : null}
-              {/* Ruling 27 (2026-12-23): voice drops joined the routine grant. A grant recorded before then is not widened, so a
-                  covered tenant is told what its own grants leave out. */}
-              {routineCovered && !grants.some((g) => g.inForce && g.purposes.includes("ai_isa") && g.channels.includes("voice_drop")) ? (
-                <p className="mt-1 text-xs text-muted-foreground">Your grant in force does not include voice drops, so the AI ISA&apos;s voice drops are held for a person. To allow them, record a grant below that names voice drop.</p>
+              {voiceDropGap ? (
+                <>
+                  <p className="mt-1 text-xs text-muted-foreground">Your standing policy covers {acWords(AC_CHANNELS, voiceDropGap.channels)}, not voice drops, so the AI ISA&apos;s voice drops are held for a person. Adding them records a new grant in your name with the same clients, the same {voiceDropGap.maxPerDay} a day and the same end date, {acDay(voiceDropGap.expiresAt)}, and revokes the old one.</p>
+                  <button type="button" disabled={pending} onClick={addVoiceDrops} className={`${AC_BUTTON} mt-2 bg-primary text-primary-foreground`}>Add voice drops to the standing policy</button>
+                </>
               ) : null}
             </div>
           ) : null}
