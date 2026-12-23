@@ -494,6 +494,8 @@ export async function POST(request: NextRequest) {
     contactId: null, // no contact yet at mint — /api/embed/capture links one later on embed_sessions, not here
     surface,
     didAgentId: ensured.didAgentId,
+    // Z16 (wave 159 Dec 23, lane MD): whose likeness this session shows — a withdrawal ends exactly these sessions.
+    likenessId: twin.did_avatar_id, twinId, voiceId: twin.voice_id ?? null,
   }, supabase).catch((e) => { console.warn("[embed/session] live_agent_sessions insert threw", e); return { ok: false as const, error: String(e) } })
   await bindClaim(ensured.didAgentId, liveSession.ok ? { live_session_id: liveSession.id } : {})
 

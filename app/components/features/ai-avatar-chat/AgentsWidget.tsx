@@ -66,6 +66,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { toast } from "sonner"
 import { SimliFaceSession } from "./SimliFaceSession"
+import { watchLiveSession, liveSessionEndedMessage } from "@/lib/did/context-markers"
 
 interface AgentsWidgetProps {
   contactId: string
@@ -122,6 +123,8 @@ export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: Ag
   // Simli minted a session token instead; the D-ID SDK path below is never
   // reached when this is set (boot() returns before createAgentManager).
   const [simliSession, setSimliSession] = useState<{ sessionToken: string; faceId: string; liveSessionId: string | null } | null>(null)
+  // Z16 (lane MD): the D-ID session's metering row, as state, so the status watch below starts once the boot knows it.
+  const [didLiveSessionId, setDidLiveSessionId] = useState<string | null>(null)
 
   // ── Boot D-ID Agents session ─────────────────────────────────────────────
   useEffect(() => {
@@ -166,6 +169,7 @@ export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: Ag
 
         const { didAgentId, clientKey, presenterType, greeting, greetingSentiment, liveSessionId } = data
         liveSessionIdRef.current = liveSessionId ?? null
+        if (!cancelled) setDidLiveSessionId(liveSessionId ?? null)
         greetingRef.current = (greeting ?? "").trim() || null
         greetingSentimentRef.current = isDidSentiment(greetingSentiment) ? greetingSentiment : null
 
@@ -345,6 +349,30 @@ export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: Ag
     }, HEARTBEAT_MS)
     return () => clearInterval(id)
   }, [contactId, simliSession])
+
+  // ── Z16 (wave 159 Dec 23, lane MD): THE SESSION WAS ENDED SERVER-SIDE — a withdrawn face or voice
+  // (lib/did/live-session-metering.ts tearDownLikenessSessions). The D-ID stream runs browser ↔ D-ID, so the server cannot pull
+  // the face off this screen: the heartbeat door answers the ended signal to a status probe (lib/did/context-markers.ts
+  // watchLiveSession), and the player disconnects NOW — the D-ID manager, the video element, the microphone — and the contact
+  // keeps the text chat. The Simli leg runs its own watch (SimliFaceSession).
+  useEffect(() => {
+    if (simliSession || !didLiveSessionId) return
+    return watchLiveSession({
+      url: "/api/did/agents/session/heartbeat",
+      body: { contactId, liveSessionId: didLiveSessionId },
+      onEnded: (reason) => {
+        reportLiveUsage()
+        stopMicTracks()
+        managerRef.current?.unpublishMicrophoneStream?.().catch(() => {})
+        managerRef.current?.disconnect().catch(() => {})
+        managerRef.current = null
+        if (videoRef.current) videoRef.current.srcObject = null
+        setMode("text")
+        fail(liveSessionEndedMessage(reason))
+      },
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contactId, simliSession, didLiveSessionId])
 
   // ── Helpers ──────────────────────────────────────────────────────────────
 

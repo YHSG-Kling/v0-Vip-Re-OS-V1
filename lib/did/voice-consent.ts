@@ -26,6 +26,7 @@
 //   recordTwinGrantEvidence ← app/actions/twin-studio.ts recordTwinGrantEvidenceForAgent (staff, compliance / admin seats)
 
 import type { SupabaseClient } from "@supabase/supabase-js"
+import type { LikenessTeardown, ProviderSessionCloser } from "./live-session-metering"
 import {
   VOICE_CONSENT_WORDING, voiceConsentWordingStatus, grantedVoiceUses, providerRequirementFor, providerStatementFor,
   CLONED_VOICE_USES, LEGACY_CONSENT_USES, DELEGATED_PVC_REFUSAL, type ClonedVoiceUse, type ProviderChallengeKind,
@@ -822,16 +823,64 @@ export interface VoiceRevocationReach {
   /** tasks.id of each human task written (the same `tasks` table lib/ai-isa/callback-task.ts writes; source 'voice_revocation'). */
   humanTaskIds: string[]
   errors: string[]
+  /** Z16 (wave 159 Dec 23, lane MD): what the withdrawal ended NOW — open live sessions, their website sessions, the provider
+   *  close answers, and queued renders cancelled (endOpenUsesOfLikeness below). Absent only when nothing was live to withdraw. */
+  liveReach?: LiveLikenessReach
 }
 
 /** A provider deletion call: the provider's own status and body, never a claimed deletion (wave 159 — named once, shared). */
 export type ProviderDeletion = (id: string) => Promise<{ httpStatus: number | null; body: unknown }>
+
+/** Z16: the provider session-close seam, per provider (lib/live-agent/face-render.ts FaceRenderAdapter.closeSession). */
+export type ProviderSessionClosers = Partial<Record<"did" | "simli", ProviderSessionCloser>>
+
+export interface LiveLikenessReach {
+  liveSessionsEnded: string[]
+  embedSessionsEnded: string[]
+  providerClose: LikenessTeardown["providerClose"]
+  rendersCancelled: string[]
+  errors: string[]
+}
+
+/**
+ * WAVE 159 Dec 23 (lane MD, Z16 — privacy). A WITHDRAWN LIKENESS LEAVES THE SCREEN NOW, NOT AT ITS NEXT TURN. Every withdrawal
+ * door below calls this once its rows are stamped: lib/did/live-session-metering.ts tearDownLikenessSessions ends every open
+ * live session showing the face or speaking the voice (and its website session, and asks the provider's close seam), then
+ * lib/remotion/registry.ts cancelQueuedRendersForLikeness cancels every queued render that would use it. Both are the survivors
+ * of their tables (the one session close, the one render-row writer) — this composes them, it writes neither table itself.
+ * Loaded lazily (both are server modules; this one stays the lean ledger module its many gate readers import). Anything that
+ * could not be done is an error AND a human task — never "nothing was open".
+ */
+async function endOpenUsesOfLikeness(svc: Svc, a: {
+  brokerageId: string; likenessIds: readonly string[]; voiceIds: readonly string[]; agentIds?: readonly string[]; ownerUserIds?: readonly string[]
+  revokedByUserId: string; reason: string; closeProviderSession?: ProviderSessionClosers | null
+}): Promise<LiveLikenessReach> {
+  const out: LiveLikenessReach = { liveSessionsEnded: [], embedSessionsEnded: [], providerClose: [], rendersCancelled: [], errors: [] }
+  try {
+    const { tearDownLikenessSessions } = await import("./live-session-metering")
+    const t = await tearDownLikenessSessions(svc as never, {
+      brokerageId: a.brokerageId, likenessIds: a.likenessIds, voiceIds: a.voiceIds, agentIds: a.agentIds, revokedByUserId: a.revokedByUserId,
+      reason: { code: "likeness_withdrawn", detail: a.reason }, closeProviderSession: a.closeProviderSession ?? null,
+    })
+    out.liveSessionsEnded = t.liveSessionsEnded; out.embedSessionsEnded = t.embedSessionsEnded; out.providerClose = t.providerClose; out.errors.push(...t.errors)
+    const { cancelQueuedRendersForLikeness } = await import("@/lib/remotion/registry")
+    const r = await cancelQueuedRendersForLikeness(svc as never, {
+      brokerageId: a.brokerageId, ownerUserIds: [...new Set([...t.ownerUserIds, ...(a.ownerUserIds ?? [])])], likenessIds: a.likenessIds, voiceIds: a.voiceIds,
+      allOfOwners: (a.agentIds ?? []).length > 0, revokedByUserId: a.revokedByUserId, reason: a.reason,
+    })
+    out.rendersCancelled = r.cancelled; out.errors.push(...r.errors)
+  } catch (e) {
+    out.errors.push(`the open sessions and queued renders could not be reached: ${String((e as Error)?.message ?? e).slice(0, 200)}`)
+  }
+  return out
+}
 
 export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   brokerageId: string
   voiceId: string
   revokedByUserId: string
   deleteProviderVoice?: ProviderDeletion | null
+  closeProviderSession?: ProviderSessionClosers | null
 }): Promise<{ ok: true; reach: VoiceRevocationReach } | { ok: false; error: string }> {
   const w = await withdrawVoiceConsent(svc, a)
   if (!w.ok) return w
@@ -864,6 +913,15 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   else for (const f of new Set(faces.rows.flatMap((r) => r.likenessIds))) {
     reach.humanTasks.push(`Delete the twin's face ${f} at its provider (D-ID / Simli) — its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger.`)
   }
+  // Z16 (lane MD): the sessions open on screen NOW, and the renders queued, end with the grant.
+  reach.liveReach = await endOpenUsesOfLikeness(svc, {
+    brokerageId: a.brokerageId, likenessIds: faces.ledger === "unreadable" ? [] : [...new Set(faces.rows.flatMap((r) => r.likenessIds))], voiceIds: [a.voiceId],
+    revokedByUserId: a.revokedByUserId, reason: `the cloned voice ${a.voiceId} was withdrawn by its owner`, closeProviderSession: a.closeProviderSession ?? null,
+  })
+  if (reach.liveReach.errors.length) {
+    reach.errors.push(...reach.liveReach.errors)
+    reach.humanTasks.push(`End every open live session and queued render using voice ${a.voiceId} by hand — the automatic teardown was refused (${reach.liveReach.errors[0].slice(0, 120)}). Every new turn and render is still refused by the consent gate.`)
+  }
   // Each human task is a REAL task row a person sees on the brokerage's task board — never only a string in a JSON column.
   for (const title of reach.humanTasks) {
     const t = await svc.from("tasks").insert({
@@ -888,8 +946,8 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
  * reached too; the provider-side deletion of the face is a HUMAN TASK (the provider step is owner-held — no verified call).
  * An unapplied ledger is said as such (there is no grant row to withdraw); a refused read fails closed.
  */
-export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: string; likenessId: string; revokedByUserId: string; deleteProviderVoice?: ProviderDeletion | null }):
-  Promise<{ ok: true; withdrawn: number; humanTaskIds: string[]; voices: string[]; errors: string[] } | { ok: false; error: string }> {
+export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: string; likenessId: string; revokedByUserId: string; deleteProviderVoice?: ProviderDeletion | null; closeProviderSession?: ProviderSessionClosers | null }):
+  Promise<{ ok: true; withdrawn: number; humanTaskIds: string[]; voices: string[]; errors: string[]; liveReach?: LiveLikenessReach } | { ok: false; error: string }> {
   const g = await readTwinGrantTerms(svc, { brokerageId: a.brokerageId, likenessId: a.likenessId })
   if (g.ledger === "unreadable") return { ok: false, error: "The twin grant couldn't be read, so nothing was withdrawn. Please try again shortly." }
   if (g.ledger === "not_applied") return { ok: false, error: "The twin grant record isn't switched on yet (a platform update is pending), so there is no face grant to withdraw." }
@@ -899,7 +957,7 @@ export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: s
   const humanTaskIds: string[] = []
   const errors: string[] = []
   for (const voiceId of voices) {
-    const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: a.brokerageId, voiceId, revokedByUserId: a.revokedByUserId, deleteProviderVoice: a.deleteProviderVoice ?? null })
+    const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: a.brokerageId, voiceId, revokedByUserId: a.revokedByUserId, deleteProviderVoice: a.deleteProviderVoice ?? null, closeProviderSession: a.closeProviderSession ?? null })
     if (!r.ok) return r
     withdrawn += r.reach.consentRowsWithdrawn
     humanTaskIds.push(...r.reach.humanTaskIds)
@@ -917,7 +975,25 @@ export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: s
     if (t.error) errors.push(`human task not written: ${t.error.message}`)
     else if ((t.data as { id?: string } | null)?.id) humanTaskIds.push((t.data as { id: string }).id)
   }
-  return { ok: true, withdrawn, humanTaskIds, voices, errors }
+  // Z16 (lane MD): a face withdrawn here leaves every open session NOW (its voices were reached by the voice door above).
+  let liveReach: LiveLikenessReach | undefined
+  if (withdrawn > 0) {
+    liveReach = await endOpenUsesOfLikeness(svc, {
+      brokerageId: a.brokerageId, likenessIds: [a.likenessId], voiceIds: voices, revokedByUserId: a.revokedByUserId,
+      reason: `the twin's face ${a.likenessId} was withdrawn by its owner`, closeProviderSession: a.closeProviderSession ?? null,
+    })
+    if (liveReach.errors.length) {
+      errors.push(...liveReach.errors)
+      const title = `End every open live session and queued render showing face ${a.likenessId} by hand — the automatic teardown was refused. New sessions are still refused by the grant ledger.`
+      const t = await svc.from("tasks").insert({
+        brokerage_id: a.brokerageId, title: title.slice(0, 200), description: `${title} (${liveReach.errors.join("; ").slice(0, 400)})`, status: "pending", priority: "high",
+        assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
+      }).select("id").maybeSingle()
+      if (t.error) errors.push(`human task not written: ${t.error.message}`)
+      else if ((t.data as { id?: string } | null)?.id) humanTaskIds.push((t.data as { id: string }).id)
+    }
+  }
+  return { ok: true, withdrawn, humanTaskIds, voices, errors, liveReach }
 }
 
 /**
@@ -948,11 +1024,15 @@ export interface AgentLikenessRevocation {
   humanTasks: string[]
   humanTaskIds: string[]
   errors: string[]
+  /** Z16 (lane MD): the open sessions ended and the queued renders cancelled when the agent left. */
+  liveReach?: LiveLikenessReach
 }
 
 export interface LikenessDeletionSeams {
   deleteProviderVoice?: ProviderDeletion | null
   deleteSimliFace?: ProviderDeletion | null
+  /** Z16: the face-render adapters' session-close seam (lib/live-agent/face-render.ts providerSessionClosers). */
+  closeProviderSession?: ProviderSessionClosers | null
 }
 
 export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
@@ -985,7 +1065,7 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
     } else for (const r of (byOwner.data ?? []) as Array<{ elevenlabs_voice_id: string | null }>) if (r.elevenlabs_voice_id) voiceIds.add(r.elevenlabs_voice_id)
   }
   for (const voiceId of voiceIds) {
-    const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: a.brokerageId, voiceId, revokedByUserId: a.revokedByUserId, deleteProviderVoice: a.deleteProviderVoice ?? null })
+    const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: a.brokerageId, voiceId, revokedByUserId: a.revokedByUserId, deleteProviderVoice: a.deleteProviderVoice ?? null, closeProviderSession: a.closeProviderSession ?? null })
     if (r.ok) out.voices.push({ voiceId, reach: r.reach })
     else {
       out.voices.push({ voiceId, reach: null, error: r.error })
@@ -1043,6 +1123,19 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
           `Delete the departed agent's D-ID ${[row.did_avatar_id ? `avatar ${row.did_avatar_id}` : null, row.did_agent_id ? `agent ${row.did_agent_id}` : null].filter(Boolean).join(" and ")} in the platform's D-ID account — no verified D-ID deletion call is wired here.`)
       }
     }
+  }
+
+  // ── Z16 (wave 159 Dec 23, lane MD): every session the departed agent has OPEN ends now, and every avatar / voiceover render
+  //    they queued is cancelled — whichever twin or voice it shows (an agent leaving takes all of them).
+  out.liveReach = await endOpenUsesOfLikeness(svc, {
+    brokerageId: a.brokerageId, agentIds: [a.agentId], ownerUserIds: a.userId ? [a.userId] : [], voiceIds: [...voiceIds],
+    likenessIds: assets.error ? [] : ((assets.data ?? []) as Array<{ simli_face_id: string | null; did_avatar_id: string | null }>).flatMap((r) => [r.did_avatar_id, r.simli_face_id]).filter((x): x is string => !!x),
+    revokedByUserId: a.revokedByUserId, reason: "the agent left the brokerage", closeProviderSession: a.closeProviderSession ?? null,
+  })
+  if (out.liveReach.errors.length) {
+    out.errors.push(...out.liveReach.errors)
+    task("End the departed agent's open live sessions and queued avatar renders by hand — the automatic teardown was refused.",
+      `End the departed agent's open live sessions and queued avatar or voiceover renders by hand — the automatic teardown was refused (${out.liveReach.errors.join("; ").slice(0, 300)}).`)
   }
 
   // The voice door wrote its own human tasks; these are the ones this door owes. Each is a REAL task row (same table, same shape).

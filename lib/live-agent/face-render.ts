@@ -46,7 +46,7 @@ import {
   SIMLI_DEFAULT_MAX_IDLE_TIME_S,
 } from "@/lib/providers/simli/client"
 import { SIMLI_USD_PER_STREAMING_MINUTE } from "@/lib/video/realism-profile"
-import type { StartLiveAgentSessionParams } from "@/lib/did/live-session-metering"
+import type { StartLiveAgentSessionParams, ProviderSessionCloser } from "@/lib/did/live-session-metering"
 import type { LogMediaUsageParams } from "@/lib/usage/log-media-usage"
 
 /** The two face-render providers this OS supports live. Structurally
@@ -204,6 +204,22 @@ export interface FaceRenderAdapter {
   isConfigured(): boolean
   estimateUsdPerMinute(): number
   startSession(params: FaceRenderSessionParams): Promise<FaceRenderSessionResult>
+  /** Z16 (wave 159 Dec 23, lane MD): END an open provider session when its likeness is withdrawn — the provider's own answer,
+   *  never a claimed close. ABSENT on every adapter today: no D-ID or Simli session-close call is verified for this repo, so the
+   *  withdrawal records `attempted: false` and the browser stops the player at its next status poll. Add it here, on the adapter,
+   *  once a provider page verifies the call — the withdrawal doors pick it up through providerSessionClosers() below. */
+  closeSession?: ProviderSessionCloser
+}
+
+/** Z16: the close seam the withdrawal doors hand lib/did/voice-consent.ts — one entry per face-render adapter that HAS a
+ *  verified close (none today). The D-ID side has no adapter object (TOMBSTONE above); a D-ID close lands as `did` here. */
+export function providerSessionClosers(adapters: Partial<Record<"did" | "simli", FaceRenderAdapter>> = { simli: simliFaceRenderAdapter }): Partial<Record<"did" | "simli", ProviderSessionCloser>> {
+  const out: Partial<Record<"did" | "simli", ProviderSessionCloser>> = {}
+  for (const p of ["did", "simli"] as const) {
+    const close = adapters[p]?.closeSession
+    if (close) out[p] = close
+  }
+  return out
 }
 
 export const simliFaceRenderAdapter: FaceRenderAdapter = {
@@ -297,6 +313,8 @@ export async function openSimliFailover(
   if (!sessionToken || !faceId) return { ok: false, reason: "refused", error: "Simli returned no session token or face id" }
   const row = await deps.startLiveAgentSession({
     brokerageId: input.brokerageId, agentId: input.agentId, contactId: input.contactId, surface: input.surface, provider: "simli",
+    // Z16: whose face this session shows (the Simli face, the twin) — a withdrawal ends exactly these sessions.
+    likenessId: faceId, twinId: input.twinId ?? null,
   }).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
   if (!row.ok) return { ok: false, reason: "metering_row_refused", error: `the live session row was not opened (${row.error}) — a face with no session row cannot answer` }
   await deps.logMediaUsage({
