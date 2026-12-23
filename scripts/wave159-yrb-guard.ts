@@ -141,12 +141,15 @@ const consentRow = (o: Row = {}): Row => ({
   voice_owner_user_id: "u-ada", allowed_uses: ALL_USES, expires_at: null, twin_grant: null, evidence_sha256: null, likeness_ids: [], ...o,
 })
 /** The twin world. `face` is a PRE-LEDGER twin (a D-ID face + a cloned voice, a consent with no grant terms). */
-function twinWorld(consents: Row[], o: { voice?: string | null } = {}, mem: Row = {}): MemClient {
+// TR6 — the brokerage's owner holds the follow-up task a withdrawal records (tasks.assigned_to_agent_id is NOT NULL, lib/
+// notifications/brokerage-admins.ts taskAssignee). `owner`: "agent_record" (every live tenant), "seat_only", or "none".
+function twinWorld(consents: Row[], o: { voice?: string | null; owner?: "agent_record" | "seat_only" | "none" } = {}, mem: Row = {}): MemClient {
+  const owner = o.owner ?? "agent_record"
   const voice = o.voice === undefined ? "clone-ada" : o.voice
   const db = memSupabase({
     brokerages: [{ id: T1, plan_tier: "brokerage", name: "Fixture Realty One", default_isa_voice_id: null }, { id: T2, plan_tier: "brokerage", name: "Fixture Realty Two", default_isa_voice_id: null }],
-    users: [{ id: "u-ada", brokerage_id: T1, user_type: "agent", location_id: null, team_id: null }],
-    agents: [{ id: "a-ada", user_id: "u-ada", brokerage_id: T1, voice_id: voice, is_active: true, team_id: null, location_id: null }],
+    users: [{ id: "u-ada", brokerage_id: T1, user_type: "agent", location_id: null, team_id: null }, ...(owner === "none" ? [] : [{ id: "u-own", brokerage_id: T1, user_type: "broker_owner", location_id: null, team_id: null }])],
+    agents: [{ id: "a-ada", user_id: "u-ada", brokerage_id: T1, voice_id: voice, is_active: true, team_id: null, location_id: null }, ...(owner === "agent_record" ? [{ id: "a-own", user_id: "u-own", brokerage_id: T1, voice_id: null, is_active: true, team_id: null, location_id: null }] : [])],
     agent_voice_profiles: voice ? [{ id: "vp-ada", agent_id: "a-ada", brokerage_id: T1, elevenlabs_voice_id: voice, training_status: "ready", is_default: true, did_agent_id: null, did_avatar_id: null }] : [],
     agent_avatar_assets: [{ id: "twin-ada", agent_id: "a-ada", brokerage_id: T1, did_avatar_id: "avt-ada", simli_face_id: null, voice_id: voice, status: "ready", is_default: true, approval_status: "approved", did_agent_id: null, label: "ada twin", source_type: "photo", created_at: "2026-05-01T00:00:00.000Z" }],
     agent_voice_consents: consents,
@@ -245,6 +248,20 @@ async function main() {
       const after = await resolve(db)
       check("B1 END TO END · withdrawMyTwinGrant withdraws the voice, and the SAME pre-ledger face then refuses (before: allowed; after: refused)",
         before.r?.ok === true && w.r?.ok === true && after.r?.ok === false && /withdrew their consent/.test(after.r?.tenantMessage ?? ""), { before: before.r, w: w.r ?? w.threw, after: after.r })
+      const tasks = ((db.tables.tasks ?? []) as Row[])
+      check("TR6 POSITIVE · the request to delete at the provider is a written task held by the brokerage's owner", tasks.length > 0 && tasks.every((t) => t.assigned_to_agent_id === "a-own"), { tasks: tasks.map((t) => [t.title, t.assigned_to_agent_id]) })
+    }
+    // TR6 — NO ONE CAN HOLD THE TASK: the answer is not ok and says what was not done; the withdrawal still took effect.
+    for (const [label, owner] of [["no admin seat at all", "none"], ["an owner seat with no agent record", "seat_only"]] as const) {
+      const db = twinWorld([consentRow()], { owner })
+      asAda()
+      const w = await drive(() => studio.withdrawMyTwinGrant({ twinId: "twin-ada" }))
+      const after = await resolve(db)
+      const revokedRows = ((db.tables.agent_voice_consents ?? []) as Row[]).filter((r) => !!r.revoked_at).length
+      check(`TR6 NEGATIVE · ${label}: ok:false, says the grant WAS withdrawn and that nobody was asked to delete at the provider; no task is invented`,
+        w.r?.ok === false && w.r?.withdrawn === 1 && /grant was withdrawn/.test(w.r?.error ?? "") && /nobody has been asked to delete/.test(w.r?.error ?? "") && /Contact support/.test(w.r?.error ?? "") && ((db.tables.tasks ?? []) as Row[]).length === 0, { w: w.r ?? w.threw })
+      check(`TR6 POSITIVE CONTROL · ${label}: the withdrawal still took effect — the consent row is revoked and the same face refuses`, revokedRows === 1 && after.r?.ok === false && /withdrew their consent/.test(after.r?.tenantMessage ?? ""), { revokedRows, after: after.r })
+      if (owner === "seat_only") check("TR6 POSITIVE · the owner seat that cannot hold the task is TOLD it could not be written", ((db.tables.notifications ?? []) as Row[]).some((n) => n.user_id === "u-own" && /task could not be written/i.test(String(n.title))), { notices: db.tables.notifications })
     }
     // A face-only pre-ledger twin: nothing was ever recorded, and the person is told so.
     {
