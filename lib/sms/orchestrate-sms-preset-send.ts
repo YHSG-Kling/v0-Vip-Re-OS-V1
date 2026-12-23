@@ -27,6 +27,8 @@ export interface OrchestrateSmsPresetSendArgs {
   recipientFirstName?: string | null
   teamId?:      string | null
   agentUserId?: string | null
+  /** users.id of the person who pressed send — their line sends it. Absent on an automated follow-on (the contact's agent sends). */
+  pressedByUserId?: string | null
   systemSource?: string
   /** WAVE 153 (153R): marketing_campaigns.id this send belongs to — verified in the tenant before a touchpoint is recorded. */
   marketingCampaignId?: string | null
@@ -83,6 +85,7 @@ export async function orchestrateSmsPresetSend(
 
   const dispatch = await dispatchSms({
     brokerageId: args.brokerageId,
+    userId:      args.pressedByUserId ?? undefined,
     contactId:   args.contactId,
     leadId:      args.leadId,
     to:          args.toPhone,

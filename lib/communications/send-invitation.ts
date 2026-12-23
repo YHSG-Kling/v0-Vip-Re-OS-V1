@@ -306,6 +306,7 @@ export async function sendOpenHouseInvitation(params: SendInvitationParams): Pro
         const res = await dispatchSms({
           brokerageId: contact.brokerage_id,
           contactId: params.contactId,
+          userId: (await supabase.auth.getUser()).data?.user?.id, // the presser's own line (TR2b)
           agentId: contact.agent_id ?? undefined,
           to: contact.phone,
           message:
@@ -426,6 +427,7 @@ export async function sendFeedbackRequest(params: SendFeedbackRequestParams): Pr
       const res = await dispatchSms({
         brokerageId: contact.brokerage_id,
         contactId: params.contactId,
+        userId: (await supabase.auth.getUser()).data?.user?.id, // the presser's own line (TR2b)
         agentId: contact.agent_id ?? undefined,
         to: contact.phone,
         message: `Hi ${contact.first_name}! Thanks for visiting ${property.address}. We'd love your feedback: ${params.feedbackUrl}`,

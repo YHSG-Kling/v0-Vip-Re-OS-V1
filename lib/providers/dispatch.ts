@@ -1473,13 +1473,51 @@ const CAMPAIGN_SMS_REFUSING_BASES: ReadonlySet<string> = new Set(["purpose_not_c
 /** The users.id whose line a dispatched text belongs to (see "WHOSE LINE" in dispatchSms). agents.id ≠ users.id: an agent
  *  is crossed through agents.user_id, inside this tenant only. null = no seat (the team, else the brokerage, sends). */
 async function sendingSeatOf(params: DispatchSmsParams, contactAgentId: string | null, contactUnread: string | null): Promise<{ ok: true; userId: string | null } | { ok: false; error: string }> {
-  if (params.userId && params.userId !== params.brokerageId) return { ok: true, userId: params.userId }
+  if (params.userId && params.userId !== params.brokerageId) {
+    const { data: presser, error: presserError } = await (await createServiceClient()).from("users").select("brokerage_id").eq("id", params.userId).maybeSingle()
+    if (presserError) return { ok: false, error: `the sender's seat could not be read (${presserError.message}). Nothing was sent.` }
+    // Someone with no seat in THIS tenant (platform staff) has no line here: the team, else the brokerage, sends.
+    return { ok: true, userId: presser?.brokerage_id === params.brokerageId ? params.userId : null }
+  }
   const agentId = params.agentId ?? contactAgentId
   if (!agentId) return contactUnread ? { ok: false, error: `the conversation's owner could not be read (${contactUnread}). Nothing was sent.` } : { ok: true, userId: null }
   const svc = await createServiceClient()
   const { data, error } = await svc.from("agents").select("user_id").eq("id", agentId).eq("brokerage_id", params.brokerageId).maybeSingle()
   if (error) return { ok: false, error: `the sending agent could not be read (${error.message}). Nothing was sent.` }
   return { ok: true, userId: (data?.user_id as string | null) ?? null }
+}
+
+/** A text nobody pressed send on, refused for want of a usable line (lane TR2b): no screen shows that error, so the contact's
+ *  agent and the brokerage's admins are told — one unread notice per contact. Never changes what is sent. */
+async function tellAPersonTheTextDidNotLeave(params: DispatchSmsParams, contactAgentId: string | null, why: string): Promise<void> {
+  try {
+    const svc = await createServiceClient()
+    const entityId = params.contactId ?? params.brokerageId
+    const { data: unread, error: unreadError } = await svc.from("notifications").select("id")
+      .eq("brokerage_id", params.brokerageId).eq("type", "sms_sender_refused").eq("entity_id", entityId).eq("is_read", false).limit(1)
+    if (!unreadError && unread && unread.length > 0) return
+    const n = {
+      type: "sms_sender_refused", title: "An automatic text was not sent", body: `${why} (${params.systemSource ?? "automated text"})`,
+      entityType: params.contactId ? "contact" : "brokerage", entityId, priority: "high" as const,
+    }
+    const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
+    const told = await notifyBrokerageAdmins(svc as never, params.brokerageId, n)
+    const agentId = params.agentId ?? contactAgentId
+    if (agentId) {
+      const { data: agent } = await svc.from("agents").select("user_id").eq("id", agentId).eq("brokerage_id", params.brokerageId).maybeSingle()
+      if (agent?.user_id) {
+        const { error } = await svc.from("notifications").insert({
+          user_id: agent.user_id, brokerage_id: params.brokerageId, type: n.type, title: n.title, body: n.body.slice(0, 480),
+          entity_type: n.entityType, entity_id: entityId, priority: n.priority, channel: "in_app", is_read: false,
+        })
+        if (error) console.error(`[Dispatch] the agent was NOT told a text did not leave: ${error.message}`)
+        else return
+      }
+    }
+    if (told === 0) console.error(`[Dispatch] NOBODY was told a text did not leave for brokerage ${params.brokerageId}: ${why}`)
+  } catch (err) {
+    console.error("[Dispatch] telling a person about a refused text failed:", err instanceof Error ? err.message : err)
+  }
 }
 
 export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchResult> {
@@ -1668,6 +1706,7 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     error: raw.error,
     budgetWarning: smsBudget.warning,
   }
+  if (raw.senderRefused && !params.userId) await tellAPersonTheTextDidNotLeave(params, ownerAgentId, raw.error ?? "No usable sending line.")
 
   // ── OUTCOME RECONCILIATION: open a PENDING claim, not a fact ────────────────
   // Twilio's response says "queued". Recording that as sent-and-done is what left

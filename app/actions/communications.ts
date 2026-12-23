@@ -67,6 +67,7 @@ export async function sendSMS(params: {
     to: contact.phone,
     message: params.message,
     brokerageId: contact.brokerage_id,
+    userId: seat.userId, // the presser's own line, not the contact's agent's (TR2b)
     agentId: contact.agent_id ?? undefined,
     systemSource: "communications",
     channelPurpose: "conversation", // D11 (157R.1): a person-composed one-to-one text

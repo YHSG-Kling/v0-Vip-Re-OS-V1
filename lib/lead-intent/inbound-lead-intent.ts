@@ -207,10 +207,8 @@ export async function evaluateInboundLeadSignal(
       .eq("brokerage_id", signal.brokerageId)
       .maybeSingle()
 
-    if (leadError) {
-      return { outcome: "skipped", reason: "lead_read_refused", error: leadError.message }
-    }
-    if (!lead) {
+    // A REFUSED read (TR2b) is not an early return: the message is recorded, a stop still binds, and it is held for a person.
+    if (!leadError && !lead) {
       return { outcome: "skipped", reason: "lead_not_found" }
     }
 
@@ -249,6 +247,11 @@ export async function evaluateInboundLeadSignal(
         optOutChannels: applied.channelsSuppressed,
         reason: applied.globalDNC ? "global_dnc" : "channel_opt_out",
       }
+    }
+
+    if (leadError || !lead) {
+      await holdUnreadLead(signal, body, `the lead's record could not be read (${leadError?.message ?? "no row"})`)
+      return { outcome: "held_for_review", reason: "lead_read_refused", error: leadError?.message }
     }
 
     if (optOut.isOptOut) {
@@ -375,11 +378,30 @@ export async function evaluateInboundLeadSignal(
     // A provider webhook must never 500 on us — a non-2xx makes it retry the
     // whole delivery, and a retry storm loses every other message behind it.
     console.error("[inbound-lead-intent] evaluation failed:", err)
+    // A message nobody judged (TR2b): a person gets it, as at the email door.
+    const text = (signal.body ?? "").trim()
+    if (text) await holdUnreadLead(signal, text, `the message could not be evaluated (${err instanceof Error ? err.message.slice(0, 300) : "evaluation failed"})`)
     return {
       outcome: "skipped",
       reason: "unexpected_error",
       error: err instanceof Error ? err.message : "evaluation failed",
     }
+  }
+}
+
+/** The SMS / mail door's hold when it has no lead row in hand. Never throws. A lead the tenant does not have is not held. */
+async function holdUnreadLead(signal: InboundLeadSignal, body: string, why: string): Promise<void> {
+  try {
+    const svc = createServiceClient()
+    const { data: lead, error } = await svc.from("leads").select("agent_id, contact_id").eq("id", signal.leadId).eq("brokerage_id", signal.brokerageId).maybeSingle()
+    if (!error && !lead) return
+    const transport = signal.channel.replace("_", " ")
+    await holdInboundForPerson(svc, {
+      lead: { id: signal.leadId, brokerage_id: signal.brokerageId, agent_id: lead?.agent_id ?? null, contact_id: lead?.contact_id ?? null },
+      from: `their ${transport} message`, subject: `Inbound ${transport}`, body, why, writeActivity: true, titleWhy: "(it could not be evaluated)",
+    })
+  } catch (e) {
+    console.error(`[inbound-lead-intent] the hold for lead ${signal.leadId} failed:`, e instanceof Error ? e.message : e)
   }
 }
 
@@ -418,14 +440,28 @@ export async function holdInboundForPerson(
   }
   const { createHash } = await import("node:crypto")
   const messageTag = `inbound_held:${leadId}:${createHash("sha256").update(`${p.subject}\n${p.body}`).digest("hex").slice(0, 16)}`
+  // tasks.assigned_to_agent_id is NOT NULL: a lead with no agent (or one that could not be read) goes to the brokerage's admins.
+  if (!lead.agent_id) {
+    const { data: unread, error: unreadErr } = await supabase.from("notifications").select("id")
+      .eq("brokerage_id", lead.brokerage_id).eq("type", "isa_inbound_held").eq("entity_id", leadId).eq("is_read", false).ilike("body", `%${messageTag}%`).limit(1)
+    if (!unreadErr && Array.isArray(unread) && unread.length > 0) return
+    const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
+    const told = await notifyBrokerageAdmins(supabase, lead.brokerage_id, {
+      type: "isa_inbound_held", title: "Read and answer a held inbound reply", entityType: "lead", entityId: leadId, priority: "high",
+      body: `[${messageTag}] Held for a person: ${p.why.slice(0, 120)}. From ${p.from}: ${p.body.slice(0, 200)}`,
+    })
+    if (told === 0) console.error(`[inbound-hold] NOBODY was told about a held message for lead ${leadId}`)
+    return
+  }
+  // Only an OPEN task stands for this message: the same words again after it was closed open a new one.
   const { data: open, error: openErr } = await supabase.from("tasks").select("id")
-    .eq("brokerage_id", lead.brokerage_id).eq("source", "isa_inbound_held").contains("tags", [messageTag]).limit(1)
+    .eq("brokerage_id", lead.brokerage_id).eq("source", "isa_inbound_held").in("status", ["pending", "in_progress"]).contains("tags", [messageTag]).limit(1)
   if (!openErr && Array.isArray(open) && open.length > 0) return
   await sentinelWrite(supabase, supabase.from("tasks").insert({
     brokerage_id: lead.brokerage_id,
     contact_id: lead.contact_id, // contacts.id (leads.contact_id FKs contacts) — null for a lead not yet converted
     assigned_to_agent_id: lead.agent_id, // agents.id
-    assignee_type: lead.agent_id ? "agent" : "brokerage_admin",
+    assignee_type: "agent",
     title: "Read and answer a held inbound reply",
     description: [
       `Held for a person: ${p.why}. Nothing was sent; answer it yourself.`,

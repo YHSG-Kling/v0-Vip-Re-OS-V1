@@ -1033,7 +1033,7 @@ export async function sendReviewRequestService(requestId: string, platform: stri
   const dispatch = await import("@/lib/providers/dispatch")
   const sent = channel === "email"
     ? await dispatch.dispatchEmail({ brokerageId, to: request.contact.email, subject: ask.subject, html: ask.body, text: ask.body, contactId: request.contact_id, agentId: request.agent_id ?? undefined, channelPurpose: "campaign", campaignPurpose: "review_request", systemSource: "review_request", humanApproved: true, ledger })
-    : await dispatch.dispatchSms({ brokerageId, to: request.contact.phone, message: ask.body, contactId: request.contact_id, agentId: request.agent_id ?? undefined, systemSource: "review_request", channelPurpose: "campaign", campaignPurpose: "review_request", humanApproved: true, ledger }) // W158-11 (owner 2026-12-03): campaign purpose review_request — no counsel
+    : await dispatch.dispatchSms({ brokerageId, userId: (await supabase.auth.getUser()).data?.user?.id, to: request.contact.phone, message: ask.body, contactId: request.contact_id, agentId: request.agent_id ?? undefined, systemSource: "review_request", channelPurpose: "campaign", campaignPurpose: "review_request", humanApproved: true, ledger }) // W158-11 (owner 2026-12-03): campaign purpose review_request — no counsel
   if (!sent.success) {
     console.error("[listing-lifecycle] review request send refused:", sent.error)
     return { success: false, error: sent.error ?? "The send gate refused this review request." }
