@@ -41,6 +41,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import type { createServiceClient } from "@/lib/supabase/service"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 import { LISTING_STAGES_AFTER } from "@/lib/enrichment/deal-vocabulary"
+import { isSpherePartner } from "@/lib/contact-types"
 import { PRODUCER_SEAT_ROLES, SEAT_OFF_STATUS } from "@/lib/kernel/tier-role-matrix"
 
 type Svc = ReturnType<typeof createServiceClient>
@@ -252,8 +253,8 @@ export type PartnerCustody = "sphere_partner" | "professional_partner"
  * 'informal' lender is the brokerage's. Never compare the type anywhere else.
  */
 function isSpherePartnerRow(partner: { partner_type: string | null | undefined }): boolean {
-  // The integrator points this at isSpherePartner (lib/contact-types.ts, lane FX-B) once both lanes merge.
-  return partner.partner_type === "sphere"
+  // The platform's one sphere predicate (lib/contact-types.ts isSpherePartner, lane FX-B) — custody asks it, never a literal.
+  return isSpherePartner(partner)
 }
 
 /**

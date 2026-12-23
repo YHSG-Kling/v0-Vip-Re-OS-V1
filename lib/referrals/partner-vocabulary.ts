@@ -18,7 +18,7 @@
  * Verified live against pg_constraint:
  *   referral_partners_partner_type_check   → real_estate_agent | mortgage_broker |
  *     title_company | home_inspector | contractor | insurance_agent | attorney |
- *     property_manager | other
+ *     property_manager | other | sphere (m1591, applied live 2026-12-22)
  *   referral_partners_agreement_type_check → reciprocal | one_way | paid | informal
  *
  * So every "Add Partner" from those two screens raised
@@ -33,6 +33,7 @@
  * matching migration produces a value the database rejects.
  */
 import { VENDOR_CATEGORIES, type VendorCategory } from "@/lib/kernel/vendor-categories" // pure — the promotion's inverse map (lane SP2)
+import { SPHERE_PARTNER_TYPE, SPHERE_PARTNER_WRITTEN_AGREEMENT, isSpherePartner } from "@/lib/contact-types" // pure — THE sphere kind (lane FX-B)
 
 export type ReferralPartnerType =
   | "real_estate_agent"
@@ -44,6 +45,7 @@ export type ReferralPartnerType =
   | "attorney"
   | "property_manager"
   | "other"
+  | typeof SPHERE_PARTNER_TYPE
 
 export type ReferralAgreementType =
   | "reciprocal"
@@ -62,6 +64,10 @@ export const REFERRAL_PARTNER_TYPES: Array<{ value: ReferralPartnerType; label: 
   { value: "attorney",          label: "Attorney" },
   { value: "property_manager",  label: "Property Manager" },
   { value: "other",             label: "Other" },
+  // Lane FX-B (owner: "Add sphere type" — m1591): THE sphere KIND. A friend, family member or neighbor the agent keeps personally;
+  // never a fee, never a paid agreement (referral_partners_sphere_carries_no_money). partnerTypeForCardProfession never returns
+  // it: a card's profession is professional.
+  { value: SPHERE_PARTNER_TYPE,  label: "Sphere of influence — friend, family or neighbor" },
 ]
 
 /**
@@ -95,6 +101,43 @@ export function isReferralPartnerType(v: string): v is ReferralPartnerType {
 
 export function isReferralAgreementType(v: string): v is ReferralAgreementType {
   return REFERRAL_AGREEMENT_TYPES.some((t) => t.value === v)
+}
+
+/**
+ * The agreement values a partner of this type may be offered (lane FX-B). A SPHERE partner has no standing arrangement — only
+ * 'informal' (m1591 refuses 'paid'; a reciprocal or one-way agreement is a business arrangement, not a friendship). Every other
+ * type is offered the whole vocabulary.
+ */
+export function agreementTypesForPartnerType(partnerType: string | null | undefined): Array<{ value: ReferralAgreementType; label: string }> {
+  return isSpherePartner({ partner_type: partnerType ?? null })
+    ? REFERRAL_AGREEMENT_TYPES.filter((a) => a.value === SPHERE_PARTNER_WRITTEN_AGREEMENT)
+    : REFERRAL_AGREEMENT_TYPES
+}
+
+/**
+ * PURE — THE SPHERE CARRIES NO MONEY, said in words BEFORE the database would refuse it (lane FX-B; legal item 3 — a referral fee
+ * goes only to a licensee under a written agreement, RESPA §8 for settlement-service business; the DB backstop is m1591's
+ * referral_partners_sphere_carries_no_money, 23514). Returns the refusal for a sphere partner that would carry a paid / reciprocal /
+ * one-way agreement (the spec: a sphere partner is written with agreement NULL or 'informal'), a commission split or a flat fee;
+ * null when nothing is wrong (and for every other type).
+ */
+export function spherePartnerMoneyRefusal(p: {
+  partnerType: string | null | undefined
+  agreementType?: string | null
+  commissionSplitPercentage?: number | null
+  referralFeeFlat?: number | null
+}): string | null {
+  if (!isSpherePartner({ partner_type: p.partnerType ?? null })) return null
+  const agreement = String(p.agreementType ?? "").trim()
+  // ANY stored split or fee (even 0) — the m1591 CHECK refuses a non-null value on a sphere row, so the words come first.
+  const money = (p.commissionSplitPercentage ?? null) !== null || (p.referralFeeFlat ?? null) !== null
+  if (agreement && agreement !== SPHERE_PARTNER_WRITTEN_AGREEMENT) {
+    return `A sphere-of-influence partner (friend, family or neighbor) has no standing arrangement — "${referralAgreementTypeLabel(agreement)}" is for a professional partner. Nothing was saved.`
+  }
+  if (money) {
+    return "A sphere-of-influence partner (friend, family or neighbor) is never paid a referral fee or a commission split — a fee goes only to a licensed agent under a written agreement. Thank-you gifts are not recorded here. Nothing was saved."
+  }
+  return null
 }
 
 export function referralPartnerTypeLabel(v: string | null | undefined): string {

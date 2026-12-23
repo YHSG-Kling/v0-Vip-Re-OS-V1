@@ -468,8 +468,32 @@ export function lifetimeTypeWriteVerdict(input: {
 // to the store; scripts/wave159-sp-guard.ts holds the census). SPHERE_RELATIONSHIP_TAGS keeps READING it, so a legacy row (live
 // count 0 on 2026-12-22) is never mis-rostered.
 
-/** referral_partners.agreement_type a sphere member with no business is filed under (partner-vocabulary: "Informal — no standing arrangement"). */
-export const SPHERE_PARTNER_AGREEMENT_TYPE = "informal" as const
+// ── THE SPHERE KIND (wave 159 Dec 22, lane FX-B — owner: "Add sphere type", applied live as m1591) ─────────────────────────────
+// A sphere partner is the KIND referral_partners.partner_type 'sphere' — the live CHECK admits it, and the m1591 CHECK
+// referral_partners_sphere_carries_no_money refuses a 'paid' agreement, a commission split or a flat fee on such a row. Every
+// reader and writer that asks "is this partner the agent's personal sphere?" asks `isSpherePartner` below — the per-agent
+// dedupe (lib/referrals/referral-record.ts findPartnerCandidates), the close carry (matchSpherePartner), the stated-intent path
+// (recordSpherePartnerIntent), the Sphere Manager's list (lib/sphere/next-best-actions.ts listSpherePartners), the business card,
+// the partner card (app/dashboard/agent/referrals/page.tsx). agreement_type 'informal' goes back to meaning ONLY "no standing
+// arrangement" for ANY partner; a sphere partner is written with it (it has no arrangement), but nothing reads it as the kind.
+// TOMBSTONE (§1, §6): `SPHERE_PARTNER_AGREEMENT_TYPE = "informal"` stood here and marked a sphere partner by its AGREEMENT — the
+// same value every professional partner may carry ("Informal — no standing arrangement", lib/referrals/partner-vocabulary.ts),
+// so an inspector filed with no arrangement read as the agent's friend. SURVIVOR: SPHERE_PARTNER_TYPE + isSpherePartner, the next
+// lines (lib/contact-types.ts). Live rows to move: 0 (read 2026-12-22 — referral_partners had 0 rows), so no backfill.
+
+/** referral_partners.partner_type of a sphere-of-influence partner (friend, family, neighbor) — THE kind (m1591). */
+export const SPHERE_PARTNER_TYPE = "sphere" as const
+
+/** PURE — THE ONE PREDICATE: is this partner row the agent's personal sphere (partner_type 'sphere')? Fails closed (no row → no). */
+export function isSpherePartner(row: { partner_type?: string | null } | null | undefined): boolean {
+  return String(row?.partner_type ?? "").trim() === SPHERE_PARTNER_TYPE
+}
+
+/** The agreement a sphere partner is written with: none standing ('informal'). Never 'paid', never a fee (m1591). */
+export const SPHERE_PARTNER_WRITTEN_AGREEMENT = "informal" as const
+
+/** The note line a sphere partner who is a real estate agent the person knows carries (the profession; the KIND stays 'sphere'). */
+export const SPHERE_AGENT_YOU_KNOW_NOTE = "An agent you know (a real estate agent) — sphere of influence, not a referral agreement."
 
 /** The relationship tags that, without business evidence, file a person in the partner store instead of the contact book. */
 export const PARTNER_ROUTED_TAGS: readonly string[] = SPHERE_RELATIONSHIP_TAGS
@@ -483,7 +507,10 @@ export interface SphereTagWriteVerdict {
   /** The tags the contact may carry: the ask's other tags, plus 'sphere' only with business evidence. Never 'referral_partner'. */
   contactTags: string[]
   /** File (or find) the person in the partner store — the relationship kept where it belongs. */
-  partner: { kind: "sphere" | "referral_partner"; agreementType: typeof SPHERE_PARTNER_AGREEMENT_TYPE | null } | null
+  partner:
+    | { kind: "sphere"; partnerType: typeof SPHERE_PARTNER_TYPE; agreementType: typeof SPHERE_PARTNER_WRITTEN_AGREEMENT }
+    | { kind: "referral_partner"; partnerType: null; agreementType: null }
+    | null
   /** Only the import row's own words show the close: the contact is kept, Lifetime Customer waits for a recorded close (CV). */
   lifetimeReview: boolean
   /** Said to the person who asked (a form's message, an import's audit line, the partner row's note). */
@@ -522,7 +549,9 @@ export function sphereTagWriteVerdict(input: {
   const verified = (input.current?.lifecycle_state ?? "") === LIFETIME_LIFECYCLE_STATE
     || canonicalContactType(input.current?.contact_type) === LIFETIME_CUSTOMER_TYPE
     || (input.closedDeals ?? 0) > 0
-  const claimed = !verified && !!String(input.rowStatesClose ?? "").trim()
+  // Lane FX-B (review P2-4): an import row's claim is never read for a referral PARTNER ask — a partner's closings are its own
+  // production, not business with us.
+  const claimed = !verified && !relationship.includes("referral_partner") && !!String(input.rowStatesClose ?? "").trim()
   const stated = !verified && !claimed && (CONTACT_INTENTS as readonly string[]).includes(String(input.statedIntent ?? ""))
   const business = verified || claimed || stated
   const typed = (input.type ?? null) !== null
@@ -534,8 +563,8 @@ export function sphereTagWriteVerdict(input: {
   const contact = business || typed || alreadyTyped
   const contactTags = [...tags.filter((t) => !PARTNER_ROUTED_TAGS.includes(t)), ...(sphereAsked && business ? ["sphere"] : [])]
   const partner: SphereTagWriteVerdict["partner"] = partnerAsked
-    ? { kind: "referral_partner", agreementType: null }
-    : sphereAsked && !business ? { kind: "sphere", agreementType: SPHERE_PARTNER_AGREEMENT_TYPE } : null
+    ? { kind: "referral_partner", partnerType: null, agreementType: null }
+    : sphereAsked && !business ? { kind: "sphere", partnerType: SPHERE_PARTNER_TYPE, agreementType: SPHERE_PARTNER_WRITTEN_AGREEMENT } : null
   const reason = !contact
     ? (partnerAsked
         ? "A referral partner is kept in Referral Partners, not in the contact book — no agreement or fee was created from this."
@@ -549,35 +578,94 @@ export function sphereTagWriteVerdict(input: {
   return { applies: true, contact, contactTags, partner, lifetimeReview: claimed && contact, reason }
 }
 
-/** PURE — the referral_partners.partner_type a sphere spelling files under: a known agent / realtor / broker is a real estate agent. */
+/**
+ * PURE — the PROFESSION a sphere spelling names: a known agent / realtor / broker is a real estate agent. Lane FX-B: it no longer
+ * picks the partner_type (a sphere ask always files the KIND SPHERE_PARTNER_TYPE — personal, never a fee); the capture writes it
+ * into the partner's note ("An agent you know"), which the Sphere Manager's list reads back.
+ */
 export function relationshipPartnerType(raw: string | null | undefined): "real_estate_agent" | "other" {
   const key = String(raw ?? "").trim().toLowerCase().replace(/[\s/&-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "")
   return ["agent", "realtor", "real_estate_agent", "broker"].includes(key) ? "real_estate_agent" : "other"
 }
 
-/** Import columns that state a COMPLETED buy or sell (a date) or a count of them. */
-const ROW_CLOSE_DATE_KEYS = ["close_date", "closed_date", "closing_date", "date_closed", "sold_date", "sale_date", "date_sold", "purchase_date", "purchased_date", "date_purchased", "last_close_date", "last_closing_date", "last_closing", "last_sale_date", "last_transaction_date"]
-const ROW_CLOSE_COUNT_KEYS = ["closings", "closed_deals", "deals_closed", "transactions_closed", "closed_transactions", "number_of_closings", "past_transactions", "homes_bought", "homes_sold", "times_bought", "times_sold"]
-const ROW_CLOSE_FLAG_KEYS = ["past_client", "bought_with_us", "sold_with_us", "client_closed"]
-
 /**
- * PURE — the import row's OWN evidence that this person bought or sold with us: a close / sale / purchase date, a closings count
- * above zero, or an explicit past-client flag. Returns the evidence ("Close Date=2024-05-01") or null. A CLAIM, never a type:
- * sphereTagWriteVerdict keeps such a person as a contact flagged for lifetime review, and lane CV's settle step converts them
- * only when a recorded closed transaction in this tenant names them.
+ * WHAT AN IMPORT ROW MAY CLAIM ABOUT BUSINESS WITH US (lane FX-B, review P2-4 — owner: "that would be a contact type lifetime
+ * customer", answering whether past clients an agent CLOSED WITH, imported with a closing date, are contacts). Two signals, BOTH
+ * required: an explicit WITH-US flag (the row says this person was our client) AND a parseable, not-future CLOSING date.
+ * TOMBSTONE (§1): the single key list that stood here read a purchase / last-sale date (public record — anyone's sale) and a
+ * closings / homes-sold count (an agent's OWN production) as "bought or sold with us", so a farm list or a list of agents made
+ * contacts of strangers. Those columns are now NOT_EVIDENCE: kept and named in the row's note (importRowCloseUnproven), never
+ * business on their own.
  */
-export function importRowCloseEvidence(row: Record<string, unknown> | null | undefined): string | null {
-  const no = /^(n|no|none|false|0|n\/a|na|-|never)$/i
+const ROW_WITH_US_FLAG_KEYS = ["past_client", "bought_with_us", "sold_with_us", "client_closed"]
+const ROW_CLOSING_DATE_KEYS = ["close_date", "closed_date", "closing_date", "date_closed", "last_close_date", "last_closing_date", "last_closing"]
+const ROW_PUBLIC_RECORD_DATE_KEYS = ["sold_date", "sale_date", "date_sold", "purchase_date", "purchased_date", "date_purchased", "last_sale_date", "last_transaction_date"]
+const ROW_PRODUCTION_COUNT_KEYS = ["closings", "closed_deals", "deals_closed", "transactions_closed", "closed_transactions", "number_of_closings", "past_transactions", "homes_bought", "homes_sold", "times_bought", "times_sold"]
+const ROW_NO_RE = /^(n|no|none|false|0|n\/a|na|-|never)$/i
+const ROW_YES_RE = /^(y|yes|true|x|1)$/i
+
+/** PURE — a closing-date cell read STRICTLY: YYYY-MM-DD or M/D/YYYY (M/D/YY → 20YY), a real calendar day, 1900 or later, not after
+ *  `now`. Anything else is null (unparseable or future — not evidence). */
+// internal helper — called in-file by importRowCloseEvidence / importRowCloseUnproven (not exported: no other caller)
+function parseImportClosingDate(raw: unknown, now: Date = new Date()): string | null {
+  const t = String(raw ?? "").trim()
+  let y: number, m: number, d: number
+  let hit = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?$/.exec(t)
+  if (hit) { y = +hit[1]; m = +hit[2]; d = +hit[3] } else {
+    hit = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(t)
+    if (!hit) return null
+    m = +hit[1]; d = +hit[2]; y = hit[3].length === 2 ? 2000 + +hit[3] : +hit[3]
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  if (y < 1900 || dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  if (dt.getTime() > today) return null
+  return dt.toISOString().slice(0, 10)
+}
+
+function importRowCells(row: Record<string, unknown> | null | undefined): Array<{ label: string; key: string; text: string }> {
+  const out: Array<{ label: string; key: string; text: string }> = []
   for (const [k, v] of Object.entries(row ?? {})) {
     if (v === null || v === undefined) continue
     const text = String(v).trim()
-    if (!text || no.test(text)) continue
-    const key = k.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")
-    if (ROW_CLOSE_DATE_KEYS.includes(key)) return `${k.trim()}=${text}`
-    if (ROW_CLOSE_COUNT_KEYS.includes(key) && Number(text.replace(/[^0-9.]/g, "")) > 0) return `${k.trim()}=${text}`
-    if (ROW_CLOSE_FLAG_KEYS.includes(key) && /^(y|yes|true|x|1)$/i.test(text)) return `${k.trim()}=${text}`
+    if (!text || ROW_NO_RE.test(text)) continue
+    out.push({ label: k.trim(), key: k.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""), text })
   }
-  return null
+  return out
+}
+
+/**
+ * PURE — the import row's OWN evidence that this person bought or sold WITH US: an explicit with-us flag (Past Client / Bought
+ * With Us / Sold With Us = yes) AND a closing date that parses and is not in the future. Returns the evidence ("Past
+ * Client=Yes; Close Date=2024-05-01") or null. A CLAIM, never a type: sphereTagWriteVerdict keeps such a person as a contact
+ * flagged for lifetime review, and lane CV's settle step converts them only on a recorded close. Never asked for a referral
+ * PARTNER row (the importer and the verdict both refuse it).
+ */
+export function importRowCloseEvidence(row: Record<string, unknown> | null | undefined, now: Date = new Date()): string | null {
+  const cells = importRowCells(row)
+  const flag = cells.find((c) => ROW_WITH_US_FLAG_KEYS.includes(c.key) && ROW_YES_RE.test(c.text))
+  if (!flag) return null
+  const date = cells.find((c) => ROW_CLOSING_DATE_KEYS.includes(c.key) && parseImportClosingDate(c.text, now) !== null)
+  if (!date) return null
+  return `${flag.label}=${flag.text}; ${date.label}=${date.text}`
+}
+
+/**
+ * PURE — what the row SAYS about past deals that is NOT evidence of business with us (preserve and flag, §4): a public-record
+ * sale / purchase date, a production count, a with-us flag with no usable closing date, a closing date with no with-us flag, or
+ * a closing date that does not parse / is in the future. Returns a sentence for the row's note, or null when there is nothing.
+ */
+export function importRowCloseUnproven(row: Record<string, unknown> | null | undefined, now: Date = new Date()): string | null {
+  if (importRowCloseEvidence(row, now)) return null
+  const cells = importRowCells(row)
+  const seen: string[] = []
+  for (const c of cells) {
+    if (ROW_PUBLIC_RECORD_DATE_KEYS.includes(c.key)) seen.push(`${c.label}=${c.text} (a sale on public record, not a deal with you)`)
+    else if (ROW_PRODUCTION_COUNT_KEYS.includes(c.key) && Number(c.text.replace(/[^0-9.]/g, "")) > 0) seen.push(`${c.label}=${c.text} (someone's own production, not a deal with you)`)
+    else if (ROW_CLOSING_DATE_KEYS.includes(c.key)) seen.push(parseImportClosingDate(c.text, now) ? `${c.label}=${c.text} (no Past Client / Bought With Us / Sold With Us flag on the row)` : `${c.label}=${c.text} (not a usable date, or in the future)`)
+    else if (ROW_WITH_US_FLAG_KEYS.includes(c.key) && ROW_YES_RE.test(c.text)) seen.push(`${c.label}=${c.text} (no usable closing date on the row)`)
+  }
+  return seen.length ? `Not taken as business with you — kept for review: ${seen.join("; ")}.` : null
 }
 
 /**

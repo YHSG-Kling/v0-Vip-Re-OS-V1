@@ -23,7 +23,7 @@
  * sent to anyone; what actually goes to a client is decided by the follow-up arbiter (lib/ai-isa/followup-arbiter.ts).
  */
 import { createServiceClient } from "@/lib/supabase/service"
-import { SPHERE_MANAGER_ROSTER, SPHERE_PARTNER_AGREEMENT_TYPE, contactRosterOrFilter } from "@/lib/contact-types"
+import { SPHERE_MANAGER_ROSTER, SPHERE_PARTNER_TYPE, SPHERE_AGENT_YOU_KNOW_NOTE, contactRosterOrFilter } from "@/lib/contact-types"
 import { loadFollowupPolicy, type FollowupPolicy } from "@/lib/ai-isa/followup-policy"
 
 type Svc = ReturnType<typeof createServiceClient>
@@ -181,7 +181,7 @@ export async function rankSphereActions(
 /**
  * SPHERE PARTNERS — NOT CONTACTS (wave 159 Dec 22, lane SP — owner: "sphere is only a contact if they buy or sell with us,
  * otherwise they are a partner"). A sphere member with no business lives in the partner store (public.referral_partners,
- * agreement 'informal' — lib/contact-types.ts SPHERE_PARTNER_AGREEMENT_TYPE), never on the contact book, so rankSphereActions
+ * partner_type 'sphere' — lib/contact-types.ts SPHERE_PARTNER_TYPE / isSpherePartner, lane FX-B), never on the contact book, so rankSphereActions
  * above (a CONTACTS read) cannot see them and no contact or lead count includes them. The Sphere Manager still keeps in touch:
  * this reader selects them EXPLICITLY from the partner store, tenant-pinned (and agent-scoped when an agent asks), longest
  * untouched first. Its rows carry a partnerId, never a contactId — a consumer cannot mistake one for a contact. A refused read
@@ -199,17 +199,18 @@ export async function listSpherePartners(
   svc: Pick<Svc, "from">,
   input: { brokerageId: string; agentId?: string | null; limit?: number },
 ): Promise<SpherePartnerTouch[]> {
-  let q = svc.from("referral_partners").select("id, partner_name, partner_type, updated_at, created_at")
-    .eq("brokerage_id", input.brokerageId).eq("active", true).eq("agreement_type", SPHERE_PARTNER_AGREEMENT_TYPE)
+  let q = svc.from("referral_partners").select("id, partner_name, partner_type, notes, updated_at, created_at")
+    .eq("brokerage_id", input.brokerageId).eq("active", true).eq("partner_type", SPHERE_PARTNER_TYPE)
   if (input.agentId) q = q.eq("agent_id", input.agentId)
   const { data, error } = await q.order("updated_at", { ascending: true }).limit(input.limit ?? 6)
   if (error) throw new Error(`Sphere partners could not be read: ${error.message}`)
-  return ((data ?? []) as Array<{ id: string; partner_name?: string | null; partner_type?: string | null; updated_at?: string | null; created_at?: string | null }>).map((p) => {
+  return ((data ?? []) as Array<{ id: string; partner_name?: string | null; partner_type?: string | null; notes?: string | null; updated_at?: string | null; created_at?: string | null }>).map((p) => {
     const d = days(p.updated_at ?? p.created_at ?? null)
     return {
       partnerId: p.id,
       name: String(p.partner_name ?? "").trim() || "Sphere partner",
-      why: `${p.partner_type === "real_estate_agent" ? "An agent you know" : "Someone you know"} — a sphere partner, not a client${d < 9999 ? `; last updated ${d === 0 ? "today" : `${d}d ago`}` : ""}.`,
+      // The KIND is 'sphere' for every row here; an agent the person knows is said by the note the capture writes (lane FX-B).
+      why: `${String(p.notes ?? "").includes(SPHERE_AGENT_YOU_KNOW_NOTE) ? "An agent you know" : "Someone you know"} — a sphere partner, not a client${d < 9999 ? `; last updated ${d === 0 ? "today" : `${d}d ago`}` : ""}.`,
       action: "Stay in touch, no pitch. They become a contact when they buy or sell with you.",
     }
   })

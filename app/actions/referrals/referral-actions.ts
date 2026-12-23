@@ -8,6 +8,7 @@ import { insertReferralPartner, recordReferral, recordSpherePartnerIntent } from
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
+import { resolveTenantAdmin } from "@/lib/auth/resolve-user-role" // lane FX-B (P2-3): the keeping agent or a tenant admin
 import {
   DEFAULT_REFERRAL_STATUS,
   isReferralStatus,
@@ -22,7 +23,9 @@ import {
   REFERRAL_AGREEMENT_TYPES,
   referralPartnerTypeLabel,
   vendorCategoriesForPartnerType,
+  spherePartnerMoneyRefusal,
 } from "@/lib/referrals/partner-vocabulary"
+import { isSpherePartner } from "@/lib/contact-types" // lane FX-B: THE sphere kind (partner_type 'sphere')
 import { VENDOR_CATEGORY_LABELS } from "@/lib/kernel/vendor-categories"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
@@ -536,6 +539,14 @@ export async function createPartner(params: CreatePartnerParams): Promise<{ id: 
     )
   }
 
+  // THE SPHERE CARRIES NO MONEY (lane FX-B; owner "Add sphere type", m1591): a friend, family member or neighbor is never paid
+  // a referral fee or a split and has no standing arrangement — refused in words here, before the CHECK would refuse the row.
+  const sphereMoney = spherePartnerMoneyRefusal({
+    partnerType: params.partnerType, agreementType: params.agreementType,
+    commissionSplitPercentage: params.commissionSplitPercentage ?? null, referralFeeFlat: params.referralFeeFlat ?? null,
+  })
+  if (sphereMoney) throw new Error(sphereMoney)
+
   // RESPA GATE — the platform structurally blocks a referral/kickback fee against a settlement-service
   // partner (lender, title, attorney, appraiser, inspector, surveyor). The refusal is recorded on the
   // immutable compliance ledger; the agent sees the RESPA kickback notice, not a generic error.
@@ -727,21 +738,55 @@ export type PartnerActionResult = {
   /** promotePartnerToVendor: several vendor categories fit this partner type — staff choose one (nothing was created). */
   chooseCategory?: Array<{ value: string; label: string }>
   recruitId?: string | null
+  /** addPartnerToRecruiting (lane FX-B, P3-3): same-named recruits a NAME alone cannot link — for staff to confirm; nothing was added. */
+  recruitCandidates?: string[]
   contactId?: string | null
 }
 
-type PartnerSeat = { ok: true; userId: string; brokerageId: string; agentId: string | null } | { ok: false; error: string }
+type PartnerSeat = { ok: true; userId: string; brokerageId: string; agentId: string | null; userType: string | null } | { ok: false; error: string }
 async function partnerStaffSeat(): Promise<PartnerSeat> {
   const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId) return { ok: false, error: "Sign in with a staff account to manage partners." }
   if (!ctx.brokerageId) return { ok: false, error: "Partners are managed by brokerage staff. Sign in with a staff account." }
-  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? null }
+  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? null, userType: ctx.userType ?? null }
 }
 
-type PartnerRecord = { id: string; agent_id: string | null; partner_name: string | null; company_name: string | null; email: string | null; phone: string | null; partner_type: string | null; agreement_type: string | null; vendor_id: string | null; user_id: string | null; active: boolean | null; notes: string | null }
+/**
+ * WHO MAY ACT ON A PARTNER (lane FX-B, review P2-3): the agent who KEEPS it (referral_partners.agent_id = the session's agent), or
+ * a tenant admin — TENANT_ADMIN_USER_TYPES by users.user_type or by a role grant pinned to THIS tenant (resolveTenantAdmin, the
+ * rule RLS reads). Any other staff seat in the tenant is refused in words. Asked BEFORE the service client writes anything; a grant
+ * read the database refused fails CLOSED (refused, never "not an admin, so…" nor "nobody checked, so fine"). Returns null = allowed.
+ */
+async function partnerActorRefusal(db: ReturnType<typeof createServiceClient>, seat: Extract<PartnerSeat, { ok: true }>, partner: Pick<PartnerRecord, "agent_id">, nothing: string): Promise<string | null> {
+  if (seat.agentId && partner.agent_id && partner.agent_id === seat.agentId) return null
+  const admin = await resolveTenantAdmin(db, seat.userId, { user_type: seat.userType, brokerage_id: seat.brokerageId })
+  if (!admin.ok) return `Your authority over this partner could not be checked (${admin.error}) — ${nothing}`
+  if (admin.isTenantAdmin) return null
+  return `Only the agent who keeps this partner, or a brokerage admin, can do this — ${nothing}`
+}
+
+/**
+ * RESPA ON A PARTNER'S STANDING FEE (lane FX-B, review P2-1): a partner already carrying a flat referral fee or a commission split,
+ * moved onto a settlement-service type (retyped) or a settlement-service vendor category (promoted), would carry the fee onto a
+ * settlement service — the kickback createPartner's gate refuses at the door. The SAME gate (guardVendorReferralFee — the block is
+ * recorded on the compliance ledger) judges the NEW type / category against the STORED fee columns. Returns the refusal, or null.
+ */
+async function partnerFeeRespaRefusal(db: ReturnType<typeof createServiceClient>, seat: Extract<PartnerSeat, { ok: true }>, partner: PartnerRecord, category: string): Promise<string | null> {
+  const hasFee = (partner.referral_fee_flat ?? 0) > 0 || (partner.commission_split_percentage ?? 0) > 0
+  if (!hasFee) return null
+  const { guardVendorReferralFee, respaKickbackNotice } = await import("@/lib/compliance/vendor-respa")
+  const verdict = await guardVendorReferralFee(db, {
+    brokerageId: seat.brokerageId, actorUserId: seat.userId, actorRole: seat.userType || "agent", category,
+    partnerName: partner.partner_name, hasFee,
+    feeType: (partner.referral_fee_flat ?? 0) > 0 ? "flat_referral_fee" : "commission_split",
+  })
+  return verdict.allowed ? null : `${verdict.reason ?? "Referral fee not permitted."}\n\n${respaKickbackNotice()}`
+}
+
+type PartnerRecord = { id: string; agent_id: string | null; partner_name: string | null; company_name: string | null; email: string | null; phone: string | null; partner_type: string | null; agreement_type: string | null; vendor_id: string | null; user_id: string | null; active: boolean | null; notes: string | null; commission_split_percentage: number | null; referral_fee_flat: number | null }
 async function readTenantPartner(db: ReturnType<typeof createServiceClient>, brokerageId: string, partnerId: string): Promise<{ partner: PartnerRecord | null; error: string | null }> {
   const { data, error } = await db.from("referral_partners")
-    .select("id, agent_id, partner_name, company_name, email, phone, partner_type, agreement_type, vendor_id, user_id, active, notes")
+    .select("id, agent_id, partner_name, company_name, email, phone, partner_type, agreement_type, vendor_id, user_id, active, notes, commission_split_percentage, referral_fee_flat")
     .eq("id", partnerId).eq("brokerage_id", brokerageId).maybeSingle()
   if (error) return { partner: null, error: `The partner could not be read (${error.message}) — nothing changed.` }
   return { partner: (data ?? null) as PartnerRecord | null, error: null }
@@ -763,7 +808,10 @@ export async function promotePartnerToVendor(input: { partnerId: string; categor
   if (read.error) return { success: false, error: read.error }
   const partner = read.partner
   if (!partner) return { success: false, error: "That partner is not in your brokerage — no vendor was created." }
+  const notAllowed = await partnerActorRefusal(db, seat, partner, "no vendor was created.")
+  if (notAllowed) return { success: false, error: notAllowed }
   if (partner.vendor_id) return { success: false, alreadyLinked: true, vendorId: partner.vendor_id, error: "This partner is already a vendor — no second vendor was created." }
+  if (isSpherePartner(partner)) return { success: false, error: "A sphere-of-influence partner (friend, family or neighbor) is not a business — there is no vendor to create. If they run one, add it as its own partner. No vendor was created." }
   const candidates = vendorCategoriesForPartnerType(partner.partner_type)
   if (candidates.length === 0) {
     return {
@@ -781,6 +829,8 @@ export async function promotePartnerToVendor(input: { partnerId: string; categor
   if (!(candidates as readonly string[]).includes(category)) {
     return { success: false, error: `"${category}" is not a vendor category for a ${referralPartnerTypeLabel(partner.partner_type)} — choose one of: ${candidates.map((c) => VENDOR_CATEGORY_LABELS[c]).join(", ")}. Nothing was created.` }
   }
+  const respa = await partnerFeeRespaRefusal(db, seat, partner, category)
+  if (respa) return { success: false, error: respa }
   const name = String(partner.company_name ?? "").trim() || String(partner.partner_name ?? "").trim()
   if (!name) return { success: false, error: "This partner has no name or company to list as a vendor — nothing was created." }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -814,9 +864,33 @@ export async function addPartnerToRecruiting(input: { partnerId: string }): Prom
   if (read.error) return { success: false, error: read.error }
   const partner = read.partner
   if (!partner) return { success: false, error: "That partner is not in your brokerage — nothing was added to recruiting." }
+  const notAllowed = await partnerActorRefusal(db, seat, partner, "nothing was added to recruiting.")
+  if (notAllowed) return { success: false, error: notAllowed }
   if (partner.partner_type !== "real_estate_agent") return { success: false, error: `Only a real estate agent partner can be recruited — this partner is a ${referralPartnerTypeLabel(partner.partner_type)}. Nothing was added.` }
   if (partner.user_id) return { success: false, error: "This partner is already a user of the platform — nothing was added to recruiting." }
   const parts = String(partner.partner_name ?? "").trim().split(/\s+/).filter(Boolean)
+  // A NAME ALONE NEVER LINKS TWO PEOPLE (lane FX-B, review P3-3 — §6). With no email, the intake's dedupe (readRecruitIntake)
+  // matches on first + last name only and would link this partner to whichever same-named recruit it found — a declined one
+  // included — and report success. So, before anything is written: a same-named recruit links only when its PHONE matches too
+  // (exactly one such row); otherwise the candidates are offered for staff to confirm and nothing is added.
+  if (!String(partner.email ?? "").trim() && parts.length >= 2) {
+    const exact = (v: string) => v.replace(/[\\%_]/g, (c) => `\\${c}`)
+    const { data: named, error: namedErr } = await db.from("recruits").select("id, phone").eq("brokerage_id", seat.brokerageId)
+      .ilike("first_name", exact(parts[0])).ilike("last_name", exact(parts.slice(1).join(" "))).limit(20)
+    if (namedErr) return { success: false, error: `The recruiting pipeline could not be checked for this person (${namedErr.message}) — nothing was added.` }
+    const sameName = (named ?? []) as Array<{ id: string; phone: string | null }>
+    if (sameName.length > 0) {
+      const digits = (v: string | null | undefined) => String(v ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "")
+      const mine = digits(partner.phone)
+      const byPhone = mine ? sameName.filter((r) => digits(r.phone) === mine) : []
+      if (!(sameName.length === 1 && byPhone.length === 1)) {
+        return {
+          success: false, recruitCandidates: sameName.map((r) => r.id),
+          error: `${sameName.length === 1 ? "A recruit" : `${sameName.length} recruits`} named ${parts.join(" ")} ${sameName.length === 1 ? "is" : "are"} already in recruiting, and this partner has no email${mine ? " and no matching phone" : " or phone"} — a name alone never links two people. Confirm in Recruiting whether it is the same person; nothing was added.`,
+        }
+      }
+    }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const act = async (): Promise<PartnerActionResult> => {
     const { processRawRecruit } = await import("@/lib/recruit-pipeline/recruit-processor")
@@ -865,7 +939,14 @@ export async function recordSpherePartnerIntentAction(input: { partnerId: string
   const seat = await partnerStaffSeat()
   if (!seat.ok) return { success: false, error: seat.error }
   const channel = input?.inquiryChannel === "sms" || input?.inquiryChannel === "voice" || input?.inquiryChannel === "email" ? input.inquiryChannel : null
-  const r = await recordSpherePartnerIntent(createServiceClient() as never, {
+  const db = createServiceClient()
+  // The partner, read in the SESSION's tenant, then WHO may act (lane FX-B, review P2-3) — before the workflow writes anything.
+  const read = await readTenantPartner(db, seat.brokerageId, String(input?.partnerId ?? ""))
+  if (read.error) return { success: false, error: read.error }
+  if (!read.partner) return { success: false, error: "That partner is not in this brokerage — nothing recorded." }
+  const notAllowed = await partnerActorRefusal(db, seat, read.partner, "nothing recorded.")
+  if (notAllowed) return { success: false, error: notAllowed }
+  const r = await recordSpherePartnerIntent(db as never, {
     brokerageId: seat.brokerageId, partnerId: String(input?.partnerId ?? ""), intent: String(input?.intent ?? ""),
     enteredByUserId: seat.userId, inquiryChannel: channel,
   })
@@ -895,6 +976,19 @@ export async function updatePartner(input: { partnerId: string; partnerType?: st
   const read = await readTenantPartner(db, seat.brokerageId, String(input?.partnerId ?? ""))
   if (read.error) throw new Error(read.error)
   if (!read.partner || read.partner.agent_id !== seat.agentId) throw new Error("That partner is not one of yours in this brokerage — nothing changed.")
+  // THE SPHERE CARRIES NO MONEY (lane FX-B): retyping a partner that carries a fee or a split into the sphere, or giving a sphere
+  // partner a standing agreement, is refused in words before the CHECK (m1591) would refuse the row.
+  const sphereMoney = spherePartnerMoneyRefusal({
+    partnerType: (patch.partner_type as string | undefined) ?? read.partner.partner_type,
+    agreementType: (patch.agreement_type as string | undefined) ?? read.partner.agreement_type,
+    commissionSplitPercentage: read.partner.commission_split_percentage, referralFeeFlat: read.partner.referral_fee_flat,
+  })
+  if (sphereMoney) throw new Error(sphereMoney)
+  // RESPA (lane FX-B, review P2-1): a retype onto a settlement-service type is judged against the fee the partner already carries.
+  if (patch.partner_type && patch.partner_type !== read.partner.partner_type) {
+    const respa = await partnerFeeRespaRefusal(db, seat, read.partner, patch.partner_type as string)
+    if (respa) throw new Error(respa)
+  }
   const note = String(input?.notes ?? "").trim()
   if (note) patch.notes = [read.partner.notes, note].filter(Boolean).join("\n")
   if (Object.keys(patch).length === 0) return { id: read.partner.id }
