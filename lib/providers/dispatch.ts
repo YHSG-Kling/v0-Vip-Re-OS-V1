@@ -613,9 +613,10 @@ interface DispatchResult {
 // failure, module-load error — the send PROCEEDS and the failure is ledgered via
 // recordSelfHeal. A broken budget system must never silence a consented client
 // communication; only an AFFIRMATIVE over-ceiling verdict blocks.
-async function vendorBudgetPreflight(args: {
+export async function vendorBudgetPreflight(args: {
   brokerageId: string
-  channel: "email" | "sms" | "direct_mail"
+  /** voice_drop: lib/voicedrop/orchestrate-voicedrop-send.ts asks THIS pre-flight before it synthesizes or places a drop (ruling 27). */
+  channel: "email" | "sms" | "direct_mail" | "voice_drop"
   vendorKey: string
   /** Estimated USD cost of this send — keep in lockstep with the metered figure below. */
   addCost: number

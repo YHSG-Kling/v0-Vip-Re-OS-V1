@@ -2075,6 +2075,11 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
                   <button type="button" disabled={pending} onClick={recordRoutine} className={`${AC_BUTTON} mt-2 bg-primary text-primary-foreground`}>Grant a standing policy for routine AI ISA messages</button>
                 </>
               ) : null}
+              {/* Ruling 27 (2026-12-23): voice drops joined the routine grant. A grant recorded before then is not widened, so a
+                  covered tenant is told what its own grants leave out. */}
+              {routineCovered && !grants.some((g) => g.inForce && g.purposes.includes("ai_isa") && g.channels.includes("voice_drop")) ? (
+                <p className="mt-1 text-xs text-muted-foreground">Your grant in force does not include voice drops, so the AI ISA&apos;s voice drops are held for a person. To allow them, record a grant below that names voice drop.</p>
+              ) : null}
             </div>
           ) : null}
           {grants.length ? (

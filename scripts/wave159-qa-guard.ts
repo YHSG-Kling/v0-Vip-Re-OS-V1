@@ -1115,7 +1115,8 @@ async function main() {
     const own1 = ctlFor ? ((await quiet(() => ctlFor(Q.mem, { userId: U.OWN, brokerageId: BA }))).r as any) : null
     const offerAfter = Controls && own1?.ok ? plainText(renderToStaticMarkup(React.createElement(Controls, { ...own1, routineGrant: own1.routineGrant }))) : ""
     check("QZ03 POSITIVE the one-click \"grant a standing policy for routine AI ISA messages\" is offered to a seat that may sign it; the click records a REAL grant through the door — its purpose, channels, clients, end, signer and a ledger receipt — and the offer then says the messages are covered",
-      /Grant a standing policy for routine AI ISA messages/.test(offerOwn) && /email, text message and client portal, to buyer clients and seller clients, up to 50 a day, for 90 days/.test(offerOwn) &&
+      /Grant a standing policy for routine AI ISA messages/.test(offerOwn) && /email, text message, client portal and voice drop, to buyer clients and seller clients, up to 50 a day, for 90 days/.test(offerOwn) &&
+        storedGrant?.channels?.includes("voice_drop") && !storedGrant?.channels?.includes("ai_call") &&
         (click.r as any)?.ok === true && storedGrant?.purposes?.includes("ai_isa") && storedGrant?.signed_by === U.OWN && Date.parse(storedGrant?.expires_at) > Date.now() && receipt?.status === "executed" &&
         own1?.routineCovered === true && /already covers the AI ISA's own messages/.test(offerAfter) && !/Grant a standing policy/.test(offerAfter),
       { offered: /Grant a standing policy/.test(offerOwn), click: (click.r as any)?.ok ?? errOf(click), grant: storedGrant ? { purposes: storedGrant.purposes, channels: storedGrant.channels, signer: rowOf("users", storedGrant.signed_by)?.first_name } : null, receipt: receipt?.status, covered: own1?.routineCovered })
