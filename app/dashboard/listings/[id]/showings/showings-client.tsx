@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition, type ReactNode } from "react"
+import { useEffect, useState, useTransition, type ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -9,11 +9,12 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import ShowingRequestsPanel from "@/app/components/dashboard/listings/showings/showing-requests-panel"
-import ConfirmedShowingsList from "@/app/components/dashboard/listings/showings/confirmed-showings-list"
+import ConfirmedShowingsList, { ShowingContactPicker, type ShowingContact } from "@/app/components/dashboard/listings/showings/confirmed-showings-list"
 import FeedbackSummaryPanel from "@/app/components/dashboard/listings/showings/feedback-summary-panel"
 import Link from "next/link" // for ShowingIntelligenceCard, defined below (ShowingTimeBanner is defined below too — wave 159 QZ lane FK)
 import { syncShowingTimeShowings } from "@/app/actions/seller-showings"
 import { createShowing } from "@/app/actions/showings"
+import { getContacts } from "@/app/actions/contacts"
 import { toast } from "sonner"
 import { AI_OFF_SUPPORT_HREF, aiOffNotice } from "@/lib/ai/ai-error" // the ONE AI-off sentence and help route (CLAUDE.md §6)
 
@@ -53,21 +54,42 @@ export default function ShowingsClient({
   const [showings, setShowings] = useState(initialShowings)
   const [isSyncing, startSync] = useTransition()
   const [scheduleOpen, setScheduleOpen] = useState(false)
-  const [contactId, setContactId] = useState("")
+  const [contact, setContact] = useState<ShowingContact | null>(null)
+  const [contactQuery, setContactQuery] = useState("")
+  const [contacts, setContacts] = useState<ShowingContact[] | null>(null)
+  const [contactsError, setContactsError] = useState<string | null>(null)
   const [scheduleDate, setScheduleDate] = useState("")
   const [scheduleTime, setScheduleTime] = useState("")
   const [isScheduling, startSchedule] = useTransition()
 
   const fullAddress = [listing.address, listing.city, listing.state].filter(Boolean).join(", ")
 
+  // The contact list, read while the dialog is open (searched on the server, so it is not capped to the first page).
+  useEffect(() => {
+    if (!scheduleOpen) return
+    let stale = false
+    const refused = (m?: string) => { if (!stale) { setContactsError(m || "please try again."); setContacts([]) } }
+    const timer = setTimeout(() => {
+      getContacts({ search: contactQuery, limit: 25 })
+        .then(res => {
+          if (stale) return
+          if (!res.success) return refused(res.error)
+          setContactsError(null)
+          setContacts(res.contacts as ShowingContact[])
+        })
+        .catch(e => refused(e instanceof Error ? e.message : undefined))
+    }, 250)
+    return () => { stale = true; clearTimeout(timer) }
+  }, [scheduleOpen, contactQuery])
+
   function handleScheduleShowing() {
-    if (!contactId || !scheduleDate || !scheduleTime) {
+    if (!contact || !scheduleDate || !scheduleTime) {
       toast.error("Please fill in all fields")
       return
     }
     startSchedule(async () => {
       const result = await createShowing({
-        contactId,
+        contactId: contact.id,
         propertyId: listing.id,
         propertyAddress: fullAddress,
         scheduledDate: scheduleDate,
@@ -77,7 +99,8 @@ export default function ShowingsClient({
       if (result.success) {
         toast.success("Showing scheduled")
         setScheduleOpen(false)
-        setContactId("")
+        setContact(null)
+        setContactQuery("")
         setScheduleDate("")
         setScheduleTime("")
       } else {
@@ -107,15 +130,7 @@ export default function ShowingsClient({
             <DialogTitle>Schedule Showing</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="contact-id">Buyer Contact ID</Label>
-              <Input
-                id="contact-id"
-                placeholder="Contact UUID..."
-                value={contactId}
-                onChange={e => setContactId(e.target.value)}
-              />
-            </div>
+            <ShowingContactPicker contacts={contacts} error={contactsError} query={contactQuery} selected={contact} onQuery={setContactQuery} onSelect={setContact} />
             <div className="space-y-1.5">
               <Label htmlFor="sched-date">Date</Label>
               <Input

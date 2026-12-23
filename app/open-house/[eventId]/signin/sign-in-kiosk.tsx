@@ -313,7 +313,8 @@ export function SignInKiosk({ event }: Props) {
             </Button>
 
             <p className="text-center text-xs text-muted-foreground leading-relaxed">
-              Your info is kept private and used only by {agentName}.
+              {/* Leads belong to the brokerage (CLAUDE.md §5): the line names who the record goes to, as the consent does. */}
+              Your details go to {consentPartyName}{agent?.displayName ? ` and its agent ${agent.displayName}` : ""}.
             </p>
           </div>
         )}

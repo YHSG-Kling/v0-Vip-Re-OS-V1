@@ -18,6 +18,7 @@
  * Server-rendered with Organization/RealEstateAgent JSON-LD; indexed by the
  * sitemap + llms.txt so search AND AI search can read the whole storefront.
  */
+import { ASSET_PROMISING_MAGNET_TYPES } from "@/lib/lead-magnets/deliverable-asset"
 import { notFound, permanentRedirect } from "next/navigation"
 import Link from "next/link"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -86,7 +87,7 @@ async function loadSite(slug: string, officeCode: string | null = null) {
     svc.from("lead_capture_forms")
       .select("slug, name, magnet_type")
       .eq("brokerage_id", (b as any).id).eq("is_active", true)
-      .order("submission_count", { ascending: false }).limit(4),
+      .order("submission_count", { ascending: false }).limit(50),
     // C12 (wave 147, lane 147F — ruling 8): the UPCOMING OPEN HOUSES block had no status and no archive filter, so a
     // withdrawn or ARCHIVED listing with a future open-house date was advertised on the public site. Now the shared public
     // predicate + the archive filter, like every public reader.
@@ -109,6 +110,11 @@ async function loadSite(slug: string, officeCode: string | null = null) {
   ])
   if (eventsError) console.warn("[site] upcoming events not read — the block is hidden:", eventsError.message)
   const magnetRows = (magnets ?? []) as any[]
+  // "Free guides" lists guide / report downloads only (wave 159 round QZ, lane SC3b): every active capture form was
+  // listed, the contact form among them. The types are the asset-promising ones (lib/lead-magnets/deliverable-asset.ts)
+  // less the valuation, which has its own block above the list. A generic_form is a contact form, not a guide.
+  const guideTypes: readonly string[] = ASSET_PROMISING_MAGNET_TYPES.filter((t) => t !== "home_valuation")
+  const guides = magnetRows.filter((m) => guideTypes.includes(m.magnet_type)).slice(0, 4)
   const valuationMagnet = magnetRows.find((m) => String(m.magnet_type ?? "").toLowerCase().includes("valuation") || String(m.magnet_type ?? "").toLowerCase().includes("home_value")) ?? null
   // D-ID Express v4 live agent AS AN OPTION on the public website (owner
   // ruling, wave 58) — resolves an active, tenant-configured embed rather
@@ -120,7 +126,7 @@ async function loadSite(slug: string, officeCode: string | null = null) {
   // rail's own published rows, re-classified so a client video never reaches the storefront).
   // Null = no slot rendered: a tenant with no approved public reel gets no empty box.
   const heroVideo = await pickSiteHeroVideo(svc, b.id).catch(() => null)
-  return { b, office, assistantName: (identity as any)?.assistant_name ?? null, listings: listings ?? [], agents: agents ?? [], posts: posts ?? [], magnets: magnetRows, openHouses: openHouses ?? [], events: (eventsError ? [] : events ?? []) as Array<{ id: string; title: string | null; event_type: string | null; event_date: string | null; start_time: string | null; property_address: string | null }>, valuationMagnet, livePublicId: liveEmbed?.publicId ?? null, heroVideo }
+  return { b, office, assistantName: (identity as any)?.assistant_name ?? null, listings: listings ?? [], agents: agents ?? [], posts: posts ?? [], guides, openHouses: openHouses ?? [], events: (eventsError ? [] : events ?? []) as Array<{ id: string; title: string | null; event_type: string | null; event_date: string | null; start_time: string | null; property_address: string | null }>, valuationMagnet, livePublicId: liveEmbed?.publicId ?? null, heroVideo }
 }
 
 export async function generateMetadata({ params, searchParams }: PageProps) {
@@ -146,7 +152,7 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
     notFound()
   }
   if ("officeMissing" in data) notFound()
-  const { b, office, assistantName, listings, agents, posts, magnets, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
+  const { b, office, assistantName, listings, agents, posts, guides, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
   const primary = /^#[0-9a-fA-F]{6}$/.test(b.primary_color ?? "") ? (b.primary_color as string) : "#0F172A"
   const base = siteUrl()
   const pageUrl = `${base}/site/${b.slug}`
@@ -281,7 +287,7 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
       )}
 
       {/* HOME EVALUATION + FREE GUIDES (owner rule) — the site's lead engines */}
-      {(valuationMagnet || magnets.length > 0) && (
+      {(valuationMagnet || guides.length > 0) && (
         <section className="bg-muted/40">
           <div className="container mx-auto px-6 py-16">
             <div className="grid gap-10 lg:grid-cols-2">
@@ -299,11 +305,11 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
                 </a>
               </div>
               )}
-              {magnets.length > 0 && (
+              {guides.length > 0 && (
                 <div>
                   <h2 className="text-lg font-semibold">Free guides</h2>
                   <ul className="mt-3 space-y-2">
-                    {magnets.map((m: any) => (
+                    {guides.map((m: any) => (
                       <li key={m.slug}>
                         <a href={tenantLandingPagePath(b.slug, m.slug)} className="text-sm text-primary hover:underline">{m.name} →</a>
                       </li>
