@@ -508,7 +508,8 @@ export async function loadTeamTermsAsOf(
 //     left the old dated team_members row OPEN, so an open row on team A outlived the move to team B and (rung 2) paid A on every
 //     later deal. A dated row that is OPEN-ENDED (no effective_to), names a team other than the agent's team today, and is the only
 //     thing putting the agent on that team on the deal's date is a HOLD by name — unless another record settles it: the deal's
-//     first calculation names the same team, or the current team's own dated rows show the agent joined it after the deal date.
+//     first calculation names the same team, a recorded team move, or a person's dates. (MN3: the current team's own dated rows
+//     are NOT such a record — a roster row's start is the day it was typed; see resolveTeamOfRecord's rung 2.)
 //   · P1-1 EVERY HOLD NAMES ITS DOOR: a finance admin corrects a membership's start / end dates on Team Members & Splits
 //     (app/dashboard/team/members → app/actions/admin/team-members.ts correctTeamMembershipDates, ledgered), then recalculates.
 //   · P2-1 A RECORD WRITTEN ON NO TEAM READS AS "NO TEAM": lib/kernel/financial.ts createCommissionRecord stamps an explicit
@@ -605,52 +606,78 @@ export async function resolveTeamOfRecord(
   let source: TeamOfRecordSource
   if (stamped) { teamId = stamped.teamId; source = 'commission_record' }
   else if (dated[0]) {
-    // P0-1 (lane MN2; MN2b): the dated row putting the agent on this team on the deal's date names a team that is not the agent's
-    // team TODAY. An OPEN row is the signature of a move that never ended it. An ENDED row is no better on its own (MN2b, review
-    // B P0-1): the Remove button, moveSeatToTeam's next move and m1510 all end a stale row TODAY — long after the agent left — so
-    // its end date still covers every deal in between. Either way the row is held by name unless a record settles it:
-    //   · the deal's first calculation named this team;
-    //   · the current team's own dated rows ALL begin after the deal (MN2b P1-1 — an ENDED current-team row proves nothing);
-    //   · the agent's first recorded team move on or after the deal (team.member.move, lib/kernel/tenant-creation.ts
-    //     moveSeatToTeam — its from_team_id is users.team_id as it read) moved them off THIS team;
-    //   · a person set the row's dates as they stand (team.member.correct_dates, app/actions/admin/team-members.ts).
+    // P0-1 (lane MN2; MN2b; MN3): the dated row putting the agent on this team on the deal's date names a team that is not the
+    // agent's team TODAY. An OPEN row is the signature of a move that never ended it; an ENDED row is no better on its own (MN2b —
+    // the Remove button, moveSeatToTeam's next move and m1510 all end a stale row TODAY, long after the agent left). The row is
+    // held by name unless a RECORD of the agent's history settles it, and a roster row's DATES are never that record (MN3 — review
+    // FIX2 P1-2): moveSeatToTeam writes no roster row, so the new team's row is typed later by hand (addTeamMember stamps
+    // effective_from = the day it is typed) — its start says when the row was typed, not when the agent joined, and "the current
+    // team's rows all begin after the deal" paid the stale team for every deal between the real move and the typing. In order:
+    //   1. the agent's recorded team moves (team.member.move, lib/kernel/tenant-creation.ts moveSeatToTeam — from_team_id is
+    //      users.team_id as it read) and the person's date receipts (team.member.correct_dates) are READ FIRST; a refused read holds;
+    //   2. a PERSON settles it: a receipt that SET this row's end as it stands (MN3 — review FIX2 P2-6: a receipt settles only what
+    //      it changed — re-saving only the START confirms nothing about when the agent left; re-saving both dates unchanged is the
+    //      person confirming them; an OPEN end a person set or confirmed speaks only for deals up to that day, never later ones);
+    //   3. a recorded move that CONTRADICTS this team on the deal's date holds: the first move after the deal was off another team,
+    //      or the last move before it put the agent on another team;
+    //   4. the deal's first calculation named this team;
+    //   5. the agent's first recorded move after the deal was off THIS team (and no earlier move put them elsewhere).
+    // Anything else holds, with the current team's typed start in the finding — never paid to team A on dates alone.
     const inForce = memberRows.filter((m) => m.team_id === dated[0] && isDatedMembership(m) && memberInEffectOn(m, asOf))
     const onlyOpen = inForce.length > 0 && inForce.every((m) => !ymdOrNull(m.effective_to))
     if (current !== dated[0]) {
-      const currentRows = current ? memberRows.filter((m) => m.team_id === current && isDatedMembership(m)) : []
+      if (current === undefined) return hold(`the agent's membership on team ${dated[0]} could not be checked against their team today (${agentErr?.message ?? 'refused'}) — nothing is paid to a team on a guess`)
+      const userId = ((agentRow as { user_id?: string | null } | null)?.user_id) ?? null
+      const rowIds = distinctIds(inForce.map((m) => m.id))
+      type Receipt = { id?: string | null; subject_id?: string | null; status?: string | null; detail?: Record<string, any> | null; created_at?: string | null }
+      const { readRosterPages } = await import('@/lib/kernel/resolve-user-team')
+      const ledger = (action: string) => supabase.from('agent_action_ledger').select('id, subject_id, status, detail, created_at').eq('brokerage_id', context.brokerageId).eq('action', action)
+      const empty = { ok: true as const, rows: [] as Receipt[] }
+      const [moves, corrections] = await Promise.all([
+        userId ? readRosterPages<Receipt>((from, to) => ledger('team.member.move').eq('subject_type', 'user').eq('subject_id', userId).order('id', { ascending: true }).range(from, to)) : Promise.resolve(empty),
+        rowIds.length ? readRosterPages<Receipt>((from, to) => ledger('team.member.correct_dates').eq('status', 'executed').in('subject_id', rowIds).order('id', { ascending: true }).range(from, to)) : Promise.resolve(empty),
+      ])
+      const evErr = !moves.ok ? moves.error : !corrections.ok ? corrections.error : null
+      if (evErr || !moves.ok || !corrections.ok) return hold(`the agent's recorded team moves and membership corrections could not be read (${evErr ?? 'refused'}), so the membership on team ${dated[0]} cannot be checked — nothing is paid to a team on a guess`)
+      const ymd = (v: unknown) => ymdOrNull(v)
+      // 2. A person's receipt settles only what it changed (P2-6).
+      const confirmed = corrections.rows.find((r) => {
+        const row = inForce.find((m) => m.id === r.subject_id); const before = r.detail?.before; const after = r.detail?.after
+        if (!row || !after || !before) return false
+        const endNow = ymd(row.effective_to) ?? null, endSet = ymd(after.effective_to) ?? null, endWas = ymd(before.effective_to) ?? null
+        if (endSet !== endNow) return false
+        const confirmedBoth = (ymd(before.effective_from) ?? null) === (ymd(after.effective_from) ?? null) && endWas === endSet
+        if (endWas === endSet && !confirmedBoth) return false
+        const on = ymd(r.created_at)
+        return endSet !== null || (!!on && asOf <= on)
+      })
+      // 3. The recorded moves around the deal's date — every page read (ordered by id for paging), then put in time order here.
+      const at = (r: Receipt) => Date.parse(String(r.created_at ?? ''))
+      const real = moves.rows.filter((r) => (r.detail?.from_team_id ?? null) !== (r.detail?.to_team_id ?? null) && !!ymd(r.created_at) && Number.isFinite(at(r)))
+        .sort((x, y) => at(x) - at(y) || String(x.id ?? '').localeCompare(String(y.id ?? '')))
+      const firstMove = real.find((r) => (ymd(r.created_at) as string) >= asOf) ?? null
+      const lastBefore = [...real].reverse().find((r) => (ymd(r.created_at) as string) < asOf) ?? null
+      const offOther = firstMove && (firstMove.detail?.from_team_id ?? null) !== dated[0]
+      const intoOther = lastBefore && (lastBefore.detail?.to_team_id ?? null) !== dated[0]
       const settledByCalc = !!firstCalc && firstCalc.teamId === dated[0]
-      const settledByCurrentDates = currentRows.length > 0 && currentRows.every((m) => { const f = ymdOrNull(m.effective_from); return !!f && f > asOf })
-      let settledBy: string | null = settledByCalc ? `is confirmed by the deal's first calculation`
-        : settledByCurrentDates ? `is the only one in force on ${asOf}: their current team's own dates begin after the deal` : null
+      let settledBy: string | null = null
+      if (confirmed) settledBy = `has the dates a person ${ymd(confirmed.detail?.before?.effective_to) === ymd(confirmed.detail?.after?.effective_to) ? 'confirmed' : 'set'} on ${ymd(confirmed.created_at) ?? 'record'} (team.member.correct_dates)`
+      else if (offOther || intoOther) {
+        const why = offOther
+          ? `their first recorded team move after the deal was off ${named((firstMove!.detail?.from_team_id as string | null) ?? null)} (on ${ymd(firstMove!.created_at)}), not team ${dated[0]}`
+          : `their last recorded team move before the deal put them on ${named((lastBefore!.detail?.to_team_id as string | null) ?? null)} (on ${ymd(lastBefore!.created_at)}), not team ${dated[0]}`
+        const span = onlyOpen ? 'has no end date' : `ends on ${distinctIds(inForce.map((m) => ymdOrNull(m.effective_to))).join(', ')}`
+        return hold(`the agent's membership on team ${dated[0]} ${span} and covers ${asOf}, but ${why} — the record contradicts the roster row; nothing is paid to either team until a person settles it: ${TEAM_OF_RECORD_DOOR}`)
+      }
+      else if (settledByCalc) settledBy = `is confirmed by the deal's first calculation`
+      else if (firstMove) settledBy = `is confirmed by their first recorded team move after the deal, off team ${dated[0]} on ${ymd(firstMove.created_at)}`
       if (!settledBy) {
-        if (current === undefined) return hold(`the agent's membership on team ${dated[0]} could not be checked against their team today (${agentErr?.message ?? 'refused'}) — nothing is paid to a team on a guess`)
-        const userId = ((agentRow as { user_id?: string | null } | null)?.user_id) ?? null
-        const rowIds = distinctIds(inForce.map((m) => m.id))
-        const ledger = (action: string) => supabase.from('agent_action_ledger').select('subject_id, status, detail, created_at').eq('brokerage_id', context.brokerageId).eq('action', action)
-        const [moves, corrections] = await Promise.all([
-          userId ? ledger('team.member.move').eq('subject_type', 'user').eq('subject_id', userId).order('created_at', { ascending: true }).limit(500) : Promise.resolve({ data: [], error: null }),
-          rowIds.length ? ledger('team.member.correct_dates').eq('status', 'executed').in('subject_id', rowIds).limit(500) : Promise.resolve({ data: [], error: null }),
-        ])
-        const evErr = moves.error ?? corrections.error
-        if (evErr) return hold(`the agent's recorded team moves and membership corrections could not be read (${evErr.message}), so the membership on team ${dated[0]} cannot be checked — nothing is paid to a team on a guess`)
-        type Receipt = { subject_id?: string | null; status?: string | null; detail?: Record<string, any> | null; created_at?: string | null }
-        const ymd = (v: unknown) => ymdOrNull(v)
-        const confirmed = ((corrections.data ?? []) as Receipt[]).find((r) => {
-          const row = inForce.find((m) => m.id === r.subject_id); const after = r.detail?.after
-          return !!row && !!after && ymd(after.effective_from) === ymd(row.effective_from) && (ymd(after.effective_to) ?? null) === (ymd(row.effective_to) ?? null)
-        })
-        const firstMove = ((moves.data ?? []) as Receipt[]).find((r) => {
-          const on = ymd(r.created_at); const d = r.detail ?? {}
-          return !!on && on >= asOf && (d.from_team_id ?? null) !== (d.to_team_id ?? null)
-        })
-        if (confirmed) settledBy = `has the dates a person set on ${ymd(confirmed.created_at) ?? 'record'} (team.member.correct_dates)`
-        else if (firstMove && (firstMove.detail?.from_team_id ?? null) === dated[0]) settledBy = `is confirmed by their first recorded team move after the deal, off team ${dated[0]} on ${ymd(firstMove.created_at)}`
-        else {
-          const moved = firstMove ? `; their first recorded team move after the deal was off ${named((firstMove.detail?.from_team_id as string | null) ?? null)}, not team ${dated[0]}` : ''
-          if (onlyOpen) return hold(`the agent's membership on team ${dated[0]} has no end date, but the agent is on ${named(current)} today — it may be a row a team move never ended${moved}; nothing is paid to either team until a person settles it: ${TEAM_OF_RECORD_DOOR}`)
-          const ends = distinctIds(inForce.map((m) => ymdOrNull(m.effective_to))).join(', ')
-          return hold(`the agent's membership on team ${dated[0]} ends on ${ends}, but the agent is on ${named(current)} today and no record shows them still on team ${dated[0]} on ${asOf}${moved} — a stale row ended late (Remove, a later move, m1510) still covers the deals after the agent left; nothing is paid to either team until a person settles it: ${TEAM_OF_RECORD_DOOR}`)
-        }
+        const currentRows = current ? memberRows.filter((m) => m.team_id === current && isDatedMembership(m)) : []
+        const typed = distinctIds(currentRows.map((m) => ymdOrNull(m.effective_from)))
+        const roster = typed.length ? `; their row on ${named(current)} begins ${typed.join(', ')}, but a roster row's start is the day it was typed, not the day the agent joined` : ''
+        if (onlyOpen) return hold(`the agent's membership on team ${dated[0]} has no end date, but the agent is on ${named(current)} today — it may be a row a team move never ended, and no recorded move or person's dates show them still on team ${dated[0]} on ${asOf}${roster}; nothing is paid to either team until a person settles it: ${TEAM_OF_RECORD_DOOR}`)
+        const ends = distinctIds(inForce.map((m) => ymdOrNull(m.effective_to))).join(', ')
+        return hold(`the agent's membership on team ${dated[0]} ends on ${ends}, but the agent is on ${named(current)} today and no record shows them still on team ${dated[0]} on ${asOf}${roster} — a stale row ended late (Remove, a later move, m1510) still covers the deals after the agent left; nothing is paid to either team until a person settles it: ${TEAM_OF_RECORD_DOOR}`)
       }
       findings.push(`the agent's ${onlyOpen ? 'open ' : ''}membership on team ${dated[0]} ${settledBy}`)
     }
@@ -695,13 +722,18 @@ export async function resolveTeamOfRecord(
  * answer is built from (lib/commission/settlement-ledger.ts agentDealsTeamOfRecord, which resolves each through
  * resolveTeamOfRecord above). It lives HERE, beside the one resolver, so the settlement graph's module reads no team record of its
  * own (test:wave159-mn QZ12). Tenant-pinned; a refused read is said, never an empty list.
+ * READ TO THE END (lane MN3 — review FIX2 P2-8): one unordered read capped at 1,000 calculation rows (a deal recalculated ten times
+ * is ten rows) dropped an agent's other deals without a word, and the door then said "no deal changes team" over deals it never
+ * saw. Now every page is read, ordered (lib/kernel/resolve-user-team.ts readRosterPages — a refused page refuses the whole read,
+ * and a read past its ceiling refuses in words rather than return part of the list).
  */
 export async function agentCalculatedDealIds(
   supabase: Svc,
   input: { brokerageId: string; agentId: string },
 ): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
-  const { data, error } = await supabase.from('commission_calculations').select('transaction_id')
-    .eq('brokerage_id', input.brokerageId).eq('agent_id', input.agentId).limit(1000)
-  if (error) return { ok: false, error: `commission_calculations_read_refused: ${error.message}` }
-  return { ok: true, ids: Array.from(new Set(((data ?? []) as Array<{ transaction_id?: string | null }>).map((r) => r.transaction_id).filter((x): x is string => !!x))) }
+  const { readRosterPages } = await import('@/lib/kernel/resolve-user-team')
+  const read = await readRosterPages<{ transaction_id?: string | null }>((from, to) => supabase.from('commission_calculations').select('id, transaction_id')
+    .eq('brokerage_id', input.brokerageId).eq('agent_id', input.agentId).order('id', { ascending: true }).range(from, to))
+  if (!read.ok) return { ok: false, error: `commission_calculations_read_refused: ${read.error}` }
+  return { ok: true, ids: Array.from(new Set(read.rows.map((r) => r.transaction_id).filter((x): x is string => !!x))) }
 }
