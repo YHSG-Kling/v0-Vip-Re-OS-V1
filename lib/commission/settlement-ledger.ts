@@ -543,11 +543,17 @@ export async function agentDealsTeamOfRecord(
   if (!calculated.ok) return { ok: false, error: calculated.error }
   const ids = calculated.ids
   if (!ids.length) return { ok: true, deals: [], more: 0 }
-  const { data: txns, error: tErr } = await svc.from("transactions").select("id, close_date, estimated_close_date, contract_date, property_address")
-    .eq("brokerage_id", input.brokerageId).in("id", ids)
-  if (tErr) return { ok: false, error: `transactions_read_refused: ${tErr.message}` }
+  // MN3 (review FIX2 P2-8): every calculated deal is read now, so the deals are read in chunks of ids — one `in` over thousands
+  // of ids is a request no server takes. A refused chunk refuses the whole answer.
+  const txns: Array<Record<string, unknown>> = []
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error: tErr } = await svc.from("transactions").select("id, close_date, estimated_close_date, contract_date, property_address")
+      .eq("brokerage_id", input.brokerageId).in("id", ids.slice(i, i + 200))
+    if (tErr) return { ok: false, error: `transactions_read_refused: ${tErr.message}` }
+    txns.push(...((data ?? []) as Array<Record<string, unknown>>))
+  }
   const inWindow = (d: Ymd) => input.window.some((w) => (!w.from || w.from <= d) && (!w.to || d <= w.to))
-  const candidates = ((txns ?? []) as Array<{ id: string; close_date?: string | null; estimated_close_date?: string | null; contract_date?: string | null; property_address?: string | null }>)
+  const candidates = (txns as Array<{ id: string; close_date?: string | null; estimated_close_date?: string | null; contract_date?: string | null; property_address?: string | null }>)
     .map((t) => ({ id: t.id, asOf: agreementAsOf(t, input.today).date, propertyAddress: t.property_address ?? null }))
     .filter((c) => inWindow(c.asOf)).sort((a, b) => b.asOf.localeCompare(a.asOf) || a.id.localeCompare(b.id))
   const pick = candidates.slice(0, Math.max(1, input.limit ?? 50))
