@@ -87,14 +87,14 @@ Unclassified rows (no plane matcher): 233.
 | Raw Lead to Lead | 102 | 102 | 0 | 0 | `server_action:app/actions/leads.ts#qualifyLead` @ app/actions/leads.ts:230 |
 | Lead to Contact | 228 | 227 | 0 | 0 | `capability:app:agent_coaching_assign` @ lib/agentic-os/app-capability-registry.ts:229 |
 | Existing Contact / Customer 360 | 542 | 534 | 0 | 7 | `kernel_event:contact_channel_opt_out` @ lib/kernel/event-reactor.ts:1272 |
-| Conversation / AI ISA | 178 | 177 | 0 | 1 | `server_action:app/actions/ai-communication-hub.ts#markConversationRead` @ app/actions/ai-communication-hub.ts:456 |
+| Conversation / AI ISA | 178 | 177 | 0 | 1 | `server_action:app/actions/ai-communication-hub.ts#markConversationRead` @ app/actions/ai-communication-hub.ts:457 |
 | Consumer portals / stage education, collaboration | 321 | 320 | 0 | 1 | `orchestrator_event:journey.all_tasks_done` @ lib/orchestrator/internal.ts:313 |
 | Shopping Agent / property search | 28 | 27 | 0 | 0 | `kernel_event:buyer_search_configured` @ lib/kernel/event-reactor.ts:260 |
 | Market Twin / intelligence graph | 56 | 54 | 0 | 0 | `server_action:app/actions/admin/brokerage-intelligence-doors.ts#seedFarmTerritoriesFromServiceAreaAction` @ app/actions/admin/brokerage-intelligence-doors.ts:39 |
 | Content-topic pool | 107 | 107 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
 | Brand / asset studio | 321 | 319 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
 | Paid advertising | 170 | 168 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
-| Outbound channels | 1164 | 1140 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
+| Outbound channels | 1179 | 1155 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
 | Campaign bundles / Refurbish / Omnipresence | 70 | 70 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
 | Events and community intelligence | 67 | 65 | 0 | 1 | `server_action:app/actions/open-house-automation.ts#monitorCompetingEvents` @ app/actions/open-house-automation.ts:1644 |
 | Circle learning and top producers | 10 | 10 | 0 | 0 | `server_action:app/actions/events-and-circles.ts#revokeCircleTacticAction` @ app/actions/events-and-circles.ts:153 |
@@ -151,7 +151,7 @@ Unclassified rows (no plane matcher): 233.
 
 Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 0h → ok · 11.9h → ok · 12h → due · 23.9h → due · 24h → breached · 48h → breached; the per-kind rail breaches at 48h. A breach ESCALATES to a person; it never fires the held action.
 
-Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:744 → `checkSuppression` @ lib/providers/dispatch.ts:934 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:964 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1099 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1480 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2343.
+Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:744 → `checkSuppression` @ lib/providers/dispatch.ts:934 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:964 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1099 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1518 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2382.
 
 Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 75 rows hold for a human approver on the path; 2145 rows are decided by the signed-in person.
 
@@ -370,7 +370,7 @@ Per row: 956 rows start without a person (cron / event / signal / webhook), of w
 | `kernel_event:report_generated` | owner-held | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `server_action:app/actions/admin/manager-evals.ts#completeRegionalConventionReview` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (au | session actor (getAgentContext @ app/actions/admin/manager-evals.ts:90 | app/actions/admin/manager-evals.ts:901 |
 | `server_action:app/actions/admin/manager-evals.ts#overrideDeliberationWinner` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (ma | session actor (getAgentContext @ app/actions/admin/manager-evals.ts:77 | app/actions/admin/manager-evals.ts:764 |
-| `server_action:app/actions/communications.ts#notifyBrokerageAgentsAction` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (no | session actor (getAgentContext @ app/actions/communications.ts:661) | app/actions/communications.ts:625 |
+| `server_action:app/actions/communications.ts#notifyBrokerageAgentsAction` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (no | session actor (getAgentContext @ app/actions/communications.ts:662) | app/actions/communications.ts:626 |
 
 ## 8. Blind spots (published beside the numbers, CLAUDE.md §2)
 
