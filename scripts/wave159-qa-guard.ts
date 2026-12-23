@@ -667,6 +667,45 @@ async function main() {
     check("QA-19 POSITIVE CONTROL the grant rule is the machine's alone: a sequence's drop (the campaign manager, no posture recorded) and a person-approved drop are not held by the gate",
       !!drop && !seqDrop.threw && !gateHeld(seqDrop) && !personDrop.threw && !gateHeld(personDrop), { sequence: seqDrop.r ?? seqDrop.threw, person: personDrop.r ?? personDrop.threw })
 
+    // ── the AI ISA's OUTBOUND CALL (lane AU follow-up): the same grant, the same cap, the same gate ──────────────────────────────
+    // lib/voice/outbound-call-gates.ts runOutboundCallGates driven for real, the ctx engage-contact's phone branch builds
+    // (placeOutboundAiCall: systemSource 'ai_isa', the client named, no lead). The autonomy gate is first and short-circuits; past
+    // it the later gates run over the in-memory tables with the network blocked — nothing dials (no Twilio, no tenant number).
+    const CG = await load("lib/voice/outbound-call-gates.ts")
+    const callGates = fn(CG, "runOutboundCallGates")
+    const callTo = (cid: string, over: Record<string, unknown> = {}) => callGates
+      ? quiet(() => callGates({ brokerageId: BA, toNumber: "+12125550123", contactId: cid, leadId: null, initiatedBy: null, transactional: false, systemSource: "ai_isa", ...over }))
+      : Promise.resolve({ r: undefined, threw: "absent" })
+    const callHeld = (x: { r: any; threw: string | null }) => !x.threw && x.r?.ok === false && x.r?.blockReason === "autonomy_held"
+    const callReceipts = () => viaDispatch().filter((r: Row) => r.detail?.channel === "ai_call")
+    fresh(); clearPosture()
+    const cNet = Q.net
+    const cNoGrant = await callTo(C.SMS)
+    await ownerGrants({ purposes: ["ai_isa"], channels: ["email", "sms", "portal", "voice_drop"], audiences: ["buyer", "seller"] })
+    const cOtherChannels = await callTo(C.SMS)
+    withPosture("autonomous")
+    const cPosture = await callTo(C.SMS)
+    clearPosture()
+    check("AI-CALL NEGATIVE (RED AT BASE) the AI ISA's outbound call to a client is HELD at the pre-dial gate with no grant, with a grant naming every other channel but not 'ai_call', and under a recorded 'autonomous' posture (it informs, never authorises) — 0 network calls, 0 call receipts",
+      !!callGates && callHeld(cNoGrant) && /standing grant/.test(String(cNoGrant.r?.error ?? "")) && callHeld(cOtherChannels) && callHeld(cPosture) && /never authorises/.test(String(cPosture.r?.error ?? "")) && Q.net === cNet && callReceipts().length === 0,
+      { noGrant: cNoGrant.r ?? cNoGrant.threw, otherChannels: cOtherChannels.r?.error, posture: cPosture.r?.error, net: Q.net - cNet, err: CG.__err })
+    fresh(); clearPosture()
+    const cg = await ownerGrants({ purposes: ["ai_isa"], channels: ["ai_call"], audiences: ["buyer", "seller"], maxPerDay: 1 })
+    const cNet2 = Q.net
+    const c1 = await callTo(C.SMS), c2 = await callTo(C.C2)
+    const cr = callReceipts()
+    check("AI-CALL POSITIVE a grant the owner signed that names 'ai_call' lets ONE call past the autonomy gate and leaves one release receipt naming the grant (channel ai_call); with a cap of one a day the second call is HELD — the cap counts calls; nothing dials (0 network)",
+      (cg.r as any)?.ok === true && !c1.threw && c1.r?.blockReason !== "autonomy_held" && callHeld(c2) && cr.length === 1 && cr[0]?.detail?.grant_id === (cg.r as any)?.grantId && Q.net === cNet2,
+      { grant: (cg.r as any)?.ok ?? errOf(cg), c1: c1.r ?? c1.threw, c2: c2.r?.error ?? c2.threw, receipts: cr.length, net: Q.net - cNet2 })
+    fresh(); clearPosture()
+    const agentDial = await callTo(C.SMS, { systemSource: undefined, managerKey: null, initiatedBy: U.AG1 })
+    const approvedDial = await callTo(C.SMS, { humanApproved: true })
+    const askedBack = await callTo(C.SMS, { channelPurpose: "conversation" })
+    const leadDial = await callTo(C.SMS, { leadId: id("9", 77) })
+    check("AI-CALL POSITIVE CONTROL the grant rule is the machine's alone: a person's own dial (no manager), a person-approved AI call, the call back a client ASKED for and an AI ISA qualification dial to a LEAD are not held by it — and none writes a call receipt",
+      !!callGates && !callHeld(agentDial) && !callHeld(approvedDial) && !callHeld(askedBack) && !callHeld(leadDial) && callReceipts().length === 0,
+      { agent: agentDial.r ?? agentDial.threw, approved: approvedDial.r ?? approvedDial.threw, askedBack: askedBack.r ?? askedBack.threw, lead: leadDial.r ?? leadDial.threw })
+
     // THE AI ISA CANNOT GRANT ITSELF — and nothing records a grant on its own.
     fresh()
     const self = await routineGrant(U.MACH)
@@ -1127,9 +1166,11 @@ async function main() {
     client; a posture can still hold); the cap counts every machine send under the grant whatever the posture; the voice drop asks the
     same gate (a grant must name 'voice_drop'). The voice drop is driven through orchestrateVoicedropSend with a pre-recorded preset and
     no provider key, so a drop the gate admits stops before any provider — the drop itself is never placed.
-  · NOT closed here: the AI ISA's outbound CALL (engage-contact's phone branch → placeOutboundAiCall, gated by
-    lib/voice/outbound-call-gates.ts runAutonomyGate) asks autonomyDecision with no machineSend, so the grant rule does not reach a
-    live call; a grant has no call channel. Reported for the owner, not driven.`)
+  · The AI ISA's outbound CALL (lane AU follow-up) is driven through runOutboundCallGates — the pre-dial stack placeOutboundAiCall
+    runs — not through placeOutboundAiCall itself: no tenant number, no Twilio, so nothing dials. Its autonomy gate is now the
+    dispatcher's (autonomyHoldFor, channel 'ai_call'); the later gates run over the in-memory tables and are judged elsewhere
+    (test:outbound-call-gates). A call back the client asked for (the callback cron's 'conversation' purpose) is outside the
+    grant rule, as a reply in the client's own thread is at the dispatcher.`)
   if (failed > 0) process.exit(1)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

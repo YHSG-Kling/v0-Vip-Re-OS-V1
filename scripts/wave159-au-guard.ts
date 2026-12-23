@@ -354,6 +354,7 @@ async function main() {
       agentOwn: await ex(U.AG1, A.AG1), agentOther: await ex(U.AG1, A.AG2), brkIn: await ex(U.BRK1, A.AG1), brkOut: await ex(U.BRK1, A.AG2),
       ownerAny: await ex(U.OWN, A.AG2), ownerOtherTenant: await ex(U.OWN, A.AGB), leadTeam: await ex(U.LEAD1, A.AG1), coIn: await ex(U.CO1, A.AG1),
       platCross: await ex(U.PLAT, A.AG1),
+      mBrk: await ex(U.MBRK, A.AG1), mNamed: await ex(U.NAMED, A.AG1), eMBrk: await ex(U.MBRK, A.AG1, exportE), eMNamed: await ex(U.NAMED, A.AG1, exportE),
       eAgentOther: await ex(U.AG1, A.AG2, exportE), eBrkOut: await ex(U.BRK1, A.AG2, exportE), eOwnerOtherTenant: await ex(U.OWN, A.AGB, exportE), eBrkIn: await ex(U.BRK1, A.AG1, exportE),
     }
     const view = Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, v.ok ? "exported" : v.err.slice(0, 40)]))
@@ -361,6 +362,10 @@ async function main() {
       rows.agentOwn.ok && rows.brkIn.ok && rows.eBrkIn.ok && rows.ownerAny.ok, view)
     check("QZ34 NEGATIVE exports refuse across the line: an agent another agent's books, the office broker the other office's agent, the owner another tenant's agent, platform staff a tenant's agent — commissions and expenses alike",
       !rows.agentOther.ok && !rows.brkOut.ok && !rows.ownerOtherTenant.ok && !rows.platCross.ok && !rows.eAgentOther.ok && !rows.eBrkOut.ok && !rows.eOwnerOtherTenant.ok, view)
+    check("EXPORT NEGATIVE (RED AT BASE) a machine never pulls the tenant's books: a seat carrying the AI ISA's platform role and a broker seat a tenant names as its AI ISA — both holding a broker's seat type and a tenant-wide membership — are refused at the commission and the expense export",
+      !rows.mBrk.ok && !rows.mNamed.ok && !rows.eMBrk.ok && !rows.eMNamed.ok, view)
+    check("EXPORT POSITIVE the same doors still serve a human broker (the office broker exports an agent of their office's commissions and expenses) and the owner",
+      rows.brkIn.ok && rows.eBrkIn.ok && rows.ownerAny.ok, view)
     check("QZ34 NEGATIVE the team lead and the compliance officer do not export an agent's commission books (the brokerage-finance tier keeps books; compliance reads, never keeps — CLAUDE.md §4)",
       !rows.leadTeam.ok && !rows.coIn.ok, view)
   } else for (const n of ["exports reach", "exports refuse", "team lead / compliance"]) check(`QZ34 POSITIVE export reach — ${n}`, false, absent(`exportCommissionsCSV ${FIN.__err ?? ""}`))
@@ -406,9 +411,8 @@ BLIND SPOTS
   · SIMULATED database: no row security, no CHECKs (the live CHECK users_isa_actor_shape_check forbids a non-human platform_role on a
     broker seat; the app half refuses it anyway). The m1596 packet is proved on the LIVE database in one rolled-back block, not here.
   · Leads are not judged in search here: the lead desk keeps its own rule (lib/auth/lead-visibility.ts) and test:scoped-search drives it.
-  · Exports judged: the commission and expense CSV doors. They ask the seat TYPE, so a machine row carrying a broker's seat type would
-    pass them; the live CHECK users_isa_actor_shape_check forbids that shape for 'ai_isa_system' (it must be user_type 'system'), and
-    the AI ISA has no sign-in session. Not asserted either way here. The report-kernel CSV, the audit-trail export and the platform tenant export
+  · Exports judged: the commission and expense CSV doors. Besides the seat type they now read the exporting seat's own row and refuse
+    a machine (isMachineActorSeat, or a seat any tenant names as its AI ISA). The report-kernel CSV, the audit-trail export and the platform tenant export
     are not driven here.
   · The NEXT BEST ACTION and the decision card naming one manager (manager-registry labels) is driven by test:wave159-qu0 C4 and
     test:wave159-qa; the Command Center page itself is not rendered here — its wiring is read from comment-stripped source.

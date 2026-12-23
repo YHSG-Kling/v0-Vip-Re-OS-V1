@@ -234,6 +234,9 @@ export async function GET(request: Request) {
         objective: `Return the caller's requested callback${note.reason ? `: ${note.reason}` : ""}. They asked to be called back around "${note.rawPhrase}".`,
         systemSource: "ai_isa",
         leadId,
+        // The person ASKED for this call back — a reply in their own conversation, not the AI ISA calling on its own (lane AU
+        // follow-up: the standing-grant rule governs the latter; lib/voice/outbound-call-gates.ts channelPurpose).
+        channelPurpose: "conversation",
       })
 
       if (!placed.ok) {
