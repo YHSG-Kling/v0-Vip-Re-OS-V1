@@ -27,7 +27,10 @@
 //      executor's own words: "No active tenant phone number to dial from —
 //      provision a number first. No call was placed." There is deliberately no
 //      shared-platform fallback on this lane, for caller-ID honesty.
-//   2. tenant Twilio credentials (BYO → subaccount → master).
+//   2. the account AND the number to dial from, decided by THE sender decision
+//      the executor takes (resolveTelephoneSender, `dial: true` — lane TR,
+//      Dec 23): the tenant's own account (BYO → subaccount → master), or a
+//      brokerage connected through Twilio Connect with a number chosen on it.
 //
 // TCPA and the vendor budget are checked by the executor too, but they are
 // PER-CONTACT and per-moment, not readiness: a brokerage that can call is still
@@ -76,18 +79,25 @@ export async function resolveIsaCallingReadiness(
       .select("id").eq("brokerage_id", brokerageId).eq("is_active", true).limit(1)
     if (!numbers || numbers.length === 0) return ready("no_number")
 
-    // 2. Tenant Twilio credentials, resolved exactly as the executor resolves
-    //    them so the two can never disagree.
+    // 2. The account and the number, decided exactly as the executor decides
+    //    them (resolveTelephoneSender, `dial: true` — the one sender decision
+    //    placeOutboundAiCall takes; lane TR) so the two can never disagree: a
+    //    brokerage connected through Twilio Connect is ready only once a number
+    //    is chosen on that account, never on a managed line it does not hold.
     //    WAVE 159 (lane QR — owner packet m1369): every caller passes the
     //    signed-in client, and m1369 takes platform_credentials.access_token away
     //    from it — the read would be refused and every working brokerage would be
     //    told "no Twilio". The creds are read on the service client, gated by step
     //    1: only a caller whose own client could read this tenant's active number
     //    gets here, and only a yes/no leaves this function (never a credential).
-    const { resolveTenantTwilioCreds } = await import("./twilio-tenancy")
+    const { resolveTelephoneSender } = await import("./twilio-tenancy")
     const { createServiceClient } = await import("@/lib/supabase/service")
-    const creds = await resolveTenantTwilioCreds(createServiceClient(), brokerageId)
-    if (!creds) return ready("no_twilio")
+    const sender = await resolveTelephoneSender(createServiceClient(), { brokerageId, sender: { kind: "brokerage" }, purpose: "voice", dial: true })
+    if (!sender.ok) {
+      // A read that could not run is an unknown, not a blocker (see the docblock above): the executor refuses precisely.
+      if (sender.reason === "read_failed") return ready(null)
+      return ready(sender.reason === "no_number" ? "no_number" : "no_twilio")
+    }
 
     return ready(null)
   } catch {
