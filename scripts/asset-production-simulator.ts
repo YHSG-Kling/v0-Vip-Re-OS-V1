@@ -442,14 +442,14 @@ async function main() {
   // GEO — AI-search visibility rides every public marketing surface
   const sitemapSrc = src("app/sitemap.ts")
   check("sitemap covers the WHOLE public surface: listings + videos + blogs + agent profiles + lead magnets",
-    sitemapSrc.includes("/listing/") && sitemapSrc.includes("/v/") && sitemapSrc.includes("/blog/")
+    sitemapSrc.includes("/listings/") && sitemapSrc.includes("/v/") && sitemapSrc.includes("/blog/")
     && sitemapSrc.includes("/p/") && sitemapSrc.includes("/lm/"))
   const llmsSrc = src("app/llms.txt/route.ts")
   check("llms.txt sections: active listings + articles + agents beyond the videos",
     llmsSrc.includes("Active listings") && llmsSrc.includes("Articles") && llmsSrc.includes("Agents"))
   check("the listing page (where every QR lands) carries RealEstateListing + Breadcrumb JSON-LD",
-    src("app/listing/[slug]/page.tsx").includes("buildRealEstateListingJsonLd")
-    && src("app/listing/[slug]/page.tsx").includes("application/ld+json"))
+    src("app/listings/[listingId]/page.tsx").includes("buildRealEstateListingJsonLd")
+    && src("app/listings/[listingId]/page.tsx").includes("application/ld+json"))
   const llmsBody = (await import("../lib/geo/video-landing")).buildLlmsTxt({
     siteName: "S", siteSummary: "x",
     pages: [{ title: "V", url: "https://a/v/1", summary: "s" }],
@@ -502,7 +502,7 @@ async function main() {
     check("GEO surfaces resolve the brand per request (llms.txt siteName, /v + /listing breadcrumbs, root title template)",
       src("app/llms.txt/route.ts").includes("loadProductBrand")
       && src("app/v/[slug]/page.tsx").includes("loadProductBrand")
-      && src("app/listing/[slug]/page.tsx").includes("loadProductBrand")
+      && src("app/listings/[listingId]/page.tsx").includes("loadProductBrand")
       && src("app/layout.tsx").includes("loadProductBrand")
       && src("app/layout.tsx").includes("template: `%s · ${brand.name}`"))
   }
@@ -674,7 +674,7 @@ async function main() {
     check("the TENANT WEBSITE exists at /site/[slug] — served on the platform origin (zero tenant hosting/DNS)",
       site.includes("loadSite") && site.includes('.eq("slug", slug)'))
     check("assembled from LIVE surfaces: active listings → /listing, agents → /p, published blogs → /blog, recruiting → /recruiting",
-      site.includes("/listing/") && site.includes("/p/") && site.includes("/blog/") && site.includes("/recruiting/"))
+      site.includes("/listings/") && site.includes("/p/") && site.includes("/blog/") && site.includes("/recruiting/"))
     check("brand-true (tenant primary color validated), RealEstateAgent JSON-LD, compliance footer (license + EHO + not-a-solicitation)",
       site.includes("RealEstateAgent") && site.includes("Equal Housing Opportunity")
       && site.includes("not a solicitation") && site.includes("/^#[0-9a-fA-F]{6}$/"))
@@ -746,7 +746,7 @@ async function main() {
       teamSite.includes("loadTeamSite") && teamSite.includes('.eq("public_slug", slug)'))
     check("assembled from the team's OWN surfaces: brand (tagline/bio/colors/logo), roster → /p, the team's agents' active listings",
       teamSite.includes('.eq("team_id", t.id)') && teamSite.includes('.in("agent_id", agentIds)')
-      && teamSite.includes("/p/") && teamSite.includes("/listing/"))
+      && teamSite.includes("/p/") && teamSite.includes("/listings/"))
     check("teams advertise under the BROKERAGE's license — the footer names both + EHO + not-a-solicitation; JSON-LD carries parentOrganization",
       teamSite.includes("Brokerage License") && teamSite.includes("Equal Housing Opportunity")
       && teamSite.includes("not a solicitation") && teamSite.includes("parentOrganization"))

@@ -536,7 +536,7 @@ export const OS_COPY_SOURCES: readonly OsCopySource[] = Object.freeze([
 /** The public routes the sitemap and llms.txt must BOTH list (guard-held). Tenant websites and team sites compose this copy. */
 export const PUBLIC_COPY_ROUTES: readonly string[] = Object.freeze([
   ...OS_COPY_SOURCES.map((s) => s.publicRoute).filter((r): r is string => !!r),
-  "/site/", "/team/", "/listing/", "/p/",
+  "/site/", "/team/", "/listings/", "/p/",
 ])
 
 export interface OsCopyHit {

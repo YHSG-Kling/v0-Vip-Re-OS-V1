@@ -265,7 +265,6 @@ async function main() {
     ["app/lm/[slug]/page.tsx", /<LandingVideo\s[\s\S]{0,200}poster=\{videoPoster\}/],
     ["app/site/[slug]/page.tsx", /<LandingVideo\s[\s\S]{0,300}fallbackHref=\{heroVideo\.youtubeUrl \?\? `\/v\/\$\{heroVideo\.slug\}`\}/],
     ["app/listings/[listingId]/page.tsx", /<LandingVideo\s[\s\S]{0,200}poster=\{video\.thumbnail_url \?\? null\}/],
-    ["app/components/listing-landing/ListingHero.tsx", /<LandingVideo\s[\s\S]{0,200}autoPlay/],
   ]
   for (const [p, re] of pages) {
     const src = code(p)

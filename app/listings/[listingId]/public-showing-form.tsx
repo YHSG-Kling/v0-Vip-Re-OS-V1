@@ -6,17 +6,31 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Loader2, CheckCircle } from "lucide-react"
-import { getListingConsentBrand, submitShowingRequest } from "@/app/actions/listing-landing"
+import { getListingConsentBrand, submitShowingRequest, trackCtaClick } from "@/app/actions/listing-landing"
 // C15 (wave 148, lane 148B): the ONE consent component — this form no longer renders its own consent checkbox.
 import { ConsentBoxes, useConsentBoxes } from "@/app/components/forms/ConsentBoxes"
 
 interface Props {
   listingId: string
+  /** The page view's analytics session (logLandingSession), so a request is credited to the visit that made it. */
+  sessionToken?: string
 }
+
+/** The page's "Schedule Showing" link: counts the click on this visit (trackCtaClick) and scrolls to the form. */
+export function ScheduleShowingAnchor({ listingId, sessionToken }: { listingId: string; sessionToken: string }) {
+  return (
+    <Button asChild size="sm" className="bg-blue-600 hover:bg-blue-700 text-white text-xs px-3">
+      <a href="#schedule" onClick={() => { void trackCtaClick(listingId, sessionToken) }}>Schedule Showing</a>
+    </Button>
+  )
+}
+
+// TOMBSTONE (§1, wave 159 round QZ, lane SC3c): app/components/listing-landing/ShowingRequestForm.tsx deleted with the
+// duplicate /listing/[slug] page; this form is its survivor (the same door, consent component and Article 16 question).
 
 type RepresentationStatus = "unrepresented" | "represented" | "prefer_not_to_say"
 
-export function PublicShowingForm({ listingId }: Props) {
+export function PublicShowingForm({ listingId, sessionToken }: Props) {
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle")
   const [agentName, setAgentName] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -53,7 +67,7 @@ export function PublicShowingForm({ listingId }: Props) {
         email: String(fd.get("email") ?? ""),
         preferredDateTime: String(fd.get("preferred_date") ?? ""),
         notes: String(fd.get("notes") ?? "") || undefined,
-        sessionToken: crypto.randomUUID(),
+        sessionToken,
         consent: consent.submission,
         representationStatus: representation,
       })

@@ -59,11 +59,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     // The REST of the public marketing surface — every page campaigns/QRs
     // point at must be discoverable, not just the videos:
-    //   /listing/[slug]  — active listing pages (slug = mls_number or id)
+    //   /listings/[id]   — active listing pages (/listing/<key> redirects there)
     //   /p/[agentSlug]   — agent profiles
     //   /lm/[slug]       — lead-magnet landing pages
     const [listings, agents, magnets, blogs, sites, teamSites] = await Promise.all([
-      svc.from("listings").select("id, mls_number, updated_at")
+      svc.from("listings").select("id, updated_at")
         .eq("status", "active").is("deleted_at", null)
         .order("updated_at", { ascending: false }).limit(5000),
       // Cross-tenant by design (one public sitemap) — rows carry brokerage_id
@@ -81,9 +81,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       svc.from("teams").select("public_slug, brokerage_id, updated_at")
         .not("public_slug", "is", null).is("deleted_at", null).limit(2000),
     ])
-    const listingEntries: MetadataRoute.Sitemap = ((listings.data ?? []) as Array<{ id: string; mls_number: string | null; updated_at: string | null }>)
+    const listingEntries: MetadataRoute.Sitemap = ((listings.data ?? []) as Array<{ id: string; updated_at: string | null }>)
       .map((l) => ({
-        url: `${base}/listing/${l.mls_number ?? l.id}`,
+        url: `${base}/listings/${l.id}`,
         lastModified: l.updated_at ?? undefined,
         changeFrequency: "daily" as const,
         priority: 0.7,

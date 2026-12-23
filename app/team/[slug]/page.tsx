@@ -101,7 +101,7 @@ export default async function TeamSitePage({ params }: PageProps) {
           <h2 className="text-2xl font-bold mb-8">Our listings</h2>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {listings.map((l: any) => (
-              <Link key={l.id} href={`/listing/${l.mls_number ?? l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow">
+              <Link key={l.id} href={`/listings/${l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow">
                 <div className="aspect-[4/3] bg-muted overflow-hidden">
                   {l.primary_photo_url && (
                     // eslint-disable-next-line @next/next/no-img-element
