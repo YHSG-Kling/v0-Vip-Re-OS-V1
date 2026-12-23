@@ -392,7 +392,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     // intake. Merged onto THE one survivor — captureConsentedContact (C8): captureContact's dedupe (fail-closed; exact email
     // = the same person) → the Contact (seller; the page's agent as owner AND creator — ruling 12) → every ticked box of the
     // ONE consent component recorded with the wording the SERVER re-renders → the welcome → enrichment → the AI ISA desk.
-    // Preserved: the phone is kept only with a consent that covers it; preferred channel follows it; a refused dedupe read
+    // Preserved: the phone is kept only with a consent that covers it; no preferred channel is derived from it; a refused dedupe read
     // refuses the submission (never a duplicate).
     const brandName = await homeValueConsentBrand(supabase, { agentId: resolvedAgentId, brokerageId: resolvedBrokerageId })
     let consents: import("@/lib/contact-pipeline/contact-capture").ConsentGrantInput[]
@@ -421,7 +421,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       email: email?.trim().toLowerCase() || null,
       // Only store phone if a consent covering it was given; otherwise omit to prevent calling
       phone: phoneConsented ? phone : null,
-      preferred_channel: phoneConsented ? "phone" : "email",
+      // preferred_channel: not written — this form asks no channel, and a consent is not a preference (stated only; Dec 23 review C, P2-3)
       contact_type: "seller",
       address: propertyAddress ?? null,
       city: city ?? null,

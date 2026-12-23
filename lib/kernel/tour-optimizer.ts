@@ -690,16 +690,34 @@ export interface PushRecapResult {
   sellerHandoff?: { status: string; reason: string; recordId: string | null }
 }
 
-/** PURE (wave 159, lane AL). The buyer's OWN words on a tour that say they also need to sell — first person ("we need to sell",
- *  "selling our house", "list my condo"); a remark about THE sellers ("the sellers need to sell fast") is not theirs. Returns the
- *  matched words only (never the whole note — the rest of a note is not evidence of this, and may name protected classes). */
+/** PURE (wave 159, lane AL). Words in the AGENT's tour notes saying the buyer also needs to sell ("we need to sell our house first",
+ *  "selling our condo", "list my townhouse"). tour_stops.buyer_note is written by staff (app/actions/tour-planner.ts rateTourStop /
+ *  completeTour), so this is the agent relaying the buyer — the caller files it as such, never as the buyer's own statement (Dec 23
+ *  review C, P1-4). NOT matched: a negation ("we don't need to sell", "not selling our home"), selling someone ON something ("sell them
+ *  on the school district"), and a remark about the HOME or THE sellers ("this one is going to sell fast", "the sellers need to sell").
+ *  Returns the matched words only (never the whole note — the rest of it is not evidence of this, and may name protected classes). */
 function buyerSellerIntentWords(notes: readonly (string | null | undefined)[]): string | null {
   const HOME = String.raw`(?:current\s+|own\s+|old\s+)?(?:home|house|place|condo|townhouse|townhome)`
+  // Between the subject and the verb, only words that keep the subject the person ("we'll ALSO need to…"); any other word (a
+  // negation, "think this one is") breaks the match. After "sell", an object that is their home, or the sentence ends.
+  const BETWEEN = String.raw`(?:\s+(?:really|also|still|will|would|definitely|probably|just|actually|both|all|may|might|eventually|first))*`
+  const AFTER_SELL = String.raw`(?=\s+(?:our|my)\s+${HOME}\b|\s+(?:first|too|also|as\s+well|before|soon|eventually)\b|\s*(?:[.!?,;:)]|$))`
   const SAYS = [
-    new RegExp(String.raw`\b(?:we|i)(?:'(?:ll|d|re|m|ve))?\b[^.!?\n]{0,30}?\b(?:need|have|want|plan(?:ning)?|going|got)\s+to\s+sell\b(?:\s+(?:our|my)\s+${HOME})?`, "i"),
+    new RegExp(String.raw`\b(?:we|i)(?:'(?:ll|d|re|m|ve))?${BETWEEN}\s+(?:need|have|want|plan(?:ning)?|(?:are\s+|am\s+)?going|got)\s+to\s+sell${AFTER_SELL}(?:\s+(?:our|my)\s+${HOME})?`, "i"),
     new RegExp(String.raw`\b(?:sell|selling|list|listing)\s+(?:our|my)\s+${HOME}\b`, "i"),
   ]
-  for (const n of notes) for (const re of SAYS) { const m = String(n ?? "").match(re); if (m) return m[0].trim().slice(0, 160) }
+  const NEGATED = /(?:\b(?:not|never|no)\b|n't\b)/i
+  for (const n of notes) {
+    const text = String(n ?? "")
+    for (const re of SAYS) {
+      const m = text.match(re)
+      if (!m || m.index === undefined) continue
+      // A negation in the three words before the match ("we are NOT selling our home", "I DON'T think we need to sell").
+      const before = text.slice(0, m.index).trim().split(/\s+/).slice(-3).join(" ")
+      if (NEGATED.test(before)) continue
+      return m[0].trim().slice(0, 160)
+    }
+  }
   return null
 }
 
@@ -922,16 +940,18 @@ export async function pushTourRecap(
     if (!sig.ok) console.error(`[tour-optimizer] tour ${tourId}: the ${plan.stage} hand-off was not filed — ${sig.reason}`)
   }
 
-  // THE SELLER SIDE (wave 159, lane AL): a buyer who says on the tour that they also need to sell opens the seller path ONCE through
+  // THE SELLER SIDE (wave 159, lane AL): a buyer who, the agent's tour notes say, also needs to sell opens the seller path ONCE through
   // the canonical existing-contact door (reassessExistingContact, seller_appointment_request — one C9 record on the SAME contact:
   // never a new lead or contact, so the contact's agent stays the agent of record). Idempotent on the tour (the record's reference).
+  // The notes are the AGENT's (Dec 23 review C, P1-4): the record is filed as the agent relaying the buyer (notedBy "agent" — an
+  // inference from staff's note, lower than the person's own words) and captured by staff, never as reported by the buyer themselves.
   const sellerWords = buyerSellerIntentWords(ratings.map((r) => r.note))
   let sellerHandoff: PushRecapResult["sellerHandoff"]
   if (sellerWords) {
     const reassess = opts.reassess ?? (await import("@/lib/intent/movement-signals")).reassessExistingContact
     const r = await reassess(supabase as never, {
-      brokerageId: (tour as any).brokerage_id, contactId: (tour as any).contact_id, capturedBy: "person",
-      change: { kind: "seller_appointment_request", referenceId: `tour:${tourId}`, summary: "told us on a home tour that they also need to sell their current home", at: now.toISOString(), quote: sellerWords },
+      brokerageId: (tour as any).brokerage_id, contactId: (tour as any).contact_id, capturedBy: "staff",
+      change: { kind: "seller_appointment_request", referenceId: `tour:${tourId}`, notedBy: "agent", summary: `the buyer's agent noted on a home tour that the buyer may also need to sell ("${sellerWords}") — the agent's note, not the buyer's own words`, at: now.toISOString(), quote: sellerWords },
     }).catch((e: unknown) => ({ status: "refused" as const, reason: e instanceof Error ? e.message : String(e), recordId: null }))
     sellerHandoff = { status: r.status, reason: r.reason, recordId: r.recordId ?? null }
     if (r.status === "refused") console.error(`[tour-optimizer] tour ${tourId}: the seller side was not opened — ${r.reason}`)

@@ -772,7 +772,7 @@ export async function checkInAttendee(params: {
         // An open-house visitor tours a for-sale listing — a buyer-side contact unless they SAID otherwise (ruling 12).
         contact_type: intent ?? "buyer",
         ...(params.situation?.timeline ? { timeline: params.situation.timeline } : {}),
-        preferred_channel: safePhone ? "phone" : "email",
+        // preferred_channel: not written — the check-in asks no channel; a phone on file is not a preference (stated only; Dec 23 review C, P2-3)
         isa_reengage_allowed: false,
         welcomeOrigin: origin,
         consents: c15.grants,
