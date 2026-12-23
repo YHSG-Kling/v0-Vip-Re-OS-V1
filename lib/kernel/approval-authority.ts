@@ -2247,7 +2247,11 @@ export const MACHINE_GRANT_ACTIONS = { record: "authority.machine_grant.record",
 // QA-19 (round QZ, lane AU): the AI ISA's VOICE DROP is a machine message to a client too (lib/voicedrop/orchestrate-voicedrop-send.ts
 // asks dispatch.ts autonomyHoldFor before it places one), so a grant names it like any channel. It is NOT in ROUTINE_AI_ISA_GRANT:
 // a ringless voicemail is signed for explicitly, never inside the one-click routine policy.
-export const MACHINE_GRANT_CHANNELS = ["email", "sms", "portal", "voice_drop"] as const
+// 'ai_call' (lane AU follow-up — the AI ISA's outbound CALL): lib/voice/outbound-call-gates.ts runAutonomyGate asks the same
+// dispatch.ts autonomyHoldFor before a dial, so a grant names a call like any channel. The spelling is the send vocabulary's own
+// (lib/campaigns/channels.ts: the Phone channel's adapterChannel; the live campaign_sequence_steps.channel CHECK; the step
+// executor's TCPA_CHANNELS) — never a second word for it. Not in ROUTINE_AI_ISA_GRANT either: a call is signed for explicitly.
+export const MACHINE_GRANT_CHANNELS = ["email", "sms", "portal", "voice_drop", "ai_call"] as const
 /** Routine audiences only — a lead is the lead plan's work, never a client message the AI ISA releases for an agent. */
 export const MACHINE_GRANT_AUDIENCES = ["buyer", "seller"] as const
 export const MACHINE_GRANT_CONSENT_RULE = "per_recipient_consent_quiet_hours_and_suppression_checked_at_release_and_send" as const
@@ -2276,7 +2280,7 @@ export function validateMachineGrantClass(input: Record<string, unknown>, now: D
   const purposes = uniqSorted(input.purposes)
   if (purposes.length === 0 || purposes.some((p) => !/^[a-z][a-z_]{2,40}$/.test(p))) errors.push("name the kinds of routine message it covers")
   const channels = uniqSorted(input.channels)
-  if (channels.length === 0 || channels.some((c) => !(MACHINE_GRANT_CHANNELS as readonly string[]).includes(c))) errors.push("a grant covers email, text message, portal messages or voice drops only")
+  if (channels.length === 0 || channels.some((c) => !(MACHINE_GRANT_CHANNELS as readonly string[]).includes(c))) errors.push("a grant covers email, text message, portal messages, voice drops or AI calls only")
   const audiences = uniqSorted(input.audiences)
   if (audiences.length === 0 || audiences.some((a) => !(MACHINE_GRANT_AUDIENCES as readonly string[]).includes(a))) errors.push("a grant covers messages to buyer or seller clients only")
   const maxPerDay = Number(input.max_per_day)

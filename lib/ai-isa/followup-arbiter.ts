@@ -91,6 +91,7 @@ import { routeMailFormat } from "@/lib/direct-mail/piece-type"
 import { CHANNEL_PROVIDER_MATRIX } from "@/lib/providers/channel-provider-matrix"
 import { canonicalPartyFor } from "@/lib/contact-promotion/lead-domain-boundary"
 import { LEAD_ALLOWED_CHANNELS, leadStageChannelRefusal } from "./lead-channel-policy"
+import { optOutChannelEntries, type OptOutChannelEntry } from "@/lib/kernel/compliance/outbound-predicates"
 import {
   LIFE_EVENT_TYPES, LIFE_EVENT_VOCAB, canonicalLifeEventType, lifeEventVocabEntry,
   type LifeEventType, type LifeEventEngagementMode, type LifeEventSensitivity,
@@ -156,6 +157,12 @@ function canonicalArbiterChannel(raw: unknown): ArbiterChannel | null {
   if ((ARBITER_CHANNELS as readonly string[]).includes(v)) return v as ArbiterChannel
   return ARBITER_CHANNEL_ALIASES[v] ?? null
 }
+
+/** A canonical opt_out_channels entry → the arbiter channels it stops (the portal and a staff task are not outreach). */
+const ARBITER_CHANNELS_OF_OPT_OUT: Readonly<Record<OptOutChannelEntry, readonly ArbiterChannel[]>> = Object.freeze({
+  email: ["email"], sms: ["sms"], phone: ["phone", "voice_drop"], direct_mail: ["direct_mail"],
+  all: ["email", "sms", "phone", "voice_drop", "direct_mail", "social", "ads"],
+})
 
 /** The ISA settings vocabulary (lib/ai-isa/settings-types.ts contact_allowed_channels) → the channels each checkbox grants.
  *  'phone' grants the live call AND the voice drop: both ride the phone line under the same TCPA consent. */
@@ -251,7 +258,11 @@ const NO_PHONE_EVIDENCE = "flagged as consenting, but no consent record for this
 function evaluateChannelReadiness(input: ChannelReadinessInput): ChannelCheck[] {
   const c = input.consent
   const granted = grantedBySettings(input.tenantAllowed)
-  const optedOut = new Set((c.opt_out_channels ?? []).map(canonicalArbiterChannel).filter((x): x is ArbiterChannel => !!x))
+  // Wave 159 Dec 23 (lane ID, lane AL's finding): the stored list is read in THE ONE opt_out_channels vocabulary
+  // (lib/kernel/compliance/outbound-predicates.ts optOutChannelEntries). The telephone opt-out is stored `phone` and stops the
+  // voice drop too (a ringless voicemail is a call); `all` stops every outreach channel. TOMBSTONE: this line mapped each entry
+  // through canonicalArbiterChannel, so a stored `phone` stopped the call but never the voice drop, and `all` stopped nothing.
+  const optedOut = new Set<ArbiterChannel>([...optOutChannelEntries(c.opt_out_channels)].flatMap((e) => ARBITER_CHANNELS_OF_OPT_OUT[e]))
   const voiceLine = (refuse: (r: string) => void, channel: ArbiterChannel) => {
     if (!c.phone) refuse("no phone number on file")
     if (c.tcpa_consent !== true) refuse(channel === "voice_drop"

@@ -881,7 +881,7 @@ export async function submitListingInquiry(input: { listingId: string; name: str
     last_name: rest.join(" ") || null,
     email,
     phone: phoneConsented && phone ? phone : null,
-    preferred_channel: phoneConsented && phone ? "phone" : "email",
+    // preferred_channel: not written — this form asks no channel; a consent is not a preference (stated only; Dec 23 review C, P2-3)
     contact_type: "buyer",
   }).catch((e: unknown) => {
     console.error("[listing-landing] listing inquiry capture threw:", e instanceof Error ? e.message : String(e))
@@ -974,7 +974,7 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
       last_name:           input.lastName,
       email:               input.email,
       phone:               consentGiven && input.phone?.trim() ? input.phone.trim() : null,
-      preferred_channel:   consentGiven && input.phone?.trim() ? "phone" : "email",
+      // preferred_channel: not written — this form asks no channel; a consent is not a preference (stated only; Dec 23 review C, P2-3)
       contact_type:        "buyer",
       enrichmentProfile,
     })

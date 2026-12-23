@@ -206,7 +206,7 @@ export async function GET(request: Request) {
             phone: note.phone, reason: note.reason, rawPhrase: note.rawPhrase, attempts: note.attempts ?? 0,
           })
           if (handoff.humanTask !== "none" || handoff.notified > 0) handedToHuman++
-          refusals.push({ task_id: taskId, error: `lead callback not dialled — conversion refused: ${conv.error ?? "unknown"}` })
+          refusals.push({ task_id: taskId, error: `lead callback not dialed — conversion refused: ${conv.error ?? "unknown"}` })
           continue
         }
         const { data: rekeyed, error: rekeyErr } = await svc.from("tasks").update({
@@ -234,6 +234,9 @@ export async function GET(request: Request) {
         objective: `Return the caller's requested callback${note.reason ? `: ${note.reason}` : ""}. They asked to be called back around "${note.rawPhrase}".`,
         systemSource: "ai_isa",
         leadId,
+        // The person ASKED for this call back — a reply in their own conversation, not the AI ISA calling on its own (lane AU
+        // follow-up: the standing-grant rule governs the latter; lib/voice/outbound-call-gates.ts channelPurpose).
+        channelPurpose: "conversation",
       })
 
       if (!placed.ok) {

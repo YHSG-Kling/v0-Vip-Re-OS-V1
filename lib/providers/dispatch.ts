@@ -476,7 +476,7 @@ async function autonomyGate(args: {
   leadId?: string | null
   userId?: string | null
   channelPurpose?: string | null
-}, channel?: "email" | "sms" | "direct_mail" | "video" | "portal" | "voice_drop"): Promise<DispatchResult | null> {
+}, channel?: "email" | "sms" | "direct_mail" | "video" | "portal" | "voice_drop" | "ai_call"): Promise<DispatchResult | null> {
   // Explicit managerKey wins; otherwise infer the owning manager from the systemSource so
   // existing autonomous senders are governed without rewiring. No manager ⇒ not gated.
   const managerKey = managerForDispatch(args.managerKey, args.systemSource)
@@ -571,7 +571,7 @@ async function autonomyGate(args: {
  */
 // QA-19 (round QZ, lane AU): and the AI ISA's VOICE DROP (lib/voicedrop/orchestrate-voicedrop-send.ts) — the same grant rule and
 // the same daily cap (the receipt the gate writes counts it), so no machine channel to a client sits outside the grant.
-export async function autonomyHoldFor(args: Parameters<typeof autonomyGate>[0], channel: "portal" | "voice_drop"): Promise<DispatchResult | null> {
+export async function autonomyHoldFor(args: Parameters<typeof autonomyGate>[0], channel: "portal" | "voice_drop" | "ai_call"): Promise<DispatchResult | null> {
   return autonomyGate(args, channel)
 }
 
@@ -1824,11 +1824,12 @@ export async function dispatchDirectMail(
           error: "Outbound blocked: this lead has opted out of mail",
         }
       }
-      if (Array.isArray(supRow?.opt_out_channels) && supRow.opt_out_channels.some((c) => c === "direct_mail" || c === "mail")) {
-        // Both spellings on purpose: the lead row's channel list and
-        // contact_suppression_list.channel are DIFFERENT vocabularies for one idea
-        // ("direct_mail" vs the CHECK-admitted "mail"), and honouring only one of them
-        // is how a recorded opt-out becomes an unhonoured one.
+      const { optOutListStops } = await import("@/lib/kernel/compliance/outbound-predicates")
+      if (optOutListStops(supRow?.opt_out_channels, "direct_mail")) {
+        // Both spellings, and the global `all`, are read by THE ONE opt_out_channels vocabulary
+        // (lib/kernel/compliance/outbound-predicates.ts optOutListStops; wave 159 Dec 23, lane ID): the lead row's list says
+        // "direct_mail", contact_suppression_list.channel says the CHECK-admitted "mail" — honouring only one of them is how
+        // a recorded opt-out becomes an unhonoured one. TOMBSTONE: the inline `c === "direct_mail" || c === "mail"` test.
         console.warn(`[Dispatch] direct mail blocked for lead ${params.leadId}: mail is in opt_out_channels`)
         return {
           success: false,

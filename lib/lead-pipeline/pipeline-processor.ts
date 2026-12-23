@@ -11,7 +11,7 @@ import "server-only"
 
 import { createServiceClient } from '@/lib/supabase/service'
 import { isTerminalRawProcessingStatus, type RawProcessingStatus, type DedupeStatus } from "./processing-status"
-import { calculateFuzzyMatch, isConfidentMatch } from './fuzzy-matcher'
+// Wave 159 Dec 23 (lane ID): calculateFuzzyMatch + isConfidentMatch no longer decide a dedup here — THE identity verdict does (lib/contact-pipeline/contact-capture.ts judgeIdentityTiers / bestCaptureMatch, loaded lazily in findBestMatch below).
 import { extractPropertySpecs, leadSpecPatch, contactSpecPatch } from '@/lib/data-steward/property-spec-extractor'
 import { skipTraceWithPeopleData, PEOPLEDATA_MATCH_COST_USD, PEOPLEDATA_NO_MATCH_COST_USD } from '@/lib/external/peopledata-client'
 import { deriveSocialProfileUrl, decideHandleIdentityMatch, HANDLE_IDENTITY_TOP_LIKELIHOOD } from './social-identity-resolve'
@@ -412,12 +412,22 @@ export async function processRawRecord(rawRecordId: string, brokerageId?: string
 
   // ── Pre-enrichment deduplication — THREE tables (canonical, owner round 38):
   // raw_scraped_leads AND leads AND contacts. Same identity resolution
-  // (calculateFuzzyMatch email/phone/name normalization) across all three.
+  // (THE identity verdict, bestCaptureMatch — wave 159 Dec 23) across all three.
   await setStatus(supabase, rawRecordId, 'queued_for_enrichment')
 
   const dedupScope = { excludeRawId: rawRecordId, rawCreatedAt: (rawRecord as { created_at?: string | null }).created_at ?? null, marketId: rec.market_id }
   const preEnrichLookup = { first_name: firstName, last_name: lastName, email: usableEmail, phone }
-  const preEnrichDuplicate = await findBestMatch(preEnrichLookup, 'pre_enrichment', effectiveBrokerageId, supabase, dedupScope)
+  // Wave 159 Dec 23 (lane ID): THE identity verdict decides (see findBestMatch). An unsettled identity merges nothing and rides the
+  // new lead's identity review; a refused candidate read stops the row here — not enriched, not merged, not promoted — and says so.
+  const identityHold: DedupIdentityHold = { value: null }
+  let preEnrichDuplicate: Awaited<ReturnType<typeof findBestMatch>>
+  try {
+    preEnrichDuplicate = await findBestMatch(preEnrichLookup, 'pre_enrichment', effectiveBrokerageId, supabase, dedupScope, identityHold)
+  } catch (e) {
+    if (!(e instanceof DedupIdentityUnresolved)) throw e
+    await setStatus(supabase, rawRecordId, 'error', e.message)
+    return { success: false, action: 'skipped', reason: e.message, stage: 'pre_enrichment_dedup' }
+  }
 
   if (preEnrichDuplicate) {
     await setStatus(supabase, rawRecordId, 'duplicate_pre_enrich', undefined, { dedupeComplete: true })
@@ -520,7 +530,14 @@ export async function processRawRecord(rawRecordId: string, brokerageId?: string
 
   // ── Post-enrichment deduplication — same THREE tables as the pre-enrich pass
   // (raw_scraped_leads + leads + contacts), now with enrichment-filled identity.
-  const postEnrichDuplicate = await findBestMatch(enriched, 'post_enrichment', effectiveBrokerageId, supabase, dedupScope)
+  let postEnrichDuplicate: Awaited<ReturnType<typeof findBestMatch>>
+  try {
+    postEnrichDuplicate = await findBestMatch(enriched, 'post_enrichment', effectiveBrokerageId, supabase, dedupScope, identityHold)
+  } catch (e) {
+    if (!(e instanceof DedupIdentityUnresolved)) throw e
+    await setStatus(supabase, rawRecordId, 'error', e.message)
+    return { success: false, action: 'skipped', reason: e.message, stage: 'post_enrichment_dedup' }
+  }
 
   if (postEnrichDuplicate && postEnrichDuplicate.type === 'raw') {
     // Duplicate of another (older / already-promoted) RAW record that hasn't
@@ -959,6 +976,23 @@ export async function processRawRecord(rawRecordId: string, brokerageId?: string
     throw new Error(`Failed to create lead: ${createError?.message}`)
   }
 
+  // Wave 159 Dec 23 (lane ID): AN UNSETTLED IDENTITY — this person may be a record the tenant holds, and the verdict could not say.
+  // Nothing was merged onto a guess: the person is their own lead, and the candidate link is recorded for the Data Steward (ids only).
+  if (identityHold.value) {
+    try {
+      const { recordIdentityReview } = await import('@/lib/contact-pipeline/contact-capture')
+      const review = await recordIdentityReview(supabase as never, {
+        brokerageId: effectiveBrokerageId, entity: { type: 'lead', id: newLead.id }, verdict: 'ambiguous',
+        reasons: identityHold.value.reasons,
+        candidates: identityHold.value.candidates.filter((c): c is { type: 'contact' | 'lead'; id: string } => c.type !== 'raw'),
+        source: 'raw_lead_pipeline',
+      })
+      for (const w of review.warnings) console.warn(`[pipeline-processor] identity review for lead ${newLead.id}: ${w}`)
+    } catch (err) {
+      console.error(`[pipeline-processor] identity review for lead ${newLead.id} threw (the lead stands, nothing merged):`, err)
+    }
+  }
+
   // ── STEP 3: Update raw_scraped_leads with lead_id and promoted status ───────
   // READ (lane 88F): the lead now exists, so a refused link leaves the raw row in flight
   // and the next sweep would re-run it against its own lead (dedup catches it, after a
@@ -983,9 +1017,14 @@ export async function processRawRecord(rawRecordId: string, brokerageId?: string
     match_score:               0,
     // Lane 88G — the stack the lead was born with, so the timeline's dedup_decision event shows WHY
     // the score is what it is (families, boost, and the sibling raw rows that contributed).
-    match_details:             signalStack.stack.count > 0
-      ? { promotion_stack: { families: signalStack.stack.families, boost: signalStack.stack.boost, sibling_raw_ids: signalStack.siblingRawIds, measured: signalStack.measured } }
-      : {},
+    // Wave 159 Dec 23 (lane ID): an AMBIGUOUS identity verdict is recorded on the lead's own creation row too — `leads` has no
+    // metadata column, so this row (keyed by lead_id) is the durable candidate link beside the Data Steward's signal. Ids only.
+    match_details:             {
+      ...(signalStack.stack.count > 0
+        ? { promotion_stack: { families: signalStack.stack.families, boost: signalStack.stack.boost, sibling_raw_ids: signalStack.siblingRawIds, measured: signalStack.measured } }
+        : {}),
+      ...(identityHold.value ? { identity_review: { verdict: 'ambiguous', reasons: identityHold.value.reasons, candidates: identityHold.value.candidates } } : {}),
+    },
     action_taken:              'created',
     skip_reason:               null,
     new_enrichment_confidence: enriched.enrichmentConfidence,
@@ -1370,9 +1409,18 @@ const nonBlank = (v: unknown): v is string => typeof v === 'string' && v.trim() 
 
 // ─── Deduplication matching ───────────────────────────────────────────────────
 // CANONICAL THREE-TABLE DEDUP (owner round 38): every pass checks
-// raw_scraped_leads AND leads AND contacts with the same identity resolution
-// (calculateFuzzyMatch — normalized email/phone/name). Both the pre-enrich and
+// raw_scraped_leads AND leads AND contacts. Both the pre-enrich and
 // post-enrich passes call this one function so the table set can never drift.
+//
+// WAVE 159 DEC 23 (lane ID, owner: "correct the remaining household identity-matching defect"; §6). TOMBSTONE — the decision that
+// stood here read EVERY active lead and EVERY contact of the tenant (errors unread: a refused read was "no duplicate"), spliced
+// the raw email and phone into an `.or("email.eq.…,phone.eq.…")` string (a filter injection), and AUTO-MERGED onto whichever
+// record scored highest on calculateFuzzyMatch + isConfidentMatch — a shared household phone with a confident score merged one
+// person's scraped record into the spouse's lead. The survivor is THE identity verdict (lib/contact-pipeline/contact-capture.ts
+// findIdentityTiers → bestCaptureMatch via judgeIdentityTiers): candidates retrieved on the e-mail (case-insensitive) and BOTH
+// phone fields, contacts first, then the active open leads, then the raw rows; `match` is the duplicate (as before); `ambiguous`
+// merges NOTHING (the row proceeds as its own lead and the candidate link is recorded on it); `unresolved` (a refused read)
+// stops the row — not enriched, not merged, not promoted — and says so (DedupIdentityUnresolved).
 
 interface DedupScope {
   /** The raw record being processed — never match it against itself. */
@@ -1383,98 +1431,81 @@ interface DedupScope {
   marketId?: string | null
 }
 
+/** A candidate read the verdict needs was refused: the row is not deduplicated on a guess (fail closed). */
+class DedupIdentityUnresolved extends Error {}
+/** The verdict could not settle the person — nothing merges; the candidates ride the new lead's identity review. */
+type DedupIdentityHold = { value: { reasons: string[]; candidates: Array<{ type: 'contact' | 'lead' | 'raw'; id: string }> } | null }
+
 async function findBestMatch(
-  record: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null },
+  record: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null; phone_secondary?: string | null },
   _stage: string,
   brokerageId: string,
   supabase: ReturnType<typeof createServiceClient>,
   scope?: DedupScope,
-// Wave 102 — first_name / last_name are SELECTED by every arm below (they always were, for the fuzzy
-// name score); they are now on the type so the person-identity mirror can name the matched person.
+  hold?: DedupIdentityHold,
+// Wave 102 — first_name / last_name are on the type so the person-identity mirror can name the matched person.
 ): Promise<{ id: string; type: 'lead' | 'contact' | 'raw'; score: number; details: any; enrichment_confidence: number | null; email?: string | null; phone?: string | null; first_name?: string | null; last_name?: string | null } | null> {
+  const email = record.email?.trim() || null
+  const phone = record.phone?.trim() || null
+  const person = { first_name: record.first_name ?? null, last_name: record.last_name ?? null, email, phone, phone_secondary: record.phone_secondary ?? null }
+  const { findIdentityTiers, judgeIdentityTiers, bestCaptureMatch } = await import('@/lib/contact-pipeline/contact-capture')
 
-  // Dedup must never reach across tenants: a brokerage's incoming lead can only
-  // match its own existing leads/contacts. Without this filter a fuzzy match
-  // could merge one brokerage's record into another's (PII cross-tenant leak).
-  const { data: leads } = await supabase
-    .from('leads')
-    .select('id, first_name, last_name, email, phone, enrichment_confidence')
-    .eq('brokerage_id', brokerageId)
-    .eq('is_active', true)
-
-  const { data: contacts } = await supabase
-    .from('contacts')
-    .select('id, first_name, last_name, email, phone')
-    .is('deleted_at', null)
-    .eq('brokerage_id', brokerageId)
-
-  // RAW-vs-RAW dedup: the same person scraped twice (different sources, or a
-  // re-scrape) must not be enriched/promoted twice. Raw rows are platform-owned
-  // (brokerage_id NULL) until promotion, so tenant scoping goes through the
-  // markets this brokerage owns (market_id → lead_scraping_markets.brokerage_id)
-  // plus any rows already stamped with this brokerage_id. Candidates are
-  // narrowed by exact email/phone (a name-only raw match is never confident) and
-  // confirmed by the same fuzzy matcher as leads/contacts.
-  let rawRows: any[] = []
-  if (record.email?.trim() || record.phone?.trim()) {
-    const { data: brokerageMarkets } = await supabase
-      .from('lead_scraping_markets')
-      .select('id')
-      .eq('brokerage_id', brokerageId)
-    const marketIds = ((brokerageMarkets ?? []) as Array<{ id: string }>).map((m) => m.id)
-
-    const identityFilters = [
-      ...(record.email?.trim() ? [`email.eq.${record.email.trim()}`] : []),
-      ...(record.phone?.trim() ? [`phone.eq.${record.phone.trim()}`] : []),
-    ].join(',')
-    const scopeFilters = [
-      `brokerage_id.eq.${brokerageId}`,
-      ...(marketIds.length > 0 ? [`market_id.in.(${marketIds.join(',')})`] : []),
-    ].join(',')
-
-    const { data: rawCandidates } = await supabase
-      .from('raw_scraped_leads')
-      .select('id, first_name, last_name, email, phone, lead_id, processing_status, created_at')
-      .or(identityFilters)
-      .or(scopeFilters)
-      .limit(25)
-
-    rawRows = ((rawCandidates ?? []) as any[]).filter((r) => {
-      if (scope?.excludeRawId && r.id === scope.excludeRawId) return false
-      // Deterministic older-wins: an earlier row (or one already promoted to a
-      // lead) owns the identity; later rows are the duplicates.
-      if (r.processing_status === 'promoted' || r.lead_id) return true
-      if (!scope?.rawCreatedAt || !r.created_at) return false
-      return r.created_at < scope.rawCreatedAt
-    })
-  }
-
-  const allRecords = [
-    ...(leads    || []).map((l: any) => ({ ...l, type: 'lead'    as const })),
-    ...(contacts || []).map((c: any) => ({ ...c, type: 'contact' as const, enrichment_confidence: null })),
-    // A raw duplicate that already promoted resolves to ITS LEAD (merge target);
-    // an unpromoted older raw row surfaces as type 'raw' (skip, no merge target).
-    ...rawRows.map((r: any) => r.lead_id
-      ? { ...r, id: r.lead_id, type: 'lead' as const, enrichment_confidence: null }
-      : { ...r, type: 'raw' as const, enrichment_confidence: null }),
-  ]
-
-  let bestMatch: typeof allRecords[0] & { score: number; details: any } | null = null
-  let highestScore = 0
-
-  for (const existing of allRecords) {
-    const result = calculateFuzzyMatch(record as any, existing)
-    // Auto-merge ONLY on a confident match — a high score backed by a STRONG identifier
-    // (exact email or phone). A name-only match (score 1.0 from name alone) is NOT
-    // enough: it would conflate distinct people who share a name. Such records proceed
-    // to enrichment and are re-deduped once they carry a real identifier.
-    if (isConfidentMatch(result) && result.score > highestScore) {
-      highestScore = result.score
-      bestMatch = { ...existing, score: result.score, details: result.details }
+  // Contacts, then the tenant's active open leads — tenant-pinned inside the finders (never across tenants).
+  const tiers = await findIdentityTiers(supabase as never, { brokerageId, email, phone, phone_secondary: person.phone_secondary, leads: 'open_active' })
+  const held = judgeIdentityTiers(tiers, person)
+  if (held.kind === 'held' && held.verdict === 'unresolved') throw new DedupIdentityUnresolved(`identity check refused (${held.reason}) — the row was not deduplicated on a guess`)
+  if (held.kind === 'held') { if (hold) hold.value = { reasons: held.reasons, candidates: held.candidates }; return null }
+  if (held.kind === 'match') {
+    const row = held.row
+    const type = held.type === 'contact' ? 'contact' as const : 'lead' as const
+    return {
+      id: held.id, type, score: held.verdict.score, details: { identity_verdict: 'match', reasons: held.verdict.reasons, matched_tier: held.type },
+      enrichment_confidence: type === 'lead' ? (row.enrichment_confidence ?? null) : null,
+      email: row.email ?? null, phone: row.phone ?? null, first_name: row.first_name ?? null, last_name: row.last_name ?? null,
     }
   }
 
-  return bestMatch
+  // RAW-vs-RAW dedup: the same person scraped twice (different sources, or a re-scrape) must not be enriched/promoted twice. Raw
+  // rows are platform-owned (brokerage_id NULL) until promotion, so tenant scoping goes through the markets this brokerage owns
+  // (market_id → lead_scraping_markets.brokerage_id) plus any rows already stamped with this brokerage_id. Candidates are
+  // narrowed by the exact e-mail (case-insensitive) or the exact phone — SEPARATE reads, never a raw value in an or-string —
+  // and judged by the same verdict, one row at a time (raw rows are COPIES: two that are each this person are one duplicate).
+  if (!email && !phone) return null
+  const { data: brokerageMarkets, error: marketErr } = await supabase.from('lead_scraping_markets').select('id').eq('brokerage_id', brokerageId)
+  if (marketErr) throw new DedupIdentityUnresolved(`identity check refused (the brokerage's markets could not be read: ${marketErr.message})`)
+  const marketIds = ((brokerageMarkets ?? []) as Array<{ id: string }>).map((m) => m.id)
+  const scopeFilters = [`brokerage_id.eq.${brokerageId}`, ...(marketIds.length > 0 ? [`market_id.in.(${marketIds.join(',')})`] : [])].join(',')
+  const rawCols = 'id, first_name, last_name, email, phone, lead_id, processing_status, created_at'
+  const rawReads: any[] = []
+  if (email) rawReads.push(supabase.from('raw_scraped_leads').select(rawCols).ilike('email', email.replace(/[\\%_]/g, (c) => `\\${c}`)).or(scopeFilters).limit(25))
+  if (phone) rawReads.push(supabase.from('raw_scraped_leads').select(rawCols).eq('phone', phone).or(scopeFilters).limit(25))
+  const rawById = new Map<string, any>()
+  for (const q of rawReads) {
+    const { data, error } = await q
+    if (error) throw new DedupIdentityUnresolved(`identity check refused (raw duplicate read: ${error.message})`)
+    for (const r of (data ?? []) as any[]) if (r?.id) rawById.set(String(r.id), r)
+  }
+  const rawRows = [...rawById.values()].filter((r) => {
+    if (scope?.excludeRawId && r.id === scope.excludeRawId) return false
+    // Deterministic older-wins: an earlier row (or one already promoted to a lead) owns the identity; later rows are the duplicates.
+    if (r.processing_status === 'promoted' || r.lead_id) return true
+    if (!scope?.rawCreatedAt || !r.created_at) return false
+    return r.created_at < scope.rawCreatedAt
+  })
+  const judged = rawRows.map((r) => ({ r, v: bestCaptureMatch([r], person) }))
+  const plausible = judged.filter((x) => x.v.verdict === 'ambiguous')
+  const same = judged.filter((x) => x.v.verdict === 'match')
+  const promotedLeads = [...new Set(same.filter((x) => x.r.lead_id).map((x) => String(x.r.lead_id)))]
+  if (plausible.length > 0 || promotedLeads.length > 1) {
+    if (hold) hold.value = { reasons: ['raw_candidates_unsettled'], candidates: [...plausible, ...same].map((x) => (x.r.lead_id ? { type: 'lead' as const, id: String(x.r.lead_id) } : { type: 'raw' as const, id: String(x.r.id) })) }
+    return null
+  }
+  if (same.length === 0) return null
+  // A raw duplicate that already promoted resolves to ITS LEAD (merge target); an unpromoted older raw row surfaces as type 'raw'
+  // (skip, no merge target) — the oldest one owns the identity.
+  const pick = same.find((x) => x.r.lead_id) ?? same.sort((a, b) => String(a.r.created_at ?? '').localeCompare(String(b.r.created_at ?? '')))[0]
+  const base = { score: pick.v.score, details: { identity_verdict: 'match', reasons: pick.v.reasons, matched_tier: 'raw' }, enrichment_confidence: null, email: pick.r.email ?? null, phone: pick.r.phone ?? null, first_name: pick.r.first_name ?? null, last_name: pick.r.last_name ?? null }
+  return pick.r.lead_id ? { ...base, id: String(pick.r.lead_id), type: 'lead' } : { ...base, id: String(pick.r.id), type: 'raw' }
 }
 
 // ─── Person identity evidence (wave 102, lane 102A; m697) ────────────────────

@@ -34,6 +34,7 @@ import { TENANT_ADMIN_USER_TYPES } from '@/lib/auth/resolve-user-role'
 import type { MessageType, Persona } from '@/lib/kernel/types'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
 import { secretsEqual } from '@/lib/security/constant-time' // R2C-14 rest (159X3): the ONE constant-time compare
+import { fenceUntrustedSource } from '@/lib/repurpose/refurbish-idea' // the ONE untrusted-text fence (Dec 23 review C, P1-2)
 
 /**
  * processInboundEmail
@@ -113,7 +114,7 @@ export async function processInboundEmail(params: {
   // halt all engagement immediately, set DNC, and notify the agent.
   let leadForDncQuery = supabase
     .from('leads')
-    .select('brokerage_id, agent_id')
+    .select('brokerage_id, agent_id, contact_id')
     .eq('id', params.leadId)
   if (callerBrokerageId) {
     leadForDncQuery = leadForDncQuery.eq('brokerage_id', callerBrokerageId)
@@ -254,6 +255,7 @@ export async function processInboundEmail(params: {
         leadId: params.leadId,
         brokerageId: leadForDnc.brokerage_id,
         message: params.body,
+        subject: params.subject, // screened with the body (Dec 23 review C, P1-2) — it reaches the reply model too
       })
       // PROVENANCE IS PART OF THE REASON. `classifierSource` says which layer
       // classified (the model, or the keyword floor); `classifierDegraded` says
@@ -275,11 +277,23 @@ export async function processInboundEmail(params: {
           contactId: routed.contactId,
         }
       }
-      // WAVE 159 (lane AL, QZ14): the reply carried instructions to the AI (the classifier's screen held it). Nothing below runs: no
-      // model reply (it has the qualification tools), no dispatch, no keyword qualification — a person reads the message (the
-      // classifier recorded why on the lead's activity) and decides. Fail closed: a held reply is never answered automatically.
-      if (routed.reason === 'instruction_held') {
-        return { success: true, responded: false, reason: 'held_for_person:instructions_in_message' }
+      if (routed.outcome === 'halted') {
+        return { success: true, responded: false, reason: 'negative_reply_halted' }
+      }
+      // FAIL CLOSED (Dec 23 review C, P1-1): the reply path is reached ONLY on an explicit "nurtured, no conversion intent" verdict
+      // (`none`, or the bare positive held while the model was down). Every other outcome — instructions in the message (the
+      // classifier's screen), a refused or missing lead read, a converter that refused — used to fall through to the reply model, the
+      // send and qualification on a message nobody had judged. It is held for a person instead.
+      if (!(routed.outcome === 'nurtured' && (routed.reason === 'none' || routed.reason === 'degraded_held'))) {
+        const instructions = routed.reason === 'instruction_held'
+        await holdInboundForPerson(supabase, {
+          lead: { id: params.leadId, brokerage_id: leadForDnc.brokerage_id, agent_id: leadForDnc.agent_id ?? null, contact_id: leadForDnc.contact_id ?? null },
+          fromEmail: params.fromEmail, subject: params.subject, body: params.body,
+          why: instructions ? 'the reply carried text written as instructions to the AI' : `the intent classifier could not judge it (${routed.reason ?? routed.outcome}${routed.error ? `: ${String(routed.error).slice(0, 200)}` : ''})`,
+          // The classifier already wrote the instruction hold's activity row; every other hold writes its own here.
+          writeActivity: !instructions, titleWhy: '(the classifier could not judge it)',
+        })
+        return { success: true, responded: false, reason: instructions ? 'held_for_person:instructions_in_message' : `held_for_person:classifier_${routed.reason ?? routed.outcome}` }
       }
     } catch (err) {
       // WAVE 159 (lane AL follow-up): FAIL CLOSED. This catch used to log and fall through to the reply path, so a classifier that
@@ -287,12 +301,11 @@ export async function processInboundEmail(params: {
       // throw now holds the message for a person: the reason is written on the lead's activity, nothing below runs.
       const why = err instanceof Error ? err.message : String(err)
       console.error('[handle-inbound-email] intent classifier failed — held for a person:', why)
-      await sentinelWrite(supabase, supabase.from('activities').insert({
-        contact_id: null, entity_type: 'lead', entity_id: params.leadId, brokerage_id: leadForDnc.brokerage_id,
-        activity_type: 'ai_isa_inbound_nurture', title: 'Inbound reply — held for a person (the classifier failed)',
-        description: `The intent classifier failed on this reply (${why.slice(0, 300)}), so it was not answered, sent to or scored automatically. A person should read it.`,
-        status: 'completed', completed_at: new Date().toISOString(), created_at: new Date().toISOString(),
-      }), { table: 'activities', flow: 'isa_inbound_classifier_failed_hold', brokerageId: leadForDnc.brokerage_id, reason: "the hold's only trace — a loss is ledgered so a held reply is never invisible" })
+      await holdInboundForPerson(supabase, {
+        lead: { id: params.leadId, brokerage_id: leadForDnc.brokerage_id, agent_id: leadForDnc.agent_id ?? null, contact_id: leadForDnc.contact_id ?? null },
+        fromEmail: params.fromEmail, subject: params.subject, body: params.body,
+        why: `the intent classifier failed on this reply (${why.slice(0, 300)})`, writeActivity: true, titleWhy: '(the classifier failed)',
+      })
       return { success: true, responded: false, reason: 'held_for_person:classifier_failed' }
     }
   }
@@ -445,9 +458,11 @@ export async function processInboundEmail(params: {
       content: [t.subject, t.body_snippet].filter(Boolean).join(' — '),
       at: t.created_at as string,
     })),
+    // The lead's earlier words are untrusted too (Dec 23 review C, P1-2): a held reply is now recorded as a turn, so it is FENCED here
+    // — its instruction lines dropped — and never reaches the model as a bare user turn.
     ...(replyTurns ?? []).map((t) => ({
       role: 'user' as const,
-      content: t.summary ?? '',
+      content: t.summary ? fenceUntrustedSource(t.summary, 1000).fenced : '',
       at: t.created_at as string,
     })),
   ]
@@ -605,7 +620,8 @@ export async function processInboundEmail(params: {
       ...conversationMessages,
       {
         role: 'user',
-        content: `Subject: ${params.subject}\n\n${params.body}`,
+        // FENCED as data (Dec 23 review C, P1-2): the subject and body used to reach the model raw, with the CRM tools mounted.
+        content: fenceUntrustedSource(`Subject: ${params.subject}\n\n${params.body}`, 8000).fenced,
       },
     ],
   })
@@ -617,29 +633,7 @@ export async function processInboundEmail(params: {
   // ai_isa_activities (lead_id, outcome 'replied' — the unified inbox's lead
   // lane reads these as the lead's inbound turns) and the most recent email
   // send is stamped replied (isa_outreach_log's designed semantic).
-  await sentinelWrite(supabase, supabase.from('ai_isa_activities').insert({
-    brokerage_id: lead.brokerage_id,
-    lead_id: params.leadId,
-    contact_id: null, // leads are NOT contacts
-    activity_type: 'email',
-    channel: 'email',
-    outcome: 'replied',
-    summary: `${params.subject} — ${params.body}`.slice(0, 500),
-    created_at: new Date().toISOString(),
-  }), { table: "ai_isa_activities", flow: "ai_isa_activities_write", reason: "inbound-turn echo for the unified inbox; the reply itself is processed regardless" })
-  const { data: lastSend } = await supabase
-    .from('isa_outreach_log')
-    .select('id')
-    .eq('lead_id', params.leadId)
-    .eq('channel', 'email')
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  if (lastSend) {
-    await sentinelWrite(supabase, supabase.from('isa_outreach_log')
-      .update({ status: 'replied', replied_at: new Date().toISOString() })
-      .eq('id', lastSend.id), { table: "isa_outreach_log", flow: "isa_outreach_log_write", reason: "replied stamp on the last send (reporting)" })
-  }
+  await recordInboundReplyTurn(supabase, { brokerageId: lead.brokerage_id, leadId: params.leadId, subject: params.subject, body: params.body })
 
   // ── Send reply via kernel dispatch ───────────────────────��───────�����────────
   // assembleEmail() runs inside dispatchEmail() — do NOT pre-assemble.
@@ -708,6 +702,89 @@ export async function processInboundEmail(params: {
     qualificationSignals,
     responsePreview: replyBody.slice(0, 200),
   }
+}
+
+/** The lead's inbound turn on the LEAD-class ledgers: ai_isa_activities outcome 'replied' (the unified inbox's lead lane reads it as
+ *  the lead's inbound turn) and the replied stamp on the last email send (isa_outreach_log's designed semantic). Shared by the reply
+ *  path and the hold (Dec 23 review C, P1-3) — a held reply is still a reply, and the inbox shows it. */
+async function recordInboundReplyTurn(
+  supabase: ReturnType<typeof createServiceClient>,
+  p: { brokerageId: string; leadId: string; subject: string; body: string },
+): Promise<void> {
+  await sentinelWrite(supabase, supabase.from('ai_isa_activities').insert({
+    brokerage_id: p.brokerageId,
+    lead_id: p.leadId,
+    contact_id: null, // leads are NOT contacts
+    activity_type: 'email',
+    channel: 'email',
+    outcome: 'replied',
+    summary: `${p.subject} — ${p.body}`.slice(0, 500),
+    created_at: new Date().toISOString(),
+  }), { table: "ai_isa_activities", flow: "ai_isa_activities_write", reason: "inbound-turn echo for the unified inbox; the reply itself is processed regardless" })
+  const { data: lastSend } = await supabase
+    .from('isa_outreach_log')
+    .select('id')
+    .eq('lead_id', p.leadId)
+    .eq('channel', 'email')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (lastSend) {
+    await sentinelWrite(supabase, supabase.from('isa_outreach_log')
+      .update({ status: 'replied', replied_at: new Date().toISOString() })
+      .eq('id', lastSend.id), { table: "isa_outreach_log", flow: "isa_outreach_log_write", reason: "replied stamp on the last send (reporting)" })
+  }
+}
+
+/**
+ * A held reply REACHES A PERSON (Dec 23 review C, P1-3). Every hold used to leave one `completed` activity row and nothing else: no
+ * task, no message text, and the lead read as not having replied. Now: the reply is recorded as the lead's turn (the inbox shows it),
+ * and ONE pending task opens through the task system for the lead's assigned agent — or, with none, the brokerage's admins (leads
+ * belong to the brokerage, CLAUDE.md §5) — carrying the message as written. A replayed delivery of the same message opens no second
+ * task. Nothing here sends, scores or converts; a refused task write is ledgered, never silent.
+ */
+async function holdInboundForPerson(
+  supabase: ReturnType<typeof createServiceClient>,
+  p: {
+    lead: { id: string; brokerage_id: string; agent_id: string | null; contact_id: string | null }
+    fromEmail: string; subject: string; body: string; why: string; writeActivity: boolean
+    /** Why it was held, in the activity title: "(the classifier failed)", "(the classifier could not judge it)". */
+    titleWhy: string
+  },
+): Promise<void> {
+  const { lead } = p
+  const leadId = lead.id
+  await recordInboundReplyTurn(supabase, { brokerageId: lead.brokerage_id, leadId, subject: p.subject, body: p.body })
+  if (p.writeActivity) {
+    await sentinelWrite(supabase, supabase.from('activities').insert({
+      contact_id: null, entity_type: 'lead', entity_id: leadId, brokerage_id: lead.brokerage_id,
+      activity_type: 'ai_isa_inbound_nurture', title: `Inbound reply — held for a person ${p.titleWhy}`,
+      description: `Held for a person: ${p.why}. It was not answered, sent to or scored automatically.`,
+      status: 'completed', completed_at: new Date().toISOString(), created_at: new Date().toISOString(),
+    }), { table: 'activities', flow: 'isa_inbound_hold', brokerageId: lead.brokerage_id, reason: "the hold's trace — a loss is ledgered so a held reply is never invisible" })
+  }
+  const { createHash } = await import('node:crypto')
+  const messageTag = `inbound_held:${leadId}:${createHash('sha256').update(`${p.subject}\n${p.body}`).digest('hex').slice(0, 16)}`
+  const { data: open, error: openErr } = await supabase.from('tasks').select('id')
+    .eq('brokerage_id', lead.brokerage_id).eq('source', 'isa_inbound_held').contains('tags', [messageTag]).limit(1)
+  if (!openErr && Array.isArray(open) && open.length > 0) return
+  await sentinelWrite(supabase, supabase.from('tasks').insert({
+    brokerage_id: lead.brokerage_id,
+    contact_id: lead.contact_id, // contacts.id (leads.contact_id FKs contacts) — null for a lead not yet converted
+    assigned_to_agent_id: lead.agent_id, // agents.id
+    assignee_type: lead.agent_id ? 'agent' : 'brokerage_admin',
+    title: 'Read and answer a held inbound reply',
+    description: [
+      `Held for a person: ${p.why}. Nothing was sent; answer it yourself.`,
+      `Lead ${leadId} · from ${p.fromEmail}`,
+      `Subject: ${p.subject}`,
+      '',
+      p.body.slice(0, 8000),
+    ].join('\n'),
+    status: 'pending', priority: 'high', source: 'isa_inbound_held', auto_generated: true,
+    tags: ['isa_inbound_held', messageTag],
+    due_date: new Date().toISOString().slice(0, 10),
+  }), { table: 'tasks', flow: 'isa_inbound_hold_task', brokerageId: lead.brokerage_id, reason: "the held reply's human task — a refusal is ledgered so the hold is never invisible" })
 }
 
 /**

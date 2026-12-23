@@ -42,6 +42,10 @@ export interface ReferralRecordInput {
    *  conversation with a lead). referrals has no lead-referrer column, so it is not forced into a contact FK: the fact rides
    *  the relationship graph (referred_by → the lead) and the row's referred_by / source_contact_name carry the name. */
   referrerLeadId?: string | null
+  /** Wave 159 Dec 23 (lane ID): agents.id of an agent who handed their OWN client to a colleague (agent-to-agent; earns the
+   *  agreed fee at close) and that fee percent — written only when given, so every other door's row is unchanged. */
+  referringAgentId?: string | null
+  referralFeePct?: number | null
   referralName?: string | null
   referralSource?: string | null
   commissionAmount?: number | null
@@ -71,6 +75,7 @@ export async function insertReferralRecord(
       referred_contact_id: input.referredContactId ?? null,
       referred_lead_id: input.referredLeadId ?? null,
       referrer_contact_id: input.referrerContactId ?? null,
+      ...(input.referringAgentId ? { referring_agent_id: input.referringAgentId, referral_fee_pct: input.referralFeePct ?? null } : {}),
       status,
       referral_name: input.referralName ?? null,
       referral_source: input.referralSource ?? null,
@@ -366,6 +371,12 @@ export interface RecordReferralInput {
   referred: { firstName?: string | null; lastName?: string | null; email?: string | null; phone?: string | null; phoneSecondary?: string | null }
   /** A referred lead the caller already holds (createReferral's referredLeadId) — used when no person details are given. */
   referredLeadId?: string | null
+  /** Wave 159 Dec 23 (lane ID): a CONTACT the caller already holds — an agent handing their own client to a colleague
+   *  (lib/referrals/agent-referral.ts createAgentReferral). Read in THIS tenant (fail closed); never re-identified, never moved. */
+  referredContactId?: string | null
+  /** agents.id of the agent who handed the client over (the fee earner) and the agreed fee percent — the agent-to-agent door. */
+  referringAgentId?: string | null
+  referralFeePct?: number | null
   /** agents.id the referrer asked for. DIRECT only when it is the referrer's own book agent; any other request is recorded on
    *  the row (the intended recipient) and the person follows the brokerage's assignment policy. Never from a model argument. */
   requestedAgentId?: string | null
@@ -398,6 +409,8 @@ export interface RecordReferralResult {
   duplicate?: boolean
   /** The action ledger replayed an earlier attempt of this exact referral. */
   replay?: boolean
+  /** Wave 159 Dec 23 (lane ID): the records an AMBIGUOUS identity verdict named for the referred person (ids only). */
+  identityCandidateIds?: string[]
   refused?: "no_tenant" | "no_identity" | "referrer_not_found" | "partner_not_found" | "referrer_read_refused" | "not_landed" | "capture_failed" | "insert_failed" | "in_flight" | "ledger_refused"
   reason?: string
   idempotencyKey: string
@@ -415,13 +428,25 @@ export interface RecordReferralDeps {
   captureEffects?: CaptureContactEffects
 }
 
-/** PURE — the referral's once-key: tenant + referrer + referred identity + requested agent (never the channel). */
-function referralIntakeIdempotencyKey(input: Pick<RecordReferralInput, "brokerageId" | "referrer" | "referred" | "referredLeadId" | "requestedAgentId">): string {
+/**
+ * PURE — the referral's once-key: tenant + referrer + referred identity + requested agent (never the channel).
+ *
+ * Wave 159 Dec 23 (lane ID — the PR #52 review's finding, the household rule): the referred part names the PERSON, not only the
+ * identifier. It used to be the e-mail, else the phone, else the name — so two members of one household referred by the same
+ * referrer on a shared e-mail or phone got the SAME key, and the second referral replayed the first: "recorded", and nothing
+ * recorded for that person. It is now the identifier PLUS the folded first and last name (foldNameForMatch), so spouse B is a
+ * key of their own, while the same person re-submitted (same name, same identifier, any case or spacing) still collapses to one.
+ * A person known by name only keeps the name-only form; a person named by id (the agent hand-off, an existing lead) is the id.
+ * A variant spelling ("Jon" / "Jonathan") is a different key — the identity verdict and the one-credit check below decide it.
+ */
+function referralIntakeIdempotencyKey(input: Pick<RecordReferralInput, "brokerageId" | "referrer" | "referred" | "referredLeadId" | "referredContactId" | "referringAgentId" | "requestedAgentId">): string {
   const r = input.referrer
-  const referrer = r.contactId ? `c:${r.contactId}` : r.partnerId ? `p:${r.partnerId}` : r.leadId ? `l:${r.leadId}` : `n:${foldNameForMatch(r.name) || "anonymous"}`
+  const referrer = r.contactId ? `c:${r.contactId}` : r.partnerId ? `p:${r.partnerId}` : r.leadId ? `l:${r.leadId}` : input.referringAgentId ? `a:${input.referringAgentId}` : `n:${foldNameForMatch(r.name) || "anonymous"}`
   const email = String(input.referred.email ?? "").trim().toLowerCase()
   const digits = String(input.referred.phone ?? "").replace(/\D/g, "")
-  const referred = email ? `e:${email}` : digits.length >= 10 ? `t:${digits.slice(-10)}` : input.referredLeadId ? `l:${input.referredLeadId}` : `n:${foldNameForMatch(`${input.referred.firstName ?? ""} ${input.referred.lastName ?? ""}`)}`
+  const name = foldNameForMatch(`${input.referred.firstName ?? ""} ${input.referred.lastName ?? ""}`)
+  const person = (identifier: string) => (name ? `${identifier}|n:${name}` : identifier)
+  const referred = email ? person(`e:${email}`) : digits.length >= 10 ? person(`t:${digits.slice(-10)}`) : input.referredContactId ? `c:${input.referredContactId}` : input.referredLeadId ? `l:${input.referredLeadId}` : `n:${name}`
   return "ref:" + createHash("sha256").update([input.brokerageId, referrer, referred, input.requestedAgentId ?? ""].join("§")).digest("hex").slice(0, 40)
 }
 
@@ -434,7 +459,7 @@ export async function recordReferral(svc: CaptureClient, input: RecordReferralIn
   if (!input.brokerageId) return { ...base, refused: "no_tenant", reason: "no verified tenant — nothing recorded" }
   const email = (input.referred.email ?? "").trim() || null
   const phone = (input.referred.phone ?? "").trim() || null
-  if (!email && !phone && !input.referredLeadId) return { ...base, refused: "no_identity", reason: "the referred person needs a phone or an email" }
+  if (!email && !phone && !input.referredLeadId && !input.referredContactId) return { ...base, refused: "no_identity", reason: "the referred person needs a phone or an email" }
 
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   return withActionLedger<RecordReferralResult>(
@@ -442,14 +467,14 @@ export async function recordReferral(svc: CaptureClient, input: RecordReferralIn
       brokerageId: input.brokerageId,
       action: "referral.intake.record",
       actor: input.channel === "ai_conversation" ? { type: "manager", managerKey: "ai_isa" } : input.enteredByUserId ? { type: "user", userId: input.enteredByUserId } : { type: "system", userId: null },
-      subject: { type: "person", ref: email ? "email" : phone ? "phone" : "lead" },
+      subject: { type: "person", ref: email ? "email" : phone ? "phone" : input.referredContactId ? "contact" : "lead" },
       idempotencyKey,
       reasonCode: input.channel === "ai_conversation" ? "CONVERSATION_RESPONSE" : "HUMAN_REQUESTED",
       reasonDetail: `referral via ${input.channel}`,
       riskClass: "LOW_RISK_WRITE",
       channel: input.channel,
       systemSource: "referral_intake",
-      detail: { channel: input.channel, referrer_contact_id: input.referrer.contactId ?? null, partner_id: input.referrer.partnerId ?? null, requested_agent_id: input.requestedAgentId ?? null },
+      detail: { channel: input.channel, referrer_contact_id: input.referrer.contactId ?? null, partner_id: input.referrer.partnerId ?? null, requested_agent_id: input.requestedAgentId ?? null, ...(input.referringAgentId ? { referring_agent_id: input.referringAgentId } : {}) },
     },
     () => runReferralIntake(svc, input, deps, base),
     {
@@ -488,10 +513,18 @@ async function runReferralIntake(svc: CaptureClient, input: RecordReferralInput,
     referrerAgentId = c.agent_id ?? null
     referrerName = referrerName ?? ([c.first_name, c.last_name].filter(Boolean).join(" ") || null)
   }
+  // WAVE 159 DEC 23 (lane ID, owner directive §5: "a direct book referral → a Contact assigned immediately"): a referral from an
+  // agent's OWN partner — referral_partners.agent_id is that agent, in this tenant, and the partner is active — is that agent's
+  // book, exactly as a referral from their own contact is (RULING FOR THE OWNER TO CONFIRM: the directive's text, read onto the
+  // partner table). A brokerage-level partner (no agent), an inactive partner, or a partner of another agent asked to send to
+  // someone else stays the GENERAL branch. What stood here read only `select("id")` — every partner referral went general.
+  let partnerBookAgentId: string | null = null
   if (input.referrer.partnerId) {
-    const { data, error } = await svc.from("referral_partners").select("id").eq("id", input.referrer.partnerId).eq("brokerage_id", tenant).maybeSingle()
+    const { data, error } = await svc.from("referral_partners").select("id, agent_id, active").eq("id", input.referrer.partnerId).eq("brokerage_id", tenant).maybeSingle()
     if (error) return { ...out, refused: "referrer_read_refused", reason: `the referral partner could not be checked (${error.message}) — nothing recorded` }
     if (!data) return { ...out, refused: "partner_not_found", reason: "the referral partner is not in this brokerage" }
+    const pr = data as { agent_id?: string | null; active?: boolean | null }
+    if (pr.agent_id && pr.active === true) partnerBookAgentId = pr.agent_id
   }
   if (input.referrer.leadId && !referrerName) {
     const { data } = await svc.from("leads").select("first_name, last_name").eq("id", input.referrer.leadId).eq("brokerage_id", tenant).maybeSingle()
@@ -499,8 +532,9 @@ async function runReferralIntake(svc: CaptureClient, input: RecordReferralInput,
     referrerName = [l?.first_name, l?.last_name].filter(Boolean).join(" ") || null
   }
 
-  // 2 — THE BRANCH. Direct book: the referrer's own agent, nobody else asked for.
-  const bookAgentId = referrerAgentId
+  // 2 — THE BRANCH. Direct book: the referrer's own agent (their contact's agent, or the agent who keeps the partner), nobody else
+  // asked for.
+  const bookAgentId = referrerAgentId ?? (input.referrer.contactId ? null : partnerBookAgentId)
   const wantsBook = !!bookAgentId && (!input.requestedAgentId || input.requestedAgentId === bookAgentId)
   let creditedAgentId: string | null = (wantsBook ? bookAgentId : input.requestedAgentId) ?? bookAgentId ?? input.fallbackAgentId ?? null
   let seat: BookSeat | null = null
@@ -510,7 +544,9 @@ async function runReferralIntake(svc: CaptureClient, input: RecordReferralInput,
     seat = read.seat
     if (!read.error && (!seat || seat.is_active !== true)) {
       out.exceptions.push("inactive_seat")
-      await raiseReferralException(svc, out, { brokerageId: tenant, reason: "inactive_seat", entityType: "contact", entityId: input.referrer.contactId as string, detail: { requested_agent_id: bookAgentId } })
+      await raiseReferralException(svc, out, input.referrer.contactId
+        ? { brokerageId: tenant, reason: "inactive_seat", entityType: "contact", entityId: input.referrer.contactId, detail: { requested_agent_id: bookAgentId } }
+        : { brokerageId: tenant, reason: "inactive_seat", entityType: "referral_partner", entityId: input.referrer.partnerId as string, detail: { requested_agent_id: bookAgentId } })
     }
   }
   const direct = wantsBook && !!seat && seat.is_active === true
@@ -522,7 +558,7 @@ async function runReferralIntake(svc: CaptureClient, input: RecordReferralInput,
     // partner's stated intent (recordSpherePartnerIntent — owner: "Their agent directly") runs the SAME steps.
     const landed = await landDirectBookContact(svc, deps, out, {
       tenant, seat: seat!, person, source: "referral", channel: input.channel, otherAgentsContact: "link",
-      metadata: { referral_intake: { channel: input.channel, direct_book: true, referrer_contact_id: input.referrer.contactId ?? null } },
+      metadata: { referral_intake: { channel: input.channel, direct_book: true, referrer_contact_id: input.referrer.contactId ?? null, ...(input.referrer.contactId ? {} : { referrer_partner_id: input.referrer.partnerId ?? null }) } },
     })
     if (landed.refused) return { ...out, refused: landed.refused, reason: landed.reason }
   } else if (email || phone) {
@@ -538,9 +574,26 @@ async function runReferralIntake(svc: CaptureClient, input: RecordReferralInput,
     out.referredLeadId = landed.leadId ?? input.referredLeadId ?? null
     out.rawId = landed.rawId
     for (const v of [landed.identity?.contacts, landed.identity?.leads]) {
+      if (v?.verdict === "ambiguous") out.identityCandidateIds = [...new Set([...(out.identityCandidateIds ?? []), ...v.candidateIds])]
       if (v?.verdict === "ambiguous" && !out.exceptions.includes("identity_ambiguous")) out.exceptions.push("identity_ambiguous")
       if (v?.verdict === "unresolved" && !out.exceptions.includes("identity_unresolved")) out.exceptions.push("identity_unresolved")
     }
+  } else if (input.referredContactId) {
+    // THE AGENT-TO-AGENT HAND-OFF (wave 159 Dec 23, lane ID — lib/referrals/agent-referral.ts createAgentReferral's direct insert
+    // moved here): the person is a contact the brokerage already holds, named by id. Both ids came from a request body, so the
+    // contact AND the receiving agent are read in THIS tenant and anything else refuses (fail closed, CLAUDE.md §4). Nobody is
+    // re-identified, created or moved — the referral row records who works the client now and who earns the fee.
+    out.branch = "general"
+    out.how = "agent_handoff"
+    const { data: held, error: heldErr } = await svc.from("contacts").select("id").eq("id", input.referredContactId).eq("brokerage_id", tenant).maybeSingle()
+    if (heldErr) return { ...out, refused: "referrer_read_refused", reason: `the referred contact could not be checked (${heldErr.message}) — nothing recorded` }
+    if (!held) return { ...out, refused: "not_landed", reason: "the referred contact is not in this brokerage" }
+    if (input.requestedAgentId) {
+      const { data: to, error: toErr } = await svc.from("agents").select("id").eq("id", input.requestedAgentId).eq("brokerage_id", tenant).maybeSingle()
+      if (toErr) return { ...out, refused: "referrer_read_refused", reason: `the receiving agent could not be checked (${toErr.message}) — nothing recorded` }
+      if (!to) return { ...out, refused: "not_landed", reason: "the receiving agent is not in this brokerage" }
+    }
+    out.referredContactId = input.referredContactId
   } else {
     out.branch = "general"
     out.how = "existing_lead"
@@ -557,6 +610,8 @@ async function runReferralIntake(svc: CaptureClient, input: RecordReferralInput,
     partnerId: input.referrer.partnerId ?? null,
     referrerContactId: input.referrer.contactId ?? null,
     referrerLeadId: input.referrer.leadId ?? null,
+    referringAgentId: input.referringAgentId ?? null,
+    referralFeePct: input.referralFeePct ?? null,
     referredContactId: out.referredContactId,
     referredLeadId: out.referredLeadId,
     status: input.status ?? DEFAULT_REFERRAL_STATUS,
@@ -605,14 +660,38 @@ async function runReferralIntake(svc: CaptureClient, input: RecordReferralInput,
 /** The referral this same referrer already made for this same person (one credit). Unreadable → null with a warning. */
 async function existingReferralFor(svc: CaptureClient, tenant: string, input: RecordReferralInput, out: RecordReferralResult): Promise<string | null> {
   const r = input.referrer
-  if (!r.contactId && !r.partnerId) return null
+  if (!r.contactId && !r.partnerId && !input.referringAgentId) return null
   if (!out.referredContactId && !out.referredLeadId) return null
   let q = svc.from("referrals").select("id").eq("brokerage_id", tenant)
-  q = r.contactId ? q.eq("referrer_contact_id", r.contactId) : q.eq("partner_id", r.partnerId)
+  // The agent-to-agent door keeps its own rule: one OPEN hand-off per (client, referring agent) — a closed or lost one is history.
+  q = r.contactId ? q.eq("referrer_contact_id", r.contactId) : r.partnerId ? q.eq("partner_id", r.partnerId)
+    : q.eq("referring_agent_id", input.referringAgentId).not("status", "in", "(closed,lost)")
   q = out.referredContactId ? q.eq("referred_contact_id", out.referredContactId) : q.eq("referred_lead_id", out.referredLeadId)
   const { data, error } = await q.limit(1)
   if (error) { out.warnings.push(`duplicate-referral check unreadable (${error.message}) — the ledger key still holds one per referral`); return null }
-  return ((data ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  const same = ((data ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  if (same) return same
+  // Wave 159 Dec 23 (lane ID): ONE CREDIT across an AMBIGUOUS identity. The once-key now names the person (name + identifier), so
+  // the same person under a variant spelling ("Jon" / "Jonathan" on one e-mail) is a new key; the verdict calls that AMBIGUOUS and
+  // the capture keeps the person as a held record with the candidate link. If THIS referrer already referred one of those
+  // candidates, the referral is that one — nothing is credited twice; the Data Steward's identity review decides who they are.
+  const candidates = out.exceptions.includes("identity_ambiguous") ? (out.identityCandidateIds ?? []) : []
+  if (!candidates.length) return null
+  const byReferrer = () => {
+    const b = svc.from("referrals").select("id").eq("brokerage_id", tenant)
+    return r.contactId ? b.eq("referrer_contact_id", r.contactId) : r.partnerId ? b.eq("partner_id", r.partnerId)
+      : b.eq("referring_agent_id", input.referringAgentId).not("status", "in", "(closed,lost)")
+  }
+  for (const col of ["referred_contact_id", "referred_lead_id"] as const) {
+    const { data: held, error: heldErr } = await byReferrer().in(col, candidates).limit(1)
+    if (heldErr) { out.warnings.push(`duplicate-referral check across the ambiguous candidates unreadable (${heldErr.message})`); continue }
+    const prior = ((held ?? []) as Array<{ id: string }>)[0]?.id ?? null
+    if (prior) {
+      out.warnings.push("this referrer already referred a record the identity check could not tell apart from this person — the existing referral stands, nothing is credited twice; the identity review is open")
+      return prior
+    }
+  }
+  return null
 }
 
 /** Enrichment readback (lead_enrichment_queue pending/processing); not there → the canonical enqueue; a refusal is recorded. */
@@ -740,7 +819,10 @@ async function landDirectBookContact(
         effects: { ...(deps.captureEffects ?? {}), portalInvite: async () => undefined, welcome: async () => undefined, welcomeVideo: async () => undefined },
       })
       out.how = captured.action === "merged" ? "existing_contact" : "contact"
-      if (captured.identity?.verdict === "ambiguous") out.exceptions.push("identity_ambiguous")
+      if (captured.identity?.verdict === "ambiguous") {
+        out.exceptions.push("identity_ambiguous")
+        out.identityCandidateIds = [...new Set([...(out.identityCandidateIds ?? []), ...captured.identity.candidateIds])]
+      }
       if (captured.identity?.verdict === "unresolved") out.exceptions.push("identity_unresolved")
       return { contactId: captured.contactId }
     } catch (e) {
@@ -909,8 +991,11 @@ export async function promoteReferralLeadOnDirectContact(
  * consent_box 'direct_inquiry', basis person_initiated_inquiry, marketing false; never the contact's tcpa_* flags). Moved VERBATIM
  * out of promoteReferralLeadOnDirectContact (wave 159 Dec 22, lane SP2) so the sphere partner's stated intent records the SAME
  * scope ("inquiry-scoped only"). Never throws: a refusal is returned as a warning.
+ * Wave 159 Dec 23 (lane ID): EXPORTED — the first-time caller (app/api/voice/twilio/inbound/route.ts) and the first-time texter
+ * (lib/voice/sms-inbound.ts captureTextingContact) record the SAME scope instead of stamping tcpa_consent true. A phone inquiry
+ * records the number it came from (evidence.phone_covered), so the reply it permits goes to that number only.
  */
-async function recordDirectInquiryScope(
+export async function recordDirectInquiryScope(
   svc: CaptureClient,
   p: { brokerageId: string; contactId: string; agentId: string | null; channel: "sms" | "voice" | "email"; consentText: string; evidence: Record<string, unknown>; idempotencyKey: string },
 ): Promise<{ consentEventId: string | null; warning: string | null }> {

@@ -133,6 +133,8 @@ export async function sendSMS(params: SendSMSParams): Promise<SendSMSResult> {
     resolved = await resolveSMSProviderForActor({
       brokerageId: params.brokerageId ?? null,
       userId:      params.initiatedBy ?? null,
+      // Lane TR: only a listed platform source (resolve-sms-provider.ts PLATFORM_SMS_SOURCES) may leave from the platform's number.
+      systemSource: params.systemSource ?? null,
     })
   } catch (err: any) {
     return { success: false, error: err?.message ?? "No SMS provider configured" }

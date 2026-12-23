@@ -21,6 +21,7 @@
 import { createHash } from 'node:crypto'
 import { createServiceClient } from '@/lib/supabase/service'
 import { isStaffAttestationRow } from '@/lib/contact-pipeline/staff-consent-attestation'
+import { optOutChannelEntries, type OptOutChannelEntry } from '@/lib/kernel/compliance/outbound-predicates'
 import {
   CONSENT_WORDING_HELD_LABEL,
   consentWordingActivation,
@@ -524,8 +525,12 @@ const OPT_OUT_COLUMNS = 'sms_opt_out, sms_unsubscribed, phone_opt_out, call_stop
  * contact) — withdraws the channels it names, and `all` (the global opt-out the visitor resolver already honours) withdraws every
  * channel at once. One reading of the column, here; the flags above keep their own meaning.
  */
-const OPT_OUT_CHANNEL_SPELLINGS: Readonly<Record<string, readonly ConsentChannel[]>> = {
-  all: CONSENT_CHANNELS, email: ['email'], sms: ['sms'], text: ['sms'], phone: ['voice'], voice: ['voice'], call: ['voice'], direct_mail: ['direct_mail'], mail: ['direct_mail'],
+// Wave 159 Dec 23 (lane ID): the STORED spellings (and the legacy ones) are read by THE ONE vocabulary,
+// lib/kernel/compliance/outbound-predicates.ts optOutChannelEntries. TOMBSTONE: the private spelling table that lived here
+// (all/email/sms/text/phone/voice/call/direct_mail/mail) is that function's LEGACY_OPT_OUT_SPELLINGS; only the consent
+// vocabulary's own name for each canonical entry is said here (the telephone entry `phone` is the consent channel `voice`).
+const CONSENT_CHANNELS_OF_OPT_OUT: Readonly<Record<OptOutChannelEntry, readonly ConsentChannel[]>> = {
+  all: CONSENT_CHANNELS, email: ['email'], sms: ['sms'], phone: ['voice'], direct_mail: ['direct_mail'],
 }
 
 /** Read one contact's consent scope in its tenant. Never throws; a refused core read is `error`, never an empty scope. */
@@ -542,10 +547,8 @@ export async function consentScopeFor(svc: ConsentClient, target: { brokerageId:
     if (row.phone_opt_out === true || row.call_stop_flag === true || row.dnc_status === true) optedOut.push('voice')
     if (row.email_opt_out === true || row.email_unsubscribed === true) optedOut.push('email')
     if (row.direct_mail_opt_out === true) optedOut.push('direct_mail')
-    if (Array.isArray(row.opt_out_channels)) {
-      for (const spelling of row.opt_out_channels as unknown[]) {
-        for (const ch of OPT_OUT_CHANNEL_SPELLINGS[String(spelling ?? '').trim().toLowerCase()] ?? []) if (!optedOut.includes(ch)) optedOut.push(ch)
-      }
+    for (const entry of optOutChannelEntries(row.opt_out_channels)) {
+      for (const ch of CONSENT_CHANNELS_OF_OPT_OUT[entry]) if (!optedOut.includes(ch)) optedOut.push(ch)
     }
 
     // `*`, not a column list: before m889 is applied the scope columns are simply absent from the row (scopeReadable false) —
@@ -619,6 +622,12 @@ export interface PromotionalContactDecision {
   privacy: { state: PrivacyStanding['state']; version: string | null; consentId: string | null }
   /** Wave 159 (159E1): the record this decision rests on beyond the legacy flag — null means the flag would be all there is. */
   evidence: ConsentEvidenceKind | null
+  /** Wave 159 Dec 23 (lane ID, owner §5): the record this decision rests on is a DIRECT INQUIRY the person made on THIS channel
+   *  (consent_box 'direct_inquiry', purpose requested_information, marketing false — lib/referrals/referral-record.ts
+   *  recordDirectInquiryScope) covering THIS number. It permits the reply inside the person's own thread and nothing else: the
+   *  TCPA gate reads it only for an in-thread reply (lib/communication/tcpa-gate.ts IN_THREAD_REPLY_SOURCES); a promotional send
+   *  is refused on purpose (requested_information covers no marketing purpose). */
+  inquiryScoped?: boolean
 }
 
 const ARTIFICIAL_VOICE_NAMED = /\bartificial\b|\bprerecorded\b|\bpre-recorded\b|\bai[- ]generated\b|\bai voice\b|\bcloned voice\b/i
@@ -641,8 +650,9 @@ export function decidePromotionalContact(input: {
     consentId: input.privacy.state === 'consented' || input.privacy.state === 'revoked' ? input.privacy.consentId : null,
   }
   let evidence: ConsentEvidenceKind | null = null
+  let inquiryScoped = false
   const out = (allowed: boolean, basis: PromotionalDecisionBasis, reason: string, row?: ConsentScopeRow | null): PromotionalContactDecision => ({
-    allowed, basis, reason, privacy, evidence,
+    allowed, basis, reason, privacy, evidence, inquiryScoped,
     consentEventId: row?.id ?? null, consentTextVersion: row?.consent_text_version ?? null, consentTextHash: row?.consent_text_hash ?? null,
   })
   const phoneChannel = input.channel === 'sms' || input.channel === 'voice'
@@ -673,6 +683,10 @@ export function decidePromotionalContact(input: {
   const otherNumber = phoneChannel && sendNumberNamed && boundDigits !== null && boundDigits !== consentPhoneDigits(input.phone)
   if (row && row.consented === true && !otherNumber) evidence = 'consent_record'
   else if (phoneChannel && input.privacy.state === 'consented') evidence = 'privacy_acceptance'
+  // Wave 159 Dec 23 (lane ID): the evidence row is the person's own DIRECT INQUIRY on this channel (see `inquiryScoped`).
+  inquiryScoped = evidence === 'consent_record' && !!row && consentBoxOf(row) === 'direct_inquiry'
+    && canonicalConsentPurposes(row.purposes ?? []).includes('requested_information')
+    && canonicalConsentChannels(row.channels ?? []).includes(input.channel)
 
   // ── NO SCOPE RECORDED (wave 159, 159E1, R2D-01) — a legacy row (no channels, no purposes) is never evidence for an artificial voice
   //    or a promotional purpose. It used to answer as a consent record for the AI call (the artificial-voice rule below reads only
@@ -693,7 +707,7 @@ export function decidePromotionalContact(input: {
   //    not judged on a phone attestation: for e-mail it is simply absent. Counsel question pending (a signed form behind it).
   if (attestations.length > 0 && phoneChannel && !evidence && ((input.artificialVoice === true && input.channel === 'voice') || input.promotional)) {
     const a = attestations[0]
-    return out(false, 'staff_attestation', `only a staff attestation is on file (${a.created_at ?? 'date unknown'}) — a staff member's statement that the person agreed is not the person's own consent, so it unlocks no AI or prerecorded-voice call, no auto-dialled call or text and no marketing text or call; a person may still call by hand`, a)
+    return out(false, 'staff_attestation', `only a staff attestation is on file (${a.created_at ?? 'date unknown'}) — a staff member's statement that the person agreed is not the person's own consent, so it unlocks no AI or prerecorded-voice call, no auto-dialed call or text and no marketing text or call; a person may still call by hand`, a)
   }
 
   // ── ARTIFICIAL VOICE (calls only) ──
