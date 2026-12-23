@@ -875,6 +875,24 @@ async function endOpenUsesOfLikeness(svc: Svc, a: {
   return out
 }
 
+/**
+ * THE ONE WRITER of a likeness-withdrawal task (lane TR2c). `tasks.assigned_to_agent_id` is NOT NULL (live 2026-12-23), so the
+ * task goes to the brokerage's responsible person's agents row; where none exists no task is written, the loss is ledgered and
+ * the admins told (lib/notifications/brokerage-admins.ts taskAssignee). Returns the id, or why nothing was written.
+ */
+async function writeLikenessTask(svc: Svc, brokerageId: string, title: string, detail: string): Promise<{ id: string | null; error: string | null }> {
+  const { taskAssignee } = await import("@/lib/notifications/brokerage-admins")
+  const who = await taskAssignee(svc, brokerageId, { title: title.slice(0, 200), body: detail, flow: "voice_revocation_task" })
+  if (!who.agentId) return { id: null, error: who.error }
+  const t = await svc.from("tasks").insert({
+    brokerage_id: brokerageId, assigned_to_agent_id: who.agentId, title: title.slice(0, 200), description: detail, status: "pending", priority: "high",
+    assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
+  }).select("id").maybeSingle()
+  if (t.error) return { id: null, error: t.error.message }
+  const id = (t.data as { id?: string } | null)?.id ?? null
+  return { id, error: id ? null : "no row returned" }
+}
+
 export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   brokerageId: string
   voiceId: string
@@ -908,12 +926,9 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
     if (reach.liveReach.errors.length) {
       reach.errors.push(...reach.liveReach.errors)
       const title = `End every open live session and queued render using voice ${a.voiceId} by hand — the retried teardown was refused (${reach.liveReach.errors[0].slice(0, 120)}). Every new turn and render is still refused by the consent gate.`
-      const t = await svc.from("tasks").insert({
-        brokerage_id: a.brokerageId, title: title.slice(0, 200), description: title, status: "pending", priority: "high",
-        assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
-      }).select("id").maybeSingle()
-      if (t.error) reach.errors.push(`human task not written: ${t.error.message}`)
-      else if ((t.data as { id?: string } | null)?.id) reach.humanTaskIds.push((t.data as { id: string }).id)
+      const t = await writeLikenessTask(svc, a.brokerageId, title, title)
+      if (t.id) reach.humanTaskIds.push(t.id)
+      else reach.errors.push(`human task not written: ${t.error}`)
     }
     return { ok: true, reach }
   }
@@ -954,12 +969,9 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   }
   // Each human task is a REAL task row a person sees on the brokerage's task board — never only a string in a JSON column.
   for (const title of reach.humanTasks) {
-    const t = await svc.from("tasks").insert({
-      brokerage_id: a.brokerageId, title: title.slice(0, 200), description: title, status: "pending", priority: "high",
-      assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
-    }).select("id").maybeSingle()
-    if (t.error) reach.errors.push(`human task not written: ${t.error.message}`)
-    else if ((t.data as { id?: string } | null)?.id) reach.humanTaskIds.push((t.data as { id: string }).id)
+    const t = await writeLikenessTask(svc, a.brokerageId, title, title)
+    if (t.id) reach.humanTaskIds.push(t.id)
+    else reach.errors.push(`human task not written: ${t.error}`)
   }
   if (w.ids?.length) {
     const stamp = await svc.from("agent_voice_consents").update({ revocation_reach: reach })
@@ -991,6 +1003,7 @@ export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: s
     if (!r.ok) return r
     withdrawn += r.reach.consentRowsWithdrawn
     humanTaskIds.push(...r.reach.humanTaskIds)
+    errors.push(...r.reach.errors) // lane TR2c: a task the voice door could not write is this answer's error too
   }
   const faceOnly = standing.filter((r) => !r.voiceId).map((r) => r.id)
   const w = await withdrawRowsById(svc, { brokerageId: a.brokerageId, ids: faceOnly, revokedByUserId: a.revokedByUserId })
@@ -998,12 +1011,9 @@ export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: s
   withdrawn += w.ids.length
   if (w.ids.length) {
     const title = `Delete the twin's face ${a.likenessId} at its provider (D-ID / Simli) — its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger.`
-    const t = await svc.from("tasks").insert({
-      brokerage_id: a.brokerageId, title: title.slice(0, 200), description: title, status: "pending", priority: "high",
-      assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
-    }).select("id").maybeSingle()
-    if (t.error) errors.push(`human task not written: ${t.error.message}`)
-    else if ((t.data as { id?: string } | null)?.id) humanTaskIds.push((t.data as { id: string }).id)
+    const t = await writeLikenessTask(svc, a.brokerageId, title, title)
+    if (t.id) humanTaskIds.push(t.id)
+    else errors.push(`human task not written: ${t.error}`)
   }
   // Z16 (lane MD): a face withdrawn here leaves every open session NOW (its voices were reached by the voice door above).
   // RETRYABLE (lane MD2, P2-2): a face whose every grant row in this tenant was ALREADY withdrawn (a second click after a
@@ -1020,12 +1030,9 @@ export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: s
     if (liveReach.errors.length) {
       errors.push(...liveReach.errors)
       const title = `End every open live session and queued render showing face ${a.likenessId} by hand — the automatic teardown was refused. New sessions are still refused by the grant ledger.`
-      const t = await svc.from("tasks").insert({
-        brokerage_id: a.brokerageId, title: title.slice(0, 200), description: `${title} (${liveReach.errors.join("; ").slice(0, 400)})`, status: "pending", priority: "high",
-        assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
-      }).select("id").maybeSingle()
-      if (t.error) errors.push(`human task not written: ${t.error.message}`)
-      else if ((t.data as { id?: string } | null)?.id) humanTaskIds.push((t.data as { id: string }).id)
+      const t = await writeLikenessTask(svc, a.brokerageId, title, `${title} (${liveReach.errors.join("; ").slice(0, 400)})`)
+      if (t.id) humanTaskIds.push(t.id)
+      else errors.push(`human task not written: ${t.error}`)
     }
   }
   return { ok: true, withdrawn, humanTaskIds, voices, errors, liveReach }
@@ -1174,15 +1181,12 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
   }
 
   // The voice door wrote its own human tasks; these are the ones this door owes. Each is a REAL task row (same table, same shape).
-  for (const v of out.voices) if (v.reach) { out.humanTasks.push(...v.reach.humanTasks); out.humanTaskIds.push(...v.reach.humanTaskIds) }
+  for (const v of out.voices) if (v.reach) { out.humanTasks.push(...v.reach.humanTasks); out.humanTaskIds.push(...v.reach.humanTaskIds); out.errors.push(...v.reach.errors.map((e) => `voice ${v.voiceId}: ${e}`)) }
   for (const { title, detail } of ownTasks) {
     out.humanTasks.push(detail)
-    const t = await svc.from("tasks").insert({
-      brokerage_id: a.brokerageId, title: title.slice(0, 200), description: detail, status: "pending", priority: "high",
-      assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
-    }).select("id").maybeSingle()
-    if (t.error) out.errors.push(`human task not written: ${t.error.message}`)
-    else if ((t.data as { id?: string } | null)?.id) out.humanTaskIds.push((t.data as { id: string }).id)
+    const t = await writeLikenessTask(svc, a.brokerageId, title, detail)
+    if (t.id) out.humanTaskIds.push(t.id)
+    else out.errors.push(`human task not written: ${t.error}`)
   }
   return out
 }

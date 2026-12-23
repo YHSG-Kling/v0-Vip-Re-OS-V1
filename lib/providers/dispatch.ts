@@ -1487,22 +1487,32 @@ async function sendingSeatOf(params: DispatchSmsParams, contactAgentId: string |
   return { ok: true, userId: (data?.user_id as string | null) ?? null }
 }
 
+/** The refusal causes that hold for the WHOLE brokerage (registration, number, account, a refused read) — one notice per cause,
+ *  never one per contact (lane TR2c: a sequence over N contacts wrote N notices to every admin). The seat causes below are one
+ *  per sending seat. A refusal naming no cause stays one per contact. */
+const TENANT_WIDE_SENDER_CAUSES: Readonly<Record<string, string>> = { not_registered: "texting registration is not finished", no_number: "no sending number", no_account: "no texting account to send from", read_failed: "the sending line could not be read", no_tenant: "no brokerage on the send" }
+const SEAT_SENDER_CAUSES: Readonly<Record<string, string>> = { seat_inactive: "the sending seat is inactive", connection_needs_number: "a connection needs a number", connection_unusable: "a connection cannot be used" }
+
 /** A text nobody pressed send on, refused for want of a usable line (lane TR2b): no screen shows that error, so the contact's
- *  agent and the brokerage's admins are told — one unread notice per contact. Never changes what is sent. */
-async function tellAPersonTheTextDidNotLeave(params: DispatchSmsParams, contactAgentId: string | null, why: string): Promise<void> {
+ *  agent and the brokerage's admins are told — one unread notice per cause (above). Never changes what is sent. */
+async function tellAPersonTheTextDidNotLeave(params: DispatchSmsParams, contactAgentId: string | null, why: string, cause: string): Promise<void> {
   try {
     const svc = await createServiceClient()
-    const entityId = params.contactId ?? params.brokerageId
+    const agentId = params.agentId ?? contactAgentId
+    const tenantWide = TENANT_WIDE_SENDER_CAUSES[cause]
+    const seatCause = SEAT_SENDER_CAUSES[cause]
+    const entityId = tenantWide ? params.brokerageId : seatCause && agentId ? agentId : params.contactId ?? params.brokerageId
+    const entityType = tenantWide ? "brokerage" : seatCause && agentId ? "agent" : params.contactId ? "contact" : "brokerage"
+    const title = tenantWide || seatCause ? `Automatic texts are not leaving — ${tenantWide ?? seatCause}` : "An automatic text was not sent"
     const { data: unread, error: unreadError } = await svc.from("notifications").select("id")
-      .eq("brokerage_id", params.brokerageId).eq("type", "sms_sender_refused").eq("entity_id", entityId).eq("is_read", false).limit(1)
+      .eq("brokerage_id", params.brokerageId).eq("type", "sms_sender_refused").eq("entity_id", entityId).eq("title", title).eq("is_read", false).limit(1)
     if (!unreadError && unread && unread.length > 0) return
     const n = {
-      type: "sms_sender_refused", title: "An automatic text was not sent", body: `${why} (${params.systemSource ?? "automated text"})`,
-      entityType: params.contactId ? "contact" : "brokerage", entityId, priority: "high" as const,
+      type: "sms_sender_refused", title, body: `${why} (${params.systemSource ?? "automated text"})`,
+      entityType, entityId, priority: "high" as const,
     }
     const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
     const told = await notifyBrokerageAdmins(svc as never, params.brokerageId, n)
-    const agentId = params.agentId ?? contactAgentId
     if (agentId) {
       const { data: agent } = await svc.from("agents").select("user_id").eq("id", agentId).eq("brokerage_id", params.brokerageId).maybeSingle()
       if (agent?.user_id) {
@@ -1706,7 +1716,7 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     error: raw.error,
     budgetWarning: smsBudget.warning,
   }
-  if (raw.senderRefused && !params.userId) await tellAPersonTheTextDidNotLeave(params, ownerAgentId, raw.error ?? "No usable sending line.")
+  if (raw.senderRefused && !params.userId) await tellAPersonTheTextDidNotLeave(params, ownerAgentId, raw.error ?? "No usable sending line.", raw.senderRefused)
 
   // ── OUTCOME RECONCILIATION: open a PENDING claim, not a fact ────────────────
   // Twilio's response says "queued". Recording that as sent-and-done is what left

@@ -63,3 +63,73 @@ export async function notifyBrokerageAdmins(
   const { error } = await supabase.from("notifications").insert(rows)
   return error ? 0 : ids.length
 }
+
+/** The notifications.type of a task that could not be written (no agents row to hold it). */
+export const TASK_UNWRITTEN_TYPE = "task_unwritten"
+
+export interface TaskAssigneeAsk {
+  /** The agents.id the caller already holds, if any — used as given; the resolver runs only when it is absent. */
+  preferred?: string | null
+  /** What the task says — carried into the notice when nobody can hold it. */
+  title: string
+  body?: string | null
+  /** Names the lost write on the self-heal ledger (write-sentinel). */
+  flow: string
+  entityType?: string | null
+  entityId?: string | null
+  record?: import("@/lib/kernel/org-recipients").OrgRecipientRecord | null
+  /** false when the caller tells the brokerage itself (the ledger row is written either way). */
+  notify?: boolean
+}
+
+/**
+ * WHO HOLDS A TASK (wave 159 lane TR2c). `tasks.assigned_to_agent_id` is uuid NOT NULL and there is no user-assignee column
+ * (live information_schema, 2026-12-23), so an insert with no agent is refused and the work is lost. The assignee is, in order:
+ * the agent the caller holds; the agents row of the brokerage's responsible person (broker / broker_owner / broker_admin /
+ * admin, ordered by the record's office — lib/kernel/org-recipients.ts scopeOrgRecipients); the solo tenant's own agent
+ * (lib/lead-assignment/solo-agent.ts). NEVER invented. When there is none, `agentId` is null and the caller writes NO task:
+ * the loss is ledgered here and the brokerage's admins are told once (unread dedupe on the title).
+ */
+export async function taskAssignee(
+  svc: any,
+  brokerageId: string,
+  ask: TaskAssigneeAsk,
+): Promise<{ agentId: string; error: null } | { agentId: null; error: string }> {
+  if (ask.preferred) return { agentId: ask.preferred, error: null }
+  let why = "nobody in this brokerage holds an agent record to assign it to"
+  try {
+    const { data: seats, error: seatErr } = await svc.from("users").select("id, user_type, location_id, created_at").eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_ADMIN_ROLES]).limit(500)
+    if (seatErr) throw new Error(`the admin roster could not be read (${seatErr.message})`)
+    const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
+    const userIds = await scopeOrgRecipients(svc, brokerageId, seats ?? [], { record: ask.record ?? null, limit: 500 })
+    if (userIds.length) {
+      const { data: rows, error } = await svc.from("agents").select("id, user_id, is_active").eq("brokerage_id", brokerageId).in("user_id", userIds)
+      if (error) throw new Error(`the agents could not be read (${error.message})`)
+      const held = ((rows ?? []) as Array<{ id: string; user_id: string; is_active: boolean | null }>).filter((a) => a.is_active !== false)
+      for (const u of userIds) {
+        const a = held.find((r) => r.user_id === u)
+        if (a) return { agentId: a.id, error: null }
+      }
+    }
+    const { resolveSoloAgentOwner } = await import("@/lib/lead-assignment/solo-agent")
+    const solo = await resolveSoloAgentOwner(svc, brokerageId)
+    if (solo) return { agentId: solo, error: null }
+  } catch (e) {
+    why = e instanceof Error ? e.message : String(e)
+  }
+  const { recordBestEffortLoss } = await import("@/lib/kernel/write-sentinel")
+  await recordBestEffortLoss(svc, { table: "tasks", flow: ask.flow, brokerageId, reason: "tasks.assigned_to_agent_id is NOT NULL; no assignee is invented" }, `${ask.title.slice(0, 160)}: ${why}`)
+  let told = 0
+  if (ask.notify !== false) {
+    const title = `A task could not be written: ${ask.title}`.slice(0, 200)
+    try {
+      const prior = await svc.from("notifications").select("id").eq("brokerage_id", brokerageId).eq("type", TASK_UNWRITTEN_TYPE).eq("title", title).eq("is_read", false).limit(1)
+      // A refused dedupe read never silences the notice — a repeat is better than none.
+      if (!prior.error && (prior.data ?? []).length > 0) told = 1
+      else told = await notifyBrokerageAdmins(svc, brokerageId, { type: TASK_UNWRITTEN_TYPE, title, body: ask.body || ask.title, entityType: ask.entityType ?? null, entityId: ask.entityId ?? null, record: ask.record ?? null, priority: "high" })
+    } catch (e) {
+      console.error(`[tasks] the unwritten-task notice for ${brokerageId} failed:`, e instanceof Error ? e.message : e)
+    }
+  }
+  return { agentId: null, error: `no task was written — ${why}${ask.notify === false ? "" : told > 0 ? "; the brokerage's admins were told" : "; nobody could be told"}` }
+}

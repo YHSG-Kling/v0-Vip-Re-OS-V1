@@ -148,7 +148,8 @@ const FIXED_NOW = new Date("2026-06-01T12:00:00.000Z") // pure checks only — n
 const RUN = Date.now()                                   // the session heartbeat must be fresh against THIS run's clock
 function faceWorld(cachedFace: string | null): MemClient {
   return memSupabase({
-    agents: [{ id: AGENT, brokerage_id: T1, user_id: AGENT_USER, is_active: true }],
+    users: [{ id: "u-broker-m", brokerage_id: T1, user_type: "broker" }], /* TR2c: the broker holds an agents row (tasks.assigned_to_agent_id is NOT NULL) */
+    agents: [{ id: AGENT, brokerage_id: T1, user_id: AGENT_USER, is_active: true }, { id: "a-broker-m", brokerage_id: T1, user_id: "u-broker-m", is_active: true }],
     agent_did_consents: [{ id: "consent-ada", agent_id: AGENT, brokerage_id: T1, status: "verified", did_consent_id: "dc-1", consent_text: "I agree", verified_at: "2026-01-01T00:00:00.000Z", language: "english", source_url: null }],
     agent_avatar_assets: [{ id: TWIN, agent_id: AGENT, brokerage_id: T1, is_default: true, simli_face_id: cachedFace, avatar_url: IMAGE_URL, thumbnail_url: null, source_url: null, source_type: "photo" }],
   })
@@ -443,7 +444,8 @@ async function main() {
   const dea = await load("lib/agents/agent-deactivation.ts")
   if (typeof dea.executeAgentDeactivation === "function") {
     const world = () => memSupabase({
-      agents: [{ id: AGENT, brokerage_id: T1, user_id: AGENT_USER, is_active: true }],
+      users: [{ id: "u-broker-f", brokerage_id: T1, user_type: "broker" }], // TR2c: holds the deletion tasks (tasks.assigned_to_agent_id is NOT NULL)
+      agents: [{ id: AGENT, brokerage_id: T1, user_id: AGENT_USER, is_active: true }, { id: "a-broker-f", brokerage_id: T1, user_id: "u-broker-f", is_active: true }],
       contacts: [], leads: [], transactions: [],
       agent_voice_consents: [
         { id: "vc-1", brokerage_id: T1, agent_id: AGENT, voice_owner_user_id: AGENT_USER, elevenlabs_voice_id: "clone-of-agent", revoked_at: null },

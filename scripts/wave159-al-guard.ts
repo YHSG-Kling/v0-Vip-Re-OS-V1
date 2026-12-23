@@ -26,12 +26,12 @@
  * EVIDENCE TIER: code-simulated (in-memory database, counted seams, a mock language model, fetch refused, provider env deleted).
  * The award lock's tier is rolled-back live DB (the probe recorded in §RA11). No paid call, no send, no live credential.
  */
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
-import { stripComments } from "./strip-comments"
+import { blankComments, blankStrings, stripComments } from "./strip-comments"
 
 const ROOT = process.env.W159AL_ROOT || process.cwd()
 const DAY = 86_400_000
@@ -524,7 +524,7 @@ async function qz14(): Promise<void> {
       Object.assign(m.tables, {
         voice_calls: [{ id: VC, brokerage_id: B, contact_id: CID, lead_id: null, agent_id: null, direction: "inbound", transcription: "Caller: please call me back tomorrow about a showing.", duration_seconds: 90, status: "completed", phone_from: "+15125550123" }],
         call_analyses: [{ voice_call_id: VC, sentiment: "positive", urgency_score: 50, intent_primary: "schedule a showing", objections: [], summary: "wants a showing" }],
-        contacts: [{ id: CID, brokerage_id: B, first_name: "Pat", contact_type: "buyer", phone: "+15125550123", email: "pat@example.test", dnc_status: false, agent_id: null }],
+        contacts: [{ id: CID, brokerage_id: B, first_name: "Pat", contact_type: "buyer", phone: "+15125550123", email: "pat@example.test", dnc_status: false, agent_id: id("e", 29) }], // TR2c: tasks.assigned_to_agent_id is NOT NULL — the null agent this fixture carried cannot hold a task live
         ai_isa_calls: [], notifications: [],
       })
       G.__AL.mem = m
@@ -536,6 +536,147 @@ async function qz14(): Promise<void> {
       heldCall.callback.length === 1 && heldCall.r?.followUpProposed === false, J({ r: heldCall.r, callback: heldCall.callback.length }))
     check("TR2b POSITIVE CONTROL · the same call not held runs the follow-up step", freeCall.callback.length === 1 && freeCall.r?.followUpProposed === true, J({ r: freeCall.r, sent: freeCall.sent.map((a) => a.title) }))
   }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// TR2c — tasks.assigned_to_agent_id is uuid NOT NULL and there is no user-assignee column (live information_schema,
+// 2026-12-23). The in-memory database enforces no NOT NULL, so a null-agent insert passed every fixture and was refused live.
+// BLIND SPOTS of the census: it reads only `.from("tasks").insert|upsert(` written with a literal table name (a table in a
+// variable, an .rpc() or SQL is unseen); a payload built elsewhere, or with a spread and no assignee property, is a finding
+// only until it is listed in TR2C_PROVEN with the line that proves it — the proof is checked to be PRESENT in the file, not
+// to govern that insert; "tested before the insert" is any truthiness test of the same expression in the 200 lines above,
+// not a flow analysis; a users.id passed where an agents.id belongs (23503) is not judged.
+function taskInsertFindings(src: string): Array<{ line: number; why: string }> {
+  const code = blankComments(src), bare = blankStrings(code)
+  const out: Array<{ line: number; why: string }> = []
+  const re = /\.from\(\s*["'`]tasks["'`](?:\s+as\s+\w+)?\s*\)\s*\.\s*(?:insert|upsert)\s*\(/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(code))) {
+    let i = m.index + m[0].length, d = 1
+    const st = i
+    while (i < bare.length && d) { const c = bare[i]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; i++ }
+    const arg = bare.slice(st, i - 1).trim()
+    const line = code.slice(0, m.index).split("\n").length
+    const before = bare.split("\n").slice(Math.max(0, line - 200), line).join("\n")
+    const bad = (why: string) => out.push({ line, why })
+    if (!/^[{[]/.test(arg)) { bad("payload built elsewhere"); continue }
+    const a = /\bassigned_to_agent_id\b\s*(?::\s*([^,\n}]+))?/.exec(arg)
+    if (!a) { bad("no assigned_to_agent_id"); continue }
+    const e = (a[1] ?? "assigned_to_agent_id").trim()
+    if (!/^[A-Za-z_$][\w$]*(\??\.[A-Za-z_$][\w$]*)*(\s+as\s+\w+)?$/.test(e) || /^(null|undefined)$/.test(e)) { bad(`assignee can be null: ${e}`); continue }
+    const parts = e.replace(/\s+as\s+\w+$/, "").split(/\??\./)
+    const rx = (p: string[]) => p.join("\\??\\.")
+    // The value itself was tested before the insert — or, for `<row>.id`, the row was.
+    const names = [rx(parts), ...(parts.length === 2 && parts[1] === "id" ? [parts[0]] : [])]
+    const tested = names.some((n) => new RegExp(`(!\\s*|\\bif\\s*\\(\\s*|&&\\s*)${n}(?![\\w$?.])`).test(before) || new RegExp(`(?<![\\w$.])${n}\\s*&&`).test(before))
+    if (!tested) bad(`assignee never tested: ${e}`)
+  }
+  return out
+}
+
+const TR2C_PROVEN: Record<string, string> = {
+  "app/actions/ai-voice-transcription.ts": "!isValidUUID(params.agentId)",
+  "app/actions/copilot.ts": "if (!agentRow?.brokerage_id)",
+  "app/api/internal/voice-command/route.ts": "} else if (!agentId) {",
+  "lib/customer-intelligence/website-question-topics.ts": "for (const agentId of agentIds)",
+  "lib/esign/addendum-signature-request.ts": "if (!ctx.agentId || !ctx.agentUserId)",
+  "lib/kernel/brokerage-transfer.ts": "!targetAgentId",
+  "lib/listing-lifecycle/lifecycle-event-tasks.ts": "if (!data.agent_id) return",
+  "lib/referrals/referral-record.ts": "agentId: read.seat.id",
+  "lib/transactions/walkthrough-outcome.ts": "assigneeAgentId: string",
+}
+
+async function tr2c(): Promise<void> {
+  section("TR2c · census — no tasks insert can write an absent or null assigned_to_agent_id")
+  const walk = (d: string, out: string[] = []): string[] => { for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) { const p = `${d}/${e.name}`; if (e.isDirectory()) { if (e.name !== "node_modules") walk(p, out) } else if (/\.tsx?$/.test(e.name)) out.push(p) } return out }
+  let sites = 0
+  const found: string[] = [], staleProof: string[] = []
+  for (const f of [...walk("app"), ...walk("lib"), ...walk("services")]) {
+    const src = readFileSync(join(ROOT, f), "utf8")
+    sites += (blankComments(src).match(/\.from\(\s*["'`]tasks["'`](?:\s+as\s+\w+)?\s*\)\s*\.\s*(?:insert|upsert)\s*\(/g) ?? []).length
+    const hits = taskInsertFindings(src)
+    if (TR2C_PROVEN[f]) { if (!blankComments(src).includes(TR2C_PROVEN[f]) || hits.length === 0) staleProof.push(f); continue }
+    for (const h of hits) found.push(`${f}:${h.line} ${h.why}`)
+  }
+  check(`TR2c NEGATIVE (RED AT BASE) · none of the ${sites} tasks insert sites can write an absent or null assignee`, sites >= 55 && found.length === 0, J({ sites, found }))
+  check("TR2c · every census exception still names a proof line in its file and still needs one (no stale exception)", staleProof.length === 0, J(staleProof))
+  const plant = (body: string) => taskInsertFindings(`async function f(x: any) {\n${body}\n}`).map((h) => h.why)
+  const planted = [
+    plant(`await svc.from("tasks").insert({ brokerage_id: b, assigned_to_agent_id: null })`),
+    plant(`await svc.from("tasks").insert({ brokerage_id: b, assigned_to_agent_id: x.agent_id ?? null })`),
+    plant(`await svc.from("tasks").insert({ brokerage_id: b, assigned_to_agent_id: x.agent_id })`),
+    plant(`await svc\n  .from("tasks")\n  .insert({ brokerage_id: b, title: "t" })`),
+    plant(`// if (!x.agent_id) return\nawait svc.from("tasks").insert({ assigned_to_agent_id: x.agent_id })`),
+    plant(`await svc.from("tasks").insert(rows)`),
+  ]
+  check("TR2c POSITIVE CONTROL · a planted null, `?? null`, untested, absent, comment-guarded and built-elsewhere insert are each found", planted.every((p) => p.length === 1), J(planted))
+  check("TR2c POSITIVE · a tested assignee passes, and a specimen inside a comment is not a site",
+    plant(`if (!x.agent_id) return\nawait svc.from("tasks").insert({ assigned_to_agent_id: x.agent_id })`).length === 0 && plant(`// svc.from("tasks").insert({ assigned_to_agent_id: null })`).length === 0)
+
+  section("TR2c · who holds a task — the brokerage's responsible person's agents row, never invented")
+  const B = id("b", 77), OFFICE_ADMIN = id("a", 77), AG = id("e", 77), AGENT_USER = id("a", 78)
+  const world = (broker: boolean) => memSupabase({
+    users: [{ id: OFFICE_ADMIN, brokerage_id: B, user_type: "broker_owner" }, { id: AGENT_USER, brokerage_id: B, user_type: "agent" }],
+    agents: [{ id: id("e", 78), brokerage_id: B, user_id: AGENT_USER, is_active: true }, ...(broker ? [{ id: AG, brokerage_id: B, user_id: OFFICE_ADMIN, is_active: true }] : [])],
+    brokerages: [{ id: B, plan_tier: "brokerage" }], locations: [], tasks: [], notifications: [], self_heal_events: [], agent_action_ledger: [],
+  }, { uuidIds: true, stampCreatedAt: true })
+  const N = await load("lib/notifications/brokerage-admins.ts")
+  if (!fn(N, "taskAssignee")) { check("TR2c NEGATIVE (RED AT BASE) · taskAssignee exists", false); return }
+  const lost = (m: MemClient) => rows(m, "self_heal_events").filter((e) => e.outcome === "failed")
+  const has = world(true), none = world(false)
+  G.__AL.mem = has
+  const a1: any = await quiet(() => N.taskAssignee(has, B, { title: "T", flow: "tr2c" }))
+  const a2: any = await quiet(() => N.taskAssignee(has, B, { preferred: id("e", 79), title: "T", flow: "tr2c" }))
+  check("TR2c POSITIVE · the broker's agents row holds it; an agent the caller already holds is used as given", a1.agentId === AG && a2.agentId === id("e", 79), J({ a1, a2 }))
+  G.__AL.mem = none
+  const b1: any = await quiet(() => N.taskAssignee(none, B, { title: "T", flow: "tr2c" }))
+  await quiet(() => N.taskAssignee(none, B, { title: "T", flow: "tr2c" }))
+  check("TR2c NEGATIVE · no admin holds an agents row: nobody is invented (never the producing agent), the loss is ledgered each time and the admins told once",
+    b1.agentId === null && /no task was written/.test(b1.error) && lost(none).length === 2 && rows(none, "notifications").length === 1 && rows(none, "notifications")[0].user_id === OFFICE_ADMIN, J({ b1, lost: lost(none).length, n: rows(none, "notifications") }))
+
+  section("TR2c · a withdrawn voice's deletion task, and the returned errors")
+  const V = await load("lib/did/voice-consent.ts")
+  const revoke = async (broker: boolean) => {
+    const m = world(broker)
+    m.tables.agent_voice_consents = [{ id: id("5", 77), brokerage_id: B, agent_id: id("e", 78), voice_owner_user_id: AGENT_USER, elevenlabs_voice_id: "voice-tr2c", revoked_at: null }]
+    m.tables.narration_cache = []
+    G.__AL.mem = m
+    const r: any = await quiet(() => V.revokeClonedVoiceEverywhere(m, { brokerageId: B, voiceId: "voice-tr2c", revokedByUserId: AGENT_USER }))
+    return { m, r }
+  }
+  const held = await revoke(true), unheld = await revoke(false)
+  check("TR2c POSITIVE · the provider deletion task is written to the broker's agents row and returned by id",
+    held.r?.ok === true && held.r.reach.humanTaskIds.length >= 1 && rows(held.m, "tasks").every((t) => t.assigned_to_agent_id === AG), J({ r: held.r, tasks: rows(held.m, "tasks") }))
+  check("TR2c NEGATIVE (RED AT BASE) · with nobody to hold it, no task is written and EVERY unwritten one is in the returned errors",
+    unheld.r?.ok === true && rows(unheld.m, "tasks").length === 0 && unheld.r.reach.humanTasks.length >= 1 && unheld.r.reach.errors.filter((e: string) => /^human task not written/.test(e)).length === unheld.r.reach.humanTasks.length, J({ r: unheld.r }))
+
+  section("TR2c · a withdrawn agent-of-record record is tagged only with its successor task written")
+  const SC = await load("lib/kernel/sponsor-conversion.ts")
+  const TASK = id("9", 77), TX = id("7", 77)
+  const revokeRecord = async (broker: boolean) => {
+    const m = world(broker)
+    m.tables.tasks = [{ id: TASK, brokerage_id: B, transaction_id: TX, status: "completed", source: "sponsor_conversion_deal_custody", tags: [`departed_user:${id("a", 79)}`, `departed_agent:${id("e", 80)}`, "decision:agent_of_record_retained"] }]
+    G.__AL.mem = m
+    const r: any = await quiet(() => SC.decideDepartedDealCustody(m, { taskId: TASK, actor: { userId: OFFICE_ADMIN, brokerageId: B }, decision: "revoke_agent_of_record" }))
+    const old = rows(m, "tasks").find((t) => t.id === TASK) as any
+    return { r, tagged: old.tags.includes("decision:agent_of_record_revoked"), next: rows(m, "tasks").filter((t) => t.id !== TASK) }
+  }
+  const okRev = await revokeRecord(true), noRev = await revokeRecord(false)
+  check("TR2c POSITIVE · the successor task is written to the broker's agents row, then the old task is tagged", okRev.r?.ok === true && okRev.tagged && okRev.next.length === 1 && okRev.next[0].assigned_to_agent_id === AG, J(okRev))
+  check("TR2c NEGATIVE (RED AT BASE) · no successor written → the old task is NOT tagged and the decision answers that it was not recorded", noRev.r?.ok === false && !noRev.tagged && noRev.next.length === 0, J(noRev))
+
+  section("TR2c · a held reply for a lead with no agent says whether anyone was reached")
+  const IL = await load("lib/lead-intent/inbound-lead-intent.ts")
+  const hold = async (admin: boolean) => {
+    const m = world(false); if (!admin) m.tables.users = []
+    m.tables.activities = []
+    G.__AL.mem = m
+    const r: any = await quiet(() => IL.holdInboundForPerson(m, { lead: { id: id("4", 77), brokerage_id: B, agent_id: null, contact_id: null }, from: "x@example.test", subject: "s", body: "b", why: "w", writeActivity: true, titleWhy: "(t)" }))
+    return { m, r }
+  }
+  const reached = await hold(true), unreached = await hold(false)
+  check("TR2c POSITIVE CONTROL · with an admin the hold reaches them and ledgers no loss", reached.r?.reached === true && lost(reached.m).length === 0 && rows(reached.m, "notifications").length === 1, J(reached.r))
+  check("TR2c NEGATIVE (RED AT BASE) · with nobody to notify the hold is ledgered and returns reached:false", unreached.r?.reached === false && lost(unreached.m).length === 1, J({ r: unreached.r, lost: lost(unreached.m) }))
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -929,7 +1070,7 @@ async function ra03(): Promise<void> {
 
 async function main() {
   console.log(`wave159-al guard — root ${ROOT}`)
-  for (const [name, f] of [["RA10", ra10], ["QZ14", qz14], ["RA08", ra08], ["RA08-stated", statedChannel], ["RA10-external", externalMatches], ["RA11", ra11], ["OC-C17", occ17], ["RA03", ra03]] as Array<[string, () => Promise<void>]>) {
+  for (const [name, f] of [["RA10", ra10], ["QZ14", qz14], ["TR2c", tr2c], ["RA08", ra08], ["RA08-stated", statedChannel], ["RA10-external", externalMatches], ["RA11", ra11], ["OC-C17", occ17], ["RA03", ra03]] as Array<[string, () => Promise<void>]>) {
     try { await f() } catch (e) { check(`${name} · the section ran to the end`, false, e instanceof Error ? `${e.message}\n${e.stack?.split("\n").slice(1, 4).join("\n")}` : String(e)) }
   }
   console.log("\nBLIND SPOTS: code-simulated throughout (in-memory database, counted seams, a mock language model; fetch refused). The award's")

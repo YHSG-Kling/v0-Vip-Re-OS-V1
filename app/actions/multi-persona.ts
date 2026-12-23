@@ -627,11 +627,16 @@ export async function executeWorkflow(workflowId: string, contextData: any) {
         outcomes.push({ type: "send_email", status: "skipped", detail: "no egress wired in this executor" })
         break
       case "create_task":
+        const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(supabase, contextData.brokerageId, { preferred: contextData.assignedTo, title: String(action.taskTitle ?? "Automation task"), body: action.taskDescription, flow: "automation_task", entityType: contextData.transactionId ? "transaction" : null, entityId: contextData.transactionId ?? null })
+        if (!holder.agentId) {
+          outcomes.push({ type: "create_task", status: "refused", detail: holder.error ?? "no one to assign it to" })
+          break
+        }
         const taskWrite = await bestEffort(supabase.from("tasks").insert({
           title: action.taskTitle,
           description: action.taskDescription,
           brokerage_id: contextData.brokerageId,
-          assigned_to_agent_id: contextData.assignedTo,
+          assigned_to_agent_id: holder.agentId,
           transaction_id: contextData.transactionId,
           due_date: action.dueDateOffset
             ? new Date(

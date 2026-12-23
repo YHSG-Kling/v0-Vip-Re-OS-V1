@@ -105,13 +105,18 @@ export async function POST(
     // row behind either agent_id FK, RLS) silently produced a shorter list and
     // the caller could not tell "the agent mentioned no follow-up" from "the
     // follow-up they DID mention was refused".
+    const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(supabase, auth.brokerageId, { preferred: auth.agentId, title: t.title, flow: "voice_note_task", entityType: "contact", entityId: contactId })
+    if (!holder.agentId) {
+      console.error(`[voice-note] follow-up task NOT written (“${t.title}”): ${holder.error}`)
+      continue
+    }
     const { data: row, error: taskError } = await supabase
       .from("tasks")
       .insert({
         contact_id: contactId,
         brokerage_id: auth.brokerageId,
         created_by_agent_id: auth.agentId,
-        assigned_to_agent_id: auth.agentId,
+        assigned_to_agent_id: holder.agentId,
         title: t.title,
         priority: t.priority,
         // §6 defect (lane G3, 2026-09-03): this was the ONLY writer of status

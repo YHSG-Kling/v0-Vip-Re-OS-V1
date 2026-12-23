@@ -197,8 +197,9 @@ function world(): MemClient {
       { id: U_OTHER, brokerage_id: B1, user_type: "agent", first_name: "Other", last_name: "Agent", email: "other@harbour.test" },
       { id: U_ADMIN, brokerage_id: B1, user_type: "broker_owner", first_name: "Bea", last_name: "Broker", email: "bea@harbour.test" },
       { id: U_B2ADMIN, brokerage_id: B2, user_type: "admin", first_name: "Ola", last_name: "Other", email: "ola@second.test" },
+      { id: "a9000000-0000-4000-8000-0000000000b3", brokerage_id: B3, user_type: "broker", first_name: "Bo", last_name: "Third", email: "bo@third.test" }, // TR2c: B3's presentation has no agent — its broker holds the task
     ],
-    agents: [{ id: A1, user_id: U_AGENT, brokerage_id: B1 }, { id: A_OTHER, user_id: U_OTHER, brokerage_id: B1 }],
+    agents: [{ id: "a9000000-0000-4000-8000-0000000000ad", user_id: U_ADMIN, brokerage_id: B1 }, /* TR2c: the broker can hold a task */ { id: "a9000000-0000-4000-8000-0000000000be", user_id: "a9000000-0000-4000-8000-0000000000b3", brokerage_id: B3 }, { id: A1, user_id: U_AGENT, brokerage_id: B1 }, { id: A_OTHER, user_id: U_OTHER, brokerage_id: B1 }],
     contacts: [C1, C2, C3, C4, C5].map((id, i) => ({ id, brokerage_id: i === 2 ? B2 : i === 3 ? B3 : i === 4 ? B4 : B1, email: `seller${i + 1}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Sam", last_name: "Seller" })),
     calendar_events: [E1, E5, E6].map((id) => ({ id, brokerage_id: B1, status: "scheduled", metadata: {}, entity_type: "contact", entity_id: C1, agent_user_id: U_AGENT, start_at: iso(APPT_H) })),
     listing_presentations: [

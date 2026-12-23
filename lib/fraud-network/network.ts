@@ -1011,8 +1011,10 @@ export async function proposeWireVerificationTasks(svc: Svc, input: WireMatchInp
     reasonDetail: `wire red flags match ${ranked.length} published fraud bulletin(s) — independent verification proposed`, riskClass: "LOW_RISK_WRITE",
     idempotencyKey: `fraud_wire_task:${input.brokerageId}:${input.subjectRef}`, detail: { bulletin_ids: out.matched, indicator_match: out.indicatorMatch },
   }, async () => {
+    const who = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(svc, input.brokerageId, { preferred: input.agentId, title: "Verify wire instructions by phone before any money moves", body: "These wire instructions match a published fraud tactic. Call the title / escrow company or closing attorney back on a number you obtained independently before anyone wires.", flow: "fraud_wire_task", entityType: input.transactionId ? "transaction" : null, entityId: input.transactionId ?? null })
+    if (!who.agentId) return { id: null, error: who.error }
     const { data: t, error: tErr } = await svc.from("tasks").insert({
-      brokerage_id: input.brokerageId, transaction_id: input.transactionId ?? null, contact_id: input.contactId ?? null, assigned_to_agent_id: input.agentId ?? null,
+      brokerage_id: input.brokerageId, transaction_id: input.transactionId ?? null, contact_id: input.contactId ?? null, assigned_to_agent_id: who.agentId,
       title: "Verify wire instructions by phone before any money moves",
       description: `These wire instructions match a published fraud tactic (${ranked.map((r) => r.title).join("; ")}). Call the title / escrow company or closing attorney back on a number you obtained independently — the signed settlement statement or a number already on file, never one from the message — and confirm the account before anyone wires. This is a verification step, not a finding about any person.`,
       priority: "high", status: "pending", assignee_type: "agent", source: VERIFICATION_TASK_SOURCE, auto_generated: true, tags: [tag, ...out.matched.map((id) => `fraud_bulletin:${id}`)],

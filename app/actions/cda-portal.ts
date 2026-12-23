@@ -542,13 +542,14 @@ export async function notifyAgentOfPreliminaryCdAction(input: {
   // Create a "Draft and submit CDA" task for the agent so it shows up in
   // their tasks queue alongside the notification. Resolve agents.id as
   // assigned_to_agent_id (FK target).
-  const { error: cdaTaskErr } = await supabase.from("tasks").insert({
+  const cdaHolder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(coordinatorReadClient(), txn.brokerage_id, { preferred: txn.agent_id, title: "Draft and submit CDA", body: "Preliminary CD landed. Draft the commission disbursement and submit it to compliance.", flow: "cda_draft_task", entityType: "transaction", entityId: input.transactionId })
+  const { error: cdaTaskErr } = !cdaHolder.agentId ? { error: { message: cdaHolder.error ?? "no one to assign it to" } } : await supabase.from("tasks").insert({
     brokerage_id:         txn.brokerage_id,
     contact_id:           (txnFull as any)?.buyer_contact_id
                           ?? (txnFull as any)?.contact_id
                           ?? null,
     transaction_id:       input.transactionId,
-    assigned_to_agent_id: txn.agent_id,
+    assigned_to_agent_id: cdaHolder.agentId,
     title:                "Draft and submit CDA",
     description:          `Preliminary CD landed. Open the transaction to draft your commission disbursement, sign off, and submit to compliance for approval.`,
     due_date:             new Date(Date.now() + 2 * 86_400_000).toISOString(),

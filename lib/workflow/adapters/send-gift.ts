@@ -194,10 +194,13 @@ async function createPickProviderTask(
       : null,
   ].filter(Boolean).join("\n")
 
+  const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(supabase, brokerageId, { preferred: agentId, title: `Pick + send ${occasion} gift to ${contact?.first_name ?? "contact"}`, body: description, flow: "send_gift_task", entityType: contact?.id ? "contact" : null, entityId: contact?.id ?? null })
+  if (!holder.agentId) return { status: "error", providerKey: "gift", error: holder.error ?? "no one to assign the gift task to" }
+
   const { data: task, error: giftTaskErr } = await supabase.from("tasks").insert({
     brokerage_id: brokerageId,
     contact_id:   contact?.id ?? null,
-    assigned_to_agent_id: agentId,
+    assigned_to_agent_id: holder.agentId,
     title: selections.length > 0
       ? `Send ${contact?.first_name ?? "your client"} the ${selections[0].title.toLowerCase()} (or pick another)`
       : `Pick + send ${occasion} gift to ${contact?.first_name ?? "contact"}`,
@@ -209,7 +212,7 @@ async function createPickProviderTask(
     status: "pending",
     created_at: new Date().toISOString(),
   }).select("id").single()
-  if (giftTaskErr) console.error(`[send-gift] gift-selection task NOT created: ${giftTaskErr.message}`)
+  if (giftTaskErr) return { status: "error", providerKey: "gift", error: `gift-selection task NOT created: ${giftTaskErr.message}` }
 
   return {
     status: "sent",

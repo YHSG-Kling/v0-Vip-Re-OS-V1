@@ -837,7 +837,7 @@ export interface ActivateSponsorConversionResult {
   /** Something that did NOT carry over although the seat moved (e.g. the profile copy was refused) — said, never hidden (157X1). */
   warnings?: string[]
   /** Controller work issued in the FORMER brokerage (tasks), never anything moved. */
-  controllerWork?: { dealTasks: number; bookTasks: number }
+  controllerWork?: { dealTasks: number; bookTasks: number; unwritten?: string[] }
   /** The former brokerage's seat-off (a departure) was lifted in the account the seat now sits in — wave 159 round QZ, lane QM2. */
   seatReactivated?: boolean
 }
@@ -1417,45 +1417,79 @@ async function openTasksBySource(svc: Svc, brokerageId: string, sources: string[
   return { openTasks: (data ?? []) as Array<Record<string, any>>, error: error ? error.message : null }
 }
 
-async function issueControllerWork(svc: Svc, deps: SponsorConversionDeps, offer: SponsorOfferRow, facts: { openDealRoles: number; heldContacts: number; openLeads: number }, now: Date, agentId: string | null): Promise<{ dealTasks: number; bookTasks: number }> {
-  const out = { dealTasks: 0, bookTasks: 0 }
+/**
+ * WHO HOLDS A CONTROLLER TASK (lane TR2c): `tasks.assigned_to_agent_id` is NOT NULL, so every task of this conversion goes to
+ * the former brokerage's responsible person's agents row (lib/notifications/brokerage-admins.ts taskAssignee), ordered by the
+ * departed agent's office. `notify: false` — this module tells the payer itself, naming what could not be written.
+ */
+async function controllerHolder(svc: Svc, brokerageId: string, departedAgentId: string | null, title: string, body: string, entity: { type: string; id: string }) {
+  const { taskAssignee } = await import("@/lib/notifications/brokerage-admins")
+  return taskAssignee(svc, brokerageId, { title, body, flow: "sponsor_conversion_controller_task", entityType: entity.type, entityId: entity.id, record: departedAgentId ? { agentId: departedAgentId } : null, notify: false })
+}
+
+/** A controller task or the read behind it that failed: ledgered (a console line alone is where this work used to vanish). */
+async function ledgerControllerLoss(svc: Svc, brokerageId: string, message: string): Promise<void> {
+  const { recordBestEffortLoss } = await import("@/lib/kernel/write-sentinel")
+  await recordBestEffortLoss(svc, { table: "tasks", flow: "sponsor_conversion_controller_task", brokerageId }, message)
+}
+
+const NOT_ON_A_TASK_LIST = "could not be put on a task list (no broker or admin holding an agent record, or the write was refused) — handle it directly"
+
+async function issueControllerWork(svc: Svc, deps: SponsorConversionDeps, offer: SponsorOfferRow, facts: { openDealRoles: number; heldContacts: number; openLeads: number }, now: Date, agentId: string | null): Promise<{ dealTasks: number; bookTasks: number; unwritten?: string[] }> {
+  const out: { dealTasks: number; bookTasks: number; unwritten?: string[] } = { dealTasks: 0, bookTasks: 0 }
   if (facts.openDealRoles === 0 && facts.heldContacts === 0 && facts.openLeads === 0) return out
+  const unwritten: string[] = []
+  let unwrittenDeals = 0, unwrittenBook = 0, dealsUnreadable = false
   const existing = await openTasksBySource(svc, offer.brokerage_id, [CONTROLLER_DEAL_TASK_SOURCE, CONTROLLER_BOOK_TASK_SOURCE])
-  if (existing.error) { console.warn("[sponsor-conversion] controller work not issued (tasks unreadable):", existing.error); return out }
+  // Unreadable existing tasks: a duplicate is better than a brokerage never told — said, ledgered, and the work is still issued.
+  if (existing.error) { unwritten.push(`open tasks unreadable: ${existing.error}`); await ledgerControllerLoss(svc, offer.brokerage_id, `open controller tasks unreadable: ${existing.error}`) }
   const has = (tx: string | null, src: string) => existing.openTasks.some((r) => r.source === src && (r.transaction_id ?? null) === tx && (r.tags ?? []).includes(`offer:${offer.id}`))
   const due = day10(new Date(now.getTime() + CONTROLLER_DECISION_DAYS * DAY_MS))
   const tags = ["sponsor_conversion", `offer:${offer.id}`, `departed_user:${offer.subject_user_id}`, ...(agentId ? [`departed_agent:${agentId}`] : [])]
   if (agentId && facts.openDealRoles > 0) {
     const txIds = new Set<string>()
     for (const col of ["agent_id", "buyer_agent_id", "seller_agent_id"]) {
-      const { data } = await svc.from("transactions").select("id").eq("brokerage_id", offer.brokerage_id).eq(col, agentId).in("status", TRANSACTION_STATUSES_OPEN as unknown as string[])
+      const { data, error } = await svc.from("transactions").select("id").eq("brokerage_id", offer.brokerage_id).eq(col, agentId).in("status", TRANSACTION_STATUSES_OPEN as unknown as string[])
+      if (error) { dealsUnreadable = true; unwritten.push(`open deals unreadable (${col}): ${error.message}`); await ledgerControllerLoss(svc, offer.brokerage_id, `open deals unreadable (${col}): ${error.message}`) }
       for (const r of (data ?? []) as Array<{ id: string }>) txIds.add(r.id)
     }
     for (const tx of txIds) {
       if (has(tx, CONTROLLER_DEAL_TASK_SOURCE)) continue
+      const title = "A departing agent's open deal needs your decision"
+      const description = "The agent on this deal has left for their own account. The deal, its documents, CDA / escrow and commission stay with your brokerage. Decide: name a successor agent, or keep the departing agent on THIS deal under your supervision (revocable)."
+      const holder = await controllerHolder(svc, offer.brokerage_id, agentId, title, description, { type: "transaction", id: tx })
+      if (!holder.agentId) { unwrittenDeals++; unwritten.push(`deal ${tx}: ${holder.error}`); continue }
       const { error } = await svc.from("tasks").insert({
-        brokerage_id: offer.brokerage_id, transaction_id: tx, title: "A departing agent's open deal needs your decision",
-        description: "The agent on this deal has left for their own account. The deal, its documents, CDA / escrow and commission stay with your brokerage. Decide: name a successor agent, or keep the departing agent on THIS deal under your supervision (revocable).",
-        assignee_type: "brokerage_admin", assigned_to_agent_id: null, priority: "high", status: "pending", source: CONTROLLER_DEAL_TASK_SOURCE,
+        brokerage_id: offer.brokerage_id, transaction_id: tx, title, description,
+        assignee_type: "brokerage_admin", assigned_to_agent_id: holder.agentId, priority: "high", status: "pending", source: CONTROLLER_DEAL_TASK_SOURCE,
         auto_generated: true, due_date: due, tags, created_at: iso(now), updated_at: iso(now),
       })
       if (!error) out.dealTasks++
-      else console.warn("[sponsor-conversion] deal custody task refused:", error.message)
+      else { unwrittenDeals++; unwritten.push(`deal ${tx}: ${error.message}`); await ledgerControllerLoss(svc, offer.brokerage_id, `deal custody task refused for ${tx}: ${error.message}`) }
     }
   }
   if ((facts.heldContacts > 0 || facts.openLeads > 0) && !has(null, CONTROLLER_BOOK_TASK_SOURCE)) {
-    const { error } = await svc.from("tasks").insert({
-      brokerage_id: offer.brokerage_id, transaction_id: null, title: "Reassign a departed agent's contacts and leads",
-      description: `${facts.heldContacts} contact(s) and ${facts.openLeads} lead(s) are still assigned to an agent who left for their own account. They are your brokerage's records — reassign or archive them (Team → deactivate agent). The departed agent has no access to them. Contacts the agent sourced themselves and their sphere partners are theirs and are held for them — they are not counted here and are not reassigned.`,
-      assignee_type: "brokerage_admin", assigned_to_agent_id: null, priority: "high", status: "pending", source: CONTROLLER_BOOK_TASK_SOURCE,
-      auto_generated: true, due_date: due, tags, created_at: iso(now), updated_at: iso(now),
-    })
-    if (!error) out.bookTasks++
-    else console.warn("[sponsor-conversion] book custody task refused:", error.message)
+    const title = "Reassign a departed agent's contacts and leads"
+    const description = `${facts.heldContacts} contact(s) and ${facts.openLeads} lead(s) are still assigned to an agent who left for their own account. They are your brokerage's records — reassign or archive them (Team → deactivate agent). The departed agent has no access to them. Contacts the agent sourced themselves and their sphere partners are theirs and are held for them — they are not counted here and are not reassigned.`
+    const holder = await controllerHolder(svc, offer.brokerage_id, agentId, title, description, { type: "sponsor_conversion_offer", id: offer.id })
+    if (!holder.agentId) { unwrittenBook++; unwritten.push(`book: ${holder.error}`) }
+    else {
+      const { error } = await svc.from("tasks").insert({
+        brokerage_id: offer.brokerage_id, transaction_id: null, title, description,
+        assignee_type: "brokerage_admin", assigned_to_agent_id: holder.agentId, priority: "high", status: "pending", source: CONTROLLER_BOOK_TASK_SOURCE,
+        auto_generated: true, due_date: due, tags, created_at: iso(now), updated_at: iso(now),
+      })
+      if (!error) out.bookTasks++
+      else { unwrittenBook++; unwritten.push(`book: ${error.message}`); await ledgerControllerLoss(svc, offer.brokerage_id, `book custody task refused: ${error.message}`) }
+    }
   }
-  if (out.dealTasks) await notifyPayer(svc, deps, offer.brokerage_id, "pending_deal_decision", `An agent who left for their own account was on ${out.dealTasks} open deal(s). Each deal stays with you — decide by ${fmtDate(due)}: name a successor, or keep them on that deal under your supervision.`, offer.id)
-  if (out.dealTasks) await notifyPayer(svc, deps, offer.brokerage_id, "pending_contract_review", `Review the ${out.dealTasks} pending contract(s) a departed agent was on before ${fmtDate(due)}.`, offer.id)
-  if (out.bookTasks) await notifyPayer(svc, deps, offer.brokerage_id, "custody_plan", `A departed agent still has ${facts.heldContacts} contact(s) and ${facts.openLeads} lead(s) assigned — reassign or archive them; they are yours.`, offer.id)
+  // The payer is told about the WORK, written or not — a count of written tasks alone left the brokerage hearing nothing.
+  const deals = out.dealTasks + unwrittenDeals
+  if (deals) await notifyPayer(svc, deps, offer.brokerage_id, "pending_deal_decision", `${unwrittenDeals ? `${unwrittenDeals} item(s) ${NOT_ON_A_TASK_LIST}. ` : ""}An agent who left for their own account was on ${deals} open deal(s). Each deal stays with you — decide by ${fmtDate(due)}: name a successor, or keep them on that deal under your supervision.`, offer.id)
+  if (deals) await notifyPayer(svc, deps, offer.brokerage_id, "pending_contract_review", `Review the ${deals} pending contract(s) a departed agent was on before ${fmtDate(due)}.`, offer.id)
+  if (dealsUnreadable) await notifyPayer(svc, deps, offer.brokerage_id, "pending_deal_decision", "An agent left for their own account and their open deals could not all be read, so some may not be on your task list. Check the deals they were on — each stays with you.", offer.id)
+  if (out.bookTasks + unwrittenBook) await notifyPayer(svc, deps, offer.brokerage_id, "custody_plan", `${unwrittenBook ? `This ${NOT_ON_A_TASK_LIST}. ` : ""}A departed agent still has ${facts.heldContacts} contact(s) and ${facts.openLeads} lead(s) assigned — reassign or archive them; they are yours.`, offer.id)
+  if (unwritten.length) out.unwritten = unwritten
   return out
 }
 
@@ -1542,15 +1576,26 @@ export async function decideDepartedDealCustody(svc: Svc, input: DealCustodyDeci
       if (!ok) return { ok: false, code: "write_refused", error: "the decision could not be recorded" }
       return { ok: true, retained: true }
     }
-    // revoke_agent_of_record — the brokerage withdraws the record and the deal needs a successor again.
-    if (!(await patchTask({ tags: [...(task.tags ?? []), AGENT_OF_RECORD_REVOKED_TAG] }))) return { ok: false, code: "write_refused", error: "the withdrawal could not be recorded" }
-    const { error: reErr } = await svc.from("tasks").insert({
-      brokerage_id: task.brokerage_id, transaction_id: task.transaction_id, title: "Name a successor for a deal whose departed agent of record was withdrawn",
-      description: "Your brokerage withdrew the record that the departed agent stays agent of record on this deal. Name a successor.", assignee_type: "brokerage_admin",
-      assigned_to_agent_id: null, priority: "high", status: "pending", source: CONTROLLER_DEAL_TASK_SOURCE, auto_generated: true,
-      due_date: day10(new Date(now.getTime() + CONTROLLER_DECISION_DAYS * DAY_MS)), tags: (task.tags ?? []).filter((x) => x !== "escalated" && !x.startsWith("decision:")), created_at: iso(now), updated_at: iso(now),
-    })
-    if (reErr) return { ok: false, code: "write_refused", error: `the follow-up task could not be filed: ${reErr.message}` }
+    // revoke_agent_of_record — the brokerage withdraws the record and the deal needs a successor again. The SUCCESSOR task is
+    // written first (lane TR2c): a withdrawal tag on the old task with no successor behind it left the deal asked of nobody.
+    const openNext = await svc.from("tasks").select("id").eq("brokerage_id", task.brokerage_id).eq("transaction_id", task.transaction_id).eq("source", CONTROLLER_DEAL_TASK_SOURCE).eq("status", "pending").limit(1)
+    if (openNext.error) return { ok: false, code: "write_refused", error: `the follow-up task could not be checked: ${openNext.error.message}` }
+    if (!(openNext.data ?? []).length) {
+      const title = "Name a successor for a deal whose departed agent of record was withdrawn"
+      const description = "Your brokerage withdrew the record that the departed agent stays agent of record on this deal. Name a successor."
+      const holder = await controllerHolder(svc, task.brokerage_id, departedAgent, title, description, { type: "transaction", id: task.transaction_id as string })
+      if (!holder.agentId) return { ok: false, code: "write_refused", error: `the withdrawal was not recorded — the follow-up task could not be filed: ${holder.error}` }
+      const { error: reErr } = await svc.from("tasks").insert({
+        brokerage_id: task.brokerage_id, transaction_id: task.transaction_id, title, description, assignee_type: "brokerage_admin",
+        assigned_to_agent_id: holder.agentId, priority: "high", status: "pending", source: CONTROLLER_DEAL_TASK_SOURCE, auto_generated: true,
+        due_date: day10(new Date(now.getTime() + CONTROLLER_DECISION_DAYS * DAY_MS)), tags: (task.tags ?? []).filter((x) => x !== "escalated" && !x.startsWith("decision:")), created_at: iso(now), updated_at: iso(now),
+      })
+      if (reErr) {
+        await ledgerControllerLoss(svc, task.brokerage_id, `successor task refused for ${task.transaction_id}: ${reErr.message}`)
+        return { ok: false, code: "write_refused", error: `the follow-up task could not be filed: ${reErr.message}` }
+      }
+    }
+    if (!(await patchTask({ tags: [...(task.tags ?? []), AGENT_OF_RECORD_REVOKED_TAG] }))) return { ok: false, code: "write_refused", error: "the follow-up task is filed, but the withdrawal could not be recorded — try again" }
     return { ok: true, revoked: true }
   }, (why) => ({ ok: false, code: "write_refused", error: `this decision was already recorded (${why})` }))
 }
@@ -1777,23 +1822,36 @@ export async function requestSponsorItemsRelease(svc: Svc, input: { offerId: str
   const existing = await openTasksBySource(svc, offer.brokerage_id, [RELEASE_REQUEST_TASK_SOURCE])
   if (existing.error) return { ok: false, code: "write_refused", error: existing.error, requested: 0, already: 0 }
   let requested = 0, already = 0
+  const unwritten: string[] = []
   for (const k of keys) {
     const tag = `release:${offer.id}:${k}`
     if (existing.openTasks.some((r) => (r.tags ?? []).includes(tag))) { already++; continue }
     const item = SPONSOR_CUSTODY_MATRIX.find((m) => m.key === k)!
+    const title = `A departing agent asks you to release: ${item.item}`
+    const description = `${item.movesWhen}. Nothing has been copied. Approve or decline the release.`
+    const holder = await controllerHolder(svc, offer.brokerage_id, null, title, description, { type: "sponsor_conversion_offer", id: offer.id })
+    if (!holder.agentId) { unwritten.push(`${item.item}: ${holder.error}`); continue }
     const { error } = await svc.from("tasks").insert({
-      brokerage_id: offer.brokerage_id, transaction_id: null, title: `A departing agent asks you to release: ${item.item}`,
-      description: `${item.movesWhen}. Nothing has been copied. Approve or decline the release.`,
-      assignee_type: "brokerage_admin", assigned_to_agent_id: null, priority: "medium", status: "pending", source: RELEASE_REQUEST_TASK_SOURCE,
+      brokerage_id: offer.brokerage_id, transaction_id: null, title, description,
+      assignee_type: "brokerage_admin", assigned_to_agent_id: holder.agentId, priority: "medium", status: "pending", source: RELEASE_REQUEST_TASK_SOURCE,
       auto_generated: false, due_date: day10(new Date(Date.parse(offer.window_ends_at))), tags: ["sponsor_conversion", `offer:${offer.id}`, tag, `departed_user:${offer.subject_user_id}`], created_at: iso(now), updated_at: iso(now),
     })
-    if (error) return { ok: false, code: "write_refused", error: `the request could not be recorded: ${error.message}`, requested, already }
+    if (error) {
+      unwritten.push(`${item.item}: ${error.message}`)
+      await ledgerControllerLoss(svc, offer.brokerage_id, `release request task refused: ${error.message}`)
+      continue
+    }
     requested++
   }
   if (requested) {
     await notifyPayer(svc, deps, offer.brokerage_id, "custody_plan", `A departing agent asked you to release ${requested} item(s) of theirs that need your permission. Nothing was copied.`, offer.id)
     await ledgered(svc, { brokerageId: offer.brokerage_id, action: "sponsor_conversion.release.request", actor: { type: "user", userId: offer.subject_user_id }, subjectId: offer.id, key: `sponsor_conversion:release:${offer.id}:${keys.sort().join(",")}`, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { items: keys, copied: 0 } },
       async () => ({ ok: true }), () => ({ ok: true }))
+  }
+  if (unwritten.length) {
+    // The request is NOT recorded as a task: the former brokerage is still told it was made, and the asker is told the truth.
+    const told = await notifyPayer(svc, deps, offer.brokerage_id, "custody_plan", `A departing agent asked you to release ${unwritten.length} item(s) that ${NOT_ON_A_TASK_LIST}. Nothing was copied.`, offer.id)
+    return { ok: false, code: "write_refused", error: `the request could not be recorded as a task (${unwritten.join("; ")})${told ? " — your former brokerage's admins were told you asked" : " — and nobody at your former brokerage could be told"}`, requested, already }
   }
   return { ok: true, requested, already }
 }
