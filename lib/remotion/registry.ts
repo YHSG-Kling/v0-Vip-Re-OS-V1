@@ -28,7 +28,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { compositionSeconds } from "@/lib/remotion/composition-geometry"
 import { consumesVoiceover, missingContentProps } from "@/lib/remotion/content-contract"
 import {
-  MAX_AUTO_REQUEUE_ATTEMPTS, shouldAutoRequeueFailedRender, isStalledRender, stalledRenderError, PICKABLE_RENDER_STATUS, FAIR_PICK_RECENT_MS, chooseFairRender, type FairPickClaim,
+  MAX_AUTO_REQUEUE_ATTEMPTS, MAX_GRANT_HOLD_ATTEMPTS, isGrantCheckHold, grantHoldSpentMessage, shouldAutoRequeueFailedRender, isStalledRender, stalledRenderError, PICKABLE_RENDER_STATUS, FAIR_PICK_RECENT_MS, chooseFairRender, type FairPickClaim,
 } from "@/lib/remotion/render-decision"
 import { didRenderUsdForSeconds, elevenLabsUsdForChars } from "@/lib/video/realism-profile"
 import { wordsForSeconds, AVERAGE_CHARS_PER_WORD } from "@/lib/video/duration-model"
@@ -381,11 +381,15 @@ export async function recordRenderCompleted(args: {
  */
 export async function cancelQueuedRendersForLikeness(
   svc: ReturnType<typeof createServiceClient>,
-  a: { brokerageId: string; ownerUserIds: readonly string[]; likenessIds?: readonly string[]; voiceIds?: readonly string[]; allOfOwners?: boolean; revokedByUserId: string | null; reason: string },
+  // photoSources (lane MD2c): the PHOTOS a withdrawn on-camera consent covered — a render naming the photo its clip was made from
+  // (`likenessSource`, the P2-d record) is matched by it, compared bare (no signed token).
+  a: { brokerageId: string; ownerUserIds: readonly string[]; likenessIds?: readonly string[]; voiceIds?: readonly string[]; photoSources?: readonly string[]; allOfOwners?: boolean; revokedByUserId: string | null; reason: string },
 ): Promise<{ cancelled: string[]; errors: string[] }> {
   const out = { cancelled: [] as string[], errors: [] as string[] }
   const L = new Set((a.likenessIds ?? []).filter(Boolean)), V = new Set((a.voiceIds ?? []).filter(Boolean)), owners = new Set(a.ownerUserIds.filter(Boolean))
-  if (!L.size && !V.size && !owners.size) return out
+  const { stagedLikenessOf, bareMediaUrl } = await import("@/lib/remotion/composition-geometry")
+  const P = new Set((a.photoSources ?? []).map((u) => bareMediaUrl(u)).filter((x): x is string => !!x))
+  if (!L.size && !V.size && !P.size && !owners.size) return out
   // EACH STATE READ ON ITS OWN, EVERY PAGE OF IT (lane MD2b, P2-3). One read of both states capped at 2,000 let a tenant's
   // failed rows fill the cap and hide the queued renders that were about to play the withdrawn face. Keyset pages (by id) of
   // CANCEL_READ_PAGE until a short page; a tenant past CANCEL_READ_MAX_PAGES pages of one state is reported, never read as done.
@@ -407,10 +411,10 @@ export async function cancelQueuedRendersForLikeness(
       after = got[got.length - 1].id
     }
   }
-  const { stagedLikenessOf } = await import("@/lib/remotion/composition-geometry")
   const matched = rows.filter((r) => {
     const s = stagedLikenessOf(r.input_props)
     if (s.faceIds.some((f) => L.has(f)) || s.voiceIds.some((v) => V.has(v))) return true
+    if (P.size && s.photoSource && P.has(bareMediaUrl(s.photoSource) ?? "")) return true
     if (!r.agent_user_id || !owners.has(r.agent_user_id)) return false
     const showsFace = !!r.used_did_avatar || s.avatarTrack
     if (a.allOfOwners) return showsFace || !!r.used_voiceover
@@ -418,7 +422,7 @@ export async function cancelQueuedRendersForLikeness(
     // An AI stock presenter's FACE is never the owner's (lane MD2b, P2-1) — the render door does not judge it on their face
     // either. Its voiceover is still the narration the door's voice check asks, so a voice withdrawal still reaches it.
     if (s.presenter?.mode === "ai_stock") return V.size > 0 && !!r.used_voiceover
-    return (L.size > 0 && showsFace) || (V.size > 0 && (showsFace || !!r.used_voiceover))
+    return ((L.size > 0 || P.size > 0) && showsFace) || (V.size > 0 && (showsFace || !!r.used_voiceover))
   })
   if (!matched.length) return out
   const when = new Date().toISOString()
@@ -512,11 +516,33 @@ export async function requeueFailedRenders(svc: any, opts: { window?: number } =
     .order("created_at", { ascending: true })
     .limit(opts.window ?? 25)
   if (error) return { ...out, error: `failed-render read refused: ${error.message}` }
-  for (const f of (data ?? []) as Array<{
+  // HOLDS PAST THE ORDINARY BUDGET (wave 159 Dec 23, lane MD2c — the MD2 P2-2 residual). A row the render door HELD (its voice or
+  // face permission could not be read) has its own bound, MAX_GRANT_HOLD_ATTEMPTS (lib/remotion/render-decision.ts), so it is read
+  // in its own window — matched on the door's wording, so the spent ordinary failures never crowd the one above. A row at the
+  // bound is read once more, to have its "will be tried again" replaced by a NAMED failure that no longer matches.
+  const { data: held, error: heldErr } = await svc.from("remotion_composition_renders")
+    .select("id, composition_id, render_status, retry_count, input_props, error_message")
+    .eq("render_status", "failed")
+    .gte("retry_count", MAX_AUTO_REQUEUE_ATTEMPTS)
+    .lte("retry_count", MAX_GRANT_HOLD_ATTEMPTS)
+    .ilike("error_message", "%could not be checked%held and will be tried again%")
+    .order("created_at", { ascending: true })
+    .limit(opts.window ?? 25)
+  if (heldErr) out.error = `held-render read refused (the ordinary failed window above still ran): ${heldErr.message}`
+  for (const f of [...(data ?? []), ...(held ?? [])] as Array<{
     id: string; composition_id: string; render_status: string; retry_count: number | null
     input_props: Record<string, unknown> | null; error_message: string | null
   }>) {
     const decision = shouldAutoRequeueFailedRender(f, missingContentProps(f.composition_id, f.input_props ?? {}))
+    if (!decision.requeue && isGrantCheckHold(f.error_message) && (f.retry_count ?? 0) >= MAX_GRANT_HOLD_ATTEMPTS) {
+      // The hold's bound is spent: the row stays `failed`, now saying so by name (counted, pinned to the state it was judged in).
+      const { data: named, error: nameErr } = await svc.from("remotion_composition_renders")
+        .update({ error_message: grantHoldSpentMessage(f.error_message, f.retry_count ?? 0) })
+        .eq("id", f.id).eq("render_status", "failed").eq("retry_count", f.retry_count ?? 0)
+        .select("id")
+      out.skipped.push({ id: f.id, reason: nameErr ? `hold spent, but its named failure was refused: ${nameErr.message}` : !named || named.length === 0 ? "hold spent; already moved by another tick" : `${decision.reason}: named failure written` })
+      continue
+    }
     if (!decision.requeue) { out.skipped.push({ id: f.id, reason: decision.reason }); continue }
     // Guarded on 'failed' AND the retry_count it was judged on, so a row the Asset
     // Manager (or another tick) already claimed or requeued matches zero rows.

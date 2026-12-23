@@ -398,7 +398,9 @@ async function main() {
       const world = (o: { verified: boolean; facesFail?: boolean }) => ({
         from: (table: string) => {
           const q: Record<string, unknown> = {}
-          q.select = () => q; q.eq = () => q
+          // .is / .not / .order / .limit: the consent read since lane MD2c (lib/did/consent.ts readOnCameraConsent — the standing
+          // consent is `.is("revoked_at", null).maybeSingle()`, then a withdrawn one is looked for). The stub's rows are unchanged.
+          q.select = () => q; q.eq = () => q; q.is = () => q; q.not = () => q; q.order = () => q; q.limit = () => q
           q.maybeSingle = async () => ({ data: table === "agent_did_consents" && o.verified ? { id: "c1", did_consent_id: "d1", consent_text: "t", status: "verified", verified_at: null, language: "en", source_url: null } : null, error: null })
           q.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => {
             if (o.facesFail) return Promise.resolve({ data: null, error: { message: "read failed" } }).then(res, rej)

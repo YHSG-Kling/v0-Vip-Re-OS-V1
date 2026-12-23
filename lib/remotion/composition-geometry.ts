@@ -245,6 +245,11 @@ interface StagedLikeness {
   avatarTrack: boolean
   /** The narration voice the render door's VOICE check already asks (a staged `voiceoverUrl` with its `narrationVoiceId`). */
   narratedVoiceId: string | null
+  /** WHICH PHOTO (or video) a photo-sourced avatar clip was made from — `likenessSource`, the bare url (no signed query) the
+   *  D-ID submit recorded and the avatar orchestrator stamps (wave 159 Dec 23, lane MD2c — P2-d). A photo clip has no D-ID face
+   *  id, so without it the render door could only judge the agent's CURRENT photo. Not a face id (no grant row names it), so it
+   *  is not in `faceIds`: the cancel's owner fallback still reaches the render. */
+  photoSource: string | null
 }
 
 /**
@@ -268,5 +273,13 @@ export function stagedLikenessOf(props: unknown): StagedLikeness {
     voiceIds: uniq([avatar.voiceId, presenter?.voiceId ?? null]),
     avatarTrack: !!str(p.avatarVideoUrl),
     narratedVoiceId: str(p.voiceoverUrl) ? avatar.voiceId : null,
+    photoSource: str(p.likenessSource),
   }
+}
+
+/** PURE. A photo / video url without its query (a signed token) or fragment — how a clip's recorded source is written and
+ *  compared against the agent's avatar records (lane MD2c, P2-d). */
+export function bareMediaUrl(u: string | null | undefined): string | null {
+  const s = (u ?? "").trim().split(/[?#]/)[0]
+  return s ? s : null
 }
