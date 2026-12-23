@@ -90,7 +90,7 @@ process.env.TWILIO_CONNECT_APP_SID = CN
 process.env.NEXT_PUBLIC_APP_URL = "https://os.example.test"
 
 const G = globalThis as any
-G.__TW = { gateCalls: [] as any[], gateRefusal: null as any, mem: null as MemClient | null, session: null as any, acting: null as any, jar: new Map<string, string>(), fetches: 0, gateway: 0, oauthCodePath: 0, twilioCalls: [] as Array<{ name: string; args: any[] }>, twilio: {} as Record<string, (...a: any[]) => any> }
+G.__TW = { gateCalls: [] as any[], gateRefusal: null as any, mem: null as MemClient | null, session: null as any, acting: null as any, jar: new Map<string, string>(), fetches: 0, gateway: 0, oauthCodePath: 0, texts: [] as Array<{ to: string; from: string; sid: string }>, twilioCalls: [] as Array<{ name: string; args: any[] }>, twilio: {} as Record<string, (...a: any[]) => any> }
 G.fetch = async (url: unknown) => { G.__TW.fetches++; throw new Error(`network is stubbed in wave159-tw-guard (${String(url).slice(0, 60)})`) }
 const S = "globalThis.__TW"
 
@@ -143,6 +143,23 @@ const OAUTH_DOOR_STUBS: Record<string, string> = {
   "@/lib/onboarding/integration-tester": "export const PROVIDER_METADATA = {}",
   "@/lib/connections/field-spec": "export function connectionScopeForUserType(){ return null }",
 }
+/** Lane TR2: dispatchSms is DRIVEN to the carrier adapter. Its consumer-protection gates have their own proofs, so — for its
+ *  imports only (and sendSMS's) — they answer "pass", and the adapter records which account and number the text left from. */
+const SEND_PATH_STUBS: Array<[string, string, string]> = [
+  ["lib/providers/dispatch.ts", "@/lib/kernel/communication-compliance", "export async function evaluateOutboundCompliance(){ return { allowed: true } }"],
+  ["lib/providers/dispatch.ts", "@/lib/kernel/compliance/check-suppression", "export async function checkSuppression(){ return { suppressed: false } }"],
+  ["lib/providers/dispatch.ts", "@/lib/kernel/deconflict", "export async function evaluateDeconflict(){ return { allow: true, allowed: true, decision: 'allow' } }"],
+  ["lib/providers/dispatch.ts", "@/lib/providers/content-safety", "export async function contentSafetyBackstop(){ return { blocked: false } }"],
+  ["lib/providers/dispatch.ts", "@/lib/kernel/providers", "export async function resolveProvider(){ return { providerKey: 'twilio' } }"],
+  ["lib/providers/dispatch.ts", "@/lib/vendor-governance/usage-logger", "export async function logVendorUsage(){}"],
+  ["lib/providers/dispatch.ts", "@/lib/billing/billing-access", "export async function mayUseAndAfford(){ return { allowed: true, ok: true, reason: 'fixture' } }; export const BILLING_NOTICE_SOURCES = new Set()"],
+  ["lib/providers/messaging/index.ts", "@/lib/communication/tcpa-gate", "export async function enforceTCPACompliance(){ return { allowed: true } }"],
+  ["lib/providers/messaging/index.ts", "./sms-adapters", `export const SMS_ADAPTERS = { twilio: async (m, c) => { ${S}.texts.push({ to: m.to, from: c.fromNumber, sid: c.apiKey }); return { success: true, messageId: "SM" + ${S}.texts.length, status: "queued", provider: "twilio" } } }`],
+]
+const sendPathStub = (spec: string, parentURL: unknown): string | null => {
+  let parent = ""; try { parent = decodeURIComponent(new URL(String(parentURL)).pathname) } catch { return null }
+  return SEND_PATH_STUBS.find(([file, s]) => s === spec && parent.endsWith(file))?.[2] ?? null
+}
 const fromOauthDoor = (parentURL: unknown) => { try { return decodeURIComponent(new URL(String(parentURL)).pathname).endsWith(OAUTH_DOOR) } catch { return false } }
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
@@ -158,6 +175,8 @@ registerHooks({
     // asking for the same specifier is let through so the real module, not the override, answers it.
     if (OAUTH_DOOR_STUBS[spec] !== undefined && fromOauthDoor(ctx?.parentURL)) return { url: dataUrl(OAUTH_DOOR_STUBS[spec]), shortCircuit: true }
     if (BY_SPEC[spec] !== undefined && !(REEXPORTS.has(spec) && String(ctx?.parentURL ?? "").startsWith("data:"))) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    const sendStub = sendPathStub(spec, ctx?.parentURL)
+    if (sendStub) return { url: dataUrl(sendStub), shortCircuit: true }
     return next(spec.startsWith("@/") ? alias(spec) : spec, ctx)
   },
 })
@@ -202,11 +221,11 @@ function seed(over: { plan?: string; a2p?: Row | null; subaccount?: boolean } = 
     platform_credentials: creds,
     // ORDER MATTERS for the TR-S1 control: A's own line first, then another team's line, then the main line.
     tenant_phone_numbers: [
-      { id: "n-a", brokerage_id: B1, phone_number: NUM.A_LINE, phone_digits: NUM.A_LINE.slice(-10), agent_user_id: U.A, scope_type: "agent", team_id: null, location_id: null, is_active: true },
-      { id: "n-t2", brokerage_id: B1, phone_number: NUM.T2, phone_digits: NUM.T2.slice(-10), agent_user_id: null, scope_type: "team", team_id: TEAM2, location_id: null, is_active: true },
-      { id: "n-t1", brokerage_id: B1, phone_number: NUM.T1, phone_digits: NUM.T1.slice(-10), agent_user_id: null, scope_type: "team", team_id: TEAM1, location_id: null, is_active: true },
-      { id: "n-main", brokerage_id: B1, phone_number: NUM.MAIN, phone_digits: NUM.MAIN.slice(-10), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
-      { id: "n-b2", brokerage_id: B2, phone_number: NUM.B2_MAIN, phone_digits: NUM.B2_MAIN.slice(-10), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
+      { id: "n-a", brokerage_id: B1, phone_number: NUM.A_LINE, phone_digits: NUM.A_LINE.slice(1), agent_user_id: U.A, scope_type: "agent", team_id: null, location_id: null, is_active: true },
+      { id: "n-t2", brokerage_id: B1, phone_number: NUM.T2, phone_digits: NUM.T2.slice(1), agent_user_id: null, scope_type: "team", team_id: TEAM2, location_id: null, is_active: true },
+      { id: "n-t1", brokerage_id: B1, phone_number: NUM.T1, phone_digits: NUM.T1.slice(1), agent_user_id: null, scope_type: "team", team_id: TEAM1, location_id: null, is_active: true },
+      { id: "n-main", brokerage_id: B1, phone_number: NUM.MAIN, phone_digits: NUM.MAIN.slice(1), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
+      { id: "n-b2", brokerage_id: B2, phone_number: NUM.B2_MAIN, phone_digits: NUM.B2_MAIN.slice(1), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
     ],
     phone_number_events: [], agent_action_ledger: [],
   }, { uuidIds: true, stampCreatedAt: true })
@@ -437,10 +456,13 @@ async function main() {
     const oldRule = (list: Row[], agentUserId: string | null) => list.find((n) => n.agent_user_id === agentUserId) ?? list.find((n) => !n.agent_user_id) ?? list[0]
     check("TR-S1 POSITIVE CONTROL the OLD rule (`own ?? first non-agent ?? list[0]`) handed agent C ANOTHER TEAM's line on these rows — the defect is real and visible",
       oldRule(lines, U.C)?.phone_number === NUM.T2)
-    const picked = TT.pickTelephoneLine(lines, { agentUserId: U.C, teamId: null, locationId: null })
+    // The rule is module-private (lane TR2); it is driven through the one sender decision that applies it.
+    const pickedR = await TT.resolveTelephoneSender(mem, { brokerageId: B1, sender: { kind: "agent", userId: U.C }, purpose: "voice" })
+    const picked = { phone_number: pickedR?.fromNumber }
     check("TR-S1 NEGATIVE the ONE rule never gives C another agent's line or another team's line — C gets the brokerage main line", picked?.phone_number === NUM.MAIN, picked)
-    const onlyOthers = TT.pickTelephoneLine(lines.filter((n) => n.phone_number !== NUM.MAIN), { agentUserId: U.C, teamId: null, locationId: null })
-    check("TR-S1 NEGATIVE with no main line, C gets NOTHING (never list[0]) — the resolver then says no_number", onlyOthers === null, onlyOthers)
+    const noMain = seed(); noMain.tables.tenant_phone_numbers = noMain.tables.tenant_phone_numbers.filter((n) => n.phone_number !== NUM.MAIN)
+    const onlyOthers = await TT.resolveTelephoneSender(noMain, { brokerageId: B1, sender: { kind: "agent", userId: U.C }, purpose: "voice" })
+    check("TR-S1 NEGATIVE with no main line, C gets NOTHING (never list[0]) — the resolver then says no_number", onlyOthers?.ok === false && onlyOthers.reason === "no_number", onlyOthers)
     for (const who of [U.B, U.C]) {
       const r = await TT.resolveTelephoneSender(mem, { brokerageId: B1, sender: { kind: "agent", userId: who }, purpose: "voice" })
       const flat = JSON.stringify(r)
@@ -874,7 +896,7 @@ async function main() {
     const agentNum = await settle(() => TV.resolveInboundContext(memW, NUM.A_OWN_CONN))
     await TC.revokeTelephoneConnection(memW, { accountSid: AC_BRK, brokerageId: B1 })
     const revokedNum = await settle(() => TV.resolveInboundContext(memW, NUM.BRK_CONN))
-    const memLine = seed(); const main = memLine.tables.tenant_phone_numbers.find((n) => n.id === "n-main")!; main.phone_digits = "1" + String(main.phone_digits)
+    const memLine = seed(); const main = memLine.tables.tenant_phone_numbers.find((n) => n.id === "n-main")!
     const line = await settle(() => TV.resolveInboundContext(memLine, NUM.MAIN))
     check("TR-D5 NEGATIVE an agent's own connected number, and a REVOKED brokerage connection's number, are not found (no tenant, nothing answered); CONTROL a tenant line still resolves by tenant_phone_numbers, on the managed account's token (unchanged)",
       agentNum.value === null && !agentNum.threw && revokedNum.value === null && !revokedNum.threw && (line.value as any)?.brokerageId === B1 && (line.value as any)?.authToken === SUB_TOKEN,
@@ -1210,6 +1232,81 @@ async function main() {
     const reconciler = tokens("lib/outcomes/reconciliation-ledger.ts")
     check("TR-X1 POSITIVE the recovery probe asks through resolveSMSProviderForActor — the ONE resolver whose sender rule this lane extended (comment-stripped source)",
       /resolveSMSProviderForActor\(\{\s*brokerageId,\s*userId:/.test(reconciler))
+  }
+
+  // ═══ TR2 · LANE TR2 · WHOSE LINE A DISPATCHED TEXT LEAVES FROM ════════════════════════════════════════════════════
+  section("TR2 · dispatchSms passes the seat the text is attributed to: the agent's own line, else the brokerage's — never another agent's")
+  {
+    const D = await load("lib/providers/dispatch.ts")
+    check("dispatchSms loads", typeof D.dispatchSms === "function", D.__err)
+    const CT = { A: "c1000000-0000-4000-8000-00000000000a", C: "c1000000-0000-4000-8000-00000000000c", B: "c1000000-0000-4000-8000-00000000000b", none: "c1000000-0000-4000-8000-000000000000", foreign: "c1000000-0000-4000-8000-0000000000ff" }
+    const world = async () => {
+      const m = seed(); G.__TW.mem = m; await connectA(m, "approved")
+      m.tables.contacts = [
+        { id: CT.A, brokerage_id: B1, agent_id: AGENT.A }, { id: CT.B, brokerage_id: B1, agent_id: AGENT.B }, { id: CT.C, brokerage_id: B1, agent_id: AGENT.C },
+        { id: CT.none, brokerage_id: B1, agent_id: null }, { id: CT.foreign, brokerage_id: B2, agent_id: AGENT.A },
+      ]
+      return m
+    }
+    const text = async (m: MemClient, p: Record<string, unknown>) => {
+      G.__TW.mem = m; G.__TW.texts = []
+      const r: any = (await settle(() => D.dispatchSms({ brokerageId: B1, to: "+13055559999", message: "Your showing is confirmed.", transactional: true, channelPurpose: "transactional", systemSource: "inbox_reply", ...p })))
+      return { r: r.value, threw: r.threw, sent: G.__TW.texts as Array<{ from: string; sid: string }> }
+    }
+    const from = (x: any) => x.sent[0]?.from ?? null
+    const m = await world()
+    const a = await text(m, { contactId: CT.A })
+    check("TR2 POSITIVE (RED AT BASE) an unattended text to agent A's contact leaves from A's OWN connected number, on A's account",
+      a.r?.success === true && from(a) === NUM.A_OWN_CONN && a.sent[0]?.sid === AC_A, { r: a.r, sent: a.sent, threw: a.threw })
+    const aId = await text(m, { contactId: CT.C, agentId: AGENT.A }), aSelf = await text(m, { contactId: CT.C, userId: U.A })
+    check("TR2 POSITIVE (RED AT BASE) the seat the caller names wins: agentId (agents.id → users.id) and the person pressing send (userId) both text from A's own number",
+      from(aId) === NUM.A_OWN_CONN && from(aSelf) === NUM.A_OWN_CONN, { aId: aId.sent, aSelf: aSelf.sent })
+    const c = await text(m, { contactId: CT.C }), b = await text(m, { contactId: CT.B })
+    check("TR2 POSITIVE (CONTROL, the fallback the decision names) an agent with no connection and no line texts from the BROKERAGE main line; one whose team has a line texts from it",
+      from(c) === NUM.MAIN && from(b) === NUM.T1 && c.sent[0]?.sid === AC_SUB1, { c: c.sent, b: b.sent })
+    const bOnA = await text(m, { contactId: CT.A, userId: U.B, agentId: AGENT.A }), none = await text(m, { contactId: CT.none }), foreign = await text(m, { contactId: CT.foreign }), foreignAgent = await text(seed(), { agentId: "99999999-0000-4000-8000-000000000000" })
+    check("TR2 NEGATIVE another agent's line is never used: B sending on A's contact texts from B's side (team line); a contact with no agent, another tenant's contact row and an unknown agent id take the brokerage main line — none from A's numbers",
+      from(bOnA) === NUM.T1 && from(none) === NUM.MAIN && from(foreign) === NUM.MAIN && from(foreignAgent) === NUM.MAIN
+        && ![c, b, bOnA, none, foreign].some((x) => [NUM.A_OWN_CONN, NUM.A_LINE].includes(from(x)) || x.sent[0]?.sid === AC_A), { bOnA: bOnA.sent, none: none.sent, foreign: foreign.sent })
+    const blind = await world()
+    const realFrom = blind.from.bind(blind)
+    ;(blind as any).from = (t: string) => t === "agents" ? { select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: "permission denied (fixture)" } }) }) }) }) } : realFrom(t)
+    const refusedRead = await text(blind, { contactId: CT.A })
+    check("TR2 NEGATIVE (fail closed) the owning agent cannot be READ → nothing is sent, never quietly moved to the brokerage line",
+      refusedRead.r?.success === false && refusedRead.sent.length === 0 && /could not be read/.test(String(refusedRead.r?.error)), { r: refusedRead.r, sent: refusedRead.sent })
+  }
+
+  section("TR2 · readiness for a brokerage connected through Twilio Connect with NO tenant line")
+  {
+    const IR = await load("lib/voice/isa-readiness.ts")
+    const sessionFor = (m: MemClient, uid: string | null) => ({ from: (t: string) => m.from(t), auth: { getUser: async () => ({ data: { user: uid ? { id: uid } : null } }) } })
+    const noLines = async (opts: { connect?: boolean; chooseNumber?: boolean } = {}) => {
+      const m = seed(); G.__TW.mem = m
+      if (opts.connect !== false) await connectBrokerage(m, { chooseNumber: opts.chooseNumber })
+      m.tables.tenant_phone_numbers = m.tables.tenant_phone_numbers.filter((n) => n.brokerage_id !== B1)
+      return m
+    }
+    const ask = async (m: MemClient, uid: string | null) => { G.__TW.mem = m; return IR.resolveIsaCallingReadiness(sessionFor(m, uid), B1) }
+    const ready = await ask(await noLines(), U.ADMIN)
+    check("TR2 POSITIVE (RED AT BASE) a Connect brokerage with a chosen number and no tenant line is READY — the banner reads the sender decision, not the line table",
+      ready?.canPlaceAiCalls === true && ready?.blocker === null, ready)
+    const unnumbered = await ask(await noLines({ chooseNumber: false }), U.ADMIN), none = await ask(await noLines({ connect: false }), U.ADMIN)
+    check("TR2 NEGATIVE a Connect account with no number chosen, and a brokerage with neither a line nor a connection, both read 'no number'",
+      unnumbered?.blocker === "no_number" && none?.blocker === "no_number", { unnumbered: unnumbered?.blocker, none: none?.blocker })
+    const outsider = await ask(await noLines(), U.X), anon = await ask(await noLines(), null)
+    check("TR2 NEGATIVE a caller outside this tenant (or signed out) gets no answer about its connection — 'no number', nothing read further", outsider?.blocker === "no_number" && anon?.blocker === "no_number", { outsider: outsider?.blocker, anon: anon?.blocker })
+  }
+
+  section("TR2 · the clash check reads the stored spelling; the tenant-less text wrapper is gone")
+  {
+    const m = seed()
+    const ten = await m.from("tenant_phone_numbers").select("id").eq("phone_digits", NUM.MAIN.slice(-10)), eleven = await m.from("tenant_phone_numbers").select("id").eq("phone_digits", NUM.MAIN.slice(1))
+    check("TR2 POSITIVE CONTROL the stored spelling is eleven digits (number-provisioning normalizePhoneE164): ten digits matches nothing, eleven finds the line (TR-01's clash case is RED AT BASE)",
+      (ten.data ?? []).length === 0 && (eleven.data ?? []).length === 1, { ten: ten.data, eleven: eleven.data })
+    const tenantless = (s: string) => /\bproviderSendSMS\b|\bsendSMS\s+as\b|\bsendAnniversaryMessage\b/.test(s)
+    check("TR2 NEGATIVE (RED AT BASE) lib/services sends no text at all (its wrapper passed no tenant) and no longer exports sendAnniversaryMessage",
+      !tenantless(tokens("lib/services/communication.service.tsx")) && !tenantless(tokens("lib/services/index.ts")))
+    check("TR2 POSITIVE CONTROL the finder sees the old wrapper's import", tenantless("import { sendSMS as providerSendSMS } from 'x'"))
   }
 
   // ═══ NETWORK ═════════════════════════════════════════════════════════════════════════════════════════════════════════

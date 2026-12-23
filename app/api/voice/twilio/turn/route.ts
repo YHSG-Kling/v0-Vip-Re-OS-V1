@@ -232,12 +232,16 @@ export async function POST(request: NextRequest) {
  *  qualification). Best-effort — the voice webhook never 500s over post-call. */
 async function maybeRoutePostCall(svc: any, call: any): Promise<void> {
   try {
+    // A transcript held for a person gets no automated follow-up (lane TR2).
+    let held = false
     if (call?.lead_id) {
       const { routeLeadCallIntent } = await import("@/lib/ai-isa/lead-call-intent")
-      await routeLeadCallIntent(svc, call.id)
+      held = (await routeLeadCallIntent(svc, call.id)).held === true
     }
-    const { routePostCallOutcome } = await import("@/lib/ai-isa/post-call-outcome")
-    await routePostCallOutcome(svc, call.id)
+    if (!held) {
+      const { routePostCallOutcome } = await import("@/lib/ai-isa/post-call-outcome")
+      await routePostCallOutcome(svc, call.id)
+    }
   } catch { /* best-effort — the voice webhook never 500s over post-call work */ }
 }
 

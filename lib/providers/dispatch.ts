@@ -1456,6 +1456,18 @@ export interface DispatchSmsParams extends DispatchActorContext {
  */
 const CAMPAIGN_SMS_REFUSING_BASES: ReadonlySet<string> = new Set(["purpose_not_covered", "withdrawn", "channel_opt_out", "unreadable"])
 
+/** The users.id whose line a dispatched text belongs to (see "WHOSE LINE" in dispatchSms). agents.id ≠ users.id: an agent
+ *  is crossed through agents.user_id, inside this tenant only. null = no seat (the team, else the brokerage, sends). */
+async function sendingSeatOf(params: DispatchSmsParams, contactAgentId: string | null, contactUnread: string | null): Promise<{ ok: true; userId: string | null } | { ok: false; error: string }> {
+  if (params.userId && params.userId !== params.brokerageId) return { ok: true, userId: params.userId }
+  const agentId = params.agentId ?? contactAgentId
+  if (!agentId) return contactUnread ? { ok: false, error: `the conversation's owner could not be read (${contactUnread}). Nothing was sent.` } : { ok: true, userId: null }
+  const svc = await createServiceClient()
+  const { data, error } = await svc.from("agents").select("user_id").eq("id", agentId).eq("brokerage_id", params.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `the sending agent could not be read (${error.message}). Nothing was sent.` }
+  return { ok: true, userId: (data?.user_id as string | null) ?? null }
+}
+
 export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchResult> {
   if (params.origin) { const forwarded: DispatchSmsParams = { ...params, origin: null }; return originAtSink(params, "sms", () => dispatchSms(forwarded)) }
   // The body below runs inside the action ledger (claim → gates + send → settle). Not re-indented on purpose.
@@ -1471,6 +1483,9 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
   // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
   const autonomyHeld = await autonomyGate(params, "sms")
   if (autonomyHeld) return autonomyHeld
+  // Wave 159 (lane TR2): the agent who owns this contact — read from the recipient row below — and whether that read ran.
+  let ownerAgentId: string | null = null
+  let ownerUnread: string | null = null
   // ── COMPLIANCE GATE: Check if contact is eligible for SMS ──────────────────
   if (params.contactId || params.leadId) {
     const supabase = await createServiceClient()
@@ -1501,6 +1516,11 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
       .select("*")
       .eq("id", recipientId)
       .maybeSingle()
+
+    if (params.contactId) {
+      if (recipientError) ownerUnread = recipientError.message
+      else if (recipient?.brokerage_id === params.brokerageId) ownerAgentId = recipient.agent_id ?? null
+    }
 
     if (!recipientError && recipient) {
       const complianceResult = await evaluateOutboundCompliance({
@@ -1599,6 +1619,14 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
   })
   if (smsBudget.refusal) return smsBudget.refusal
 
+  // ── WHOSE LINE (wave 159, lane TR2) — the seat this text is attributed to reaches THE sender decision
+  // (resolveTelephoneSender), which alone picks the number: the seat's own account or line, else its team's, else the
+  // brokerage's. A person sending (userId) texts as themselves; an unattended send texts as the agent who owns the
+  // conversation (agentId, else the contact's agent). Nobody else's line is ever chosen. A seat that cannot be READ
+  // refuses: the send is never quietly moved to the brokerage line because a read failed.
+  const seat = await sendingSeatOf(params, ownerAgentId, ownerUnread)
+  if (!seat.ok) return { success: false, providerKey: "sender_gate", error: `Outbound blocked: ${seat.error}` }
+
   // Only Twilio is supported for SMS today. contactId/brokerageId/transactional
   // are forwarded so the inner TCPA gate keeps full attribution and applies its
   // own transactional contract (DNC/quiet-hours/opt-out always enforced).
@@ -1608,6 +1636,8 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     contactId: params.contactId,
     leadId: params.leadId ?? null,
     brokerageId: params.brokerageId,
+    senderUserId: seat.userId,
+    senderTeamId: params.teamId ?? null,
     transactional: params.transactional,
     // ISA IS A SYSTEM AI ISA (wave 101C): the TCPA log names the ISA for an unattended ISA SMS.
     systemSource: params.systemSource,

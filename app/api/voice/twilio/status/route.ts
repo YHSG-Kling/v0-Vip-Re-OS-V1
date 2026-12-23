@@ -75,12 +75,16 @@ export async function POST(request: NextRequest) {
   const closedRow = (closed ?? [])[0]
   if (closedRow && callStatus === "completed") {
     try {
+      // A transcript held for a person gets no automated follow-up (lane TR2).
+      let held = false
       if (closedRow.lead_id) {
         const { routeLeadCallIntent } = await import("@/lib/ai-isa/lead-call-intent")
-        await routeLeadCallIntent(svc, closedRow.id)
+        held = (await routeLeadCallIntent(svc, closedRow.id)).held === true
       }
-      const { routePostCallOutcome } = await import("@/lib/ai-isa/post-call-outcome")
-      await routePostCallOutcome(svc, closedRow.id)
+      if (!held) {
+        const { routePostCallOutcome } = await import("@/lib/ai-isa/post-call-outcome")
+        await routePostCallOutcome(svc, closedRow.id)
+      }
     } catch { /* best-effort — never 500 a Twilio callback */ }
   }
 

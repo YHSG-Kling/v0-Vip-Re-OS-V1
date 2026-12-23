@@ -12,7 +12,6 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import {
-  sendSMS as providerSendSMS,
   sendEmail as providerSendEmail,
 } from "@/lib/providers/messaging"
 
@@ -31,12 +30,6 @@ interface SendEmailParams {
   metadata?: any
 }
 
-interface SendSMSParams {
-  to: string
-  message: string
-  metadata?: any
-}
-
 // TOMBSTONE (§1 orphan doctrine, DUPLICATES ROUND 5, lane 59C, 2026-09-12):
 // sendEmail / sendSMS NO LONGER PUBLIC — the previous exported versions plus
 // their message_provider_logs synchronous audit write (and the
@@ -44,8 +37,8 @@ interface SendSMSParams {
 // itself: lib/providers/messaging/index.ts's sendEmail (:268) / sendSMS (:51)
 // — the actually-called send path (9 live callers; see that file's own
 // header). What these thin, now-PRIVATE wrappers keep is exactly the field
-// translation sendCalculatorResults / sendCollaborativeSearchInvite /
-// sendAnniversaryMessage below need (htmlBody/textBody → html/text) — they
+// translation sendCalculatorResults / sendCollaborativeSearchInvite
+// below need (htmlBody/textBody → html/text) — they
 // have no callers outside this file, so nothing needed the public export
 // (the lib/services barrel's re-export of these two names was removed as
 // part of this same tombstone; it had zero importers). The audit-log
@@ -69,22 +62,11 @@ async function sendEmail(params: SendEmailParams) {
   }
 }
 
-async function sendSMS(params: SendSMSParams) {
-  try {
-    // Wave 91 (lane 91B): the recipient key rides to the TCPA chokepoint. Without it the gate's
-    // consent block never ran (quiet hours only); a number-only send is now also resolved by
-    // phone against the tenant's leads (lead-stage refusal), so the key is the honest input.
-    const contactId = (params.metadata as { contactId?: string } | undefined)?.contactId
-    return await providerSendSMS({
-      to: params.to,
-      message: params.message,
-      ...(contactId ? { contactId } : {}),
-    })
-  } catch (error) {
-    console.error("[CommunicationService] Send SMS error:", error)
-    return handleError(error, "sendSMS")
-  }
-}
+// TOMBSTONE (wave 159, lane TR2): the private sendSMS wrapper and sendAnniversaryMessage (with its SendSMSParams) are
+// DELETED — no caller anywhere (the lib/services barrel that re-exported it has no importer), and the wrapper passed no
+// tenant, so its text would have left from the platform's number. SURVIVORS: the anniversary is sendAnniversaryMessage
+// (app/actions/lifetime-customer-touchpoints.ts:64); a lifetime TEXT is lib/sphere/followup-moments.ts:385, both through
+// lib/providers/dispatch.ts.
 
 export interface LogCommunicationParams {
   contactId?: string
@@ -363,49 +345,6 @@ export async function sendCollaborativeSearchInvite(params: {
     textBody: `${params.inviterName} shared the homes they are considering${via} and would love your opinion: ${inviteUrl}`,
     metadata: { searchId: params.searchId, inviteToken: params.inviteToken },
   })
-}
-
-/**
- * Send anniversary/touchpoint message to past client
- */
-export async function sendAnniversaryMessage(params: {
-  contactId: string
-  email?: string
-  phone?: string
-  message: string
-  occasionType: string
-}) {
-  const results = []
-
-  // Send email if available
-  if (params.email) {
-    const emailResult = await sendEmail({
-      to: params.email,
-      subject: `Happy ${params.occasionType}!`,
-      htmlBody: `
-        <html>
-          <body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-            <h2>Happy ${params.occasionType}!</h2>
-            <p style="font-size: 16px; line-height: 1.6;">${params.message}</p>
-          </body>
-        </html>
-      `,
-      metadata: { contactId: params.contactId, occasionType: params.occasionType },
-    })
-    results.push(emailResult)
-  }
-
-  // Send SMS if available
-  if (params.phone) {
-    const smsResult = await sendSMS({
-      to: params.phone,
-      message: params.message,
-      metadata: { contactId: params.contactId, occasionType: params.occasionType },
-    })
-    results.push(smsResult)
-  }
-
-  return { success: true, results }
 }
 
 // (The vendor booking-confirmation twin was retired — zero callers; the live

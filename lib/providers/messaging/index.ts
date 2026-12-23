@@ -67,6 +67,10 @@ async function recordProviderLog(row: {
 // ─── TWILIO SMS ────────────────────────────────────────────────────────────────
 
 export interface SendSMSParams {
+  /** WHOSE LINE this text is sent from (lane TR2): the seat (users.id) and team the send is attributed to. Kept apart from
+   *  initiatedBy, which is who PRESSED SEND (the TCPA log). Absent → initiatedBy, as before. */
+  senderUserId?: string | null
+  senderTeamId?: string | null
   to: string
   message: string
   contactId?: string
@@ -132,7 +136,8 @@ export async function sendSMS(params: SendSMSParams): Promise<SendSMSResult> {
   try {
     resolved = await resolveSMSProviderForActor({
       brokerageId: params.brokerageId ?? null,
-      userId:      params.initiatedBy ?? null,
+      userId:      params.senderUserId !== undefined ? params.senderUserId : params.initiatedBy ?? null,
+      teamId:      params.senderTeamId ?? null,
       // Lane TR: only a listed platform source (resolve-sms-provider.ts PLATFORM_SMS_SOURCES) may leave from the platform's number.
       systemSource: params.systemSource ?? null,
     })

@@ -251,7 +251,7 @@ interface TelephoneSenderFacts {
  * call to whichever row came first, including a colleague's line or another team's. A row with no scope_type (written before
  * the column was set) is read as the brokerage's when it names no agent and no team.
  */
-export function pickTelephoneLine(numbers: ReadonlyArray<Partial<TelephoneNumberRow> & { phone_number: string | null }>, who: { agentUserId?: string | null; teamId?: string | null; locationId?: string | null }): (Partial<TelephoneNumberRow> & { phone_number: string | null }) | null {
+function pickTelephoneLine(numbers: ReadonlyArray<Partial<TelephoneNumberRow> & { phone_number: string | null }>, who: { agentUserId?: string | null; teamId?: string | null; locationId?: string | null }): (Partial<TelephoneNumberRow> & { phone_number: string | null }) | null {
   const lines = numbers.filter((n) => !!n.phone_number)
   const brokerageLine = (n: Partial<TelephoneNumberRow>) => !n.agent_user_id && !n.team_id && (n.scope_type == null || n.scope_type === "brokerage")
   return (who.agentUserId ? lines.find((n) => n.agent_user_id === who.agentUserId) : undefined)
@@ -710,8 +710,9 @@ export async function chooseConnectionNumber(svc: any, input: { brokerageId: str
   if (!found.ok) return { ok: false, error: `Twilio could not be asked about that number (${found.error ?? found.status ?? "no answer"}). Nothing was changed.` }
   if (!found.data?.sid) return { ok: false, error: "That number is not in the connected Twilio account. Nothing was changed." }
   // Never the same number as an active brokerage line (one active row per number, platform-wide).
-  const digits = e164.replace(/\D/g, "").slice(-10)
-  const { data: clash, error: cErr } = await svc.from("tenant_phone_numbers").select("id").eq("phone_digits", digits).eq("is_active", true).limit(1)
+  // phone_digits holds the ONE stored spelling (11 digits, "1…") every writer uses; comparing ten never matched (lane TR2).
+  const { normalizePhoneE164 } = await import("@/lib/ads/connectors/pii")
+  const { data: clash, error: cErr } = await svc.from("tenant_phone_numbers").select("id").eq("phone_digits", normalizePhoneE164(e164)).eq("is_active", true).limit(1)
   if (cErr) return { ok: false, error: `The number could not be checked (${cErr.message}). Nothing was changed.` }
   if (Array.isArray(clash) && clash.length) return { ok: false, error: "That number is already an active line here. Nothing was changed." }
   const cfg = row.config ?? {}
