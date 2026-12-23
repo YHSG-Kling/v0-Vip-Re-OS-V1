@@ -1,4 +1,4 @@
--- APPLIED by the integrator under the owner's authorization (wave 159 Dec 22; owner, verbatim: "Add sphere type").
+-- OWNER APPROVED AND APPLIED 2026-12-22 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's ruling "Add sphere type" (2026-12-22) — ledger 20261222224615 m1591_sphere_is_its_own_partner_kind; Step 0 and the body ran in one transaction; the rolled-back dry run and AFTER readback are kept outside git (round QZ evidence 15-m1591-m1595-applied.md). — Wave 159
 --
 -- m1591 — SPHERE IS ITS OWN PARTNER KIND (referral_partners.partner_type 'sphere') AND A SPHERE PARTNER NEVER CARRIES MONEY.
 --

@@ -276,6 +276,22 @@ export function chainsOf(code: string, masked: string): Chain[] {
 
 export const lineAt = (code: string, i: number) => code.slice(0, i).split("\n").length
 export const word = (w: string) => new RegExp(`\\b${w}\\b`)
+/** True when offset `at` of string-blanked `masked` sits inside an object literal that is the value of a property (`key: { … }`,
+ *  at any depth): the nearest unclosed `{` before it is preceded by `, name :` / `{ "name" :` in member position. Such keys
+ *  belong to a jsonb value. */
+export function insidePropertyValueObject(masked: string, at: number): boolean {
+  let depth = 0
+  for (let i = at - 1; i >= 0; i--) {
+    const c = masked[i]
+    if (c === "}") depth++
+    else if (c === "{") {
+      if (depth > 0) { depth--; continue }
+      // member position only (after `{` or `,`), so a ternary's `: {` — which yields the ROW itself — is not mistaken for one
+      return /[{,]\s*(?:[A-Za-z_$][\w$]*|"[^"\n]*"|'[^'\n]*')\s*:\s*$/.test(masked.slice(Math.max(0, i - 200), i))
+    }
+  }
+  return false
+}
 export type Chain = { start: number; end: number; table: string | null }
 /** A chain's own text, with every chain nested inside it blanked (offsets kept). */
 export function ownText(s: string, ch: Chain, chains: Chain[]): string {
@@ -307,8 +323,13 @@ export function packetColumnUses(src: string, cols: PacketColumn[]): { uses: Col
     for (const ch of chains) {
       covered.push([ch.start, ch.end])
       if (ch.table !== table) continue
-      const hit = w.exec(ownText(code, ch, chains))
-      if (hit) uses.push({ table, column, line: lineAt(code, ch.start + hit.index), at: ch.start + hit.index, write: chainWrites(ownText(masked, ch, chains)), how: "chain" })
+      const own = ownText(code, ch, chains), ownMasked = ownText(masked, ch, chains)
+      // A key inside an object that is the VALUE OF A PROPERTY (`extracted_data: { referral_partner_id: … }`) is a key of that
+      // jsonb value, never a column of the table — Postgres columns are the row's top-level keys. Only that shape is skipped: a
+      // row literal, an array of rows, a callback that returns a row and a conditional spread all stay counted (wave 159 Dec 23;
+      // the m1590 jsonb key in business-card-actions.ts read as a write of the packet's column).
+      const hit = [...own.matchAll(new RegExp(w.source, "g"))].find((m) => !insidePropertyValueObject(ownMasked, m.index!))
+      if (hit) uses.push({ table, column, line: lineAt(code, ch.start + hit.index!), at: ch.start + hit.index!, write: chainWrites(ownMasked), how: "chain" })
     }
     const embedSrc = `\\b${table}(?:!\\w+)?\\s*\\(([^()]*)\\)`
     const embedIn = (s: string) => [...s.matchAll(new RegExp(embedSrc, "g"))].some((e) => w.test(e[1]))

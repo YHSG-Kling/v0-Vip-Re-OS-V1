@@ -1,4 +1,5 @@
--- WRITTEN, NOT APPLIED (wave 159 Dec 22, lane SP). No lane applies it; the owner or the integrator under the owner's
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- Written by wave 159 Dec 22, lane SP; its status is line 1 alone. No lane applies it; the owner or the integrator under the owner's
 -- authorization does. The code is correct against the live CHECK as it stands today and does not depend on this file.
 --
 -- m1590 — A SCANNED CARD CAN SAY IT BECAME A PARTNER (business_card_scans.routed_entity_type + referral_partner_id).

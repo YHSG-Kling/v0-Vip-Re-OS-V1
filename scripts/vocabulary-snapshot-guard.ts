@@ -91,6 +91,14 @@
  * dissolves (the guard then reports it reconciled and it is removed by hand, as above). Entered by hand, not by
  * UPDATE_VOCAB_SNAPSHOT_BASELINE=1.
  *
+ * BASELINED 2026-12-23, cause 2 (wave 159 Dec 22–23, the integrator merging lane SP) — one OWNER SQL PACKET, WRITTEN and held:
+ *   · business_card_scans.routed_entity_type — m1590 (Packet 73) adds 'partner'. The code writes 'none' and names the partner in
+ *     extracted_data until a follow-up change writes the typed column, so the packet is held; the FILE is right. It retires by
+ *     APPLYING, like the two above. Entered by hand.
+ *   In the same edit the two entries this guard reported RECONCILED were removed by hand, as the note above requires:
+ *   marketing_assets.approval_status (m1372, applied in round QZ and the cache regenerated) and offers.esign_provider (m672).
+ *   8 − 2 + 1 = 7.
+ *
  * DO NOT re-run UPDATE_VOCAB_SNAPSHOT_BASELINE=1 to absorb a cause-2 entry
  * without recording it here. A baseline that cannot tell "we accepted this" from
  * "we have not done this yet" is a list of things nobody will ever look at again.
