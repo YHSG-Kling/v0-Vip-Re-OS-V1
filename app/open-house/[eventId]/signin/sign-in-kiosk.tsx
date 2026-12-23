@@ -141,9 +141,12 @@ export function SignInKiosk({ event }: Props) {
         className="flex flex-col items-center gap-2 px-6 py-6 text-white"
         style={{ backgroundColor: primaryColor }}
       >
-        {branding?.logoUrl && (
-          <img src={branding.logoUrl} alt={branding.appName ?? "Brokerage"} className="h-10 object-contain" />
-        )}
+        {/* The hosting business is named even with no logo on file (wave 159 round QZ, lane SC3). */}
+        {branding?.logoUrl ? (
+          <img src={branding.logoUrl} alt={consentPartyName} className="h-10 object-contain" />
+        ) : event.brokerageName ? (
+          <p className="text-sm font-semibold">{event.brokerageName}</p>
+        ) : null}
         {event.listing && (
           <div className="text-center">
             <p className="text-sm font-medium opacity-90">Open House</p>
@@ -188,9 +191,12 @@ export function SignInKiosk({ event }: Props) {
           </div>
         ) : (
           <div className="w-full flex flex-col gap-6">
-            <h2 className="text-center text-lg font-semibold text-foreground">
-              Sign In to Our Open House
-            </h2>
+            {/* The page always has one h1: the address above, else this heading. */}
+            {event.listing ? (
+              <h2 className="text-center text-lg font-semibold text-foreground">Sign In to Our Open House</h2>
+            ) : (
+              <h1 className="text-center text-lg font-semibold text-foreground">Sign In to Our Open House</h1>
+            )}
 
             {/* Name row — side-by-side on tablet */}
             <div className="flex flex-col sm:flex-row gap-4">
@@ -294,7 +300,7 @@ export function SignInKiosk({ event }: Props) {
             )}
 
             {error && (
-              <p className="text-sm text-destructive text-center">{error}</p>
+              <p className="text-sm text-destructive text-center" role="alert">{error}</p>
             )}
 
             <Button
@@ -333,6 +339,7 @@ function BigToggle({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={`flex-1 rounded-xl border-2 font-semibold transition-all select-none ${
         small ? "h-12 text-sm" : "h-16 text-lg"
       } ${active ? "text-white" : "bg-background text-foreground border-border hover:bg-muted/50"}`}
@@ -354,7 +361,6 @@ function SuccessScreen({ agentName }: { agentName: string }) {
         <p className="text-lg text-muted-foreground">Thank you for visiting.</p>
         <p className="text-sm text-muted-foreground mt-2">{agentName} will be in touch soon.</p>
       </div>
-      <p className="text-xs text-muted-foreground mt-4 opacity-60">Form resets in 3 seconds...</p>
     </div>
   )
 }

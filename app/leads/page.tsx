@@ -2109,7 +2109,7 @@ export default function LeadsPage() {
                         <p className="font-medium text-sm truncate">{lead.first_name} {lead.last_name}</p>
                         <p className="text-xs text-muted-foreground truncate">{lead.email || lead.phone || "No email or phone"}</p>
                       </div>
-                      <Badge className={cn("capitalize shrink-0 max-w-[45%] truncate", getSourceColor(lead.source))}>{lead.source}</Badge>
+                      <Badge className={cn("capitalize shrink-0 max-w-[55%] h-auto whitespace-normal text-right", getSourceColor(lead.source))}>{lead.source}</Badge>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                       <LeadStatusBadge lead={lead} />
