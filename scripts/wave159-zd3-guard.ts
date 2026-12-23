@@ -56,7 +56,8 @@
  * lib/portal/journey-milestone-events emitJourneyCompletionEvents (recorded, not run); lib/property/rentcast
  * searchRentcastRentalListings (counted, answered from fixture rental listings — no provider call); the RentCast eligibility
  * resolver (the real one by default, which finds no platform key, so the rent lane is DARK; a fixture opens it). The database function
- * award_agent_points_once is a fixture shim on the in-memory client (one row per agent / reason / reference). fetch throws.
+ * award_agent_points_once answers PGRST202 (no database functions in memory — the product's fallback lands the award once over a plain
+ * award_agent_points adder; the m968 lock is proven live by scripts/wave159-al-guard.ts §RA11). fetch throws.
  * Fixed clock T0 = 2026-12-02T12:00Z for every door that takes one; the doors that read the wall clock (the inbox reader, the
  * mentor-share actions) are given fixtures that do not depend on it (due times in 2001 and 2099). No write inside the repo tree.
  *
@@ -204,17 +205,23 @@ G.__ZD3 = {
   sess: () => Object.assign(G.__ZD3.mem, {
     auth: { getUser: async () => ({ data: { user: G.__ZD3.seat ? { id: G.__ZD3.seat, email: `${G.__ZD3.seat.slice(0, 8)}@example.test`, user_metadata: {} } : null }, error: null }) },
     rpc: async (name: string, args: Row) => {
-      // FIXTURE SHIM for public.award_agent_points_once (m968): one row per agent / reason / reference, the new total returned.
+      // TOMBSTONE (wave 159, lane AL — RA11): a FIXTURE SHIM of public.award_agent_points_once stood here — it re-implemented the
+      // once-only lock in memory (one row per agent / reason / reference), so the award's replay-safety was the shim's, not the
+      // product's. Survivor of the LOCK: the database function itself, public.award_agent_points_once (supabase/migrations/
+      // m968-gamification-awards-come-from-the-server-only.sql, applied live), proven by the rolled-back live probe recorded in
+      // scripts/wave159-al-guard.ts §RA11 (two awards with one reference: first=false, second=true, one ledger row; 0 rows left).
+      // Here the in-memory client has no database functions: award_agent_points_once answers PGRST202, so the product's own
+      // read-then-write fallback (lib/gamification/award-points.ts awardAgentPointsOnce) is what lands the award once; the plain
+      // adder below (m484's award_agent_points) only inserts and totals — it knows nothing about "once".
       const m = G.__ZD3.mem as MemClient
-      if (name !== "award_agent_points_once") return { data: null, error: { message: `could not find the function public.${name}`, code: "PGRST202" } }
+      if (name !== "award_agent_points") return { data: null, error: { message: `could not find the function public.${name}`, code: "PGRST202" } }
       const log = (m.tables.agent_points_log ??= [])
-      if (log.some((r) => r.agent_id === args.p_agent_id && r.reason === args.p_reason && (r.reference_id ?? null) === (args.p_reference_id ?? null))) return { data: { already_awarded: true }, error: null }
       const brokerage = (m.tables.agents ?? []).find((a) => a.id === args.p_agent_id)?.brokerage_id ?? null
       if (!brokerage) return { data: null, error: { message: "agent not found", code: "P0001" } }
-      const id = `log-${log.length + 1}`
-      log.push({ id, agent_id: args.p_agent_id, brokerage_id: brokerage, points: args.p_points, reason: args.p_reason, reference_type: args.p_reference_type, reference_id: args.p_reference_id })
+      const id = `00000000-0000-4000-8000-${String(log.length + 1).padStart(12, "0")}`
+      log.push({ id, agent_id: args.p_agent_id, brokerage_id: brokerage, points: args.p_points, reason: args.p_reason, reference_type: args.p_reference_type, reference_id: args.p_reference_id, created_at: new Date().toISOString() })
       const total = log.filter((r) => r.agent_id === args.p_agent_id).reduce((s, r) => s + Number(r.points), 0)
-      return { data: { already_awarded: false, brokerage_id: brokerage, points_added: args.p_points, new_total: total, log_id: id }, error: null }
+      return { data: { brokerage_id: brokerage, points_added: args.p_points, new_total: total, log_id: id }, error: null }
     },
   }),
 }
@@ -334,7 +341,7 @@ async function main() {
   console.log(`BLIND SPOTS`)
   for (const b of [
     "Evidence class SIMULATED: an in-memory database with the live column names; no live row was read or written, no SQL applied.",
-    "The award_agent_points_once database function is a fixture shim here — its real once-only lock is m968's, proven by its own guard.",
+    "The award's once-only LOCK is the database function public.award_agent_points_once (m968, applied live) — proven by the rolled-back live probe in scripts/wave159-al-guard.ts §RA11; here (no database functions in memory) the product's own read-then-write fallback lands the award once, over a plain adder stub.",
     "The competency model (skill-freshness-radar) is stubbed to no gaps, so a competency gap never competes in these briefs.",
     "Some NEGATIVES state invariants that were already true before this lane (tenant isolation, the asker floor): at a tree without this lane's doors they are HELD red — the detail line says which would have passed by absence.",
     "The mentor-share actions and the inbox reader take no clock: the share is granted and read on the wall clock alike, and the obligations' due times are 2001 and 2099, so neither outcome depends on the day this runs.",

@@ -61,8 +61,9 @@
 import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
-import { boundedChoice, learnedWeightsFor, learningChannelFamily, loadExperimentPolicy, type LearnedWeights } from "@/lib/kernel/experiments"
+import { BOUNDED_LEARNING, boundedChoice, learnedWeightsFor, learningChannelFamily, loadExperimentPolicy, type LearnedWeights } from "@/lib/kernel/experiments"
 import type { OrchestratePresetSendArgs } from "./orchestrate-preset-send"
+import { normalizeEnumValue } from "@/lib/data-steward/value-normalizer"
 
 export interface OrchestrateBundleSendArgs {
   brokerageId: string
@@ -451,7 +452,18 @@ export interface FollowOnChoice {
   after: FollowOnAfter["kind"] | "order" | "reply"
   /** WAVE 159 (ZD2 — RA08 learning): what the choice rests on — "measured" (a recorded first-party outcome: this send's own result, or
    *  the reconciliation ledger's provider truth for this person) or "inferred" (the author's order alone), with the evidence in words. */
-  evidence?: { basis: "measured" | "inferred"; detail: string }
+  evidence?: { basis: "measured" | "inferred" | "stated"; detail: string }
+}
+
+/**
+ * WAVE 159 (lane AL — RA08): what THIS person told us about their channels, read from their own contacts row (persistNextFollowOn).
+ * `stated` is their stated channel preference in the learning family's spelling (email / sms / voice / mail / in_app); `closed` the
+ * families they opted out of; `portal` whether they have a client-portal login (a portal card reaches nobody without one).
+ */
+export interface PersonChannelFacts {
+  stated: string | null
+  closed: readonly string[]
+  portal: boolean
 }
 
 /** Provider-confirmed vs provider-contradicted touches to ONE person, per channel family (outcome_reconciliations — the ledger's
@@ -462,7 +474,7 @@ export type MeasuredChannelHistory = Partial<Record<string, { confirmed: number;
 // is replaced by the ONE bounded scorer, lib/kernel/experiments.ts boundedChoice (a contact floor, the tenant's bounded learned
 // weights, inertia for the author's order) — called in chooseNextBundleItem below.
 
-const CHANNEL_WORDS: Readonly<Record<string, string>> = Object.freeze({ email: "email", sms: "text message", voice: "telephone", mail: "mail" })
+const CHANNEL_WORDS: Readonly<Record<string, string>> = Object.freeze({ email: "email", sms: "text message", voice: "telephone", mail: "mail", in_app: "client portal" })
 
 /** One meaning of "the same channel" for a person — THE learning family (lib/kernel/experiments.ts learningChannelFamily): every mail
  *  piece is mail and a voice drop is voice, for the bundle's items AND the reconciliation ledger's channels (at base a voice-drop
@@ -474,7 +486,47 @@ const familyWords = (c: string) => CHANNEL_WORDS[bundleChannelFamily(c)] ?? bund
  *  brokerage's bounded learned weights per channel family (lib/kernel/experiments.ts learnedWeightsFor(…, "bundle_channel")).
  *  @proofSeam scripts/wave159-zd2-guard.ts and scripts/wave159-ql-guard.ts drive chooseNextBundleItem directly on fixture inputs;
  *  its production caller is in this file. */
-export function chooseNextBundleItem(items: BundleItem[], origin: { itemId: string; orderIndex: number }, after?: FollowOnAfter | null, measured?: MeasuredChannelHistory | null, tenant?: LearnedWeights | null): { next: BundleItem | null; choice: FollowOnChoice } {
+export function chooseNextBundleItem(items: BundleItem[], origin: { itemId: string; orderIndex: number }, after?: FollowOnAfter | null, measured?: MeasuredChannelHistory | null, tenant?: LearnedWeights | null, person?: PersonChannelFacts | null): { next: BundleItem | null; choice: FollowOnChoice } {
+  if (!person) return chooseAmongOpenItems(items, origin, after, measured, tenant)
+  // WAVE 159 (lane AL — RA08). THE PERSON FIRST: a channel they opted out of is never chosen, and a portal card needs a portal login —
+  // those pieces are taken out BEFORE anything is weighed (learning never reopens them), and each one passed over says why.
+  const ref = (i: BundleItem) => ({ item_id: i.id, channel: i.channel, order_index: i.order_index })
+  const blockedWhy = (i: BundleItem): string | null => {
+    const fam = bundleChannelFamily(i.channel)
+    if (person.closed.includes(fam)) return `they opted out of ${familyWords(i.channel)} — never chosen for them`
+    if (fam === "in_app" && !person.portal) return "they have no client-portal login, so a portal card would reach nobody"
+    return null
+  }
+  const laterAll = items.filter((i) => i.order_index > origin.orderIndex && i.id !== origin.itemId).slice().sort((a, b) => a.order_index - b.order_index)
+  const blocked = laterAll.filter((i) => blockedWhy(i) !== null)
+  const open = items.filter((i) => !blocked.includes(i))
+  const withBlocked = (r: { next: BundleItem | null; choice: FollowOnChoice }) => {
+    const passed = blocked.filter((i) => !r.next || i.order_index < r.next.order_index).map((i) => ({ ...ref(i), why: blockedWhy(i) as string }))
+    return { next: r.next, choice: { ...r.choice, skipped: [...passed, ...r.choice.skipped].sort((a, b) => a.order_index - b.order_index) } }
+  }
+  // A STATED preference beats inference (the author's order, a learned weight): their channel goes next when a piece rides it — unless
+  // that channel is the one that just refused / failed, or the provider has measured it never reaching them (then the measured rule
+  // below stands, and says so).
+  const stated = person.stated ? bundleChannelFamily(person.stated) : null
+  const justClosed = after && after.kind !== "sent" ? bundleChannelFamily(after.channel) : null
+  const statedHist = stated ? measured?.[stated] : undefined
+  const statedDead = !!statedHist && statedHist.contradicted >= BOUNDED_LEARNING.contactMinSample && statedHist.confirmed === 0
+  const openLater = laterAll.filter((i) => !blocked.includes(i))
+  const pick = stated && stated !== justClosed && !statedDead ? openLater.find((i) => bundleChannelFamily(i.channel) === stated) ?? null : null
+  if (pick) {
+    const detail = `they told us they prefer ${CHANNEL_WORDS[stated as string] ?? stated}`
+    const skipped = openLater.filter((i) => i.order_index < pick.order_index).map((i) => ({ ...ref(i), why: `stated: ${detail} — this ${familyWords(i.channel)} piece is passed over for their channel` }))
+    const r = { next: pick, choice: { picked: ref(pick), skipped, because: `stated: ${detail} — the next touch goes by ${familyWords(pick.channel)}${after ? ` (after the ${familyWords(after.channel)} piece was ${after.kind})` : ""}`, after: (after?.kind ?? "order") as FollowOnChoice["after"], evidence: { basis: "stated" as const, detail } } }
+    return withBlocked(r)
+  }
+  const r = chooseAmongOpenItems(open, origin, after, measured, tenant)
+  if (statedDead && stated) r.choice = { ...r.choice, because: `${r.choice.because} (they prefer ${CHANNEL_WORDS[stated] ?? stated}, but the provider reported ${statedHist!.contradicted} of those touches never arrived and none did)` }
+  return withBlocked(r)
+}
+
+/** The chooser over the pieces still open to the person (the original rule — the author's order, measured outcomes, refusals and
+ *  failures). chooseNextBundleItem calls it after the person's own facts have taken out what they closed. */
+function chooseAmongOpenItems(items: BundleItem[], origin: { itemId: string; orderIndex: number }, after?: FollowOnAfter | null, measured?: MeasuredChannelHistory | null, tenant?: LearnedWeights | null): { next: BundleItem | null; choice: FollowOnChoice } {
   const later = items.filter((i) => i.order_index > origin.orderIndex && i.id !== origin.itemId).slice().sort((a, b) => a.order_index - b.order_index)
   const ref = (i: BundleItem) => ({ item_id: i.id, channel: i.channel, order_index: i.order_index })
   if (!after || after.kind === "sent") {
@@ -555,6 +607,40 @@ async function readMeasuredChannelHistory(svc: Svc, brokerageId: string, contact
   return out
 }
 
+/** A stored channel preference (contacts.preferred_channel) → the learning family, read through THE vocabulary its writers use (the
+ *  Data Steward's canonical phone / email / sms and their synonyms — lib/data-steward/value-normalizer.ts, CLAUDE.md §6); a value
+ *  outside it (a portal or postal-mail preference has no stored spelling) weighs nothing rather than being guessed. */
+function storedPreferenceFamily(raw: unknown): string | null {
+  const v = normalizeEnumValue("preferred_channel", raw).value
+  return v === "phone" ? "voice" : v === "email" || v === "sms" ? v : null
+}
+/** An opt_out_channels entry → the learning family (learningChannelFamily; the live rows also spell the telephone 'phone'). */
+const optOutFamily = (raw: unknown): string | null => { const c = String(raw ?? "").trim().toLowerCase(); return !c ? null : c === "phone" ? "voice" : learningChannelFamily(c) }
+
+/**
+ * WAVE 159 (lane AL — RA08): THIS person's own channel facts, tenant-pinned: their stated preference, the channels they opted out of
+ * (the row's opt-out flags and opt_out_channels) and their portal login. A refused read is SAID and weighs nothing (null — the author's
+ * order and the measured rule stand; every dispatcher still applies its own opt-out gate at the send). No contact → nothing to weigh.
+ */
+async function readPersonChannelFacts(svc: Svc, brokerageId: string, contactId: string | null): Promise<PersonChannelFacts | null> {
+  if (!contactId) return null
+  const { data, error } = await svc.from("contacts").select("preferred_channel, email_opt_out, email_unsubscribed, sms_opt_out, sms_unsubscribed, phone_opt_out, call_stop_flag, dnc_status, direct_mail_opt_out, opt_out_channels, has_login")
+    .eq("id", contactId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) { console.error(`[bundle-follow-on] the person's channel facts are unreadable (${error.message}) — no stated preference weighed`); return null }
+  if (!data) return null
+  const c = data as Record<string, unknown>
+  const closed = new Set<string>()
+  if (c.email_opt_out === true || c.email_unsubscribed === true) closed.add("email")
+  if (c.sms_opt_out === true || c.sms_unsubscribed === true || c.dnc_status === true) closed.add("sms")
+  if (c.phone_opt_out === true || c.call_stop_flag === true || c.dnc_status === true) closed.add("voice")
+  if (c.direct_mail_opt_out === true) closed.add("mail")
+  for (const ch of Array.isArray(c.opt_out_channels) ? (c.opt_out_channels as unknown[]) : []) {
+    const fam = optOutFamily(ch)
+    if (fam) closed.add(fam)
+  }
+  return { stated: storedPreferenceFamily(c.preferred_channel), closed: [...closed], portal: c.has_login === true }
+}
+
 /** After an item is terminal: CHOOSE the next piece from what just happened (chooseNextBundleItem) and persist it pending. */
 async function persistNextFollowOn(svc: Svc, ctx: ChainContext, origin: { itemId: string; orderIndex: number }, now: Date, after?: FollowOnAfter | null): Promise<{ scheduled: boolean; channel: string | null; remaining: number; reason?: string; choice?: FollowOnChoice }> {
   const { items, error } = await loadItems(svc, ctx.brokerageId, ctx.bundleId)
@@ -564,7 +650,8 @@ async function persistNextFollowOn(svc: Svc, ctx: ChainContext, origin: { itemId
   // QL (wave 159): THIS brokerage's bounded learned channel weights (none on an unreadable / killed policy or with learning disabled).
   const learned = learnedWeightsFor(await loadExperimentPolicy(svc, ctx.brokerageId), "bundle_channel")
   if (learned.why) console.warn(`[bundle-follow-on] ${learned.why}`)
-  const { next, choice } = chooseNextBundleItem(items, origin, after, measured, learned.weights)
+  const person = await readPersonChannelFacts(svc, ctx.brokerageId, ctx.audience.contact_id)
+  const { next, choice } = chooseNextBundleItem(items, origin, after, measured, learned.weights, person)
   return applyFollowOnChoice(svc, ctx, items, origin.itemId, next, choice, now, later.length)
 }
 
@@ -907,7 +994,7 @@ export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, 
       if (originItem) {
         const measured = await readMeasuredChannelHistory(svc, B, contactId)
         const learned = learnedWeightsFor(await loadExperimentPolicy(svc, B), "bundle_channel")
-        const re = chooseNextBundleItem(items, { itemId: originItem.id, orderIndex: originItem.order_index }, choseAfter === "sent" ? { kind: "sent", channel: originItem.channel } : null, measured, learned.weights)
+        const re = chooseNextBundleItem(items, { itemId: originItem.id, orderIndex: originItem.order_index }, choseAfter === "sent" ? { kind: "sent", channel: originItem.channel } : null, measured, learned.weights, await readPersonChannelFacts(svc, B, contactId))
         if (re.choice.evidence?.basis === "measured" && re.next?.id !== p.bundle_item_id && (re.next === null || re.next.order_index > p.item.order_index)) {
           const why = `measured since this piece was chosen: ${re.choice.evidence.detail} — ${re.next ? `the next touch goes by ${familyWords(re.next.channel)} instead` : "every channel left has never reached them, so the chain stops (a person decides)"}`
           await settle("cancelled", { lastError: why, payload: withOutcome({ status: "cancelled", error: why, chain: re.next ? "passed over" : "stopped", choice: re.choice }) })

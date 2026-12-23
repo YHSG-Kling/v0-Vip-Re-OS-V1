@@ -421,11 +421,27 @@ async function askForAnswer(db: Db, a: { brokerageId: string; moduleId: string; 
       const have = new Set(((open ?? []) as Array<{ assigned_to_agent_id: string | null }>).map((r) => r.assigned_to_agent_id))
       for (const agentId of agentIds) {
         if (have.has(agentId)) continue
+        // WAVE 159 (lane AL — RA11): the help THIS agent has for writing it — their mentor, a course with a quiz, a proven template, or
+        // an ask — by the coaching ladder (lib/kernel/agent-coaching.ts helpForCustomerQuestion), linked on the task by id in its tags
+        // so the help is a real record, never a recommendation string. An unreadable help lookup is said on the task; the ask stands.
+        let helpLine = ""
+        const helpTags: string[] = []
+        try {
+          const h = await (await import("@/lib/kernel/agent-coaching")).helpForCustomerQuestion(db as never, { brokerageId: a.brokerageId, agentId, topic: a.topic, title: a.title, now: a.now })
+          if (!h.ok) helpLine = ` Help for writing it could not be looked up just now (${h.error}).`
+          else {
+            helpLine = ` Help: ${h.leadReason}${h.ask ? ` ${h.ask}` : ""}`
+            helpTags.push(`help_lead:${h.lead}`)
+            if (h.mentor) helpTags.push(`help_mentor:${h.mentor.agentId}`)
+            if (h.course && !h.course.alreadyCompleted) helpTags.push(`help_course:${h.course.id}`)
+            if (h.template) helpTags.push(`help_template:${h.template.id}`)
+          }
+        } catch (e) { helpLine = ` Help for writing it could not be looked up just now (${e instanceof Error ? e.message : String(e)}).` }
         const { data: t, error } = await db.from("tasks").insert({
           brokerage_id: a.brokerageId, assigned_to_agent_id: agentId, assignee_type: "agent", auto_generated: true, source: FAQ_ANSWER_TASK_SOURCE,
-          status: "pending", priority: "medium", tags: [FAQ_ANSWER_TASK_SOURCE, tag], due_date: new Date(a.now.getTime() + 72 * 3_600_000).toISOString(),
+          status: "pending", priority: "medium", tags: [FAQ_ANSWER_TASK_SOURCE, tag, ...helpTags], due_date: new Date(a.now.getTime() + 72 * 3_600_000).toISOString(),
           title: `Customers keep asking: ${a.title}`.slice(0, 200),
-          description: `${a.askers} different customers asked this in the last ${QUESTION_TOPIC_FLOOR.windowDays} days, including some of your own contacts, and ${why}. Write the answer as a knowledge article on ${KNOWLEDGE_WRITE_PAGE} and submit it; a reviewer approves it before customers see it. No customer's name or words are attached.`,
+          description: `${a.askers} different customers asked this in the last ${QUESTION_TOPIC_FLOOR.windowDays} days, including some of your own contacts, and ${why}. Write the answer as a knowledge article on ${KNOWLEDGE_WRITE_PAGE} and submit it; a reviewer approves it before customers see it. No customer's name or words are attached.${helpLine}`.slice(0, 2000),
         }).select("id")
         if (error) notes.push(`a task was not saved (${error.message})`)
         else if ((t ?? []).length > 0) tasks++

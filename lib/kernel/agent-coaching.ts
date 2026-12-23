@@ -1434,7 +1434,12 @@ async function matchCourseByTerms(svc: Svc, brokerageId: string, userId: string,
 
 /** A PROVEN, reusable template the agent may see: rated, used, not withdrawn, and in a visibility the agent is entitled to. */
 async function matchTemplate(svc: Svc, brokerageId: string, userId: string, kind: TeachableMomentKind): Promise<{ id: string; name: string; rating: number; uses: number } | null> {
-  const spec = MOMENT_SPECS[kind]
+  return matchTemplateByTerms(svc, brokerageId, userId, kind, MOMENT_SPECS[kind].terms)
+}
+/** The one template matcher, by a tag a template names in metadata.moment_kinds or by its words — a moment's (matchTemplate) or a
+ *  customer question's (helpForCustomerQuestion, wave 159 lane AL). */
+async function matchTemplateByTerms(svc: Svc, brokerageId: string, userId: string, kind: string, terms: readonly string[]): Promise<{ id: string; name: string; rating: number; uses: number } | null> {
+  const spec = { terms }
   // Wave 159 round Y review (C12): this read had no tenant filter and no order, took 300 rows of the WHOLE library and filtered by
   // entitlement in memory, so on a library of more than 300 templates the agent's own entitled ones could fall outside the 300
   // and "no template" was reported. Entitlement is now the query: one flat, deterministic read per visibility class (global;
@@ -1464,6 +1469,45 @@ async function matchTemplate(svc: Svc, brokerageId: string, userId: string, kind
     if (!best || rating > best.rating || (rating === best.rating && uses > best.uses)) best = { id: t.id, name: t.template_name ?? "Template", rating, uses }
   }
   return best
+}
+
+/** The words of a customer's question that can name a course or a template (no stop words, nothing shorter than five letters). */
+const QUESTION_STOP_WORDS: ReadonlySet<string> = new Set(["about", "after", "before", "could", "should", "would", "there", "their", "these", "those", "which", "where", "while", "what's", "whats", "really", "being", "doing", "having"])
+function customerQuestionTerms(title: string): string[] {
+  return [...new Set(String(title ?? "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length >= 5 && !QUESTION_STOP_WORDS.has(w)))].slice(0, 8)
+}
+
+export interface CustomerQuestionHelp {
+  lead: MomentPlan["lead"]
+  leadReason: string
+  ask: string | null
+  mentor: { agentId: string; userId: string; name: string } | null
+  course: { id: string; title: string; alreadyCompleted: boolean } | null
+  template: { id: string; name: string } | null
+}
+
+/**
+ * WAVE 159 (lane AL — RA11): THE PORTAL-QUESTION CASE takes the coaching help ladder. When customers keep asking a question nobody has
+ * answered (lib/customer-intelligence/website-question-topics.ts askForAnswer), the agent asked to write the answer is offered the most
+ * personal help that EXISTS for them — their assigned mentor, else a published course with a quiz on the question's words or its FAQ
+ * tag, else a proven template, else it asks (coachingHelpLadder, the same rule as a coaching moment; nothing is invented). Tenant-pinned
+ * through the agent's own row; a refused read is an error (the caller says the help could not be looked up), never "no help exists".
+ */
+export async function helpForCustomerQuestion(svc: Svc, a: { brokerageId: string; agentId: string; topic: string; title: string; now: Date }): Promise<({ ok: true } & CustomerQuestionHelp) | { ok: false; error: string }> {
+  const { data: ag, error } = await svc.from("agents").select("id, user_id, brokerage_id").eq("id", a.agentId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `the agent could not be read (${error.message})` }
+  const agent = ag as { id: string; user_id: string | null } | null
+  if (!agent?.user_id) return { ok: false, error: "not an agent of this brokerage with a sign-in" }
+  const tag = `faq:${a.topic}`, terms = customerQuestionTerms(a.title)
+  const [mentor, course, template] = await Promise.all([
+    assignedMentor(svc, a.brokerageId, agent.id, a.now),
+    matchCourseByTerms(svc, a.brokerageId, agent.user_id, agent.id, tag, terms),
+    matchTemplateByTerms(svc, a.brokerageId, agent.user_id, tag, terms),
+  ])
+  const done = course ? await moduleCompletion(svc, agent.user_id, course.id) : null
+  if (done?.error) return { ok: false, error: `whether the agent already passed "${course?.title}" could not be read (${done.error})` }
+  const ladder = coachingHelpLadder({ kindLabel: "Answering a question your customers keep asking", mentorName: mentor?.name ?? null, course: course ? { title: course.title, alreadyCompleted: !!done?.completed } : null, templateName: template?.name ?? null })
+  return { ok: true, ...ladder, mentor, course: course ? { id: course.id, title: course.title, alreadyCompleted: !!done?.completed } : null, template: template ? { id: template.id, name: template.name } : null }
 }
 
 /** WAVE 159 round Z (ZRB, the ZD3 carry): the read's error is READ — it was dropped, so a refused read answered "not enrolled,
