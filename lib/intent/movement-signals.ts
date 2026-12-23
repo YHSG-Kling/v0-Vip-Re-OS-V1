@@ -1334,8 +1334,28 @@ async function momentFor(
   if (measured && !measured.ok) moment.unread.push(`measured play outcomes unread (${measured.error}) — the play is inferred`)
   const learned = learnedWeightsFor(policy, "readiness_play")
   if (learned.why) moment.unread.push(learned.why)
-  const plays = readinessPlays(moment, null, a.opportunity, { holdout: holdout?.arm === "holdout", persona: facts.persona ?? null, measured: measured?.ok ? measured.history : null, learned: learned.weights })
+  // WAVE 159 (lane AL — RA03, THE FEEDBACK LINK): the plays are weighed over the SAME menu the arbiter's turn reads
+  // (readinessMenuFor — one menu, below). It was `null` here, so every outward play read "not eligible (no menu)" and the play
+  // STAMPED on the rows was always watch / stay quiet: an outcome recorded on those rows (recordMovementOutcome) could never credit
+  // the play the arbiter actually briefed (readMeasuredPlayHistory and the tenant learner skip quiet plays) — the loop never closed.
+  const plays = readinessPlays(moment, readinessMenuFor(a.rows, a.opportunity), a.opportunity, { holdout: holdout?.arm === "holdout", persona: facts.persona ?? null, measured: measured?.ok ? measured.history : null, learned: learned.weights })
   return { moment, plays, holdout }
+}
+
+/**
+ * THE ONE readiness-play menu over a subject's evidence (wave 159, lane AL — RA03): the closed engagement modes the plays may ride,
+ * from the per-decision reading — outreach permitted only when a record that RAISED the reading permits it. Used by the decision
+ * (momentFor, which stamps the play outcome learning credits) and by the arbiter's hook (movementSignalsForArbiter), so the play a
+ * person is briefed with and the play their outcome is credited to are the same play.
+ */
+function readinessMenuFor(rows: readonly MovementRow[], reading: OpportunityReading, o: { autonomy?: "autonomous" | "supervised" | "unknown"; paidResearchAffordable?: boolean | null } = {}): OpportunityMenu {
+  const primaryIds = new Set(reading.primary?.evidenceIds ?? [])
+  return opportunityMenu(reading, {
+    personIdentified: true,
+    outreachPermitted: rows.some((r) => primaryIds.has(r.id) && r.outreach !== "none" && r.outreach !== "address_correction_only"),
+    autonomy: o.autonomy ?? "unknown", paidResearchAffordable: o.paidResearchAffordable ?? null,
+    priorResearch: priorResearchOf(rows),
+  })
 }
 
 /**
@@ -1595,12 +1615,7 @@ export async function movementSignalsForArbiter(
     const reading = readOpportunities(ev.rows.map(observationOf), { now: a.now })
     const raised = !!reading.primary && stageAtLeast(reading.primary.stage, "emerging")
     const primaryIds = new Set(reading.primary?.evidenceIds ?? [])
-    const menu = opportunityMenu(reading, {
-      personIdentified: true,
-      outreachPermitted: ev.rows.some((r) => primaryIds.has(r.id) && r.outreach !== "none" && r.outreach !== "address_correction_only"),
-      autonomy: a.autonomy ?? "unknown", paidResearchAffordable: a.paidResearchAffordable ?? null,
-      priorResearch: priorResearchOf(ev.rows),
-    })
+    const menu = readinessMenuFor(ev.rows, reading, { autonomy: a.autonomy, paidResearchAffordable: a.paidResearchAffordable })
     // WAVE 158 (158B): the life change is NAMED by the evidence that raised the decision — never by whichever grounded row came first
     // (a permit on the same person reads "renovated", property_engagement, and must not rename a raised sell decision).
     const namer = grounded.find((r) => primaryIds.has(r.id)) ?? grounded[0]

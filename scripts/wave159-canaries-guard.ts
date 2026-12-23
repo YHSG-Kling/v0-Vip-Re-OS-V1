@@ -14,7 +14,11 @@
  *       requirement is behaviour. POSITIVE CONTROL: a planted row naming a missing id is caught.
  *   §2  FINDINGS — each finding of the independent review has a disposition; a FIXED-IN-CODE finding names the
  *       assertion that is red on the unfixed code and that id exists; an OPEN P0/P1 forces its gates to FAIL; an
- *       OWNER-HELD finding names a packet that exists in supabase/migrations.
+ *       OWNER-HELD finding names a packet that exists in supabase/migrations. THE REVERSE DIRECTION (lane LG, 2026-12-23): a
+ *       row reading FAIL must rest on something still red — a finding the register holds OPEN, or a red run on record (the
+ *       judge exists and prints that verdict as a string literal of its stripped source; the in-repo record exists and quotes
+ *       it). A FAIL naming only CLOSED findings is refused, so a stale FAIL cannot sit in the map after its findings close; a
+ *       PASS naming an OPEN P0/P1 is refused; a row carrying a red run must read FAIL. POSITIVE CONTROLS: planted rows each way.
  *   §3  JOURNEYS — owner canaries 20 / 21 / 22 driven END TO END through the real doors: a Lead created at the Lead Desk
  *       door (lib/kernel/crm.ts) and a Contact created by captureContact (lib/contact-pipeline/contact-capture.ts) each
  *       queue exactly one enrichment for their tenant; the REAL drain (lib/lead-pipeline/enrichment-orchestrator.ts)
@@ -31,6 +35,9 @@
  *       retrospective gates, ALL_ROWS equal to the sum of FROZEN (233 + 36 = 269). G159-QZ30, the round's exact-commit
  *       certification (the same chain, build, CI and review as G159-R1 and G159-N30), is the one round-QZ row that may read
  *       PENDING; every other round-QZ row says what is true now.
+ *   Dec 22 (lane LG, directive 2026-12-22): the rows G159-D01.. are held to the same rules (no number missing or extra
+ *       against FROZEN.dec22, one ledger section each under their own heading after round QZ, ALL_ROWS equal to the sum of
+ *       FROZEN), and §17.5's 14 traceability rows are each traced to rows that exist, with the state DERIVED from their words.
  *
  * SIMULATED, never reached: the paid contact-point provider (a COUNTED simulation), every other provider leg, the send rail,
  * the network (any fetch is a counted refusal). No live database, no row security, no CHECK, no FK. No paid call, no outbound
@@ -231,11 +238,14 @@ const guardKnown = (key: string): boolean => key === SELF_KEY || (SCRIPTS[key] !
 
 // ── round Z (lane ZM): the rows that get a section of their own in the ledger, and the two group headings ──
 const pad2 = (n: number): string => String(n).padStart(2, "0")
-const SECTION_ROWS = (): MAPNS.Row[] => [...MAPNS.GATES, ...MAPNS.RELEASE, ...MAPNS.ROUND_Y_GATES, ...MAPNS.ROUND_Z_GATES, ...MAPNS.RETROSPECTIVE_GATES, ...MAPNS.ROUND_QZ_GATES]
+const SECTION_ROWS = (): MAPNS.Row[] => [...MAPNS.GATES, ...MAPNS.RELEASE, ...MAPNS.ROUND_Y_GATES, ...MAPNS.ROUND_Z_GATES, ...MAPNS.RETROSPECTIVE_GATES, ...MAPNS.ROUND_QZ_GATES, ...MAPNS.DEC22_GATES]
 const ROUND_Z_HEADING = (): string => `## Round Z — the ${MAPNS.ROUND_Z_GATES.length} acceptance gates (directive 2026-12-12 §8; additive, nothing above is replaced)`
 const RETRO_HEADING = (): string => `## Round Z — the ${MAPNS.RETROSPECTIVE_GATES.length} retrospective gates (directive 2026-12-12 §14; additive, nothing above is replaced)`
 // round QZ (lane QZMAP): its own heading, after the retrospective gates
 const ROUND_QZ_HEADING = (): string => `## Round QZ — the ${MAPNS.ROUND_QZ_GATES.length} acceptance gates (directive 2026-12-15 §12 and §13; additive, nothing above is replaced)`
+// Dec 22 (lane LG): its own heading, after round QZ
+const DEC22_HEADING = (): string => `## Dec 22 — the ${MAPNS.DEC22_GATES.length} rows the directive of 2026-12-22 added (its §12 gates with no equivalent row, the Dec 22/23 owner rulings, and §14–§19 items with no row; additive, nothing above is replaced)`
+const TRACE_HEADING = "## §17.5 traceability — the directive's 14 original-notes rows, each traced to the rows that cover it (directive 2026-12-22)"
 
 /**
  * Z25 (directive 2026-12-12 §8): CODE GREEN cannot override a SECURITY, LEGAL or PREVIEW NO-GO. While G159-R2 (security
@@ -277,6 +287,39 @@ function rowProblems(r: MAPNS.Row, has: Has, known: (k: string) => boolean): str
   // G159-N30 and its round-QZ child G159-QZ30 (the same chain, build, CI and review on the same commit). Any other row says
   // what is true now — round QZ's other integrator steps (QZ27, QZ29) read NOT RUN, not PENDING.
   if (w === "PENDING" && !CERTIFICATION_ROWS.includes(r.id)) out.push("only the exact-commit certification rows (G159-R1, G159-N30, G159-QZ30) may read PENDING")
+  return out
+}
+
+/**
+ * THE REVERSE DIRECTION (lane LG, 2026-12-23). A red run on record is honest when its judge exists (a chain key, or a script
+ * under scripts/), the verdict is a string literal of the judge's STRIPPED source (a comment naming it is not the judge printing
+ * it), and the in-repo record exists and quotes the verdict in the exact text named. Returns null when honest, else why not.
+ */
+function redRunProblem(x: MAPNS.RedRun): string | null {
+  const judge = guardKnown(x.guard) ? literalsOfGuard(x.guard) : (/^scripts\/[\w.\-/]+\.tsx?$/.test(x.guard) && existsSync(join(ROOT, x.guard)) ? literalText(readFileSync(join(ROOT, x.guard), "utf8")) : null)
+  if (judge === null) return `judge ${x.guard} is neither a chain key nor a script under scripts/`
+  if (x.verdict.trim() === "" || !judge.includes(x.verdict)) return `judge ${x.guard} prints no "${x.verdict}" (stripped source)`
+  if (!x.text.includes(x.verdict)) return `the quoted text does not carry the verdict "${x.verdict}"`
+  const rec = existsSync(join(ROOT, x.file)) && statSync(join(ROOT, x.file)).isFile() ? readFileSync(join(ROOT, x.file), "utf8") : null
+  if (rec === null) return `record ${x.file} is not in the tree`
+  if (!rec.includes(x.text)) return `record ${x.file} does not hold the quoted text`
+  return null
+}
+/**
+ * A FAIL must name an OPEN finding of the register or an honest red run; a PASS must not name an OPEN P0/P1; a row carrying a
+ * red run must read FAIL. Used for the real rows AND for the planted positive controls (findings and the red-run reader injected).
+ */
+function verdictProblems(r: MAPNS.Row, findings: MAPNS.Finding[], red: (x: MAPNS.RedRun) => string | null): string[] {
+  const out: string[] = []
+  const named = (r.findings ?? []).map((id) => findings.find((f) => f.id === id)).filter((f): f is MAPNS.Finding => f !== undefined)
+  const open = named.filter((f) => f.disposition === "OPEN")
+  const runs = r.red ?? []
+  const runBad = runs.map(red).filter((x): x is string => x !== null)
+  for (const x of runBad) out.push(`red run: ${x}`)
+  if (r.word === "FAIL" && open.length === 0 && (runs.length === 0 || runBad.length > 0))
+    out.push(`a FAIL names no finding the register holds OPEN (named: ${(r.findings ?? []).map((id) => `${id}=${findings.find((f) => f.id === id)?.disposition ?? "not in the register"}`).join(", ") || "none"}) and no honest red run`)
+  if (r.word.startsWith("PASS")) for (const f of open) if (/^P[01]$/.test(f.sev)) out.push(`a PASS names OPEN ${f.sev} ${f.id}`)
+  if (runs.length > 0 && r.word !== "FAIL") out.push(`a row with a red run on record reads ${r.word}, not FAIL`)
   return out
 }
 
@@ -330,6 +373,15 @@ function packetCode(): Array<{ packet: string; heading: string; rows: string[] }
   }
   return out
 }
+/** The state of one §17.5 row, derived from the words of the rows that cover it — never written by hand. */
+function traceState(t: MAPNS.Trace): string {
+  const ws = t.rows.map((id) => MAPNS.ALL_ROWS.find((r) => r.id === id)?.word ?? "ABSENT")
+  if (ws.length === 0) return "NO ROW"
+  if (ws.every((w) => w.startsWith("PASS"))) return ws.includes("PASS—CODE") ? "MET IN CODE (simulated)" : "MET"
+  const count = new Map<string, number>()
+  for (const w of ws) count.set(w, (count.get(w) ?? 0) + 1)
+  return `NOT MET (${[...count].map(([w, n]) => `${w} ${n}`).join(", ")})`
+}
 function renderDoc(): string {
   const all = MAPNS.ALL_ROWS
   const byWord = new Map<string, number>()
@@ -343,13 +395,13 @@ function renderDoc(): string {
   L.push("# Wave 159 — acceptance gate ledger", "")
   L.push("<!-- GENERATED by scripts/wave159-canaries-guard.ts --write-doc from scripts/wave159-acceptance-map.ts. Do not edit by hand: `test:wave159-canaries` fails when this file differs from the rendering. -->", "")
   L.push("Lane 159N. One section per gate G159-00..22 and G159-R1..R5, then the 75 original cases and the 60 owner canaries, all read from one machine-readable map (`scripts/wave159-acceptance-map.ts`). Every guard key and assertion id named here is checked against the guard's stripped source by `test:wave159-canaries`.", "")
-  L.push(`Round Y added one section per child gate G159-N01..N${pad2(MAPNS.ROUND_Y_GATES.length)}; round Z (lane ZM) added one per acceptance gate G159-Z01..Z${pad2(MAPNS.ROUND_Z_GATES.length)} (directive 2026-12-12 §8) and one per retrospective gate G159-RA01..RA${pad2(MAPNS.RETROSPECTIVE_GATES.length)} (§14); round QZ (lane QZMAP) added one per acceptance gate G159-QZ01..QZ${pad2(MAPNS.ROUND_QZ_GATES.length)} (directive 2026-12-15 §12 and §13). Additive: no row above them was replaced.`, "")
+  L.push(`Round Y added one section per child gate G159-N01..N${pad2(MAPNS.ROUND_Y_GATES.length)}; round Z (lane ZM) added one per acceptance gate G159-Z01..Z${pad2(MAPNS.ROUND_Z_GATES.length)} (directive 2026-12-12 §8) and one per retrospective gate G159-RA01..RA${pad2(MAPNS.RETROSPECTIVE_GATES.length)} (§14); round QZ (lane QZMAP) added one per acceptance gate G159-QZ01..QZ${pad2(MAPNS.ROUND_QZ_GATES.length)} (directive 2026-12-15 §12 and §13); lane LG added one per Dec 22 row G159-D01..D${pad2(MAPNS.DEC22_GATES.length)} (directive 2026-12-22: its §12 gates with no equivalent row — the others are bound to their equivalent row, whose note says "§12 G<n>" — the Dec 22/23 owner rulings and the §14–§19 items the round-QZ audits found with no row) and the §17.5 traceability section. Additive: no row above them was replaced.`, "")
   L.push("## How to read a word", "")
   L.push("- **PASS—CODE** — the real function or route ran over the in-memory database, state was read back, a negative control exists. Providers are SIMULATED and counted. It proves the code, not production.")
   L.push("- **PASS—RENDERED** — a file was produced and decoded. **PASS—LIVE READ** — a timestamped read-only catalog read; it proves no write and no journey.")
-  L.push("- **OWNER-HELD** — built and tested; a named owner action is outstanding and the blocked behaviour is safe. **PARTIAL / NOT RUN / NOT PROVEN** — not complete. **FAIL** — a red guard or an OPEN P0/P1 finding.", "")
+  L.push("- **OWNER-HELD** — built and tested; a named owner action is outstanding and the blocked behaviour is safe. **PARTIAL / NOT RUN / NOT PROVEN** — not complete. **FAIL** — a finding the register holds OPEN, or a red run on record (its judge and the in-repo record that quotes it are named). `test:wave159-canaries` refuses a FAIL that names neither — a FAIL whose findings have all closed must be re-graded to what its evidence now proves — and refuses a PASS that names an OPEN P0/P1.", "")
   L.push("## Totals", "")
-  L.push(`Rows: ${all.length} = ${MAPNS.ORIGINAL.length} original cases + ${MAPNS.CANARIES.length} owner canaries + ${MAPNS.GATES.length} gates + ${MAPNS.RELEASE.length} release states + ${MAPNS.ROUND_Y_GATES.length} round-Y child gates (addendum 2026-12-09 §6) + ${MAPNS.ROUND_Z_GATES.length} round-Z acceptance gates (directive 2026-12-12 §8) + ${MAPNS.RETROSPECTIVE_GATES.length} round-Z retrospective gates (§14) + ${MAPNS.ROUND_QZ_GATES.length} round-QZ acceptance gates (directive 2026-12-15 §12–§13).`, "")
+  L.push(`Rows: ${all.length} = ${MAPNS.ORIGINAL.length} original cases + ${MAPNS.CANARIES.length} owner canaries + ${MAPNS.GATES.length} gates + ${MAPNS.RELEASE.length} release states + ${MAPNS.ROUND_Y_GATES.length} round-Y child gates (addendum 2026-12-09 §6) + ${MAPNS.ROUND_Z_GATES.length} round-Z acceptance gates (directive 2026-12-12 §8) + ${MAPNS.RETROSPECTIVE_GATES.length} round-Z retrospective gates (§14) + ${MAPNS.ROUND_QZ_GATES.length} round-QZ acceptance gates (directive 2026-12-15 §12–§13) + ${MAPNS.DEC22_GATES.length} Dec 22 rows (directive 2026-12-22).`, "")
   L.push("| Evidence word | Rows |", "|---|---|")
   for (const w of WORDS) L.push(`| ${w} | ${byWord.get(w)} |`)
   L.push("", "| Proof kind (a row counts once under each kind it names) | Rows |", "|---|---|")
@@ -364,6 +416,7 @@ function renderDoc(): string {
     if (r === MAPNS.ROUND_Z_GATES[0]) L.push(ROUND_Z_HEADING(), "")
     if (r === MAPNS.RETROSPECTIVE_GATES[0]) L.push(RETRO_HEADING(), "")
     if (r === MAPNS.ROUND_QZ_GATES[0]) L.push(ROUND_QZ_HEADING(), "")
+    if (r === MAPNS.DEC22_GATES[0]) L.push(DEC22_HEADING(), "")
     L.push(`### ${r.id} — ${r.word}`, "")
     L.push(`- **Pass condition (short):** ${r.req}.`)
     L.push(`- **Lane:** ${r.lane}.`)
@@ -376,11 +429,17 @@ function renderDoc(): string {
         L.push(f ? `  - ${f.id} (${f.sev}) — ${f.disposition}${f.packet ? ` (${f.packet})` : ""}${f.proof ? `; red on unfixed code: \`${f.proof.guard}\` NEG \`${esc(f.proof.neg[0] ?? "")}\`` : ""} — ${f.note}` : `  - ${fid} — listed in the review reports; not in this lane's findings table`)
       }
     }
+    for (const x of r.red ?? []) L.push(`- **Red run on record:** \`${x.guard}\` prints \`${esc(x.verdict)}\`; ${x.file}: "${esc(x.text)}"`)
     if (r.note) L.push(`- **Note:** ${r.note}`)
     if (r.ownerAction) L.push(`- **OWNER-HELD — exact owner action:** ${r.ownerAction}`)
     if (r.blocked) L.push(`- **Safe blocked behaviour meanwhile:** ${r.blocked}`)
     L.push("")
   }
+  L.push(TRACE_HEADING, "")
+  L.push("Each row of the directive's §17.5 table, the rows of this map that cover it, and its state DERIVED from those rows' words: MET IN CODE (simulated) when every row reads a PASS word and one of them is PASS—CODE, MET only when every row reads PASS—RENDERED or PASS—LIVE READ, otherwise NOT MET with the count of each word. The gap is this lane's reading of what is missing.", "")
+  L.push("| # | Original owner assessment or correction | Rows | State (derived) | Gap |", "|---|---|---|---|---|")
+  for (const t of MAPNS.TRACEABILITY) L.push(`| ${t.n} | ${esc(t.item)} | ${t.rows.map((id) => `${id} ${all.find((r) => r.id === id)?.word ?? "ABSENT"}`).join(", ")} | ${traceState(t)} | ${esc(t.gap)} |`)
+  L.push("")
   L.push("## Open and owner-held findings of the independent review", "")
   L.push("| Finding | Severity | Gates | Disposition | Packet | Proof or note |", "|---|---|---|---|---|---|")
   for (const f of MAPNS.FINDINGS) L.push(`| ${f.id} | ${f.sev} | ${f.gates.join(", ")} | ${f.disposition} | ${f.packet ?? "—"} | ${esc(f.proof ? `\`${f.proof.guard}\` NEG \`${f.proof.neg[0] ?? ""}\` — ` : "")}${esc(f.note)} |`)
@@ -475,15 +534,21 @@ async function main() {
     // Z — the denominator is the map's FROZEN number (36: QZ01..QZ30 in §12, QZ31..QZ36 in §13).
     const nqz = idsOf(MAPNS.ROUND_QZ_GATES), wantQZ = MAPNS.FROZEN.roundQZ
     check(`the ${wantQZ} round-QZ acceptance gates are G159-QZ01..QZ${pad2(wantQZ)}, none missing, none extra (directive 2026-12-15 §12–§13)`, missing(nqz, seq("G159-QZ", wantQZ, 2, 1)).length === 0 && extra(nqz, seq("G159-QZ", wantQZ, 2, 1)).length === 0, { missing: missing(nqz, seq("G159-QZ", wantQZ, 2, 1)), extra: extra(nqz, seq("G159-QZ", wantQZ, 2, 1)) })
+    // Dec 22 (lane LG). The directive of 2026-12-22 is not among the source documents either, so the denominator is the map's
+    // FROZEN number — counted from the rows the directive's §12 (gates with no equivalent row) and the audits' no-row findings
+    // need, never assigned: a §12 gate with an equivalent row is bound to that row instead.
+    const nd = idsOf(MAPNS.DEC22_GATES), wantD = MAPNS.FROZEN.dec22
+    check(`the ${wantD} Dec 22 rows are G159-D01..D${pad2(wantD)}, none missing, none extra (directive 2026-12-22)`, wantD > 0 && missing(nd, seq("G159-D", wantD, 2, 1)).length === 0 && extra(nd, seq("G159-D", wantD, 2, 1)).length === 0, { missing: missing(nd, seq("G159-D", wantD, 2, 1)), extra: extra(nd, seq("G159-D", wantD, 2, 1)) })
     // RULE, not a waypoint: ALL_ROWS is every group, and FROZEN names every group — a group added to one and not the other
     // would sit outside the counts (scripts/wave159-retrospective-maturity.ts sums FROZEN against ALL_ROWS too).
-    const groups = [MAPNS.ORIGINAL, MAPNS.CANARIES, MAPNS.GATES, MAPNS.RELEASE, MAPNS.ROUND_Y_GATES, MAPNS.ROUND_Z_GATES, MAPNS.RETROSPECTIVE_GATES, MAPNS.ROUND_QZ_GATES]
+    const groups = [MAPNS.ORIGINAL, MAPNS.CANARIES, MAPNS.GATES, MAPNS.RELEASE, MAPNS.ROUND_Y_GATES, MAPNS.ROUND_Z_GATES, MAPNS.RETROSPECTIVE_GATES, MAPNS.ROUND_QZ_GATES, MAPNS.DEC22_GATES]
     const groupTotal = groups.reduce((s, g) => s + g.length, 0)
     const frozenTotal = Object.values(MAPNS.FROZEN).reduce((s, x) => s + x, 0)
     check(`ALL_ROWS is exactly the ${groups.length} groups (${groupTotal} rows) and equals the sum of FROZEN (${frozenTotal})`, all.length === groupTotal && groupTotal === frozenTotal && groups.every((g) => g.every((r) => all.includes(r))), { all: all.length, groupTotal, frozenTotal })
     check("POSITIVE CONTROL — a group left out of ALL_ROWS, or out of FROZEN, is seen as a mismatch",
       all.slice(MAPNS.RETROSPECTIVE_GATES.length).length !== groupTotal && frozenTotal - MAPNS.FROZEN.retrospective !== groupTotal &&
-        all.slice(MAPNS.ROUND_QZ_GATES.length).length !== groupTotal && frozenTotal - MAPNS.FROZEN.roundQZ !== groupTotal)
+        all.slice(MAPNS.ROUND_QZ_GATES.length).length !== groupTotal && frozenTotal - MAPNS.FROZEN.roundQZ !== groupTotal &&
+        all.slice(MAPNS.DEC22_GATES.length).length !== groupTotal && frozenTotal - MAPNS.FROZEN.dec22 !== groupTotal)
     check(`the ${want.release} release states are G159-R1..R${want.release}`, missing(rel, seq("G159-R", want.release, 1, 1)).length === 0 && extra(rel, seq("G159-R", want.release, 1, 1)).length === 0, rel)
     if (d.ranges) check("the map's ranges are the ranges MASTER.md PART I writes (the decomposition is mine; the ranges are the owner's)", JSON.stringify(d.ranges) === JSON.stringify(MAPNS.ORIGINAL_RANGES), { source: d.ranges, map: MAPNS.ORIGINAL_RANGES })
     else check("the map's ranges sum to the frozen original count", MAPNS.ORIGINAL_RANGES.reduce((s, [a, b]) => s + (b - a + 1), 0) === MAPNS.FROZEN.original)
@@ -545,6 +610,43 @@ async function main() {
     check(`all ${MAPNS.FINDINGS.length} findings: dispositions honest, proofs present, OPEN P0/P1 gates are FAIL`, bad.length === 0, bad)
     const planted = { id: "R-99", sev: "P1", gates: ["G159-06"], disposition: "OPEN" as const, note: "planted" }
     check("POSITIVE CONTROL — an OPEN P1 finding on a gate that reads PASS is caught", gateWord(planted.gates[0]) !== "FAIL" && /^P[01]$/.test(planted.sev))
+
+    // THE REVERSE DIRECTION (lane LG, 2026-12-23): a FAIL rests on something still red; a PASS carries no OPEN P0/P1.
+    const verdictBad: string[] = []
+    for (const r of all) for (const p of verdictProblems(r, MAPNS.FINDINGS, redRunProblem)) verdictBad.push(`${r.id}: ${p}`)
+    const failRows = all.filter((r) => r.word === "FAIL")
+    check("REVERSE RULE — every FAIL row names a finding the register holds OPEN or an honest red run on record; no PASS row names an OPEN P0/P1; a row with a red run reads FAIL",
+      verdictBad.length === 0, verdictBad)
+    console.log(`  · ${failRows.length} FAIL rows: ${failRows.map((r) => `${r.id} (${[...(r.findings ?? []).filter((id) => MAPNS.FINDINGS.find((f) => f.id === id)?.disposition === "OPEN").map((id) => `OPEN ${id}`), ...(r.red ?? []).map((x) => `red ${x.verdict}`)].join(", ")})`).join(" · ")}`)
+    // POSITIVE CONTROLS, each way, on planted rows and a planted register (the real register is not edited).
+    const base: MAPNS.Row = { id: "G159-99", group: "G159", lane: "X", req: "planted", ev: [], kind: [], word: "FAIL", note: "planted" }
+    const n28st = MAPNS.FINDINGS.find((f) => f.id === "N28-ST")
+    const openF: MAPNS.Finding = { id: "PLANTED-OPEN", sev: "P1", gates: ["G159-99"], disposition: "OPEN", note: "planted" }
+    const reg = [...MAPNS.FINDINGS, openF]
+    const closedOnly = verdictProblems({ ...base, findings: ["N28-ST"] }, reg, redRunProblem)
+    check("REVERSE RULE POSITIVE CONTROL — a planted FAIL naming only a CLOSED finding (N28-ST) is refused",
+      n28st?.disposition === "CLOSED" && closedOnly.some((x) => /names no finding the register holds OPEN/.test(x)), closedOnly)
+    const withOpen = verdictProblems({ ...base, findings: ["N28-ST", "PLANTED-OPEN"] }, reg, redRunProblem)
+    check("REVERSE RULE NEGATIVE CONTROL — a planted FAIL naming a finding the register holds OPEN is admitted", withOpen.length === 0, withOpen)
+    check("REVERSE RULE POSITIVE CONTROL — a planted FAIL naming nothing at all is refused",
+      verdictProblems(base, reg, redRunProblem).some((x) => /names no finding/.test(x)))
+    const realRun = all.find((r) => r.id === "G159-R2")?.red?.[0]
+    const forgedText = realRun ? { ...realRun, text: realRun.text.replace("1,475", "1,479") } : undefined
+    const forgedJudge = realRun ? { ...realRun, verdict: "N28=NO-SUCH-VERDICT" } : undefined
+    const noRecord = realRun ? { ...realRun, file: "docs/operations/NO-SUCH-RECORD.md" } : undefined
+    check("RED RUN POSITIVE CONTROL — a red run whose quoted text is not in its record, whose judge never prints its verdict, or whose record is absent is refused; the real record is admitted",
+      !!realRun && redRunProblem(realRun) === null && !!forgedText && redRunProblem(forgedText) !== null && !!forgedJudge && redRunProblem(forgedJudge) !== null && !!noRecord && redRunProblem(noRecord) !== null &&
+        verdictProblems({ ...base, red: [forgedText as MAPNS.RedRun] }, reg, redRunProblem).some((x) => /names no finding/.test(x)) &&
+        verdictProblems({ ...base, red: [realRun as MAPNS.RedRun] }, reg, redRunProblem).length === 0,
+      { real: realRun ? redRunProblem(realRun) : "G159-R2 carries no red run", forged: forgedText ? redRunProblem(forgedText) : null })
+    check("RED RUN POSITIVE CONTROL — a verdict that lives only in a comment of the judge is not the judge printing it",
+      !literalText('// "N28=BLOCKED"\nconst v = "N28=PASS"\n').includes("N28=BLOCKED") && literalText('const v = "N28=BLOCKED"\n').includes("N28=BLOCKED"))
+    const passOpen = verdictProblems({ ...base, word: "PASS—CODE", findings: ["PLANTED-OPEN"] }, reg, redRunProblem)
+    const passP2 = verdictProblems({ ...base, word: "PASS—CODE", findings: ["PLANTED-P2"] }, [...reg, { ...openF, id: "PLANTED-P2", sev: "P2" }], redRunProblem)
+    check("CONVERSE POSITIVE CONTROL — a planted PASS naming an OPEN P1 is refused; the same PASS naming an OPEN P2 is not this rule's",
+      passOpen.some((x) => /a PASS names OPEN P1 PLANTED-OPEN/.test(x)) && passP2.length === 0, { passOpen, passP2 })
+    check("CONVERSE POSITIVE CONTROL — a planted PARTIAL carrying a red run on record is refused (a red run makes a row FAIL)",
+      !!realRun && verdictProblems({ ...base, word: "PARTIAL", red: [realRun as MAPNS.RedRun] }, reg, redRunProblem).some((x) => /reads PARTIAL, not FAIL/.test(x)))
   }
 
   // ════════════ §2b · RELEASE STATES (round Z, gate Z25) ════════════
@@ -711,6 +813,27 @@ async function main() {
     const q1 = qzRows[qzRows.length - 1]
     check("POSITIVE CONTROL — a round-QZ section removed or written twice, and the round-QZ heading removed, are each caught",
       sectionOf(rendered.replace(`\n### ${q1.id} — ${q1.word}\n`, "\n"), q1) === 0 && sectionOf(rendered + `\n### ${q1.id} — ${q1.word}\n`, q1) === 2 && doc1(rendered.replace(`\n${qzHead}\n`, "\n"), qzHead) === 0)
+    // Dec 22 (lane LG): one section per row, under its own heading, after round QZ; then the §17.5 traceability section
+    const dRows = MAPNS.DEC22_GATES
+    const dBad = dRows.filter((r) => sectionOf(rendered, r) !== 1).map((r) => r.id)
+    check(`the ledger has exactly one section per Dec 22 row (${dRows.length})`, dRows.length > 0 && dBad.length === 0, dBad)
+    const dHead = DEC22_HEADING()
+    check("the ledger heads the Dec 22 rows with their own heading, once, after round QZ, the first Dec 22 row right under it",
+      doc1(rendered, dHead) === 1 && headAt(rendered, qzHead) < headAt(rendered, dHead) && rendered.includes(`\n${dHead}\n\n### ${dRows[0]?.id} — `), dHead)
+    const d1 = dRows[dRows.length - 1]
+    check("POSITIVE CONTROL — a Dec 22 section removed or written twice, and the Dec 22 heading removed, are each caught",
+      !!d1 && sectionOf(rendered.replace(`\n### ${d1.id} — ${d1.word}\n`, "\n"), d1) === 0 && sectionOf(rendered + `\n### ${d1.id} — ${d1.word}\n`, d1) === 2 && doc1(rendered.replace(`\n${dHead}\n`, "\n"), dHead) === 0)
+    const tr = MAPNS.TRACEABILITY
+    const trAbsent = tr.flatMap((t) => t.rows.filter((id) => !all.some((r) => r.id === id)).map((id) => `§17.5 #${t.n}: ${id}`))
+    const trEmpty = tr.filter((t) => t.rows.length === 0 || t.gap.trim() === "").map((t) => `§17.5 #${t.n}`)
+    check(`§17.5 TRACEABILITY — all 14 of the directive's rows are traced, numbered 1..14, each to at least one row that exists, each with its gap said (${tr.length} traced)`,
+      tr.length === 14 && tr.every((t, i) => t.n === i + 1) && trAbsent.length === 0 && trEmpty.length === 0, { count: tr.length, trAbsent, trEmpty })
+    check("the ledger carries the §17.5 traceability section once, with one table line per traced row and its derived state",
+      doc1(rendered, TRACE_HEADING) === 1 && tr.every((t) => rendered.includes(`\n| ${t.n} | ${esc(t.item)} | `) && rendered.includes(` | ${traceState(t)} | `)))
+    const fakeTrace: MAPNS.Trace = { n: 1, item: "planted", rows: ["G159-QZ99"], gap: "planted" }
+    check("§17.5 POSITIVE CONTROL — a traced row naming an id the map does not hold reads ABSENT and NOT MET, and a row naming only PASS—CODE rows reads MET IN CODE, never MET",
+      !all.some((r) => r.id === "G159-QZ99") && traceState(fakeTrace) === "NOT MET (ABSENT 1)" && traceState({ ...fakeTrace, rows: ["G159-QZ15", "G159-QZ99"] }) === "NOT MET (PASS—CODE 1, ABSENT 1)" &&
+        all.find((r) => r.id === "G159-QZ15")?.word === "PASS—CODE" && traceState({ ...fakeTrace, rows: ["G159-QZ15"] }) === "MET IN CODE (simulated)" && traceState({ ...fakeTrace, rows: ["W159-13"] }) === (all.find((r) => r.id === "W159-13")?.word === "PASS—LIVE READ" ? "MET" : "W159-13 is not PASS—LIVE READ") && traceState({ ...fakeTrace, rows: [] }) === "NO ROW")
     check("the ledger keeps R1 as PENDING for the integrator", /### G159-R1 — PENDING[\s\S]*PENDING — integrator fills after the chain and CI/.test(rendered))
     const words = new Map<string, number>(); for (const r of all) words.set(r.word, (words.get(r.word) ?? 0) + 1)
     console.log(`\n  TOTALS by evidence word: ${[...words].map(([w, n]) => `${w} ${n}`).join(" · ")}`)
@@ -727,6 +850,8 @@ ${MAPNS.BLIND_SPOTS.map((b) => "  - " + b).join("\n")}
   - §3 drives the enrichment chain only. The reach matrix (owner, office, team, solo agent, TC, ISA, vendor, platform staff across two tenants and two offices) and the coordinator / human-ISA assignment door are driven by lanes A0, A0b and F2 and are MAPPED here, not re-driven. The ISA branch's database half (m1350, a human ISA is assigned a contact by name) was applied live 2026-12-16 (register row 27).
   - §3 FIXTURE STEP: the Lead Desk door only creates a lead that already carries an email, and the paid contact-point leg buys an email only for a lead without one; so between the door's queue write and the drain the stored lead is made the phone-only shape lane T uses. The queue half (one row, tenant-stamped, replay, cross-tenant, ceiling) is the door's own; the drain half runs on that real row.
   - §3's simulation answers at the paid contact-point leg; PeopleData, BatchData, the reverse trace and the network are counted and never reached. The drain's own idempotency against the real provider is not exercised.
+  - The reverse rule (§2) trusts the register's dispositions: a finding marked CLOSED that is not closed would let its FAIL rows be re-graded. It is held only by §2's proof rule (a CLOSED or FIXED-IN-CODE finding names an assertion that is red on the unfixed code) and by the review that closes it. A red run's record is read from the tree; that the run happened is the record's word, not re-run here.
+  - §17.5's state is derived from the covering rows' words; WHICH rows cover a traceability row is this lane's reading of the directive, published in the table.
   - The planted-row control proves the id finder sees a missing id. It does not prove a present id still FAILS when the behaviour breaks — that is what each lane's red-at-base note and the two reviewer mutations (T20, A3 RC) establish.`)
   process.exit(failed === 0 ? 0 : 1)
 }

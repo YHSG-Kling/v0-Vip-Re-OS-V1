@@ -269,6 +269,12 @@ export async function processInboundEmail(params: {
           contactId: routed.contactId,
         }
       }
+      // WAVE 159 (lane AL, QZ14): the reply carried instructions to the AI (the classifier's screen held it). Nothing below runs: no
+      // model reply (it has the qualification tools), no dispatch, no keyword qualification — a person reads the message (the
+      // classifier recorded why on the lead's activity) and decides. Fail closed: a held reply is never answered automatically.
+      if (routed.reason === 'instruction_held') {
+        return { success: true, responded: false, reason: 'held_for_person:instructions_in_message' }
+      }
     } catch (err) {
       // Non-blocking: a classifier failure must never break the inbound reply path.
       console.error('[handle-inbound-email] intent classifier failed:', err)
