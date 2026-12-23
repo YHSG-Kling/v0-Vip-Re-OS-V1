@@ -6,6 +6,7 @@ import { parseLeadMagnetAttribution } from "@/lib/lead-magnets/attribution"
 import { LandingVideo } from "@/app/components/public-site/LandingVideo"
 import { CalculatorArtifact } from "@/app/components/calculators/CalculatorArtifact"
 import type { Metadata } from "next"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 type SearchParams = Record<string, string | string[] | undefined>
 
@@ -129,8 +130,13 @@ async function getLandingVideoPoster(videoProjectId: string | null, brokerageId:
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params
   const form = await getFormBySlug(slug)
-  if (!form) return { title: "Not Found", robots: { index: false, follow: false } }
+  // The tenant's own tab (wave 159 round QZ, lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): an absolute title
+  // naming the form's brokerage (read below with its website slug), never the platform's; an inactive form names nobody.
+  if (!form) return { ...tenantPageMetadata("Not found", null), robots: { index: false, follow: false } }
   const landing = landingOf(form)
+  const { data: site, error: siteErr } = await createServiceClient().from("brokerages").select("slug, name").eq("id", form.brokerage_id).maybeSingle()
+  if (siteErr) console.warn("[lm] tenant site not read — no canonical declared, no tenant name in the tab:", siteErr.message)
+  const tenantName = String((site as { name?: string | null } | null)?.name ?? "").trim() || null
   // A page with AI-built copy + a GEO FAQ is meant to be FOUND and cited by AI search — index it.
   // A bare capture form stays noindex (nothing to surface, avoids thin-content pages).
   //
@@ -144,15 +150,12 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     // Ruling 12 (wave 149Z — lane 149J D1): the canonical home of this page is INSIDE the tenant's website
     // (/site/<slug>/lm/<form> — the route that proves the form is that tenant's); this bare route declares it so search and
     // AI search index one URL. No site slug (or a refused read) → no canonical claimed.
-    const { data: site, error: siteErr } = await createServiceClient().from("brokerages").select("slug").eq("id", form.brokerage_id).maybeSingle()
-    if (siteErr) console.warn("[lm] tenant site slug not read — no canonical declared:", siteErr.message)
     const siteSlug = String((site as { slug?: string | null } | null)?.slug ?? "").trim()
     const { siteUrl } = await import("@/lib/platform/site-url")
     const { tenantLandingPagePath } = await import("@/lib/kernel/tenant-creation")
     const origin = siteUrl()
     return {
-      title: landing.headline || form.name,
-      description: (landing.subhead || `Get started — ${form.name}`).slice(0, 300),
+      ...tenantPageMetadata(landing.headline || form.name, tenantName, (landing.subhead || `Get started — ${form.name}`).slice(0, 300)),
       robots: { index: true, follow: true },
       ...(siteSlug && origin ? { alternates: { canonical: `${origin}${tenantLandingPagePath(siteSlug, slug)}` } } : {}),
       // When no completed card exists, the openGraph block is omitted entirely —
@@ -161,8 +164,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     }
   }
   return {
-    title: form.name,
-    description: `Fill out this form to get started — ${form.name}`,
+    ...tenantPageMetadata(form.name, tenantName, `Fill out this form to get started — ${form.name}`),
     robots: { index: false, follow: false },
   }
 }

@@ -143,11 +143,13 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
           </div>
         </div>
 
-        {/* Command and search: records on wide screens, the ⌘K palette (pages and actions) everywhere. */}
-        <div className="hidden w-44 shrink md:block xl:w-56 2xl:w-72">
+        {/* Command and search: records on wide screens, the ⌘K palette (pages and actions) everywhere. Below 900px the box is
+            the search ICON, which opens the same palette (wave 159 round QZ, lane SC1 — the review, owner at 768: "Below about
+            900 px, collapse the header search to an icon"): at 768 the box took 176px of a row the page title needed. */}
+        <div className="hidden w-44 shrink min-[56.25rem]:block xl:w-56 2xl:w-72">
           <GlobalSearch />
         </div>
-        <Button variant="ghost" size="icon" className={`${ICON_BUTTON} ml-auto md:hidden`} onClick={openCommandPalette} aria-label="Search and jump to a page">
+        <Button variant="ghost" size="icon" className={`${ICON_BUTTON} ml-auto min-[56.25rem]:hidden`} onClick={openCommandPalette} aria-label="Search and jump to a page">
           <Search className="h-5 w-5" aria-hidden="true" />
         </Button>
 

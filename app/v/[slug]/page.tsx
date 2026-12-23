@@ -32,7 +32,7 @@ export const dynamic = "force-dynamic"
 export const revalidate = 300
 
 import { siteUrl } from "@/lib/platform/site-url"
-import { loadProductBrand } from "@/lib/platform/product-brand"
+import { loadProductBrand, tenantPageMetadata } from "@/lib/platform/product-brand"
 import { VideoPlayer } from "./video-player"
 import { usdOrNull } from "@/lib/format/money"
 import { renderQrPng, normalizeOrigin } from "@/lib/marketing/tracked-qr"
@@ -386,14 +386,14 @@ async function PrivatePlayerPage({ grant }: { grant: string }) {
 
 export async function generateMetadata({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }): Promise<Metadata> {
   const { slug } = await params
-  if (slug === PLAYER_SLUG && typeof (await searchParams)?.g === "string") return { title: "Your video", robots: { index: false, follow: false } }
+  // The publisher's own tab (wave 159 round QZ, lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): never the platform's.
+  if (slug === PLAYER_SLUG && typeof (await searchParams)?.g === "string") return { ...tenantPageMetadata("Your video", null), robots: { index: false, follow: false } }
   const data = await loadPage(slug)
-  if (!data) return { title: "Video not found", robots: { index: false } }
+  if (!data) return { ...tenantPageMetadata("Video not found", null), robots: { index: false } }
   const url = `${siteUrl()}/v/${slug}`
   const images = data.render.thumbnail_url ? [{ url: data.render.thumbnail_url }] : []
   return {
-    title:       data.title,
-    description: data.description,
+    ...tenantPageMetadata(data.title, data.brokerageName, data.description),
     alternates:  { canonical: url },
     openGraph: {
       title: data.title, description: data.description, url, type: "video.other",

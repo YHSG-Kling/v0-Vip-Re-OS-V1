@@ -17,13 +17,26 @@
  */
 
 import { notFound } from "next/navigation"
+import type { Metadata } from "next"
 import { createServiceClient } from "@/lib/supabase/service"
 import BuyerIntakeForm from "./buyer-intake-form"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
 interface PageProps {
   params: Promise<{ token: string }>
+}
+
+/** The brokerage's own tab (wave 159 round QZ, lane SC1d — tenantPageMetadata): the token row's brokerage, the page's own read. */
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const { token } = await params
+  const svc = createServiceClient()
+  const { data: row, error } = await svc.from("buyer_intake_tokens").select("brokerage_id").eq("token", token).maybeSingle()
+  if (error || !row) return tenantPageMetadata("Link not found", null)
+  const { data: b, error: bErr } = await svc.from("brokerages").select("name").eq("id", (row as { brokerage_id: string }).brokerage_id).maybeSingle()
+  if (bErr) console.error("[buyer-intake] brokerage name not read for the tab:", bErr.message)
+  return tenantPageMetadata("Your buyer information", (b as { name?: string | null } | null)?.name ?? null)
 }
 
 export default async function BuyerIntakePage({ params }: PageProps) {

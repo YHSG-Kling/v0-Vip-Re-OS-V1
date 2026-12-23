@@ -164,6 +164,37 @@ export async function loadProductBrand(svc: any): Promise<ProductBrand> {
   }
 }
 
+// ── THE TAB ON A TENANT'S PUBLIC PAGE (wave 159 round QZ, lane SC1d) ───────────────────────────────────────────────
+// The root layout's title template carries the PLATFORM's name ("%s · <platform>", app/layout.tsx) and its description is the
+// platform's pitch. A TENANT's public page — a brokerage's storefront, careers page, agent page, form, kiosk, open house, post,
+// video page — is the brokerage's, not ours (the review: a visitor read "… · <platform>" in the tab). Each such page returns
+// this from its OWN generateMetadata: an ABSOLUTE title (Next skips the parent template), its own description or none, and the
+// tenant's name as the home-screen title. The tenant's name comes from the page's existing public read under its public rule
+// (a draft, an inactive form or an unpublished post names nobody); with no tenant read the page's own words stand alone.
+// The root layout reads no request header for this — every app route keeps the platform's template and its rendering mode.
+
+/** The neutral word a tenant page's tab falls back to — the word those pages already used when their tenant was not found. */
+const TENANT_PAGE_FALLBACK_TITLE = "Real Estate"
+
+const tabWords = (v: string | null | undefined): string => String(v ?? "").replace(/\s+/g, " ").trim()
+
+/** PURE. The metadata a TENANT public page owns: "<page words> · <tenant>" as an ABSOLUTE title (the tenant alone when the
+ *  page names nothing, the words alone when no tenant was read — never the platform's name), the page's own description or
+ *  NONE (null overrides the platform's pitch inherited from the root), and the tenant as the home-screen title. */
+export function tenantPageMetadata(words: string | null | undefined, tenantName: string | null | undefined, description: string | null = null): {
+  title: { absolute: string }
+  description: string | null
+  appleWebApp: { capable: true; statusBarStyle: "default"; title: string }
+} {
+  const w = tabWords(words), n = tabWords(tenantName)
+  const absolute = w && n ? (w === n || w.endsWith(` · ${n}`) ? w : `${w} · ${n}`) : w || n || TENANT_PAGE_FALLBACK_TITLE
+  return {
+    title: { absolute },
+    description: tabWords(description) || null,
+    appleWebApp: { capable: true, statusBarStyle: "default", title: n || w || TENANT_PAGE_FALLBACK_TITLE },
+  }
+}
+
 // ── TOPIC POOL — reels/posts pull topics from competitor watching + trends ─────
 
 export const TOPIC_SOURCES = ["manual", "competitor", "trend"] as const

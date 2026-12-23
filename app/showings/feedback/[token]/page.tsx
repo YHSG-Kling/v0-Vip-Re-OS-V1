@@ -1,9 +1,13 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import FeedbackForm from "./feedback-form"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 interface Props {
   params: Promise<{ token: string }>
 }
+
+// A tenant's public page: an absolute title and no platform pitch (wave 159 round QZ, lane SC1d — tenantPageMetadata).
+export const metadata = tenantPageMetadata("Showing feedback", null)
 
 export default async function FeedbackPage({ params }: Props) {
   const { token } = await params

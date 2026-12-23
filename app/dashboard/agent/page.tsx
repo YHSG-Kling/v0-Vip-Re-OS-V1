@@ -788,9 +788,12 @@ export default function AgentDashboard() {
 
         <AgentOperatingRadar stats={stats} loading={loading} />
 
-        {/* Weekly Plan widget — sits above the gameplan to set the week context */}
+        {/* Weekly Plan widget — sits above the gameplan to set the week context. The cards here come and go (onboarding and
+            resumable intakes hide when there is nothing to show), so an odd last card takes the whole row instead of leaving the
+            right half blank beside it (wave 159 round QZ, lane SC1 — the review at 1440: Career Tier sat alone with an empty
+            half-row to its right). */}
         {agentId && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:[&>*:last-child:nth-child(odd)]:col-span-2">
             <WeeklyPlanWidget agentId={agentId} />
             <LicenseComplianceWidget agentId={agentId} />
             <AgentCareerTierCard agentId={agentId} />
@@ -815,7 +818,7 @@ export default function AgentDashboard() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="min-h-touch self-start px-2 text-xs sm:min-h-0 sm:h-7"
+                  className="min-h-touch self-start px-2 text-xs lg:min-h-0 lg:h-7"
                   disabled={scanningMilestones}
                   onClick={runOverdueMilestoneScan}
                 >

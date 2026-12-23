@@ -20,7 +20,7 @@ import { headers } from "next/headers"
 import { resolveActiveImpersonation } from "@/lib/platform/impersonation"
 import PortalNav from "@/app/components/features/portal/base/PortalNav"
 import PortalUserMenu from "@/app/components/features/portal/base/PortalUserMenu"
-import PortalChatLauncher, { CallMeBackButton } from "@/app/components/features/portal/ai/PortalChatLauncher"
+import PortalChatLauncher, { CallMeBackButton, PortalAssistantHeaderButton } from "@/app/components/features/portal/ai/PortalChatLauncher"
 import { TenantMarkBadge } from "@/app/components/portal/HomeCover"
 import { tenantMarkFrom } from "@/lib/platform/product-brand"
 import { PortalNotificationBell } from "./components/PortalNotificationBell"
@@ -352,6 +352,9 @@ export default async function PortalLayout({
           </div>
           <div className="ml-auto flex items-center gap-2">
             <VisitWebsiteButton contactId={contactId} />
+            {/* Below sm the assistant's closed button is HERE, not floating over the page (lane SC1 — it covered the buyer's
+                fit score at 360). Paired with headerDock on the launcher below; from sm up it hides and the launcher floats. */}
+            <PortalAssistantHeaderButton />
             <PortalNotificationBell
               contactId={contactId}
               initialUnread={unreadNotifications ?? 0}
@@ -382,6 +385,7 @@ export default async function PortalLayout({
         persona={persona}
         agentFirstName={agentData?.full_name?.split(" ")[0] ?? agentName}
         agentHasDIDAvatar={agentHasDIDAvatar}
+        headerDock
       />
     </div>
   )

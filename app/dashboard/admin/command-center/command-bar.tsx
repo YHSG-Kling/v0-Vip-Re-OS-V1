@@ -65,7 +65,7 @@ export function CommandBar() {
                 type="button"
                 onClick={() => setText(ex)}
                 // 44 px below md, 12 px text (wave 159 round QZ, lane FR-A — the review: the suggestion chips were 22–32 px).
-                className="min-h-touch rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600 hover:bg-slate-200 md:min-h-0"
+                className="min-h-touch rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600 hover:bg-slate-200 lg:min-h-0"
               >
                 {ex}
               </button>
