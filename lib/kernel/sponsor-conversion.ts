@@ -1672,6 +1672,12 @@ const copySuppression = (r: Record<string, any>): AgentCustodySuppression => ({
   email: r.email ?? null, phone: r.phone ?? null, mailing_address_key: r.mailing_address_key ?? null,
 })
 
+/** The columns an agent's own-profile download carries for a contact they sourced: identity, relationship and opt-outs —
+ *  never consent, communications or deal files (owner, 2026-12-22). Named here so the read keeps its tenant predicate in
+ *  plain sight. */
+const OWN_PROFILE_CONTACT_COLUMNS =
+  "id, first_name, last_name, preferred_name, email, phone, phone_secondary, address, city, state, zip_code, mailing_address, mailing_city, mailing_state, mailing_zip, contact_type, created_at, email_opt_out, email_unsubscribed, email_unsubscribed_at, sms_opt_out, sms_unsubscribed, sms_unsubscribed_at, phone_opt_out, phone_secondary_opt_out, call_stop_flag, direct_mail_opt_out, video_opt_out, dnc_status, phone_secondary_dnc_status, opt_out_channels, opt_out_reason, opt_out_source, opted_out_at, source_agent_id"
+
 /** The person downloads the items the custody matrix classifies as THEIRS (custodian 'agent') — their rows only, no BROKERAGE client
  *  record, no token, an audit receipt on the action ledger. Owner, 2026-12-22 ("Agent keeps them"): that now includes the contacts
  *  they sourced (their sphere and past clients) and their sphere partners — each as identity + relationship + opt-outs, and NEVER a
@@ -1694,7 +1700,7 @@ export async function exportSponsorOwnItems(svc: Svc, input: { offerId: string; 
   const agentId = ((seat ?? []) as Array<{ id: string }>)[0]?.id ?? null
   // AGENT CUSTODY (owner, 2026-12-22). Every read is pinned to the former brokerage; a refused one refuses the download.
   const { data: sc, error: scErr } = await svc.from("contacts")
-    .select("id, first_name, last_name, preferred_name, email, phone, phone_secondary, address, city, state, zip_code, mailing_address, mailing_city, mailing_state, mailing_zip, contact_type, created_at, email_opt_out, email_unsubscribed, email_unsubscribed_at, sms_opt_out, sms_unsubscribed, sms_unsubscribed_at, phone_opt_out, phone_secondary_opt_out, call_stop_flag, direct_mail_opt_out, video_opt_out, dnc_status, phone_secondary_dnc_status, opt_out_channels, opt_out_reason, opt_out_source, opted_out_at, source_agent_id")
+    .select(OWN_PROFILE_CONTACT_COLUMNS)
     .eq("brokerage_id", offer.brokerage_id).in("source_agent_id", [uid, ...(agentId ? [agentId] : [])]).is("deleted_at", null).is("privacy_anonymized_at", null)
   if (scErr) return { ok: false, code: "unreadable", error: `The contacts you sourced could not be read (${scErr.message}) — nothing was exported.` }
   const sourced = ((sc ?? []) as Array<Record<string, any>>).filter((c) => classifyContactOwnership(c as { source_agent_id: string | null }, { agentId: agentId ?? "", userId: uid }) === "agent_book")

@@ -12,7 +12,7 @@ import { emitKernelEvent } from '@/lib/kernel/emit'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
 // WAVE 159 (lane 159T, OC-14): the ONE contact-type mapping — an imported "Investor" / "PCS" / "Relocation" column carries
 // its PERSONA onto the contact (the type itself is decided by captureContact's same mapping; one of the four or not set).
-import { classifyContactType, importRowCloseEvidence, importRowCloseUnproven, LIFETIME_CUSTOMER_TYPE, PARTNER_ROUTED_TAGS } from '@/lib/contact-types'
+import { classifyContactType, importRowPriorCloseVerdict, importRowCloseUnproven, LIFETIME_CUSTOMER_TYPE, PARTNER_ROUTED_TAGS } from '@/lib/contact-types'
 // WAVE 159 (lane 159T, R2B-06): the seat gate derives from the EXISTING rosters (never a restated list) and the merge reach is the
 // ONE contact reach primitive.
 import { LEAD_DESK_USER_TYPES } from '@/lib/auth/lead-visibility'
@@ -94,6 +94,9 @@ async function processImportRows(params: {
   verified: { brokerageId: string; userId: string; importerAgentId: string | null; importRow: { total_rows: number | null; list_cost_usd: number | string | null; file_name: string | null } }
   importId: string
   rows: Record<string, unknown>[]
+  /** Lane FX-C (owner ruling 1/8): the import's ONE declaration — "These are my past clients — people I closed a sale or purchase
+   *  with" — and the previous brokerage it names, if any. Applied only for an importing AGENT's own (non-purchased) list. */
+  pastClients?: { declared: boolean; priorBrokerage: string | null } | null
 }): Promise<ImportResult> {
   const { brokerageId, importerAgentId, importRow } = params.verified
   const agentUserId = params.verified.userId
@@ -118,7 +121,16 @@ async function processImportRows(params: {
   let lifetimeConverted = 0
   // Wave 159 Dec 22 (lane SP): sphere / referral-partner rows with no business filed in the partner store — not contacts.
   let partnersFiled = 0
+  // Lane FX-C (owner ruling 1/8): past clients typed lifetime_customer by an imported prior close, and with-us rows flagged.
+  let lifetimeFromPriorClose = 0
+  let pastClientRowsFlagged = 0
   const purchasedList = (importRow as { list_cost_usd?: number | string | null }).list_cost_usd != null
+  // THE DECLARATION (lane FX-C): it speaks for the importing AGENT ("people I closed with"), so it applies only when the importer has
+  // an agents row and the file is not a purchased list (a bought list is nobody's past clients). Otherwise it is not applied, SAID.
+  const declaredPastClients = params.pastClients?.declared === true && !purchasedList && !!importerAgentId
+  const pastClientsNote = params.pastClients?.declared === true && !declaredPastClients
+    ? (purchasedList ? 'The past-clients declaration was not applied: a purchased list is not your past clients.' : 'The past-clients declaration was not applied: it speaks for an agent, and this import was run by a seat with no agent record.')
+    : null
   const errorDetails: { row: number; error: string }[] = []
 
   // ── Pre-pass (Data Steward) ────────────────────────────────────────────────
@@ -189,23 +201,34 @@ async function processImportRows(params: {
       }
       // A SPHERE ROW (wave 159 Dec 22, lane SP — owner: "sphere is only a contact if they buy or sell with us, otherwise they are a
       // partner"). The relayed spelling captureContact will read — a 'Sphere' / 'Friend' / 'Family' / 'SOI' / 'Agent' cell, or the
-      // row's own referral-partner evidence — is a relationship ask. The row's OWN completed buy/sell evidence (a close / sale /
-      // purchase date, a closings count — importRowCloseEvidence) rides to captureContact as businessEvidence: with it the person
-      // stays a contact and keeps the sphere tag, and the lifetime ask is settled below like any other (a recorded closed
-      // transaction converts, otherwise 'lifetime_review'); without it captureContact files the partner and creates no contact.
+      // row's own referral-partner evidence — is a relationship ask. The row's OWN evidence of a closing with us (lane FX-C: a
+      // with-us signal AND a usable closing date — importRowPriorCloseVerdict below) rides to captureContact as businessEvidence:
+      // with it the person stays a contact, keeps the sphere tag and is typed by the imported prior close; without it
+      // captureContact files the partner and creates no contact.
       const captureType = referral.role === 'partner' ? 'referral_partner' : (enumValues.contact_type ?? enums.relayed.contact_type ?? null)
       const relationshipTags = classifyContactType(captureType).tags
       const relationshipRow = relationshipTags.some((t) => PARTNER_ROUTED_TAGS.includes(t))
       // Lane FX-B (review P2-4): evidence = an explicit with-us flag AND a usable closing date; never for a referral PARTNER row
       // (its closings are its own production). A public-record sale date or a production count alone is kept and named in the
       // row's note, never taken as business (preserve and flag).
-      const sphereRow = relationshipRow && !relationshipTags.includes('referral_partner')
-      const rowCloseEvidence = sphereRow ? importRowCloseEvidence(r) : null
-      const rowCloseUnproven = relationshipRow && !rowCloseEvidence ? importRowCloseUnproven(r) : null
-      if (rowCloseUnproven) auditLines.push(`Relationship: ${rowCloseUnproven}`)
-      if (rowCloseEvidence) {
-        lifetimeAsk = lifetimeAsk ?? rowCloseEvidence
-        auditLines.push(`Relationship: the row says this person bought or sold with you (${rowCloseEvidence}) — kept as a contact, the relationship kept too; Lifetime Customer waits for a recorded closed transaction`)
+      // Lane FX-C (owner ruling 1/8 — "that would be a contact type lifetime customer"): THE PURE CORE decides every row. With a
+      // with-us signal (the declaration, or the row's own Past Client / Bought With Us / Sold With Us flag) AND a usable closing
+      // date, the row is an IMPORTED PRIOR CLOSE: captureContact types it lifetime_customer, assigned to the importing agent, with the
+      // provenance on contacts.metadata — never a transactions row, never production, never consent. A with-us row whose date is
+      // missing, unparseable or future is kept and FLAGGED (the settle step: a recorded close converts, otherwise
+      // 'lifetime_review'). A referral PARTNER row is never evidence. No with-us signal → no date column counts.
+      const partnerRow = relationshipTags.includes('referral_partner')
+      const prior = importRowPriorCloseVerdict(r, { declaredPastClients, declaredPriorBrokerage: params.pastClients?.priorBrokerage ?? null, partnerRow, importingAgent: !!importerAgentId })
+      const rowCloseEvidence = prior.kind === 'evidence' ? prior.evidence : null
+      const rowCloseUnproven = (relationshipRow || declaredPastClients || prior.kind === 'flag') && !rowCloseEvidence ? importRowCloseUnproven(r, undefined, { declaredPastClients }) : null
+      if (rowCloseUnproven) auditLines.push(`${relationshipRow ? 'Relationship' : 'Past client'}: ${rowCloseUnproven}`)
+      if (prior.kind === 'evidence') {
+        auditLines.push(`Past client: the import records a closing with you on ${prior.closedOn}${prior.side ? ` (${prior.side} side)` : ''}${prior.priorBrokerage ? ` at ${prior.priorBrokerage}` : ''} (${prior.evidence}) — Lifetime Customer by an imported prior close; no transaction of this brokerage is recorded, and it is not consent`)
+      }
+      if (prior.kind === 'flag') {
+        pastClientRowsFlagged++
+        lifetimeAsk = lifetimeAsk ?? `past client, ${prior.reason}`
+        auditLines.push(`Past client: not typed Lifetime Customer — ${prior.reason}; kept and flagged for review`)
       }
       const combinedNotes = [notes, ...auditLines, consentClaim.note].filter(Boolean).join('\n')
       const channel = enumValues.preferred_channel as 'phone' | 'email' | 'sms' | undefined
@@ -257,6 +280,12 @@ async function processImportRows(params: {
         // A "Referral" cell is HELD (normalizeRowEnums `held`, owner §4): only the row's evidence of a PARTNER files the tag.
         contact_type: referral.role === 'partner' ? 'referral_partner' : (enumValues.contact_type ?? enums.relayed.contact_type ?? null),
         businessEvidence: rowCloseEvidence,
+        // Lane FX-C: the imported prior close (the second lifetime evidence kind) — re-validated by the lifetime gate. The importing
+        // agent is the person's source (contacts.source_agent_id), so departure custody keeps the agent's own past clients with them.
+        ...(prior.kind === 'evidence' ? {
+          importedPriorClose: { importId: params.importId, importerAgentId, closedOn: prior.closedOn, side: prior.side, priorBrokerage: prior.priorBrokerage, withUs: prior.withUs, evidence: prior.evidence },
+          creatorUserId: agentUserId,
+        } : {}),
         ...(referral.role === 'referrer' || referral.role === 'needs_classification'
           ? { metadata: { import_referral: { role: referral.role, evidence: referral.evidence, import_id: params.importId } } }
           : {}),
@@ -286,6 +315,14 @@ async function processImportRows(params: {
         brokerageId, contactId, shareUsd: listShareUsd, merged: action !== 'created',
       })
       if (!stamped.ok) errorDetails.push({ row: i + 1, error: `contact ${action}; list cost not recorded: ${stamped.error}` })
+      // Lane FX-C: did the imported prior close land? (A merge onto a person already typed buyer / seller keeps that type — then the
+      // ask is settled like any other below: a recorded close converts, otherwise the 'lifetime_review' flag.) Read, tenant-pinned.
+      if (prior.kind === 'evidence') {
+        const { data: landed, error: landedErr } = await supabase.from('contacts').select('contact_type').eq('id', contactId).eq('brokerage_id', brokerageId).maybeSingle()
+        if (landedErr) errorDetails.push({ row: i + 1, error: `contact ${action}; the imported prior close could not be confirmed (read refused: ${landedErr.message})` })
+        if (!landedErr && (landed as { contact_type?: string | null } | null)?.contact_type === LIFETIME_CUSTOMER_TYPE) lifetimeFromPriorClose++
+        else lifetimeAsk = lifetimeAsk ?? `past client (${prior.evidence}) — the contact kept another type`
+      }
       if (lifetimeAsk) {
         const { settleLifetimeAskOnRecordedClose } = await import('@/lib/kernel/lifetime-conversion')
         const settled = await settleLifetimeAskOnRecordedClose(supabase, { brokerageId, contactId })
@@ -343,13 +380,16 @@ async function processImportRows(params: {
       lifetime_review_flagged: lifetimeReviewFlagged,
       lifetime_converted_from_closed_transaction: lifetimeConverted,
       partners_filed: partnersFiled,
+      lifetime_from_prior_close: lifetimeFromPriorClose,
+      past_client_rows_flagged: pastClientRowsFlagged,
+      past_clients_declared: declaredPastClients,
       total: params.rows.length,
     },
   })
 
   return {
     created, merged, failed, alreadyInBrokerage, consentClaimsNotApplied, referralsRecorded, referralNeedsClassification,
-    lifetimeReviewFlagged, lifetimeConverted, partnersFiled,
+    lifetimeReviewFlagged, lifetimeConverted, partnersFiled, lifetimeFromPriorClose, pastClientRowsFlagged, pastClientsNote,
     consentNote: consentClaimsNotApplied > 0 || purchasedList
       ? `${consentClaimsNotApplied} row(s) claimed consent; an import never records consent (kept as your note on the contact)${purchasedList ? '. This is a purchased list: a purchased list is never consent.' : '.'}`
       : null,
@@ -363,7 +403,10 @@ type ImportResult = { created: number; merged: number; failed: number; alreadyIn
    *  verified-close writer because a recorded closed transaction in this tenant names the person. */
   lifetimeReviewFlagged?: number; lifetimeConverted?: number
   /** Wave 159 Dec 22 (lane SP): sphere / referral-partner rows with no bought-or-sold evidence, filed in Referral Partners — not contacts. */
-  partnersFiled?: number }
+  partnersFiled?: number
+  /** Lane FX-C (owner ruling 1/8): past clients typed Lifetime Customer by an imported prior close; with-us rows kept and flagged
+   *  (no usable closing date); and why a declaration was not applied, when it was not. */
+  lifetimeFromPriorClose?: number; pastClientRowsFlagged?: number; pastClientsNote?: string | null }
 
 
 // ─── createImportRecord ────────────────────────────────────────────────────────
@@ -437,6 +480,9 @@ export async function runImport(params: {
   importId: string
   rows: Record<string, unknown>[]
   fieldMap: Record<string, string>
+  /** Lane FX-C (owner ruling 1/8): "These are my past clients — people I closed a sale or purchase with" (+ the previous
+   *  brokerage, if the close was there). A declaration by the signed-in importer about their own file — never a tenant or an id. */
+  pastClients?: { declared?: boolean; priorBrokerage?: string | null } | null
 }): Promise<ImportResult> {
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
@@ -494,6 +540,9 @@ export async function runImport(params: {
     verified: { brokerageId, userId: ctx.userId, importerAgentId: ctx.agentId ?? null, importRow: { total_rows: importRow.total_rows ?? null, list_cost_usd: importRow.list_cost_usd ?? null, file_name: importRow.file_name ?? null } },
     importId: params.importId,
     rows: remapped,
+    pastClients: params.pastClients?.declared === true
+      ? { declared: true, priorBrokerage: typeof params.pastClients.priorBrokerage === 'string' && params.pastClients.priorBrokerage.trim() ? params.pastClients.priorBrokerage.trim().slice(0, 120) : null }
+      : null,
   })
 }
 

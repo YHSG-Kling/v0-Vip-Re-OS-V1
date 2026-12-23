@@ -89,6 +89,38 @@ function sourceLayer() {
     'export async function rateVendorBooking(d) {\n  const supabase = await createClient()\n  const { data: profile } = await supabase\n    .from("users").select("brokerage_id")\n'
     + '  const { error: reviewError } = await supabase\n    .from("vendor_reviews")\n    .insert({ rating: d.rating })\n'
     + '  await recalculateVendorRatingsCore(supabase, v, b)\n}\nexport async function next() {}\n'))
+  // The independent review's P2: the control above fails at the FLOOR clause, so it never exercised the write clauses. This
+  // one HAS the floor and still writes on the session client — refused only by the write clauses.
+  check("positive control — a door WITH the floor that still writes the review and the rollup on the session client is refused", !rateDoorServerWritten(
+    'export async function rateVendorBooking(d) {\n  const seat = await requireStaffCaller()\n  const { data: profile } = await supabase\n    .from("users").select("brokerage_id")\n'
+    + '  const { error: reviewError } = await supabase\n    .from("vendor_reviews")\n    .insert({ rating: d.rating })\n'
+    + '  await recalculateVendorRatingsCore(supabase, v, b)\n}\nexport async function next() {}\n'))
+  // ONE rating per rater per booking (review P3): the door reads the rater's earlier review of the booking BEFORE it writes
+  // anything, and refuses a second.
+  const rateBody = (() => { const c = stripComments(vm); const a = c.indexOf("export async function rateVendorBooking("); const b = c.indexOf("\nexport async function ", a + 1); return a < 0 ? "" : c.slice(a, b < 0 ? undefined : b) })()
+  const onePerBooking = (body: string): boolean => {
+    const prior = body.search(/\.from\("vendor_reviews"\)\s*\.select\("id"\)\s*\.eq\("booking_id", data\.bookingId\)\s*\.eq\("user_id", user\.id\)/)
+    const firstWrite = body.search(/\.from\("vendor_bookings"\)\s*\.update\(/)
+    return prior > 0 && firstWrite > prior && /already rated this booking/.test(body)
+  }
+  check("rateVendorBooking: one rating per rater per booking — the earlier review is read before any write, and a second is refused", onePerBooking(rateBody))
+  check("positive control — a door that writes first and never reads the earlier review is refused", !onePerBooking(
+    '.from("vendor_bookings")\n    .update({ agent_rating: 5 })\n  await svc\n    .from("vendor_reviews")\n    .insert({})\n'))
+  // vendor_ratings is unique on vendor_id ALONE (review P2): neither rollup writer moves or overwrites a row another
+  // brokerage holds. Read on stripped source; a writer that upserts without first reading the holder is refused.
+  const holderGuarded = (body: string, holderRead: RegExp, write: RegExp): boolean => {
+    const r = body.search(holderRead), w = body.search(write)
+    return r >= 0 && w > r && /brokerage_id !== brokerageId/.test(body.slice(r, w))
+  }
+  const core = stripComments(src("lib/vendor-marketplace/vendor-ratings.ts"))
+  const rvs = (() => { const c = stripComments(vm); const a = c.indexOf("async function recomputeVendorReviewStats("); const b = c.indexOf("\nexport async function ", a + 1); return a < 0 ? "" : c.slice(a, b < 0 ? undefined : b) })()
+  check("recalculateVendorRatingsCore reads the rollup's holder and never moves or overwrites another brokerage's row",
+    holderGuarded(core, /\.from\("vendor_ratings"\)\s*\.select\("brokerage_id"\)/, /\.from\("vendor_ratings"\)\s*\.upsert\(/))
+  check("recomputeVendorReviewStats reads the rollup's holder and never overwrites another brokerage's row",
+    holderGuarded(rvs, /\.from\("vendor_ratings"\)\.select\("id, brokerage_id"\)/, /\.from\("vendor_ratings"\)\.update\(/))
+  check("positive control — the pre-review shape (upsert on vendor_id with no holder read) is refused by the same rule",
+    !holderGuarded('const { error } = await supabase\n    .from("vendor_ratings")\n    .upsert({ vendor_id: v, brokerage_id: b }, { onConflict: "vendor_id" })',
+      /\.from\("vendor_ratings"\)\s*\.select\("brokerage_id"\)/, /\.from\("vendor_ratings"\)\s*\.upsert\(/))
   const m1595 = stripComments(src("supabase/migrations/m1595-a-vendor-rating-is-written-only-by-the-server.sql").replace(/^\s*--.*$/gm, ""))
   check("m1595 revokes browser writes on vendor_ratings and vendor_reviews and leaves each a SELECT-only policy",
     /revoke insert, update, delete, truncate, trigger, references on public\.vendor_ratings from anon, authenticated/.test(m1595)

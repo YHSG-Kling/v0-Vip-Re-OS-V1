@@ -409,7 +409,7 @@ export async function loadVendorWorkspace(
 
 export async function createVendorRecord(
   input: CreateVendorRecordInput
-): Promise<KernelVendorResult<{ vendorId: string; alreadyLinked?: boolean }>> {
+): Promise<KernelVendorResult<{ vendorId: string; alreadyLinked?: boolean; linkOffer?: { vendorId: string; vendorName: string } }>> {
   const { brokerageId, agentUserId, name, category, phone, email, website, notes } = input
   if (!name.trim()) return { success: false, error: "Vendor name is required." }
 
@@ -446,6 +446,17 @@ export async function createVendorRecord(
     return { success: false, error: `The vendor directory could not be checked for "${name.trim()}" (${existingErr.message}) — nothing was created.` }
   }
   if (existing) {
+    // LANE FX-C — A PARTNER WHOSE NAME MATCHES A VENDOR IS OFFERED THE LINK, NOT REFUSED. Promoting a partner whose name is already
+    // in the directory is most often the SAME business: nothing is created and nothing is linked here — the existing vendor is
+    // OFFERED (linkOffer) for staff to confirm through linkPartnerToVendor below. A hand-added vendor with a duplicate name is
+    // still refused as before.
+    if (input.fromPartnerId) {
+      return {
+        success: false,
+        data: { vendorId: existing.id, linkOffer: { vendorId: existing.id, vendorName: String(existing.name) } },
+        error: `A vendor named "${existing.name}" already exists in your directory — if it is this partner's business, link the partner to it. Nothing was created.`,
+      }
+    }
     return {
       success: false,
       error: `A vendor named "${existing.name}" already exists in your directory.`,
@@ -509,6 +520,38 @@ export async function createVendorRecord(
   })
 
   return { success: true, data: { vendorId: vendor.id }, ...(partnerLinkWarning ? { warning: partnerLinkWarning } : {}) }
+}
+
+/**
+ * LINK A PARTNER TO AN EXISTING VENDOR (lane FX-C) — the staff-CONFIRMED half of the name-match offer above (and of the referral
+ * runner's suggestion). Tenant-pinned on BOTH rows: the vendor must be this brokerage's, the partner this brokerage's and not yet
+ * linked; the UPDATE is counted (an update that matches nothing resolves like one that landed — CLAUDE.md §3). Writes only
+ * referral_partners.vendor_id — no vendor is created or changed. The caller has already run the vendor RESPA gates against the
+ * vendor's category (app/actions/referrals/referral-actions.ts promotePartnerToVendor).
+ */
+export async function linkPartnerToVendor(input: { brokerageId: string; agentUserId: string; partnerId: string; vendorId: string }): Promise<KernelVendorResult<{ vendorId: string }>> {
+  const supabase = createServiceClient()
+  const { data: vendor, error: vendorErr } = await supabase.from("vendors").select("id, name, category").eq("id", input.vendorId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (vendorErr) return { success: false, error: `The vendor could not be read (${vendorErr.message}) — nothing was linked.` }
+  if (!vendor) return { success: false, error: "That vendor is not in your brokerage — nothing was linked." }
+  const { data: linked, error: linkErr } = await supabase
+    .from("referral_partners")
+    .update({ vendor_id: input.vendorId, updated_at: new Date().toISOString() })
+    .eq("id", input.partnerId)
+    .eq("brokerage_id", input.brokerageId)
+    .is("vendor_id", null)
+    .select("id")
+  if (linkErr) return { success: false, error: `The link was refused (${linkErr.message}) — nothing was linked.` }
+  if ((linked ?? []).length !== 1) return { success: false, error: "The partner was not linked — it is not in your brokerage, or it is already linked to a vendor." }
+  await emitLifecycleEvent(supabase, {
+    brokerageId: input.brokerageId,
+    actorUserId: input.agentUserId,
+    entityType: "vendor",
+    entityId: input.vendorId,
+    event: KernelEvent.VENDOR_RECORD_UPDATED,
+    metadata: { linked_partner_id: input.partnerId, how: "staff_confirmed_name_match" },
+  })
+  return { success: true, data: { vendorId: input.vendorId } }
 }
 
 // ─── COMMAND 3: updateVendorRecord ───────────────────────────────────────────

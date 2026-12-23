@@ -25,7 +25,7 @@ import {
 } from "@/lib/contact-pipeline/contact-capture" // the referred person's landing + THE identity verdict, folded below
 import { foldNameForMatch } from "@/lib/lead-pipeline/fuzzy-matcher"
 import { isReferralAgreementType, isReferralPartnerType, spherePartnerMoneyRefusal } from "@/lib/referrals/partner-vocabulary" // the live CHECK's vocabulary (lane SP: the one partner insert)
-import { CONTACT_INTENTS, SPHERE_PARTNER_TYPE, isSpherePartner, type ContactIntent } from "@/lib/contact-types"
+import { CONTACT_INTENTS, MET_IN_PERSON_ACTIVITY_TYPE, SPHERE_PARTNER_TYPE, isSpherePartner, type ContactIntent } from "@/lib/contact-types"
 
 export interface ReferralRecordInput {
   brokerageId: string
@@ -1088,7 +1088,7 @@ async function findPartnerCandidates(
   db: CaptureClient,
   brokerageId: string,
   person: { email?: string | null; phone?: string | null; phone_secondary?: string | null },
-  opts: { sphereOf?: string | null } = {},
+  opts: { sphereOf?: string | null; anySphere?: boolean } = {},
 ): Promise<Array<Record<string, any>>> {
   const email = String(person.email ?? "").trim().toLowerCase()
   const tens = [...new Set([person.phone, person.phone_secondary].map(partnerTenDigits).filter((d): d is string => !!d))]
@@ -1097,7 +1097,9 @@ async function findPartnerCandidates(
     // partner_type is NOT NULL (live), so neq() splits the store into exactly the two kinds.
     return opts.sphereOf
       ? q.eq("partner_type", SPHERE_PARTNER_TYPE).eq("agent_id", opts.sphereOf)
-      : q.neq("partner_type", SPHERE_PARTNER_TYPE)
+      : opts.anySphere
+        ? q.eq("partner_type", SPHERE_PARTNER_TYPE) // lane FX-C: an INBOUND sender — whose sphere is not known yet (the tenant's sphere partners)
+        : q.neq("partner_type", SPHERE_PARTNER_TYPE)
   }
   const reads: Array<{ what: string; q: any; confirm?: (row: Record<string, any>) => boolean }> = []
   if (email) reads.push({ what: "email", q: base().ilike("email", email.replace(/[\\%_]/g, (c) => `\\${c}`)) })
@@ -1129,6 +1131,21 @@ export async function matchSpherePartner(
   const m = bestCaptureMatch(candidates, person)
   const hit = m.verdict === "match" && m.id ? candidates.find((c) => c.id === m.id) ?? null : null
   return { verdict: m.verdict, partnerId: hit?.id ?? null, notes: (hit?.notes as string | null | undefined) ?? null, candidateIds: m.candidateIds }
+}
+
+/** Lane FX-C — THE identity verdict over the TENANT's active SPHERE partners for an INBOUND sender (who keeps them is what the
+ *  match tells us). Tenant-scoped; a refused read THROWS (fail closed — the caller proposes nothing). Read only. */
+export async function matchSpherePartnerInTenant(
+  db: CaptureClient,
+  brokerageId: string,
+  person: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null },
+): Promise<{ verdict: IdentityVerdict; partner: { id: string; agent_id: string | null; partner_name: string | null } | null; candidateIds: string[] }> {
+  if (!brokerageId) throw new Error("no tenant — no partner matched")
+  const candidates = await findPartnerCandidates(db, brokerageId, { ...person, phone_secondary: null }, { anySphere: true })
+  if (candidates.length === 0) return { verdict: "new", partner: null, candidateIds: [] }
+  const m = bestCaptureMatch(candidates, person)
+  const hit = m.verdict === "match" && m.id ? candidates.find((c) => c.id === m.id) ?? null : null
+  return { verdict: m.verdict, partner: hit ? { id: String(hit.id), agent_id: (hit.agent_id as string | null) ?? null, partner_name: (hit.partner_name as string | null) ?? null } : null, candidateIds: m.candidateIds }
 }
 
 /**
@@ -1174,6 +1191,145 @@ export async function fileRelationshipPartner(
     companyName: p.companyName ?? null, address: p.address ?? null, userId: p.userId ?? null,
   })
   return { partnerId: id, action: "filed" }
+}
+
+// ═══ A SCANNED CARD WHO IS AN OPEN BROKERAGE LEAD (wave 159, lane FX-C — owner ruling 4, verbatim: "Link and flag owner") ═══════
+// The card's person is judged against the brokerage's OPEN leads by THE identity verdict (confirmOpenLeadsForPerson — the C2
+// finder narrows, judgeSamePerson decides). A CONFIDENT match: the partner the card filed (or found) is LINKED to the lead — the
+// link is a lead-timeline fact on public.activities (entity 'lead', activity_type MET_IN_PERSON_ACTIVITY_TYPE, metadata naming the
+// partner, the scan and the scanner) plus a line on the partner's notes; no column, no migration (relationship_edges' CHECK has no
+// "same person" / "met" type). The lead is NEVER closed, converted, reassigned or re-scheduled — nothing here writes `leads`, an
+// enrollment or a sequence ("no hold": a scan changes no send schedule). The OWNER is flagged through the existing bell
+// (public.notifications, entity 'lead'): the agent the lead was HANDED to, else the Lead Desk (leadDeskRecipientUserIds — the ONE
+// recipient rule) — a FACT, never an assignment and never "positive intent"; it never carries the scanner's own notes; ONCE per
+// (lead, scanner). An AMBIGUOUS verdict links nothing and names the candidate leads; an unresolved read links nothing and says so.
+
+export interface ScannedLeadLink {
+  /** Open leads confidently this person — linked (a timeline fact; the lead untouched). */
+  linked: string[]
+  /** Possible matches — NOT linked; named so a person resolves them. */
+  ambiguous: string[]
+  /** A lead read was refused — nothing linked on it (fail closed). */
+  unresolved: boolean
+  /** Leads whose owner was flagged by THIS scan (a repeat scanner of the same lead flags nobody). */
+  flagged: string[]
+  warnings: string[]
+}
+
+export async function linkScannedCardToOpenLeads(
+  svc: CaptureClient,
+  p: {
+    /** The caller's VERIFIED tenant (the scan's own brokerage) — never a request body. */
+    brokerageId: string
+    scanId: string
+    /** agents.id of the scanning agent. */
+    scannerAgentId: string
+    partnerId: string
+    person: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null }
+    /** YYYY-MM-DD the card was scanned (defaults to today). */
+    metOn?: string
+  },
+): Promise<ScannedLeadLink> {
+  const out: ScannedLeadLink = { linked: [], ambiguous: [], unresolved: false, flagged: [], warnings: [] }
+  if (!p.brokerageId || !p.partnerId || !p.scanId) return out
+  if (!String(p.person.email ?? "").trim() && !String(p.person.phone ?? "").trim()) return out
+  const metOn = p.metOn ?? new Date().toISOString().slice(0, 10)
+  const verdict = await confirmOpenLeadsForPerson(svc, { brokerageId: p.brokerageId, person: { first_name: p.person.first_name ?? null, last_name: p.person.last_name ?? null, email: p.person.email ?? null, phone: p.person.phone ?? null, phone_secondary: null } })
+  out.warnings.push(...verdict.warnings)
+  out.unresolved = verdict.unresolved
+  out.ambiguous = [...verdict.ambiguous]
+  if (out.ambiguous.length > 0) {
+    // AMBIGUOUS: nothing linked, nobody flagged — the partner names the candidates so a person resolves it (ids only).
+    const { data: pr, error: prErr } = await svc.from("referral_partners").select("notes").eq("id", p.partnerId).eq("brokerage_id", p.brokerageId).maybeSingle()
+    const line = `Possibly the same person as open lead ${out.ambiguous.join(", ")} — a person resolves it; nothing was linked.`
+    if (prErr) out.warnings.push(`partner ${p.partnerId}: the possible lead match was not noted (read refused: ${prErr.message})`)
+    else if (pr && !String((pr as { notes?: string | null }).notes ?? "").includes(line)) {
+      const { data: up, error: upErr } = await svc.from("referral_partners").update({ notes: [(pr as { notes?: string | null }).notes, line].filter(Boolean).join("\n") })
+        .eq("id", p.partnerId).eq("brokerage_id", p.brokerageId).select("id")
+      if (upErr || !Array.isArray(up) || up.length !== 1) out.warnings.push(`partner ${p.partnerId}: the possible lead match was not noted (${upErr?.message ?? "matched nothing"})`)
+    }
+  }
+  if (verdict.matched.length === 0) return out
+
+  // THE LEADS, read IN THIS TENANT; a deactivated lead (is_active false) is not an open lead.
+  const { data: leadRows, error: leadErr } = await svc.from("leads").select("id, first_name, last_name, agent_id, handed_to_agent_at, is_active, contact_id")
+    .eq("brokerage_id", p.brokerageId).in("id", verdict.matched)
+  if (leadErr) { out.unresolved = true; out.warnings.push(`the matched open leads could not be read (${leadErr.message}) — nothing linked`); return out }
+  const leads = ((leadRows ?? []) as Array<{ id: string; first_name?: string | null; last_name?: string | null; agent_id?: string | null; handed_to_agent_at?: string | null; is_active?: boolean | null; contact_id?: string | null }>)
+    .filter((l) => l.is_active !== false && !l.contact_id)
+  if (leads.length === 0) return out
+
+  // THE SCANNER's name (agents.user_id → users, in this tenant) — the timeline fact names who met them.
+  let scannerName = "an agent", scannerUserId: string | null = null
+  {
+    const { data: a, error: aErr } = await svc.from("agents").select("user_id").eq("id", p.scannerAgentId).eq("brokerage_id", p.brokerageId).maybeSingle()
+    if (aErr) out.warnings.push(`the scanning agent could not be read (${aErr.message}) — named "an agent"`)
+    scannerUserId = (a as { user_id?: string | null } | null)?.user_id ?? null
+    if (scannerUserId) {
+      const { data: u, error: uErr } = await svc.from("users").select("first_name, last_name").eq("id", scannerUserId).eq("brokerage_id", p.brokerageId).maybeSingle()
+      if (uErr) out.warnings.push(`the scanning agent's name could not be read (${uErr.message})`)
+      const n = [(u as { first_name?: string | null } | null)?.first_name, (u as { last_name?: string | null } | null)?.last_name].map((s) => String(s ?? "").trim()).filter(Boolean).join(" ")
+      if (n) scannerName = n
+    }
+  }
+  const title = `Met in person by ${scannerName} on ${metOn} (business card scan)`
+
+  for (const lead of leads) {
+    // ONCE: this scan already linked this lead → nothing (a retried confirm); this SCANNER already met them → the fact is
+    // written for the new scan, the owner is not flagged again.
+    const { data: prior, error: priorErr } = await svc.from("activities").select("id, metadata")
+      .eq("brokerage_id", p.brokerageId).eq("entity_type", "lead").eq("entity_id", lead.id).eq("activity_type", MET_IN_PERSON_ACTIVITY_TYPE).limit(50)
+    if (priorErr) { out.unresolved = true; out.warnings.push(`lead ${lead.id}: its timeline could not be read (${priorErr.message}) — not linked`); continue }
+    const priorMeta = ((prior ?? []) as Array<{ metadata?: Record<string, unknown> | null }>).map((r) => r.metadata ?? {})
+    if (priorMeta.some((m) => m.scan_id === p.scanId)) { out.linked.push(lead.id); continue }
+    const alreadyFlagged = priorMeta.some((m) => m.scanner_agent_id === p.scannerAgentId)
+
+    const nowIso = new Date().toISOString()
+    const { data: act, error: actErr } = await svc.from("activities").insert({
+      brokerage_id: p.brokerageId, contact_id: null, entity_type: "lead", entity_id: lead.id,
+      activity_type: MET_IN_PERSON_ACTIVITY_TYPE, title, status: "completed", completed_at: nowIso,
+      metadata: { partner_id: p.partnerId, scan_id: p.scanId, scanner_agent_id: p.scannerAgentId, met_on: metOn, source: "business_card_scan" },
+    }).select("id")
+    if (actErr || !Array.isArray(act) || act.length !== 1) { out.warnings.push(`lead ${lead.id}: the met-in-person fact was not written (${actErr?.message ?? "no row came back"}) — not linked`); continue }
+    out.linked.push(lead.id)
+
+    // The partner names the lead it is (a line, once).
+    const { data: pr, error: prErr } = await svc.from("referral_partners").select("notes").eq("id", p.partnerId).eq("brokerage_id", p.brokerageId).maybeSingle()
+    if (prErr) out.warnings.push(`partner ${p.partnerId}: the lead link was not noted (read refused: ${prErr.message})`)
+    else if (pr && !String((pr as { notes?: string | null }).notes ?? "").includes(`open lead ${lead.id}`)) {
+      const line = `Same person as open lead ${lead.id} — met in person ${metOn} (business card scan); linked, nothing merged or reassigned.`
+      const { data: up, error: upErr } = await svc.from("referral_partners").update({ notes: [(pr as { notes?: string | null }).notes, line].filter(Boolean).join("\n"), updated_at: nowIso })
+        .eq("id", p.partnerId).eq("brokerage_id", p.brokerageId).select("id")
+      if (upErr || !Array.isArray(up) || up.length !== 1) out.warnings.push(`partner ${p.partnerId}: the lead link was not noted (${upErr?.message ?? "matched nothing"})`)
+    }
+
+    if (alreadyFlagged) continue
+    // FLAG THE OWNER — the agent the lead was HANDED to; otherwise the Lead Desk (the ONE recipient rule). Never the scanner.
+    let recipients: string[] = []
+    if (lead.agent_id && lead.handed_to_agent_at) {
+      const { data: owner, error: ownerErr } = await svc.from("agents").select("user_id").eq("id", lead.agent_id).eq("brokerage_id", p.brokerageId).maybeSingle()
+      if (ownerErr) out.warnings.push(`lead ${lead.id}: its agent could not be read (${ownerErr.message}) — the Lead Desk is flagged instead`)
+      const uid = (owner as { user_id?: string | null } | null)?.user_id ?? null
+      if (uid) recipients = [uid]
+    }
+    if (recipients.length === 0) {
+      const { leadDeskRecipientUserIds } = await import("@/lib/auth/lead-visibility")
+      recipients = await leadDeskRecipientUserIds(svc as never, p.brokerageId, { preferAgentId: lead.agent_id ?? null })
+    }
+    recipients = [...new Set(recipients)].filter((u) => u && u !== scannerUserId)
+    if (recipients.length === 0) { out.warnings.push(`lead ${lead.id}: linked, but nobody was there to flag (no owner and no Lead Desk seat)`); continue }
+    const leadName = [lead.first_name, lead.last_name].map((s) => String(s ?? "").trim()).filter(Boolean).join(" ") || "A lead"
+    const { data: bells, error: bellErr } = await svc.from("notifications").insert(recipients.map((uid) => ({
+      user_id: uid, brokerage_id: p.brokerageId, type: "lead_met_in_person", channel: "in_app", priority: "low",
+      title: `${leadName} was met in person`,
+      // A FACT only — never the scanner's notes, never "assigned", never "interested".
+      body: `${title}. The lead stays where it is: nothing was reassigned, converted or rescheduled.`,
+      entity_type: "lead", entity_id: lead.id,
+    }))).select("id")
+    if (bellErr || !Array.isArray(bells) || bells.length !== recipients.length) out.warnings.push(`lead ${lead.id}: the owner flag did not land (${bellErr?.message ?? `${Array.isArray(bells) ? bells.length : 0} of ${recipients.length}`})`)
+    else out.flagged.push(lead.id)
+  }
+  return out
 }
 
 // ═══ A SPHERE PARTNER WHO SAYS THEY WANT TO BUY OR SELL (wave 159 Dec 22, lane SP2) ═════════════════════════════════════════════
@@ -1223,6 +1379,10 @@ export interface SphereIntentResult {
   enrichmentQueued: boolean | null
   /** The partner row closed out (inactive, the note naming the contact) and the 'sphere' tag carried onto the contact. */
   partnerRetired: boolean
+  /** Lane FX-C: the keeping agent's seat is inactive — the person landed as a BROKERAGE lead (lane RF's general branch), its id. */
+  brokerageLeadId?: string | null
+  /** Lane FX-C (legal 5): the "signed buyer agreement before the first tour" task for a buyer landing (tasks.id), when one is open. */
+  buyerAgreementTaskId?: string | null
   consentEventId: string | null
   replay?: boolean
   refused?: SphereIntentRefusal
@@ -1282,6 +1442,31 @@ export async function recordSpherePartnerIntent(svc: CaptureClient, input: Spher
   )
 }
 
+/** tasks.source of the buyer-agreement reminder a sphere partner's buyer landing opens (one spelling — the dedupe and the proof). */
+const SPHERE_BUYER_BBA_TASK_SOURCE = "sphere_partner_buyer_bba"
+
+async function ensureBuyerAgreementTask(
+  svc: CaptureClient, p: { brokerageId: string; contactId: string; agentId: string },
+): Promise<{ taskId: string | null; warning: string | null }> {
+  const { requireActiveBBA } = await import("@/lib/buyer-broker/gate")
+  const bba = await requireActiveBBA({ buyerContactId: p.contactId, agentId: p.agentId, brokerageId: p.brokerageId })
+  if (bba.allowed) return { taskId: null, warning: null }
+  const { data: open, error: openErr } = await svc.from("tasks").select("id").eq("brokerage_id", p.brokerageId).eq("contact_id", p.contactId)
+    .eq("source", SPHERE_BUYER_BBA_TASK_SOURCE).in("status", ["pending", "in_progress"]).limit(1)
+  if (openErr) return { taskId: null, warning: `the buyer-agreement task could not be checked (${openErr.message}) — not created; get a signed buyer agreement before the first tour` }
+  if ((open ?? []).length > 0) return { taskId: String((open as Array<{ id: string }>)[0].id), warning: null }
+  const nowIso = new Date().toISOString()
+  const { data: made, error } = await svc.from("tasks").insert({
+    brokerage_id: p.brokerageId, assigned_to_agent_id: p.agentId, contact_id: p.contactId,
+    title: "Get a signed buyer agreement before the first tour",
+    description: "Your sphere partner said they want to buy. A written buyer agreement must be signed before you tour any home with them (NAR 2024 settlement) — the tour scheduler refuses a tour without one.",
+    priority: "high", status: "pending", source: SPHERE_BUYER_BBA_TASK_SOURCE, auto_generated: true, tags: ["buyer_broker_agreement"],
+    created_at: nowIso, updated_at: nowIso,
+  }).select("id")
+  if (error || !Array.isArray(made) || made.length !== 1) return { taskId: null, warning: `the buyer-agreement task was not created (${error?.message ?? "no row came back"}) — get a signed buyer agreement before the first tour` }
+  return { taskId: String((made as Array<{ id: string }>)[0].id), warning: null }
+}
+
 async function runSpherePartnerIntent(svc: CaptureClient, input: SphereIntentInput, intent: ContactIntent, deps: RecordReferralDeps, base: SphereIntentResult): Promise<SphereIntentResult> {
   const out: SphereIntentResult = { ...base, exceptions: [], leadsClosed: [], warnings: [] }
   const tenant = input.brokerageId
@@ -1309,7 +1494,24 @@ async function runSpherePartnerIntent(svc: CaptureClient, input: SphereIntentInp
   if (!read.seat || read.seat.is_active !== true) {
     out.exceptions.push("inactive_seat")
     await raiseReferralException(svc, out, { brokerageId: tenant, reason: "inactive_seat", entityType: "referral_partner", entityId: partner.id, detail: { keeping_agent_id: partner.agent_id ?? null, intent }, path: "sphere_intent" })
-    return { ...out, refused: "inactive_seat", reason: "The agent who keeps this partner has no active seat — no contact was created and nobody was reassigned. It is on the Data Steward's desk for an authorized substitute." }
+    // LANE FX-C — ALIGNED WITH LANE RF's direct-referral path (runReferralIntake: an inactive book seat raises the exception and
+    // the person lands on the GENERAL branch, landReferredPerson). A person who said they want to buy or sell is not dropped
+    // because their agent left: they land as a BROKERAGE lead through the existing lead door (agent_id null — leads belong to
+    // the brokerage, §5; an existing contact / same-person open lead is reused by THE verdict, never duplicated). Nobody is
+    // reassigned, the partner keeps its agent and stays active, no consent is recorded. Still the inactive_seat exception.
+    const verb = intent === "both" ? "buy and sell" : intent === "seller" ? "sell" : "buy"
+    const landed = await landReferredPerson(svc, {
+      brokerageId: tenant, firstName: person.first_name, lastName: person.last_name, email: person.email, phone: person.phone,
+      channel: "staff_referral", note: `Sphere partner ${partner.id} said they want to ${verb}; the agent who keeps them has no active seat.`,
+    }, { createLead: deps.createLead, ingestRaw: deps.ingestRaw })
+    out.warnings.push(...landed.warnings)
+    out.how = landed.how
+    out.brokerageLeadId = landed.leadId
+    const where = landed.how === "lead" || landed.how === "existing_lead" ? `They were landed as a brokerage lead (${landed.leadId}) for the Lead Desk.`
+      : landed.how === "existing_contact" ? `They are already contact ${landed.contactId} here — nothing new was created.`
+      : landed.how === "raw" ? "They were recorded for the lead pipeline (not enough to be a lead yet)."
+      : `They could not be landed as a lead (${landed.warnings.join("; ") || "no reason given"}).`
+    return { ...out, refused: "inactive_seat", reason: `The agent who keeps this partner has no active seat — no contact was assigned and nobody was reassigned. ${where} It is on the Data Steward's desk for an authorized substitute.` }
   }
 
   // THE DIRECT-BOOK LANDING — the same steps as the direct book-of-business referral.
@@ -1338,6 +1540,16 @@ async function runSpherePartnerIntent(svc: CaptureClient, input: SphereIntentInp
     })
     out.partnerRetired = step.carried
     if (step.warning) out.warnings.push(step.warning)
+  }
+
+  // LEGAL 5 (lane FX-C — NAR 2024 settlement): a sphere partner who lands as a BUYER contact gets a task for the keeping agent —
+  // "Get a signed buyer agreement before the first tour" — through the existing task system (public.tasks). The tour itself is
+  // already refused without one (lib/buyer-broker/gate.ts requireActiveBBA); this is the reminder ahead of it. Once per
+  // contact (an open task of the same source is not duplicated); none when an active signed agreement already exists.
+  if (intent === "buyer" || intent === "both") {
+    const t = await ensureBuyerAgreementTask(svc, { brokerageId: tenant, contactId, agentId: read.seat.id })
+    if (t.warning) out.warnings.push(t.warning)
+    out.buyerAgreementTaskId = t.taskId
   }
 
   // PERMISSION — inquiry-scoped only (the direct-inquiry rule): tcpa_consent stays false; a scope is recorded only on the

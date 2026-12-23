@@ -433,9 +433,19 @@ export function lifetimeTypeWriteVerdict(input: {
   /** The stored row, when there is one (a merge or an edit). A NEW contact has none — and therefore no evidence. */
   current?: { contact_type?: string | null; lifecycle_state?: string | null } | null
   tags?: readonly string[] | null
+  /**
+   * Wave 159 Dec 23 (lane FX-C — owner ruling 1/8, verbatim: "that would be a contact type lifetime customer"). THE SECOND
+   * EVIDENCE KIND beside the verified-close stamp: an IMPORTED PRIOR CLOSE — the importing agent declared the rows their past
+   * clients (or the row carries its own with-us flag) and the row names a closing date. Re-validated HERE (parseable, not in the
+   * future); anything else admits nothing. Built only by importRowPriorCloseVerdict below. It is never a transactions row, never
+   * production, never consent — and it does NOT write the verified-close stamp (lifecycle_state), which stays the brokerage's own
+   * recorded close.
+   */
+  importedPriorClose?: { closedOn: string } | null
 }): LifetimeTypeWriteVerdict {
   if (input.requested !== LIFETIME_CUSTOMER_TYPE) return { type: input.requested, declined: null }
   if ((input.current?.lifecycle_state ?? "") === LIFETIME_LIFECYCLE_STATE) return { type: LIFETIME_CUSTOMER_TYPE, declined: null }
+  if (input.importedPriorClose && parseImportClosingDate(input.importedPriorClose.closedOn) !== null) return { type: LIFETIME_CUSTOMER_TYPE, declined: null }
   // KEEPING is not CONFERRING: a row already stored as lifetime_customer re-saved by the edit form keeps its type (refusing
   // would block every unrelated edit of that person). Such a row without the stamp is a DATA question, reported by the lane
   // CV live census (scripts/wave159-cv-guard.ts header), never silently re-typed by a form.
@@ -489,6 +499,12 @@ export function isSpherePartner(row: { partner_type?: string | null } | null | u
   return String(row?.partner_type ?? "").trim() === SPHERE_PARTNER_TYPE
 }
 
+/** Lane FX-C (owner ruling 4, "Link and flag owner"): the LEAD-timeline fact a business-card scan of an open brokerage lead writes
+ *  (public.activities.activity_type — no CHECK on it, live; entity 'lead', metadata.partner_id the partner the card filed). The
+ *  writer is lib/referrals/referral-record.ts linkScannedCardToOpenLeads; the reader at conversion is
+ *  lib/contact-promotion/contact-creator.ts (a linked SPHERE partner closes out onto the contact). One spelling (CLAUDE.md §6). */
+export const MET_IN_PERSON_ACTIVITY_TYPE = "met_in_person" as const
+
 /** The agreement a sphere partner is written with: none standing ('informal'). Never 'paid', never a fee (m1591). */
 export const SPHERE_PARTNER_WRITTEN_AGREEMENT = "informal" as const
 
@@ -511,8 +527,11 @@ export interface SphereTagWriteVerdict {
     | { kind: "sphere"; partnerType: typeof SPHERE_PARTNER_TYPE; agreementType: typeof SPHERE_PARTNER_WRITTEN_AGREEMENT }
     | { kind: "referral_partner"; partnerType: null; agreementType: null }
     | null
-  /** Only the import row's own words show the close: the contact is kept, Lifetime Customer waits for a recorded close (CV). */
-  lifetimeReview: boolean
+  // TOMBSTONE (lane FX-C, owner ruling 1/8): `lifetimeReview: boolean` stood here — "only the import row's own words show the
+  // close: Lifetime Customer waits for a recorded close". The row evidence is now an IMPORTED PRIOR CLOSE, lifetime evidence in its
+  // own right, so the field could only ever be false (a write with no reader in lib/ or app/). SURVIVOR: lifetimeTypeWriteVerdict's
+  // `importedPriorClose` (this file) types the row; a with-us row with no usable date is flagged by importRowPriorCloseVerdict
+  // 'flag' → the import's settle step (lib/kernel/lifetime-conversion.ts settleLifetimeAskOnRecordedClose).
   /** Said to the person who asked (a form's message, an import's audit line, the partner row's note). */
   reason: string | null
 }
@@ -520,10 +539,9 @@ export interface SphereTagWriteVerdict {
 /**
  * PURE — THE SPHERE RULE. May the 'sphere' relationship stand on a CONTACT? Only when the person has bought or sold with us
  * (evidence: `current` carries the verified-close stamp or a stored lifetime type, or `closedDeals` > 0). An import row that
- * itself states a completed buy/sell (`rowStatesClose`, importRowCloseEvidence) is also kept as a contact — flagged
- * lifetimeReview, because the row's word is a claim that only a recorded close confirms (lane CV). Otherwise the person is a
- * PARTNER: `contact` false, `partner` set. A 'referral_partner' ask always files the partner (the survivor); the tag itself
- * never lands on a contact.
+ * itself records a closing with us (`rowStatesClose`, importRowPriorCloseVerdict's evidence — a with-us signal AND a usable closing date: an
+ * imported prior close, owner ruling 1/8) is also business. Otherwise the person is a PARTNER: `contact` false, `partner` set. A
+ * 'referral_partner' ask always files the partner (the survivor); the tag itself never lands on a contact.
  */
 export function sphereTagWriteVerdict(input: {
   tags: readonly string[] | null
@@ -545,12 +563,14 @@ export function sphereTagWriteVerdict(input: {
 }): SphereTagWriteVerdict {
   const tags = [...(input.tags ?? [])]
   const relationship = tags.filter((t) => PARTNER_ROUTED_TAGS.includes(t))
-  if (relationship.length === 0) return { applies: false, contact: true, contactTags: tags, partner: null, lifetimeReview: false, reason: null }
+  if (relationship.length === 0) return { applies: false, contact: true, contactTags: tags, partner: null, reason: null }
   const verified = (input.current?.lifecycle_state ?? "") === LIFETIME_LIFECYCLE_STATE
     || canonicalContactType(input.current?.contact_type) === LIFETIME_CUSTOMER_TYPE
     || (input.closedDeals ?? 0) > 0
   // Lane FX-B (review P2-4): an import row's claim is never read for a referral PARTNER ask — a partner's closings are its own
   // production, not business with us.
+  // Lane FX-C (owner ruling 1/8): the row evidence importRowPriorCloseVerdict returns IS an imported prior close (a with-us signal AND
+  // a usable closing date) — lifetime evidence (lifetimeTypeWriteVerdict importedPriorClose), so it is business, never a review.
   const claimed = !verified && !relationship.includes("referral_partner") && !!String(input.rowStatesClose ?? "").trim()
   const stated = !verified && !claimed && (CONTACT_INTENTS as readonly string[]).includes(String(input.statedIntent ?? ""))
   const business = verified || claimed || stated
@@ -570,12 +590,12 @@ export function sphereTagWriteVerdict(input: {
         ? "A referral partner is kept in Referral Partners, not in the contact book — no agreement or fee was created from this."
         : "Not added as a contact: someone in your sphere is a contact only once they buy or sell with you. Kept as a sphere partner (Referral Partners); they become a contact, keeping the sphere relationship, when a closed transaction is recorded for them.")
     : claimed
-      ? `Kept as a contact with the sphere relationship: the import says they bought or sold with you (${String(input.rowStatesClose).trim()}). Lifetime Customer waits for a recorded closed transaction.`
+      ? `Kept as a contact with the sphere relationship: the import records a closing with you (${String(input.rowStatesClose).trim()}) — an imported prior close, never a transaction of this brokerage.`
       : stated && sphereAsked
         ? `A contact of their own agent, keeping the sphere relationship: they said they are ${input.statedIntent === "both" ? "buying and selling" : input.statedIntent === "seller" ? "selling" : "buying"} with you. Lifetime Customer waits for a recorded closed transaction.`
       : partnerAsked ? "A referral partner is kept in Referral Partners; the contact record does not carry the partner tag."
       : sphereAsked && !business ? "Already a contact; the sphere relationship is kept in Referral Partners and joins this contact when a closed transaction is recorded for them." : null
-  return { applies: true, contact, contactTags, partner, lifetimeReview: claimed && contact, reason }
+  return { applies: true, contact, contactTags, partner, reason }
 }
 
 /**
@@ -596,17 +616,27 @@ export function relationshipPartnerType(raw: string | null | undefined): "real_e
  * closings / homes-sold count (an agent's OWN production) as "bought or sold with us", so a farm list or a list of agents made
  * contacts of strangers. Those columns are now NOT_EVIDENCE: kept and named in the row's note (importRowCloseUnproven), never
  * business on their own.
+ * Lane FX-C (owner ruling 1/8): the with-us signal may also be the import's past-clients DECLARATION, and a sold / sale /
+ * settlement date joined the closing list — beside a with-us signal it is the close; alone it is still nothing. Purchase /
+ * last-sale dates and production counts stay never-evidence.
  */
 const ROW_WITH_US_FLAG_KEYS = ["past_client", "bought_with_us", "sold_with_us", "client_closed"]
-const ROW_CLOSING_DATE_KEYS = ["close_date", "closed_date", "closing_date", "date_closed", "last_close_date", "last_closing_date", "last_closing"]
-const ROW_PUBLIC_RECORD_DATE_KEYS = ["sold_date", "sale_date", "date_sold", "purchase_date", "purchased_date", "date_purchased", "last_sale_date", "last_transaction_date"]
+// Lane FX-C (owner ruling 1/8): BESIDE a with-us signal, the date may sit in a closing / close / closed, sold / sale or settlement
+// column. WITHOUT one, no date column counts (importRowPriorCloseVerdict reads none of them).
+const ROW_CLOSING_DATE_KEYS = ["close_date", "closed_date", "closing_date", "date_closed", "closed_on", "last_close_date", "last_closing_date", "last_closing", "sold_date", "sale_date", "date_sold", "settlement_date", "settled_date", "date_settled", "settlement"]
+// Public record — anyone's purchase or last sale. Never evidence, not even beside a with-us signal.
+const ROW_PUBLIC_RECORD_DATE_KEYS = ["purchase_date", "purchased_date", "date_purchased", "last_sale_date", "last_transaction_date"]
 const ROW_PRODUCTION_COUNT_KEYS = ["closings", "closed_deals", "deals_closed", "transactions_closed", "closed_transactions", "number_of_closings", "past_transactions", "homes_bought", "homes_sold", "times_bought", "times_sold"]
+/** The side the agent represented, when a column gives it (owner ruling 1/8: "side if given"). */
+const ROW_SIDE_KEYS = ["side", "deal_side", "transaction_side", "client_side", "represented", "represented_side", "buyer_or_seller"]
+/** The brokerage the close happened at, when the import names a PREVIOUS one (owner ruling 1/8: "prior brokerage"). */
+const ROW_PRIOR_BROKERAGE_KEYS = ["prior_brokerage", "previous_brokerage", "former_brokerage", "closed_at_brokerage", "brokerage_at_closing"]
 const ROW_NO_RE = /^(n|no|none|false|0|n\/a|na|-|never)$/i
 const ROW_YES_RE = /^(y|yes|true|x|1)$/i
 
 /** PURE — a closing-date cell read STRICTLY: YYYY-MM-DD or M/D/YYYY (M/D/YY → 20YY), a real calendar day, 1900 or later, not after
  *  `now`. Anything else is null (unparseable or future — not evidence). */
-// internal helper — called in-file by importRowCloseEvidence / importRowCloseUnproven (not exported: no other caller)
+// internal helper — called in-file by lifetimeTypeWriteVerdict / importRowPriorCloseVerdict / importRowCloseUnproven (not exported)
 function parseImportClosingDate(raw: unknown, now: Date = new Date()): string | null {
   const t = String(raw ?? "").trim()
   let y: number, m: number, d: number
@@ -634,37 +664,105 @@ function importRowCells(row: Record<string, unknown> | null | undefined): Array<
   return out
 }
 
-/**
- * PURE — the import row's OWN evidence that this person bought or sold WITH US: an explicit with-us flag (Past Client / Bought
- * With Us / Sold With Us = yes) AND a closing date that parses and is not in the future. Returns the evidence ("Past
- * Client=Yes; Close Date=2024-05-01") or null. A CLAIM, never a type: sphereTagWriteVerdict keeps such a person as a contact
- * flagged for lifetime review, and lane CV's settle step converts them only on a recorded close. Never asked for a referral
- * PARTNER row (the importer and the verdict both refuse it).
- */
-export function importRowCloseEvidence(row: Record<string, unknown> | null | undefined, now: Date = new Date()): string | null {
-  const cells = importRowCells(row)
-  const flag = cells.find((c) => ROW_WITH_US_FLAG_KEYS.includes(c.key) && ROW_YES_RE.test(c.text))
-  if (!flag) return null
-  const date = cells.find((c) => ROW_CLOSING_DATE_KEYS.includes(c.key) && parseImportClosingDate(c.text, now) !== null)
-  if (!date) return null
-  return `${flag.label}=${flag.text}; ${date.label}=${date.text}`
+// ── AN IMPORTED PRIOR CLOSE (wave 159 Dec 23, lane FX-C — owner ruling 1/8, verbatim: "that would be a contact type lifetime
+// customer") ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Past clients the importing agent CLOSED WITH (at this brokerage or a previous one), imported with a closing date, land as
+// contact_type lifetime_customer, assigned to the importing agent. THE WITH-US SIGNAL is one of: the import's ONE declaration
+// ("These are my past clients — people I closed a sale or purchase with", app/dashboard/admin/import/page.tsx → runImport
+// `pastClients`), or the row's own flag (Past Client / Bought With Us / Sold With Us = yes). With it, a parseable, not-future
+// closing date is lifetime evidence (lifetimeTypeWriteVerdict importedPriorClose). Without it, no date column counts. A with-us row
+// whose date is missing, unparseable or in the future is preserved and FLAGGED (never typed lifetime); a referral PARTNER row never.
+// It is provenance on the contact (contacts.metadata IMPORTED_PRIOR_CLOSE_METADATA_KEY) — never a transactions row, never
+// production / GCI, never a lead, never consent.
+
+/** contacts.metadata key the imported prior close's provenance is stored under (captureContact writes it, fill-if-empty). */
+export const IMPORTED_PRIOR_CLOSE_METADATA_KEY = "imported_prior_close" as const
+
+export type ImportRowPriorCloseVerdict =
+  | { kind: "evidence"; closedOn: string; side: ContactIntent | null; priorBrokerage: string | null; withUs: "declared" | "row_flag"; evidence: string }
+  | { kind: "flag"; withUs: "declared" | "row_flag"; reason: string }
+  | { kind: "none" }
+
+function importRowSide(cells: ReadonlyArray<{ key: string; text: string }>): ContactIntent | null {
+  const bought = cells.some((c) => c.key === "bought_with_us" && ROW_YES_RE.test(c.text))
+  const sold = cells.some((c) => c.key === "sold_with_us" && ROW_YES_RE.test(c.text))
+  if (bought && sold) return "both"
+  if (bought) return "buyer"
+  if (sold) return "seller"
+  const cell = cells.find((c) => ROW_SIDE_KEYS.includes(c.key))
+  const v = String(cell?.text ?? "").trim().toLowerCase()
+  if (/^(both|dual|buyer and seller|buyer & seller|buy and sell)$/.test(v)) return "both"
+  if (/^(buyer|buy|buying|bought|purchase|purchaser|buyer side|buyer's side)$/.test(v)) return "buyer"
+  if (/^(seller|sell|selling|sold|sale|listing|listing side|seller side|seller's side)$/.test(v)) return "seller"
+  return null
 }
 
 /**
- * PURE — what the row SAYS about past deals that is NOT evidence of business with us (preserve and flag, §4): a public-record
- * sale / purchase date, a production count, a with-us flag with no usable closing date, a closing date with no with-us flag, or
- * a closing date that does not parse / is in the future. Returns a sentence for the row's note, or null when there is nothing.
+ * PURE — THE IMPORT ACTION'S CORE for a past client (owner ruling 1/8). `declaredPastClients` is the import's ONE declaration (the
+ * caller passes it only for a declaring AGENT's own, non-purchased list); `partnerRow` is a referral-partner row (never evidence);
+ * `importingAgent` false (the importer has no agents row) turns a with-us row into a flag.
+ *   evidence — a with-us signal AND a parseable, not-future closing date: closedOn (ISO), the side when a column gives it, the
+ *              prior brokerage when the import names one, and the evidence sentence for the row's note;
+ *   flag     — a with-us signal but the date is missing, unparseable or in the future: preserved, never typed lifetime;
+ *   none     — no with-us signal (a public-record date or a production count alone is never evidence).
  */
-export function importRowCloseUnproven(row: Record<string, unknown> | null | undefined, now: Date = new Date()): string | null {
-  if (importRowCloseEvidence(row, now)) return null
+export function importRowPriorCloseVerdict(
+  row: Record<string, unknown> | null | undefined,
+  opts: { declaredPastClients?: boolean; declaredPriorBrokerage?: string | null; partnerRow?: boolean; importingAgent?: boolean; now?: Date } = {},
+): ImportRowPriorCloseVerdict {
+  if (opts.partnerRow) return { kind: "none" }
+  const now = opts.now ?? new Date()
+  const cells = importRowCells(row)
+  const flag = cells.find((c) => ROW_WITH_US_FLAG_KEYS.includes(c.key) && ROW_YES_RE.test(c.text))
+  const withUs: "declared" | "row_flag" | null = flag ? "row_flag" : opts.declaredPastClients === true ? "declared" : null
+  if (!withUs) return { kind: "none" }
+  // "assigned to the importing agent" (owner ruling 1/8): a past client is an AGENT's — an import with no importing agent (a lead
+  // desk seat with no agents row) keeps the row and flags it; nobody is guessed as the agent who closed.
+  if (opts.importingAgent === false) return { kind: "flag", withUs, reason: "no importing agent to keep this past client (the import was run by a seat with no agent record)" }
+  const date = cells.find((c) => ROW_CLOSING_DATE_KEYS.includes(c.key) && parseImportClosingDate(c.text, now) !== null)
+  if (!date) {
+    const bad = cells.find((c) => ROW_CLOSING_DATE_KEYS.includes(c.key))
+    return {
+      kind: "flag", withUs,
+      reason: bad
+        ? `the closing date (${bad.label}=${bad.text}) is not a usable date, or is in the future`
+        : "no closing date on the row (a Close / Closing / Sold / Sale / Settlement Date column)",
+    }
+  }
+  const named = cells.find((c) => ROW_PRIOR_BROKERAGE_KEYS.includes(c.key))?.text ?? String(opts.declaredPriorBrokerage ?? "").trim()
+  return {
+    kind: "evidence",
+    closedOn: parseImportClosingDate(date.text, now) as string,
+    side: importRowSide(cells),
+    priorBrokerage: named ? named.slice(0, 120) : null,
+    withUs,
+    evidence: `${flag ? `${flag.label}=${flag.text}` : "Declared your past clients"}; ${date.label}=${date.text}`,
+  }
+}
+
+// TOMBSTONE (lane FX-C, orphan doctrine §1 — the functionality lives elsewhere): `importRowCloseEvidence(row, now, opts)` was the
+// evidence-string half of the import row's close reading; once the importer called the verdict itself it had no product caller.
+// Survivor: importRowPriorCloseVerdict (lib/contact-types.ts:709) — `kind === "evidence"` carries the same sentence in `.evidence`
+// ("Past Client=Yes; Close Date=2024-05-01"), and importRowCloseUnproven below asks it directly.
+
+/**
+ * PURE — what the row SAYS about past deals that is NOT evidence of business with us (preserve and flag, §4): a public-record
+ * purchase / last-sale date, a production count, a with-us signal with no usable closing date, a closing date with no with-us
+ * signal, or a closing date that does not parse / is in the future. Returns a sentence for the row's note, or null when there is
+ * nothing.
+ */
+export function importRowCloseUnproven(row: Record<string, unknown> | null | undefined, now: Date = new Date(), opts: { declaredPastClients?: boolean } = {}): string | null {
+  if (importRowPriorCloseVerdict(row, { now, declaredPastClients: opts.declaredPastClients }).kind === "evidence") return null
+  const declared = opts.declaredPastClients === true
   const cells = importRowCells(row)
   const seen: string[] = []
   for (const c of cells) {
     if (ROW_PUBLIC_RECORD_DATE_KEYS.includes(c.key)) seen.push(`${c.label}=${c.text} (a sale on public record, not a deal with you)`)
     else if (ROW_PRODUCTION_COUNT_KEYS.includes(c.key) && Number(c.text.replace(/[^0-9.]/g, "")) > 0) seen.push(`${c.label}=${c.text} (someone's own production, not a deal with you)`)
-    else if (ROW_CLOSING_DATE_KEYS.includes(c.key)) seen.push(parseImportClosingDate(c.text, now) ? `${c.label}=${c.text} (no Past Client / Bought With Us / Sold With Us flag on the row)` : `${c.label}=${c.text} (not a usable date, or in the future)`)
+    else if (ROW_CLOSING_DATE_KEYS.includes(c.key)) seen.push(parseImportClosingDate(c.text, now) ? `${c.label}=${c.text} (no Past Client / Bought With Us / Sold With Us flag on the row, and the import was not declared your past clients)` : `${c.label}=${c.text} (not a usable date, or in the future)`)
     else if (ROW_WITH_US_FLAG_KEYS.includes(c.key) && ROW_YES_RE.test(c.text)) seen.push(`${c.label}=${c.text} (no usable closing date on the row)`)
   }
+  if (declared && !cells.some((c) => ROW_CLOSING_DATE_KEYS.includes(c.key) || (ROW_WITH_US_FLAG_KEYS.includes(c.key) && ROW_YES_RE.test(c.text)))) seen.push("declared your past client, but the row has no closing date")
   return seen.length ? `Not taken as business with you — kept for review: ${seen.join("; ")}.` : null
 }
 

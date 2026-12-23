@@ -262,6 +262,19 @@ export default function ReferralsPage() {
             setNotice(r.error ?? "Choose the vendor category.")
             return
           }
+          // Lane FX-C: a vendor with this partner's name already exists — OFFERED, never linked without this confirmation.
+          if (!r.success && r.linkOffer) {
+            const offer = r.linkOffer
+            if (!window.confirm(`A vendor named "${offer.vendorName}" is already in your directory.\n\nLink ${partner.partner_name} to that vendor? No new vendor is created.`)) { setNotice(r.error ?? "Nothing was created."); return }
+            promotePartnerToVendor({ partnerId: partner.id, linkVendorId: offer.vendorId })
+              .then((l) => {
+                if (!l.success) { setError(l.error ?? "The partner was not linked."); return }
+                setNotice(`${partner.partner_name} is linked to the vendor "${offer.vendorName}" — no second vendor was created.`)
+                reload()
+              })
+              .catch((e: unknown) => setError(e instanceof Error ? e.message : "The partner was not linked"))
+            return
+          }
           if (!r.success) { setError(r.error ?? "The vendor was not created."); if (r.alreadyLinked) reload(); return }
           setVendorChoices(null); setVendorCategory("")
           setNotice(`${partner.partner_name} is now a vendor on your bench — it goes through the same verification as any vendor you add.${r.warning ? ` ${r.warning}` : ""}`)
