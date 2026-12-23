@@ -47,6 +47,23 @@ async function agentBooksInReach(svc: ReturnType<typeof createServiceClient>, ct
   const r = await assertOverseesAgentWork(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId }, "agent's books")
   return r.ok
 }
+/** Lane AU follow-up (wave 159 Dec 23 — architectural law 4): an export is not an approval, but a MACHINE never pulls the tenant's
+ *  books. The seat type alone admitted a machine row typed as a broker; the session's OWN row is read and asked the ONE machine
+ *  predicate (lib/platform/platform-staff-roster.ts isMachineActorSeat — either identity column), and a seat any tenant names as its
+ *  AI ISA is a machine too. A read that cannot run refuses (fail closed). True = refuse. */
+async function machineSeatRefused(svc: ReturnType<typeof createServiceClient>, userId: string): Promise<boolean> {
+  const { isMachineActorSeat } = await import("@/lib/platform/platform-staff-roster")
+  const [{ data: seat, error: seatErr }, { data: named, error: namedErr }] = await Promise.all([
+    svc.from("users").select("user_type, platform_role").eq("id", userId).maybeSingle(),
+    svc.from("brokerages").select("id").eq("ai_isa_system_user_id", userId).limit(1),
+  ])
+  if (seatErr || namedErr || !seat) {
+    console.error("[financials export] the exporting seat could not be read — refused:", seatErr?.message ?? namedErr?.message ?? "no seat row")
+    return true
+  }
+  const s = seat as { user_type?: string | null; platform_role?: string | null }
+  return isMachineActorSeat(s.user_type, s.platform_role) || ((named ?? []) as unknown[]).length > 0
+}
 /** The WHOLE brokerage's books (its P&L): a tenant-wide books seat only — the office-billing rule asked of the tenant account. */
 async function tenantBooksInReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string | null; userType: string }): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!ctx.brokerageId) return { ok: false, error: "Unauthorized" }
@@ -408,6 +425,7 @@ export async function exportCommissionsCSV(agentId: string) {
 
   const supabase = await createClient()
   const svc = createServiceClient()
+  if (await machineSeatRefused(svc, ctx.userId)) return { success: false, error: "Forbidden" }
 
   // Caller may export their own commissions, or an admin/broker can export
   // for any agent within their brokerage.
@@ -532,6 +550,7 @@ export async function exportExpensesCSV(agentId: string) {
 
   const supabase = await createClient()
   const svc = createServiceClient()
+  if (await machineSeatRefused(svc, ctx.userId)) return { success: false, error: "Forbidden" }
 
   // Caller may export their OWN expenses, or a brokerage admin/owner may export
   // for any agent within their OWN brokerage.

@@ -131,6 +131,8 @@ export interface PlaceOutboundParams {
   managerKey?: ManagerKey | null
   /** A human approved this call (approval queue) — bypasses the autonomy gate. */
   humanApproved?: boolean
+  /** 'conversation' only when the AI returns a call the person asked for (lib/voice/outbound-call-gates.ts channelPurpose). */
+  channelPurpose?: "conversation" | null
   /** ACTION LEDGER context (wave 98, lib/kernel/action-ledger.ts) — same shape as
    *  DispatchActorContext.ledger. Every dial is recorded whether or not this is set; set it to
    *  say WHY and to make the dial at-most-once per `cycle`. */
@@ -219,6 +221,7 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
     systemSource: params.systemSource,
     managerKey: params.managerKey ?? null,
     humanApproved: params.humanApproved,
+    channelPurpose: params.channelPurpose ?? null,
   })
   if (refusal) return refusal
 

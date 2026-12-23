@@ -46,7 +46,7 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | OBSERVE (triggers) | `dispatchDueCrons` @ lib/kernel/cron-dispatch.ts:429 · `emitKernelEvent` @ lib/kernel/emit.ts:155 · `publishManagerSignal` @ lib/kernel/manager-signals.ts:71 · `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:340 |
 | IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3728 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
 | BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3713 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
-| CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:108 · `approverFor` @ lib/kernel/approval-authority.ts:137 |
+| CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:108 · `approverFor` @ lib/kernel/approval-authority.ts:138 |
 | COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1897 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
 | EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:430 · `dispatchSms` @ lib/providers/dispatch.ts:431 · `callConnector` @ lib/agentic-os/connector-gateway.ts:312 |
 | VERIFY · LEDGER · READER | `withActionLedger` @ lib/kernel/action-ledger.ts:660 · `ledgerToolCall` @ lib/kernel/action-ledger.ts:756 |
@@ -56,16 +56,16 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 
 | plane | rows | working | partial | missing |
 |---|---|---|---|---|
-| P1 platform · billing · metering | 818 | 800 | 0 | 4 |
+| P1 platform · billing · metering | 821 | 803 | 0 | 4 |
 | P2 tenant provisioning · seats · offices · websites | 394 | 381 | 0 | 3 |
 | P3 command center · NL / voice · tasks · approvals | 776 | 760 | 0 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 535 | 515 | 0 | 17 |
 | P5 prospects · contacts · portal · conversation | 930 | 912 | 0 | 7 |
-| P6 marketing · content · channels · ads | 1022 | 1009 | 0 | 2 |
+| P6 marketing · content · channels · ads | 1024 | 1011 | 0 | 2 |
 | P7 listings · shopping agent · MLS / IDX | 555 | 551 | 0 | 2 |
 | P8 offers · transactions · documents · closing | 1003 | 994 | 0 | 1 |
 | P9 commission · settlement · brokerage finance | 528 | 519 | 0 | 6 |
-| P10 recruiting · gamification · support · ops | 1040 | 1012 | 0 | 7 |
+| P10 recruiting · gamification · support · ops | 1042 | 1014 | 0 | 7 |
 
 Unclassified rows (no plane matcher): 233.
 
@@ -92,7 +92,7 @@ Unclassified rows (no plane matcher): 233.
 | Shopping Agent / property search | 28 | 27 | 0 | 0 | `kernel_event:buyer_search_configured` @ lib/kernel/event-reactor.ts:260 |
 | Market Twin / intelligence graph | 56 | 54 | 0 | 0 | `server_action:app/actions/admin/brokerage-intelligence-doors.ts#seedFarmTerritoriesFromServiceAreaAction` @ app/actions/admin/brokerage-intelligence-doors.ts:39 |
 | Content-topic pool | 107 | 107 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
-| Brand / asset studio | 319 | 317 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
+| Brand / asset studio | 321 | 319 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
 | Paid advertising | 170 | 168 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
 | Outbound channels | 1164 | 1140 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
 | Campaign bundles / Refurbish / Omnipresence | 70 | 70 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
@@ -151,7 +151,7 @@ Unclassified rows (no plane matcher): 233.
 
 Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 0h → ok · 11.9h → ok · 12h → due · 23.9h → due · 24h → breached · 48h → breached; the per-kind rail breaches at 48h. A breach ESCALATES to a person; it never fires the held action.
 
-Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:739 → `checkSuppression` @ lib/providers/dispatch.ts:929 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:959 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1094 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1463 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2307.
+Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:744 → `checkSuppression` @ lib/providers/dispatch.ts:934 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:964 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1099 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1468 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2312.
 
 Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 75 rows hold for a human approver on the path; 2145 rows are decided by the signed-in person.
 

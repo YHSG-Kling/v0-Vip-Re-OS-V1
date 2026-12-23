@@ -476,7 +476,7 @@ async function autonomyGate(args: {
   leadId?: string | null
   userId?: string | null
   channelPurpose?: string | null
-}, channel?: "email" | "sms" | "direct_mail" | "video" | "portal" | "voice_drop"): Promise<DispatchResult | null> {
+}, channel?: "email" | "sms" | "direct_mail" | "video" | "portal" | "voice_drop" | "ai_call"): Promise<DispatchResult | null> {
   // Explicit managerKey wins; otherwise infer the owning manager from the systemSource so
   // existing autonomous senders are governed without rewiring. No manager ⇒ not gated.
   const managerKey = managerForDispatch(args.managerKey, args.systemSource)
@@ -571,7 +571,7 @@ async function autonomyGate(args: {
  */
 // QA-19 (round QZ, lane AU): and the AI ISA's VOICE DROP (lib/voicedrop/orchestrate-voicedrop-send.ts) — the same grant rule and
 // the same daily cap (the receipt the gate writes counts it), so no machine channel to a client sits outside the grant.
-export async function autonomyHoldFor(args: Parameters<typeof autonomyGate>[0], channel: "portal" | "voice_drop"): Promise<DispatchResult | null> {
+export async function autonomyHoldFor(args: Parameters<typeof autonomyGate>[0], channel: "portal" | "voice_drop" | "ai_call"): Promise<DispatchResult | null> {
   return autonomyGate(args, channel)
 }
 
