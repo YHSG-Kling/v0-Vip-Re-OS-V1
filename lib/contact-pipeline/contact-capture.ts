@@ -15,7 +15,7 @@ import { mergeIdentityFields } from '@/lib/data-steward/field-steward'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
 import { recruitContactRefusal } from '@/lib/recruiting/stale-recruit-policy'
 // WAVE 159 (lane 159T, OC-14/OC-16): THE ONE contact-type mapping (pure) — four types, persona, tags, never a vendor/recruit.
-import { classifyContactType, lifetimeTypeWriteVerdict, canonicalContactType, LIFETIME_CUSTOMER_TYPE, PARTNER_ROUTED_TAGS, sphereTagWriteVerdict, relationshipPartnerType, SPHERE_AGENT_YOU_KNOW_NOTE, type SphereTagWriteVerdict } from '@/lib/contact-types'
+import { classifyContactType, lifetimeTypeWriteVerdict, canonicalContactType, LIFETIME_CUSTOMER_TYPE, IMPORTED_PRIOR_CLOSE_METADATA_KEY, PARTNER_ROUTED_TAGS, sphereTagWriteVerdict, relationshipPartnerType, SPHERE_AGENT_YOU_KNOW_NOTE, type SphereTagWriteVerdict } from '@/lib/contact-types'
 // PURE — no server-only, no SCHEMA_SNAPSHOT at module scope (see that file's
 // own header note) — safe as a static import into this shared pipeline file.
 import { localeToElevenLabsLanguage } from '@/lib/video/multilingual-reel'
@@ -152,6 +152,23 @@ export interface CaptureContactParams {
    * sphere ask carrying it is kept as a contact, flagged for lifetime review. A claim — it never sets a type.
    */
   businessEvidence?: string | null
+  /**
+   * Wave 159 Dec 23 (lane FX-C — owner ruling 1/8, "that would be a contact type lifetime customer"): an IMPORTED PRIOR CLOSE —
+   * the import's pure core (lib/contact-types.ts importRowPriorCloseVerdict 'evidence') found a with-us signal and a usable closing
+   * date. THE SECOND LIFETIME EVIDENCE KIND: lifetimeTypeWriteVerdict re-validates closedOn and admits lifetime_customer for an
+   * untyped / lifetime ask (an explicit buyer / seller / both cell keeps its own type). The provenance lands in contacts.metadata
+   * (IMPORTED_PRIOR_CLOSE_METADATA_KEY, fill-if-empty). Never a transactions row, never the verified-close stamp
+   * (lifecycle_state), never consent. Only the import passes it.
+   */
+  importedPriorClose?: {
+    importId: string
+    importerAgentId: string | null
+    closedOn: string
+    side: 'buyer' | 'seller' | 'both' | null
+    priorBrokerage: string | null
+    withUs: 'declared' | 'row_flag'
+    evidence: string
+  } | null
   lead_temperature?: string | null
   lender_status?: string | null
   preferred_channel?: 'phone' | 'email' | 'sms' | null
@@ -554,7 +571,26 @@ export async function captureContact(
   // unset ("Type not set" — never a guessed buyer), LIFETIME_REVIEW_TAG flags it for a person on a new row, and the reason
   // rides the notes on a create and on a merge (the merge fills an empty type only, so it can no longer fill this one).
   // A relationship spelling ("friend", "sphere", "agent") already lands as a TAG with no type above — it never reaches here.
-  const lifetimeAsk = lifetimeTypeWriteVerdict({ requested: typing.type, current: null, tags: typing.tags })
+  // Lane FX-C (owner ruling 1/8): an IMPORTED PRIOR CLOSE is the second evidence kind — an untyped (or lifetime) ask carrying one
+  // is asked as lifetime_customer and the gate re-validates the date. An explicit buyer / seller / both keeps its own type.
+  const priorClose = params.importedPriorClose ?? null
+  const requestedType = priorClose && (typing.type === null || typing.type === LIFETIME_CUSTOMER_TYPE) ? LIFETIME_CUSTOMER_TYPE : typing.type
+  const lifetimeAsk = lifetimeTypeWriteVerdict({ requested: requestedType, current: null, tags: typing.tags, importedPriorClose: priorClose })
+  if (priorClose && lifetimeAsk.type === LIFETIME_CUSTOMER_TYPE) {
+    params = {
+      ...params,
+      metadata: {
+        ...(params.metadata ?? {}),
+        [IMPORTED_PRIOR_CLOSE_METADATA_KEY]: {
+          import_id: priorClose.importId, importer_agent_id: priorClose.importerAgentId, closed_on: priorClose.closedOn,
+          side: priorClose.side, prior_brokerage: priorClose.priorBrokerage, with_us: priorClose.withUs, evidence: priorClose.evidence,
+          recorded_at: new Date().toISOString(),
+          // Said on the row, so no reader mistakes it for this brokerage's deal: no transactions row, no production, no consent.
+          not_a_transaction_of_this_brokerage: true,
+        },
+      },
+    }
+  }
   // `let`: the sphere rule below (lane SP) may narrow the relationship tags a contact may carry.
   let typeTags = lifetimeAsk.declined ? [...typing.tags, lifetimeAsk.declined.tag] : typing.tags
   const askedTypeSpelling = params.contact_type ?? null

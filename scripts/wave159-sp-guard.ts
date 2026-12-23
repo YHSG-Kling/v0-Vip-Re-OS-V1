@@ -183,13 +183,19 @@ async function main() {
   const vStamp = ct.sphereTagWriteVerdict({ tags: friend, current: { contact_type: null, lifecycle_state: "lifetime_customer" } })
   const vStored = ct.sphereTagWriteVerdict({ tags: friend, current: { contact_type: "lifetime_customer", lifecycle_state: null } })
   check("POSITIVE — a recorded closed deal, the verified-close stamp, or a stored lifetime type each admits the 'sphere' tag on a contact (no partner filed)",
-    [vDeal, vStamp, vStored].every((v) => v.contact && v.contactTags.includes("sphere") && v.partner === null && !v.lifetimeReview), { vDeal, vStamp, vStored })
-  const vRow = ct.sphereTagWriteVerdict({ tags: friend, rowStatesClose: "Close Date=2024-05-01" })
-  check("POSITIVE — an import row's OWN close evidence keeps the person a contact with the tag, flagged for lifetime review (the row's word is a claim)",
-    vRow.contact && vRow.contactTags.includes("sphere") && vRow.partner === null && vRow.lifetimeReview && /Close Date=2024-05-01/.test(vRow.reason ?? ""), vRow)
+    [vDeal, vStamp, vStored].every((v) => v.contact && v.contactTags.includes("sphere") && v.partner === null), { vDeal, vStamp, vStored })
+  // PIN MOVED (lane FX-C — owner ruling 1/8, "that would be a contact type lifetime customer"). OLD RULE: the row evidence was a
+  // CLAIM, flagged `lifetimeReview` until a recorded close. NEW RULE: the evidence importRowCloseEvidence returns (a with-us signal AND
+  // a usable closing date) is an IMPORTED PRIOR CLOSE — lifetime evidence (lifetimeTypeWriteVerdict importedPriorClose), so the
+  // verdict carries no review field at all (tombstone in lib/contact-types.ts). Regression control: the reason no longer says it waits.
+  const vRow = ct.sphereTagWriteVerdict({ tags: friend, rowStatesClose: "Past Client=Yes; Close Date=2024-05-01" })
+  check("POSITIVE (PIN MOVED, FX-C) — an import row's imported prior close keeps the person a contact with the tag, the evidence named, no review flag",
+    vRow.contact && vRow.contactTags.includes("sphere") && vRow.partner === null && !("lifetimeReview" in vRow) && /Close Date=2024-05-01/.test(vRow.reason ?? "") && /imported prior close/.test(vRow.reason ?? ""), vRow)
+  check("REGRESSION CONTROL (FX-C) — the old reason ('Lifetime Customer waits for a recorded closed transaction') is not what the verdict says for row evidence",
+    !/waits for a recorded closed transaction/.test(vRow.reason ?? ""), vRow.reason)
   const vTyped = ct.sphereTagWriteVerdict({ tags: friend, current: { contact_type: "buyer", lifecycle_state: "new" }, closedDeals: 0 })
   check("a typed contact mid-deal (a buyer, no close) STAYS a contact — the label demotes nobody — but the tag waits; the relationship is filed as a partner",
-    vTyped.contact && !vTyped.contactTags.includes("sphere") && vTyped.partner?.kind === "sphere" && !vTyped.lifetimeReview, vTyped)
+    vTyped.contact && !vTyped.contactTags.includes("sphere") && vTyped.partner?.kind === "sphere", vTyped)
   const rp = ct.classifyContactType("referral_partner").tags
   const vRp = ct.sphereTagWriteVerdict({ tags: rp }), vRpBiz = ct.sphereTagWriteVerdict({ tags: rp, closedDeals: 2 })
   check("'referral_partner' always files the partner (no agreement invented) and NEVER lands on a contact — not even with business",
@@ -230,8 +236,9 @@ async function main() {
   check("REGRESSION CONTROL — each row the OLD rule accepted (a lone close date, a closings count, a lone past-client flag, a sale date) is now refused, and the new rule still accepts the row that proves it",
     [{ "Close Date": "2024-05-01" }, { Closings: "2" }, { "Past Client": "Yes" }, { sold_date: "3/1/2021" }].every((r) => ev(r) === null) && ev({ "Past Client": "Yes", "Close Date": "2024-05-01" }) !== null)
   const vPartnerRow = ct.sphereTagWriteVerdict({ tags: ["referral_partner"], rowStatesClose: "Past Client=Yes; Close Date=2024-05-01" })
-  check("NEVER FOR A PARTNER ROW: a referral-partner ask carrying a row claim stays a PARTNER — not a contact, no lifetime review",
-    vPartnerRow.contact === false && vPartnerRow.partner?.kind === "referral_partner" && vPartnerRow.lifetimeReview === false, vPartnerRow)
+  check("NEVER FOR A PARTNER ROW: a referral-partner ask carrying a row claim stays a PARTNER — not a contact; the core reads nothing for it",
+    vPartnerRow.contact === false && vPartnerRow.partner?.kind === "referral_partner"
+    && ct.importRowPriorCloseVerdict({ "Past Client": "Yes", "Close Date": "2024-05-01" }, { partnerRow: true, now: new Date("2026-12-22T12:00:00Z") }).kind === "none", vPartnerRow)
   const rv = CHECK_VOCABULARIES.referral_partners ?? {} as Record<string, string[]>
   // Lane FX-B — PIN MOVED: the sphere is the KIND partner_type 'sphere' (m1591, applied live), written with agreement 'informal'.
   check("the vocabulary the route files under is the LIVE CHECK's (generated cache): the KIND 'sphere' (m1591) and the agreement it is written with ('informal'), types 'other' and 'real_estate_agent'",
@@ -1185,8 +1192,10 @@ async function main() {
     routeAt > 0 && fastAt > routeAt && insertAt > routeAt && /&& !relationshipAsk/.test(capSrc), { routeAt, fastAt, insertAt })
   // E7: every relationship-capable door handles the routed code.
   const imp = code("app/actions/lead-import/import-actions.ts"), crmSrc = code("lib/kernel/crm.ts")
+  // PIN MOVED (lane FX-C, owner ruling 1/8): the row's evidence is read by THE import's pure core, importRowPriorCloseVerdict (whose
+  // evidence side importRowCloseEvidence is), for every row — no longer importRowCloseEvidence(r) on sphere rows only.
   check("the import passes the row's own close evidence and COUNTS a routed row (partnersFiled), never as a failure",
-    /businessEvidence:\s*rowCloseEvidence/.test(imp) && /importRowCloseEvidence\(r\)/.test(imp) && /code === CAPTURE_ROUTED_TO_PARTNER\)\s*\{\s*partnersFiled\+\+/.test(imp) && /partners_filed:\s*partnersFiled/.test(imp))
+    /businessEvidence:\s*rowCloseEvidence/.test(imp) && /importRowPriorCloseVerdict\(r,/.test(imp) && /rowCloseEvidence = prior\.kind === 'evidence' \? prior\.evidence : null/.test(imp) && /code === CAPTURE_ROUTED_TO_PARTNER\)\s*\{\s*partnersFiled\+\+/.test(imp) && /partners_filed:\s*partnersFiled/.test(imp))
   check("…and keeps lane RF's referral-partner relay (referred-person-guard's pin) — the partner lands in the store through the same door",
     /referral\.role === 'partner' \? 'referral_partner'/.test(imp))
   check("the staff add (crm.ts) answers the routed code in words", /code === CAPTURE_ROUTED_TO_PARTNER\)\s*\{\s*return \{ success: false/.test(crmSrc))

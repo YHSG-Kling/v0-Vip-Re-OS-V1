@@ -315,6 +315,71 @@ async function main() {
     check("REGRESSION CONTROL — lane CT's lifetime filter (type OR 'sphere' tag) counts 7 on this fixture: the over-count this lane removes", ctOld === 7 && ctOld !== lifeF.length, ctOld)
   }
 
+  // ─── I. an imported prior close is lifetime evidence (lane FX-C — owner ruling 1/8) ─────────────────────────────────
+  console.log("\n[I · lane FX-C — \"that would be a contact type lifetime customer\": an IMPORTED PRIOR CLOSE (the import's pure core + the one door)]")
+  {
+    const NOW = new Date("2026-12-23T12:00:00Z")
+    const core = (r: Record<string, unknown>, o: Record<string, unknown> = {}) => ct.importRowPriorCloseVerdict(r, { now: NOW, ...o } as never)
+    // 1. THE DECLARATION is the with-us signal for every row.
+    const dec = core({ "Close Date": "2023-04-10", Side: "Seller" }, { declaredPastClients: true, declaredPriorBrokerage: "Old Realty" })
+    check("POSITIVE — declared past clients + a closing date → evidence: closedOn, the side the column gives, the prior brokerage named",
+      dec.kind === "evidence" && dec.closedOn === "2023-04-10" && dec.side === "seller" && dec.priorBrokerage === "Old Realty" && dec.withUs === "declared", dec)
+    check("NEGATIVE — the SAME row without the declaration (no with-us signal) is nothing: no date column counts",
+      core({ "Close Date": "2023-04-10", Side: "Seller" }).kind === "none")
+    // 2. a sold / sale / settlement column counts BESIDE a with-us signal; public record never.
+    check("POSITIVE — beside a with-us signal the date may sit in a Sold / Sale / Settlement Date column; a per-row Bought With Us flag counts and sets the side",
+      ["Sold Date", "Sale Date", "Settlement Date", "Closing Date"].every((k) => core({ [k]: "5/1/2021" }, { declaredPastClients: true }).kind === "evidence")
+      && (() => { const v = core({ "Bought With Us": "yes", "Settlement Date": "2020-02-02" }); return v.kind === "evidence" && v.side === "buyer" && v.withUs === "row_flag" })())
+    check("NEGATIVE — a public-record Purchase Date / Last Sale Date and a production count are never evidence, not even declared (flagged: no closing date)",
+      ["Purchase Date", "Last Sale Date"].every((k) => core({ [k]: "2020-02-02" }, { declaredPastClients: true }).kind === "flag")
+      && core({ Closings: "12" }, { declaredPastClients: true }).kind === "flag" && core({ "Purchase Date": "2020-02-02", Closings: "3" }).kind === "none")
+    // 3. preserve and flag — a missing, unparseable or future date; a partner row never; no importing agent.
+    const fut = core({ "Close Date": "2027-03-01" }, { declaredPastClients: true }), bad = core({ "Past Client": "Yes", "Close Date": "spring 2020" }), none = core({ "Past Client": "Yes" })
+    check("FLAG — a with-us row with a FUTURE, UNPARSEABLE or MISSING closing date is kept and flagged with the reason, never evidence",
+      fut.kind === "flag" && /not a usable date, or is in the future/.test(fut.reason) && bad.kind === "flag" && none.kind === "flag" && /no closing date/.test(none.kind === "flag" ? none.reason : ""), { fut, bad, none })
+    check("NEVER — a referral PARTNER row (its closings are its own production) and an import with no importing agent",
+      core({ "Past Client": "Yes", "Close Date": "2024-05-01" }, { partnerRow: true }).kind === "none"
+      && core({ "Past Client": "Yes", "Close Date": "2024-05-01" }, { importingAgent: false }).kind === "flag")
+    check("POSITIVE CONTROL — the finder still recognises the row FX-B's pin accepts (row flag + close date), with the same evidence sentence",
+      ct.importRowCloseEvidence({ "Past Client": "Yes", "Close Date": "2024-05-01" }, NOW) === "Past Client=Yes; Close Date=2024-05-01"
+      && ct.importRowCloseEvidence({ "Close Date": "2024-05-01" }, NOW, { declaredPastClients: true }) === "Declared your past clients; Close Date=2024-05-01")
+    // 4. THE GATE — the second evidence kind.
+    const g = (o: Record<string, unknown>) => ct.lifetimeTypeWriteVerdict({ requested: "lifetime_customer", current: null, ...o } as never)
+    check("THE GATE POSITIVE — lifetimeTypeWriteVerdict admits Lifetime Customer on an imported prior close (re-validated date), even for a sphere-tagged ask",
+      g({ importedPriorClose: { closedOn: "2023-04-10" } }).type === "lifetime_customer" && g({ importedPriorClose: { closedOn: "2023-04-10" }, tags: ["sphere"] }).type === "lifetime_customer")
+    check("THE GATE NEGATIVE — a future / garbage closedOn, or none, admits nothing (declined, 'lifetime_review')",
+      g({ importedPriorClose: { closedOn: "2999-01-01" } }).type === null && g({ importedPriorClose: { closedOn: "soon" } }).type === null && g({}).declined?.tag === ct.LIFETIME_REVIEW_TAG)
+    // 5. THE ONE DOOR, driven: lifetime typed, assigned to the importing agent, provenance on metadata, no transaction, no consent.
+    const cap = await import("../lib/contact-pipeline/contact-capture")
+    const effects = { notify: (async () => {}) as never, portalInvite: async () => {}, welcome: async () => {}, welcomeVideo: async () => {}, enrich: async () => {} }
+    const svc = world()
+    G.__CV.svc = svc
+    const prior = { importId: "imp-1", importerAgentId: AGENT_A, closedOn: "2023-04-10", side: "seller", priorBrokerage: "Old Realty", withUs: "declared", evidence: "Declared your past clients; Close Date=2023-04-10" }
+    const rPc = await quiet(() => cap.captureContact({ brokerageId: A, ownerAgentId: AGENT_A, creatorUserId: "u-a1", source: "import", first_name: "Paula", last_name: "Past", email: "paula.past@example.test", contact_type: null, tcpa_consent: false, importedPriorClose: prior } as never, { client: svc, effects } as never))
+    const pc = rows(svc, "contacts").find((c) => c.id === rPc.contactId)
+    const prov = ((pc?.metadata ?? {}) as Record<string, any>)[ct.IMPORTED_PRIOR_CLOSE_METADATA_KEY]
+    check("DRIVEN POSITIVE — captureContact types the imported prior close lifetime_customer, assigned to the importing agent, sourced by them",
+      pc?.contact_type === "lifetime_customer" && pc?.agent_id === AGENT_A && pc?.source_agent_id === "u-a1", { type: pc?.contact_type, agent: pc?.agent_id, src: pc?.source_agent_id })
+    check("…with the provenance on contacts.metadata (import id, closed_on, side, prior brokerage) — and NOT the verified-close stamp, NO transactions row, NO consent",
+      prov?.import_id === "imp-1" && prov?.closed_on === "2023-04-10" && prov?.side === "seller" && prov?.prior_brokerage === "Old Realty" && prov?.not_a_transaction_of_this_brokerage === true
+      && (pc?.lifecycle_state ?? null) !== "lifetime_customer" && rows(svc, "transactions").length === 0 && pc?.tcpa_consent === false && rows(svc, "contact_consent_events").length === 0, { prov, state: pc?.lifecycle_state })
+    const rNo = await quiet(() => cap.captureContact({ brokerageId: A, ownerAgentId: AGENT_A, source: "import", first_name: "Nate", last_name: "Notyet", email: "nate.notyet@example.test", contact_type: "lifetime_customer", tcpa_consent: false, importedPriorClose: { ...prior, closedOn: "2999-01-01" } } as never, { client: svc, effects } as never))
+    const no = rows(svc, "contacts").find((c) => c.id === rNo.contactId)
+    check("DRIVEN NEGATIVE — the same door with a FUTURE closedOn lands UNSET, flagged 'lifetime_review', no provenance written",
+      (no?.contact_type ?? null) === null && (no?.tags ?? []).includes(ct.LIFETIME_REVIEW_TAG) && !((no?.metadata ?? {}) as Record<string, unknown>)[ct.IMPORTED_PRIOR_CLOSE_METADATA_KEY], { type: no?.contact_type, tags: no?.tags })
+    const rBuyer = await quiet(() => cap.captureContact({ brokerageId: A, ownerAgentId: AGENT_A, source: "import", first_name: "Bree", last_name: "Buying", email: "bree.buying@example.test", contact_type: "buyer", tcpa_consent: false, importedPriorClose: prior } as never, { client: svc, effects } as never))
+    check("CONTROL — an explicit buyer cell keeps its own type (the prior close types only an untyped / lifetime ask)",
+      rows(svc, "contacts").find((c) => c.id === rBuyer.contactId)?.contact_type === "buyer")
+    // 6. THE IMPORT ACTION is wired to the core (stripped source).
+    const imp = blankStrings(stripComments(readFileSync(join(ROOT, "app/actions/lead-import/import-actions.ts"), "utf8")))
+    const page = stripComments(readFileSync(join(ROOT, "app/dashboard/admin/import/page.tsx"), "utf8"))
+    check("CENSUS — the import action decides every row with importRowPriorCloseVerdict (declaration applied only for an agent's non-purchased list) and hands the evidence to captureContact as importedPriorClose; the page carries the ONE declaration",
+      /importRowPriorCloseVerdict\(\s*r\s*,/.test(imp) && /declaredPastClients\s*=\s*params\.pastClients\?\.declared\s*===\s*true\s*&&\s*!purchasedList\s*&&\s*!!importerAgentId/.test(imp)
+      && /importedPriorClose:\s*\{\s*importId:/.test(imp) && /These are my past clients — people I closed a sale or purchase with/.test(page) && /pastClients:\s*pastClients\s*\?/.test(page))
+    check("POSITIVE CONTROL — that census sees a declaration applied without the purchased-list / agent conditions",
+      !/declaredPastClients\s*=\s*params\.pastClients\?\.declared\s*===\s*true\s*&&\s*!purchasedList\s*&&\s*!!importerAgentId/.test("const declaredPastClients = params.pastClients?.declared === true"))
+  }
+
   // ─── H. census (stripped source) ────────────────────────────────────────────────
   console.log("\n[H · census — who may write lifetime, and the doors that ask for it]")
   {
