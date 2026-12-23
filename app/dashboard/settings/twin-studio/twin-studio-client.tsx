@@ -10,7 +10,7 @@ import { TwinCard } from "./components/twin-card"
 import { TwinWizard } from "./components/twin-wizard"
 import type { VoiceConsentWording } from "@/lib/did/contract"
 import { ApprovalQueue } from "./components/approval-queue"
-import type { TwinGrantVocabulary } from "./components/twin-grant-panel"
+import { OnCameraConsentStandalone, type TwinGrantVocabulary } from "./components/twin-grant-panel"
 
 interface Props {
   twins: Twin[]
@@ -22,9 +22,11 @@ interface Props {
   consentWording: VoiceConsentWording
   /** Wave 159 (Y8, DG-02): the twin grant vocabulary (lib/did/contract.ts), read by the server page and handed down. */
   grantVocabulary: TwinGrantVocabulary
+  /** Lane MD2d (P2-3): the agent's own on-camera consent (listMyTwins) — offered on its own when no twin card carries it. */
+  onCamera?: { state: "verified" | "withdrawn" | "missing" | "unknown"; withdrawnAt?: string } | null
 }
 
-export function TwinStudioClient({ twins, twinsError = null, pending, canApprove, consentWording, grantVocabulary }: Props) {
+export function TwinStudioClient({ twins, twinsError = null, pending, canApprove, consentWording, grantVocabulary, onCamera = null }: Props) {
   const [wizardOpen, setWizardOpen] = useState(false)
 
   // One primary action at a time: while there are no twins the empty state owns "Create your first twin";
@@ -42,7 +44,11 @@ export function TwinStudioClient({ twins, twinsError = null, pending, canApprove
       <p className="mt-1 text-muted-foreground">Refresh the page to try again. Nothing was changed.</p>
     </div>
   ) : twins.length === 0 ? (
-    <EmptyState onStart={() => setWizardOpen(true)} />
+    // No twin card to carry it: the agent's on-camera consent (a profile-photo presenter's) is offered on its own (lane MD2d, P2-3).
+    <div className="space-y-3">
+      <OnCameraConsentStandalone onCamera={onCamera} />
+      <EmptyState onStart={() => setWizardOpen(true)} />
+    </div>
   ) : (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
       {twins.map((twin) => (

@@ -163,11 +163,11 @@ function extractMarkers(messages: any[]): { contactIds: string[]; embedSessionId
 /** The open, fresh PORTAL live session the authenticated portal door minted for this contact (its tenant), or null. Z16 (wave
  *  159 round Z): its id and agent are returned too — the agent whose face the door opened is the one re-asked every turn, and the
  *  id is the row a withdrawn grant closes. */
-async function portalLiveSessionForContact(contactId: string): Promise<{ id: string; brokerageId: string; agentId: string | null } | null> {
+async function portalLiveSessionForContact(contactId: string): Promise<{ id: string; brokerageId: string; agentId: string | null; provider: string | null } | null> {
   const supabase = createServiceClient()
   const { data: row, error } = await supabase
     .from("live_agent_sessions")
-    .select("id, brokerage_id, agent_id, last_seen_at")
+    .select("id, brokerage_id, agent_id, last_seen_at, provider")
     .eq("contact_id", contactId)
     .eq("surface", "portal")
     .eq("status", "active")
@@ -177,7 +177,8 @@ async function portalLiveSessionForContact(contactId: string): Promise<{ id: str
   if (error || !row?.brokerage_id) return null
   const seen = new Date(String(row.last_seen_at ?? "")).getTime()
   if (!Number.isFinite(seen) || Date.now() - seen > STALE_AFTER_MS) return null
-  return { id: row.id as string, brokerageId: row.brokerage_id as string, agentId: (row.agent_id as string | null) ?? null }
+  // `provider` (lane MD2d, P1-1): a Simli session's face is made from the agent's photo — every turn then asks their on-camera consent.
+  return { id: row.id as string, brokerageId: row.brokerage_id as string, agentId: (row.agent_id as string | null) ?? null, provider: (row.provider as string | null) ?? null }
 }
 
 // ─── OpenAI-format SSE wrap — ONE writer for both deployments ─────────────────
@@ -584,7 +585,7 @@ export async function POST(request: NextRequest) {
   // R2C-02: a contact marker with no embed session is honoured only beside the server record the authenticated portal door
   // minted for that contact (an open, fresh portal live session). Its tenant is the session's.
   let sessionTenant: string | null = embedCtx?.brokerageId ?? null
-  let portalSession: { id: string; brokerageId: string; agentId: string | null } | null = null
+  let portalSession: { id: string; brokerageId: string; agentId: string | null; provider: string | null } | null = null
   if (!embedSessionId && markerContactId) {
     const portal = await portalLiveSessionForContact(markerContactId)
     if (!portal) return NextResponse.json({ error: "unresolvable session" }, { status: 403 })
@@ -617,10 +618,15 @@ export async function POST(request: NextRequest) {
   // WAVE 159 round Z (lane ZRA, A6): except a refusal that only says a record could not be READ right now (isSpeechReadUnavailable
   // — an ownership read, a consent or grant ledger read). That turn speaks nothing too, but the session stays OPEN: a transient
   // read error is not the owner's withdrawal, and ending the session for good on one punished the visitor for an outage.
+  // WAVE 159 Dec 23 round B (lane MD2d, P1-1): a SIMLI session shows a face made from the agent's photo, so every turn also asks
+  // the agent's on-camera consent (decideLiveAgentSpeech requireOnCameraConsent) — a withdrawal stops it at this boundary. Simli
+  // is read from the session's own record (the portal row's provider; the website session's face_render_provider stamp, written
+  // by app/api/embed/session) and from the Simli relay's turn marker — any one of them is enough.
+  const simliFace = portalSession?.provider === "simli" || embedCtx?.metadata?.face_render_provider === "simli" || body.speech_leg === "self_tts"
   const { decideLiveAgentSpeech, honestPromptForVoice, isSpeechReadUnavailable } = await import("@/lib/did/speech-route")
   const speech = embedCtx
-    ? await decideEmbedTurnSpeech(embedCtx, brokerageId)
-    : await decideLiveAgentSpeech(createServiceClient(), { agentId: portalSession?.agentId ?? agentId ?? null, tenantId: brokerageId, faceOfSessionTwin: true })
+    ? await decideEmbedTurnSpeech(embedCtx, brokerageId, { simliFace })
+    : await decideLiveAgentSpeech(createServiceClient(), { agentId: portalSession?.agentId ?? agentId ?? null, tenantId: brokerageId, faceOfSessionTwin: true, ...(simliFace ? { requireOnCameraConsent: true } : {}) })
   if (!speech.ok) {
     if (isSpeechReadUnavailable(speech.code)) return liveTurnHeldResponse(speech.code)
     return endLiveSessionOnRefusal({
@@ -811,18 +817,19 @@ function liveTurnHeldResponse(code: string): Response {
  * never satisfies; a twin that is gone refuses. A session with no twin named falls back to the agent's default twin, read by
  * decideLiveAgentSpeech itself (faceOfSessionTwin), never re-derived here.
  */
-async function decideEmbedTurnSpeech(embedCtx: EmbedContext, brokerageId: string) {
+async function decideEmbedTurnSpeech(embedCtx: EmbedContext, brokerageId: string, o: { simliFace?: boolean } = {}) {
   const svc = createServiceClient()
   const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
   const context = { channel: "website_embed" as const, domain: embedCtx.grantDomain, recipientClass: "public" as const }
+  const onCamera = o.simliFace ? { requireOnCameraConsent: true } : {}
   if (embedCtx.twinId) {
     const { data: twin, error } = await svc
       .from("agent_avatar_assets").select("agent_id, did_avatar_id, voice_id").eq("id", embedCtx.twinId).eq("brokerage_id", brokerageId).maybeSingle()
     if (error) return { ok: false as const, code: "voice_ownership_unreadable" as const, tenantMessage: "The live agent's twin couldn't be confirmed right now, so it said nothing this turn. Please try again in a moment." }
     if (!twin?.did_avatar_id) return { ok: false as const, code: "likeness_not_allowed" as const, tenantMessage: "This website chat's twin is no longer set up (it was removed or moved), so the live session stopped. Nothing more was spoken or charged." }
-    return decideLiveAgentSpeech(svc, { agentId: twin.agent_id ?? null, tenantId: brokerageId, voiceId: twin.voice_id ?? null, likenessId: twin.did_avatar_id, context })
+    return decideLiveAgentSpeech(svc, { agentId: twin.agent_id ?? null, tenantId: brokerageId, voiceId: twin.voice_id ?? null, likenessId: twin.did_avatar_id, context, ...onCamera })
   }
-  return decideLiveAgentSpeech(svc, { agentId: embedCtx.agentId, tenantId: brokerageId, context, faceOfSessionTwin: true })
+  return decideLiveAgentSpeech(svc, { agentId: embedCtx.agentId, tenantId: brokerageId, context, faceOfSessionTwin: true, ...onCamera })
 }
 
 /**

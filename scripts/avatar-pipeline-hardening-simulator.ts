@@ -1358,7 +1358,11 @@ function sideDoorSection() {
   //    D-ID submit, and got the realism-parity fixes dispatch.ts already had.
   const didIndex = readStripped("lib/did/index.ts")
   check("generateVideo() imports and calls requireConsentForVideoAvatarSource",
-    /await import\("\.\/avatar-consent-gate"\)/.test(didIndex) && /requireConsentForVideoAvatarSource\(svc, agentRecordId, avatarSrc\.sourceUrl, \{ speakerNamed: !!input\.agentUserId \}\)/.test(didIndex))
+    // Lane MD2d (P0-2): the call also names the session TENANT, so a photo that is any colleague's stored face is judged on that
+    // colleague's consent (the gate's tenantFaceOwners). The old call (speaker only) no longer satisfies this pin.
+    /await import\("\.\/avatar-consent-gate"\)/.test(didIndex) && /requireConsentForVideoAvatarSource\(svc, agentRecordId, avatarSrc\.sourceUrl, \{ speakerNamed: !!input\.agentUserId, tenantId: input\.brokerageId \|\| null \}\)/.test(didIndex))
+  check("REGRESSION CONTROL (lane MD2d): the speaker-only call shape — no tenant named — is no longer what generateVideo sends",
+    !/requireConsentForVideoAvatarSource\(svc, agentRecordId, avatarSrc\.sourceUrl, \{ speakerNamed: !!input\.agentUserId \}\)/.test(didIndex))
   check("...and the check runs BEFORE the D-ID submit (didPost call), not after",
     (() => {
       const gateIdx = didIndex.indexOf("requireConsentForVideoAvatarSource(svc")

@@ -247,6 +247,8 @@ export async function submitAvatarTrack(
     const presenter = await resolveAgentPresenterMedia(
       { agentUserId: args.agentUserId, brokerageId: args.brokerageId }, supabase,
     )
+    // A refused read is said as one (lane MD2d, P2-5) — never "this agent has no avatar".
+    if (presenter.unreadable) return { submitted: false, reason: `the agent's presenter could not be read (${presenter.unreadable}) — not sent to D-ID` }
     if (!presenter.canRender) return { submitted: false, reason: "no D-ID actor id or avatar source resolved for this agent" }
 
     // ── SUBMIT ──────────────────────────────────────────────────────────────

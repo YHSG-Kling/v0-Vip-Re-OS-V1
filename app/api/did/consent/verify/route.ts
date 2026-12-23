@@ -43,12 +43,19 @@ export async function POST(request: NextRequest) {
 
   // The consent row must belong to THIS agent — otherwise one agent could
   // verify against another's consent and inherit their avatar rights.
-  const { data: row } = await supabase.from("agent_did_consents")
-    .select("id, agent_id, status")
+  // revoked_at (lane MD2d, P2-4): a consent its owner WITHDREW (m1597) is never answered "verified" — a replay of its old
+  // consent_id used to be, because this read did not ask. A refused read refuses (it is never "not found", never "verified").
+  const { data: row, error: rowErr } = await supabase.from("agent_did_consents")
+    .select("id, agent_id, status, revoked_at")
     .eq("did_consent_id", body.consent_id)
     .maybeSingle()
+  if (rowErr) return NextResponse.json({ error: "Your consent could not be read right now. Please try again in a moment." }, { status: 503 })
   if (!row || row.agent_id !== agent.id) {
     return NextResponse.json({ error: "Consent not found" }, { status: 404 })
+  }
+  if (row.revoked_at) {
+    // WITHDRAWN: never re-verified, never answered verified. A new consent is a new recording (POST /api/did/consent).
+    return NextResponse.json({ error: "This consent was withdrawn, so it can't be verified again. Record a new consent in Twin Studio to use your face again.", status: "withdrawn" }, { status: 409 })
   }
   if (row.status === "verified") {
     // Already done. Idempotent rather than an error — a double-submit from a

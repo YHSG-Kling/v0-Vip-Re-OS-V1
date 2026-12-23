@@ -427,6 +427,10 @@ export type LikenessDecision = { ok: true; evidence: string } | {
   unreadable?: "ownership" | "consent"
 }
 
+/** Lane MD2d (P1-2): the refusal for a face whose owner withdrew the on-camera consent it was made under — said the same way by the
+ *  face judgment (resolveLikenessOwnership) and the Simli requirement (decideLiveAgentSpeech `requireOnCameraConsent`). */
+const ON_CAMERA_WITHDRAWN_REFUSAL = "The agent this avatar was made from withdrew their on-camera consent, so their face can't be used. Nothing was rendered or charged."
+
 /** PURE. A D-ID public gallery presenter ("public_…" / the platform's listed stock avatars) belongs to nobody here. */
 function isPublicPresenter(actorId: string): boolean {
   return /^public_/.test(actorId) || ASSISTANT_EXPRESSIVE_AVATARS.some((a) => a.avatarId === actorId)
@@ -483,6 +487,21 @@ export async function resolveLikenessOwnership(
     }
     if (a.speakerUserId && !owners.some((r) => r.user_id === a.speakerUserId)) {
       return { ok: false, tenantMessage: "That avatar belongs to another agent. A video can only show its own agent — choose that agent's avatar." }
+    }
+    // WAVE 159 Dec 23 round B (lane MD2d, P1-2 — owner ruling 24: a withdrawal "stops renders and sessions exactly as a twin
+    // withdrawal does"). Every D-ID avatar recorded for an agent was minted from THAT agent's own photo or video, under their
+    // on-camera consent (app/api/did/create-avatar asks it for both kinds — lib/did/contract.ts consentRequiredFor; the only
+    // writers of a D-ID id onto agent_avatar_assets / agent_voice_profiles are that door and its completion). So the consent
+    // is what licenses the avatar: once its owner WITHDRAWS it (agent_did_consents.revoked_at, m1597) the avatar is refused
+    // here, the ONE face judgment every render, D-ID submit, live door and per-turn check asks — whatever its grant says. A
+    // consent that cannot be READ refuses as a read (callers hold); an agent with no consent ever recorded (a pre-gate avatar)
+    // keeps the rules above (there is nothing recorded to withdraw — the pre-ledger rule, OI-Y8-1). A new consent recorded
+    // later licenses the avatars again. Read through lib/did/consent.ts readOnCameraConsent, never a second reader.
+    const { readOnCameraConsent } = await import("./consent")
+    for (const agentId of agentIds as string[]) {
+      const c = await readOnCameraConsent(svc, agentId)
+      if (c.state === "unreadable") return { ok: false, tenantMessage: "We couldn't confirm the on-camera consent behind that avatar, so nothing was rendered or charged. Please try again in a moment.", unreadable: "consent" }
+      if (c.state === "withdrawn") return { ok: false, tenantMessage: ON_CAMERA_WITHDRAWN_REFUSAL }
     }
   }
   if (ledger?.ok && ledger.granted) return { ok: true, evidence: ledger.evidence }
@@ -592,16 +611,38 @@ export async function decideLiveAgentSpeech(
      * there refuses: a session whose face can no longer be named cannot be proven allowed (fail closed).
      */
     faceOfSessionTwin?: boolean
+    /**
+     * WAVE 159 Dec 23 round B (lane MD2d, P1-1) — THE SESSION SHOWS A SIMLI FACE. A Simli face is made from the agent's own photo
+     * (lib/providers/simli/faces.ts ensureSimliFaceForAgent, minted only under the agent's VERIFIED on-camera consent), so that
+     * consent must still stand: checked at the mint, it was never checked again — a withdrawal landing while the session was minted
+     * (the teardown saw no row yet) left the face live until the session ended. With this set the agent's on-camera consent is
+     * read (lib/did/consent.ts readOnCameraConsent) and must be "verified": withdrawn or never recorded → likeness_not_allowed
+     * (the session ends); a read that cannot be made → voice_consent_unverifiable (held — a read is not a withdrawal). The doors
+     * set it on the Simli re-check after the row exists (confirmAfterRow); app/api/did/custom-llm sets it on every turn of a Simli
+     * session (its row's provider), so the next output boundary stops. No agent behind the session refuses (fail closed).
+     */
+    requireOnCameraConsent?: boolean
   },
 ): Promise<LiveAgentSpeechDecision> {
   const voice = await decideLiveAgentVoice(svc, a)
   if (!voice.ok) return voice
   const { speakerUserId, sessionLikenessId, ...decision } = voice
+  // THE ON-CAMERA REQUIREMENT (lane MD2d, P1-1) is asked LAST — after the voice and the face — so a read the face judgment could not
+  // make still HOLDS the turn (A6) instead of being overtaken by a terminal refusal; null = it stands (or was not asked).
+  const onCameraRefusal = async (): Promise<LiveAgentSpeechDecision | null> => {
+    if (!a.requireOnCameraConsent) return null
+    if (!a.agentId) return { ok: false, code: "likeness_not_allowed", tenantMessage: "This live face has no agent behind it to confirm their on-camera consent, so the session stopped. Nothing more was spoken or charged." }
+    const { readOnCameraConsent } = await import("./consent")
+    const onCamera = await readOnCameraConsent(svc, a.agentId)
+    if (onCamera.state === "unreadable") return { ok: false, code: "voice_consent_unverifiable", tenantMessage: "The live agent's on-camera consent couldn't be confirmed right now, so it said nothing. Please try again in a moment." }
+    if (onCamera.state !== "verified") return { ok: false, code: "likeness_not_allowed", tenantMessage: onCamera.state === "withdrawn" ? ON_CAMERA_WITHDRAWN_REFUSAL : "This live face was made from the agent's photo, and no on-camera consent of theirs is on file, so the session stopped. Nothing more was spoken or charged." }
+    return null
+  }
   const named = (a.likenessId ?? "").trim()
   const likenessId = named || (a.faceOfSessionTwin ? (sessionLikenessId ?? "").trim() : "")
   if (!likenessId) {
     if (a.faceOfSessionTwin && !named) return { ok: false, code: "likeness_not_allowed", tenantMessage: LIVE_FACE_UNNAMED_REFUSAL }
-    return decision
+    return (await onCameraRefusal()) ?? decision
   }
   const face = await resolveLikenessOwnership(svc, {
     actorId: likenessId, tenantId: a.tenantId, speakerUserId: speakerUserId ?? null,
@@ -610,7 +651,7 @@ export async function decideLiveAgentSpeech(
   // A6 (wave 159 round Z, lane ZRA): a face that could not be READ is said as a read-unavailable refusal (the live session keeps
   // its turn silent and stays open); a face that is not allowed stays likeness_not_allowed (the session ends).
   if (!face.ok) return { ok: false, code: face.unreadable === "ownership" ? "voice_ownership_unreadable" : face.unreadable === "consent" ? "voice_consent_unverifiable" : "likeness_not_allowed", tenantMessage: face.tenantMessage }
-  return decision
+  return (await onCameraRefusal()) ?? decision
 }
 
 /** Z16 (wave 159 round Z): the per-turn refusal when the session's face can no longer be named (its twin and voice profile are gone). */

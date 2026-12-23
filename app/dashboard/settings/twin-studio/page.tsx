@@ -45,11 +45,11 @@ import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 async function loadData() {
   const ctx = await resolveActingContext()
   if (!ctx.ok) {
-    return { ok: false as const, twins: [], twinsError: null, pending: [], canApprove: false }
+    return { ok: false as const, twins: [], twinsError: null, pending: [], canApprove: false, onCamera: null }
   }
   const canApprove = isAdminOrBroker({ user_type: ctx.userType })
 
-  const [{ twins, error: twinsError }, pendingRes, liveFaceRes] = await Promise.all([
+  const [{ twins, error: twinsError, onCamera }, pendingRes, liveFaceRes] = await Promise.all([
     listMyTwins(),
     canApprove ? listPendingApprovals() : Promise.resolve({ twins: [] }),
     // Lane 86H — the brokerage's live-avatar fail-over. The action runs its own tenant-admin
@@ -60,6 +60,7 @@ async function loadData() {
   return {
     ok: true as const,
     twins, twinsError: twinsError ?? null, // a refused read is said as such, never shown as "no twins yet"
+    onCamera: onCamera ?? null, // lane MD2d (P2-3): the agent's on-camera consent, offered even with no twin
     pending: pendingRes.twins,
     canApprove,
     userType: ctx.userType,
@@ -93,6 +94,7 @@ export default async function TwinStudioPage() {
           canApprove={data.canApprove}
           consentWording={VOICE_CONSENT_WORDING}
           grantVocabulary={GRANT_VOCABULARY}
+          onCamera={data.onCamera}
         />
       </Suspense>
 
