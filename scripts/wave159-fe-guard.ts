@@ -20,6 +20,7 @@
  *                "Free guides" lists guides only · a refused public-listing read is "try again", not a 404.
  *   I. SC3c      ONE public listing page: /listing/<key> redirects (query kept) to /listings/<id>, which carries the old
  *                page's extras behind its own gate; nothing draft, archived or unapproved comes through.
+ *   J/K. SC3d    a visitor's payment request spends nothing; the showing request rides the one consented intake.
  *
  * Red at base:  W159FE_ROOT=<the round-QZ base tree> NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fe-guard.ts
  * Run:          NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fe-guard.ts
@@ -46,9 +47,10 @@ const code = (f: string) => stripComments(raw(f))
 
 // ── the fake database (the action under test reads through it; nothing touches a real one) ──────────────────────────────
 type Row = Record<string, any>
-type Op = ["eq" | "neq" | "is" | "gte" | "lte" | "in", string, unknown]
+type Op = ["eq" | "neq" | "is" | "gte" | "lte" | "in" | "ilike", string, unknown]
 function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new Set()) {
   const reads: Array<{ table: string; filters: Op[] }> = []
+  const writes: Array<{ table: string; row: Row }> = []
   const from = (table: string) => {
     const filters: Op[] = []
     reads.push({ table, filters })
@@ -56,12 +58,13 @@ function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new
     const run = () => {
       if (refuse.has(table)) return { data: null, error: { message: `permission denied for table ${table}`, code: "42501" } }
       const rows = (tables[table] ?? []).filter((r) => filters.every(([op, col, v]) =>
-        op === "eq" ? r[col] === v : op === "neq" ? r[col] !== v : op === "is" ? (r[col] ?? null) === v : op === "gte" ? String(r[col]) >= String(v) : op === "lte" ? String(r[col]) <= String(v) : (v as unknown[]).includes(r[col])))
+        op === "eq" ? r[col] === v : op === "ilike" ? String(r[col] ?? "").toLowerCase().includes(String(v).replace(/%/g, "").toLowerCase()) : op === "neq" ? r[col] !== v : op === "is" ? (r[col] ?? null) === v : op === "gte" ? String(r[col]) >= String(v) : op === "lte" ? String(r[col]) <= String(v) : (v as unknown[]).includes(r[col])))
       if (single !== "none") return { data: rows[0] ?? null, error: single === "one" && !rows[0] ? { message: "no rows", code: "PGRST116" } : null }
       return { data: rows, error: null }
     }
     const b: any = {
       select: () => b, order: () => b, limit: () => b, or: () => b, not: () => b, range: () => b, filter: () => b,
+      ilike: (c: string, v: unknown) => { filters.push(["ilike", c, v]); return b },
       neq: (c: string, v: unknown) => { filters.push(["neq", c, v]); return b },
       is: (c: string, v: unknown) => { filters.push(["is", c, v]); return b },
       eq: (c: string, v: unknown) => { filters.push(["eq", c, v]); return b },
@@ -70,11 +73,14 @@ function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new
       in: (c: string, v: unknown[]) => { filters.push(["in", c, v]); return b },
       maybeSingle: () => { single = "maybe"; return Promise.resolve(run()) },
       single: () => { single = "one"; return Promise.resolve(run()) },
+      insert: (row: Row) => { writes.push({ table, row }); tables[table] = [...(tables[table] ?? []), { id: `new-${writes.length}`, ...row }]; filters.push(["eq", "id", `new-${writes.length}`]); return b },
+      update: (row: Row) => { writes.push({ table, row }); return b },
+      upsert: (row: Row) => { writes.push({ table, row }); return b },
       then: (res: any, rej: any) => Promise.resolve(run()).then(res, rej),
     }
     return b
   }
-  return { from, reads, rpc: async () => ({ data: null, error: null }), auth: { getUser: async () => ({ data: { user: null }, error: null }) } }
+  return { from, reads, writes, rpc: async () => ({ data: null, error: null }), auth: { getUser: async () => ({ data: { user: null }, error: null }) } }
 }
 
 // ── seams: modules load from ROOT; Next-only specifiers and server actions are stubbed, except the ONE action driven ────────
@@ -125,6 +131,12 @@ registerHooks({
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
     // Sections I: the REAL public listing actions, with the two fire-and-forget writers recorded instead of run.
     if (spec === "@/app/actions/listing-landing") return { url: dataUrl(`export * from "${realUrl("app/actions/listing-landing.ts")}?real"; export async function logLandingSession(p){ ${S}.sessions?.push(p) }; export async function incrementLandingPageViews(id){ ${S}.views?.push(id) }`), shortCircuit: true }
+    // Sections J / K: the paid rungs and the intake are counted, never run.
+    if (parent.includes("property-lookup-rail.ts") && spec === "@/lib/property/rentcast") return { url: dataUrl(`export async function getRentcastPropertyRecord(){ ${S}.paid.push('rentcast'); return null }; export async function searchRentcastSaleListings(){ ${S}.paid.push('rentcast-listings'); return { success: false, listings: [] } }; export async function peekRentcastPropertyRecord(a){ return ${S}.stored }`), shortCircuit: true }
+    if (parent.includes("property-lookup-rail.ts") && spec === "@/lib/property/address-lookup") return { url: dataUrl(`export async function lookupPropertyByAddress(){ ${S}.paid.push('public_records'); return null }; export async function lookupPropertyByAddressDetailed(){ ${S}.paid.push('public_records'); return null }`), shortCircuit: true }
+    if (parent.includes("calculators.ts") && spec === "@/lib/identity/get-agent-context") return { url: dataUrl(`export async function getAgentContext(){ return ${S}.seat }`), shortCircuit: true }
+    if (parent.includes("listing-landing.ts") && spec === "@/lib/contact-pipeline/contact-capture") return { url: dataUrl(`export * from "${realUrl("lib/contact-pipeline/contact-capture.ts")}?real"; export async function captureConsentedContact(i){ ${S}.intake.push(i); return { ok: true, contactId: 'contact-1' } }; export async function resolveConsentBrand(){ return 'Larkhaven Realty' }`), shortCircuit: true }
+    if (parent.includes("listing-landing.ts") && spec === "@/lib/kernel/emit") return { url: dataUrl(`export async function emitKernelEvent(e){ ${S}.events.push(e) }`), shortCircuit: true }
     const r = next(spec.startsWith("@/") ? alias(spec) : spec, ctx)
     if (parent.startsWith("data:") || String(r.url ?? "").includes("?real") || spec.includes("?real")) return r
     const url = String(r.url ?? "")
@@ -598,6 +610,77 @@ async function main() {
     const txt = LLMS.GET ? await quietly(async () => (await LLMS.GET()).text()) : ""
     check("I15 (red at base) — llms.txt calls a contact form a contact form, and a guide a guide",
       /Ask us\]\([^)]*\): Contact form from/.test(txt) && /First-home guide\]\([^)]*\): Free home-buying guide/.test(txt) && !/Free generic form/.test(txt), txt.match(/.*(Ask us|First-home).*/g))
+  }
+
+  section("J · the payment card: a visitor's request never reaches a paid provider")
+  {
+    const CALC = await load("app/actions/calculators.ts", "?real")
+    const L1 = "11111111-2222-4333-8444-555555555555"
+    const tables = () => ({ listings: [{ id: L1, brokerage_id: "b1", status: "active", deleted_at: null, address: "12 Marsh Hawk Lane", city: "Port Wren", state: "FL", zip: "32000", list_price: 389000, hoa_dues: 210 }], saved_properties: [] as Row[] })
+    const loan = { downPaymentPct: 20, ratePct: 6, termYears: 30, annualInsurance: 1800 }
+    const ask = async (seat: any, stored: any = null, more: Record<string, unknown> = {}) => {
+      G.__FE.db = fakeDb(tables()); G.__FE.paid = []; G.__FE.stored = stored; G.__FE.seat = seat
+      const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}
+      try { const r: any = await CALC.calculatePropertyPayment({ listingSlug: L1, loan: { ...loan, ...more } }); return { r, paid: [...G.__FE.paid], writes: G.__FE.db.writes.map((x: any) => x.table) } }
+      catch (x) { return { r: { threw: String((x as Error)?.message ?? x) } as any, paid: [...G.__FE.paid], writes: [] as string[] } }
+      finally { console.error = e; console.warn = w }
+    }
+    const nobody = { isAuthenticated: false, userId: "", brokerageId: null, userType: "" }
+    const staff = { isAuthenticated: true, userId: "u1", brokerageId: "b1", userType: "agent" }
+    const anon = await ask(nobody, null, { propertyTaxRatePct: 1 })
+    check("J1 NEGATIVE (red at base) — an anonymous payment request makes ZERO provider calls and writes no cost or usage row", !!anon.r?.success && anon.paid.length === 0 && anon.writes.length === 0, anon)
+    const outsider = await ask({ ...staff, brokerageId: "b2" }, null, { propertyTaxRatePct: 1 })
+    const portal = await ask({ ...staff, userType: "client" }, null, { propertyTaxRatePct: 1 })
+    check("J1 NEGATIVE (red at base) — nor does another brokerage's seat, or a signed-in client of this one", outsider.paid.length === 0 && portal.paid.length === 0 && !!portal.r?.success, { outsider: outsider.paid, portal: portal.paid })
+    check("J2 POSITIVE — stored facts render the figures: the listing's price and HOA, the visitor's entered loan and tax rate, each labelled",
+      anon.r?.price === 389000 && anon.r?.outcome?.ok === true && anon.r.outcome.lines.some((l: any) => Math.round(l.amount) === 210) && anon.r.outcome.assumptions.some((a: any) => a.basis === "property_record") && anon.r.outcome.assumptions.some((a: any) => a.basis === "you_entered"), anon.r?.outcome?.assumptions)
+    const billed = await ask(nobody, { annualPropertyTax: 4321, taxYear: 2025, hoaMonthly: null, assessedValue: 300000 })
+    check("J2 POSITIVE (red at base) — a STORED county record supplies the tax bill, still with no provider call", billed.r?.outcome?.ok === true && billed.r.facts?.annualPropertyTax === 4321 && billed.paid.length === 0, billed.r)
+    const bare = await ask(nobody)
+    check("J2 — with no tax bill on file the card asks for a rate (no invented figure), and calls nobody", bare.r?.outcome?.ok === false && bare.r.facts?.annualPropertyTax == null && bare.paid.length === 0, bare.r?.outcome)
+    check("J2 — and the card says so", /No property-tax bill is on file/.test(raw("app/components/listing-landing/PropertyPaymentCard.tsx")))
+    const worker = await ask(staff, null, { propertyTaxRatePct: 1 })
+    check("J3 CONTROL — the tenant's own staff still reach the paid rungs as before (the counter sees a provider call)", worker.paid.includes("rentcast"), worker)
+    fresh: {
+      const RC = await load("lib/property/rentcast.ts")
+      let calls = 0; const f = globalThis.fetch; (globalThis as any).fetch = async () => { calls++; throw new Error("no network") }
+      G.__FE.db = fakeDb({ cma_comp_supplement_cache: [{ address_key: "rentcast:/properties|9 stored way port wren fl", fetched_on: "9999-12-31", payload: { propertyTaxes: { "2025": { year: 2025, total: 3000 } } } }] })
+      const hit = RC.peekRentcastPropertyRecord ? await RC.peekRentcastPropertyRecord("9 Stored Way, Port Wren, FL") : null
+      const miss = RC.peekRentcastPropertyRecord ? await RC.peekRentcastPropertyRecord("1 Never Seen Road") : undefined
+      globalThis.fetch = f
+      check("J4 (red at base) — the stored-record reader returns a stored bill, returns null on a miss, and never touches the network or writes", hit?.annualPropertyTax === 3000 && miss === null && calls === 0 && G.__FE.db.writes.length === 0, { hit, miss, calls })
+    }
+  }
+
+  section("K · the public showing request goes through the ONE consented intake")
+  {
+    const LL = await load("app/actions/listing-landing.ts", "?real")
+    const CC = await load("lib/kernel/compliance/consent-component.ts")
+    const L1 = "11111111-2222-4333-8444-555555555555", HIDDEN = "99999999-2222-4333-8444-555555555555"
+    const sent = { c15: true, version: CC.CONSENT_COMPONENT_VERSION, door: "showing_request", rendered_brand: "Larkhaven Realty", service_delivery: true, marketing: {}, offered: {}, ticks: [] }
+    const send = async (more: Record<string, unknown> = {}) => {
+      G.__FE.db = fakeDb({ listings: [{ id: L1, brokerage_id: "b1", status: "active", deleted_at: null, agent_id: null }, { id: HIDDEN, brokerage_id: "b1", status: "draft", deleted_at: null, agent_id: null }] })
+      G.__FE.intake = []; G.__FE.events = []
+      const e = console.error; console.error = () => {}
+      try {
+        const r: any = await LL.submitShowingRequest({ listingId: L1, firstName: "Mia", lastName: "Hollis", email: "mia@example.test", phone: "8505550100", preferredDateTime: "2027-01-05T10:00", consent: sent, ...more })
+        return { r, intake: [...G.__FE.intake], events: [...G.__FE.events], rows: G.__FE.db.writes.filter((w: any) => w.table === "showing_requests").map((w: any) => w.row) }
+      } catch (x) { return { r: { threw: String((x as Error)?.message ?? x) } as any, intake: [] as any[], events: [] as any[], rows: [] as Row[] } } finally { console.error = e }
+    }
+    const good = await send({ brokerageId: "b-forged", brokerage_id: "b-forged" })
+    check("K1 POSITIVE — the request is recorded, linked to the contact the intake made, in the listing's brokerage",
+      good.r?.success === true && good.intake.length === 1 && good.intake[0].brokerageId === "b1" && good.rows.length === 1 && good.rows[0].brokerage_id === "b1" && good.rows[0].contact_id === "contact-1" && good.events[0]?.brokerageId === "b1", good)
+    check("K2 NEGATIVE — a body-supplied brokerage is ignored", !JSON.stringify([good.intake, good.rows, good.events]).includes("b-forged") && good.intake.length === 1)
+    const scopes = (good.intake[0]?.consents ?? []).filter((c: any) => c.given)
+    check("K3 — permission is inquiry-scoped only: no marketing grant from a direct request", scopes.length > 0 && scopes.every((c: any) => c.slot === "service_delivery" && c.purposes.every((p: string) => p === "requested_information" || p === "property_inquiry")), scopes)
+    const none = await send({ consent: undefined, tcpaConsent: true })
+    check("K3 NEGATIVE (red at base) — no component submission, no capture: the old blanket-consent fallback is gone", none.r?.success === false && none.intake.length === 0 && none.rows.length === 0, none.r)
+    const hidden = await send({ listingId: HIDDEN })
+    check("K4 NEGATIVE — a listing that is not public is refused: nothing captured, nothing written", hidden.r?.success === false && hidden.intake.length === 0 && hidden.rows.length === 0, hidden.r)
+    let last: any = null, accepted = 0
+    for (let i = 0; i < 25; i++) { last = await send(); if (last.r?.success) accepted++ }
+    check("K5 NEGATIVE (red at base) — over the public forms' rate cap (20 per 10 minutes per connection) the request is refused and nothing is captured",
+      accepted < 20 && accepted > 0 && last.r?.success === false && last.intake.length === 0 && last.rows.length === 0, { accepted, last: last.r })
   }
 
   console.log(`\n${passed} passed, ${failed} failed · ${failed === 0 ? "WAVE159_FE_PASS" : "WAVE159_FE_FAIL"}${AT_BASE ? ` (ROOT=${ROOT})` : ""}`)

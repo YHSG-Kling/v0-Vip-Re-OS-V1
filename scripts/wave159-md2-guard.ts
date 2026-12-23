@@ -1302,16 +1302,17 @@ async function main() {
     if (gateFn) {
       const PN = "https://media.example/colleague-null-brokerage.jpg", PX = "https://cdn.other-tenant.example/agent-b-headshot.jpg"
       // AGENT2 (this tenant) keeps a profile photo on a row whose brokerage_id is NULL; AGENT_B (tenant T2) keeps a public headshot.
-      const ew = (o: { colleague?: "verified" | "none"; other?: "withdrawn" | "verified" | "none" } = {}): MemClient => {
+      const ew = (o: { colleague?: "verified" | "withdrawn" | "none"; other?: "withdrawn" | "verified" | "none" } = {}): MemClient => {
         const m = world()
         m.tables.agent_voice_profiles.push({ id: "vp-n2", agent_id: AGENT2, brokerage_id: null, elevenlabs_voice_id: null, training_status: "ready", is_default: true, did_avatar_id: null, did_photo_url: `${PN}?token=SIMULATED-null-row` })
         m.tables.agent_voice_profiles.push({ id: "vp-xb", agent_id: AGENT_B, brokerage_id: T2, elevenlabs_voice_id: null, training_status: "ready", is_default: true, did_avatar_id: null, did_photo_url: PX })
         const dcRow = (id: string, agent: string, revoked: boolean): Row => ({ id, agent_id: agent, did_consent_id: `SIMULATED-${id}`, consent_text: "SIMULATED", status: "verified", verified_at: at(-60), language: "en", source_url: null, revoked_at: revoked ? at(-1) : null, revoked_by_user_id: revoked ? AGENT_B_USER : null })
-        if (o.colleague === "verified") m.tables.agent_did_consents.push(dcRow("dc-n2", AGENT2, false))
+        if (o.colleague === "verified" || o.colleague === "withdrawn") m.tables.agent_did_consents.push(dcRow("dc-n2", AGENT2, o.colleague === "withdrawn"))
         if ((o.other ?? "withdrawn") !== "none") m.tables.agent_did_consents.push(dcRow("dc-xb", AGENT_B, (o.other ?? "withdrawn") === "withdrawn"))
         return (G.__MD2.mem = m)
       }
       const said = (x: any) => String(x?.refusal?.message ?? "")
+      const OUTSIDE = /face of a person outside this account/
       // Everything the call printed, to prove nothing of the other tenant reaches the caller's logs either.
       const heard = async (fn: () => Promise<any>) => {
         const lines: string[] = [], keep = { log: console.log, error: console.error, warn: console.warn, info: console.info }
@@ -1324,12 +1325,16 @@ async function main() {
       // Called directly (not through run(), whose quiet() would swallow the logs this proof must read).
       const n2 = await heard(async () => { try { return await gateFn(ew(), null, `${PX}?token=PASTED`, { speakerNamed: false, tenantId: T1 }) } catch (e) { return { __threw: String(e) } } })
       const leaks = [AGENT_B, AGENT_B_USER, T2, "Bayview", "dc-xb", "vp-xb"]
+      // MOVED (lane MD2f): the verdict for another account's face is now ONE answer whatever their consent says — the MD2e answer
+      // ("…withdrew their on-camera consent") told the caller what another account's person decided.
       check("MD2e NEGATIVE (RED AT BASE) ANOTHER tenant's agent's public headshot whose owner WITHDREW is refused here too — the verdict only: the answer and the logs carry no id, tenant or name of theirs",
-        n2.r?.ok === false && /withdrew their on-camera consent/.test(said(n2.r)) && !leaks.some((x) => said(n2.r).includes(x) || n2.lines.some((l) => l.includes(x))),
+        n2.r?.ok === false && OUTSIDE.test(said(n2.r)) && !leaks.some((x) => said(n2.r).includes(x) || n2.lines.some((l) => l.includes(x))),
         { r: n2.r, lines: n2.lines.slice(0, 5) })
+      check("MD2e → MD2f REGRESSION CONTROL that answer no longer says what the other account's person decided (the MD2e 'withdrew their on-camera consent' fails)",
+        !/withdrew|not on record/.test(said(n2.r)), said(n2.r))
       const n3 = await run(() => gateFn(ew(), AGENT, PX, { agentsOwnFace: true }))
       check("MD2e NEGATIVE (RED AT BASE) 'must not animate anywhere': a caller that names no tenant (the dispatch / approval callers) is refused the same withdrawn face",
-        n3?.ok === false && /withdrew their on-camera consent/.test(said(n3)), n3)
+        n3?.ok === false && OUTSIDE.test(said(n3)), n3)
       const n4 = await run(() => { const m = seam(ew(), { down: new Set(["agents"]) }); G.__MD2.mem = m; return gateFn(m, null, PX, { speakerNamed: false, tenantId: T1 }) })
       check("MD2e NEGATIVE the owners' agent rows unreadable (whose tenant a face is cannot be told) REFUSES — never 'nobody's face'", n4?.ok === false, n4)
       const p1 = await run(() => gateFn(ew({ colleague: "verified" }), null, `${PN}?token=PASTED`, { speakerNamed: false, tenantId: T1 }))
@@ -1340,14 +1345,56 @@ async function main() {
         p2a?.ok === true && p2b?.ok === true, { p2a, p2b })
       const p3 = await run(() => gateFn(ew({ other: "verified" }), null, PX, { speakerNamed: false, tenantId: T1 }))
       const p4 = await run(() => gateFn(ew({ other: "none" }), null, PX, { speakerNamed: false, tenantId: T1 }))
-      check("MD2e POSITIVE another tenant's face whose owner's consent STANDS draws no refusal here: allowed, as today", p3?.ok === true, { p3 })
-      // MOVED (owner ruling 28): MD2e first pinned a NEVER-recorded consent of another tenant's agent as allowed. Ruling 28 retires
-      // that — a known face whose owner has no consent on record does not animate; the verdict still names nobody.
+      // MOVED (lane MD2f — owner ruling 24, only the likeness owner): MD2e pinned another tenant's CONSENTING face as allowed. That is
+      // impersonation: their consent licenses their face in their own brokerage only. The pin now records the old rule as failing.
+      check("MD2e → MD2f REGRESSION CONTROL another tenant's face whose owner's consent STANDS is now REFUSED (the MD2e 'allowed, as today' fails)", p3?.ok === false, { p3 })
+      // MOVED (owner ruling 28, then MD2f): a NEVER-recorded consent of another tenant's agent — refused, with the one verdict.
       check("MD2e → R28 REGRESSION CONTROL another tenant's known face whose owner NEVER recorded an on-camera consent is now refused (the MD2e 'allowed' fails), naming nobody",
-        p4?.ok === false && /not on record/.test(String(p4?.refusal?.message)) && ![AGENT_B, AGENT_B_USER, T2, "Bayview"].some((x) => String(p4?.refusal?.message).includes(x)), { p4 })
+        p4?.ok === false && OUTSIDE.test(said(p4)) && ![AGENT_B, AGENT_B_USER, T2, "Bayview"].some((x) => said(p4).includes(x)), { p4 })
       const c1 = await run(() => gateFn(ew(), null, "https://cdn.other-tenant.example/a-different-headshot.jpg", { speakerNamed: false, tenantId: T1 }))
       check("MD2e POSITIVE CONTROL the refusal is the URL's, not a blanket one: the same world, another photo on the same host, is allowed — and the finder still sees the withdrawn one",
         c1?.ok === true && n2.r?.ok === false, { c1 })
+
+      // ═══ MD2f — another account's face is refused WHATEVER its consent says (owner ruling 24: only the likeness owner), and a
+      // resized copy of a face is that face (bareMediaUrl drops transform parameters) ═══════════════════════════════════════════
+      const f1 = await heard(async () => { try { return await gateFn(ew({ other: "verified" }), null, `${PX}?token=PASTED`, { speakerNamed: false, tenantId: T1 }) } catch (e) { return { __threw: String(e) } } })
+      check("MD2f NEGATIVE (RED AT BASE) another tenant's agent's CONSENTING face is refused here — one verdict naming nobody: no id, tenant or name of theirs in the answer or the logs, and nothing of their consent state",
+        f1.r?.ok === false && f1.r?.refusal?.status === 428 && OUTSIDE.test(said(f1.r)) && !/withdrew|not on record|verified/.test(said(f1.r)) && !leaks.some((x) => said(f1.r).includes(x) || f1.lines.some((l) => l.includes(x))),
+        { r: f1.r, lines: f1.lines.slice(0, 5) })
+      const f1b = await run(() => gateFn(ew({ other: "verified" }), AGENT, PX, { speakerNamed: true, tenantId: T1 }))
+      const f1c = await run(() => gateFn(ew({ other: "verified" }), AGENT, PX, { agentsOwnFace: true }))
+      check("MD2f NEGATIVE (RED AT BASE) the same consenting face with THIS tenant's agent named as the speaker, and from a caller that names no tenant (the speaker's own agent row says which account asks), is refused too",
+        f1b?.ok === false && OUTSIDE.test(said(f1b)) && f1c?.ok === false && OUTSIDE.test(said(f1c)), { f1b, f1c })
+      const f2 = await run(() => gateFn(ew({ other: "verified" }), AGENT_B, PX, { speakerNamed: true, tenantId: T2 }))
+      const f2b = await run(() => gateFn(ew({ other: "verified" }), AGENT_B, PX, { agentsOwnFace: true }))
+      const f2c = await run(() => gateFn(ew({ other: "withdrawn" }), AGENT_B, PX, { speakerNamed: true, tenantId: T2 }))
+      check("MD2f CONTROL the SAME agent's own use in their OWN tenant, under their verified consent, is allowed (named speaker in T2, and a no-tenant caller for that agent) — and withdrawn there still refuses",
+        f2?.ok === true && f2b?.ok === true && f2c?.ok === false, { f2, f2b, f2c })
+      const f3a = await run(() => gateFn(ew({ other: "verified" }), null, "https://media.example/a-stock-headshot.jpg", { speakerNamed: false, tenantId: T1 }))
+      const f3b = await run(() => gateFn(ew({ other: "verified" }), AGENT, "https://images.example/unknown-person.jpg?width=400", { speakerNamed: true, tenantId: T1 }))
+      check("MD2f POSITIVE a stock or unknown photo url is unchanged — allowed, not asked (with no speaker, and with a speaker named and a resize parameter)", f3a?.ok === true && f3b?.ok === true, { f3a, f3b })
+      const f4n = await run(() => { const m = seam(ew({ other: "verified" }), { down: new Set(["agents"]) }); G.__MD2.mem = m; return gateFn(m, null, PX, { speakerNamed: false, tenantId: T1 }) })
+      check("MD2f NEGATIVE whose account a face is cannot be READ (the agents read refused) — refused, never 'allowed'", f4n?.ok === false, f4n)
+      // THE RESIZE BYPASS: a withdrawn colleague's headshot asked with transform parameters is the same headshot.
+      const r1 = await run(() => gateFn(ew({ colleague: "withdrawn" }), null, `${PN}?width=400&quality=80`, { speakerNamed: false, tenantId: T1 }))
+      const r2 = await run(() => gateFn(ew(), null, `${PX}?w=640&h=640&fit=crop&fm=webp&auto=format&dpr=2&token=PASTED`, { speakerNamed: false, tenantId: T1 }))
+      check("MD2f NEGATIVE (RED AT BASE) a WITHDRAWN colleague's headshot asked with ?width=400&quality=80 is still recognised and refused (428)", r1?.ok === false && r1?.refusal?.status === 428, r1)
+      check("MD2f NEGATIVE (RED AT BASE) another tenant's withdrawn headshot behind an image-CDN transform (w, h, fit, fm, auto, dpr) is still recognised and refused", r2?.ok === false && OUTSIDE.test(said(r2)), r2)
+      const ST = "https://proj.supabase.example/storage/v1"
+      const mS = ew({ colleague: "withdrawn" }); mS.tables.agent_voice_profiles.push({ id: "vp-st", agent_id: AGENT2, brokerage_id: T1, elevenlabs_voice_id: null, training_status: "ready", is_default: false, did_avatar_id: null, did_photo_url: `${ST}/object/public/avatars/colleague.jpg` })
+      const r3 = await run(() => { G.__MD2.mem = mS; return gateFn(mS, null, `${ST}/render/image/public/avatars/colleague.jpg?width=400&height=400&resize=cover&quality=80&format=origin`, { speakerNamed: false, tenantId: T1 }) })
+      check("MD2f NEGATIVE (RED AT BASE) the storage RENDER url of a withdrawn colleague's stored object (/render/image/ + its transform family) is that object — refused", r3?.ok === false, r3)
+      const geoF = await load("lib/remotion/composition-geometry.ts")
+      const bf = (u: string) => geoF?.bareMediaUrl?.(u)
+      check("MD2f POSITIVE bareMediaUrl drops the transform parameters (width/height/w/h, quality/q, fit, format/fm, auto, dpr, crop, resize, transform[…]) and keeps the naming ones",
+        bf(`${PX}?width=400&quality=80`) === PX && bf(`${PX}?W=1&H=2&Q=3&fit=x&fm=y&auto=z&dpr=2&crop=c&resize=r&transform%5Bwidth%5D=9&transform.height=8`) === PX && bf("https://cdn.example/photo?id=A&width=400") === "https://cdn.example/photo?id=A",
+        [bf(`${PX}?width=400&quality=80`), bf("https://cdn.example/photo?id=A&width=400")])
+      check("MD2f CONTROL two distinct ?id= photos stay distinct with or without a transform (?id=A&w=400 ≠ ?id=B&w=400), and an id-only photo is untouched",
+        bf("https://cdn.example/photo?id=A&w=400") !== bf("https://cdn.example/photo?id=B&w=400") && bf("https://cdn.example/photo?id=B") === "https://cdn.example/photo?id=B", [bf("https://cdn.example/photo?id=A&w=400"), bf("https://cdn.example/photo?id=B&w=400")])
+      const mId = ew(); mId.tables.agent_voice_profiles.push({ id: "vp-id", agent_id: AGENT2, brokerage_id: T1, elevenlabs_voice_id: null, training_status: "ready", is_default: false, did_avatar_id: null, did_photo_url: "https://media.example/photo?id=A" })
+      const i1 = await run(() => { G.__MD2.mem = mId; return gateFn(mId, null, "https://media.example/photo?id=A&w=400", { speakerNamed: false, tenantId: T1 }) })
+      const i2 = await run(() => { G.__MD2.mem = mId; return gateFn(mId, null, "https://media.example/photo?id=B&w=400", { speakerNamed: false, tenantId: T1 }) })
+      check("MD2f CONTROL at the gate: the colleague's ?id=A photo (no consent) asked resized is refused, while ?id=B resized — another photo — is allowed", i1?.ok === false && i2?.ok === true, { i1, i2 })
     }
 
     // ── P0-1: /api/did/generate-video asks the gate for a body-supplied photo / video, and stamps the face it made ────────────
@@ -1582,6 +1629,36 @@ async function main() {
         const q6 = await run(() => refusal(m9, { ...prow({ likenessId: DA9 }), render_status: "queued" }))
         check("MD2e R29 POSITIVE … while a NEW render of that same avatar, asked after the re-consent, is allowed (null)", q6 === null, q6)
       }
+      // ═══ MD2f — WHO withdrew (agent_did_consents.revoked_by_user_id, written by the withdrawal) is READ by the one reader and shown
+      // to the person: "You withdrew your on-camera consent on <date>". Only a yes/no reaches the client — never anyone's id.
+      const listTwins = fnOf(studio2, "listMyTwins")
+      if (withdrawConsent && listTwins) {
+        const asAG5 = () => { G.__MD2.write = { userId: AG5U, actorUserId: AG5U, agentId: AG5, brokerageId: T1, userType: "agent", isImpersonating: false, impersonatorUserId: null, readOnly: false } }
+        const mW = pw(); G.__MD2.mem = mW; asAG5()
+        let wv: any, seen: any
+        try { wv = await run(() => withdrawConsent()); seen = await run(() => listTwins()) } finally { G.__MD2.write = null }
+        const row = (mW.tables.agent_did_consents ?? []).find((r) => r.agent_id === AG5 && r.revoked_at)
+        const oc = seen?.onCamera, card = (seen?.twins ?? [])[0]
+        const said = oc?.state === "withdrawn" ? oc : card ? { withdrawnAt: card.faceConsentWithdrawnAt, withdrawnBySelf: card.faceConsentWithdrawnBySelf } : oc
+        check("MD2f POSITIVE (RED AT BASE) after the owner withdraws, Twin Studio's read carries the withdrawal's DATE and that it was THEY who withdrew (revoked_by_user_id read through readOnCameraConsent)",
+          wv?.ok === true && row?.revoked_by_user_id === AG5U && said?.withdrawnAt === row?.revoked_at && said?.withdrawnBySelf === true, { wv: JSON.stringify(wv).slice(0, 160), said, row: row && { revoked_at: row.revoked_at, by: row.revoked_by_user_id } })
+        // CONTROL: the same withdrawal recorded by SOMEONE ELSE (support, acting on a request) is not said to be the person's own —
+        // and that other person's id is nowhere in what the client receives.
+        const STAFF = "aaaaaaaa-0000-4000-8000-00000000ffff"
+        const mO = pw(); for (const r of mO.tables.agent_did_consents ?? []) if (r.agent_id === AG5) { r.revoked_at = at(-2); r.revoked_by_user_id = STAFF }
+        G.__MD2.mem = mO; asAG5()
+        let other: any
+        try { other = await run(() => listTwins()) } finally { G.__MD2.write = null }
+        const oc2 = other?.onCamera, card2 = (other?.twins ?? [])[0]
+        const self2 = oc2?.state === "withdrawn" ? oc2.withdrawnBySelf : card2?.faceConsentWithdrawnBySelf
+        check("MD2f CONTROL a withdrawal stamped by ANOTHER user is not shown as the person's own (withdrawnBySelf false, the date still shown), and that user's id never reaches the client",
+          (oc2?.state === "withdrawn" || !!card2?.faceConsentWithdrawnAt) && self2 === false && !JSON.stringify(other ?? {}).includes(STAFF), { oc2, card: card2 && { at: card2.faceConsentWithdrawnAt, self: card2.faceConsentWithdrawnBySelf } })
+        const panelF = stripComments(src("app/dashboard/settings/twin-studio/components/twin-grant-panel.tsx"))
+        const showsWho = (x: string) => /\{withdrawnBySelf \? "You withdrew your on-camera consent on" : "Your on-camera consent was withdrawn on"\} \{new Date\(withdrawnAt\)\.toLocaleDateString\(\)\}/.test(x)
+          && (x.match(/<OnCameraConsentControl [^>]*withdrawnBySelf=\{/g) ?? []).length === 2
+        check("MD2f POSITIVE (RED AT BASE; read from source) the panel says \"You withdrew your on-camera consent on <date>\" when it was the person, and both controls are fed the yes/no", showsWho(panelF))
+        check("MD2f POSITIVE CONTROL the finder rejects a panel that drops the person's own wording", !showsWho(panelF.replace('"You withdrew your on-camera consent on"', '"On-camera consent withdrawn"')))
+      }
       const srcR = stripComments(src("lib/did/speech-route.ts"))
       const fallback = (x: string) => /if \(c\.state === "withdrawn"\) return \{ ok: false, tenantMessage: ON_CAMERA_WITHDRAWN_REFUSAL \}\s*\n\s*if \(c\.state !== "verified"\) return \{ ok: false, tenantMessage: ON_CAMERA_NOT_ON_RECORD_REFUSAL \}/.test(x)
       check("MD2e R28 POSITIVE (read from source) the ONE face judgment refuses every state but 'verified' (the never-recorded branch is gone)", fallback(srcR))
@@ -1629,10 +1706,11 @@ async function main() {
     NULL) every request to a person is refused — simulated here with that refusal; the answer now says so and names support.
     revokeTwinLikenessEverywhere keeps its inner voice door's task ids but not its errors, so an unwritten request from THAT
     door is not in the answer (lane TR2c owns the file).
-  · §N (MD2e, the photo gate): a stored face is matched by its exact bare url (lib/did/media-url bareMediaUrl), which keeps the
-    naming query parameters — a resize or crop parameter added to the same headshot defeats the match and the photo is judged as
-    a stock / unknown photo (not asked). The platform-wide read is a LIKE on the path prefix (a superset), narrowed in code.
-    Another tenant's face whose consent STANDS draws no refusal; its owner is never named to the caller.
+  · §N (MD2e, MD2f, the photo gate): a stored face is matched by its bare url (lib/remotion/composition-geometry.ts bareMediaUrl):
+    signing and TRANSFORM parameters dropped, a Supabase /render/image/ path read as its /object/ path, naming parameters kept.
+    A transform parameter outside that list (a CDN's own spelling, a path-segment resize such as /w_400/) still defeats the match.
+    The platform-wide read is a LIKE on the path prefix (a superset), narrowed in code. Another account's agent's face is refused
+    whatever its consent says, with one verdict that names nobody; a stored face whose agent row is gone counts as another's.
   · §O (MD2e R28/R29, owner rulings 28 and 29): no face animates without its owner's on-camera consent on record and live — the
     pre-gate exception MD2d kept is retired (live read 2026-12-23: 0 avatar or profile rows, 0 agents, so nothing pauses). A NEW
     verified consent of the SAME agent re-enables their avatars for new renders and sessions only; what a withdrawal cancelled

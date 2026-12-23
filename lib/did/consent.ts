@@ -204,7 +204,7 @@ export interface StoredConsent {
  */
 export type OnCameraConsentRead =
   | { state: "verified"; consent: StoredConsent }
-  | { state: "withdrawn"; consentRowId: string; revokedAt: string }
+  | { state: "withdrawn"; consentRowId: string; revokedAt: string; revokedByUserId: string | null }
   | { state: "missing" }
   | { state: "unreadable"; detail: string; columnMissing: boolean }
 
@@ -239,13 +239,15 @@ export async function readOnCameraConsent(svc: AnyClient, agentId: string): Prom
       }
     }
     // None stands: was one WITHDRAWN by its owner (newest first), or was none ever recorded?
+    // revoked_by_user_id (lane MD2f): WHO withdrew it — read here, the one reader, so Twin Studio can tell the person "you withdrew
+    // this on <date>". It is a user id: a caller turns it into "was it you?" on the server and never hands it to a client.
     const { data: gone, error: goneErr } = await svc.from("agent_did_consents")
-      .select("id, revoked_at")
+      .select("id, revoked_at, revoked_by_user_id")
       .eq("agent_id", agentId).eq("status", "verified").not("revoked_at", "is", null)
       .order("revoked_at", { ascending: false }).limit(1)
     if (goneErr) return unreadable(goneErr)
-    const w = (Array.isArray(gone) ? gone[0] : null) as { id: string; revoked_at: string | null } | null
-    if (w?.revoked_at) return { state: "withdrawn", consentRowId: w.id, revokedAt: String(w.revoked_at) }
+    const w = (Array.isArray(gone) ? gone[0] : null) as { id: string; revoked_at: string | null; revoked_by_user_id?: string | null } | null
+    if (w?.revoked_at) return { state: "withdrawn", consentRowId: w.id, revokedAt: String(w.revoked_at), revokedByUserId: w.revoked_by_user_id ?? null }
     return { state: "missing" }
   } catch (e) {
     return { state: "unreadable", detail: String((e as Error)?.message ?? e).slice(0, 200), columnMissing: false }
