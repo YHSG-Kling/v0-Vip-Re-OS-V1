@@ -30,14 +30,28 @@ export interface BrokerageAdminNotification {
  * WAVE 159 (lane 159A4, §7.2): this was a second recipient roster — `user_type IN (…) LIMIT 50`, unordered and blind to
  * offices, so a multi-office tenant's every broker heard about every office's deal. It now asks the ONE org recipient
  * resolver (lib/kernel/org-recipients.ts resolveOrgRecipients) with this file's role set and the alert's record — the
- * caller's `record`, else the record its (entityType, entityId) names — and keeps no lookup of its own. No solo fallback:
- * this helper never had one, and a brokerage-level alert must not reach a producing agent.
+ * caller's `record`, else the record its (entityType, entityId) names — and keeps no lookup of its own. No producing-agent
+ * fallback: a brokerage-level alert must not reach one. The one exception (lane TR3, as taskAssignee does): with no admin
+ * seat at all, a SOLO tenant's own agent is the business owner and is told.
  */
 async function resolveBrokerageAdminIds(supabase: SupabaseClient, brokerageId: string, n?: BrokerageAdminNotification): Promise<string[]> {
   const { resolveOrgRecipients, orgRecipientRecordForEntity } = await import("@/lib/kernel/org-recipients")
   const svc = supabase as never
   const record = n?.record ?? (await orgRecipientRecordForEntity(svc, brokerageId, n?.entityType, n?.entityId))
-  return resolveOrgRecipients(svc, brokerageId, { roles: BROKERAGE_ADMIN_ROLES, record, limit: 50, soloFallback: false })
+  const ids = await resolveOrgRecipients(svc, brokerageId, { roles: BROKERAGE_ADMIN_ROLES, record, limit: 50, soloFallback: false })
+  if (ids.length) return ids
+  try {
+    const { resolveSoloAgentOwner } = await import("@/lib/lead-assignment/solo-agent")
+    const solo = await resolveSoloAgentOwner(supabase as never, brokerageId)
+    if (!solo) return []
+    const { data, error } = await supabase.from("agents").select("user_id").eq("id", solo).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) throw new Error(error.message)
+    const userId = (data as { user_id?: string | null } | null)?.user_id
+    return userId ? [userId] : []
+  } catch (e) {
+    console.error(`[brokerage-admins] the solo owner of ${brokerageId} could not be resolved:`, e instanceof Error ? e.message : e)
+    return []
+  }
 }
 
 /** Notify every broker/admin of a brokerage in the in-app feed. Returns the count notified. */
@@ -68,7 +82,7 @@ export async function notifyBrokerageAdmins(
 export const TASK_UNWRITTEN_TYPE = "task_unwritten"
 
 export interface TaskAssigneeAsk {
-  /** The agents.id the caller already holds, if any — used as given; the resolver runs only when it is absent. */
+  /** The agents.id the caller already holds, if any — used when it is an active agent of THIS brokerage, else the resolver runs. */
   preferred?: string | null
   /** What the task says — carried into the notice when nobody can hold it. */
   title: string
@@ -95,9 +109,15 @@ export async function taskAssignee(
   brokerageId: string,
   ask: TaskAssigneeAsk,
 ): Promise<{ agentId: string; error: null } | { agentId: null; error: string }> {
-  if (ask.preferred) return { agentId: ask.preferred, error: null }
   let why = "nobody in this brokerage holds an agent record to assign it to"
   try {
+    if (ask.preferred) {
+      // The same tenant and is_active checks the resolved one passes (lane TR3). A refused read writes no task: a
+      // legitimate owner's work is never moved on a read that did not run.
+      const { data: own, error } = await svc.from("agents").select("id, is_active").eq("id", ask.preferred).eq("brokerage_id", brokerageId).maybeSingle()
+      if (error) throw new Error(`the assigned agent could not be read (${error.message})`)
+      if (own && (own as { is_active?: boolean | null }).is_active !== false) return { agentId: ask.preferred, error: null }
+    }
     const { data: seats, error: seatErr } = await svc.from("users").select("id, user_type, location_id, created_at").eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_ADMIN_ROLES]).limit(500)
     if (seatErr) throw new Error(`the admin roster could not be read (${seatErr.message})`)
     const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
@@ -132,4 +152,21 @@ export async function taskAssignee(
     }
   }
   return { agentId: null, error: `no task was written — ${why}${ask.notify === false ? "" : told > 0 ? "; the brokerage's admins were told" : "; nobody could be told"}` }
+}
+
+/** The sentence a caller owes the person when their task went to somebody else's list (lane TR3): whose it is, by name. */
+export async function taskHeldByNote(svc: any, brokerageId: string, agentId: string): Promise<string> {
+  let name = ""
+  try {
+    const { data: a, error } = await svc.from("agents").select("user_id").eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) throw new Error(error.message)
+    if (a?.user_id) {
+      const { data: u, error: uErr } = await svc.from("users").select("first_name, last_name, email").eq("id", a.user_id).eq("brokerage_id", brokerageId).maybeSingle()
+      if (uErr) throw new Error(uErr.message)
+      name = [u?.first_name, u?.last_name].filter(Boolean).join(" ").trim() || (u?.email ?? "")
+    }
+  } catch (e) {
+    console.error(`[tasks] the task holder's name could not be read for ${brokerageId}:`, e instanceof Error ? e.message : e)
+  }
+  return `I put it on ${name ? `${name}'s` : "your broker's"} list because you have no active agent seat.`
 }

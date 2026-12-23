@@ -188,7 +188,9 @@ export async function POST(request: NextRequest) {
   // The face the session will show is asked too (PR #52 review, 2026-12-12): a withdrawn or ended face grant refuses here,
   // whichever voice the twin speaks in — in-app, a face with no grant rows keeps the pre-ledger rule (resolveLikenessOwnership).
   // ONE question, asked twice (lane MD2, P0-2): here, before anything is paid for, and again once the session row exists.
-  const askGrant = () => decideLiveAgentSpeech(createServiceClient(), { agentId: agentRow.id, tenantId: contact.brokerage_id!, voiceId: voiceId ?? null, likenessId: presenterId })
+  // `simli` (lane MD2d, P1-1): the Simli fail-over shows a face made from the agent's photo, so its re-check also requires the
+  // agent's on-camera consent to stand (decideLiveAgentSpeech requireOnCameraConsent) — the grant alone never read it.
+  const askGrant = (o: { simli?: boolean } = {}) => decideLiveAgentSpeech(createServiceClient(), { agentId: agentRow.id, tenantId: contact.brokerage_id!, voiceId: voiceId ?? null, likenessId: presenterId, ...(o.simli ? { requireOnCameraConsent: true } : {}) })
   {
     const speech = await askGrant()
     if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, refused: speech.code }, { status: 409 })
@@ -198,8 +200,8 @@ export async function POST(request: NextRequest) {
   // seen, and its key went out showing a face its owner had just withdrawn. Once the row is written the grant is asked AGAIN:
   // a refusal (or a check that could not run) ENDS that row with the reason, and no key leaves this door. Either the row
   // exists when the withdrawal reads (it is ended there) or the withdrawal landed first (it is refused here).
-  const confirmAfterRow = async (liveSessionId: string): Promise<{ ok: true } | { ok: false; error: string; refused: string }> => {
-    const again = await askGrant().catch((e: unknown) => ({ ok: false as const, code: "voice_consent_unverifiable", tenantMessage: e instanceof Error ? e.message : String(e) }))
+  const confirmAfterRow = async (liveSessionId: string, o: { simli?: boolean } = {}): Promise<{ ok: true } | { ok: false; error: string; refused: string }> => {
+    const again = await askGrant(o).catch((e: unknown) => ({ ok: false as const, code: "voice_consent_unverifiable", tenantMessage: e instanceof Error ? e.message : String(e) }))
     if (again.ok) return { ok: true }
     const closed = await terminateLiveAgentSession(liveSessionId, { code: "grant_withdrawn_during_mint", detail: again.tenantMessage }).catch((e: unknown) => ({ ok: false as const, error: String(e) }))
     if (!closed.ok) console.error(`[did/agents/session] live session ${liveSessionId} could not be ended after the grant refused:`, (closed as { error?: string }).error)
@@ -221,7 +223,7 @@ export async function POST(request: NextRequest) {
     const simliResult = await openSimliFailover(simliFaceRenderAdapter, {
       providerOrder, brokerageId: contact.brokerage_id!, agentId: agentRow.id, contactId, surface: "portal",
       twinId: twinId ?? null, agentName: agentDisplayName, didFailedAt, feature: "portal_widget",
-    }, { startLiveAgentSession: (p) => startLiveAgentSession(p), logMediaUsage, confirmAfterRow })
+    }, { startLiveAgentSession: (p) => startLiveAgentSession(p), logMediaUsage, confirmAfterRow: (id) => confirmAfterRow(id, { simli: true }) })
     if (!simliResult.ok) {
       // A grant withdrawn while the backup was minted is a REFUSAL, never "fall back to text with the face": 409, no token.
       if (simliResult.reason === "withdrawn_during_mint") return NextResponse.json({ error: simliResult.error, refused: "withdrawn_during_mint" }, { status: 409 })

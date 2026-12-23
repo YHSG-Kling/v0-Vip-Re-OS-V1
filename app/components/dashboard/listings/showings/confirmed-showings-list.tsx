@@ -44,6 +44,58 @@ interface Props {
   onUpdate: (showings: any[]) => void
 }
 
+/** The fields of a getContacts row the picker prints. `id` is contacts.id (the PK createShowing reads), not contact_id. */
+export interface ShowingContact { id: string; first_name: string | null; last_name: string | null; email: string | null; phone?: string | null }
+
+const contactName = (c: ShowingContact) => `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() || "(no name)"
+
+/**
+ * WHO IS TOURING (wave 159 round QZ, lane SC3b): the dialog asked for a "Buyer Contact ID" UUID. The list is
+ * app/actions/contacts.ts getContacts — tenant and seat from the session, an agent's own contacts, never the lead pool
+ * (CLAUDE.md §5). A refused read says so; it is never drawn as "no contacts".
+ */
+export function ShowingContactPicker({ contacts, error, query, selected, onQuery, onSelect }: {
+  /** null while the first read is out. */
+  contacts: ShowingContact[] | null
+  error: string | null
+  query: string
+  selected: ShowingContact | null
+  onQuery: (q: string) => void
+  onSelect: (c: ShowingContact) => void
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor="showing-contact-search">Buyer (from your contacts)</Label>
+      <Input id="showing-contact-search" placeholder="Search by name, email or phone" value={query} onChange={e => onQuery(e.target.value)} />
+      {selected && <p className="text-xs font-medium" data-showing-contact-selected="">Selected: {contactName(selected)}</p>}
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">Your contacts could not be read: {error}</p>
+      ) : contacts === null ? (
+        <p role="status" className="text-xs text-muted-foreground">Loading your contacts…</p>
+      ) : contacts.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{query.trim() ? "No contact of yours matches that search." : "You have no contacts yet."}</p>
+      ) : (
+        <ul className="max-h-40 overflow-y-auto rounded-md border divide-y" aria-label="Your contacts">
+          {contacts.map(c => (
+            <li key={c.id}>
+              <button
+                type="button"
+                data-contact-id={c.id}
+                aria-pressed={selected?.id === c.id}
+                onClick={() => onSelect(c)}
+                className={`w-full min-h-11 px-3 py-1.5 text-left hover:bg-muted ${selected?.id === c.id ? "bg-muted" : ""}`}
+              >
+                <span className="block text-sm font-medium">{contactName(c)}</span>
+                <span className="block truncate text-xs text-muted-foreground">{c.email || c.phone || "no email or phone on file"}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 export default function ConfirmedShowingsList({ showings, listing, brokerageId, agentUserId, mode, onUpdate }: Props) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<"complete" | "reschedule" | "decline" | "cancel" | null>(null)

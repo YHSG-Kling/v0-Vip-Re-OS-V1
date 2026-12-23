@@ -627,7 +627,14 @@ export async function executeWorkflow(workflowId: string, contextData: any) {
         outcomes.push({ type: "send_email", status: "skipped", detail: "no egress wired in this executor" })
         break
       case "create_task":
-        const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(supabase, contextData.brokerageId, { preferred: contextData.assignedTo, title: String(action.taskTitle ?? "Automation task"), body: action.taskDescription, flow: "automation_task", entityType: contextData.transactionId ? "transaction" : null, entityId: contextData.transactionId ?? null })
+        // contextData is the CALLER's: the tenant is proven from the session before the service client touches it (§4).
+        const gate = await requireCaller()
+        // The payload's brokerage is a CLAIM, decided by the one survivor (lib/platform/acting-context.ts decideClaimedTenant).
+        if (!gate.ok || !decideClaimedTenant({ actingBrokerageId: gate.brokerageId, claimedBrokerageId: contextData.brokerageId }).ok) {
+          outcomes.push({ type: "create_task", status: "refused", detail: gate.ok ? "not your brokerage" : gate.error })
+          break
+        }
+        const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(createServiceClient(), gate.brokerageId, { preferred: contextData.assignedTo, title: String(action.taskTitle ?? "Automation task"), body: action.taskDescription, flow: "automation_task", entityType: contextData.transactionId ? "transaction" : null, entityId: contextData.transactionId ?? null })
         if (!holder.agentId) {
           outcomes.push({ type: "create_task", status: "refused", detail: holder.error ?? "no one to assign it to" })
           break

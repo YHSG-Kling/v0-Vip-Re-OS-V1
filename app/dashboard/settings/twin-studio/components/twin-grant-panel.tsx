@@ -127,15 +127,19 @@ function describeTerms(v: TwinGrantVocabulary, t: NonNullable<Twin["likenessGran
 
 /**
  * YOUR ON-CAMERA CONSENT, WITHDRAWN BY YOU (wave 159 Dec 23, lane MD2c — owner ruling 2026-12-23). The consent you recorded on
- * camera is what lets a photo or a video of you drive a talking avatar. Shown when it is on file (faceConsent "verified"), behind a
- * confirmation that says what stops; the server (withdrawMyOnCameraConsent) is the one that checks it is yours.
+ * camera is what lets a photo or a video of you drive a talking avatar — and what every D-ID avatar of you was minted under. Shown
+ * when it is on file (faceConsent "verified"), behind a confirmation that says what stops; the server (withdrawMyOnCameraConsent)
+ * is the one that checks it is yours. The consent is the AGENT's (one per agent), so it is offered on a twin card and — for an
+ * agent with no twin, whose presenter is a profile photo (lane MD2d, P2-3) — on its own (OnCameraConsentStandalone).
+ * WHAT IT SAYS STOPS (lane MD2d, P1-2) is what the server stops: the photos and videos, the avatars made from them (refused at the
+ * one face judgment, resolveLikenessOwnership, on the server), their queued renders and their open live sessions.
  */
-function OnCameraConsentControl({ twin }: { twin: Twin }) {
+function OnCameraConsentControl({ faceConsent, faceConsentWithdrawnAt }: { faceConsent?: Twin["faceConsent"]; faceConsentWithdrawnAt?: string | null }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [confirming, setConfirming] = useState(false)
-  const withdrawnAt = twin.faceConsent !== "verified" ? twin.faceConsentWithdrawnAt ?? null : null
-  if (twin.faceConsent !== "verified" && !withdrawnAt) return null
+  const withdrawnAt = faceConsent !== "verified" ? faceConsentWithdrawnAt ?? null : null
+  if (faceConsent !== "verified" && !withdrawnAt) return null
   function withdraw() {
     startTransition(async () => {
       const res = await withdrawMyOnCameraConsent()
@@ -147,7 +151,7 @@ function OnCameraConsentControl({ twin }: { twin: Twin }) {
   // WITHDRAWN ALREADY: what still used it can be ended again (a teardown that was partly refused is retried by a second press).
   if (withdrawnAt) return (
     <div className="flex items-center justify-between gap-2">
-      <span className="text-muted-foreground">On-camera consent withdrawn {new Date(withdrawnAt).toLocaleDateString()} — no photo or video of you drives a new avatar video. Withdraw again to end anything that still used it.</span>
+      <span className="text-muted-foreground">On-camera consent withdrawn {new Date(withdrawnAt).toLocaleDateString()} — your photos, videos and the avatars made from them aren&apos;t used. Withdraw again to end anything that still used them.</span>
       <button type="button" className="text-muted-foreground hover:text-foreground underline" disabled={pending} onClick={withdraw}>{pending ? "Ending what used it…" : "Withdraw again"}</button>
     </div>
   )
@@ -160,10 +164,10 @@ function OnCameraConsentControl({ twin }: { twin: Twin }) {
           <DialogHeader>
             <DialogTitle>Withdraw your on-camera consent?</DialogTitle>
             <DialogDescription>
-              What stops: no photo or video of you can drive a new avatar video. Videos made from your photos that are waiting to
-              render are cancelled, and open live sessions showing a face made from your photo end. Twins already made into a D-ID
-              avatar keep their own grant (withdraw that above). Your recording stays on file as the record of what you agreed. To use
-              your photo again you record a new consent.
+              What stops: your photos and videos, and every avatar made from them (your D-ID avatars and live faces), can no longer
+              be used in a video or a live session. Videos with your face that are waiting to render are cancelled, and open live
+              sessions showing your face end. Your recording stays on file as the record of what you agreed. To use your face again
+              you record a new consent.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -172,6 +176,16 @@ function OnCameraConsentControl({ twin }: { twin: Twin }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  )
+}
+
+/** Lane MD2d (P2-3): the on-camera consent control for an agent with NO twin card to carry it (a profile-photo presenter only). */
+export function OnCameraConsentStandalone({ onCamera }: { onCamera?: { state: "verified" | "withdrawn" | "missing" | "unknown"; withdrawnAt?: string } | null }) {
+  if (!onCamera || (onCamera.state !== "verified" && !(onCamera.state === "withdrawn" && onCamera.withdrawnAt))) return null
+  return (
+    <div className="rounded border px-2 py-1.5 text-xs space-y-1">
+      <OnCameraConsentControl faceConsent={onCamera.state === "verified" ? "verified" : "missing"} faceConsentWithdrawnAt={onCamera.withdrawnAt ?? null} />
     </div>
   )
 }
@@ -191,7 +205,7 @@ export function TwinGrantPanel({ twin, vocabulary: v }: { twin: Twin; vocabulary
   const hasSomething = !!twin.voiceId || !!twin.didAvatarId
   const grant = useMemo(() => toGrant(v, choice), [v, choice])
   // A photo twin with no cloned voice and no D-ID face has no grant to give here — its on-camera consent is still its owner's.
-  if (!hasSomething) return twin.faceConsent === "verified" || twin.faceConsentWithdrawnAt ? <div className="mt-2 rounded border px-2 py-1.5 text-xs space-y-1"><OnCameraConsentControl twin={twin} /></div> : null
+  if (!hasSomething) return twin.faceConsent === "verified" || twin.faceConsentWithdrawnAt ? <div className="mt-2 rounded border px-2 py-1.5 text-xs space-y-1"><OnCameraConsentControl faceConsent={twin.faceConsent} faceConsentWithdrawnAt={twin.faceConsentWithdrawnAt} /></div> : null
 
   function submit() {
     startTransition(async () => {
@@ -218,7 +232,7 @@ export function TwinGrantPanel({ twin, vocabulary: v }: { twin: Twin; vocabulary
         {granted && <button type="button" className="text-muted-foreground hover:text-foreground underline" disabled={pending} onClick={withdraw}>Withdraw</button>}
       </div>
       {granted && <p className="text-muted-foreground">{describeTerms(v, terms)}{receipt ? ` Receipt ${receipt.slice(0, 12)}.` : ""}</p>}
-      <OnCameraConsentControl twin={twin} />
+      <OnCameraConsentControl faceConsent={twin.faceConsent} faceConsentWithdrawnAt={twin.faceConsentWithdrawnAt} />
       {notSwitchedOn && <p className="text-muted-foreground">Choosing channels, websites and audiences for your twin isn&apos;t switched on yet (a platform update is pending). Until then your twin is used only where it already was, and never on a website.</p>}
       {awaiting && <p>Staff recorded evidence for your twin. It isn&apos;t used on that basis — confirm the grant yourself below.</p>}
       {!notSwitchedOn && (

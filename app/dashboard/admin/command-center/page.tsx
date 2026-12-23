@@ -497,7 +497,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       }
       // What this person may RECORD: their own availability and backups, and (a seat that may sign) the AI ISA's standing grants.
       const ctl = await authority.loadAuthorityControls(svcA, { userId: user.id, brokerageId })
-      if (ctl.ok) controls = { me: ctl.me, backupChoices: ctl.backupChoices, maySignGrants: ctl.maySignGrants, grants: ctl.grants, purposeChoices: ctl.purposeChoices, routineGrant: ctl.maySignGrants ? ctl.routineGrant : null, routineCovered: ctl.routineCovered }
+      if (ctl.ok) controls = { me: ctl.me, backupChoices: ctl.backupChoices, maySignGrants: ctl.maySignGrants, grants: ctl.grants, purposeChoices: ctl.purposeChoices, routineGrant: ctl.maySignGrants ? ctl.routineGrant : null, routineCovered: ctl.routineCovered, voiceDropGap: ctl.voiceDropGap }
     } catch {
       // Additive — the rail and the door stand without them; the inspector SAYS it could not answer rather than vanishing.
       inspector = { domains: [], chosen: "routine_message", general: null, protectedAct: null, refusal: "Who may decide could not be shown right now. Every decision is still checked when it is made." }

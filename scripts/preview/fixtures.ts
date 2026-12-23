@@ -745,6 +745,28 @@ export function buildFixtures(): Db {
     for (const a of db.agents ?? []) if (a.brokerage_id === TENANT) a.gamification_points = ledger.filter((l) => l.agent_id === a.id).reduce((s, l) => s + Number(l.points), 0)
   }
 
+  // ── the public pages a visitor sees (wave 159 round QZ, lane SC3): the agent page, the open-house kiosk, a lead form ──
+  const userById = new Map((db.users ?? []).map((u) => [u.id, u]))
+  for (const a of db.agents ?? []) {
+    const u = userById.get(a.user_id)
+    if (a.brokerage_id === TENANT && u) a.public_slug = `${u.first_name}-${u.last_name}`.toLowerCase()
+  }
+  const kioskListing = (db.listings ?? [])[6]
+  put("open_house_events", {
+    id: fx("eb", 1), brokerage_id: TENANT, agent_id: kioskListing.agent_id, listing_id: kioskListing.id, event_type: "open_house", status: "scheduled",
+    title: `Open house — ${kioskListing.address}`, property_address: kioskListing.address, event_date: day(3), start_time: "13:00", end_time: "15:00", timezone: "America/New_York",
+    is_published: false, registration_required: false, allow_walkins: true, cancelled_at: null, created_at: iso(-6), updated_at: iso(-1),
+  })
+  put("lead_capture_forms", {
+    id: fx("ec", 1), brokerage_id: TENANT, agent_id: null, name: "Ask us about a home", slug: "larkhaven-ask", magnet_type: "generic_form", is_active: true, submission_count: 0,
+    fields: [
+      { key: "name", label: "Full name", type: "text", required: true },
+      { key: "email", label: "Email", type: "email", required: true },
+      { key: "message", label: "How can we help?", type: "textarea" },
+    ],
+    thank_you_message: "Thank you — someone from Larkhaven Realty Group will be in touch.", redirect_url: null, tcpa_disclosure_text: null, created_at: iso(-20), updated_at: iso(-2),
+  })
+
   return db
 }
 

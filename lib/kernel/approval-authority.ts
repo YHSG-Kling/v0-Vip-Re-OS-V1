@@ -2338,12 +2338,14 @@ export async function inspectDecisionAuthority(client: Db | undefined, session: 
 export const MACHINE_GRANTS_KEY = "machine_grants" as const
 export const MACHINE_GRANT_ACTIONS = { record: "authority.machine_grant.record", revoke: "authority.machine_grant.revoke", release: "authority.machine_release.approve", held: "authority.machine_release.hold" } as const
 // QA-19 (round QZ, lane AU): the AI ISA's VOICE DROP is a machine message to a client too (lib/voicedrop/orchestrate-voicedrop-send.ts
-// asks dispatch.ts autonomyHoldFor before it places one), so a grant names it like any channel. It is NOT in ROUTINE_AI_ISA_GRANT:
-// a ringless voicemail is signed for explicitly, never inside the one-click routine policy.
+// asks dispatch.ts autonomyHoldFor before it places one), so a grant names it like any channel. It IS in ROUTINE_AI_ISA_GRANT (owner
+// ruling 27, 2026-12-23: voice drops join the AI ISA's routine grant), behind the same per-recipient consent, quiet-hours,
+// suppression, inactive-seat and spend checks every AI ISA send passes (the send path enforces them, never the grant).
 // 'ai_call' (lane AU follow-up — the AI ISA's outbound CALL): lib/voice/outbound-call-gates.ts runAutonomyGate asks the same
 // dispatch.ts autonomyHoldFor before a dial, so a grant names a call like any channel. The spelling is the send vocabulary's own
 // (lib/campaigns/channels.ts: the Phone channel's adapterChannel; the live campaign_sequence_steps.channel CHECK; the step
-// executor's TCPA_CHANNELS) — never a second word for it. Not in ROUTINE_AI_ISA_GRANT either: a call is signed for explicitly.
+// executor's TCPA_CHANNELS) — never a second word for it. NOT in ROUTINE_AI_ISA_GRANT (ruling 27 covers voice drops only): a call is
+// signed for explicitly.
 export const MACHINE_GRANT_CHANNELS = ["email", "sms", "portal", "voice_drop", "ai_call"] as const
 /** Routine audiences only — a lead is the lead plan's work, never a client message the AI ISA releases for an agent. */
 export const MACHINE_GRANT_AUDIENCES = ["buyer", "seller"] as const
@@ -2359,6 +2361,8 @@ export interface MachineGrant extends MachineGrantClass {
   signed_by: string
   signer_user_type: string
   signed_at: string
+  /** The grant this one replaced (same cap and end date): today's releases under it count toward this one's cap. Signed. */
+  supersedes?: string
   digest: string
   revoked_at?: string | null
   revoked_by?: string | null
@@ -2396,6 +2400,8 @@ export async function machineGrantDigest(g: Omit<MachineGrant, "digest" | "revok
     ["channels", uniqSorted(g.channels)], ["audiences", uniqSorted(g.audiences)], ["max_per_day", Number(g.max_per_day)],
     ["effective_from", g.effective_from], ["expires_at", g.expires_at], ["consent_rule", g.consent_rule],
     ["signed_by", g.signed_by], ["signer_user_type", g.signer_user_type], ["signed_at", g.signed_at],
+    // Only when present, so every grant signed before the link existed still verifies.
+    ...(g.supersedes ? [["supersedes", g.supersedes]] : []),
   ])
   const hash = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))
   return `sha256:${[...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("")}`
@@ -2410,6 +2416,24 @@ export function parseMachineGrants(settings: unknown): MachineGrant[] {
     return !!x && typeof x.id === "string" && typeof x.digest === "string" && typeof x.signed_by === "string" && typeof x.machine_user_id === "string" &&
       Array.isArray(x.purposes) && Array.isArray(x.channels) && Array.isArray(x.audiences) && typeof x.effective_from === "string" && typeof x.expires_at === "string"
   })
+}
+
+/** PURE. This grant and every grant it replaced, newest first — the ids whose releases count against ITS daily cap (never a second
+ *  cap on top). The `supersedes` link is part of the signed digest; a cycle stops at the first repeat. */
+function supersededChainIds(grants: ReadonlyArray<Pick<MachineGrant, "id" | "supersedes">>, grantId: string): string[] {
+  const chain: string[] = []
+  for (let id: string | undefined = grantId; id && !chain.includes(id); id = grants.find((g) => g.id === id)?.supersedes) chain.push(id)
+  return chain
+}
+
+/** PURE. The routine grant the one-click "add voice drops" action would replace: the newest grant in force that covers ONLY the
+ *  routine purposes and lacks voice drop — and none at all while any AI ISA grant in force already covers voice drops. */
+export function voiceDropUpgradeCandidate(grants: ReadonlyArray<MachineGrant>, now: Date): MachineGrant | null {
+  const t = now.getTime()
+  const inForce = grants.filter((g) => !g.revoked_at && Date.parse(g.effective_from) <= t && Date.parse(g.expires_at) > t)
+  if (inForce.some((g) => g.purposes.includes("ai_isa") && g.channels.includes("voice_drop"))) return null
+  const routine = inForce.filter((g) => g.purposes.length > 0 && g.purposes.every((p) => (ROUTINE_AI_ISA_GRANT.purposes as readonly string[]).includes(p)))
+  return routine.sort((a, b) => String(b.signed_at).localeCompare(String(a.signed_at)))[0] ?? null
 }
 
 export interface MachineReleaseFacts {
@@ -2484,7 +2508,7 @@ export async function gatherMachineReleaseFacts(client: Db | undefined, input: {
   // CONSENT and QUIET HOURS — the recipient's own record, read now. Unreadable = held (fail closed).
   let contact: Record<string, any> | null = null
   if (msg.recipient_contact_id) {
-    const { data: c, error: cErr } = await svc.from("contacts").select("id, phone, sms_opt_out, email_opt_out, email_unsubscribed, tcpa_consent, nurture_status, time_zone, mailing_state, mailing_address_verified").eq("id", msg.recipient_contact_id).eq("brokerage_id", input.brokerageId).maybeSingle()
+    const { data: c, error: cErr } = await svc.from("contacts").select("id, phone, sms_opt_out, email_opt_out, email_unsubscribed, tcpa_consent, dnc_status, agent_id, nurture_status, time_zone, mailing_state, mailing_address_verified").eq("id", msg.recipient_contact_id).eq("brokerage_id", input.brokerageId).maybeSingle()
     if (cErr) gates.push({ name: "consent", ok: false, why: "the recipient's consent could not be read" })
     contact = (c as Record<string, any> | null) ?? null
   }
@@ -2494,8 +2518,12 @@ export async function gatherMachineReleaseFacts(client: Db | undefined, input: {
     if (contact.nurture_status === "withdrawn") gates.push({ name: "consent", ok: false, why: "the client withdrew" })
     else if (ch === "sms" && (contact.sms_opt_out || contact.tcpa_consent !== true)) gates.push({ name: "consent", ok: false, why: "the client has not given text-message consent" })
     else if (ch === "email" && (contact.email_opt_out || contact.email_unsubscribed)) gates.push({ name: "consent", ok: false, why: "the client unsubscribed from email" })
-    else gates.push({ name: "consent", ok: true, why: "" })
-    if (ch === "sms") {
+    else if (ch === "voice_drop") {
+      const holds = await voiceDropReleaseHolds(svc, input.brokerageId, contact)
+      if (holds.length) for (const why of holds) gates.push({ name: "consent", ok: false, why })
+      else gates.push({ name: "consent", ok: true, why: "" })
+    } else gates.push({ name: "consent", ok: true, why: "" })
+    if (ch === "sms" || ch === "voice_drop") {
       // Wave 159 lane TW: judged where the client PROVABLY is (explicit time zone, verified address), else conservatively.
       const { checkQuietHours, recipientLocationEvidence } = await import("@/lib/communication/call-compliance")
       const q = contact.phone ? checkQuietHours(String(contact.phone), now, recipientLocationEvidence(contact)) : null
@@ -2518,6 +2546,27 @@ export async function gatherMachineReleaseFacts(client: Db | undefined, input: {
       gates, grants: g.grants,
     },
   }
+}
+
+/** Why a voice drop to this client would be refused at send, asked at RELEASE with the send path's own READ-ONLY readers, so the
+ *  draft waits for a person with its reason instead of failing (lane TR5). Never enforceTCPACompliance: that gate writes logs and
+ *  may buy a fresh do-not-call scrub, so a scrub failure is still caught only at send. Every unread fact holds. */
+async function voiceDropReleaseHolds(svc: Db, brokerageId: string, contact: Record<string, any>): Promise<string[]> {
+  if (!contact.phone) return ["the client has no phone number"]
+  const holds: string[] = []
+  const phone = String(contact.phone)
+  if (contact.tcpa_consent !== true) holds.push("the client has not given the written consent an automated call needs")
+  if (contact.dnc_status) holds.push("the client is on a do-not-call list (a fresh do-not-call check also runs when a drop is sent)")
+  const { readPromotionalContactDecision } = await import("@/lib/kernel/compliance/require-contact-consent")
+  const consent = await readPromotionalContactDecision(svc as any, { brokerageId, contactId: String(contact.id), channel: "voice", promotional: true, artificialVoice: true, phone })
+  if (!consent.allowed) holds.push(`no voice consent covers this drop: ${consent.reason}`)
+  const { checkSuppression } = await import("@/lib/kernel/compliance/check-suppression")
+  const suppression = await checkSuppression({ brokerageId, contactId: String(contact.id), phone, channel: "phone" }, { client: svc })
+  if (suppression.suppressed) holds.push(`the number is suppressed: ${suppression.reason ?? "on the suppression list"}`)
+  const { sendingSeatRefusal } = await import("@/lib/kernel/seat-usage")
+  const seat = await sendingSeatRefusal(svc as any, { brokerageId, agentId: contact.agent_id ?? null })
+  if (seat) holds.push(seat)
+  return holds
 }
 
 /** The tenant's machine grants with what each needs judged — digest, signing receipt, ledger revocation, signer still seated,
@@ -2552,6 +2601,7 @@ async function readMachineGrantFacts(svc: Db, brokerageId: string, now: Date): P
   const out: MachineReleaseFacts["grants"] = []
   for (const g of grants) {
     const { digest: _d, revoked_at: _r, revoked_by: _b, revoke_reason: _w, ...signed } = g
+    const chain = supersededChainIds(grants, g.id)
     out.push({
       grant: g,
       digestMatches: (await machineGrantDigest(signed)) === g.digest,
@@ -2559,7 +2609,7 @@ async function readMachineGrantFacts(svc: Db, brokerageId: string, now: Date): P
       revokedOnLedger: rows.some((r) => r.action === MACHINE_GRANT_ACTIONS.revoke && r.status === "executed" && r.detail?.grant_id === g.id),
       signerStillPermitted: (await standingPolicySignerPermitted(svc, brokerageId, g.signed_by)).ok,
       // Counted by when each release was CLAIMED or SETTLED (MN2b P1-3): a re-claimed row keeps its first created_at.
-      releasedToday: rows.filter((r) => r.action === MACHINE_GRANT_ACTIONS.release && r.status === "executed" && r.detail?.grant_id === g.id && [r.created_at, r.updated_at].some((t) => !!t && Date.parse(String(t)) >= dayStart)).length,
+      releasedToday: rows.filter((r) => r.action === MACHINE_GRANT_ACTIONS.release && r.status === "executed" && chain.includes(String(r.detail?.grant_id)) && [r.created_at, r.updated_at].some((t) => !!t && Date.parse(String(t)) >= dayStart)).length,
     })
   }
   return { ok: true, machineUserId, grants: out }
@@ -2621,13 +2671,17 @@ export async function machineGrantReleaseWithinCap(client: Db | undefined, input
   const svc = await db(client)
   const now = input.now ?? new Date()
   const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString()
+  // A grant that replaced another shares its day: releases under every grant in its chain count. Unread = held.
+  const { data: st, error: stErr } = await svc.from("brokerage_settings").select("settings").eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (stErr) return { ok: false, reason: "today's releases under the standing grant could not be counted", counted: null }
+  const chain = supersededChainIds(parseMachineGrants((st as { settings?: unknown } | null)?.settings), input.grantId)
   const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
   const read = await readRosterPages<{ id: string; status: string; detail: Record<string, unknown> | null; created_at: string | null }>((from, to) => svc.from("agent_action_ledger")
     .select("id, status, detail, created_at").eq("brokerage_id", input.brokerageId).eq("action", MACHINE_GRANT_ACTIONS.release)
-    .in("status", ["proposed", "executed"]).eq("detail->>grant_id", input.grantId).or(`created_at.gte.${dayStart},updated_at.gte.${dayStart}`)
+    .in("status", ["proposed", "executed"]).in("detail->>grant_id", chain).or(`created_at.gte.${dayStart},updated_at.gte.${dayStart}`)
     .order("id", { ascending: true }).range(from, to))
   if (!read.ok) return { ok: false, reason: "today's releases under the standing grant could not be counted", counted: null }
-  const counted = read.rows.filter((r) => (r.status === "proposed" || r.status === "executed") && r.detail?.grant_id === input.grantId).length
+  const counted = read.rows.filter((r) => (r.status === "proposed" || r.status === "executed") && chain.includes(String(r.detail?.grant_id))).length
   if (counted > max) return { ok: false, reason: `the standing grant's daily cap of ${max} is reached`, counted }
   return { ok: true, counted }
 }
@@ -2640,11 +2694,13 @@ function machineAudienceFor(contactType: string | null | undefined): "buyer" | "
 
 /** THE ONE-CLICK STANDING POLICY for routine AI ISA messages (the coordinator: "authorized roles see a one-click 'grant a standing
  *  policy for routine AI ISA messages' action that records a real grant"). Only the CLASS is preset here — the AI ISA's own
- *  messages to buyer and seller clients by email, text and the portal, a daily cap, a 90-day window. It is recorded through the
+ *  messages to buyer and seller clients by email, text, the portal and voice drop (owner ruling 27, 2026-12-23), a daily cap counted
+ *  across those channels together, a 90-day window. A grant stores its own channels by value, so one recorded before ruling 27 is not
+ *  widened: it keeps the channels its signer saw. It is recorded through the
  *  same door as any grant (app/actions/command-center.ts recordMachineGrantAction): a person whose seat may sign, never the
  *  machine, digest-signed with a ledger receipt. Nothing records it automatically — and the tenant's AI ISA on/off switch is not
  *  a grant (lib/ai-isa/resolve-isa-settings.ts readAiIsaSwitch answers a different question). */
-export const ROUTINE_AI_ISA_GRANT = { purposes: ["ai_isa"], channels: ["email", "sms", "portal"], audiences: ["buyer", "seller"], maxPerDay: 50, days: 90 } as const
+export const ROUTINE_AI_ISA_GRANT = { purposes: ["ai_isa"], channels: ["email", "sms", "portal", "voice_drop"], audiences: ["buyer", "seller"], maxPerDay: 50, days: 90 } as const
 
 /**
  * MAY THIS PERSON SIGN A STANDING GRANT FOR THE AI ISA? (wave 159 round QZ, fix lane FQ1 — the reviewer: the office broker was
@@ -2694,6 +2750,9 @@ export interface AuthorityControlsView {
   routineGrant: { purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; days: number }
   /** Whether a grant in force already covers the AI ISA's own messages to clients (the one-click offer then says so instead). */
   routineCovered: boolean
+  /** The routine grant in force that lacks voice drops (voiceDropUpgradeCandidate), or null. Everyone is told what it covers;
+   *  only maySignGrants is offered the one action that replaces it. */
+  voiceDropGap: { grantId: string; channels: string[]; maxPerDay: number; expiresAt: string } | null
 }
 
 /** Tenant and person from the SESSION. Read-only. FAIL CLOSED: a read that fails returns the refusal, never an empty form that
@@ -2732,7 +2791,9 @@ export async function loadAuthorityControls(client: Db | undefined, session: { u
   const { data: st, error: stErr } = await svc.from("brokerage_settings").select("settings").eq("brokerage_id", session.brokerageId).maybeSingle()
   if (stErr) return { ok: false, reason: "the brokerage's settings could not be read" }
   const t = now.getTime()
-  const grants = parseMachineGrants((st as { settings?: unknown } | null)?.settings).map((g) => ({
+  const stored = parseMachineGrants((st as { settings?: unknown } | null)?.settings)
+  const lacking = voiceDropUpgradeCandidate(stored, now)
+  const grants = stored.map((g) => ({
     id: g.id, purposes: g.purposes, channels: g.channels, audiences: g.audiences, maxPerDay: g.max_per_day, effectiveFrom: g.effective_from, expiresAt: g.expires_at,
     revoked: !!g.revoked_at, inForce: !g.revoked_at && Date.parse(g.effective_from) <= t && Date.parse(g.expires_at) > t,
   }))
@@ -2744,5 +2805,6 @@ export async function loadAuthorityControls(client: Db | undefined, session: { u
     maySignGrants: signer.ok, grants, purposeChoices: MACHINE_GRANT_PURPOSE_CHOICES,
     routineGrant: { purposes: [...ROUTINE_AI_ISA_GRANT.purposes], channels: [...ROUTINE_AI_ISA_GRANT.channels], audiences: [...ROUTINE_AI_ISA_GRANT.audiences], maxPerDay: ROUTINE_AI_ISA_GRANT.maxPerDay, days: ROUTINE_AI_ISA_GRANT.days },
     routineCovered: grants.some((g) => g.inForce && g.purposes.includes("ai_isa")),
+    voiceDropGap: lacking ? { grantId: lacking.id, channels: lacking.channels, maxPerDay: lacking.max_per_day, expiresAt: lacking.expires_at } : null,
   }
 }

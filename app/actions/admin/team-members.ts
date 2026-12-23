@@ -241,6 +241,9 @@ export async function removeTeamMember(memberId: string): Promise<{ ok: true } |
  * already-calculated deal whose team of record the re-dating changed (P2-4), a deal with a recorded payment marked as keeping the
  * routing frozen at that payment. A finance admin re-saving the dates as they stand CONFIRMS them: resolveTeamOfRecord reads the
  * receipt as a person's decision on a row whose team the agent has since left.
+ * MN3 (review FIX2 P2-6): a receipt settles only what it changed. Re-saving only the START says nothing about when the agent left,
+ * so it settles no deal a stale end covers; the answer says so. An open end a person set or confirmed speaks for deals up to the
+ * day of the receipt, never later ones (resolveTeamOfRecord reads the receipt that way).
  */
 export async function correctTeamMembershipDates(input: {
   memberId: string
@@ -347,8 +350,14 @@ export async function correctTeamMembershipDates(input: {
     changedDeals.push({ transactionId: d.transactionId, asOf: d.asOf, propertyAddress: d.propertyAddress, before: said(b), after: said(d), paymentRecorded: d.paymentRecorded })
   }
   const more = Math.max(dealsBefore.more, dealsAfter.more)
-  const note = changedDeals.length === 0
+  // MN3 (review FIX2 P2-6): what this receipt settles, in words — only what it changed.
+  const endChanged = asRead(before.effective_to) !== to, startChanged = asRead(before.effective_from) !== from
+  const settles = !endChanged && startChanged
+    ? ` Only the start date changed, so this settles nothing about when the agent left the team — a deal held for a stale end stays held until the end date is set or confirmed.`
+    : !endChanged && !startChanged ? ` You confirmed both dates as they stand${to === null ? " (an open end speaks for deals up to today, never later ones)" : ""}.` : ""
+  const listed = changedDeals.length === 0
     ? `No already-calculated deal changes team${more ? ` among the ${dealsAfter.deals.length} most recent in these dates (${more} older not checked)` : ""}.`
     : `${changedDeals.length} already-calculated deal${changedDeals.length === 1 ? "" : "s"} change team: ${changedDeals.map((c) => `${c.propertyAddress ?? c.transactionId} (${c.asOf}): ${c.before} → ${c.after}${c.paymentRecorded ? " — a payment is already recorded, so its payout keeps the routing frozen at that first payment" : " — recalculate it"}`).join("; ")}${more ? ` (${more} older deals in these dates not checked)` : ""}.`
+  const note = `${listed}${settles}`
   return { ok: true, isActive: lr.isActive, changedDeals, note }
 }

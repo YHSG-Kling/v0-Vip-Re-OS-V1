@@ -355,7 +355,7 @@ async function main() {
     const ex = async (seat: string, agentId: string, which = exportC) => { fresh(); const x = await as(seat, () => which(agentId)); return { ok: (x.r as any)?.success === true, err: errOf(x), csv: String((x.r as any)?.csv ?? (x.r as any)?.data ?? "") } }
     const rows: Record<string, { ok: boolean; err: string }> = {
       agentOwn: await ex(U.AG1, A.AG1), agentOther: await ex(U.AG1, A.AG2), brkIn: await ex(U.BRK1, A.AG1), brkOut: await ex(U.BRK1, A.AG2),
-      ownerAny: await ex(U.OWN, A.AG2), ownerOtherTenant: await ex(U.OWN, A.AGB), leadTeam: await ex(U.LEAD1, A.AG1), coIn: await ex(U.CO1, A.AG1),
+      ownerAny: await ex(U.OWN, A.AG2), ownerOtherTenant: await ex(U.OWN, A.AGB), leadTeam: await ex(U.LEAD1, A.AG1), leadOther: await ex(U.LEAD1, A.AG2), coIn: await ex(U.CO1, A.AG1),
       platCross: await ex(U.PLAT, A.AG1),
       mBrk: await ex(U.MBRK, A.AG1), mNamed: await ex(U.NAMED, A.AG1), eMBrk: await ex(U.MBRK, A.AG1, exportE), eMNamed: await ex(U.NAMED, A.AG1, exportE),
       eAgentOther: await ex(U.AG1, A.AG2, exportE), eBrkOut: await ex(U.BRK1, A.AG2, exportE), eOwnerOtherTenant: await ex(U.OWN, A.AGB, exportE), eBrkIn: await ex(U.BRK1, A.AG1, exportE),
@@ -369,8 +369,15 @@ async function main() {
       !rows.mBrk.ok && !rows.mNamed.ok && !rows.eMBrk.ok && !rows.eMNamed.ok, view)
     check("EXPORT POSITIVE the same doors still serve a human broker (the office broker exports an agent of their office's commissions and expenses) and the owner",
       rows.brkIn.ok && rows.eBrkIn.ok && rows.ownerAny.ok, view)
-    check("QZ34 NEGATIVE the team lead and the compliance officer do not export an agent's commission books (the brokerage-finance tier keeps books; compliance reads, never keeps — CLAUDE.md §4)",
-      !rows.leadTeam.ok && !rows.coIn.ok, view)
+    // PIN MOVED (wave 159 Dec 23, lane MN3 — owner ruling 26, "team leads can export their teams' numbers only"): the team lead was
+    // refused every agent's commission export; the lead now exports an agent of a team they lead, SCOPED to the deals the payout
+    // credits to that team (test:wave159-mn2, "MN3 EXPORT …" drives the scope). The fixture's records carry no deal, so the lead's
+    // file holds the header alone and no brokerage column. Regression control: the same lead asking for another team's agent.
+    const leadCsv = String((rows.leadTeam as unknown as { csv?: string }).csv ?? "")
+    check("QZ34 POSITIVE (pin moved, MN3 — owner ruling 26) the team lead exports their own team's agent, scoped: their teams' deals only (none here — the fixture's records carry no deal) and no brokerage column; the compliance officer still exports no agent's commission books (compliance reads, never keeps — CLAUDE.md §4)",
+      rows.leadTeam.ok && leadCsv.split("\n").length === 1 && !/Brokerage Commission/.test(leadCsv) && !rows.coIn.ok, { ...view, leadCsv })
+    check("QZ34 NEGATIVE (the moved pin's regression control) the same team lead asking for another team's agent is refused 'Forbidden' — a team lead never exports past the teams they lead",
+      !rows.leadOther.ok && rows.leadOther.err === "Forbidden", view)
   } else for (const n of ["exports reach", "exports refuse", "team lead / compliance"]) check(`QZ34 POSITIVE export reach — ${n}`, false, absent(`exportCommissionsCSV ${FIN.__err ?? ""}`))
 
   // ═══ Z01 — the Command Center's reads, scoped at the data source ════════════════════════════════════════════════════════════

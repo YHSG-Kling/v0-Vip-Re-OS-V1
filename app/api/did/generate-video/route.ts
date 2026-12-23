@@ -187,9 +187,28 @@ export async function POST(request: NextRequest) {
     const { createServiceClient } = await import("@/lib/supabase/service")
     const { resolveVoiceOwnership, resolveLikenessOwnership, chooseSpeechRoute } = await import("@/lib/did/speech-route")
     const ownershipReader = createServiceClient()
-    if (callerAvatarId) {
-      const likeness = await resolveLikenessOwnership(ownershipReader, { actorId: String(callerAvatarId), tenantId: auth.brokerageId ?? null, speakerUserId })
+    // The face judged is the one D-ID will be handed — a body-named avatar OR the speaker's own default (lane MD2d, P0-1: the default
+    // was never judged, so a twin whose grant or on-camera consent its owner withdrew still rendered through this door).
+    if (resolvedAvatarId) {
+      const likeness = await resolveLikenessOwnership(ownershipReader, { actorId: String(resolvedAvatarId), tenantId: auth.brokerageId ?? null, speakerUserId })
       if (!likeness.ok) return NextResponse.json({ error: likeness.tenantMessage, refused: "likeness_not_yours" }, { status: 403 })
+    }
+    // ─── THE ON-CAMERA CONSENT BEHIND A PHOTO OR VIDEO SOURCE (wave 159 Dec 23 round B, lane MD2d — P0-1) ─────────────────────
+    // agent_photo_url / agent_video_url arrive in the BODY and go to D-ID as `source_url`: this door asked neither the consent gate
+    // nor the one consent read, so an agent who WITHDREW their on-camera consent (or a staff seat rendering FOR them under a spend
+    // grant) still had their face animated here. The source is now judged by THE gate every other photo/video submit asks
+    // (lib/did/avatar-consent-gate.ts requireConsentForVideoAvatarSource — a video always needs the speaker's standing consent; a
+    // photo that is the speaker's, or ANY colleague's, stored face needs its owner's) against the SPEAKER's agents row (the
+    // delegated principal on the for_agent_user_id path), read in the SESSION tenant with its error read. Withdrawn, never
+    // recorded, or unreadable: refused — before the render slot is claimed and before any spend.
+    if (!resolvedAvatarId && sourceUrl) {
+      const speakerAgent = speakerUserId
+        ? await ownershipReader.from("agents").select("id").eq("user_id", speakerUserId).eq("brokerage_id", auth.brokerageId ?? "").maybeSingle()
+        : { data: null, error: null }
+      if (speakerAgent.error) return NextResponse.json({ error: "The speaking agent's record could not be read to check their on-camera consent, so nothing was rendered or charged. Please try again in a moment.", refused: "speaker_unreadable" }, { status: 503 })
+      const { requireConsentForVideoAvatarSource } = await import("@/lib/did/avatar-consent-gate")
+      const onCamera = await requireConsentForVideoAvatarSource(ownershipReader, (speakerAgent.data as { id?: string } | null)?.id ?? null, String(sourceUrl), { speakerNamed: true, tenantId: auth.brokerageId ?? null })
+      if (!onCamera.ok) return NextResponse.json({ error: `${onCamera.refusal.message} Nothing was rendered or charged.`, needs_consent: true, refused: "on_camera_consent_required" }, { status: onCamera.refusal.status })
     }
     const voiceOwnership = await resolveVoiceOwnership(ownershipReader, { voiceId: String(elevenlabs_voice_id), speakerUserId, tenantId: auth.brokerageId ?? null })
     const speech = chooseSpeechRoute({
@@ -579,18 +598,25 @@ export async function POST(request: NextRequest) {
     // app/api/cron/poll-did-videos; if it is refused and nobody looks, the
     // render is already running and billing at D-ID with nothing on our side
     // able to collect it.
+    // WHICH FACE THIS CLIP IS (lane MD2d, P0-1 — the P2-d record lib/video/avatar-track-submit.ts and the director cron already
+    // write): the D-ID avatar in `provider_avatar_id`, else the photo or video it was made from in `provider_metadata.
+    // presenter_source` (bare, lib/remotion/composition-geometry.ts bareMediaUrl). lib/video/avatar-render-orchestrator.ts stamps
+    // either onto the composition made from the clip, so the render door judges THAT face and the withdrawal's cancel finds it.
+    const { bareMediaUrl } = await import("@/lib/remotion/composition-geometry")
     const { error: publishError } = await supabase
       .from("ai_video_projects")
       .update({
         status: "generating",
         provider_job_id: did_talk_id,
         provider_status: "processing",
+        provider_avatar_id: resolvedAvatarId ?? null,
         provider_metadata: {
           provider: "did",
           mode: isVideoSource ? "clip" : "talk",
           talk_id: did_talk_id,
           source_type: isVideoSource ? "video" : "photo",
           used_avatar_id: resolvedAvatarId ?? null,
+          ...(!resolvedAvatarId && sourceUrl ? { presenter_source: bareMediaUrl(String(sourceUrl)) } : {}),
           // Which account(s) bill this render, and how many times (wave 157, 157G) — the ledger rows carry the same.
           speech_route: speechRoute,
           speech_billed_operations: speechRoute === "cached_audio_then_did" ? ["did:direct"] : speech.billedOperations.map((o) => `${o.vendor}:${o.via}`),

@@ -1578,7 +1578,11 @@ export async function decideDepartedDealCustody(svc: Svc, input: DealCustodyDeci
     }
     // revoke_agent_of_record — the brokerage withdraws the record and the deal needs a successor again. The SUCCESSOR task is
     // written first (lane TR2c): a withdrawal tag on the old task with no successor behind it left the deal asked of nobody.
-    const openNext = await svc.from("tasks").select("id").eq("brokerage_id", task.brokerage_id).eq("transaction_id", task.transaction_id).eq("source", CONTROLLER_DEAL_TASK_SOURCE).eq("status", "pending").limit(1)
+    // THIS departed person's follow-up only (lane TR3): the other side's pending task on the same deal asks about someone else.
+    const whose = departedAgent ? `departed_agent:${departedAgent}` : departedUser ? `departed_user:${departedUser}` : null
+    let nextRead = svc.from("tasks").select("id").eq("brokerage_id", task.brokerage_id).eq("transaction_id", task.transaction_id).eq("source", CONTROLLER_DEAL_TASK_SOURCE).eq("status", "pending")
+    if (whose) nextRead = nextRead.contains("tags", [whose])
+    const openNext = await nextRead.limit(1)
     if (openNext.error) return { ok: false, code: "write_refused", error: `the follow-up task could not be checked: ${openNext.error.message}` }
     if (!(openNext.data ?? []).length) {
       const title = "Name a successor for a deal whose departed agent of record was withdrawn"
