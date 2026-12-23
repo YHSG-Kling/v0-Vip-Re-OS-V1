@@ -228,6 +228,7 @@ export async function sendMessage(params: {
 
       dispatchResult = await dispatchSms({
         brokerageId: agent?.brokerage_id ?? contact.brokerage_id ?? "",
+        userId:      auth.userId, // the presser's own line (TR2b)
         agentId:     callerAgentId,
         to:          contact.phone,
         message:     params.body,

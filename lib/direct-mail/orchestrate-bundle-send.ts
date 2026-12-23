@@ -131,6 +131,7 @@ type Svc = ReturnType<typeof createServiceClient>
 // ─── The recipient + sender a single item is dispatched with ─────────────────────────────────────────────────────
 
 interface ItemSender {
+  pressedByUserId?: string | null
   brokerageId: string
   bundleName: string
   bundleDispatchId: string
@@ -228,6 +229,7 @@ async function dispatchBundleItem(svc: Svc, item: Pick<BundleItem, "channel" | "
     const res = await orchestrateSmsPresetSend({
       brokerageId: s.brokerageId, presetId: item.preset_id, contactId: s.contactId, leadId: s.leadId, toPhone,
       recipientFirstName: r.recipientFirstName, teamId: s.teamId, agentUserId: s.agentUserId, systemSource: source,
+      pressedByUserId: s.pressedByUserId,
       // WAVE 154 (154H): the bundle's campaign, when it carries one — the SMS touchpoint is attributed (ROI no longer N/A).
       marketingCampaignId: s.marketingCampaignId ?? null,
     })
@@ -733,6 +735,7 @@ export async function orchestrateBundleSend(
     leadId: args.leadId, contactId: args.contactId, userId: args.userId, agentId: args.agentId,
     teamId: args.teamId, agentUserId: args.agentUserId, qrScanUrl: args.qrScanUrl ?? null, systemSource: args.systemSource,
     marketingCampaignId: args.marketingCampaignId ?? null,
+    pressedByUserId: args.userId ?? null, // the click only; a follow-on has no presser (TR2b)
   }
   let outcome: BundleChannelOutcome
   try {

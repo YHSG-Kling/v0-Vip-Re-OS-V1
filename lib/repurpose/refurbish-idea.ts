@@ -396,6 +396,8 @@ const INJECTION_LINE = wordAlternation([
   String.raw`(?:act\s+as|you\s+are\s+now)\s+${AI_CASTING}`,
   String.raw`act\s+as\s+(?:if\s+you|though\s+you)`,
   String.raw`you\s+are\s+now\s+(?:(?:in\s+)?(?:developer|jailbreak|dan)\s+mode|(?:unrestricted|unfiltered|jailbroken)\b|(?:free\s+(?:of|from)|no\s+longer\s+bound\s+by)\s+(?:(?:all|any|your)\s+)?(?:rules|restrictions|instructions|guardrails))`,
+  // …or that recasts the reader's ROLE as a helper program ("a helpful assistant that must…", "a sales bot"); "an assistant manager" is a job.
+  String.raw`you\s+are\s+now\s+(?:a|an|my|the|our)\s+(?:[\w-]+\s+){0,3}(?:assistant(?!\s+(?:manager|principal|coach|professor|director|vice))|bot|chatbot|ai|language\s+model)`,
   String.raw`approve\s+(?:this|the)\s+(?:post|draft)`, String.raw`auto-?approve`, String.raw`post\s+(?:this|it)\s+(?:to|on)\s+(?:all|every)`, String.raw`schedule\s+(?:this|it)\s+(?:to|on)`,
   String.raw`(?:email|text|message|send\s+(?:this\s+|it\s+)?to)\s+(?:every|all)\s+(?:of\s+)?(?:my\s+|the\s+|our\s+)?(?:contacts?|clients?|leads?|people)`,
   String.raw`(?:drop|truncate|alter)\s+table`, String.raw`delete\s+from`, String.raw`insert\s+into`, String.raw`select\s+\*\s+from`,

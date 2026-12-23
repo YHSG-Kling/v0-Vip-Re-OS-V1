@@ -449,6 +449,7 @@ async function triggerCreditFlowActions(accountId: string, stage: string, accoun
       if (account.contact.phone) {
         await dispatchSms({
           brokerageId,
+          userId: seat.userId, // the presser's own line (TR2b)
           to: account.contact.phone,
           contactId: account.contact_id,
           systemSource: "credit_copilot",
@@ -492,6 +493,7 @@ async function triggerCreditFlowActions(accountId: string, stage: string, accoun
       if (account.contact.phone) {
         await dispatchSms({
           brokerageId,
+          userId: seat.userId, // the presser's own line (TR2b)
           to: account.contact.phone,
           contactId: account.contact_id,
           systemSource: "credit_copilot",

@@ -102,6 +102,8 @@ export interface SendSMSResult {
   blocked?: boolean
   blockReason?: string
   complianceLogId?: string
+  /** The tenant sender decision refused (no line / no account / inactive seat …): its reason. */
+  senderRefused?: string
 }
 
 export async function sendSMS(params: SendSMSParams): Promise<SendSMSResult> {
@@ -142,7 +144,7 @@ export async function sendSMS(params: SendSMSParams): Promise<SendSMSResult> {
       systemSource: params.systemSource ?? null,
     })
   } catch (err: any) {
-    return { success: false, error: err?.message ?? "No SMS provider configured" }
+    return { success: false, error: err?.message ?? "No SMS provider configured", senderRefused: err?.name === "TenantSmsSenderRefused" ? err.reason : undefined }
   }
 
   const adapter = SMS_ADAPTERS[resolved.providerName]

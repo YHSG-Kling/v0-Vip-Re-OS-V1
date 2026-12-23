@@ -118,7 +118,7 @@ const BY_SPEC: Record<string, string> = {
   "next/headers": `export async function headers(){ return new Map() }; export async function cookies(){ const j = ${S}.jar; return { get(n){ return j.has(n) ? { name: n, value: j.get(n) } : undefined }, getAll(){ return [...j].map(([name, value]) => ({ name, value })) }, set(n, v){ j.set(n, typeof v === "object" ? v.value : v) }, delete(n){ j.delete(typeof n === "object" ? n.name : n) } } }`,
   "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.mem }`,
   "@/lib/identity": `export async function getAgentContext(){ return ${S}.session ?? { isAuthenticated: false, userId: null, brokerageId: null, userType: null, isImpersonating: false } }`,
-  "@/lib/platform/acting-context": `export async function resolveActingContext(){ return ${S}.acting ?? { ok: false, error: "Unauthorized" } }; export const resolveWriteContext = resolveActingContext`,
+  "@/lib/platform/acting-context": `export async function resolveActingContext(){ return ${S}.acting ?? { ok: false, error: "Unauthorized" } }; export const resolveWriteContext = resolveActingContext; export function decideClaimedTenant(){ return { ok: false, error: "not used by this proof" } }`,
   "@/lib/providers/twilio/client": TWILIO_STUB,
   "@/lib/agentic-os/connector-gateway": `export async function callConnector(){ ${S}.gateway++; return { ok: false, status: null, data: null, error: "SIMULATED: no connector call is made by this guard" } }`,
   "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_svc, q){ return await q }",
@@ -156,6 +156,10 @@ const SEND_PATH_STUBS: Array<[string, string, string]> = [
   ["lib/providers/messaging/index.ts", "@/lib/communication/tcpa-gate", "export async function enforceTCPACompliance(){ return { allowed: true } }"],
   ["lib/providers/messaging/index.ts", "./sms-adapters", `export const SMS_ADAPTERS = { twilio: async (m, c) => { ${S}.texts.push({ to: m.to, from: c.fromNumber, sid: c.apiKey }); return { success: true, messageId: "SM" + ${S}.texts.length, status: "queued", provider: "twilio" } } }`],
 ]
+// TR2b: the two real doors — their session client is the fixture with a signed-in user; suppression answers "pass".
+for (const file of ["app/actions/communications.ts", "lib/auth/require-caller.ts", "lib/communications/send-invitation.ts"]) SEND_PATH_STUBS.push([file, "@/lib/supabase/server", `export async function createClient(){ return ${S}.mem }`])
+SEND_PATH_STUBS.push(["app/actions/communications.ts", "@/lib/kernel/compliance/check-suppression", "export async function checkSuppression(){ return { suppressed: false } }"])
+SEND_PATH_STUBS.push(["app/actions/communications.ts", "@/services/supabaseService", "export const supabaseService = {}"])
 const sendPathStub = (spec: string, parentURL: unknown): string | null => {
   let parent = ""; try { parent = decodeURIComponent(new URL(String(parentURL)).pathname) } catch { return null }
   return SEND_PATH_STUBS.find(([file, s]) => s === spec && parent.endsWith(file))?.[2] ?? null
@@ -1307,6 +1311,71 @@ async function main() {
     check("TR2 NEGATIVE (RED AT BASE) lib/services sends no text at all (its wrapper passed no tenant) and no longer exports sendAnniversaryMessage",
       !tenantless(tokens("lib/services/communication.service.tsx")) && !tenantless(tokens("lib/services/index.ts")))
     check("TR2 POSITIVE CONTROL the finder sees the old wrapper's import", tenantless("import { sendSMS as providerSendSMS } from 'x'"))
+  }
+
+  // ═══ TR2b · THE DOORS A PERSON PRESSES, AND A REFUSED AUTOMATIC TEXT ═════════════════════════════════════════════
+  section("TR2b · a human-pressed door sends from the PRESSER's line (driven through the real door), an automated one from the contact's agent")
+  {
+    const CT = "c2000000-0000-4000-8000-00000000000a", EV = "e2000000-0000-4000-8000-00000000000e", PRESET = "a2000000-0000-4000-8000-00000000000a"
+    const world = async () => {
+      const m = seed(); G.__TW.mem = m; await connectA(m, "approved")
+      // The session client is the same memory with a signed-in user.
+      ;(m as any).auth = { getUser: async () => ({ data: { user: G.__TW.uid ? { id: G.__TW.uid } : null }, error: null }) }
+      m.tables.contacts = [{ id: CT, brokerage_id: B1, agent_id: AGENT.A, first_name: "Pat", last_name: "Doe", phone: "+13055559999", email: null }]
+      m.tables.open_house_events = [{ id: EV, brokerage_id: B1, title: "Sunday", event_date: "2027-01-10", listings: { address: "1 Main St" } }]
+      m.tables.sms_presets = [{ id: PRESET, brokerage_id: B1, name: "p", body: "Hi {{first_name}}", is_active: true }]
+      m.tables.activities = []
+      return m
+    }
+    const drive = async (uid: string | null, f: () => Promise<any>) => {
+      const m = await world(); G.__TW.uid = uid; G.__TW.texts = []
+      const r: any = await settle(f)
+      G.__TW.uid = null
+      return { r: r.value, threw: r.threw, m, from: (G.__TW.texts as Array<{ from: string }>)[0]?.from ?? null }
+    }
+    const COMMS = await load("app/actions/communications.ts")
+    if (COMMS.__err) console.log(`  · communications did not load: ${COMMS.__err}`)
+    const press = (uid: string) => drive(uid, () => COMMS.sendSMS({ contactId: CT, message: "See you Sunday." }))
+    const broker = await press(U.ADMIN), own = await press(U.A)
+    check("TR2b NEGATIVE (RED before the fix) the CRM send button: a broker texting agent A's contact sends from the BROKERAGE line, never A's own number",
+      broker.r?.success === true && broker.from === NUM.MAIN, { r: broker.r, from: broker.from, threw: broker.threw })
+    check("TR2b POSITIVE CONTROL the CRM send button: agent A pressing send texts from A's own number", own.from === NUM.A_OWN_CONN, { r: own.r, from: own.from, threw: own.threw })
+    const staff = await drive(U.X, async () => (await load("lib/providers/dispatch.ts")).dispatchSms({ brokerageId: B1, userId: U.X, contactId: CT, to: "+13055559999", message: "Hello.", transactional: true, channelPurpose: "transactional", systemSource: "inbox_reply" }))
+    check("TR2b NEGATIVE a presser with no seat in this tenant (platform staff) is not refused and borrows no one's line: the brokerage line", staff.r?.success === true && staff.from === NUM.MAIN, { r: staff.r, from: staff.from })
+    const INV = await load("lib/communications/send-invitation.ts")
+    const fb = await drive(U.ADMIN, () => INV.sendFeedbackRequest({ contactId: CT, eventId: EV, feedbackUrl: "https://os.example.test/f" }))
+    check("TR2b NEGATIVE (RED before the fix) the open-house feedback button: a broker pressing it sends from the brokerage line, not the contact's agent's",
+      fb.from === NUM.MAIN, { r: fb.r, from: fb.from, threw: fb.threw })
+    const PS = await load("lib/sms/orchestrate-sms-preset-send.ts")
+    const preset = (extra: Record<string, unknown>) => drive(null, () => PS.orchestrateSmsPresetSend({ brokerageId: B1, presetId: PRESET, contactId: CT, toPhone: "+13055559999", recipientFirstName: "Pat", agentUserId: U.ADMIN, ...extra }))
+    const clicked = await preset({ pressedByUserId: U.ADMIN }), followOn = await preset({})
+    check("TR2b NEGATIVE (RED before the fix) a campaign item sent on the CLICK leaves from the presser's side (brokerage line)", clicked.from === NUM.MAIN, { r: clicked.r, from: clicked.from, threw: clicked.threw })
+    check("TR2b POSITIVE CONTROL an automated follow-on (no presser) keeps the contact's agent as the sender", followOn.from === NUM.A_OWN_CONN, { r: followOn.r, from: followOn.from })
+    for (const [f, rx] of [
+      ["lib/direct-mail/orchestrate-bundle-send.ts", /pressedByUserId: args\.userId/],
+      ["lib/communications/send-invitation.ts", /userId: \(await supabase\.auth\.getUser\(\)\)[^\n]*\n\s*agentId: contact\.agent_id \?\? undefined,\n\s*to: contact\.phone,\n\s*message:\n/],
+      ["app/actions/credit-copilot.ts", /userId: seat\.userId,/],
+      ["app/actions/ai-communication-hub.ts", /userId:\s+auth\.userId,[^\n]*\n\s*agentId:\s+callerAgentId,\n\s*to:\s+contact\.phone/],
+      ["app/actions/lifetime-customer-touchpoints.ts", /userId: pressedByUserId,/],
+      ["lib/application/listing-lifecycle.ts", /dispatchSms\(\{ brokerageId, userId: \(await supabase\.auth\.getUser\(\)\)/],
+    ] as Array<[string, RegExp]>) check(`TR2b SOURCE · ${f} hands the presser's seat to the send`, rx.test(stripComments(raw(f))))
+
+    section("TR2b · an automatic text refused for want of a line reaches a person")
+    const notices = (m: MemClient) => (m.tables.notifications ?? []).filter((x) => x.type === "sms_sender_refused")
+    const shut = async () => {
+      const m = seed(); G.__TW.mem = m; await connectBrokerage(m, {})
+      for (const c of byoRows(m)) c.config = { ...(c.config as Row), delegate_to_members: false }
+      m.tables.contacts = [{ id: CT, brokerage_id: B1, agent_id: AGENT.C }]; m.tables.notifications = []
+      return m
+    }
+    const D = await load("lib/providers/dispatch.ts")
+    const send = async (m: MemClient, p: Record<string, unknown>) => { G.__TW.mem = m; G.__TW.texts = []; const r: any = await settle(() => D.dispatchSms({ brokerageId: B1, contactId: CT, to: "+13055559999", message: "Reminder.", transactional: true, channelPurpose: "transactional", systemSource: "showing_reminder_transactional", ...p })); return { r: r.value, threw: r.threw, sent: G.__TW.texts.length } }
+    const m = await shut()
+    const auto = await send(m, {}); await send(m, {})
+    check("TR2b NEGATIVE (RED before the fix) the refused automatic text sends nothing and tells the brokerage admin AND the contact's agent, once each",
+      auto.r?.success === false && auto.sent === 0 && notices(m).length === 2 && notices(m).some((x) => x.user_id === U.ADMIN) && notices(m).some((x) => x.user_id === U.C), { r: auto.r, notices: notices(m).map((x) => x.user_id), threw: auto.threw })
+    const m2 = await shut(); const pressed = await send(m2, { userId: U.C })
+    check("TR2b POSITIVE CONTROL a person who pressed send reads the refusal on screen — no notice", pressed.r?.success === false && /not shared/.test(String(pressed.r?.error)) && notices(m2).length === 0, { r: pressed.r, n: notices(m2).length })
   }
 
   // ═══ NETWORK ═════════════════════════════════════════════════════════════════════════════════════════════════════════
