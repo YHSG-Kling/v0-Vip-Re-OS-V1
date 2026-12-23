@@ -215,6 +215,7 @@ export async function approveAudience(
   audienceId: string,
   _brokerageId: string
 ): Promise<{ success: boolean; error?: string; synced?: boolean; syncError?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   // Session gate — approval flips an audience live on Meta. Tenant and actor come
   // from the session; the caller-supplied ids are ignored.
   const actor = await resolveAdsActor()

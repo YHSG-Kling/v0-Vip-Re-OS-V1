@@ -48,18 +48,24 @@ export async function runTeamPnl(svc: Svc, params: { brokerageId: string; now?: 
     .select("agent_id, gross_commission, agent_commission, net_to_agent, transaction_id")
     .eq("brokerage_id", params.brokerageId).gte("close_date", monthStart).lte("close_date", monthEnd).order("id", { ascending: true }).range(f, to))
   if (!month.ok) { console.error(`[team-pl] the month's commissions could not be read for ${params.brokerageId}: ${month.error} — nothing written`); return out }
-  const stampOf = new Map<string, string>()
+  // A stamp of null is the record saying "no team" (wave 159 Dec 23 round B, lane MN2 — P2-1: createCommissionRecord stamps it when
+  // the precedence rule found no team): such a deal is credited to NO team, never to the agent's roster team today. A split with
+  // no team_id key (written before the stamp existed) is unstamped and keeps the roster fallback.
+  const stampOf = new Map<string, string | null>()
   const dealIds = Array.from(new Set(month.rows.map((c) => c.transaction_id).filter((x): x is string => !!x)))
   for (let i = 0; i < dealIds.length; i += 200) {
     const { data: splits, error: splitErr } = await svc.from("commission_splits").select("transaction_id, agent_id, metadata")
       .eq("brokerage_id", params.brokerageId).in("transaction_id", dealIds.slice(i, i + 200)).limit(5000)
     if (splitErr) { console.error(`[team-pl] the commission team stamps could not be read for ${params.brokerageId}: ${splitErr.message} — nothing written`); return out }
     for (const sp of (splits ?? []) as Array<{ transaction_id: string | null; agent_id: string | null; metadata: { team_id?: unknown } | null }>) {
-      const stamped = typeof sp.metadata?.team_id === "string" ? sp.metadata.team_id : null
-      if (stamped && sp.transaction_id && sp.agent_id) stampOf.set(`${sp.transaction_id}:${sp.agent_id}`, stamped)
+      const md = sp.metadata
+      const keyed = !!md && typeof md === "object" && Object.prototype.hasOwnProperty.call(md, "team_id")
+      const stamped = typeof md?.team_id === "string" && md.team_id ? md.team_id : null
+      if (keyed && (stamped || md?.team_id === null) && sp.transaction_id && sp.agent_id) stampOf.set(`${sp.transaction_id}:${sp.agent_id}`, stamped)
     }
   }
-  const teamOfRecord = (c: TeamCommissionRow): string | null => (c.transaction_id && c.agent_id ? stampOf.get(`${c.transaction_id}:${c.agent_id}`) ?? null : null)
+  /** undefined = the deal carries no stamp (roster fallback); null = stamped "no team"; a string = stamped to that team. */
+  const teamOfRecord = (c: TeamCommissionRow): string | null | undefined => (c.transaction_id && c.agent_id ? stampOf.get(`${c.transaction_id}:${c.agent_id}`) : undefined)
 
   for (const t of teams as Array<{ id: string }>) {
     out.teams++
@@ -70,7 +76,7 @@ export async function runTeamPnl(svc: Svc, params: { brokerageId: string; now?: 
       const agentIds = Array.from(new Set(((members ?? []) as any[]).map((m) => m.agent_id).filter(Boolean)))
       const onRoster = new Set(agentIds)
       // Canonical commissions closed this month that are THIS team's: stamped to it, or unstamped and earned by a roster member.
-      const commissions = month.rows.filter((c) => { const stamped = teamOfRecord(c); return stamped ? stamped === t.id : !!c.agent_id && onRoster.has(c.agent_id) })
+      const commissions = month.rows.filter((c) => { const stamped = teamOfRecord(c); return stamped !== undefined ? stamped === t.id : !!c.agent_id && onRoster.has(c.agent_id) })
       if (agentIds.length === 0 && commissions.length === 0) { if (await upsert(svc, params.brokerageId, t.id, period, now, empty(agentIds.length))) out.written++; continue }
 
       // Cycle times for the closed deals (contract → close).

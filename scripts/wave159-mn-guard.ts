@@ -520,7 +520,10 @@ async function main() {
 
     const m = vm(null)
     const s1 = await drive(() => sv.POST(post()))
-    check("RA13 NEGATIVE (RED AT BASE) a subscription cancellation for a vendor seat with NO tenant is not applied: 500 (the provider redelivers), the vendor's status untouched, no status write",
+    // PIN MOVED (round B, lane MN2 — review A, P2-5): a tenantless RESTRICTIVE event IS applied now, to the profile its Stripe ids
+    // name (scripts/wave159-mn2-guard.ts proves it). This fixture's profile records NO Stripe id, so the event's metadata alone
+    // names it — and that is still held: the hold below is the "not tied by its Stripe ids" case, and the regression control.
+    check("RA13 NEGATIVE (RED AT BASE) a subscription cancellation for a vendor seat with NO tenant, on a profile its Stripe ids do not tie, is not applied: 500 (the provider redelivers), the vendor's status untouched, no status write",
       s1.r?.status === 500 && prof()?.subscription_status === "active" && prof()?.status === "approved" && profWrites() === 0, J({ status: s1.r?.status, body: s1.body, profile: prof(), writes: profWrites() }))
     check("RA13 POSITIVE (RED AT BASE) …it is RECORDED as an exception: one escalated self_heal_events row (the platform's tenantless ledger, flow stripe_vendor_event_orphan) naming no_tenant_of_record, and the event is parked by its verified id",
       heals().length === 1 && heals()[0].outcome === "escalated" && heals()[0].brokerage_id == null && /^no_tenant_of_record/.test(String(heals()[0].detail?.reason)) && heals()[0].detail?.flow === "stripe_vendor_event_orphan"
@@ -559,7 +562,9 @@ async function main() {
   const route = stripComments(src("app/api/webhooks/stripe/vendor/route.ts"))
   const tenantless = (() => { const i = route.indexOf("if (!brokerageId) {"); if (i < 0) return ""; const j = route.indexOf("\n  }\n", i); return route.slice(i, j < 0 ? undefined : j) })()
   const APPLIES = /await\s+write\(\)/
-  check("RA13 (RED AT BASE) the tenantless branch applies nothing (no write() call inside it) and returns held", tenantless.length > 0 && !APPLIES.test(tenantless) && /return\s*\{\s*held:/.test(tenantless), tenantless.slice(0, 300))
+  // PIN MOVED (lane MN2, P2-5): the tenantless branch applies the restrictive direction through its own pinned update; it still
+  // never calls the ledgered applier write() (which grants as well as restricts) and still returns held for the rest.
+  check("RA13 (RED AT BASE) the tenantless branch never calls the ledgered applier (no write() call inside it) and returns held for what it does not apply", tenantless.length > 0 && !APPLIES.test(tenantless) && /return\s*\{\s*held:/.test(tenantless), tenantless.slice(0, 300))
   check("RA13 POSITIVE CONTROL the finder sees a planted `const w = await write()` in a branch", APPLIES.test("if (!brokerageId) {\n const w = await write()\n return result"))
 
   console.log(`\nRESULT: ${passed} passed, ${failed} failed`)

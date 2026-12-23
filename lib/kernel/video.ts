@@ -27,7 +27,7 @@ import { generateTextRouted } from "@/lib/ai/models"
 // TOMBSTONE (dead-import tranche): `callConnector` was imported here and never
 // called — and this file's own header (line 4) is the reason it must not be:
 // "No escape paths for direct provider calls". Survivor:
-// lib/providers/dispatch.ts:1246 / :1296, reached through `dispatchVideo`
+// lib/providers/dispatch.ts:1260 / :1310, reached through `dispatchVideo`
 // (imported above, used at :816), which is where the ElevenLabs and D-ID
 // requests actually go out. Removing the import removes the escape hatch the
 // header forbids.

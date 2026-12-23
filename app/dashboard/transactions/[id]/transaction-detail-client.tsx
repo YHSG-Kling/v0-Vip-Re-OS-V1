@@ -778,7 +778,7 @@ export function TransactionDetailClient({
   const [inspectionCost, setInspectionCost] = useState("")
   // ATTACHING THE INSPECTION REPORT. The card already renders a link when
   // `report_url` is set and there was no way to set it: uploadInspectionReportAction
-  // (app/actions/transaction-inspections.ts:253) was imported by this file and
+  // (app/actions/transaction-inspections.ts:254) was imported by this file and
   // called by nothing, so every inspection report reached the transaction by
   // email and never reached the file. The action also files the report as a
   // `transaction_documents` row of type `inspection_report`, which is what the

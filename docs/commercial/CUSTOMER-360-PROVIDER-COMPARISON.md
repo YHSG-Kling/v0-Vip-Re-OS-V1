@@ -363,7 +363,7 @@ as a fifth provider without removing a survivor, would we pay twice for this fac
 
 | # | Fact | Survivor (one verified source) | Fallback | Booked unit | DealMachine | AMcards | Dup? |
 |---|---|---|---|---|---|---|---|
-| F31 | Printed postcard / letter / self-mailer | Lob through `dispatchDirectMail` (`lib/providers/dispatch.ts:991`) | — | `DIRECT_MAIL_PIECE_COST_USD` (`lib/vendor-governance/cost-normalizer.ts:63`) | 4×6 postcards $0.70–$0.75 plus a seat | not its product | **Yes** (DealMachine), with no saving |
+| F31 | Printed postcard / letter / self-mailer | Lob through `dispatchDirectMail` (`lib/providers/dispatch.ts:1005`) | — | `DIRECT_MAIL_PIECE_COST_USD` (`lib/vendor-governance/cost-normalizer.ts:63`) | 4×6 postcards $0.70–$0.75 plus a seat | not its product | **Yes** (DealMachine), with no saving |
 | F32 | Folded greeting card in an envelope (handwriting style, signature) | **None.** The Lob notecard postcard stands in (`app/actions/reputation-kernel.ts:287`) | Lob notecard postcard | postcard $0.78 | None | Yes ($1.57 + postage as a member). Terms and value WAITING_EXTERNAL | No. This is the one gap a second mail provider would fill |
 
 **Counts.** These are derived from the "Dup?" column, whose cells all lead with one of five tokens: **Yes** / Partly / Free

@@ -678,6 +678,7 @@ export async function requestCommissionTermChangeAction(input: import("@/lib/com
 
 /** A finance administrator approves or denies a requested change (approval moves the term and re-runs the waterfall). */
 export async function decideCommissionTermChangeAction(input: { adjustmentId: string; decision: "approved" | "denied"; note?: string | null }) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false as const, error: machine } } // a machine never approves (MN2 P2-3)
   if (!isValidUUID(String(input?.adjustmentId ?? ""))) return { success: false as const, error: "That change id is not valid." }
   const { resolveSessionActor } = await import("@/lib/agreements/session-actor")
   const s = await resolveSessionActor()
@@ -935,11 +936,11 @@ const TITLE_ESCROW_FIELDS: ReadonlySet<string> = new Set([
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 1) RETIRED scheduleInspection → SURVIVOR app/actions/transaction-inspections.ts:41 scheduleInspectionAction · CALLED BY app/dashboard/transactions/[id]/transaction-detail-client.tsx:1231 scheduleInspectionAction
 //   The same insert (it calls the same service writer) with every field of this twin, plus the tenant gate, the
 //   INSPECTION_ORDERED portal fan-out and the quote approval. Nothing to merge.
-// TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED updateInspection → SURVIVOR app/actions/transaction-inspections.ts:199 markInspectionCompleteAction · CALLED BY app/dashboard/transactions/[id]/transaction-detail-client.tsx:1314 markInspectionCompleteAction
+// TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED updateInspection → SURVIVOR app/actions/transaction-inspections.ts:200 markInspectionCompleteAction · CALLED BY app/dashboard/transactions/[id]/transaction-detail-client.tsx:1314 markInspectionCompleteAction
 //   The inspection's verbs live on the deal page: complete (markInspectionCompleteAction) and the report
 //   (uploadInspectionReportAction, transaction-inspections.ts:276 ← transaction-detail-client.tsx:1341). This free patch named
 //   `report_received`, which is not a column (PGRST204 refuses the whole update) — "report received" is a status value.
-// TOMBSTONE (wave 155, lane 155R28 — §1 case 1) RETIRED completeInspection → SURVIVOR app/actions/transaction-inspections.ts:199 markInspectionCompleteAction · CALLED BY app/dashboard/transactions/[id]/transaction-detail-client.tsx:1314 markInspectionCompleteAction
+// TOMBSTONE (wave 155, lane 155R28 — §1 case 1) RETIRED completeInspection → SURVIVOR app/actions/transaction-inspections.ts:200 markInspectionCompleteAction · CALLED BY app/dashboard/transactions/[id]/transaction-detail-client.tsx:1314 markInspectionCompleteAction
 //   MERGED FIRST: `issuesFound` (the survivor now takes it and writes issues_found). The report URL is the survivor's sibling
 //   uploadInspectionReportAction; both emit the portal fan-out this twin's service path emitted (and INSPECTION_COMPLETED too).
 

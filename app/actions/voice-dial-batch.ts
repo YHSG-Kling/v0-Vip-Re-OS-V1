@@ -61,6 +61,7 @@ export async function proposeDialBatchAction(): Promise<{ ok: boolean; eligibleC
 /** Approve a proposed batch — re-checks consent, dials, records each attempt. The agent who
  *  owns the batch approves it; a manager can override (escalation). */
 export async function approveDialBatchAction(batchId: string): Promise<{ ok: boolean; dialedCount?: number; droppedForConsent?: number; error?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const actor = await requireActor()
   if ("error" in actor) return { ok: false, error: actor.error }
   const svc = createServiceClient()

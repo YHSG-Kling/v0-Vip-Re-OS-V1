@@ -289,15 +289,15 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
   submitVendorInvoice: { verdict: "kept", class: "money_legal", survivor: null, dependency: "vendor-payments.ts submitVendorInvoice flips an existing invoice draft → submitted (wave 157: wired on the vendor charges / bills panels for drafts, leadership or the raising agent, draft only); multi-persona.ts:1967 creates an invoice from a booking (vendor bookings panel). Different money operations — Finance." },
   unsaveProperty: { verdict: "kept", class: "both_wired", survivor: null, dependency: "idx-search.ts:340 (persona properties dashboard) and smart-insights.ts:888 (portal property detail)." },
   updateSocialPost: { verdict: "retired", retiredTwins: [{
-    twin: "app/actions/social-publishing.ts", survivor: "app/actions/social-media-automation.ts:1360",
+    twin: "app/actions/social-publishing.ts", survivor: "app/actions/social-media-automation.ts:1361",
     steps: {
       file_function: "app/actions/social-publishing.ts:308 updateSocialPost(postId, params) (wave-155 base 6e562189)",
       intended_behaviour: "edit a draft / scheduled social post's content, media, schedule or platform",
-      candidate_survivor: "app/actions/social-media-automation.ts:1360 updateSocialPost — the post composer's edit (post-composer-dialog.tsx:61 import, :355 call)",
+      candidate_survivor: "app/actions/social-media-automation.ts:1361 updateSocialPost — the post composer's edit (post-composer-dialog.tsx:61 import, :355 call)",
       survivor_covers: "session gate (requireBrokerage), only draft / scheduled posts, a receipt (social.post.update), and now the tenant pin and the own-post rule",
       callers_migrated: "the twin had 0 importers and no string-keyed mention — nothing to migrate",
       unique_behaviour: "MERGED first: the per-user rule (an ordinary agent edits only their own post) and the tenant pin. NOT merged on purpose: the caller-supplied status (an author could move a post past review; approvers are compliance, TC, team lead, admin)",
-      retired_with_tombstone: "social-publishing.ts — tombstone names app/actions/social-media-automation.ts:1360",
+      retired_with_tombstone: "social-publishing.ts — tombstone names app/actions/social-media-automation.ts:1361",
       guards_rerun: RERUN + " — wave 155 lane 155R29: its own guard scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule",
     } }] },
 }

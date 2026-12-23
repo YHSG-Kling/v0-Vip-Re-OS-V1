@@ -68,6 +68,7 @@ export async function uploadPlatformPacketAction(formData: FormData): Promise<Re
 
 /** Approve a draft for every subscriber. The license basis is required. */
 export async function approvePlatformPacketAction(input: { packetId: string; licenseNote: string; licenseExpiresAt?: string | null }): Promise<Result> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const gate = await requireSuperadmin()
   if (!gate.ok) return { ok: false, error: gate.error }
   const svc = createServiceClient()

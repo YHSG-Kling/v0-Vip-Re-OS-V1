@@ -223,6 +223,7 @@ function senderAddressPolicyValue(row: SenderAddressRow | null): Record<string, 
 
 /** Approve a VERIFIED, deliverable sender address for its scope. Approval is the evidence a piece may carry it. */
 export async function approveSenderAddress(id: string): Promise<{ success: boolean; error?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const access = await resolvePolicyScopeAccess()
   if (!access.canEditBrokerage || !access.brokerageScopeId) return { success: false, error: "Brokerage admin scope required" }
   const caller = await requireCallerTenant()

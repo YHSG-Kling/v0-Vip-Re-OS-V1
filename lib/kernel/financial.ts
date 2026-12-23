@@ -2157,7 +2157,16 @@ export async function createCommissionRecord(
     // ONE precedence rule names for the producing agent at this moment is stamped into the split's metadata (team_id +
     // team_source), exactly as the office above is stamped into location_id; lib/finance/team-pl-writer.ts reads it. An agent
     // with no linked user has no precedence answer here: no stamp (the readers fall back to the roster, as before).
+    // WAVE 159 Dec 23 round B (lane MN2 — independent review A, P2-1): an agent on NO team at this moment is stamped with an
+    // explicit team_id = null (team_source 'none'), so a later move onto a team cannot read this deal as "no record" and pay the
+    // new team (lib/commission/agreement-terms.ts resolveTeamOfRecord honours the null). Only when every read behind the answer
+    // succeeded: a "no team" a refused read produced is no stamp at all, as before.
     const team = agentOffice?.user_id ? await resolveUserTeam(supabase, agentOffice.user_id, agentId) : null
+    const teamStamp: Record<string, unknown> = team?.teamId
+      ? { team_id: team.teamId, team_source: team.source }
+      : team && team.source === "none" && !agentOfficeErr && !(team.refused && team.refused.length > 0)
+        ? { team_id: null, team_source: "none" }
+        : {}
 
     // COMMISSION SPLITS LEDGER (burn-down round 4): the agent financials page
     // and brokerage-P&L intelligence read commission_splits — writer-less until
@@ -2179,7 +2188,7 @@ export async function createCommissionRecord(
       agent_amount: agentNet,
       brokerage_amount: grossCommission - agentNet,
       status: "pending",
-      metadata: { fee_breakdown: feeBreakdown, capped_amount: cappedAmount, agent_split_percent: agentSplit, ...(team?.teamId ? { team_id: team.teamId, team_source: team.source } : {}) },
+      metadata: { fee_breakdown: feeBreakdown, capped_amount: cappedAmount, agent_split_percent: agentSplit, ...teamStamp },
     })
     if (splitErr) {
       console.error(`[createCommissionRecord] commission_splits ledger write FAILED for commission ${commission.id}: ${splitErr.message}`)

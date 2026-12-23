@@ -22,8 +22,10 @@ async function resolveTouchpointActor(opts: TouchpointActorOpts | undefined) {
   // cron) — a client cannot cross the HTTP boundary, so only in-process code can take that branch. Without one, the actor
   // comes from the SESSION and must be a staff seat; a body-supplied agentId is no longer honoured on its own (it used to
   // skip the session read entirely — CLAUDE.md §4: the tenant comes from the session, never from a parameter).
+  let pressedByUserId: string | undefined // the person who clicked; a system caller has none
   if (!opts?.client) {
     const seat = await requireStaffCaller()
+    if (seat.ok) pressedByUserId = seat.userId
     if (!seat.ok) throw new Error(seat.reason === "unauthenticated" ? "Not authenticated" : seat.error)
   }
   const supabase = opts?.client ?? (await createClient())
@@ -41,7 +43,7 @@ async function resolveTouchpointActor(opts: TouchpointActorOpts | undefined) {
     .select("brokerage_id")
     .eq("id", agentId)
     .maybeSingle()
-  return { supabase, agentId, brokerageId: agentRow?.brokerage_id ?? null }
+  return { supabase, agentId, brokerageId: agentRow?.brokerage_id ?? null, pressedByUserId }
 }
 
 /**
@@ -175,7 +177,7 @@ export async function sendAnniversaryMessage(contactId: string, yearsAgo: number
 
 // Send birthday message
 export async function sendBirthdayMessage(contactId: string, opts?: TouchpointActorOpts) {
-  const { supabase, agentId, brokerageId } = await resolveTouchpointActor(opts)
+  const { supabase, agentId, brokerageId, pressedByUserId } = await resolveTouchpointActor(opts)
 
   const { data: contact } = await supabase.from("contacts").select("first_name, last_name, phone").eq("id", contactId).single()
 
@@ -202,6 +204,8 @@ export async function sendBirthdayMessage(contactId: string, opts?: TouchpointAc
   const { dispatchSms } = await import("@/lib/providers/dispatch")
   const result = await dispatchSms({
     brokerageId: brokerageId!,
+    userId: pressedByUserId, // a click sends from the presser's line; the cron from the owning agent's (TR2b)
+    agentId,
     to: contact.phone,
     message,
     systemSource: "lifetime_touchpoints",

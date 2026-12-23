@@ -275,7 +275,7 @@ const MEDIA_SITE_CLASSES: Array<{ file: string; frag: string; cls: MediaClass; a
   { file: "app/actions/kernel-bridges.ts", frag: "produced.pdfUrl", cls: "UPSTREAM", at: P_DOC },
   { file: "app/actions/reporting-kernel.ts", frag: "pdfResult.data.pdfUrl", cls: "SHORT", at: "lib/kernel/reporting.ts:1137" },
   { file: "app/actions/transaction-milestones.ts", frag: "res.pdfUrl", cls: "UPSTREAM", at: "lib/kernel/appraiser-packet.ts:895" },
-  { file: "app/actions/vendor-verification.ts", frag: "certificateUrl", cls: "INPUT", at: "app/actions/vendor-verification.ts:176" },
+  { file: "app/actions/vendor-verification.ts", frag: "certificateUrl", cls: "INPUT", at: "app/actions/vendor-verification.ts:177" },
   { file: "app/components/features/education/EducationEditor.tsx", frag: "videoUrl", cls: "VENDOR", at: "app/components/features/education/EducationEditor.tsx:310" },
   // Wave 156 (156H): a calculator's explainer is the https link its author TYPED (validated, stored as given) on a public page.
   { file: "app/components/calculators/CalculatorArtifact.tsx", frag: "p.explainer.videoUrl", cls: "INPUT", at: "lib/calculators/artifact.ts:86" },

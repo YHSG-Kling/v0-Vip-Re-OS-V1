@@ -172,6 +172,7 @@ export async function POST(req: NextRequest) {
       eventType: event.type,
       stripeStatus: obj?.status ?? null,
       stripeSubscriptionId: subscriptionId,
+      stripeCustomerId: customerId,
       tier: obj?.metadata?.vendor_tier ?? null,
       eventId: String(event.id),
       eventCreatedAtIso: new Date(event.created * 1000).toISOString(),
@@ -225,7 +226,9 @@ async function parkVendorEvent(
  * write re-claims on Stripe's retry. Tenant of the receipt = the vendor seat's users.brokerage_id read from OUR row,
  * never from event metadata. A seat with NO TENANT OF RECORD (or a profile / seat read that was refused) is HELD, never
  * applied unledgered (wave 159 Dec 23, lane MN — RA13): an escalated exception on the tenantless ledger (self_heal_events,
- * once per event), parked by the route, answered 500 — see the TOMBSTONE at the branch below.
+ * once per event), parked by the route, answered 500 — see the TOMBSTONE at the branch below. Except the RESTRICTIVE
+ * direction (round B, lane MN2 — P2-5): a cancellation / failed payment / suspension is applied to the profile its Stripe ids
+ * name, status fields only, and recorded there (applied: true); a reinstatement is still held.
  * A non-acting claim (in flight / unknown / ledger refused) applies nothing and answers 500 so Stripe redelivers.
  */
 async function applyVendorSubscriptionEvent(input: {
@@ -233,6 +236,8 @@ async function applyVendorSubscriptionEvent(input: {
   eventType: string
   stripeStatus?: string | null
   stripeSubscriptionId?: string | null
+  /** the event's Stripe customer id — with the subscription id, what ties a tenantless restrictive event to the profile (lane MN2). */
+  stripeCustomerId?: string | null
   tier?: string | null
   eventId: string
   /** the PROVIDER's event time — an older event delivered after a newer one never moves the status back (RA13). */
@@ -277,19 +282,68 @@ async function applyVendorSubscriptionEvent(input: {
       : !vendorUserId ? `vendor profile ${input.vendorProfileId} has no seat`
       : seatErr ? `the vendor seat's tenant could not be read (${seatErr.message})`
       : `the vendor seat of profile ${input.vendorProfileId} belongs to no brokerage`
-    console.error(`[Vendor Webhook] EXCEPTION — ${input.eventType} ${input.eventId} HELD, not applied: ${why}`)
-    // The exception is LEDGERED at once on the platform's tenantless ledger (self_heal_events, the same flow the reconciler
-    // escalates — FLOW_CONTRACTS.stripe_vendor_event_orphan), once per event: a redelivery of the same held event adds no row.
     const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
     const subject = `stripe_vendor:${input.eventId}`
+    // THE RESTRICTIVE DIRECTION STILL BINDS (wave 159 Dec 23 round B, lane MN2 — independent review A, P2-5). Holding EVERY
+    // tenantless event meant a cancellation, a failed payment or a suspension of a vendor whose seat lost its brokerage left the
+    // vendor live and listed until a person fixed the seat — the provider had said stop, and nothing stopped. Now an event that
+    // only TAKES AWAY (canceled / past_due / suspended, lib/kernel/vendor-subscription.ts mapStripeEventToStatus) is applied to the
+    // vendor's OWN profile — the one this event's Stripe customer or subscription id is recorded on (a metadata-named profile the
+    // Stripe ids do not tie is not enough) — touching only its status fields, pinned to the profile id AND the matching Stripe id,
+    // counted. It is recorded on the tenantless self-heal ledger (escalated, applied: true — a person still gives the seat its
+    // brokerage) and that record is read back: one that cannot be confirmed holds the event (500 → redelivery applies the same
+    // status again and records it). A redelivery of an applied event writes nothing; an event OLDER than one already applied this
+    // way is stale. The PERMISSIVE direction (active / trialing — a reinstatement) is still HELD below: nothing grants without a
+    // tenant's receipt.
+    const restrictive = mapped.suspendAccount || mapped.status === "past_due" || mapped.status === "canceled"
+    let restrictiveWhy: string | null = null
+    if (restrictive && !profErr && prof) {
+      const { data: ids, error: idsErr } = await svc.from("vendor_marketplace_profiles").select("stripe_customer_id, stripe_subscription_id").eq("id", input.vendorProfileId).maybeSingle()
+      const own = ids as { stripe_customer_id?: string | null; stripe_subscription_id?: string | null } | null
+      const tiedBy: { col: "stripe_customer_id" | "stripe_subscription_id"; value: string } | null = idsErr || !own ? null
+        : input.stripeCustomerId && own.stripe_customer_id === input.stripeCustomerId ? { col: "stripe_customer_id", value: input.stripeCustomerId }
+          : input.stripeSubscriptionId && own.stripe_subscription_id === input.stripeSubscriptionId ? { col: "stripe_subscription_id", value: input.stripeSubscriptionId }
+            : null
+      if (idsErr) restrictiveWhy = `the profile's Stripe ids could not be read (${idsErr.message})`
+      else if (!tiedBy) restrictiveWhy = "the event's Stripe customer / subscription id is not the one recorded on the profile"
+      else {
+        const appliedRows = await svc.from("self_heal_events").select("subject, detail").is("brokerage_id", null).eq("detail->>vendor_profile_id", input.vendorProfileId).eq("detail->>applied", "true").limit(500)
+        if (appliedRows.error) restrictiveWhy = `this vendor's earlier tenantless events could not be read (${appliedRows.error.message})`
+        else {
+          const rows = (appliedRows.data ?? []) as Array<{ subject?: string | null; detail?: { event_created_at?: string | null } | null }>
+          if (rows.some((r) => r.subject === subject)) return result
+          const evAt = input.eventCreatedAtIso ? Date.parse(input.eventCreatedAtIso) : NaN
+          if (Number.isFinite(evAt) && rows.some((r) => { const t = Date.parse(String(r.detail?.event_created_at ?? "")); return Number.isFinite(t) && t > evAt })) return { ...result, stale: true }
+          const restrict: Record<string, unknown> = { subscription_status: mapped.status, updated_at: new Date().toISOString(), ...(mapped.suspendAccount ? { status: "suspended" } : {}) }
+          const { data: hit, error: upErr } = await svc.from("vendor_marketplace_profiles").update(restrict).eq("id", input.vendorProfileId).eq(tiedBy.col, tiedBy.value).select("id")
+          const n = Array.isArray(hit) ? hit.length : 0
+          if (upErr || n !== 1) restrictiveWhy = upErr ? `the restrictive status was not saved (${upErr.message})` : `the restrictive status write matched ${n} profiles`
+          else {
+            await recordSelfHeal(svc, {
+              brokerageId: null, domain: "data_flow", subject, action: "applied_restrictive_status", outcome: "escalated",
+              detail: { flow: "stripe_vendor_event_orphan", provider: "stripe", lane: "subscription", event_type: input.eventType, vendor_profile_id: input.vendorProfileId, reason: `no_tenant_of_record: ${why}`, applied: true, direction: "restrictive", tied_by: tiedBy.col, mapped_status: mapped.status, suspended: mapped.suspendAccount, event_created_at: input.eventCreatedAtIso ?? null },
+            })
+            const { data: confirmed, error: confirmErr } = await svc.from("self_heal_events").select("id").is("brokerage_id", null).eq("subject", subject).eq("detail->>applied", "true").limit(1)
+            if (!confirmErr && Array.isArray(confirmed) && confirmed.length === 1) {
+              console.error(`[Vendor Webhook] EXCEPTION — ${input.eventType} ${input.eventId} APPLIED (restrictive, no tenant of record): ${why}`)
+              return result
+            }
+            restrictiveWhy = "the restrictive status was saved but its record on the self-heal ledger could not be confirmed — held so the redelivery records it"
+          }
+        }
+      }
+    }
+    console.error(`[Vendor Webhook] EXCEPTION — ${input.eventType} ${input.eventId} HELD, not applied: ${why}${restrictiveWhy ? ` (restrictive: ${restrictiveWhy})` : ""}`)
+    // The exception is LEDGERED at once on the platform's tenantless ledger (self_heal_events, the same flow the reconciler
+    // escalates — FLOW_CONTRACTS.stripe_vendor_event_orphan), once per event: a redelivery of the same held event adds no row.
     const { data: prior, error: priorErr } = await svc.from("self_heal_events").select("id").is("brokerage_id", null).eq("subject", subject).eq("outcome", "escalated").limit(1)
     if (priorErr || !Array.isArray(prior) || prior.length === 0) {
       await recordSelfHeal(svc, {
         brokerageId: null, domain: "data_flow", subject, action: "none", outcome: "escalated",
-        detail: { flow: "stripe_vendor_event_orphan", provider: "stripe", lane: "subscription", event_type: input.eventType, vendor_profile_id: input.vendorProfileId, reason: `no_tenant_of_record: ${why}`, applied: false },
+        detail: { flow: "stripe_vendor_event_orphan", provider: "stripe", lane: "subscription", event_type: input.eventType, vendor_profile_id: input.vendorProfileId, reason: `no_tenant_of_record: ${why}`, applied: false, direction: restrictive ? "restrictive" : "permissive", ...(restrictiveWhy ? { restrictive_not_applied: restrictiveWhy } : {}) },
       })
     }
-    return { held: `no_tenant_of_record: ${why} — the event was held, not applied without a receipt; give the vendor's seat its brokerage, then redeliver the event` }
+    return { held: `no_tenant_of_record: ${why} — the event was held, not applied without a receipt${restrictiveWhy ? ` (${restrictiveWhy})` : ""}; give the vendor's seat its brokerage, then redeliver the event` }
   }
 
   // WAVE 159 round Z (lane ZB, RA13 — out-of-order delivery): Stripe does not promise order, so a `subscription.updated (active)`

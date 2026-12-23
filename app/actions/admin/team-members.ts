@@ -20,6 +20,9 @@ export interface TeamMemberRow {
   split_percent: number
   source_of_funds: string
   is_active: boolean
+  /** The membership's dated window (team_members.effective_from / effective_to) — what decides a deal's team of record. */
+  effective_from: string | null
+  effective_to: string | null
   agent_name: string | null
 }
 
@@ -50,8 +53,10 @@ async function teamInReach(svc: ReturnType<typeof createServiceClient>, ctx: { u
   return { ok: false, error: "Forbidden — only the team's lead, or a broker who oversees its office, can see or manage its members" }
 }
 
-/** List a team's active members (with the agent's display name). Brokerage-scoped; the team must be in the caller's reach. */
-export async function listTeamMembers(teamId: string): Promise<{ ok: true; rows: TeamMemberRow[] } | { ok: false; error: string }> {
+/** List a team's active members (with the agent's display name). Brokerage-scoped; the team must be in the caller's reach.
+ *  `includeEnded` also lists the memberships that have ended (is_active false) — the rows whose END date a finance admin may need
+ *  to correct (wave 159 Dec 23 round B, lane MN2 — P1-1). */
+export async function listTeamMembers(teamId: string, opts?: { includeEnded?: boolean }): Promise<{ ok: true; rows: TeamMemberRow[] } | { ok: false; error: string }> {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
@@ -59,9 +64,11 @@ export async function listTeamMembers(teamId: string): Promise<{ ok: true; rows:
   if (!reach.ok) return reach
   const { data: team } = await svc.from("teams").select("id").eq("id", teamId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
   if (!team) return { ok: false, error: "Team not found" }
-  const { data: members } = await svc.from("team_members")
-    .select("id, agent_id, role, split_percent, source_of_funds, is_active")
-    .eq("team_id", teamId).eq("brokerage_id", ctx.brokerageId).eq("is_active", true)
+  const memberQuery = svc.from("team_members")
+    .select("id, agent_id, role, split_percent, source_of_funds, is_active, effective_from, effective_to")
+    .eq("team_id", teamId).eq("brokerage_id", ctx.brokerageId)
+  const { data: members, error: membersErr } = await (opts?.includeEnded === true ? memberQuery : memberQuery.eq("is_active", true))
+  if (membersErr) return { ok: false, error: "The team's members could not be read — nothing is shown until they can." }
   const agentIds = (members ?? []).map((m) => m.agent_id)
   const nameByAgent = new Map<string, string>()
   if (agentIds.length > 0) {
@@ -208,6 +215,78 @@ export async function removeTeamMember(memberId: string): Promise<{ ok: true } |
   if (error) return { ok: false, error: error.message }
   revalidatePath("/dashboard/team")
   return { ok: true }
+  })
+  return "ok" in lr ? lr : { ok: false, error: lr.error ?? "This change was not recorded — nothing was saved" }
+}
+
+/**
+ * CORRECT A MEMBERSHIP'S DATES — the door a team-of-record hold names (wave 159 Dec 23 round B, lane MN2 — independent review A,
+ * P1-1). lib/commission/agreement-terms.ts resolveTeamOfRecord decides a deal's team from the agent's DATED membership on the
+ * deal's date, and HOLDS a final calculation and its payout when two records disagree, when two dated rows overlap, or when an
+ * open-ended row names a team the agent has left (a move made before 43ec87b58 never ended the old row). Nothing could edit those
+ * dates: removeTeamMember only ends a row TODAY, which still covers every earlier deal. This is the person's door.
+ *
+ * GATE (the existing door's, narrowed to money): the tenant is the SESSION's; only the brokerage's finance admin (the books'
+ * keepers — a team lead is an interested party to its own team's money and is refused); the team must be in the caller's office
+ * reach (teamInReach 'write') and so must the agent. Dates are YYYY-MM-DD, the start is required, the end is optional (open) and
+ * never before the start; a reason is required. is_active follows the end date (ended on or before today → inactive), the pair
+ * removeTeamMember already keeps together. The write is a compare-and-set on the dates as read, scoped to the row's id, tenant
+ * and team, and COUNTED (0 rows = someone changed it first — nothing saved). One FINANCIAL receipt on the action ledger
+ * (ledgerSessionAction → withActionLedger) carries who, why, and the dates before and after. Recalculate the deal afterwards.
+ */
+export async function correctTeamMembershipDates(input: {
+  memberId: string
+  effectiveFrom: string
+  effectiveTo: string | null
+  reason: string
+}): Promise<{ ok: true; isActive: boolean } | { ok: false; error: string }> {
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { ok: false, error: "Unauthorized" }
+  if (!isBrokerageFinanceAdmin({ user_type: ctx.userType })) {
+    return { ok: false, error: "Only the brokerage's finance admin corrects a membership's dates — they decide which team is paid on a deal." }
+  }
+  const YMD = /^\d{4}-\d{2}-\d{2}$/
+  const from = String(input.effectiveFrom ?? "").trim()
+  const to = input.effectiveTo === null || input.effectiveTo === undefined || String(input.effectiveTo).trim() === "" ? null : String(input.effectiveTo).trim()
+  if (!YMD.test(from) || !Number.isFinite(Date.parse(`${from}T00:00:00Z`))) return { ok: false, error: "Give the membership's start date as YYYY-MM-DD — nothing was saved." }
+  if (to !== null && (!YMD.test(to) || !Number.isFinite(Date.parse(`${to}T00:00:00Z`)))) return { ok: false, error: "Give the membership's end date as YYYY-MM-DD, or leave it empty — nothing was saved." }
+  if (to !== null && to < from) return { ok: false, error: "A membership cannot end before it starts — nothing was saved." }
+  const reason = String(input.reason ?? "").trim().slice(0, 500)
+  if (reason.length < 5) return { ok: false, error: "Say why the dates are corrected (for example, the date the agent moved teams) — nothing was saved." }
+
+  const svc = createServiceClient()
+  const { data: row, error: readErr } = await svc.from("team_members")
+    .select("id, team_id, agent_id, effective_from, effective_to, is_active").eq("id", input.memberId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (readErr) return { ok: false, error: "The membership could not be read — nothing was saved." }
+  if (!row) return { ok: false, error: "Member not found in your brokerage" }
+  const before = row as { id: string; team_id: string; agent_id: string; effective_from: string | null; effective_to: string | null; is_active: boolean | null }
+  const reach = await teamInReach(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, before.team_id, "write")
+  if (!reach.ok) return reach
+  if (!reach.agentInReach(before.agent_id)) return { ok: false, error: "That agent is outside your oversight — the tenant owner corrects this membership" }
+
+  const today = new Date().toISOString().slice(0, 10)
+  const isActive = !(to !== null && to <= today)
+  const asRead = (v: string | null) => (typeof v === "string" && v.length >= 10 ? v.slice(0, 10) : null)
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const lr = await ledgerSessionAction<{ ok: true; isActive: boolean } | { ok: false; error: string }>({
+    brokerageId: ctx.brokerageId, action: "team.member.correct_dates", actor: { type: "user", userId: ctx.impersonatorUserId ?? ctx.userId },
+    subject: { type: "team_member", id: before.id }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", reasonDetail: reason,
+    detail: {
+      team_id: before.team_id, agent_id: before.agent_id, reason,
+      before: { effective_from: asRead(before.effective_from), effective_to: asRead(before.effective_to), is_active: before.is_active !== false },
+      after: { effective_from: from, effective_to: to, is_active: isActive },
+    },
+  }, async () => {
+    let q = svc.from("team_members").update({ effective_from: from, effective_to: to, is_active: isActive })
+      .eq("id", before.id).eq("brokerage_id", ctx.brokerageId as string).eq("team_id", before.team_id)
+    q = before.effective_from === null ? q.is("effective_from", null) : q.eq("effective_from", before.effective_from)
+    q = before.effective_to === null ? q.is("effective_to", null) : q.eq("effective_to", before.effective_to)
+    const { data: changed, error } = await q.select("id")
+    if (error) return { ok: false, error: `The dates were not saved: ${error.message}` }
+    if (!Array.isArray(changed) || changed.length !== 1) return { ok: false, error: "The membership changed while you were editing it — reload and try again. Nothing was saved." }
+    revalidatePath("/dashboard/team/members")
+    revalidatePath("/dashboard/team")
+    return { ok: true, isActive }
   })
   return "ok" in lr ? lr : { ok: false, error: lr.error ?? "This change was not recorded — nothing was saved" }
 }

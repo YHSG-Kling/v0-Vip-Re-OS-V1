@@ -727,6 +727,7 @@ export async function getAssets(filters?: {
 }
 
 export async function approveAsset(assetId: string) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const { userId, brokerageId, userType } = await getStaffAgentContext()
   const access = await assertMarketingStudioAccess(userId)
   if (!access.allowed) {

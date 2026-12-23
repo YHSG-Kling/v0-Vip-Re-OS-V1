@@ -81,7 +81,9 @@ export interface PostCallOutcome {
   error?: string
 }
 
-export async function routePostCallOutcome(svc: any, voiceCallId: string): Promise<PostCallOutcome> {
+/** `held`: the transcript was held for a person — everything runs (the callback backstop, analysis, opt-out, notices)
+ *  EXCEPT the automated follow-up to the caller. */
+export async function routePostCallOutcome(svc: any, voiceCallId: string, opts: { held?: boolean } = {}): Promise<PostCallOutcome> {
   try {
     // `let`, not `const`: the conversion-finality step below re-keys a converted
     // lead's call onto the contact it became, and the contact branch reads
@@ -231,7 +233,7 @@ export async function routePostCallOutcome(svc: any, voiceCallId: string): Promi
       }
       if (isPositive) {
         await notifyAgentPositive(svc, call, summary, intentPrimary, urgencyScore)
-        const followUpProposed = await sendPostCallFollowUp(svc, call, summary, intentPrimary)
+        const followUpProposed = opts.held ? false : await sendPostCallFollowUp(svc, call, summary, intentPrimary)
         return { ok: true, processed: true, branch: "contact", signal, positive: true, followUpProposed }
       }
       if (isNegative) {

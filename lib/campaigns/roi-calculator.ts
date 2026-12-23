@@ -155,7 +155,7 @@ export async function recalculateCampaignROI(
       //
       // §1 repoint (2026-09-01): this branch used to demand
       // social_posts.kernel_event_id non-null — a column NO writer stamps
-      // (lib/ads/ad-creator.ts:610 writes a literal null on ad_campaigns
+      // (lib/ads/ad-creator.ts:611 writes a literal null on ad_campaigns
       // "will be set by kernel event", and no kernel event ever sets either
       // table's copy) — so every social campaign structurally reported 0.
       // It also never filtered by campaign at all: any stamped post in the
@@ -168,7 +168,7 @@ export async function recalculateCampaignROI(
       // kernel_events table ever existed, no FK, no reader anywhere after this
       // repoint, and the one writer wrote a literal null. The durable event
       // link that DOES exist is lifecycle_events, written beside every publish
-      // (app/actions/social-media-automation.ts:431, lib/ads/ad-creator.ts:625)
+      // (app/actions/social-media-automation.ts:432, lib/ads/ad-creator.ts:626)
       // — a per-row stamp would just be a second spelling of that (§6). See
       // supabase/migrations/m597-kernel-event-id-five-copies-of-a-link-to-a-
       // table-that-does-not-exist.sql.

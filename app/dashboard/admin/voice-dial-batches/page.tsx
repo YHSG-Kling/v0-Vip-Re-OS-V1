@@ -42,7 +42,7 @@ export default async function VoiceDialBatchesPage() {
   if (!listScope.ok) return <div className="p-6 text-red-600">Your oversight could not be confirmed, so dial batches are not shown: {listScope.error}</div>
   // THE APPROVAL RECORD. approved_by / approved_at are stamped on BOTH terminal
   // paths — approve (lib/ai-isa/voice-dial-batch.ts:251) and reject
-  // (app/actions/voice-dial-batch.ts:67) — and call_results is written with the
+  // (app/actions/voice-dial-batch.ts:68) — and call_results is written with the
   // per-contact outcome of every dial (:272). None of the three was ever
   // selected, so the page that advertises consent gating could not name the human
   // who cleared the batch, or say what the calls actually did.

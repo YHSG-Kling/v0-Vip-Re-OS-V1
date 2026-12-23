@@ -177,6 +177,7 @@ export async function loadSphereResonance(): Promise<{ data: SphereLoad } | { er
  * stamp reviewed_at + status='approved' so the existing pipeline picks it up.
  */
 export async function approveSphereTouch(actionId: string): Promise<{ success: boolean; error?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false, error: "Not authenticated" }

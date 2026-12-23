@@ -71,6 +71,7 @@ export async function recommendMarketingAllocationFormAction(formData: FormData)
 }
 
 export async function decideProposalAction(id: string, decision: "approve" | "reject", reason?: string): Promise<{ ok: true; status: string } | { ok: false; error: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const gate = await requireLearningAdmin(reason)
   if (!gate.ok) return { ok: false, error: gate.error }
   if (decision !== "approve" && decision !== "reject") return { ok: false, error: "Decision must be approve or reject." }
