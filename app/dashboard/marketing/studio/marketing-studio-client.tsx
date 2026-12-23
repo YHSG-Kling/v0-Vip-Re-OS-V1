@@ -1903,7 +1903,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
               width, so at 390 fifteen cells shared ~330 px (~18 px each) and the labels printed on top of each other, the open tab an
               icon-only sliver and "Calculators" clipped (reviewers S1, S2: 24 / 28 text overlaps). flex: none restores the 92 px cell. */}
           <div ref={tabStripRef} className="min-w-0">
-          <TabsList className="flex w-full justify-start gap-1 overflow-x-auto h-auto bg-muted p-2 rounded-xl [-webkit-mask-image:linear-gradient(to_right,#000_calc(100%_-_2.5rem),transparent)] [mask-image:linear-gradient(to_right,#000_calc(100%_-_2.5rem),transparent)] md:grid md:grid-cols-8 md:overflow-visible md:[-webkit-mask-image:none] md:[mask-image:none]">
+          <TabsList className="flex w-full justify-start gap-1 overflow-x-auto h-auto bg-muted p-2 rounded-xl max-md:pr-12 [-webkit-mask-image:linear-gradient(to_right,#000_calc(100%_-_2.5rem),transparent)] [mask-image:linear-gradient(to_right,#000_calc(100%_-_2.5rem),transparent)] md:grid md:grid-cols-8 md:overflow-visible md:[-webkit-mask-image:none] md:[mask-image:none]">
             <TabsTrigger
               value="ad-os"
               className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"

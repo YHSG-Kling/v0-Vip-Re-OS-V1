@@ -158,7 +158,7 @@ export function SubscribersPanel({
         <CardTitle className="flex items-center gap-2 text-base">
           <Users className="h-4 w-4" />
           Subscribers
-          <Badge variant="secondary" className="ml-1 text-[10px]">
+          <Badge variant="secondary" className="ml-1 text-xs">
             {totalSubscribers.toLocaleString()} active
           </Badge>
         </CardTitle>
@@ -244,14 +244,17 @@ export function SubscribersPanel({
                       onChange={() => toggle(c.id)}
                       disabled={c.optedOut}
                     />
-                    <span className="font-medium">{c.name}</span>
-                    <span className="min-w-0 truncate text-muted-foreground">{c.email}</span>
+                    {/* stacked on a phone, so the address is read whole instead of cut mid-domain (reviewer S3, lane SC2) */}
+                    <span className="flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:gap-2">
+                      <span className="font-medium">{c.name}</span>
+                      <span className="min-w-0 break-all text-muted-foreground">{c.email}</span>
+                    </span>
                     {c.optedOut ? (
-                      <Badge variant="outline" className="ml-auto text-[10px]">Opted out</Badge>
+                      <Badge variant="outline" className="ml-auto shrink-0 text-xs">Opted out</Badge>
                     ) : c.subscription === "subscribed" ? (
-                      <Badge variant="secondary" className="ml-auto text-[10px]" data-subscribed>Subscribed</Badge>
+                      <Badge variant="secondary" className="ml-auto shrink-0 text-xs" data-subscribed>Subscribed</Badge>
                     ) : c.subscription === "unsubscribed" ? (
-                      <Badge variant="outline" className="ml-auto text-[10px]">Unsubscribed</Badge>
+                      <Badge variant="outline" className="ml-auto shrink-0 text-xs">Unsubscribed</Badge>
                     ) : null}
                   </label>
                 ))}
