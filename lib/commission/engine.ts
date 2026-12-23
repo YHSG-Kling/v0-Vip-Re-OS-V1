@@ -83,8 +83,9 @@ export async function calculateCommission(
     // Step 7: Apply cap
     context = await applyCap(context)
 
-    // Step 8: Apply team split
-    context = await applyTeamSplit(context)
+    // Step 8: Apply team split — on the deal's TEAM OF RECORD (wave 159 Dec 23, lane MN — QZ12): a team the agent was not on
+    // for this deal is never paid, and a team of record that cannot be resolved HOLDS a FINAL by name (a preview says so)
+    context = await applyTeamSplit(context, calculationMode)
 
     // Step 9: Apply revenue share
     context = await applyRevenueShare(context)

@@ -859,7 +859,8 @@ async function main() {
   · RA13 the pause proof drives the REAL journey reaction only; the video render reaction is fault-injected through its stub. A pause is
     read through the autonomy gate's 20-second cache (the sweep's grace is 15 minutes). The client's portal thread is not a
     do-not-contact channel: the portal egress does not read a contact's DNC flag, before or after this change.
-  · RA13 a Stripe subscription event for a vendor seat with no tenant is applied unledgered — no receipt orders it (out-of-order unproven there).
+  · RA13 a Stripe subscription event for a vendor seat with no tenant is no longer judged here: since wave 159 Dec 23 (lane MN) it is HELD
+    (an escalated self_heal_events exception, parked, 500) and never applied unledgered — test:wave159-mn proves it.
   · RA13 the in-memory upsert UPDATES a duplicate dead letter where PostgREST ignoreDuplicates leaves it — the count (one) is what is judged.
   · Z19 the voice provider exposes no status query wired here, so an unknown dial is a person's exception, never auto-reconciled.
   · TEL a JSX attribute value or text built at runtime from variables is invisible; lib/kernel/manager-registry.ts is owner-held.

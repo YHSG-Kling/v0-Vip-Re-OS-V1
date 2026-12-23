@@ -667,10 +667,20 @@ async function main() {
       oldRow.brokerage_id === B1 && oldRow.user_id === null && !!newRow && newRow.id !== A_AG2 && newRow.brokerage_id === B2, { dr: dr.r ?? dr.threw, old: [oldRow.brokerage_id, oldRow.user_id], next: newRow && [newRow.brokerage_id] })
     check("W157-34 HOLDS under createOrRepairUserDomainRecords: in the former tenant the same payee, the same payer edges, the same status (unpaid AND paid)", (await shapeOf(X)) === unpaid0 && (await shapeOf(P)) === paid0, { before: unpaid0.slice(0, 160), after: (await shapeOf(X)).slice(0, 160) })
     // CONTROL: had the row MOVED (the pre-fix behaviour), the former tenant's route is rewritten.
+    // WAVE 159 (Dec 23, lane MN): an 'agent' line is now routed by the deal's TEAM OF RECORD (lib/commission/agreement-terms.ts
+    // resolveTeamOfRecord — the commission record's stamp, the dated roster, the first calculation's team_of_record that stage 11
+    // stores), so a moved row ALONE no longer rewrites a priced deal's route. The control therefore reproduces the pre-fix world —
+    // the row moved AND no team of record on file (the deal's calculations and commission-record stamps set aside, then restored) —
+    // so the comparison is still shown to see a rewrite.
     oldRow.brokerage_id = B2
+    const movedWithRecord = await shapeOf(X)
+    const setAside: Array<[string, Row[]]> = ["commission_calculations", "commission_splits"].map((t) => [t, T(t).slice()])
+    for (const [t] of setAside) { const rows = T(t); const keep = rows.filter((r) => r.transaction_id !== X); rows.splice(0, rows.length, ...keep) }
     const moved = await shapeOf(X)
+    for (const [t, rows] of setAside) { const cur = T(t); cur.splice(0, cur.length, ...rows) }
     oldRow.brokerage_id = B1
-    check("CONTROL: a MOVED agents row rewrites the former tenant's payer edges (the hazard is real, and the comparison sees it)", moved !== unpaid0, moved.slice(0, 160))
+    check("W157-34 HOLDS for a MOVED agents row too while the deal's team of record is on file (wave 159 MN: the route reads the record, not the agents row)", movedWithRecord === unpaid0, { before: unpaid0.slice(0, 160), moved: movedWithRecord.slice(0, 160) })
+    check("CONTROL: a MOVED agents row on a deal with no team of record on file rewrites the former tenant's payer edges (the hazard is real, and the comparison sees it)", moved !== unpaid0, moved.slice(0, 160))
     // restore the person into B1 for the transfer measurement below
     T("agents").splice(T("agents").indexOf(newRow!), 1); oldRow.user_id = U_AG2; oldRow.is_active = true; u.brokerage_id = B1
     // (2) lib/kernel/brokerage-transfer.ts — its member step moves the person through lib/kernel/users.ts assignUserToBrokerage.

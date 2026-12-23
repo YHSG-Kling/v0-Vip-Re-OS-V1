@@ -324,7 +324,8 @@ function foldWaterfallLines(lines: readonly WaterfallLine[]): Array<WaterfallLin
  * PURE — the settlement-responsibility graph of ONE closing.
  *   lines           the transaction's persisted waterfall lines (the calculator's output, not re-computed)
  *   closingAgentId  transactions.agent_id / agent_commissions.agent_id — whose 'agent' line it is
- *   agentTeam       agents.id → agents.team_id (the team a member line routes through)
+ *   agentTeam       agents.id → the team an 'agent' line routes through: the DEAL'S TEAM OF RECORD (settlement-ledger.ts
+ *                   loadSettlementGraph, through agreement-terms.ts resolveTeamOfRecord); agents.team_id only for a deal with no record
  *   teamLeadAgent   teams.id → the lead's agents.id: a 'team_member' line paid to the lead IS the team's own share
  *   routeFor        the decision per (agent, team) — resolvePayeeRoute, or the routing frozen at the first payment
  */
