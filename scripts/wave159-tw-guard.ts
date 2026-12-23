@@ -32,6 +32,10 @@
  *          webhooks find it; not shared / no number / no token / no account / no line → refused, nothing dialed; the gate stack
  *          still runs first; managed-only and typed-token calls unchanged; a seat's own account is never dialed on; a mix finder
  *          over every state × door × caller (POSITIVE CONTROL: it flags the old pairing).
+ *   TR-E   (lane TR) a TENANT's text refuses by name (TenantSmsSenderRefused) instead of leaving from the platform's env number:
+ *          no line, a member of a brokerage that does not share its Connect account, a seat with no brokerage, a platform-owned
+ *          row; the platform's own sends (no tenant named; systemSource platform_prospect_signup_link) keep the env number; a
+ *          sweep of every state × tenant sender (POSITIVE CONTROL: the finder flags an env resolution).
  *   TR-P1  the Deauthorize callback: a body naming a different AccountSid than the signed one → 403, nothing revoked; a wrong
  *          token, another Connect App, Connect unconfigured → 403; the correctly signed POST (and GET) revokes.
  *   TR-02  a revoked account is never sent on again: the agent falls to the brokerage's managed line only while the brokerage
@@ -875,6 +879,106 @@ async function main() {
     check("TR-D5 NEGATIVE an agent's own connected number, and a REVOKED brokerage connection's number, are not found (no tenant, nothing answered); CONTROL a tenant line still resolves by tenant_phone_numbers, on the managed account's token (unchanged)",
       agentNum.value === null && !agentNum.threw && revokedNum.value === null && !revokedNum.threw && (line.value as any)?.brokerageId === B1 && (line.value as any)?.authToken === SUB_TOKEN,
       { agentNum: agentNum.value ?? agentNum.threw, revokedNum: revokedNum.value ?? revokedNum.threw, line: (line.value as any)?.brokerageId ?? line.threw })
+  }
+
+  // ═══ TR-E · LANE TR (Dec 23) · A TENANT'S TEXT NEVER FALLS TO THE PLATFORM'S NUMBER ════════════════════════════════════
+  // lib/providers/messaging/resolve-sms-provider.ts: when the tenant sender decision said "no line" or "no account" (which is
+  // also what a member of a brokerage that turned delegation OFF on its own Connect account gets), the resolver fell through to
+  // the PLATFORM's env number (TWILIO_PHONE_NUMBER) with no registration check — the tenant's text left on another account's
+  // number and registration (directive §2). Driven through the REAL resolver (its cascade, the sender decision, the env tier).
+  section("TR-E (lane TR) · a tenant's text refuses by name instead of leaving from the platform's env number; the platform's own sends keep it")
+  {
+    const ENV_SID = "AC" + "e".repeat(32), ENV_NUM = "+15005550006"
+    const PLATFORM_ROW_SID = "AC" + "f".repeat(32), PLATFORM_ROW_NUM = "+15005550007"
+    const setEnv = () => { process.env.TWILIO_ACCOUNT_SID = ENV_SID; process.env.TWILIO_PHONE_NUMBER = ENV_NUM; process.env.TWILIO_AUTH_TOKEN = PLATFORM_TOKEN }
+    const clearEnv = () => { delete process.env.TWILIO_ACCOUNT_SID; delete process.env.TWILIO_PHONE_NUMBER }
+    /** One resolution; a refusal keeps its NAME and its reason. */
+    const attempt = async (mem: MemClient, ctx: Record<string, unknown>): Promise<{ value?: any; threw?: string; name?: string | null; reason?: string | null }> => {
+      G.__TW.mem = mem
+      try { return { value: await SMS.resolveSMSProviderForActor(ctx) } } catch (e: any) { return { threw: String(e?.message ?? e), name: e?.name ?? null, reason: e?.reason ?? null } }
+    }
+    /** THE PLATFORM-NUMBER FINDER: a resolution that hands a text the platform's env account / number, or a platform-owned row. */
+    const platformUsed = (x: any): boolean => !!x?.value && (x.value.isEnvFallback === true || x.value.resolvedScope === "env" || x.value.credentials?.fromNumber === ENV_NUM
+      || x.value.credentials?.apiKey === ENV_SID || x.value.credentials?.fromNumber === PLATFORM_ROW_NUM || x.value.credentials?.apiKey === PLATFORM_ROW_SID)
+    const view = (x: any) => x?.value ? { from: x.value.credentials?.fromNumber, sid4: String(x.value.credentials?.apiKey ?? "").slice(-4), env: x.value.isEnvFallback, scope: x.value.resolvedScope } : { refused: x?.threw?.slice(0, 120), name: x?.name, reason: x?.reason }
+    const noLine = (m: MemClient) => { m.tables.tenant_phone_numbers = m.tables.tenant_phone_numbers.filter((n) => n.brokerage_id !== B1); return m }
+    const withPlatformRow = (m: MemClient) => {
+      m.tables.platform_credentials.push({ id: "pc-platform-twilio-tre", platform: "twilio", owner_type: "platform", owner_id: "platform", brokerage_id: null, api_key: PLATFORM_ROW_SID, access_token: null, refresh_token: null,
+        account_id: PLATFORM_ROW_SID, config: { from_number: PLATFORM_ROW_NUM, auth_token: "platform-row-token-FIXTURE" }, is_active: true, last_tested_at: null })
+      return m
+    }
+    const refusedByName = (x: any, reason: string) => !x?.value && x?.name === "TenantSmsSenderRefused" && x?.reason === reason && /never leaves from the platform's number/.test(String(x?.threw))
+    setEnv()
+
+    // 1. A tenant with no line.
+    const memNoLine = noLine(seed())
+    const nlA = await attempt(memNoLine, { brokerageId: B1, userId: U.A }), nlB = await attempt(memNoLine, { brokerageId: B1 }), nlT = await attempt(memNoLine, { brokerageId: B1, teamId: TEAM1 })
+    check("TR-E1 NEGATIVE (RED AT BASE) a tenant with NO line, the platform's env number set → its texts (an agent's, the team's, the brokerage's own) are REFUSED by name (TenantSmsSenderRefused / no_number) — never sent from the platform's number",
+      refusedByName(nlA, "no_number") && refusedByName(nlB, "no_number") && refusedByName(nlT, "no_number") && /no Telephone line/.test(String(nlA.threw)), { nlA: view(nlA), nlB: view(nlB), nlT: view(nlT) })
+    const seatOnly = await attempt(seed(), { userId: U.A })
+    check("TR-E1 NEGATIVE (RED AT BASE) a text that names a seat but no brokerage is the tenant's too → refused by name (no_tenant), never the platform's number", refusedByName(seatOnly, "no_tenant"), view(seatOnly))
+
+    // 2. A brokerage that turned delegation OFF on its own Connect account.
+    const memOff = seed(); G.__TW.mem = memOff; await connectBrokerage(memOff, { delegate: false })
+    const offA = await attempt(memOff, { brokerageId: B1, userId: U.A }), offC = await attempt(memOff, { brokerageId: B1, userId: U.C }), offOwn = await attempt(memOff, { brokerageId: B1 })
+    check("TR-E2 NEGATIVE (RED AT BASE) a brokerage that turned delegation OFF on its own Connect account → its members' texts (A, C) are REFUSED by name (no_account, 'not shared') — never sent from the platform's number",
+      refusedByName(offA, "no_account") && refusedByName(offC, "no_account") && /not shared/.test(String(offA.threw)), { offA: view(offA), offC: view(offC) })
+    check("TR-E2 POSITIVE (unchanged) the same brokerage's OWN text still leaves from the number chosen on its connected account, on that account",
+      offOwn.value?.credentials?.fromNumber === NUM.BRK_CONN && offOwn.value?.credentials?.apiKey === AC_BRK && offOwn.value?.isEnvFallback === false, view(offOwn))
+
+    // 3. The platform's own sends keep the env number.
+    const memP = seed()
+    const pNone = await attempt(memP, {})
+    const pSrc = await attempt(memP, { brokerageId: B1, systemSource: "platform_prospect_signup_link" })
+    check("TR-E3 POSITIVE (RED AT BASE for the listed source, which took the named brokerage's line) a PLATFORM send keeps the platform's env number: one that names no tenant, and the platform's prospect signup link (lib/platform/prospect-agent-tools.ts send_signup_link, systemSource platform_prospect_signup_link)",
+      pNone.value?.isEnvFallback === true && pNone.value?.credentials?.fromNumber === ENV_NUM && pSrc.value?.isEnvFallback === true && pSrc.value?.credentials?.fromNumber === ENV_NUM && pSrc.value?.resolvedScope === "env",
+      { pNone: view(pNone), pSrc: view(pSrc) })
+    const pLook = await attempt(memNoLine, { brokerageId: B1, systemSource: "platform_prospect_signup_link_v2" }), pIsa = await attempt(memNoLine, { brokerageId: B1, systemSource: "ai_isa" })
+    check("TR-E3 NEGATIVE (RED AT BASE) a source NOT on the closed platform list (a look-alike, an AI ISA text) is the tenant's → refused by name, never the platform's number",
+      refusedByName(pLook, "no_number") && refusedByName(pIsa, "no_number"), { pLook: view(pLook), pIsa: view(pIsa) })
+    clearEnv()
+    const pUnset = await attempt(memP, { brokerageId: B1, systemSource: "platform_prospect_signup_link" })
+    setEnv()
+    check("TR-E3 NEGATIVE (RED AT BASE) with the platform's number unset, a platform send is refused ('No SMS provider is configured') — it never borrows the named brokerage's line",
+      !pUnset.value && /No SMS provider is configured/.test(String(pUnset.threw)), view(pUnset))
+
+    // 4. A platform-owned connection is never handed to a tenant's text.
+    const memPR = withPlatformRow(noLine(seed()))
+    const prT = await attempt(memPR, { brokerageId: B1, userId: U.A }), prP = await attempt(memPR, {})
+    check("TR-E4 NEGATIVE (RED AT BASE) a PLATFORM-owned Twilio connection (owner_type platform) is never handed to a tenant's text → refused by name; CONTROL the platform's own send still finds it",
+      refusedByName(prT, "no_number") && prP.value?.credentials?.fromNumber === PLATFORM_ROW_NUM && prP.value?.credentials?.apiKey === PLATFORM_ROW_SID, { prT: view(prT), prP: view(prP) })
+
+    // 5. The sweep: every state × every tenant sender — no tenant text on the platform's number.
+    const smsStates: Array<[string, () => Promise<MemClient>]> = [
+      ["managed, lines", async () => seed()],
+      ["managed, no line", async () => noLine(seed())],
+      ["Connect, shared", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m); return m }],
+      ["Connect, not shared", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m, { delegate: false }); return m }],
+      ["Connect, no number", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m, { chooseNumber: false }); return m }],
+      ["Connect, registration pending", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m, { registration: "pending" }); return m }],
+      ["platform-owned row, no line", async () => withPlatformRow(noLine(seed()))],
+      ["platform-owned row, lines", async () => withPlatformRow(seed())],
+    ]
+    const smsSenders: Array<[string, Record<string, unknown>]> = [["brokerage", { brokerageId: B1 }], ["A", { brokerageId: B1, userId: U.A }], ["B", { brokerageId: B1, userId: U.B }], ["C", { brokerageId: B1, userId: U.C }], ["team One", { brokerageId: B1, teamId: TEAM1 }], ["A, no brokerage", { userId: U.A }]]
+    const leaks: string[] = []
+    let judged = 0, refusedN = 0
+    for (const [state, make] of smsStates) {
+      const m = await make()
+      for (const [label, ctx] of smsSenders) {
+        const x = await attempt(m, ctx); judged++
+        if (!x.value) refusedN++
+        if (platformUsed(x)) leaks.push(`${state} · ${label}: ${JSON.stringify(view(x))}`)
+      }
+    }
+    check(`TR-E5 NEGATIVE (RED AT BASE) NO TENANT TEXT ON THE PLATFORM'S NUMBER: ${judged} resolutions (${smsStates.length} states × ${smsSenders.length} tenant senders, ${refusedN} refused) — none got the env account / number or a platform-owned row`,
+      leaks.length === 0 && judged === smsStates.length * smsSenders.length && refusedN > 0 && refusedN < judged, leaks.slice(0, 6))
+    check("TR-E5 POSITIVE CONTROL the platform-number finder flags an env resolution and a platform-owned row, and passes a tenant line",
+      platformUsed({ value: { isEnvFallback: true, resolvedScope: "env", credentials: { apiKey: ENV_SID, fromNumber: ENV_NUM } } }) && platformUsed({ value: { isEnvFallback: false, resolvedScope: "brokerage", credentials: { apiKey: PLATFORM_ROW_SID, fromNumber: PLATFORM_ROW_NUM } } })
+        && !platformUsed({ value: { isEnvFallback: false, resolvedScope: "platform_managed", credentials: { apiKey: AC_SUB1, fromNumber: NUM.MAIN } } }))
+    const sendPath = tokens("lib/providers/messaging/index.ts"), dispatchPath = tokens("lib/providers/dispatch.ts")
+    check("TR-E5 POSITIVE (RED AT BASE) the source rides the send path: sendSMS hands its systemSource to the resolver, and dispatchSms hands its own to sendSMS (comment-stripped source)",
+      /resolveSMSProviderForActor\(\{[\s\S]{0,260}systemSource:\s*params\.systemSource/.test(sendPath) && /messagingSendSMS\(\{[\s\S]{0,600}systemSource:\s*params\.systemSource/.test(dispatchPath))
+    clearEnv()
   }
 
   // ═══ TR-P1 / TR-02 · THE DEAUTHORIZE CALLBACK AND A REVOKED ACCOUNT ═════════════════════════════════════════════════

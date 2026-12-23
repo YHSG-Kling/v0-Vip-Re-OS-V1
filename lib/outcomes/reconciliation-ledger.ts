@@ -685,7 +685,8 @@ async function liveRecoveryProbe(row: RecoveryLedgerRow, _svc: RecoverySvc, brok
   const scope = intent?.provider_scope ?? {}
   if (row.channel === "sms") {
     const { resolveSMSProviderForActor } = await import("@/lib/providers/messaging/resolve-sms-provider")
-    const resolved = await resolveSMSProviderForActor({ brokerageId, userId: scope.user_id ?? null, teamId: scope.team_id ?? null })
+    // The account the send used: a platform send (its systemSource) is asked on the platform's account, a tenant's on the tenant's.
+    const resolved = await resolveSMSProviderForActor({ brokerageId, userId: scope.user_id ?? null, teamId: scope.team_id ?? null, systemSource: typeof params.systemSource === "string" ? params.systemSource : null })
     const capKey = recoveryCapabilityKey("sms", resolved.providerName)
     if (capKey !== "twilio_sms") return { capKey, probe: { kind: "indeterminate", why: `${resolved.providerName} offers no wired status query` } }
     const to = typeof params.to === "string" ? params.to : null
