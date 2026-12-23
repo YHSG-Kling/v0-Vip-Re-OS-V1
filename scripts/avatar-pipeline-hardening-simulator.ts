@@ -1348,7 +1348,7 @@ function sideDoorSection() {
     // round QZ: a photo with a speaking agent named but unresolved is refused too (whose face it is cannot be told)
     /if \(!agentId\) return opts\.speakerNamed \? refuse\(NO_IDENTITY_MESSAGE\)/.test(gate))
   check("the gate reads the SAME verified-consent table create-avatar's own gate reads (findVerifiedConsent, not a second resolver)",
-    /import \{ findVerifiedConsent \} from "\.\/consent"/.test(gate) && /await findVerifiedConsent\(svc, agentId\)/.test(gate))
+    /import \{ findVerifiedConsent(?:, readOnCameraConsent)? \} from "\.\/consent"/.test(gate) /* + readOnCameraConsent: lane MD2e, the same one reader */ && /await findVerifiedConsent\(svc, agentId\)/.test(gate))
   check("the gate detects 'video' with the ONE extension predicate the repo already trusts (isVideoUrl, not a second regex — §6)",
     /import \{ isVideoUrl \} from "@\/lib\/video\/broll-url"/.test(gate))
   check("this module imports consent.ts's READ export only — it does not touch mintConsent/uploadConsentVideo (the write path the lane brief forbids editing)",
