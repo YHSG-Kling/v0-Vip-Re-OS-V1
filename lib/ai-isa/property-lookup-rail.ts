@@ -3915,3 +3915,28 @@ export function rankContactRouteByMeasuredYield(
     : `this brokerage's measured yield asks ${sorted.join(", then ")}: ${figures}; each later provider is asked only when the earlier ones return nothing, each within its own cap${sorted.join() === on.join() ? " (the owner order already matches)" : " (an override of the owner order, for the reason above)"}`
   return { route: { capability: route.capability, providers, reason: `${route.reason} — ${why}`, ...(route.skipped ? { skipped: route.skipped } : {}) }, measured: true, why }
 }
+
+/**
+ * WHO MAY NOT SPEND (wave 159 round QZ, lane SC3d): the deps for a request that is not the tenant's own staff — the OS's
+ * stored facts only. The own-listing / saved-snapshot rung is unchanged; the RentCast rung reads its STORED record and never
+ * calls; the IDX feed, public-records, BatchData, model-estimate and geocode steps are all closed.
+ */
+export const STORED_FACTS_ONLY: PropertyLookupDeps = {
+  rungs: {
+    tenant_idx: async () => null,
+    rentcast: async (req) => {
+      const { peekRentcastPropertyRecord } = await import("@/lib/property/rentcast")
+      const p = await peekRentcastPropertyRecord(formatFullAddress(req.address))
+      if (!p) return null
+      return {
+        ...emptyFacts("cache", "From a stored county property record the OS already holds."),
+        annualPropertyTax: p.annualPropertyTax, propertyTaxYear: p.taxYear, hoaMonthly: p.hoaMonthly, taxAssessedValue: p.assessedValue,
+      }
+    },
+    public_records: async () => null,
+    batchdata: async () => null,
+  },
+  providerHealth: async () => null,
+  estimate: async () => null,
+  geocode: async () => null,
+}

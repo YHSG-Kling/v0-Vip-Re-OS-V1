@@ -36,7 +36,7 @@ export function PropertyPaymentCard({ listingSlug }: { listingSlug: string }) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2"><Calculator className="h-5 w-5" /> Estimate your monthly payment</CardTitle>
-        <CardDescription>Uses this home&apos;s own property-tax bill and HOA dues from public records when available; the loan figures are yours.</CardDescription>
+        <CardDescription>Uses this home&apos;s list price, and its property-tax bill and HOA dues where they are already on file; the loan figures are yours.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <LoanAssumptionsFields values={loan.values} set={loan.set} idPrefix={`pp-${listingSlug}`} />
@@ -47,6 +47,9 @@ export function PropertyPaymentCard({ listingSlug }: { listingSlug: string }) {
         {/* WAVE 159 QZ (lane FL): the hint names THIS form's fields and units. calculatorNeeds printed the engine's
             "Enter a value: Down payment ($)" under the field labelled "Down payment (%)" — buyerPaymentFor turns the
             percent into dollars before the engine sees it. One wording with every other card that mounts this form. */}
+        {result?.success && !result.facts?.annualPropertyTax && (
+          <p className="text-sm text-muted-foreground">No property-tax bill is on file for this home, so enter a tax rate above (the county tax office publishes it).</p>
+        )}
         {o && !o.ok && <p className="text-sm text-muted-foreground">{loanAssumptionsHint(o, "see this home's monthly payment")}</p>}
         {o && o.ok && (
           <div className="space-y-2 text-sm">

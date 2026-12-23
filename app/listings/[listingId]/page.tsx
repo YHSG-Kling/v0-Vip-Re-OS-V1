@@ -18,7 +18,7 @@ import { PropertyPaymentCard } from "@/app/components/listing-landing/PropertyPa
 import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
 import { buildRealEstateListingJsonLd, buildBreadcrumbJsonLd, serializeJsonLd } from "@/lib/geo/video-landing"
 import { siteUrl } from "@/lib/platform/site-url"
-import { loadProductBrand } from "@/lib/platform/product-brand"
+import { loadProductBrand, tenantPageMetadata } from "@/lib/platform/product-brand"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -92,11 +92,9 @@ async function publicTenantName(service: ReturnType<typeof createServiceClient>,
   return (data as { name: string | null } | null)?.name ?? null
 }
 
-/** "<page words> · <tenant name>", absolute so the platform's name is never appended. */
-const tenantTitle = (words: string, tenant: string | null) => [words, tenant].filter(Boolean).join(" · ")
-
+// The tab's shape is the ONE tenant vocabulary (tenantPageMetadata, lib/platform/product-brand.ts).
 /** A tab with no listing to name: no tenant, and its own description so the platform's is not inherited. */
-const unnamed = (words: string): Metadata => ({ title: { absolute: words }, description: "This listing is not available.", robots: { index: false } })
+const unnamed = (words: string): Metadata => ({ ...tenantPageMetadata(words, null, "This listing is not available."), robots: { index: false } })
 
 // ─── Metadata ────────────────────────────────────────────────────────────────
 
@@ -118,9 +116,10 @@ export async function generateMetadata({ params }: ListingPageProps): Promise<Me
   if (!listing) {
     const alone = await standaloneLandingPage(service, listingId)
     if (!alone) return unnamed("Listing Not Found")
-    const words = tenantTitle(alone.content!.headline!, await publicTenantName(service, alone.brokerage_id))
     const about = (alone.content!.subheadline ?? alone.content!.body ?? "Real estate listing").slice(0, 160)
-    return { title: { absolute: words }, description: about, openGraph: { title: words, description: about, type: "website" }, twitter: { card: "summary", title: words, description: about } }
+    const tab = tenantPageMetadata(alone.content!.headline, await publicTenantName(service, alone.brokerage_id), about)
+    const words = tab.title.absolute
+    return { ...tab, openGraph: { title: words, description: about, type: "website" }, twitter: { card: "summary", title: words, description: about } }
   }
 
   const price = listing.list_price
@@ -129,7 +128,6 @@ export async function generateMetadata({ params }: ListingPageProps): Promise<Me
 
   const shown = await publicAddressDisplay(listing as any)
   const tenant = await publicTenantName(service, listing.brokerage_id)
-  const title = tenantTitle(`${shown.titleLine} — ${price}`, tenant)
   const description =
     shown.description ||
     `${listing.bedrooms ?? "?"} bed, ${listing.bathrooms ?? "?"} bath home in ${listing.city}, ${listing.state}. ${price}.`
@@ -145,9 +143,11 @@ export async function generateMetadata({ params }: ListingPageProps): Promise<Me
   if (mediaError) console.error("[listings/public] share image read refused:", mediaError.message)
   const image = (media ?? []).find((m) => m.file_url && (m.is_approved === true || m.approval_required === false))?.file_url ?? null
 
+  const tab = tenantPageMetadata(`${shown.titleLine} — ${price}`, tenant, description.slice(0, 160))
+  const title = tab.title.absolute
+
   return {
-    title: { absolute: title },
-    description: description.slice(0, 160),
+    ...tab,
     alternates: { canonical: `${siteUrl()}/listings/${listing.id}` },
     openGraph: {
       title,

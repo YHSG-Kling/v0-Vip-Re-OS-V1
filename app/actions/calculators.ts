@@ -1230,7 +1230,13 @@ export async function getPublicPropertyFacts(input: {
   }
   const street = tenant.listing?.address ?? boundPublicText(input.address)
   if (!street) return { success: false as const, error: "Enter the property's street address." }
-  const { lookupPublicPropertyFacts } = await import("@/lib/ai-isa/property-lookup-rail")
+  // WHO MAY SPEND (wave 159 round QZ, lane SC3d): only the tenant's own staff reach a paid rung. Everyone else — an
+  // anonymous visitor first — gets the stored facts and never a provider call billed to the tenant.
+  const { getAgentContext } = await import("@/lib/identity/get-agent-context")
+  const { isCrmContactStaff } = await import("@/lib/auth/crm-contact-staff")
+  const seat = await getAgentContext()
+  const staff = seat.isAuthenticated && seat.brokerageId === tenant.brokerageId && isCrmContactStaff(seat.userType)
+  const { lookupPublicPropertyFacts, STORED_FACTS_ONLY } = await import("@/lib/ai-isa/property-lookup-rail")
   const r = await lookupPublicPropertyFacts({
     brokerageId: tenant.brokerageId,
     address: {
@@ -1239,7 +1245,7 @@ export async function getPublicPropertyFacts(input: {
       state: tenant.listing?.state ?? boundPublicText(input.state ?? null),
       zip: tenant.listing?.zip ?? boundPublicText(input.zipCode ?? null),
     },
-  })
+  }, staff ? {} : STORED_FACTS_ONLY)
   return { success: true as const, found: r.found, facts: r.facts }
 }
 

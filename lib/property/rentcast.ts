@@ -1516,3 +1516,20 @@ export async function rentcastGovernedRead(
     : await callRentcastGet("/avm/value", { address }, apiKey)
   return { ok: res.ok, data: res.data, error: res.ok ? null : res.error ?? `RentCast answered HTTP ${res.status ?? "nothing"}` }
 }
+
+/**
+ * THE STORED COPY ONLY (wave 159 round QZ, lane SC3d): the property record the OS already holds for this address, inside the
+ * same 30-day window, or null. NEVER calls RentCast, meters nothing, writes nothing — the reader an anonymous visitor's
+ * request may reach (a cache miss must not spend a tenant's money).
+ */
+export async function peekRentcastPropertyRecord(address: string): Promise<RentcastPropertyFacts | null> {
+  if (!address?.trim()) return null
+  const key = `/properties|${addressCacheKey(address.trim())}`
+  const mem = memoryCache.get(key)
+  let row = mem && Date.now() - mem.at < RENTCAST_CACHE_TTL_DAYS.record * 86_400_000 ? (mem.data as RentcastPropertyRecord) : null
+  if (!row) {
+    const { getCachedProviderPayload } = await import("@/lib/cma/comp-supplement-cache")
+    row = await getCachedProviderPayload<RentcastPropertyRecord>(`rentcast:${key}`, RENTCAST_CACHE_TTL_DAYS.record)
+  }
+  return row ? normalizeRentcastPropertyRecord(row) : null
+}
