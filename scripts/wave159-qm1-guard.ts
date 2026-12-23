@@ -467,7 +467,11 @@ const existingContact = (over: Row = {}): Row => {
   const n = ++cseq
   return {
     id: id("b", n), contact_id: id("9", n), brokerage_id: BA, agent_id: AG_BETTY, location_id: null, team_id: null,
-    first_name: "Patricia", last_name: "Person", email: "Pat.Person@Example.test", phone: "(850) 555-0101", phone_digits: "8505550101",
+    // WAVE 159 DEC 23 (lane ID) — PIN MOVED: was first_name "Patricia" (the lead is "Pat"). Under THE identity verdict a shared email
+    // under a DIFFERENT first name is AMBIGUOUS, never the same person, so the "already a contact" fixture is now the same first
+    // name with a longer surname the record holds ("Person-Lane" ⊇ the lead's "Person" — compatible). The old fixture is kept as a
+    // REGRESSION CONTROL below (ID-03: "Patricia" + the same email is no longer linked).
+    first_name: "Pat", last_name: "Person-Lane", email: "Pat.Person@Example.test", phone: "(850) 555-0101", phone_digits: "8505550101",
     phone_secondary: null, phone_secondary_opt_out: null, phone_secondary_dnc_status: null, city: null, address: null, mailing_address: "77 Old Road",
     status: "active", deleted_at: null, privacy_anonymized_at: null, contact_type: "seller",
     tcpa_consent: false, tcpa_consent_at: null, tcpa_consent_date: null, tcpa_consent_ip: null, tcpa_consent_source: null, tcpa_consent_text: null,
@@ -492,11 +496,11 @@ const linkLines = (notes: unknown) => (String(notes ?? "").match(/Linked from a 
   check("QZ10 POSITIVE — the person who is already a contact (same email, another capitalization) is REUSED: no second row is made, the lead is linked to that record and goes inactive",
     r?.success === true && r?.contactId === X.id && rows("contacts").length === 1 && lr.contact_id === X.id && lr.is_active === false && r?.linkedToExistingContact === true,
     threw(r) ?? { success: r?.success, contactId: r?.contactId, contacts: rows("contacts").length, link: lr.contact_id, is_active: lr.is_active, message: r?.message ?? r?.error })
-  check("QZ10 POSITIVE — only EMPTY fields are filled (city, the second phone); what the record holds is kept (first name, mailing address, its agent); the record says when, why and what changed",
-    c.city === "Pensacola" && c.phone_secondary === M.phone_secondary && c.first_name === "Patricia" && c.mailing_address === "77 Old Road" && c.agent_id === AG_BETTY &&
+  check("QZ10 POSITIVE — only EMPTY fields are filled (city, the second phone); what the record holds is kept (its longer surname, mailing address, its agent); the record says when, why and what changed",
+    c.city === "Pensacola" && c.phone_secondary === M.phone_secondary && c.first_name === "Pat" && c.last_name === "Person-Lane" && c.mailing_address === "77 Old Road" && c.agent_id === AG_BETTY &&
       String(c.notes ?? "").startsWith("Met at the spring open house.") && /Linked from a lead on \d{4}-\d\d-\d\d \(same email address\): filled \d+ empty fields?; nothing on this record was overwritten\./.test(String(c.notes ?? "")) &&
       String(c.notes ?? "").includes("From the lead: ISA: wants to list in spring."),
-    { city: c.city, phone_secondary: c.phone_secondary, first_name: c.first_name, mailing_address: c.mailing_address, agent_id: c.agent_id, notes: String(c.notes ?? "").slice(0, 400) })
+    { city: c.city, phone_secondary: c.phone_secondary, first_name: c.first_name, last_name: c.last_name, mailing_address: c.mailing_address, agent_id: c.agent_id, notes: String(c.notes ?? "").slice(0, 400) })
   check("QZ10 NEGATIVE — no consent is adopted or created by a link: the contact that never consented still has not (no flag, time, address, source or words copied from the lead), and the record says the lead's consent was not adopted",
     c.tcpa_consent === false && c.tcpa_consent_at == null && c.tcpa_consent_date == null && c.tcpa_consent_ip == null && c.tcpa_consent_source == null && c.tcpa_consent_text == null &&
       /consent record was not adopted/.test(String(c.notes ?? "")),
@@ -604,7 +608,9 @@ const linkLines = (notes: unknown) => (String(notes ?? "").match(/Linked from a 
 }
 {
   // (F) The dedupe NAMED the record (leads.duplicate_of_contact_id); neither email nor number agrees.
-  const X4 = existingContact({ first_name: "Named", email: "named.record@example.test", phone: "8505550888", phone_digits: "8505550888" })
+  // Lane ID (wave 159 Dec 23) — PIN MOVED: was first_name "Named" (≠ the lead's "Pat"). A named duplicate still wins outright, but
+  // only when the verdict's own first-name rule does not say it is someone else; the conflicting-name case is ID-04 below.
+  const X4 = existingContact({ first_name: "Pat", email: "named.record@example.test", phone: "8505550888", phone_digits: "8505550888" })
   const R = lead({ email: "pat.r@example.test", phone: "8505550999", phone_secondary: null, duplicate_of_contact_id: X4.id })
   world({ leads: [R], contacts: [X4] })
   const r: any = create ? await quiet(() => create(db(), { leadId: R.id, lead: R, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
@@ -650,6 +656,94 @@ const linkLines = (notes: unknown) => (String(notes ?? "").match(/Linked from a 
   const rl: any = create ? await quiet(() => create(db(), { leadId: LL.id, lead: LL, agentId: AG_SALLY, brokerageId: BA, initiatedBy: { door: "lead desk", userId: U_ADM } })) : { __threw: "absent" }
   check("LAW 5 — a ledger that refuses its write degrades to an unledgered conversion: the contact is still made, once",
     !!rl?.contactId && contactsOf(LL.id).length === 1 && !rl?.error, threw(rl) ?? rl)
+}
+
+// ═══ QZ10 · THE HOUSEHOLD — THE PROMOTION WRITER ASKS THE IDENTITY VERDICT (wave 159 Dec 23, lane ID) ═══════════════════════════
+section("QZ10 · the household — a shared phone or e-mail is a CANDIDATE; THE identity verdict (bestCaptureMatch) decides who the lead's person is")
+const signals = () => rows("manager_signals").filter((r) => r.signal_type === "identity_review_escalated")
+{
+  // ID-01 NEGATIVE — the spouse on the household phone. Jordan is a contact on the shared number AND has an open lead on it; Pat's
+  // lead converts. The old decision ("the oldest contact sharing email OR either phone, no name check") linked Pat to Jordan.
+  const J = existingContact({ first_name: "Jordan", last_name: "Person", email: "jordan.person@example.test", phone: "(850) 555-0101", phone_digits: "8505550101", notes: "Jordan's own record." })
+  const JL = lead({ first_name: "Jordan", last_name: "Person", email: "jordan.lead@example.test", phone: "8505550101", phone_secondary: null })
+  const PL = lead({ email: "pat.household@example.test", phone_secondary: null })
+  world({ leads: [PL, JL], contacts: [J] })
+  const r: any = create ? await quiet(() => create(db(), { leadId: PL.id, lead: PL, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  const made = contactsOf(PL.id)
+  check("ID-01 NEGATIVE — the spouse sharing the household phone under a DIFFERENT first name stays a separate person: Pat gets her OWN contact, Jordan's record is untouched (the old rule linked Pat's lead to Jordan's contact)",
+    !!r?.contactId && r.contactId !== J.id && !r?.linkedExisting && made.length === 1 && rows("contacts").length === 2 && contactRow(J.id).notes === J.notes && contactRow(J.id).first_name === "Jordan" && leadRow(PL.id).contact_id === made[0]?.id,
+    threw(r) ?? { contactId: r?.contactId, spouse: J.id, linked: r?.linkedExisting, made: made.length, contacts: rows("contacts").length })
+  check("ID-01 NEGATIVE — the spouse's OPEN lead stays open and unlinked (never closed, never deactivated, never pointed at anyone's contact)",
+    leadRow(JL.id).contact_id == null && leadRow(JL.id).is_active === true, { contact_id: leadRow(JL.id).contact_id, is_active: leadRow(JL.id).is_active })
+  check("ID-01 …and a household member who is clearly someone else is NOT a review case: no candidate link, no identity signal (the verdict said new)",
+    !r?.identity && !(made[0]?.metadata as Row | undefined)?.identity_review && signals().length === 0, { identity: r?.identity, review: (made[0]?.metadata as Row | undefined)?.identity_review, signals: signals().length })
+}
+{
+  // ID-02 POSITIVE — the same full name + the shared phone under a NEW e-mail is the same person (corroborated alternate e-mail).
+  const X = existingContact({ first_name: "Pat", last_name: "Person", email: "old.pat@example.test", phone: "(850) 555-0101", phone_digits: "8505550101" })
+  const M = lead({ email: "pat.brand.new@example.test", phone_secondary: null })
+  world({ leads: [M], contacts: [X] })
+  const r: any = create ? await quiet(() => create(db(), { leadId: M.id, lead: M, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  check("ID-02 POSITIVE — the same full name + the shared phone under a NEW e-mail is the SAME person: linked by the phone, no second row, the record's e-mail kept",
+    r?.contactId === X.id && rows("contacts").length === 1 && r?.linkedExisting?.matchedBy === "same phone number" && contactRow(X.id).email === "old.pat@example.test" && leadRow(M.id).contact_id === X.id,
+    threw(r) ?? { contactId: r?.contactId, matchedBy: r?.linkedExisting?.matchedBy, contacts: rows("contacts").length })
+}
+{
+  // ID-03 AMBIGUOUS — REGRESSION CONTROL for the moved pin: the OLD fixture ("Patricia" on the lead's own e-mail) used to be linked.
+  const X = existingContact({ first_name: "Patricia", last_name: "Person", phone: "8505550600", phone_digits: "8505550600", notes: "A shared household inbox." })
+  const M = lead({ phone_secondary: null })
+  world({ leads: [M], contacts: [X] })
+  const r: any = create ? await quiet(() => create(db(), { leadId: M.id, lead: M, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  const made = contactsOf(M.id)
+  const review = (made[0]?.metadata as Row | undefined)?.identity_review as Row | undefined
+  const sig = signals()
+  const gov = ((ledgerRows(M.id)[0]?.detail as Row | undefined)?.governance as Row | undefined)?.conversion as Row | undefined
+  check("ID-03 AMBIGUOUS (REGRESSION CONTROL — the old pin) — the lead's e-mail on a record under ANOTHER first name is not proof: a NEW contact is made, nothing merged, the other record untouched",
+    !!r?.contactId && r.contactId !== X.id && !r?.linkedExisting && made.length === 1 && rows("contacts").length === 2 && contactRow(X.id).notes === X.notes && contactRow(X.id).first_name === "Patricia",
+    threw(r) ?? { contactId: r?.contactId, linked: r?.linkedExisting, made: made.length, contacts: rows("contacts").length })
+  check("ID-03 …the candidate link is RECORDED on the new contact (verdict ambiguous, the candidate's id only, source lead_promotion) and the result says so",
+    review?.verdict === "ambiguous" && Array.isArray(review?.candidates) && (review!.candidates as Row[]).length === 1 && (review!.candidates as Row[])[0].id === X.id && review?.source === "lead_promotion" &&
+      r?.identity?.verdict === "ambiguous" && (r?.identity?.candidateIds ?? []).join() === X.id,
+    { review, identity: r?.identity })
+  check("ID-03 …the Data Steward's identity review is published (ids only — no other person's name, e-mail or phone) and the conversion's ledger row names it",
+    sig.length === 1 && sig[0].from_manager === "data_steward" && !JSON.stringify(sig[0]).includes("Patricia") && !JSON.stringify(sig[0]).includes("8505550600") &&
+      ((gov?.identity_review as Row | undefined)?.candidate_ids as string[] | undefined)?.join() === X.id,
+    { signals: sig.length, from: sig[0]?.from_manager, gov })
+}
+{
+  // ID-05 AMBIGUOUS — two records that each look like Pat on the household phone (same name, both share the number): never "the oldest".
+  const X1 = existingContact({ first_name: "Pat", last_name: "Person", email: "pat.one@example.test", phone: "(850) 555-0101", phone_digits: "8505550101", created_at: daysAgo(90) })
+  const X2 = existingContact({ first_name: "Pat", last_name: "Person", email: "pat.two@example.test", phone: "850-555-0101", phone_digits: "8505550101", created_at: daysAgo(10) })
+  const M = lead({ email: "pat.three@example.test", phone_secondary: null })
+  world({ leads: [M], contacts: [X1, X2] })
+  const r: any = create ? await quiet(() => create(db(), { leadId: M.id, lead: M, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  const made = contactsOf(M.id)
+  check("ID-05 AMBIGUOUS — two plausible records on the household phone: neither is picked (the old rule took the OLDEST), a new contact is made and BOTH are named as candidates",
+    !!r?.contactId && r.contactId !== X1.id && r.contactId !== X2.id && made.length === 1 && [...(r?.identity?.candidateIds ?? [])].sort().join() === [X1.id, X2.id].sort().join() &&
+      contactRow(X1.id).notes === X1.notes && contactRow(X2.id).notes === X2.notes,
+    threw(r) ?? { contactId: r?.contactId, identity: r?.identity, made: made.length })
+}
+{
+  // ID-04 — the NAMED duplicate (leads.duplicate_of_contact_id) under a CONFLICTING first name is not honoured; the verdict decides.
+  const X = existingContact({ first_name: "Morgan", last_name: "Other", email: "morgan@example.test", phone: "8505550888", phone_digits: "8505550888" })
+  const R = lead({ email: "pat.r2@example.test", phone: "8505550998", phone_secondary: null, duplicate_of_contact_id: X.id })
+  world({ leads: [R], contacts: [X] })
+  const r: any = create ? await quiet(() => create(db(), { leadId: R.id, lead: R, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  check("ID-04 NEGATIVE — a record the dedupe NAMED under a DIFFERENT first name (and sharing no key) is someone else: a new contact, the named record untouched",
+    !!r?.contactId && r.contactId !== X.id && !r?.linkedExisting && contactsOf(R.id).length === 1 && contactRow(X.id).notes === X.notes,
+    threw(r) ?? { contactId: r?.contactId, matchedBy: r?.linkedExisting?.matchedBy })
+}
+{
+  // ID-06 SOURCE — the decision is THE verdict, not a first-hit loop (read as STRIPPED source: a tombstone is not a call site).
+  const src = stripComments(raw("lib/contact-promotion/contact-creator.ts"))
+  const fn = src.slice(src.indexOf("async function findExistingContact"), src.indexOf("export const LEAD_CONTACT_FIELD_DICTIONARY"))
+  const firstHit = /for \(const f of found\) \{[\s\S]{0,1200}?return \{ row, matchedBy: f\.by \}/
+  check("ID-06 the promotion writer decides with bestCaptureMatch (and honours a named duplicate only through identityNamesConflict)",
+    fn.length > 500 && fn.length < 12000 && /bestCaptureMatch\(/.test(fn) && /identityNamesConflict\(/.test(fn) && /recordIdentityReview\(/.test(src), { length: fn.length })
+  check("ID-06 REGRESSION CONTROL — the old first-hit return ('the first eligible candidate is the person') is gone from the stripped source",
+    !firstHit.test(fn), fn.slice(0, 200))
+  check("ID-06 POSITIVE CONTROL — the finder sees the old first-hit return in a specimen",
+    firstHit.test("for (const f of found) {\n    const row = f.row\n    if (x) continue\n    return { row, matchedBy: f.by }\n  }"))
 }
 
 // ═══ QZ10 · CONSENT AT SEND — THE SECOND LINE ═══════════════════════════════════════════════════════════════════════════════

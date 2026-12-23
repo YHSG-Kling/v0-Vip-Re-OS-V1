@@ -499,6 +499,88 @@ async function sectionE() {
   check("m910 is stamped (lane stamp OR applied) and adds the unique per-contact token", /^-- (WRITTEN, NOT APPLIED \(wave 148, lane 148B\)|── APPLIED LIVE )/.test(m910) && /ADD COLUMN IF NOT EXISTS unsubscribe_token uuid NOT NULL DEFAULT gen_random_uuid\(\)/.test(m910) && /UNIQUE INDEX/.test(m910))
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+// §F — Wave 159 Dec 23 (lane ID, owner §5): A PERSON WHO TEXTS OR CALLS IN IS A DIRECT INQUIRY, NEVER BLANKET CONSENT
+// ═════════════════════════════════════════════════════════════════════════════
+/** Run `fn` with the clock held at one instant (quiet hours read `new Date()`); the real Date is always restored. */
+async function atInstant<T>(iso: string, fn: () => Promise<T>): Promise<T> {
+  const RealDate = Date
+  const fixed = new RealDate(iso).getTime()
+  class FixedDate extends RealDate {
+    constructor(...a: any[]) { if (a.length === 0) super(fixed); else super(...(a as [any])) }
+    static now() { return fixed }
+  }
+  ;(globalThis as any).Date = FixedDate
+  try { return await fn() } finally { (globalThis as any).Date = RealDate }
+}
+async function sectionF() {
+  console.log("\n§F — the inbound doors (SMS · voice) record a DIRECT INQUIRY, never blanket consent: the thread's reply goes, marketing does not (wave 159 Dec 23, lane ID)")
+  const PH = "+15125550147", TEN = "5125550147", NOON_CENTRAL = "2026-12-23T18:00:00Z"
+  const svc = seed({ outbound_message_compliance_log: [], privacy_acceptances: [], locations: [] })
+  G.__148B.svc = svc
+  const sms = await import("../lib/voice/sms-inbound")
+  const ctx = { brokerageId: A, agentUserId: "u-a1", authToken: "fixture-token-not-real" }
+  const cid = await sms.captureTextingContact(ctx, PH, "sms", { providerRef: "SM-id-1" })
+  const c = rows(svc, "contacts").find((x) => x.id === cid)
+  const ev = rows(svc, "contact_consent_events").filter((x) => x.contact_id === cid)
+  const box = ev[0]?.evidence?.consent_box ?? ev[0]?.metadata?.consent_box ?? null
+  check("ID-C1 an unknown number texting the office line is captured with tcpa_consent FALSE (REGRESSION CONTROL: the old door stamped true — the finder below still sees that stamp in a specimen)",
+    !!cid && c?.tcpa_consent === false && c?.source === "inbound_sms", JSON.stringify({ cid, tcpa: c?.tcpa_consent, source: c?.source }))
+  check("ID-C1 …and its DIRECT INQUIRY is recorded: one consent-ledger row, scoped to requested_information on sms and to this number, marketing false",
+    ev.length === 1 && box === "direct_inquiry" && JSON.stringify(ev[0]?.purposes) === JSON.stringify(["requested_information"]) && JSON.stringify(ev[0]?.channels) === JSON.stringify(["sms"])
+    && JSON.stringify(ev[0]).includes(TEN) && /"marketing":false/.test(JSON.stringify(ev[0])), JSON.stringify(ev[0] ?? null).slice(0, 400))
+  const smsCode = src("lib/voice/sms-inbound.ts")
+  const stamp = /tcpa_consent:\s*true/
+  check("ID-C1 REGRESSION CONTROL: no blanket stamp in the texting door's code, and the finder sees one in a specimen",
+    !stamp.test(bodyOf(smsCode, "captureTextingContact")) && bodyOf(smsCode, "captureTextingContact").length > 200 && stamp.test("captureContact({ source: 'inbound_sms', tcpa_consent: true })"))
+  const again = await sms.captureTextingContact(ctx, PH, "sms", { providerRef: "SM-id-2" })
+  check("ID-C1 …a second text from the same number is the SAME person and the same one inquiry row (idempotent)", again === cid && rows(svc, "contact_consent_events").filter((x) => x.contact_id === cid).length === 1)
+
+  // Hold the freshness facts the gate reads so the CONSENT stage is what decides (a fresh DNC verdict, a validated number, a zone).
+  const now = new Date(NOON_CENTRAL).toISOString()
+  const ready = (id: string | null) => { const r = rows(svc, "contacts").find((x) => x.id === id); if (r) Object.assign(r, { dnc_status: false, dnc_verified_at: now, phone_status: "valid", phone_validated_at: now, time_zone: "America/Chicago" }) }
+  ready(cid)
+  const gate = await import("../lib/communication/tcpa-gate")
+  const ask = (contactId: string | null, systemSource: string, channelPurpose: "conversation" | "campaign", phone = PH) =>
+    atInstant(NOON_CENTRAL, () => gate.enforceTCPACompliance({ channel: "sms", phone, contactId, brokerageId: A, systemSource, channelPurpose } as never))
+  const reply = await ask(cid, "ai_isa_inbound_reply", "conversation")
+  const lastLog = () => rows(svc, "outbound_message_compliance_log").slice(-1)[0]
+  const replyLog = lastLog()
+  check("ID-C2 POSITIVE: the AI ISA's reply IN THE PERSON'S OWN THREAD goes on the inquiry record alone — allowed, the log saying why",
+    reply.allowed === true && JSON.stringify(replyLog ?? {}).includes("in_thread_reply_on_direct_inquiry"), JSON.stringify({ reply, log: replyLog?.details ?? replyLog }).slice(0, 500))
+  const inbox = await ask(cid, "inbox_reply", "conversation")
+  check("ID-C2 POSITIVE: a person's reply from the inbox thread goes too", inbox.allowed === true, JSON.stringify(inbox))
+  const campaign = await ask(cid, "campaign_sequence", "campaign")
+  check("ID-C3 NEGATIVE: a MARKETING text to the same person is refused — no express written consent (the inquiry never licenses marketing)",
+    campaign.allowed === false && campaign.blockReason === "no_consent", JSON.stringify(campaign))
+  const nurture = await ask(cid, "ai_isa_nurture", "conversation")
+  check("ID-C3 NEGATIVE: a 'conversation' text from any source that is NOT the thread's reply (an AI nurture touch) is refused too",
+    nurture.allowed === false && nurture.blockReason === "no_consent", JSON.stringify(nurture))
+  // POSITIVE CONTROL: the exemption rests on the person's OWN direct-inquiry row for this channel — without one, the reply refuses.
+  ;(svc.tables.contacts as any[]).push({ id: "c-noinq", brokerage_id: A, first_name: "Nora", last_name: "None", phone: "+15125550148", phone_digits: "15125550148", tcpa_consent: false })
+  ready("c-noinq")
+  const bare = await ask("c-noinq", "ai_isa_inbound_reply", "conversation", "+15125550148")
+  check("ID-C4 POSITIVE CONTROL: the same in-thread reply to a person with NO inquiry on file is refused — the exemption is the record, not the source name",
+    bare.allowed === false && bare.blockReason === "no_consent" && /no direct inquiry/.test(String(bare.message)), JSON.stringify(bare))
+
+  // VOICE: the caller's inquiry is recorded on the VOICE channel — a person's callback stands on it; an AI call and a text do not.
+  const ref = await import("../lib/referrals/referral-record")
+  ;(svc.tables.contacts as any[]).push({ id: "c-caller", brokerage_id: A, first_name: "Caller", last_name: "0149", phone: "+15125550149", phone_digits: "15125550149", tcpa_consent: false, source: "inbound_call" })
+  ready("c-caller")
+  const scoped = await ref.recordDirectInquiryScope(svc as never, { brokerageId: A, contactId: "c-caller", agentId: null, channel: "voice",
+    consentText: "Called the office line — this conversation and a callback about it; not consent to marketing.", evidence: { phone_covered: "5125550149", inbound_provider_ref: "CA-fixture" }, idempotencyKey: "direct-inquiry:voice:c-caller:5125550149" })
+  const callAs = (extra: Record<string, unknown>) => atInstant(NOON_CENTRAL, () => gate.enforceTCPACompliance({ channel: "call", phone: "+15125550149", contactId: "c-caller", brokerageId: A, systemSource: "agent_callback", channelPurpose: "conversation", ...extra } as never))
+  const human = await callAs({ liveHumanCall: true })
+  const robot = await callAs({ artificialVoice: true, systemSource: "ai_isa_callback" })
+  const textBack = await ask("c-caller", "ai_isa_inbound_reply", "conversation", "+15125550149")
+  check("ID-C5 VOICE: the caller's inquiry is recorded on the voice channel; a PERSON's callback goes", !scoped.warning && human.allowed === true, JSON.stringify({ scoped, human }))
+  check("ID-C5 VOICE NEGATIVE: an AI-voice callback on the same record is refused, and the voice inquiry does not license a TEXT (channel, not just the person)",
+    robot.allowed === false && textBack.allowed === false, JSON.stringify({ robot, textBack }))
+  const voiceRoute = src("app/api/voice/twilio/inbound/route.ts")
+  check("ID-C5 the inbound CALL door captures with tcpa_consent false and records the inquiry on channel voice (stripped source; REGRESSION CONTROL is the specimen above)",
+    /tcpa_consent:\s*false/.test(voiceRoute) && !stamp.test(voiceRoute) && /recordDirectInquiryScope\(/.test(voiceRoute) && /channel: "voice"/.test(voiceRoute))
+}
+
 async function main() {
   console.log("━━ ONE DOOR · ONE CONSENT COMPONENT · SUPPRESSION BY LAW (wave 148, lane 148B) ━━")
   sectionA()
@@ -506,6 +588,7 @@ async function main() {
   await sectionC()
   await sectionD()
   await sectionE()
+  await sectionF()
   console.log(`\nBLIND SPOTS: HTTP layers + React render proven by stripped-source census (not executed); memSupabase has no CHECK/FK/RLS; "every sender goes through dispatch" is scripts/egress-send-guard-simulator.ts's proof (cited).`)
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ ONE_DOOR_CONSENT_PASS" : ""}`)
   if (fail) { console.log(`FAILED:\n  - ${fails.join("\n  - ")}`); process.exit(1) }

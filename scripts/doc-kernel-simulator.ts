@@ -1814,6 +1814,13 @@ async function main() {
       && src("app/actions/seller-showings.ts").includes("add the seller before approving showings")
       && src("app/actions/seller-showings.ts").includes("skippedNoParty"))
     // ── ISA LEAD LANE IN THE UNIFIED INBOX + LEAD CALL-IN DOOR + PASS 3 (CHECK vocabularies) ──
+    const voiceLeadMatchFirst = (code: string) => {
+      const ask = code.search(/resolveSenderIdentity\([^)]*leads: "open"/), cap = code.search(/captureContact\(/)
+      return ask >= 0 && cap > ask
+    }
+    check("ISA LEAD LANE REGRESSION CONTROL — the lead-first finder rejects a caller door that captures a contact before asking who the caller is, and one that never asks",
+      !voiceLeadMatchFirst('await captureContact(svc, {}); await resolveSenderIdentity(svc, { phone, leads: "open" })') && !voiceLeadMatchFirst("await captureContact(svc, {})")
+      && voiceLeadMatchFirst('const who = await resolveSenderIdentity(svc, { phone, leads: "open" }); await captureContact(svc, {})'))
     check("ISA LEAD LANE (owner: 'the unified inbox includes lead conversations that the ai isa has been sending… emails/direct mail and leads can call in which the ai isa can then convert to a contact if there is positive direction'): the kernel inbox grows a LEAD lane — isa_outreach_log sends + lead-keyed voice_calls surface as lead:<id> threads (leads are NOT contacts; converted leads leave the lane because the contact thread owns the story; contact-keyed voice lane now excludes lead rows); the inbox UI renders 'Lead · AI ISA' threads read-only with the nurture explainer and a CONVERT TO CONTACT affordance riding the ONE canonical handoff (representation-guarded); the CALL-IN DOOR: an unknown caller who IS a nurtured lead records on voice_calls.lead_id (never a duplicate 'Caller ####' contact), the closed call's transcript routes through the SAME inbound intent classifier the email lane uses (positive → convert via canonical handoff; negative → halt; ambiguous → keep nurturing), lead opt-outs land on the LEAD entity class, and the status callback fires the hook only when IT closed the row (no double-fire)",
       src("lib/kernel/communications.ts").includes("AI-ISA LEAD LANE")
       && src("lib/kernel/communications.ts").includes('"isa_outreach_log"')
@@ -1827,7 +1834,11 @@ async function main() {
       && src("app/dashboard/communications/inbox/InboxClient.tsx").includes("Convert to contact")
       && src("app/dashboard/communications/inbox/InboxClient.tsx").includes('id.startsWith("lead:")')
       && src("app/dashboard/communications/inbox/components/ConversationList.tsx").includes("Lead · AI ISA")
-      && src("app/api/voice/twilio/inbound/route.ts").includes('.is("contact_id", null)')          // lead match precedes new-contact capture
+      // Wave 159 Dec 23 (lane ID) — PIN MOVED: the caller's lead match is no longer an inline `.is("contact_id", null)` read in the
+      // route; it is THE identity verdict (resolveSenderIdentity, leads "open"), asked BEFORE the new-contact capture, whose lead
+      // tier (findOpenLeadsForPerson) reads only unconverted leads. Stripped source (a tombstone is not a call site).
+      && voiceLeadMatchFirst(stripComments(src("app/api/voice/twilio/inbound/route.ts")))                        // lead match precedes new-contact capture
+      && /\.is\('contact_id', null\)/.test(stripComments(src("lib/contact-pipeline/contact-capture.ts")).slice(stripComments(src("lib/contact-pipeline/contact-capture.ts")).indexOf("export async function findOpenLeadsForPerson(")))
       && src("app/api/voice/twilio/inbound/route.ts").includes("lead_id: leadId")
       && src("app/api/voice/twilio/turn/route.ts").includes("maybeRoutePostCall")
       && src("app/api/voice/twilio/turn/route.ts").includes('entityType: (call as any).contact_id ? "contact" : "lead"')

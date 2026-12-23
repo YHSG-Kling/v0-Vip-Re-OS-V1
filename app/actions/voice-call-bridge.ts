@@ -44,7 +44,7 @@ export async function initiateWhisperBridge(params: {
   }
   // Impersonation is a support-investigation tool (CLAUDE.md §5): an investigator never rings a consumer as someone else.
   if (ctx.isImpersonating) {
-    return { success: false, error: "Calls cannot be placed while viewing as another user — nothing was dialled.", blocked: true, blockReason: "impersonation" }
+    return { success: false, error: "Calls cannot be placed while viewing as another user — nothing was dialed.", blocked: true, blockReason: "impersonation" }
   }
   if (!isValidUUID(params?.contactId)) {
     return { success: false, error: "Invalid contact ID" }

@@ -6,7 +6,7 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { hasActiveRepresentation, representationConsentCovers, type RepresentationSendPurpose } from "@/lib/kernel/compliance/active-representation"
-import { RESTRICTED_STATES, type ContactData } from "@/lib/kernel/compliance/outbound-predicates"
+import { RESTRICTED_STATES, optOutListStopsChannel, type ContactData } from "@/lib/kernel/compliance/outbound-predicates"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONTRACTS: Explicit normalized data contracts
@@ -181,7 +181,9 @@ export async function evaluateOutboundCompliance(
     }
 
     // ─── RULE 5: Channel-Specific Opt-Out Array ────────────────────────────
-    if (contact.opt_out_channels?.includes(channel) && !transactionalEmail) {
+    // Wave 159 Dec 23 (lane ID): read in THE ONE vocabulary (outbound-predicates.ts optOutListStopsChannel) — a stored `phone`
+    // stops a voicemail too, and `all` stops every channel. TOMBSTONE: the exact `.includes(channel)` that lived here.
+    if (optOutListStopsChannel(contact.opt_out_channels, channel) && !transactionalEmail) {
       violations.push({
         code: "opt_out_channel",
         message: `Contact has opted out of ${channel}`,

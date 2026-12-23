@@ -35,7 +35,7 @@ export type StaffAttestationMethod = keyof typeof STAFF_ATTESTATION_METHODS
  * attestation backed by a SIGNED form ever count as prior express written consent?) is open; until it is answered, this is the rule.
  */
 export const STAFF_ATTESTATION_LIMIT =
-  "This records YOUR statement that the person agreed — it is not the person's own consent. Until the owner and counsel decide whether an attestation backed by a signed form may count, it unlocks nothing that needs the person's own consent: no AI or prerecorded-voice calls, no auto-dialled calls or texts, and no marketing texts or calls. You or a colleague may still call them yourselves, by hand. The person's own consent comes only from a consent form they fill in."
+  "This records YOUR statement that the person agreed — it is not the person's own consent. Until the owner and counsel decide whether an attestation backed by a signed form may count, it unlocks nothing that needs the person's own consent: no AI or prerecorded-voice calls, no auto-dialed calls or texts, and no marketing texts or calls. You or a colleague may still call them yourselves, by hand. The person's own consent comes only from a consent form they fill in."
 
 export interface StaffConsentAttestation {
   basis: "staff_attestation"
@@ -114,6 +114,6 @@ export function staffAttestationText(claim: StaffConsentAttestation, brokerageNa
     `STAFF ATTESTATION, not the person's own consent record: a ${role} of ${brokerageName} (${claim.attestedByUserId ? `user ${claim.attestedByUserId}` : "a staff seat"}) stated on ${claim.recordedOn ?? "an unrecorded day"} that the person agreed to be contacted${how ? ` (${how.charAt(0).toLowerCase()}${how.slice(1)})` : ""}${claim.obtainedOn ? `, on ${claim.obtainedOn}` : ""}.`,
     claim.artifactRef ? `Written record: ${claim.artifactRef}.` : "No written record was named.",
     note ? `Staff note: ${note}.` : "",
-    "It unlocks no AI or prerecorded-voice call, no auto-dialled call or text, and no marketing text or call.",
+    "It unlocks no AI or prerecorded-voice call, no auto-dialed call or text, and no marketing text or call.",
   ].filter(Boolean).join(" ")
 }

@@ -28,6 +28,7 @@
  */
 
 import type { storeDealDocument as TheOneDealDocumentWriter } from "@/lib/documents/deal-document-store" // TYPE ONLY: the writer is handed in (uploadClosingGiftReceipt), never loaded from here
+import { optOutListStops } from "@/lib/kernel/compliance/outbound-predicates"
 import {
   CLOSING_GIFT_POLICY_KEY,
   closingGiftPeriodEnd,
@@ -156,8 +157,12 @@ function recipientAddress(c: Record<string, any> | null): string | null {
 function recipientOptedOut(c: Record<string, any> | null): boolean {
   if (!c) return false
   if (c.direct_mail_opt_out === true) return true
+  // The mail entries (`direct_mail`, legacy `mail`) and the global `all` are read by THE ONE opt_out_channels vocabulary
+  // (lib/kernel/compliance/outbound-predicates.ts optOutListStops; wave 159 Dec 23, lane ID); `gift` / `gifts` are this
+  // reader's own marker (not a send channel) and stay here.
+  if (optOutListStops(c.opt_out_channels, "direct_mail")) return true
   const ch = Array.isArray(c.opt_out_channels) ? (c.opt_out_channels as unknown[]).map((x) => String(x).toLowerCase()) : []
-  return ch.some((x) => x === "all" || x === "gift" || x === "gifts" || x === "mail" || x === "direct_mail")
+  return ch.some((x) => x === "gift" || x === "gifts")
 }
 
 // ── the ONE task per deal ─────────────────────────────────────────────────────────────────────────────────────────────

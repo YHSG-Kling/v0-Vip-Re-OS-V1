@@ -303,7 +303,15 @@ console.log("\n── SOURCE: wiring ──")
   const inbound = src("app/api/voice/twilio/inbound/route.ts")
   check("inbound: signature-validated + opens the SHARED voice_calls ledger + speaks the legal preamble",
     inbound.includes("validateTwilioSignature") && inbound.includes('from("voice_calls")') && inbound.includes("buildReceptionPrompt"))
-  check("inbound: caller becomes a consented contact (calling in IS consent)", inbound.includes("captureContact") && inbound.includes('source: "inbound_call"'))
+  // Wave 159 Dec 23 (lane ID, owner §5) — PIN MOVED: "calling in IS consent" (tcpa_consent: true) is superseded — a call is a
+  // DIRECT INQUIRY, recorded scoped to this conversation and a callback (recordDirectInquiryScope, channel voice); tcpa_consent
+  // stays false. Asserted on stripped source, with a regression control that the old stamp is still recognised.
+  const inboundCode = stripSms(inbound)
+  const blanketStamp = /tcpa_consent:\s*true/
+  check("inbound: a first-time caller becomes an INQUIRY-SCOPED contact — captured with tcpa_consent false and the inquiry recorded on the voice channel (never blanket consent)",
+    inboundCode.includes("captureContact") && inboundCode.includes('source: "inbound_call"') && /tcpa_consent:\s*false/.test(inboundCode) && !blanketStamp.test(inboundCode)
+    && /recordDirectInquiryScope\(/.test(inboundCode) && /channel: "voice"/.test(inboundCode))
+  check("inbound REGRESSION CONTROL: the finder still sees the old blanket stamp in a specimen", blanketStamp.test('captureContact({ source: "inbound_call", tcpa_consent: true })'))
   const turn = src("app/api/voice/twilio/turn/route.ts")
   check("turn: book → real scheduled showing on the SAME rails (via the shared bookShowingFromCall); transfer → Dial; hangup → complete",
     turn.includes("bookShowingFromCall") && turn.includes("twimlTransfer") && turn.includes("finishCall")
@@ -385,8 +393,12 @@ console.log("\n── SOURCE: wiring ──")
     /processInboundCommunication\(/.test(smsCode) && /recordInboundCommunication\(/.test(c1Chain) && /provider:\s*"twilio"/.test(smsCode) && /providerRef:\s*input\.messageSid/.test(smsCode) && smsCode.includes('"inbound_text_received"')
     && /from\("messages"\)\.insert\(/.test(c1Code.replace(/\s+/g, "")) && c1Code.includes('status: "unread"') && c1Code.includes("message_sid"))
   check("SMS: the recorder writes NO messages row of its own (one recorder per key — the C1 record is the writer)", !/from\("messages"\)\s*\.insert\(/.test(smsCode))
-  check("SMS: unknown texter → consented contact assigned to the number's agent (texting in IS consent)",
-    smsLib.includes("captureContact") && smsLib.includes('"inbound_sms"'))
+  // Wave 159 Dec 23 (lane ID, owner §5) — PIN MOVED: "texting in IS consent" is superseded — the texter's inquiry is recorded
+  // scoped to the thread (recordDirectInquiryScope, channel sms); tcpa_consent stays false. Regression control above (blanketStamp).
+  const smsLibCode = stripSms(smsLib)
+  check("SMS: unknown texter → an INQUIRY-SCOPED contact assigned to the number's agent (tcpa_consent false; the thread's reply only, never marketing)",
+    smsLibCode.includes("captureContact") && smsLibCode.includes('"inbound_sms"') && /tcpa_consent:\s*false/.test(smsLibCode) && !/tcpa_consent:\s*true/.test(smsLibCode)
+    && /recordDirectInquiryScope\(/.test(smsLibCode) && /channel: "sms"/.test(smsLibCode))
   const routerLib = src("lib/providers/inbound-router.ts")
   check("SMS: per-tenant signature tokens (subaccounts sign with their OWN token) + WhatsApp surface on the same webhook",
     routerLib.includes("twilioTokenResolver") && routerLib.includes("whatsapp:"))

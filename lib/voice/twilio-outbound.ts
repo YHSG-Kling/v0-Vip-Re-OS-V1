@@ -382,7 +382,7 @@ async function verifiedVoiceLineFor(_svc: any, _viewer: WhisperBridgeViewer): Pr
   return {
     ok: false,
     blockReason: "agent_line_unverified",
-    error: "Verify your phone for calling first — the platform only rings a number it has confirmed is yours, and no phone has been verified for calling on your account yet. Nothing was dialled.",
+    error: "Verify your phone for calling first — the platform only rings a number it has confirmed is yours, and no phone has been verified for calling on your account yet. Nothing was dialed.",
   }
 }
 
@@ -433,8 +433,8 @@ export async function placeWhisperBridgeCall(
   }
 
   return ledgerVoiceDial(params, async (): Promise<WhisperBridgeResult> => {
-    if (readError) return refuse(`The contact could not be read (${readError}) — nothing was dialled.`, "target_unreadable")
-    if (!contact && !leadRow) return refuse("That contact is not in your brokerage — nothing was dialled.", "target_not_in_tenant")
+    if (readError) return refuse(`The contact could not be read (${readError}) — nothing was dialed.`, "target_unreadable")
+    if (!contact && !leadRow) return refuse("That contact is not in your brokerage — nothing was dialed.", "target_not_in_tenant")
 
     // A LEAD is never bridged: the ONE lead-stage rule, through the ONE stack (leads belong to the brokerage; owner ruling).
     if (!contact && leadRow) {
@@ -443,27 +443,27 @@ export async function placeWhisperBridgeCall(
         brokerageId: viewer.brokerageId, toNumber: leadRow.phone ?? "", contactId: null, leadId: leadRow.id,
         initiatedBy: viewer.userId, transactional: false, systemSource: WHISPER_BRIDGE_SYSTEM_SOURCE, liveHumanCall: true,
       })
-      return refusal ? { ...refusal, blocked: true } : refuse("A lead is never called from this button — leads belong to the brokerage; an agent calls contacts. Nothing was dialled.", "lead_stage")
+      return refusal ? { ...refusal, blocked: true } : refuse("A lead is never called from this button — leads belong to the brokerage; an agent calls contacts. Nothing was dialed.", "lead_stage")
     }
     const c = contact!
-    if (c.deleted_at) return refuse("That contact has been deleted — nothing was dialled.", "target_not_in_tenant")
+    if (c.deleted_at) return refuse("That contact has been deleted — nothing was dialed.", "target_not_in_tenant")
 
     // 2. REACH. A compliance officer oversees the work and never places it.
     if (viewer.userType === "compliance_officer") {
-      return refuse("A compliance officer reviews calls and does not place them — nothing was dialled.", "seat_may_not_call")
+      return refuse("A compliance officer reviews calls and does not place them — nothing was dialed.", "seat_may_not_call")
     }
     const { assertWorksAgentRecord } = await import("@/lib/auth/agent-work-oversight")
     const reach = await assertWorksAgentRecord(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: viewer.userType }, { kind: "contact", id: c.id, agentId: c.agent_id }, "contact")
-    if (!reach.ok) return refuse(`${reach.error} Nothing was dialled.`, reach.unreadable ? "reach_unreadable" : "not_your_contact")
-    if (!c.phone) return refuse("This contact has no phone number on record — nothing was dialled.", "no_contact_phone")
+    if (!reach.ok) return refuse(`${reach.error} Nothing was dialed.`, reach.unreadable ? "reach_unreadable" : "not_your_contact")
+    if (!c.phone) return refuse("This contact has no phone number on record — nothing was dialed.", "no_contact_phone")
 
     // 3. THE AGENT LEG rings only a verified line of the session user's own.
     const line = await (deps.verifiedAgentLine ?? verifiedVoiceLineFor)(svc, viewer)
     if (!line.ok) return refuse(line.error, line.blockReason)
     const { consentPhoneDigits } = await import("@/lib/kernel/compliance/require-contact-consent")
     const agentDigits = consentPhoneDigits(line.number)
-    if (!agentDigits) return refuse("Your verified phone number is not a dialable number — nothing was dialled.", "agent_line_unverified")
-    if (agentDigits === consentPhoneDigits(c.phone)) return refuse("Your verified phone is the contact's own number — nothing was dialled.", "agent_line_is_contact")
+    if (!agentDigits) return refuse("Your verified phone number is not a dialable number — nothing was dialed.", "agent_line_unverified")
+    if (agentDigits === consentPhoneDigits(c.phone)) return refuse("Your verified phone is the contact's own number — nothing was dialed.", "agent_line_is_contact")
 
     // 4. THE CONSUMER, judged by the ONE stack before any leg is placed.
     const { runOutboundCallGates } = await import("@/lib/voice/outbound-call-gates")
@@ -488,7 +488,7 @@ export async function placeWhisperBridgeCall(
     const creds = sender.creds
     const from = sender.fromNumber
     const base = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "")
-    if (!base) return refuse("The app address is not configured, so the call cannot be connected — nothing was dialled.", "app_url_missing")
+    if (!base) return refuse("The app address is not configured, so the call cannot be connected — nothing was dialed.", "app_url_missing")
 
     // 6. THE ROW FIRST, then the token, then the one leg.
     const whisper = `This is ${[c.first_name, c.last_name].filter(Boolean).join(" ") || "your contact"}, ${String(input.context ?? "").replace(/\s+/g, " ").trim().slice(0, 200)}. Connecting now.`
@@ -499,16 +499,16 @@ export async function placeWhisperBridgeCall(
       compliance_passed: true, compliance_flags: [],
     }).select("id").single()
     const voiceCallId = (vc as { id?: string } | null)?.id ?? null
-    if (vcErr || !voiceCallId) return refuse(`The call record could not be written (${vcErr?.message ?? "no id"}) — nothing was dialled.`, "call_row_refused")
+    if (vcErr || !voiceCallId) return refuse(`The call record could not be written (${vcErr?.message ?? "no id"}) — nothing was dialed.`, "call_row_refused")
     const markFailed = async () => {
       const { error } = await svc.from("voice_calls").update({ status: "failed" }).eq("id", voiceCallId).eq("brokerage_id", viewer.brokerageId)
       if (error) console.error("[whisper-bridge] the failed bridge could not be stamped on voice_calls:", error.message)
     }
     const { error: wErr } = await svc.from("call_whisper_logs").insert({ voice_call_id: voiceCallId, whisper_text: whisper })
-    if (wErr) { await markFailed(); return refuse(`The briefing could not be stored (${wErr.message}) — nothing was dialled.`, "whisper_row_refused") }
+    if (wErr) { await markFailed(); return refuse(`The briefing could not be stored (${wErr.message}) — nothing was dialed.`, "whisper_row_refused") }
     const { signWhisperBridgeToken } = await import("@/lib/voice/whisper-bridge-status")
     const token = await signWhisperBridgeToken({ b: viewer.brokerageId, vc: voiceCallId, c: c.id, u: viewer.userId, a: agentDigits })
-    if (!token) { await markFailed(); return refuse("Call signing is not configured, so the call cannot be connected safely — nothing was dialled.", "signing_key_missing") }
+    if (!token) { await markFailed(); return refuse("Call signing is not configured, so the call cannot be connected safely — nothing was dialed.", "signing_key_missing") }
 
     const { placeCall } = await import("@/lib/providers/twilio/client")
     const res = await placeCall(creds, {

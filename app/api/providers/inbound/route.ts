@@ -41,7 +41,8 @@
 // 49/50 — "texting in IS consent for the thread", the same provenance the inbound-call lane
 // uses) that already requires a stronger signal (knowing and dialing this specific business
 // number) than an unsolicited email ever carries; see lib/voice/sms-inbound.ts::
-// captureTextingContact, reviewed against this ruling and left unchanged (§ report).
+// captureTextingContact. Wave 159 Dec 23 (lane ID, owner §5) narrowed that ruling to what it
+// says: the THREAD — a direct-inquiry record, never the tcpa_consent flag (marketing).
 
 import { NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -54,7 +55,8 @@ import { processOptOutFromVerifiedInbound } from "@/lib/ai-isa/opt-out-writer"
 import { detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
-import { inboundSenderMatch, senderPhoneDigitForms, type InboundSenderMatch } from "@/lib/lead-pipeline/fuzzy-matcher"
+// Wave 159 Dec 23 (lane ID): the sender verdict is resolveSenderIdentity (loaded lazily below); only its TYPE is imported here.
+import type { TieredIdentity } from "@/lib/contact-pipeline/contact-capture"
 
 export const dynamic = "force-dynamic"
 
@@ -138,95 +140,53 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // ── Step 2: Normalize identifiers for matching ─────────────────────────────
   const emailNorm = inbound.fromEmail?.toLowerCase().trim() ?? null
   const phoneDigits = inbound.fromPhone?.replace(/\D/g, "") ?? null
-  // phone_digits is GENERATED from whatever was typed (contacts and leads: regexp_replace(phone, '\D', '')), so "+1 555 019 7731"
-  // is stored as 11 digits and "555-019-7731" as 10. A carrier always sends E.164 (+1…), so an exact match missed every contact
-  // saved without the country code, and Step 5 then minted the sender as a NEW person (wave 159 Dec 22, measured on the live
-  // schema). Both North American forms are asked for; the identity verdict below still decides whether the rows are one person.
-  const phoneForms = senderPhoneDigitForms(phoneDigits)
 
-  // ── Step 3: Match CONTACT first (contacts are primary) ─────────────────────
+  // ── Steps 3–4: WHO SENT THIS — contact first (contacts are primary), then an active open LEAD ───────────────────────────────
+  // WAVE 159 DEC 23 (lane ID, owner: "correct the remaining household identity-matching defect"; §6). TOMBSTONE — what stood here:
+  // two reads with `.or("email.eq.<sender>,phone_digits.in.(…)")` — the e-mail compared CASE-SENSITIVELY (a contact saved as
+  // "Pat@Example.com" was a stranger to "pat@example.com" and the sender was minted again), the SECOND phone never asked, the raw
+  // sender value spliced into the or-grammar — and a decision by row COUNT (lib/lead-pipeline/fuzzy-matcher.ts inboundSenderMatch,
+  // tombstoned there: one row = that record, two = ambiguous). The survivor is THE sender verdict
+  // (lib/contact-pipeline/contact-capture.ts resolveSenderIdentity): candidates on the e-mail case-insensitively and on BOTH phone
+  // fields (findCaptureCandidates / findOpenLeadsForPerson), decided by bestCaptureMatch with no name. One record holding the
+  // number or e-mail is that record; a household number held by two records is AMBIGUOUS and a refused read is UNRESOLVED — the
+  // message attaches to nobody, no new person is minted, and the Data Steward's identity review carries the candidate ids (Step 4b).
   let entityType: "contact" | "lead" | null = null
   let entityId: string | null = null
   // Set when the sender's identity could not be settled (ambiguous or unresolved) — nothing is attached and nobody is minted.
-  let identityHeld: Extract<InboundSenderMatch, { kind: "held" }> | null = null
+  let identityHeld: Extract<TieredIdentity, { kind: "held" }> | null = null
 
   if (emailNorm || phoneDigits) {
-    let contactQuery = supabase
-      .from("contacts")
-      .select("id")
-      .eq("brokerage_id", inbound.brokerageId)
-
-    if (emailNorm && phoneDigits) {
-      contactQuery = contactQuery.or(
-        `email.eq.${emailNorm},phone_digits.in.(${phoneForms.join(",")})`
-      )
-    } else if (emailNorm) {
-      contactQuery = contactQuery.eq("email", emailNorm)
-    } else if (phoneDigits) {
-      contactQuery = contactQuery.in("phone_digits", phoneForms)
-    }
-
-    // THE IDENTITY VERDICT for an inbound sender (wave 159 Dec 22, owner §6 — "a shared phone or email is not proof of one
-    // person"). This read was `.maybeSingle()` with the error unread: two contacts sharing a household phone or email made it
-    // REFUSE (PGRST116), the refusal read as "no contact", and an email sender was then minted as a NEW lead below — a duplicate
-    // of a known person (CLAUDE.md §3: supabase-js resolves refusals). Now: one row is the contact; two or more is AMBIGUOUS and a
-    // refused read is UNRESOLVED — the message attaches to nobody, no new person is minted, and the Data Steward's identity review
-    // carries the candidate ids (lib/contact-pipeline/contact-capture.ts recordIdentityReview — ids only, never a name).
-    const { data: contacts, error: contactErr } = await contactQuery.limit(2)
-    const contactMatch = inboundSenderMatch("contact", contacts, contactErr)
-    if (contactMatch.kind === "held") identityHeld = contactMatch
-    else if (contactMatch.kind === "match") {
-      entityType = "contact"
-      entityId = contactMatch.id
+    const { resolveSenderIdentity } = await import("@/lib/contact-pipeline/contact-capture")
+    const sender = await resolveSenderIdentity(supabase as never, {
+      brokerageId: inbound.brokerageId, email: emailNorm, phone: inbound.fromPhone ?? null, leads: "open_active",
+    })
+    if (sender.kind === "held") identityHeld = sender
+    else if (sender.kind === "match" && (sender.type === "contact" || sender.type === "lead")) {
+      entityType = sender.type
+      entityId = sender.id
     }
   }
 
-  // ── Step 4: Fall back to active LEAD if no contact matched ─────────────────
-  if (!entityType && !identityHeld && (emailNorm || phoneDigits)) {
-    let leadQuery = supabase
-      .from("leads")
-      .select("id")
-      .eq("brokerage_id", inbound.brokerageId)
-      .eq("is_active", true)
-
-    if (emailNorm && phoneDigits) {
-      leadQuery = leadQuery.or(
-        `email.eq.${emailNorm},phone_digits.in.(${phoneForms.join(",")})`
-      )
-    } else if (emailNorm) {
-      leadQuery = leadQuery.eq("email", emailNorm)
-    } else if (phoneDigits) {
-      leadQuery = leadQuery.in("phone_digits", phoneForms)
-    }
-
-    // The same verdict for an open lead (see Step 3): two open leads on one household number are two people, not one.
-    const { data: leads, error: leadErr } = await leadQuery.limit(2)
-    const leadMatch = inboundSenderMatch("lead", leads, leadErr)
-    if (leadMatch.kind === "held") identityHeld = leadMatch
-    const lead = leadMatch.kind === "match" ? { id: leadMatch.id } : null
-
-    if (lead) {
-      entityType = "lead"
-      entityId = lead.id
-      // A REFERRED lead texting or emailing the agent directly is the moment a general referral becomes a contact (owner §5 step 4,
-      // 2026-12-22: the inquiry and its scope recorded — never blanket marketing consent, never "no permission"). The same hook
-      // lib/communications/inbound-record.ts runs for the other doors; this router never reached it (Vercel review on bf3da4526).
-      // The SENDER is judged by THE identity verdict inside the promotion (a shared sender number is not proof of one person),
-      // and the number's owner is a users.id — `agentUserIdHint`, never the agents.id slot (CLAUDE.md §3). Any other lead, or a
-      // promotion that refuses, stays the lead exactly as before.
-      try {
-        const { promoteReferralLeadOnDirectContact } = await import("@/lib/referrals/referral-record")
-        const promoted = await promoteReferralLeadOnDirectContact(supabase, {
-          brokerageId: inbound.brokerageId, leadId: lead.id, agentUserIdHint: numberCtx?.agentUserId ?? null,
-          sender: { email: emailNorm, phone: inbound.fromPhone ?? null },
-          channel: inbound.channel === "email" ? "email" : inbound.channel === "sms" ? "sms" : null,
-          providerRef: inbound.messageId ?? null,
-        })
-        for (const w of promoted.warnings) console.warn("[InboundRouter] referral promotion:", w)
-        if (promoted.contactId) { entityType = "contact"; entityId = promoted.contactId }
-      } catch (err) {
-        console.error("[InboundRouter] referral promotion failed (recorded on the lead):", err)
-      }
+  if (entityType === "lead" && entityId) {
+    // A REFERRED lead texting or emailing the agent directly is the moment a general referral becomes a contact (owner §5 step 4,
+    // 2026-12-22: the inquiry and its scope recorded — never blanket marketing consent, never "no permission"). The same hook
+    // lib/communications/inbound-record.ts runs for the other doors; this router never reached it (Vercel review on bf3da4526).
+    // The SENDER is judged by THE identity verdict inside the promotion (a shared sender number is not proof of one person),
+    // and the number's owner is a users.id — `agentUserIdHint`, never the agents.id slot (CLAUDE.md §3). Any other lead, or a
+    // promotion that refuses, stays the lead exactly as before.
+    try {
+      const { promoteReferralLeadOnDirectContact } = await import("@/lib/referrals/referral-record")
+      const promoted = await promoteReferralLeadOnDirectContact(supabase, {
+        brokerageId: inbound.brokerageId, leadId: entityId, agentUserIdHint: numberCtx?.agentUserId ?? null,
+        sender: { email: emailNorm, phone: inbound.fromPhone ?? null },
+        channel: inbound.channel === "email" ? "email" : inbound.channel === "sms" ? "sms" : null,
+        providerRef: inbound.messageId ?? null,
+      })
+      for (const w of promoted.warnings) console.warn("[InboundRouter] referral promotion:", w)
+      if (promoted.contactId) { entityType = "contact"; entityId = promoted.contactId }
+    } catch (err) {
+      console.error("[InboundRouter] referral promotion failed (recorded on the lead):", err)
     }
   }
 
@@ -234,12 +194,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // lead — a duplicate of a person the tenant already holds. Instead: attach nothing, mint nobody, and hand the Data Steward the
   // candidate ids (ids only) so the Arbiter clarifies before any reply. A refused read with no candidate publishes no review.
   if (identityHeld) {
-    if (identityHeld.entity) {
+    // The review rides the FIRST candidate (ids only); a refused read has no candidate and publishes none.
+    const heldFirst = identityHeld.candidates[0] as { type: "contact" | "lead"; id: string } | undefined
+    if (heldFirst) {
       try {
         const { recordIdentityReview } = await import("@/lib/contact-pipeline/contact-capture")
         const review = await recordIdentityReview(supabase as never, {
-          brokerageId: inbound.brokerageId, entity: identityHeld.entity, verdict: identityHeld.verdict,
-          reasons: [identityHeld.reason], candidates: identityHeld.candidates, source: `inbound_${inbound.channel ?? "message"}`,
+          brokerageId: inbound.brokerageId, entity: heldFirst, verdict: identityHeld.verdict,
+          reasons: [identityHeld.reason, ...identityHeld.reasons], candidates: identityHeld.candidates as Array<{ type: "contact" | "lead"; id: string }>, source: `inbound_${inbound.channel ?? "message"}`,
         })
         for (const w of review.warnings) console.warn("[InboundRouter] identity review:", w)
       } catch (err) {
@@ -252,15 +214,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   // ── Step 5: No match. An email no-ops, but an UNKNOWN NUMBER texting the
-  // tenant's own line is a hand-raise — capture a consented contact assigned
-  // to the number's agent (texting in IS consent for the thread — the same
-  // provenance rule as the inbound-call lane). ───────────────────────────────
+  // tenant's own line is a hand-raise — capture a contact assigned to the
+  // number's agent with the DIRECT INQUIRY recorded (wave 159 Dec 23, owner §5:
+  // the reply in this thread, never blanket marketing consent — the same rule
+  // as the inbound-call lane; lib/voice/sms-inbound.ts captureTextingContact). ─
   if (!entityType || !entityId) {
     if (inbound.providerType === "twilio" && numberCtx && inbound.fromPhone && (inbound.text ?? "").trim()) {
       const { captureTextingContact } = await import("@/lib/voice/sms-inbound")
       const captured = await captureTextingContact(
         numberCtx, inbound.fromPhone,
         inbound.channel === "whatsapp" ? "whatsapp" : "sms",
+        { providerRef: inbound.messageId ?? null },
       )
       if (captured) {
         entityType = "contact"

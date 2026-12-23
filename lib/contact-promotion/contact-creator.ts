@@ -74,6 +74,10 @@ export interface ContactCreationResult {
    *  columns, machine keys for the ledger and the logs, never shown to a person), every stop kept or made stricter, and no
    *  consent adopted. */
   linkedExisting?: { matchedBy: "named duplicate" | "same email" | "same phone number"; filled: string[] }
+  /** Wave 159 Dec 23 (lane ID): the identity verdict could not settle the person (lib/contact-pipeline/contact-capture.ts
+   *  bestCaptureMatch said `ambiguous`) — a NEW contact was written and these candidate contacts (ids only) were recorded on it
+   *  for review; nothing was merged. */
+  identity?: { verdict: "ambiguous"; candidateIds: string[] }
 }
 
 /** Has this lead already become a contact? The lead's own link first (leads.contact_id), then the promotion marker (a contact
@@ -241,7 +245,7 @@ export async function createContactFromLead(
         : {
             status: "executed",
             outcome: r.linkedExisting ? "linked_existing_contact" : r.reused ? "already_a_contact" : "contact_created",
-            governancePatch: { conversion: { contact_id: r.contactId, matched_by: r.linkedExisting?.matchedBy ?? null, filled: r.linkedExisting?.filled ?? null, not_carried: (r.carry?.pending ?? []).map((p) => p.field) } },
+            governancePatch: { conversion: { contact_id: r.contactId, matched_by: r.linkedExisting?.matchedBy ?? null, filled: r.linkedExisting?.filled ?? null, not_carried: (r.carry?.pending ?? []).map((p) => p.field), identity_review: r.identity ? { verdict: r.identity.verdict, candidate_ids: r.identity.candidateIds } : null } },
           },
       replay: (claim) => ({
         error: claim.kind === "refused"
@@ -658,8 +662,9 @@ async function convertLeadOnce(
     // QZ10 follow-up (integrator, owner capability preserved) — THE PERSON MAY ALREADY BE A CONTACT. The manual door used to ride
     // the capture writer's dedupe, which merged a lead into the tenant's existing contact with the same email or phone; the one
     // conversion keeps that: an ACTIVE contact of THIS brokerage that the dedupe named (leads.duplicate_of_contact_id), or that
-    // holds the same email, or the same number on either line, is the one the lead becomes — linked, never a second row. A
-    // refused match read REFUSES the conversion ("could not check" is never "no match").
+    // holds the same email, or the same number on either line, is a CANDIDATE, and THE identity verdict decides whether it is the
+    // one the lead becomes (wave 159 Dec 23, lane ID — a spouse on the household phone is someone else; see findExistingContact).
+    // A refused match read REFUSES the conversion ("could not check" is never "no match").
     const match = await findExistingContact(supabase, data)
     if (match.error) return { error: match.error }
     if (match.own) {
@@ -750,7 +755,20 @@ async function convertLeadOnce(
       )
       .catch(() => {})
 
-    return { contactId: contact.id, reused: false, carry: { pending, warnings } }
+    // WAVE 159 DEC 23 (lane ID) — AN UNSETTLED IDENTITY: the verdict could not say whether this lead's person is one of the
+    // tenant's contacts, so the person got their OWN contact above (never merged into a household member's) and the candidate
+    // link is recorded for the Data Steward (ids only — never another person's details). No other lead is touched.
+    if (match.identityHeld) {
+      const { recordIdentityReview } = await import("@/lib/contact-pipeline/contact-capture")
+      const review = await recordIdentityReview(supabase, {
+        brokerageId: data.brokerageId, entity: { type: "contact", id: contact.id }, verdict: "ambiguous",
+        reasons: match.identityHeld.reasons, candidates: match.identityHeld.candidateIds.map((id) => ({ type: "contact" as const, id })),
+        source: "lead_promotion",
+      })
+      warnings.push(...review.warnings)
+    }
+
+    return { contactId: contact.id, reused: false, carry: { pending, warnings }, ...(match.identityHeld ? { identity: { verdict: "ambiguous" as const, candidateIds: match.identityHeld.candidateIds } } : {}) }
 
   } catch (error: any) {
     console.error("[createContactFromLead] Error:", error)
@@ -786,7 +804,12 @@ const isEmptyValue = (v: unknown): boolean =>
   v === null || v === undefined || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && v.length === 0) ||
   (typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0)
 
-type ContactMatch = { error?: string; own?: string; row?: Record<string, any>; matchedBy?: NonNullable<ContactCreationResult["linkedExisting"]>["matchedBy"] }
+type ContactMatch = {
+  error?: string; own?: string; row?: Record<string, any>; matchedBy?: NonNullable<ContactCreationResult["linkedExisting"]>["matchedBy"]
+  /** THE VERDICT could not settle who this is (two plausible contacts, a shared e-mail under another first name, a shared phone
+   *  with nothing to corroborate it): a NEW contact is written and the candidate link recorded — nothing merged, nothing closed. */
+  identityHeld?: { reasons: string[]; candidateIds: string[] }
+}
 
 /** The stops a merge OR's together — an opt-out, do-not-call or call stop on EITHER record stays; nothing is ever cleared. */
 const STOP_FLAGS = ["email_opt_out", "sms_opt_out", "phone_opt_out", "direct_mail_opt_out", "dnc_status", "call_stop_flag", "ai_outreach_paused"] as const
@@ -895,10 +918,23 @@ async function linkLeadToExistingContact(
 }
 
 /**
- * The tenant's ACTIVE contact this lead's person already is, by precedence: the dedupe's named survivor
- * (leads.duplicate_of_contact_id), the same email (case-folded), the same number on either line of either record. The oldest
- * record wins a tie. Every read is pinned to THIS brokerage — a contact in another tenant is never a candidate. A candidate that
- * is this lead's OWN promoted contact (a concurrent converter wrote it) comes back as `own`. A refused read is an error.
+ * The tenant's ACTIVE contact this lead's person already is. CANDIDATES are retrieved as before — the dedupe's named survivor
+ * (leads.duplicate_of_contact_id), the same email (case-folded), the same number on either line of either record — but a shared
+ * key is no longer the answer. Every read is pinned to THIS brokerage — a contact in another tenant is never a candidate. A
+ * candidate that is this lead's OWN promoted contact (a concurrent converter wrote it) comes back as `own`. A refused read is an
+ * error (unresolved — nothing is converted).
+ *
+ * WAVE 159 DEC 23 (lane ID, owner: "correct the remaining household identity-matching defect") — THE DECISION IS THE VERDICT.
+ * TOMBSTONE: the old decision ("the first eligible candidate, oldest first") linked a lead to the oldest contact sharing its email
+ * OR either phone with NO name check — a spouse's lead on the household phone became the other spouse's contact, and her lead
+ * was closed onto his record. The survivor is lib/contact-pipeline/contact-capture.ts bestCaptureMatch (the one same-person
+ * verdict every form, import, card scan, staff add and referral already uses), asked over the eligible candidates with the
+ * lead's person (first/last name, email, phone, phone_secondary):
+ *   match → that contact (matchedBy "same email" when the e-mail is shared, else "same phone number");
+ *   new → a new contact; ambiguous → a NEW contact with the candidate link recorded (recordIdentityReview); unresolved → refused.
+ * THE NAMED DUPLICATE (leads.duplicate_of_contact_id) still wins outright — the dedupe already decided it — UNLESS the verdict's
+ * own first-name rule says it is someone else (identityNamesConflict): the pipeline that wrote that column scored names fuzzily,
+ * so a named record under a DIFFERENT first name is not honoured and the full verdict decides instead.
  */
 async function findExistingContact(supabase: any, data: ContactCreationData): Promise<ContactMatch> {
   const lead = (data.lead ?? {}) as Record<string, any>
@@ -921,6 +957,7 @@ async function findExistingContact(supabase: any, data: ContactCreationData): Pr
   }
   const own = found.find((f) => typeof f.row.notes === "string" && f.row.notes.startsWith(`${PROMOTION_MARKER}${data.leadId}`))
   if (own) return { own: own.row.id as string }
+  const eligible = new Map<string, { by: NonNullable<ContactMatch["matchedBy"]>; row: Record<string, any> }>()
   for (const f of found) {
     const row = f.row
     // A vendor is not a consumer contact, so a lead never merges into one. Since m1361 (applied live 2026-12-16, ledger
@@ -931,8 +968,20 @@ async function findExistingContact(supabase: any, data: ContactCreationData): Pr
     // Re-checked on the row itself: phone_digits is generated and its exact spelling is not the read's to know.
     if (f.by === "same email" && String(row.email ?? "").trim().toLowerCase() !== email) continue
     if (f.by === "same phone number" && !keys.some((k) => k === lineKey(row.phone) || k === lineKey(row.phone_secondary))) continue
-    return { row, matchedBy: f.by }
+    const id = String(row.id)
+    if (!eligible.has(id) || f.by === "named duplicate") eligible.set(id, { by: f.by, row })
   }
+  if (eligible.size === 0) return {}
+  // THE VERDICT (see the header): the lead's own person, judged by the one same-person decision.
+  const { bestCaptureMatch, identityNamesConflict } = await import("@/lib/contact-pipeline/contact-capture")
+  const person = { first_name: lead.first_name ?? null, last_name: lead.last_name ?? null, email: lead.email ?? null, phone: lead.phone ?? null, phone_secondary: lead.phone_secondary ?? null }
+  const namedHit = [...eligible.values()].find((f) => f.by === "named duplicate")
+  if (namedHit && !identityNamesConflict(person, namedHit.row)) return { row: namedHit.row, matchedBy: "named duplicate" }
+  const verdict = bestCaptureMatch([...eligible.values()].map((f) => f.row), person)
+  if (verdict.verdict === "match" && verdict.id && eligible.has(verdict.id)) {
+    return { row: eligible.get(verdict.id)!.row, matchedBy: verdict.reasons.includes("email_same") ? "same email" : "same phone number" }
+  }
+  if (verdict.verdict === "ambiguous") return { identityHeld: { reasons: verdict.reasons, candidateIds: verdict.candidateIds } }
   return {}
 }
 

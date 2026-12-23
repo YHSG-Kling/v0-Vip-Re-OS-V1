@@ -770,25 +770,37 @@ export async function submitReferral(data: {
 
   if (!contact) throw new Error("Contact not found")
 
-  // Create referral record using actual referrals schema columns
-  const { data: referral, error: referralError } = await supabase
-    .from("referrals")
-    .insert({
-      referred_by: data.contactId,
-      referral_name: data.referredName,
-      source_contact_name: data.referredName,
-      notes:
-        data.referredContact +
-        (data.relationship ? ` (${data.relationship})` : "") +
-        (clientNote ? `\n${clientNote}` : ""),
-      status: "received", // CHECK: received|contacted|qualified|assigned|under_contract|closed|lost (no 'new')
-      agent_id: contact.agent_id,
-      brokerage_id: contact.brokerage_id,
-    })
-    .select("id")
-    .maybeSingle()
-
-  if (referralError) throw referralError
+  // WAVE 159 DEC 23 (lane ID, owner directive §5 "one referral workflow"). TOMBSTONE — what stood here inserted the referrals row
+  // directly: the referred person was never recorded (no Contact, no Lead — a phone or e-mail typed into a note), the identity
+  // verdict never asked, the referrer's book never applied. The survivor is THE ONE referral workflow,
+  // lib/referrals/referral-record.ts recordReferral → runReferralIntake: the referring CLIENT is the referrer (a contact of this
+  // brokerage, read in the session's tenant), so a client of an active agent is that agent's DIRECT BOOK (a Contact assigned to
+  // them at once, judged by THE identity verdict — a household member under another first name is their own person); a client
+  // with no in-house agent sends the person to the brokerage (a Lead). No consent is set; the client's words stay a note.
+  const typed = String(data.referredContact ?? "").trim()
+  const typedEmail = typed.includes("@") ? typed : null
+  const typedPhone = !typedEmail && typed.replace(/\D/g, "").length >= 10 ? typed : null
+  const nameParts = String(data.referredName ?? "").trim().split(/\s+/).filter(Boolean)
+  const { recordReferral } = await import("@/lib/referrals/referral-record")
+  const recorded = await recordReferral(supabase as never, {
+    brokerageId: access.brokerageId,
+    channel: "public_form",
+    enteredByUserId: null, // a portal client is not a staff seat
+    fallbackAgentId: contact.agent_id ?? null,
+    referrer: { contactId: data.contactId },
+    referred: { firstName: nameParts[0] ?? null, lastName: nameParts.slice(1).join(" ") || null, email: typedEmail, phone: typedPhone },
+    referralSource: "client_portal",
+    referralName: data.referredName,
+    sourceContactName: data.referredName,
+    notes:
+      data.referredContact +
+      (data.relationship ? ` (${data.relationship})` : "") +
+      (clientNote ? `\n${clientNote}` : ""),
+    status: "received", // CHECK: received|contacted|qualified|assigned|under_contract|closed|lost (no 'new')
+  })
+  for (const w of recorded.warnings) console.warn(`[portal-lifetime] referral: ${w}`)
+  if (!recorded.ok || !recorded.referralId) throw new Error(recorded.reason ?? "The referral could not be recorded.")
+  const referral = { id: recorded.referralId }
 
   // Skip the agent-side notification when the contact has no assigned in-house agent
   // (represented buyer case). The referral row is still recorded for the brokerage to

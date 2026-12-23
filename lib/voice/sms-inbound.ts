@@ -9,8 +9,9 @@
 // This module closes that: tenant resolution by the CALLED number (the same
 // tenant_phone_numbers registry the voice lane uses), per-tenant signature
 // tokens (subaccounts sign with their OWN token), the messages-row writer the
-// inbox renders, and consent-provenance contact capture for unknown senders
-// (texting the office line IS consent for the thread — the inbound-call rule).
+// inbox renders, and contact capture for unknown senders with the inquiry
+// recorded (wave 159 Dec 23: texting in is a DIRECT INQUIRY — the reply in this
+// thread, never blanket marketing consent; see captureTextingContact).
 
 export interface TenantNumberContext {
   brokerageId: string
@@ -148,18 +149,19 @@ export async function recordInboundMessage(svc: any, input: {
 // still holds by default.
 
 /**
- * Unknown sender texting OUR line → a consented contact assigned to the
- * number's agent (texting in IS consent for the thread — same provenance rule
- * as the inbound-call lane). Returns the contact id, or null when capture is
- * impossible (no agent scope at all).
+ * Unknown sender texting OUR line → a contact assigned to the number's agent, with the person's DIRECT INQUIRY recorded.
+ * Returns the contact id, or null when capture is impossible (no agent scope at all, or a refused write).
+ *
+ * WAVE 159 DEC 23 (lane ID, owner §5): texting the office line is a direct inquiry — INQUIRY-SCOPED permission, never blanket
+ * marketing consent. TOMBSTONE: this used to stamp `tcpa_consent: true` ("texting in IS consent for the thread"), which every
+ * later sender read as express written consent for campaigns too. The contact is now captured with tcpa_consent FALSE and the
+ * inquiry recorded through the one direct-inquiry writer (lib/referrals/referral-record.ts recordDirectInquiryScope: channel sms,
+ * purpose requested_information, marketing false, the number it came from) — the record the TCPA gate reads to let the reply
+ * inside this thread go (lib/communication/tcpa-gate.ts IN_THREAD_REPLY_SOURCES) while a campaign text stays refused.
+ * IDENTITY: the caller asks THE sender verdict first (lib/contact-pipeline/contact-capture.ts resolveSenderIdentity); this runs
+ * only when no record holds the number, so the placeholder name below is a label, never a name the verdict compares.
  */
-// TOMBSTONE (orphan doctrine §1.3) — this used to take a leading `svc: any` Supabase
-// client and never read it. The client it needed already lives inside the survivor,
-// lib/contact-pipeline/contact-capture.ts::captureContact, which opens its own and
-// applies the tenant predicate there; passing a second one in only meant a caller
-// could hand this function a client whose tenancy nobody here checked. The parameter
-// is gone rather than wired: there is no second reader to build for it.
-export async function captureTextingContact(ctx: TenantNumberContext, fromPhone: string, channel: "sms" | "whatsapp"): Promise<string | null> {
+export async function captureTextingContact(ctx: TenantNumberContext, fromPhone: string, channel: "sms" | "whatsapp", opts: { providerRef?: string | null } = {}): Promise<string | null> {
   try {
     const digits = fromPhone.replace(/\D/g, "")
     const { captureContact } = await import("@/lib/contact-pipeline/contact-capture")
@@ -170,13 +172,24 @@ export async function captureTextingContact(ctx: TenantNumberContext, fromPhone:
       first_name: channel === "whatsapp" ? "WhatsApp" : "Texter",
       last_name: digits.slice(-4),
       phone: fromPhone,
-      tcpa_consent: true,
-      tcpa_consent_date: new Date().toISOString(),
-      tcpa_consent_source: "inbound_sms",
-      tcpa_consent_text: "Texted the office line first — express consent to reply in-thread.",
+      tcpa_consent: false,
     })
-    return r.contactId ?? null
-  } catch {
+    const contactId = r.contactId ?? null
+    if (!contactId) return null
+    // THE INQUIRY, recorded once per contact and number (a Twilio retry replays the same row).
+    const ten = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { recordDirectInquiryScope } = await import("@/lib/referrals/referral-record")
+    const scoped = await recordDirectInquiryScope(createServiceClient() as never, {
+      brokerageId: ctx.brokerageId, contactId, agentId: null, channel: "sms",
+      consentText: "Texted the office line first — the reply to this conversation only; not consent to marketing texts or calls.",
+      evidence: { phone_covered: ten, surface: channel, inbound_provider_ref: opts.providerRef ?? null },
+      idempotencyKey: `direct-inquiry:sms:${contactId}:${ten}`,
+    })
+    if (scoped.warning) console.warn(`[sms-inbound] contact ${contactId}: ${scoped.warning}`)
+    return contactId
+  } catch (err) {
+    console.error("[sms-inbound] texting contact not captured:", err instanceof Error ? err.message : String(err))
     return null
   }
 }
