@@ -747,7 +747,7 @@ async function createTask(task: any, brokerageId: string | null) {
   // tasks has `assigned_to_agent_id` (NOT NULL) and no `agent_id` column: the old spread was refused whole (PGRST204).
   if (!brokerageId) return { error: { message: "no brokerage on this session" } }
   const { agent_id, ...fields } = task
-  const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(supabase, brokerageId, { preferred: agent_id, title: String(fields.title ?? "Voice task"), body: fields.description, flow: "voice_assistant_task" })
+  const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(createServiceClient(), brokerageId, { preferred: agent_id, title: String(fields.title ?? "Voice task"), body: fields.description, flow: "voice_assistant_task" })
   if (!holder.agentId) return { error: { message: holder.error ?? "no one to assign the task to" } }
   // tenant anchor (scope burn-down): every voice-created task is stamped with
   // the calling agent's brokerage.

@@ -1384,10 +1384,21 @@ async function main() {
     let refused = 0
     for (const cid of cts) refused += (await send(many, { contactId: cid })).r?.success === false ? 1 : 0
     check("TR2c NEGATIVE (RED AT BASE) four contacts refused for the same unshared account write ONE notice to the admin (and one to the first contact's agent), not four",
-      refused === 4 && notices(many).filter((x) => x.user_id === U.ADMIN).length === 1 && notices(many).length === 2 && notices(many).every((x) => x.entity_id === B1), { refused, notices: notices(many).map((x) => [x.user_id, x.entity_id, x.title]) })
+      refused === 4 && notices(many).filter((x) => x.user_id === U.ADMIN).length === 1 && notices(many).length === 2 && notices(many).some((x) => x.user_id === U.ADMIN && x.entity_id === B1) && notices(many).some((x) => x.user_id === U.C && x.entity_id === AGENT.C), { refused, notices: notices(many).map((x) => [x.user_id, x.entity_id, x.title]) })
     for (const n of many.tables.notifications) n.is_read = true
     await send(many, { contactId: cts[0] })
     check("TR2c POSITIVE CONTROL once the notice is read, the next refusal is said again", notices(many).filter((x) => x.user_id === U.ADMIN && x.is_read === false).length === 1, { n: notices(many).length })
+
+    section("TR3 · an unread admin copy never silences another affected agent's own notice")
+    const two = await shut()
+    two.tables.contacts = [{ id: cts[0], brokerage_id: B1, agent_id: AGENT.C }, { id: cts[1], brokerage_id: B1, agent_id: AGENT.A }, { id: cts[2], brokerage_id: B1, agent_id: AGENT.A }]
+    for (const cid of cts.slice(0, 3)) await send(two, { contactId: cid })
+    const by = (u: string) => notices(two).filter((x) => x.user_id === u).length
+    check("TR3 NEGATIVE (RED AT BASE) the second agent hears about their own contact's text while the admin copy is unread", by(U.A) === 1, { notices: notices(two).map((x) => [x.user_id, x.entity_id]) })
+    check("TR3 POSITIVE one admin copy and one notice per affected agent, not one per contact", by(U.ADMIN) === 1 && by(U.C) === 1 && notices(two).length === 3, { notices: notices(two).map((x) => x.user_id) })
+    for (const n of two.tables.notifications) if (n.user_id === U.A) n.is_read = true
+    await send(two, { contactId: cts[1] })
+    check("TR3 POSITIVE CONTROL an agent who read theirs is told again; the admin with an unread copy is not", by(U.A) === 2 && by(U.ADMIN) === 1, { a: by(U.A), admin: by(U.ADMIN) })
   }
 
   // ═══ NETWORK ═════════════════════════════════════════════════════════════════════════════════════════════════════════
