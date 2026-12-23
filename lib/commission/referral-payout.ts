@@ -74,45 +74,63 @@ export interface PartnerCandidate {
 /**
  * OWNER RULING (2026-12-23, verbatim): "referrals from agents to agents should only be for licensed agents and for the
  * referral, the agent referring a customer usually asks for a referral fee if there is a closed deal".
- * The INSIDE referring agent's license of record, resolved the way the license-tracking roster resolves it
- * (app/actions/admin/license-tracking.ts: the onboarding license row `agent_licenses` first, the agent row second).
+ * The INSIDE referring agent's license of record, from the onboarding license rows (`agent_licenses`, as the license-tracking
+ * roster reads them: app/actions/admin/license-tracking.ts) and the agent row.
  */
 export interface ReferringAgentLicense {
   id: string
   license_number: string | null
-  /** agent_licenses.license_status (active | expired | pending | revoked | suspended); null when only the agent row has it. */
+  /** agent_licenses.license_status. NOT NULL DEFAULT 'pending' live and written by no code path, so only its definite
+   *  negatives (expired / revoked / suspended) are read; 'pending' is the untouched default, not a finding. */
   license_status: string | null
+  /** agent_licenses.verification_status — what the registry check and the admin review actually write (verified / failed). */
+  verification_status?: string | null
   license_expiry: string | null
 }
 
+const LICENSE_STATUS_REFUSED = new Set(["expired", "revoked", "suspended"])
+const licenseStands = (l: { license_status?: string | null; verification_status?: string | null }): boolean =>
+  !LICENSE_STATUS_REFUSED.has(String(l.license_status ?? "")) && l.verification_status !== "failed"
+const laterDate = (a: string | null, b: string | null): string | null => (!a ? b : !b ? a : a.slice(0, 10) >= b.slice(0, 10) ? a : b)
+
 /**
- * PURE — one agent's license of record from its agent row and its license rows (both tenant-pinned by the caller). An
- * ACTIVE license row with a number wins; then any license row with a number; then the agent row's own number and expiry.
+ * PURE — one agent's license of record from its agent row and its license rows (both tenant-pinned by the caller). Among the
+ * numbered license rows: one that still stands (not expired / revoked / suspended, not failed verification) before one that
+ * does not, a verified one before an unverified one, then the latest expiry — deterministic whatever order the rows were read
+ * in. The expiry is the LATER of that row's and the agent row's, so a renewal recorded on the agent's profile counts. No
+ * numbered license row: the agent row's own number and expiry.
  */
 export function referringAgentLicenseOfRecord(
   agent: { id: string; license_number?: string | null; license_expiry?: string | null },
-  licenses: ReadonlyArray<{ license_number?: string | null; license_status?: string | null; expiration_date?: string | null }>,
+  licenses: ReadonlyArray<{ license_number?: string | null; license_status?: string | null; verification_status?: string | null; expiration_date?: string | null }>,
 ): ReferringAgentLicense {
-  const numbered = licenses.filter((l) => String(l.license_number ?? "").trim().length > 0)
-  const row = numbered.find((l) => l.license_status === "active") ?? numbered[0] ?? null
+  const rank = (l: (typeof licenses)[number]) => (licenseStands(l) ? 0 : 2) + (l.verification_status === "verified" ? 0 : 1)
+  const row = licenses
+    .filter((l) => String(l.license_number ?? "").trim().length > 0)
+    .sort((a, b) => rank(a) - rank(b) || String(b.expiration_date ?? "").localeCompare(String(a.expiration_date ?? "")))[0] ?? null
+  const ownExpiry = agent.license_expiry ?? null
   if (row) {
     return {
       id: agent.id,
       license_number: String(row.license_number).trim(),
       license_status: row.license_status ?? null,
-      license_expiry: row.expiration_date ?? agent.license_expiry ?? null,
+      verification_status: row.verification_status ?? null,
+      license_expiry: laterDate(row.expiration_date ?? null, ownExpiry),
     }
   }
   const own = String(agent.license_number ?? "").trim()
-  return { id: agent.id, license_number: own || null, license_status: null, license_expiry: agent.license_expiry ?? null }
+  return { id: agent.id, license_number: own || null, license_status: null, verification_status: null, license_expiry: ownExpiry }
 }
 
 /**
  * PURE — is the INSIDE referring agent a licensee of record for this payout (owner ruling 2026-12-23, above)? A license
- * number must be on record; a license whose status is not active is refused; an expiry, when recorded, must not fall before
- * the day the referral was made nor the deal's date. Every refusal is a HOLD, never a skip: the fee may well be owed (state
- * law decides whether a lapse between referral and closing forfeits it), so a person confirms the license and recalculates —
- * an unproven licensee is never paid and an owed fee is never silently dropped.
+ * number must be on record; a license known not to stand (expired, revoked or suspended, or failed verification) is
+ * refused; an expiry, when recorded, must not fall before the day the referral was made nor the deal's date. A number on
+ * record that nobody has yet verified is not refused (the brokerage's verification is its own step, in license tracking).
+ * Every refusal is a HOLD, never a skip: the fee may well be owed (state law decides whether a lapse between referral and
+ * closing forfeits it), so a person corrects or confirms the license and recalculates — an unproven licensee is never paid
+ * and an owed fee is never silently dropped. The status read is today's (no history is kept): a re-run after a suspension
+ * holds for a person to decide.
  */
 function referringAgentLicensed(
   agentId: string,
@@ -122,11 +140,12 @@ function referringAgentLicensed(
 ): { ok: true; basis: string } | { ok: false; why: string } {
   if (!license) return { ok: false, why: `the referring agent (${agentId}) has no record in this brokerage to read a license from` }
   if (!license.license_number) return { ok: false, why: "no real-estate license number is on the referring agent's record" }
-  if (license.license_status && license.license_status !== "active") return { ok: false, why: `the referring agent's license is ${license.license_status}` }
+  if (LICENSE_STATUS_REFUSED.has(String(license.license_status ?? ""))) return { ok: false, why: `the referring agent's license is ${license.license_status}` }
+  if (license.verification_status === "failed") return { ok: false, why: "the referring agent's license failed verification" }
   const expiry = typeof license.license_expiry === "string" ? license.license_expiry.slice(0, 10) : null
   if (expiry && expiry < madeOn) return { ok: false, why: `the referring agent's license expired ${expiry}, before the referral was made (${madeOn})` }
   if (expiry && expiry < asOf) return { ok: false, why: `the referring agent's license expired ${expiry}, before the deal's date ${asOf}` }
-  return { ok: true, basis: `a license on record${license.license_status ? ` (${license.license_status})` : ""}${expiry ? `, valid through ${expiry}` : ""}` }
+  return { ok: true, basis: `a license on record${license.verification_status === "verified" ? " (verified)" : " (not yet verified)"}${expiry ? `, valid through ${expiry}` : ""}` }
 }
 
 /**
@@ -280,7 +299,7 @@ export function pickReferralForDeal(
     const madeOn = typeof chosen.created_at === "string" && chosen.created_at.length >= 10 ? chosen.created_at.slice(0, 10) : asOf
     const licensed = referringAgentLicensed(chosen.referring_agent_id, ctx.referringAgents?.get(chosen.referring_agent_id), madeOn, asOf)
     if (!licensed.ok) {
-      const hold = `referral ${chosen.id}: a ${pct}% fee is owed to the referring agent, but ${licensed.why} — an agent-to-agent referral fee is paid only to a licensed agent; record or confirm the license on the agent's profile, then recalculate (owner ruling 2026-12-23)`
+      const hold = `referral ${chosen.id}: a ${pct}% fee is owed to the referring agent, but ${licensed.why} — an agent-to-agent referral fee is paid only to a licensed agent; record or correct the license (the agent's profile or license tracking), then recalculate (owner ruling 2026-12-23)`
       findings.push(hold)
       return { ...none(), referral: chosen, alreadyLinked, hold }
     }

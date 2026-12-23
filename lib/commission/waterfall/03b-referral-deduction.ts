@@ -71,9 +71,9 @@ async function readReferringAgentLicenses(supabase: Svc, context: WaterfallConte
   if (ids.length === 0) return out
   const agentsRes = await supabase.from('agents').select('id, license_number, license_expiry').eq('brokerage_id', context.brokerageId).in('id', ids)
   if (agentsRes.error) throw new Error(`[referral-deduction] referring agent read refused: ${agentsRes.error.message}`)
-  const licRes = await supabase.from('agent_licenses').select('agent_id, license_number, license_status, expiration_date').eq('brokerage_id', context.brokerageId).in('agent_id', ids)
+  const licRes = await supabase.from('agent_licenses').select('agent_id, license_number, license_status, verification_status, expiration_date').eq('brokerage_id', context.brokerageId).in('agent_id', ids)
   if (licRes.error) throw new Error(`[referral-deduction] referring agent license read refused: ${licRes.error.message}`)
-  const licRows = (licRes.data ?? []) as Array<{ agent_id: string; license_number: string | null; license_status: string | null; expiration_date: string | null }>
+  const licRows = (licRes.data ?? []) as Array<{ agent_id: string; license_number: string | null; license_status: string | null; verification_status: string | null; expiration_date: string | null }>
   for (const a of (agentsRes.data ?? []) as Array<{ id: string; license_number: string | null; license_expiry: string | null }>) {
     out.set(a.id, referringAgentLicenseOfRecord(a, licRows.filter((l) => l.agent_id === a.id)))
   }

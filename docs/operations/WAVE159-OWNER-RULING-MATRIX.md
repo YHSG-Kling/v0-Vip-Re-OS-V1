@@ -348,11 +348,18 @@ referral, the agent referring a customer usually asks for a referral fee if ther
   on record (owner ruling 9).
 - **Only a licensed agent is paid — NEW, for the in-house referring agent.** `lib/commission/referral-payout.ts`
   `pickReferralForDeal` now holds an in-house fee by name unless the referring agent is a licensee of record: a license number
-  on file, a license status of active (when one is recorded), and no recorded expiry before the day the referral was made or
-  the deal's date. The license is read the way the license-tracking roster reads it (`referringAgentLicenseOfRecord`: the
-  onboarding license row first, then the agent row), tenant-pinned. A refusal is a HOLD, never a skip, so an owed fee is
-  never dropped: a person records or confirms the license, then recalculates. Proof: `test:agreement-governance` §E (pure
-  rule with a positive control, and the real engine reading a suspended license, then an active one).
+  on file; a license not known to be invalid (status expired, revoked or suspended, or a failed verification, each holds); and
+  no recorded expiry before the day the referral was made or the deal's date. A number on record that the brokerage has not
+  yet verified is not refused — `agent_licenses.license_status` is `NOT NULL DEFAULT 'pending'` live and no code path writes it
+  (onboarding and the review write `verification_status`), so 'pending' is read as no information. The license is resolved by
+  `referringAgentLicenseOfRecord` from the onboarding license rows and the agent row, tenant-pinned, deterministically (a row
+  that stands, then a verified one, then the latest expiry; the expiry is the later of the row's and the profile's, so a
+  renewal on the profile counts). A refusal is a HOLD, never a skip, so an owed fee is never dropped: a person corrects or
+  confirms the license, then recalculates. Proof: `test:agreement-governance` §E (the pure rule with positive controls — the
+  onboarding row as it really lands pays — the resolver, and the real engine holding on a failed verification, then paying once
+  the review verifies it). Independent review: one P1 (the 'pending' default would have held every onboarded agent) and two
+  P2s (a profile renewal ignored; an arbitrary pick among several rows) — all three fixed before the chain; the P3 (today's
+  status is read on a re-run, since no history is kept) is stated in the code and holds for a person to decide.
 - **An outside agent** was already limited to the one licensed partner type (`real_estate_agent`), paid broker-to-broker
   to their brokerage of record under an executed agreement; lenders, title, vendors and sphere partners are never paid a
   referral fee (RESPA §8; m1591 for sphere).
