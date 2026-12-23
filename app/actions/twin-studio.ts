@@ -987,7 +987,11 @@ export async function withdrawMyOnCameraConsent(): Promise<{ ok: boolean; error?
   if (meErr) return { ok: false, error: "Your agent record could not be read right now — nothing was changed." }
   if (!me || (me as { user_id: string | null }).user_id !== ctx.userId) return { ok: false, error: "Only the person whose face it is can withdraw their on-camera consent." }
   const agentId = ctx.agentId, brokerageId = ctx.brokerageId, userId = ctx.userId
-  const NOT_YET = "Withdrawing your on-camera consent isn't available yet (a platform update is pending), so nothing was changed. Contact support and they will withdraw it for you by hand."
+  // THE COLUMNS ABSENT (42703 / PGRST204 — isMissingWithdrawalColumn): m1597 is applied live (ledger 20261223180125), so this runs
+  // only on a database that lacks revoked_at / revoked_by_user_id. It is not "not available yet" (the door is built and the live
+  // database has the columns): the withdrawal could not be RECORDED there, nothing changed, and a retry will not help — so it
+  // says exactly that and names support (lane MD2d, the test:ui-capability-surface C1 / C1b finding). Fail-closed, kept.
+  const NOT_YET = "Your withdrawal could not be recorded — the place it is kept is missing here — so nothing was changed and your on-camera consent still stands. Contact support and they will withdraw it for you."
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<Awaited<ReturnType<typeof withdrawMyOnCameraConsent>>>({ brokerageId, action: "avatar.on_camera_consent.withdraw", actor: { type: "user", userId: ctx.actorUserId, agentId }, subject: { type: "agent_did_consent", id: null, ref: agentId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
     const { readOnCameraConsent, isMissingWithdrawalColumn } = await import("@/lib/did/consent")

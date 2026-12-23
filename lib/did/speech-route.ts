@@ -626,19 +626,23 @@ export async function decideLiveAgentSpeech(
 ): Promise<LiveAgentSpeechDecision> {
   const voice = await decideLiveAgentVoice(svc, a)
   if (!voice.ok) return voice
-  if (a.requireOnCameraConsent) {
+  const { speakerUserId, sessionLikenessId, ...decision } = voice
+  // THE ON-CAMERA REQUIREMENT (lane MD2d, P1-1) is asked LAST — after the voice and the face — so a read the face judgment could not
+  // make still HOLDS the turn (A6) instead of being overtaken by a terminal refusal; null = it stands (or was not asked).
+  const onCameraRefusal = async (): Promise<LiveAgentSpeechDecision | null> => {
+    if (!a.requireOnCameraConsent) return null
     if (!a.agentId) return { ok: false, code: "likeness_not_allowed", tenantMessage: "This live face has no agent behind it to confirm their on-camera consent, so the session stopped. Nothing more was spoken or charged." }
     const { readOnCameraConsent } = await import("./consent")
     const onCamera = await readOnCameraConsent(svc, a.agentId)
     if (onCamera.state === "unreadable") return { ok: false, code: "voice_consent_unverifiable", tenantMessage: "The live agent's on-camera consent couldn't be confirmed right now, so it said nothing. Please try again in a moment." }
     if (onCamera.state !== "verified") return { ok: false, code: "likeness_not_allowed", tenantMessage: onCamera.state === "withdrawn" ? ON_CAMERA_WITHDRAWN_REFUSAL : "This live face was made from the agent's photo, and no on-camera consent of theirs is on file, so the session stopped. Nothing more was spoken or charged." }
+    return null
   }
-  const { speakerUserId, sessionLikenessId, ...decision } = voice
   const named = (a.likenessId ?? "").trim()
   const likenessId = named || (a.faceOfSessionTwin ? (sessionLikenessId ?? "").trim() : "")
   if (!likenessId) {
     if (a.faceOfSessionTwin && !named) return { ok: false, code: "likeness_not_allowed", tenantMessage: LIVE_FACE_UNNAMED_REFUSAL }
-    return decision
+    return (await onCameraRefusal()) ?? decision
   }
   const face = await resolveLikenessOwnership(svc, {
     actorId: likenessId, tenantId: a.tenantId, speakerUserId: speakerUserId ?? null,
@@ -647,7 +651,7 @@ export async function decideLiveAgentSpeech(
   // A6 (wave 159 round Z, lane ZRA): a face that could not be READ is said as a read-unavailable refusal (the live session keeps
   // its turn silent and stays open); a face that is not allowed stays likeness_not_allowed (the session ends).
   if (!face.ok) return { ok: false, code: face.unreadable === "ownership" ? "voice_ownership_unreadable" : face.unreadable === "consent" ? "voice_consent_unverifiable" : "likeness_not_allowed", tenantMessage: face.tenantMessage }
-  return decision
+  return (await onCameraRefusal()) ?? decision
 }
 
 /** Z16 (wave 159 round Z): the per-turn refusal when the session's face can no longer be named (its twin and voice profile are gone). */

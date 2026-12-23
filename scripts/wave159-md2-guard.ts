@@ -1092,16 +1092,19 @@ async function main() {
       // BEFORE m1597 IS APPLIED: the read names the absent column (42703) → "not available yet", nothing changed.
       const mna = cw()
       const wa = await pressC(seam(mna, { down: new Set(["agent_did_consents"]), downError: NO_COL }))
-      check("MD2c CONSENT NEGATIVE (RED AT BASE) before the migration is applied (the read refused 42703) the door says 'not available yet' and changes nothing — no render cancelled, no session ended",
-        wa?.ok === false && /isn't available yet/.test(saidC(wa)) && rr(mna, RC1)?.render_status === "queued" && ls(mna, LSC)?.status === "active", { wa })
+      // MOVED (lane MD2d — test:ui-capability-surface C1/C1b): m1597 is applied live, so the absent-column answer no longer says the
+      // door "isn't available yet" — it says the withdrawal could not be recorded, nothing changed, and names support.
+      check("MD2c CONSENT NEGATIVE (RED AT BASE) on a database without the columns (the read refused 42703) the door says the withdrawal could not be recorded, nothing changed, names support — no render cancelled, no session ended",
+        wa?.ok === false && /could not be recorded/.test(saidC(wa)) && /nothing was changed/.test(saidC(wa)) && /Contact support/.test(saidC(wa)) && rr(mna, RC1)?.render_status === "queued" && ls(mna, LSC)?.status === "active", { wa })
+      check("MD2d REGRESSION CONTROL the absent-column answer no longer claims the withdrawal 'isn't available yet' (the door is built and applied live)", !/isn't available yet/.test(saidC(wa)), saidC(wa))
       const mnw = cw()
       const ww = await pressC(seam(mnw, { updateError: { agent_did_consents: NO_COL_W } }))
-      check("MD2c CONSENT NEGATIVE (RED AT BASE) a stamp refused as the absent column (PGRST204) is 'not available yet', and the consent still stands",
-        ww?.ok === false && /isn't available yet/.test(saidC(ww)) && !dc(mnw)?.revoked_at && rr(mnw, RC1)?.render_status === "queued", { ww })
+      check("MD2c CONSENT NEGATIVE (RED AT BASE) a stamp refused as the absent column (PGRST204) is 'could not be recorded' (never 'not available yet'), and the consent still stands",
+        ww?.ok === false && /could not be recorded/.test(saidC(ww)) && !/isn't available yet/.test(saidC(ww)) && !dc(mnw)?.revoked_at && rr(mnw, RC1)?.render_status === "queued", { ww })
       const mnr = cw()
       const wr = await pressC(seam(mnr, { down: new Set(["agent_did_consents"]) }))
-      check("MD2c CONSENT NEGATIVE (RED AT BASE) an ordinary refused read (42501) is 'could not be read', never 'not available yet' and never withdrawn",
-        wr?.ok === false && /could not be read/.test(saidC(wr)) && !/isn't available yet/.test(saidC(wr)), { wr })
+      check("MD2c CONSENT NEGATIVE (RED AT BASE) an ordinary refused read (42501) is 'could not be read', never the absent-column answer and never withdrawn",
+        wr?.ok === false && /could not be read/.test(saidC(wr)) && !/could not be recorded/.test(saidC(wr)) && !/isn't available yet/.test(saidC(wr)), { wr })
       const mtd = cw()
       const wd = await pressC(seam(mtd, { down: new Set(["remotion_composition_renders"]) }))
       check("MD2c CONSENT POSITIVE (RED AT BASE) a teardown read that is refused is SAID (ok false, 'Press Withdraw again') — the consent is still withdrawn",
@@ -1242,6 +1245,10 @@ async function main() {
       check("MD2d P1-1 HOLD (RED AT BASE) the consent read refused holds the Simli turn (voice_consent_unverifiable — retryable), never ok", s2?.ok === false && s2?.code === "voice_consent_unverifiable", s2)
       const s3 = await live(world(), true)
       check("MD2d P1-1 POSITIVE CONTROL the consent standing, the Simli face speaks (ok)", s3?.ok === true, s3)
+      const mNone = world(); mNone.tables.agent_did_consents = []
+      const s5 = await live(mNone, true)
+      check("MD2d P1-1 NEGATIVE (RED AT BASE) a SIMLI face of an agent with NO on-camera consent recorded is refused too (the coordinator's rule: a Simli face needs it 'verified')",
+        s5?.ok === false && s5?.code === "likeness_not_allowed", s5)
       const s4 = await live(offCamera(world()), false)
       check("MD2d P1-1 POSITIVE a caller that shows no Simli face and names no face is judged as before (the flag is what asks)", s4?.ok === true, s4)
     }
