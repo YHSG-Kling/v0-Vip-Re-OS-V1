@@ -36,6 +36,8 @@ import { SafeImg } from "./components/SafeImg"
 import { ContextCueRow, PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 import { QrOutroBadge, shouldRenderQrBadge } from "./components/QrOutroBadge"
 import { CaptionLayer } from "./components/CaptionLayer"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { brollMountWindows, fitBodyVisualPlan, type BodyVisualPlan } from "../lib/video/body-visual-model"
 import { cinemaDisclosureStyle, cinemaEndCardSideInset } from "../lib/video/cinema-finish"
@@ -100,6 +102,9 @@ export interface ComingSoonReelProps {
     showEhoMark?:    boolean
     licenseLine?:    string
   }
+  /** WAVE 159 Dec 23 round B (lane MD2b, P2-5): who presents it, staged by the avatar orchestrator when a D-ID clip joins the
+   *  render — an AI presenter's disclosure is printed IN THE FRAME (lib/remotion/composition-geometry.ts presenterDisclosureOf). */
+  presenter?: { mode?: string | null; disclosure?: string | null } | null
 }
 
 const FPS    = 30
@@ -115,7 +120,7 @@ export const ComingSoonReel: React.FC<ComingSoonReelProps> = ({
   address, cityState, teaser, heroImageUrl, whenString, ctaLabel,
   brollClips, brollSource, contextCues, avatarVideoUrl, agentPhotoUrl, agentName,
   voiceoverUrl, brand, qrCodeDataUrl, qrCaption, mlsClean,
-  captionsCues, captionScript, bodyVisualPlan,
+  captionsCues, captionScript, bodyVisualPlan, presenter,
 }) => {
   const frame    = useCurrentFrame()
   const showEho  = brand.showEhoMark ?? true
@@ -296,6 +301,10 @@ export const ComingSoonReel: React.FC<ComingSoonReelProps> = ({
           </div>
           <QrOutroBadge qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan to see the listing"}
             primaryColor={brand.primaryColor} accentColor={brand.accentColor} mlsClean={mlsClean} />
+          {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2b, P2-5): this reel's avatar appears ON the CTA card, so the line
+              rides the card it appears on — every frame of it (the Sequence's own clock; remotion/components/AdPlacementChrome.tsx). */}
+          <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={showEho}
+            accentColor={brand.accentColor} hiddenFromFrame={CTA} presenterDisclosure={presenterDisclosureOf({ presenter })} />
         </AbsoluteFill>
       </Sequence>
 

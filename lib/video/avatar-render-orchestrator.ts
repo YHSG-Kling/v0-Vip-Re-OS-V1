@@ -215,7 +215,9 @@ export async function enqueueAvatarCompositionForProject(
     .from("ai_video_projects")
     // provider_avatar_id / provider_voice_id / video_type (lane MD2, P0-1): whose face and voice the clip was rendered with, and
     // under which use — recorded at submit (lib/video/avatar-track-submit.ts, app/api/cron/director-reel-render).
-    .select("id, brokerage_id, agent_id, video_url, provider_metadata, provider_avatar_id, provider_voice_id, video_type, duration_seconds")
+    // video_metadata (lane MD2b, P2-1 / P2-5): the presenter the commission staged (`presenter.mode`) — read for a clip whose face
+    // was not recorded, and stamped on the render so the frame discloses its AI presenter.
+    .select("id, brokerage_id, agent_id, video_url, provider_metadata, video_metadata, provider_avatar_id, provider_voice_id, video_type, duration_seconds")
     .eq("id", projectId)
     .maybeSingle()
   // supabase-js RESOLVES a refused read (§3) — a refusal is NOT "project not
@@ -263,13 +265,30 @@ export async function enqueueAvatarCompositionForProject(
   const faceStamp: Record<string, unknown> = clipFace ? { likenessId: clipFace, likenessUse: project.video_type === "presentation_chapter" ? "presentation_clips" : "video_narration" } : {}
   const voiceStampFor = (base: Record<string, unknown> | null | undefined): Record<string, unknown> =>
     clipFace && clipVoice && !(typeof base?.narrationVoiceId === "string" && base.narrationVoiceId.trim()) ? { narrationVoiceId: clipVoice } : {}
+  // ── WHO PRESENTS IT, IN THE FRAME (lane MD2b, P2-1 / P2-5) ───────────────────────────────────────────────────────────────
+  // Every D-ID clip is a computer-generated presenter, so the render it joins is staged with `presenter` (the commission's own,
+  // video_metadata.presenter, when it chose one — an `ai_stock` face is never the agent; else the agent's `twin`), unless the
+  // staged props already carry one. The compositions print presenterDisclosureOf(presenter) in the frame
+  // (remotion/components/AdPlacementChrome.tsx), and the render door does not judge an `ai_stock` clip on the agent's face — a
+  // director stock clip submitted before its face was recorded (provider_avatar_id null) was refused or held on the AGENT's.
+  const vmeta = (project.video_metadata ?? {}) as Record<string, any>
+  const commissioned = vmeta.presenter && typeof vmeta.presenter === "object" && typeof vmeta.presenter.mode === "string" ? (vmeta.presenter as { mode: string }) : null
+  const presenterStampFor = (base: Record<string, unknown> | null | undefined): Record<string, unknown> => {
+    const had = base?.presenter as { mode?: unknown } | null | undefined
+    return had && typeof had === "object" && typeof had.mode === "string" ? {} : { presenter: { mode: commissioned?.mode === "ai_stock" ? "ai_stock" : "twin" } }
+  }
   if (clipFace) {
     const { stagedLikenessRefusal } = await import("@/lib/video/reel-voiceover")
     const refused = await stagedLikenessRefusal(supabase as never, {
       brokerage_id: project.brokerage_id, agent_user_id: await agentUserIdOf(), composition_id: compositionId,
-      input_props: { avatarVideoUrl, ...faceStamp, ...voiceStampFor(null) }, used_did_avatar: true,
+      input_props: { avatarVideoUrl, ...faceStamp, ...voiceStampFor(null), ...presenterStampFor(null) }, used_did_avatar: true,
     })
-    if (refused) return { ok: false, skipped: `the avatar clip's face or voice may no longer be used — no avatar render was queued. ${refused.reason}` }
+    if (refused?.terminal) return { ok: false, skipped: `the avatar clip's face or voice may no longer be used — no avatar render was queued. ${refused.reason}` }
+    // A CHECK THAT COULD NOT RUN STAYS RETRYABLE (lane MD2b, P2-2). Skipping here lost the branded composite for good: the poller
+    // (app/api/cron/poll-did-videos) marks the clip completed and never revisits it, and its announcements stay deferred on the
+    // composite. The render is queued instead, NAMED (the stamp below), and the render door asks the same rule before any frame —
+    // a read that still cannot run there fails the row, and the bounded requeue asks again. Nothing renders unasked.
+    if (refused) console.warn(`[avatar-render-orchestrator] project ${projectId}: the clip's grant could not be checked now (${refused.reason}) — queued; the render door re-asks before any frame`)
   }
 
   // ── THE `target_render_id` READER (built 2026-09-01; §1.2) ────────────────
@@ -340,7 +359,7 @@ export async function enqueueAvatarCompositionForProject(
         ...(staged.input_props ?? {}),
         avatarVideoUrl,
         // P0-1 (lane MD2): whose face — and voice — this clip shows (see the grant check above).
-        ...faceStamp, ...voiceStampFor(staged.input_props),
+        ...faceStamp, ...voiceStampFor(staged.input_props), ...presenterStampFor(staged.input_props),
         // Never blank a voiceover the staging lane already synthesized onto
         // the row — merge ours only when the request actually carried one.
         ...(voiceover ? { voiceoverUrl: voiceover } : {}),
@@ -401,7 +420,7 @@ export async function enqueueAvatarCompositionForProject(
     // slide as it was actually staged (title/body/brand/…), which the
     // replacement row must carry or the content contract cancels it.
     // P0-1 (lane MD2): plus whose face — and voice — the clip shows (the grant check above).
-    extraInputProps: { ...(staged?.input_props ?? (meta.input_props as Record<string, unknown>) ?? {}), ...faceStamp, ...voiceStampFor(staged?.input_props ?? (meta.input_props as Record<string, unknown>) ?? null) },
+    extraInputProps: { ...(staged?.input_props ?? (meta.input_props as Record<string, unknown>) ?? {}), ...faceStamp, ...voiceStampFor(staged?.input_props ?? (meta.input_props as Record<string, unknown>) ?? null), ...presenterStampFor(staged?.input_props ?? (meta.input_props as Record<string, unknown>) ?? null) },
     entityType:      (meta.entity_type as string | null) ?? null,
     entityId:        (meta.entity_id as string | null) ?? null,
     // The replacement inherits the staged row's LIVING identity, or the

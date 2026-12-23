@@ -33,6 +33,8 @@ import { SafeImg } from "./components/SafeImg"
 import { QrOutroBadge } from "./components/QrOutroBadge"
 import { AvatarPIP } from "./components/AvatarPIP"
 import { CaptionLayer } from "./components/CaptionLayer"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaDisclosureStyle, cinemaFrame, cinemaSlideFooterStack, SLIDE_PRESENTER_PIP, slideDisclosureText } from "../lib/video/cinema-finish"
 
@@ -95,6 +97,9 @@ export interface BuyerConsultationSlideProps {
    *  the avatar speaks); CaptionLayer estimates timing in-composition when no
    *  cues are supplied. Absent → no captions. */
   captionScript?: string | null
+  /** WAVE 159 Dec 23 round B (lane MD2b, P2-5): who presents it, staged by the avatar orchestrator when a D-ID clip joins the
+   *  render — an AI presenter's disclosure is printed IN THE FRAME (lib/remotion/composition-geometry.ts presenterDisclosureOf). */
+  presenter?: { mode?: string | null; disclosure?: string | null } | null
 }
 
 const SURFACE_DEFAULT = "#FFFFFF"
@@ -103,7 +108,7 @@ export const BuyerConsultationSlide: React.FC<BuyerConsultationSlideProps> = ({
   kind, slideNumber, totalSlides, title, body, searchExamples,
   timelineLabels, heroImageUrl, bodyContent, avatarVideoUrl,
   avatarStartFrame, avatarEndFrame, agentPhotoUrl, agentName, brand,
-  qrCodeDataUrl, qrCaption, mlsClean, captionsCues, captionScript,
+  qrCodeDataUrl, qrCaption, mlsClean, captionsCues, captionScript, presenter,
 }) => {
   const surface = brand.surfaceColor ?? SURFACE_DEFAULT
   // WAVE 90 (lane 90E — the lane's real render): the ONE slide stack
@@ -112,7 +117,7 @@ export const BuyerConsultationSlide: React.FC<BuyerConsultationSlideProps> = ({
   // ran UNDER the burned-in captions and the nameplate, and the footer was a
   // 40 px bar at the bottom edge in 12 px type. The stack is laid out for THIS
   // disclosure text (a real-length line wraps beside the presenter ring).
-  const { width, height } = useVideoConfig()
+  const { width, height, durationInFrames } = useVideoConfig()
   const disclosure = slideDisclosureText(brand)
   const stack = cinemaSlideFooterStack(width, height, disclosure)
   const { safe } = cinemaFrame(width, height)
@@ -215,6 +220,11 @@ export const BuyerConsultationSlide: React.FC<BuyerConsultationSlideProps> = ({
       {kind !== "closing" && (
         <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brand.accentColor} bandBottom={stack.captionBandBottom} bandRight={stack.presenterRight} />
       )}
+
+      {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2b, P2-5): the avatar narrating this slide is an AI presenter, said in the
+          frame on every frame (a slide has no end card), under the 80 px brand bar (remotion/components/AdPlacementChrome.tsx). */}
+      <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={brand.showEhoMark ?? true}
+        accentColor={brand.accentColor} hiddenFromFrame={durationInFrames} offsetTop={Math.max(0, 92 - safe.top)} presenterDisclosure={presenterDisclosureOf({ presenter })} />
     </AbsoluteFill>
   )
 }

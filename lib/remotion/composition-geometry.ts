@@ -234,8 +234,10 @@ interface StagedLikeness {
   /** The D-ID avatar track's face and voice — `likenessId` / `narrationVoiceId`, stamped by the avatar orchestrator
    *  (lib/video/avatar-render-orchestrator.ts) and, for the voice, the section narration write-back. */
   avatar: { faceId: string | null; voiceId: string | null; use: string | null }
-  /** The Video Studio presenter — `presenter.faceId` / `presenter.voiceId` (lib/video/video-staging.ts). */
-  presenter: { faceId: string | null; voiceId: string | null } | null
+  /** The Video Studio presenter — `presenter.faceId` / `presenter.voiceId` (lib/video/video-staging.ts) — and its `mode`, which
+   *  the avatar orchestrator and the Partners' Meeting producer stage for a clip they did not name a face for (lane MD2b, P2-1):
+   *  `ai_stock` is a presenter who is never the agent, so neither reader falls back to the agent's own face for it. */
+  presenter: { faceId: string | null; voiceId: string | null; mode: string | null } | null
   /** Every face / voice the props name, whichever writer named it (the withdrawal's render cancel matches on these). */
   faceIds: string[]
   voiceIds: string[]
@@ -258,7 +260,7 @@ export function stagedLikenessOf(props: unknown): StagedLikeness {
   const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
   const pr = p.presenter && typeof p.presenter === "object" && !Array.isArray(p.presenter) ? (p.presenter as Record<string, unknown>) : null
   const avatar = { faceId: str(p.likenessId), voiceId: str(p.narrationVoiceId), use: str(p.likenessUse) }
-  const presenter = pr ? { faceId: str(pr.faceId), voiceId: str(pr.voiceId) } : null
+  const presenter = pr ? { faceId: str(pr.faceId), voiceId: str(pr.voiceId), mode: str(pr.mode) } : null
   const uniq = (xs: Array<string | null>): string[] => [...new Set(xs.filter((x): x is string => !!x))]
   return {
     avatar, presenter,
