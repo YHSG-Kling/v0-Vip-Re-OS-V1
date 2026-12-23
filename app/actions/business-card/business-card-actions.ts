@@ -457,7 +457,8 @@ async function routeClassifiedCard(args: {
   //   • AGENT card → a recruits row (or, for a colleague already in this tenant, nothing). An agent's card is now a partner of
   //     type real_estate_agent (a colleague's partner row carries their users.id in user_id); a recruiter files a recruiting
   //     prospect through the recruiting pipeline's own door.
-  //   • SPHERE / UNKNOWN card → nothing (routed 'none'). Now a partner ('informal' for a sphere member, the sphere rule's marker).
+  //   • SPHERE / UNKNOWN card → nothing (routed 'none'). Now a partner (a sphere member is the KIND partner_type 'sphere' — lane
+  //     FX-B, lib/contact-types.ts isSpherePartner; it was agreement 'informal', which every professional may carry).
   // business_card_scans.routed_entity_type's live CHECK admits contact / vendor / recruit / none — not partner — so the typed
   // column says 'none' and extracted_data names the partner (routed_to 'referral_partner', referral_partner_id) until
   // supabase/migrations/m1590-a-scanned-card-can-say-it-became-a-partner.sql (WRITTEN, NOT APPLIED) widens it.
@@ -476,6 +477,12 @@ async function routeClassifiedCard(args: {
     const profession = cardSubjectType === "vendor" ? (detected.category ?? VENDOR_CATEGORY_OTHER) : detected.category
     const { fileRelationshipPartner } = await import("@/lib/referrals/referral-record")
     const { partnerTypeForCardProfession } = await import("@/lib/referrals/partner-vocabulary")
+    const { SPHERE_PARTNER_TYPE, SPHERE_PARTNER_WRITTEN_AGREEMENT } = await import("@/lib/contact-types")
+    // Lane FX-B (review P3-1): a CONSUMER-class card — sphere, contact, potential contact, or unknown — is a PERSON, not a business:
+    // it files the sphere KIND under the scanning agent (per-agent dedupe, carried onto the contact at a close, never a fee). Before
+    // this, contact / potential contact / unknown filed partner_type 'other' with no agreement — the brokerage's professional bench
+    // (tenant-wide dedupe, refused by the stated-intent path, never retired at a close).
+    const sphereCard = cardSubjectType === "sphere" || cardSubjectType === "contact" || cardSubjectType === "potential_contact" || cardSubjectType === "unknown"
     const fullName = [confident.first_name, confident.last_name].filter(Boolean).join(" ").trim()
     const partner = await fileRelationshipPartner(supabase, {
       brokerageId, agentId,
@@ -483,10 +490,14 @@ async function routeClassifiedCard(args: {
       email: confident.email ?? null, phone: confident.phone ?? null,
       companyName: confident.company ?? null, address: confident.address ?? null,
       userId: subjectUserId,
-      partnerType: partnerTypeForCardProfession({ vendorCategory: detected.category, realEstateAgent: cardSubjectType === "agent" || detected.subjectType === "agent" }),
-      // A sphere member is 'informal' (the sphere rule's marker — carried onto the contact at a close); every other card states no
-      // arrangement, so none is recorded. Never a fee, never an agreement date.
-      agreementType: cardSubjectType === "sphere" ? "informal" : null,
+      // Lane FX-B: a sphere card files THE sphere KIND (partner_type 'sphere' — personal to the scanning agent, carried onto the
+      // contact at a close, never a fee); a professional card files the profession it names (partnerTypeForCardProfession never
+      // returns 'sphere'). A sphere partner has no standing arrangement ('informal'); every other card states none, so none is
+      // recorded. Never a fee, never an agreement date.
+      // Lane FX-B (review P3-2): the HUMAN pick wins — cardSubjectType already IS the pick when there is one (and the reader's
+      // class when there is not), so the reader's own "agent" no longer overrides a person who picked vendor.
+      partnerType: sphereCard ? SPHERE_PARTNER_TYPE : partnerTypeForCardProfession({ vendorCategory: detected.category, realEstateAgent: cardSubjectType === "agent" }),
+      agreementType: sphereCard ? SPHERE_PARTNER_WRITTEN_AGREEMENT : null,
       notes: [
         `Scanned from a business card (${cardSubjectType.replace(/_/g, " ")}).`,
         confident.title || confident.company ? `From their card: ${[confident.title, confident.company].filter(Boolean).join(" @ ")}.` : null,

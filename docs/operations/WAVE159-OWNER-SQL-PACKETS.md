@@ -3717,3 +3717,39 @@ File: `supabase/migrations/m1589-a-video-project-stays-in-the-tenant-of-the-seat
 **Not changed here — owner question.** `ai_video_projects_tenant_update` and `_delete` are tenant-wide (any staff seat of a tenant may edit or delete another agent's video row) and `agent_id` is writable by the session. The code no longer trusts `agent_id`: a release counts only by its own pin to the video, and the D-ID render door renders a seat onto its own video only (the SQ-R2 review's C-1, closed in code). Who may edit or delete a video is the owner's call (owner ruling matrix, SQ-R2 review D-1).
 
 **Owner one-liner.** Once this runs, every video belongs to one brokerage and no other brokerage can see or change it.
+
+## Packet — m1590: a scanned card can say it became a partner (Dec 22, lane SP)
+
+File: `supabase/migrations/m1590-a-scanned-card-can-say-it-became-a-partner.sql`. Independent of every other packet.
+
+**Status: WRITTEN, NOT APPLIED — owner-held.** Until it runs, the code writes `routed_entity_type` 'none' and names the partner in `extracted_data` (`routed_to` 'referral_partner', `referral_partner_id`), and `getRecentScans` reads it back as the 'partner' entity. Nothing depends on it.
+
+**Why.** The owner ruled that a scanned card files a PARTNER unless the person is already a contact ("There are many partners including when a busienss card is scanned"). `business_card_scans.routed_entity_type`'s live CHECK admits only contact / vendor / recruit / none, so the typed column says "nothing" about a card that became a partner.
+
+**The change:** adds 'partner' to the CHECK (every value kept) and a nullable `referral_partner_id` FK to `referral_partners(id)` ON DELETE SET NULL, backfilled from the jsonb. No RLS, grant or other column changes.
+
+**Owner one-liner.** Once this runs, the scan history says in its own column that a card became a partner, and links to that partner.
+
+## Packet — m1591: sphere of influence is its own partner kind, and a sphere partner never carries money (Dec 22)
+
+File: `supabase/migrations/m1591-sphere-is-its-own-partner-kind.sql`. Independent of every other packet.
+
+**Status: APPLIED 2026-12-22** by the integrator under the owner's ruling "Add sphere type" (ledger `20261222224615`). Before that it was proven inside one rolled-back transaction: a sphere partner with no money was accepted; a sphere partner on a 'paid' agreement, with a flat fee, or with a split was refused (23514); a licensed agent on a 'paid' agreement was accepted. AFTER readback: both constraints present; a sphere insert accepted and a sphere split refused (rolled back); 0 partner rows. The vocabulary cache was regenerated in the same commit.
+
+**Why.** 'informal' meant both "a sphere friend" and "a professional with no standing arrangement" (CLAUDE.md §6). The kind of partner is partner_type's job. A referral fee goes only to a licensee under a written agreement (state license law; RESPA §8 for settlement-service business), so a friend or family member never carries one.
+
+**The change:** partner_type's CHECK gains 'sphere'; a new CHECK `referral_partners_sphere_carries_no_money` refuses a paid agreement, a split or a fee on a sphere row.
+
+**Owner one-liner.** A friend, neighbor or family member is filed as sphere of influence, and the system can never record a referral fee for them.
+
+## Packet — m1595: a vendor's rating and reviews are written only by the server (Dec 22, integrator)
+
+File: `supabase/migrations/m1595-a-vendor-rating-is-written-only-by-the-server.sql`. Independent of every other packet; it is applied after its code half (rateVendorBooking on the service client behind the staff-seat floor) is in the certified tree.
+
+**Status: WRITTEN — applied by the integrator after GUARD_EXIT=0 and before the push (this line is updated when it runs).** Proven inside one rolled-back transaction on 2026-12-22. BEFORE: a vendor seat inserted an approved 5-star review of its own vendor and a rollup row (both accepted). AFTER: insert, update and delete refused (42501); the seat still reads its own brokerage's rows; a service-role write lands. 0 probe rows remained; live policies unchanged.
+
+**Why.** `vendor_ratings` and `vendor_reviews` each had one ALL policy on `current_user_brokerage_id()`, and anon and authenticated held write grants. Vendor seats and client seats carry their brokerage (4 + 4 live). Since round QZ's lane VR, `vendor_ratings.review_avg` is the one star a vendor shows and the floor auto-booking selects on, and rating governance benches vendors off the same rows.
+
+**The change:** each ALL policy becomes a SELECT-only policy with the same predicate; INSERT / UPDATE / DELETE / TRUNCATE / TRIGGER / REFERENCES are revoked from anon and authenticated. The server (service role) is the only writer; every seat keeps exactly the reads it had.
+
+**Owner one-liner.** Once this runs, no vendor, client or agent can change a star rating or a review from a browser; only the platform writes them, after its checks.

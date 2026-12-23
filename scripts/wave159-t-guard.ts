@@ -218,10 +218,25 @@ async function main() {
     check("T14 plain-English labels (never a snake_case key)", types.contactTypeLabel?.("both") === "Buyer and Seller" && types.contactTypeLabel?.("lifetime_customer") === "Lifetime Customer" && types.contactTypeLabel?.(null) === "Type not set")
     check("T14 a retired lifetime spelling READS as Lifetime Customer without being rewritten", types.classifyContactType?.("past_client")?.type === "lifetime_customer")
 
+    // PIN MOVED (lane FX-B, wave 159 Dec 22) — root cause of the red: this pin held a WAYPOINT. It asserted that a capture typed
+    // 'sphere' always makes a CONTACT (no type, a 'sphere' tag). The owner then ruled (lane SP, 2026-12-22: "sphere is only a
+    // contact if they buy or sell with us, otherwise they are a partner"), so with no business the person is filed as a sphere
+    // PARTNER and NO contact is made — the pin went red on the very behaviour the ruling asked for. The RULE T14 guards is
+    // unchanged and now stricter: 'sphere' is NEVER a contact type. With no business → no contact at all (a sphere partner);
+    // with business evidence → a contact with NO type and the 'sphere' tag (the old pin, kept below on the case it describes).
     fresh()
     const rSphere = await capture({ contact_type: "sphere", email: "sphere.one@example.test" })
-    const sphereRow = contactById((rSphere as any)?.contactId)
-    check("T14 NEGATIVE — an IMPORT/capture typed 'sphere' stores NO type; the relationship becomes a tag", !!sphereRow && (sphereRow.contact_type ?? null) === null && (sphereRow.tags ?? []).includes("sphere"), { threw: threw(rSphere), type: sphereRow?.contact_type, tags: sphereRow?.tags })
+    const spherePartner = rows("referral_partners").find((p) => p.email === "sphere.one@example.test")
+    check("T14 NEGATIVE — an IMPORT/capture typed 'sphere' with NO business stores NO contact (so no type): the person is filed as a sphere PARTNER, the reason said in words",
+      !rows("contacts").some((c) => c.email === "sphere.one@example.test") && String(spherePartner?.partner_type ?? "") === "sphere"
+      && /a contact only once they buy or sell with you/.test(String(threw(rSphere))), { threw: threw(rSphere), partner: spherePartner ?? null })
+    const rSphereBiz = await capture({ contact_type: "sphere", email: "sphere.two@example.test", businessEvidence: "Close Date=2024-05-01" })
+    const sphereRow = contactById((rSphereBiz as any)?.contactId)
+    check("T14 NEGATIVE — an IMPORT/capture typed 'sphere' WITH business stores NO type; the relationship becomes a tag",
+      !!sphereRow && (sphereRow.contact_type ?? null) === null && (sphereRow.tags ?? []).includes("sphere"), { threw: threw(rSphereBiz), type: sphereRow?.contact_type, tags: sphereRow?.tags })
+    const sphereTyped = (cs: any[]) => cs.filter((c) => String(c.contact_type ?? "").trim().toLowerCase() === "sphere")
+    check("T14 RULE — across both captures no contact row carries 'sphere' as its TYPE", sphereTyped(rows("contacts")).length === 0, sphereTyped(rows("contacts")))
+    check("T14 REGRESSION CONTROL — the rule's finder sees a planted contact typed 'sphere' (it cannot pass on a broken finder)", sphereTyped([...rows("contacts"), { contact_type: " Sphere " }]).length === 1)
     const rSeller = await capture({ contact_type: "seller", email: "seller.one@example.test" })
     check("T14 POSITIVE CONTROL — a capture typed 'seller' stores 'seller'", contactById((rSeller as any)?.contactId)?.contact_type === "seller", threw(rSeller))
 
@@ -793,6 +808,30 @@ async function main() {
     const m4 = await open(seat(U_ISA, "isa", BA), 2)
     const r4 = await run(seat(U_ISA, "isa", BA), (m4 as any)?.importId, [row("desk.one@example.test", "yes", "Dee", "One"), row("desk.two@example.test", "no", "Dan", "Two")])
     check("R2B-06 POSITIVE — the lead desk (isa) imports a list: both rows created, neither consented", (r4 as any)?.created === 2 && rows("contacts").filter((c) => /desk\./.test(String(c.email))).every((c) => c.tcpa_consent !== true), r4)
+
+    // ── P2-4 (lane FX-B — owner: "that would be a contact type lifetime customer"): an IMPORTED sphere row is a contact only on an
+    // explicit with-us flag AND a usable closing date; a public-record purchase date or a closings count is kept and named, never
+    // business; a referral-PARTNER row is never a contact on its row's claims. DRIVEN through runImport.
+    seed()
+    const m5 = await open(agent1, 4)
+    const sph = (email: string, extra: Record<string, unknown>, type = "Sphere") => ({ ...row(email, "", "Sid", email.split("@")[0]), Type: type, ...extra })
+    const r5 = await run(agent1, (m5 as any)?.importId, [
+      sph("farm.list@example.test", { "Purchase Date": "2019-06-01" }),
+      sph("top.producer@example.test", { Closings: "12", "Homes Sold": "40" }),
+      sph("past.client@example.test", { "Past Client": "Yes", "Close Date": "2024-05-01" }),
+      sph("partner.row@example.test", { "Past Client": "Yes", "Close Date": "2024-05-01", Closings: "9" }, "Referral Partner"),
+    ])
+    const contactOf = (e: string) => rows("contacts").find((c) => c.email === e)
+    const partnerOf = (e: string) => rows("referral_partners").find((p) => p.email === e)
+    check("P2-4 NEGATIVE — a sphere row whose only 'evidence' is a PUBLIC-RECORD purchase date is NOT a contact: filed as a sphere partner, the date named in its note as not business with you",
+      !contactOf("farm.list@example.test") && String(partnerOf("farm.list@example.test")?.partner_type ?? "") === "sphere" && /Purchase Date=2019-06-01 \(a sale on public record/.test(String(partnerOf("farm.list@example.test")?.notes ?? "")), { r5, partner: partnerOf("farm.list@example.test") ?? null })
+    check("P2-4 NEGATIVE — a sphere row carrying someone's own PRODUCTION (closings, homes sold) is NOT a contact: a sphere partner, the counts named",
+      !contactOf("top.producer@example.test") && String(partnerOf("top.producer@example.test")?.partner_type ?? "") === "sphere" && /Closings=12 \(someone's own production/.test(String(partnerOf("top.producer@example.test")?.notes ?? "")), partnerOf("top.producer@example.test") ?? null)
+    check("P2-4 NEGATIVE — a REFERRAL-PARTNER row is never a contact on its row's claims (a with-us flag + close date + closings): a partner, no contact",
+      !contactOf("partner.row@example.test") && !!partnerOf("partner.row@example.test"), { contact: contactOf("partner.row@example.test") ?? null, partner: partnerOf("partner.row@example.test") ?? null })
+    const pc = contactOf("past.client@example.test")
+    check("P2-4 POSITIVE CONTROL — the row that PROVES it (Past Client = Yes AND Close Date 2024-05-01) is kept as a contact with the sphere relationship, no type, the claim in its note",
+      !!pc && (pc.contact_type ?? null) === null && (pc.tags ?? []).includes("sphere") && /Past Client=Yes; Close Date=2024-05-01/.test(String(pc.notes ?? "")) && !partnerOf("past.client@example.test"), { r5, pc: pc ?? null })
   }
 
   // ── R2B-07 (P0) · a SEAT's capture: no merge outside its write reach, and its "they consented" is an attestation ────────────

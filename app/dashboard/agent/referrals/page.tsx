@@ -39,9 +39,11 @@ const PIPELINE_STAGES: { key: PipelineStage; label: string }[] = REFERRAL_STATUS
 // canonical lists store a value and show a label; see the module for the proof.
 import {
   REFERRAL_PARTNER_TYPES, REFERRAL_AGREEMENT_TYPES,
-  referralPartnerTypeLabel, referralAgreementTypeLabel,
+  referralPartnerTypeLabel, referralAgreementTypeLabel, agreementTypesForPartnerType,
   type ReferralPartnerType, type ReferralAgreementType,
 } from "@/lib/referrals/partner-vocabulary"
+// Lane FX-B — THE sphere KIND (partner_type 'sphere'): one predicate decides it; a sphere partner is never offered money fields.
+import { isSpherePartner, SPHERE_PARTNER_WRITTEN_AGREEMENT } from "@/lib/contact-types"
 
 const PARTNER_TYPES = REFERRAL_PARTNER_TYPES
 const AGREEMENT_TYPES = REFERRAL_AGREEMENT_TYPES
@@ -177,21 +179,25 @@ export default function ReferralsPage() {
   const closedCount = referrals.filter((r) => r.status === "closed").length
 
   // Handlers
+  // Lane FX-B: a SPHERE partner (friend, family or neighbor) has no standing arrangement and never carries money — the form
+  // offers no agreement, date, split or fee for one, and sends none (createPartner refuses them in words; m1591 at the DB).
+  const pSphere = isSpherePartner({ partner_type: pType })
+
   function handleAddPartner(e: React.FormEvent) {
     e.preventDefault()
     startTransition(() => {
       createPartner({
         partnerName: pName,
         partnerType: pType,
-        agreementType: pAgreement,
+        agreementType: pSphere ? SPHERE_PARTNER_WRITTEN_AGREEMENT : pAgreement,
         // These three used to be dropped on the floor: the only code that wrote
         // them lived in an orphaned function nothing called. A partner you cannot
         // email or phone is a name in a list.
         email: pEmail.trim() || undefined,
         phone: pPhone.trim() || undefined,
-        agreementDate: pAgreementDate || undefined,
-        commissionSplitPercentage: pSplit ? parseFloat(pSplit) : undefined,
-        referralFeeFlat: pFlat ? parseFloat(pFlat) : undefined,
+        agreementDate: pSphere ? undefined : pAgreementDate || undefined,
+        commissionSplitPercentage: !pSphere && pSplit ? parseFloat(pSplit) : undefined,
+        referralFeeFlat: !pSphere && pFlat ? parseFloat(pFlat) : undefined,
       })
         .then(() => {
           setShowAddPartner(false)
@@ -524,7 +530,7 @@ export default function ReferralsPage() {
                   </p>
                 ) : (
                   <div className="mt-2 flex flex-col gap-2">
-                    {activePartner.agreement_type === "informal" && (
+                    {isSpherePartner(activePartner) && (
                       <div className="rounded-md border border-border p-2">
                         <p className="font-medium">In your sphere. They want to…</p>
                         <p className="text-muted-foreground mt-0.5">They become a contact of the agent who keeps them, right away — no Lead Desk.</p>
@@ -566,7 +572,7 @@ export default function ReferralsPage() {
                           </button>
                         </div>
                       </div>
-                    ) : activePartner.partner_type !== "real_estate_agent" ? (
+                    ) : activePartner.partner_type !== "real_estate_agent" && !isSpherePartner(activePartner) ? (
                       <div className="rounded-md border border-border p-2">
                         <p className="font-medium">Make them a vendor</p>
                         {vendorChoices && (
@@ -710,6 +716,11 @@ export default function ReferralsPage() {
                     {PARTNER_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                   </select>
                 </div>
+                {pSphere ? (
+                  <p className="text-xs text-muted-foreground self-end pb-2">
+                    Sphere of influence — no agreement, no referral fee.
+                  </p>
+                ) : (
                 <div>
                   <label className="text-xs text-muted-foreground">Agreement</label>
                   <select
@@ -717,9 +728,10 @@ export default function ReferralsPage() {
                     onChange={(e) => setPAgreement(e.target.value as ReferralAgreementType)}
                     className="w-full mt-1 px-2 py-2 text-sm border border-border rounded-md bg-background"
                   >
-                    {AGREEMENT_TYPES.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+                    {agreementTypesForPartnerType(pType).map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
                   </select>
                 </div>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -743,6 +755,7 @@ export default function ReferralsPage() {
                   />
                 </div>
               </div>
+              {!pSphere && (<>
               <div>
                 <label className="text-xs text-muted-foreground">Agreement signed</label>
                 <input
@@ -779,6 +792,7 @@ export default function ReferralsPage() {
                   />
                 </div>
               </div>
+              </>)}
               <div className="flex justify-end gap-2 mt-2">
                 <button
                   type="button"

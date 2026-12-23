@@ -12,7 +12,7 @@ import { emitKernelEvent } from '@/lib/kernel/emit'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
 // WAVE 159 (lane 159T, OC-14): the ONE contact-type mapping — an imported "Investor" / "PCS" / "Relocation" column carries
 // its PERSONA onto the contact (the type itself is decided by captureContact's same mapping; one of the four or not set).
-import { classifyContactType, importRowCloseEvidence, LIFETIME_CUSTOMER_TYPE, PARTNER_ROUTED_TAGS } from '@/lib/contact-types'
+import { classifyContactType, importRowCloseEvidence, importRowCloseUnproven, LIFETIME_CUSTOMER_TYPE, PARTNER_ROUTED_TAGS } from '@/lib/contact-types'
 // WAVE 159 (lane 159T, R2B-06): the seat gate derives from the EXISTING rosters (never a restated list) and the merge reach is the
 // ONE contact reach primitive.
 import { LEAD_DESK_USER_TYPES } from '@/lib/auth/lead-visibility'
@@ -194,8 +194,15 @@ async function processImportRows(params: {
       // stays a contact and keeps the sphere tag, and the lifetime ask is settled below like any other (a recorded closed
       // transaction converts, otherwise 'lifetime_review'); without it captureContact files the partner and creates no contact.
       const captureType = referral.role === 'partner' ? 'referral_partner' : (enumValues.contact_type ?? enums.relayed.contact_type ?? null)
-      const relationshipRow = classifyContactType(captureType).tags.some((t) => PARTNER_ROUTED_TAGS.includes(t))
-      const rowCloseEvidence = relationshipRow ? importRowCloseEvidence(r) : null
+      const relationshipTags = classifyContactType(captureType).tags
+      const relationshipRow = relationshipTags.some((t) => PARTNER_ROUTED_TAGS.includes(t))
+      // Lane FX-B (review P2-4): evidence = an explicit with-us flag AND a usable closing date; never for a referral PARTNER row
+      // (its closings are its own production). A public-record sale date or a production count alone is kept and named in the
+      // row's note, never taken as business (preserve and flag).
+      const sphereRow = relationshipRow && !relationshipTags.includes('referral_partner')
+      const rowCloseEvidence = sphereRow ? importRowCloseEvidence(r) : null
+      const rowCloseUnproven = relationshipRow && !rowCloseEvidence ? importRowCloseUnproven(r) : null
+      if (rowCloseUnproven) auditLines.push(`Relationship: ${rowCloseUnproven}`)
       if (rowCloseEvidence) {
         lifetimeAsk = lifetimeAsk ?? rowCloseEvidence
         auditLines.push(`Relationship: the row says this person bought or sold with you (${rowCloseEvidence}) — kept as a contact, the relationship kept too; Lifetime Customer waits for a recorded closed transaction`)

@@ -199,8 +199,13 @@ async function main() {
     const byId = (id: string | undefined) => rows(svc, "contacts").find((c) => c.id === id)
     const rSphere = await drive({ first_name: "Fran", email: "fran.friend@example.test", contact_type: "friend" }).then(() => null, (e: { code?: string; partnerId?: string }) => e)
     const franPartner = rows(svc, "referral_partners").find((p) => p.id === rSphere?.partnerId)
-    check("MOVED PIN (lane SP) — a FRIEND with no business is NOT a contact: no contacts row, filed as an informal sphere partner (CAPTURE_ROUTED_TO_PARTNER) — never lifetime_customer",
-      rSphere?.code === cap.CAPTURE_ROUTED_TO_PARTNER && rows(svc, "contacts").length === 0 && !!franPartner && franPartner.agreement_type === "informal" && franPartner.active === true,
+    // Lane FX-B — PIN MOVED to the stricter RULE: the sphere is the KIND (partner_type 'sphere', isSpherePartner — m1591), not the
+    // agreement 'informal' (which any professional may carry). Regression control: the old marker alone no longer reads as sphere.
+    check("MOVED PIN (lane SP → FX-B) — a FRIEND with no business is NOT a contact: no contacts row, filed as a SPHERE partner (partner_type 'sphere', no standing arrangement) (CAPTURE_ROUTED_TO_PARTNER) — never lifetime_customer",
+      rSphere?.code === cap.CAPTURE_ROUTED_TO_PARTNER && rows(svc, "contacts").length === 0 && !!franPartner && ct.isSpherePartner(franPartner) && franPartner.agreement_type === "informal" && franPartner.active === true,
+      { code: rSphere?.code, contacts: rows(svc, "contacts").length, partner: franPartner })
+    check("REGRESSION CONTROL (lane FX-B) — the OLD marker alone (a professional with agreement 'informal') is NOT a sphere partner",
+      !ct.isSpherePartner({ partner_type: "home_inspector" }) && !ct.isSpherePartner({ partner_type: "other" }) && ct.isSpherePartner({ partner_type: "sphere" }),
       { code: rSphere?.code, contacts: rows(svc, "contacts").length, partner: franPartner })
     const friendTags = ct.classifyContactType("friend").tags
     check("REGRESSION CONTROL — the OLD landing (an untyped contact carrying only the 'sphere' tag) is relationship-only, and the sphere rule now refuses it as a contact",
