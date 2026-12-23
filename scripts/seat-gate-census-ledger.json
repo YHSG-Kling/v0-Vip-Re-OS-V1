@@ -264,6 +264,10 @@
    "rank": "e",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
+  "app/actions/command-center.ts::addVoiceDropsToStandingPolicyAction": {
+   "status": "ADJUDICATED",
+   "evidence": "callee is the seat gate, one hop into a module outside the derived set: machineGrantSignerPermitted (lib/kernel/approval-authority.ts:2715) — standingPolicySignerPermitted plus the one judge for routine client messages for the whole brokerage — runs before the service write (app/actions/command-center.ts:771-772); tenant and person from the session (requireSessionSeat, :71), whose machine refusal turns the AI ISA's seat away (:80); the grant extended is re-read in the SESSION tenant and must still be the one shown (:783); driven by test:wave159-al \"TR5 NEGATIVE · an agent cannot take the action, and nothing is written\""
+  },
   "app/actions/command-center.ts::recordMachineGrantAction": {
    "status": "ADJUDICATED",
    "evidence": "callee is the seat gate, one hop into a module outside the derived set: standingPolicySignerPermitted (lib/kernel/approval-authority.ts:1127) admits only the tenant's ORG_STAFF_ROLES seats and role-assignment grants (brokerageApprovers, :105) and runs before the service write (app/actions/command-center.ts:712-713); tenant and person from the session (requireSessionSeat, :65); the AI ISA's own seat is refused (:718); driven by test:wave159-qa QZ03 NEGATIVE (an agent and the AI ISA's seat are refused, nothing written)"

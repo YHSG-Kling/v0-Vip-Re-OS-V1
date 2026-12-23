@@ -714,6 +714,12 @@ and none of them is MET.
   - BEFORE: read 2026-12-23 — the function's md5 is `853f76c0c48ee235ea968784927c2aee` and its staff test is `platform_role IS NOT NULL`, so both `ai_isa_system` seats pass it; in a rolled-back probe the AI ISA's approval and break-glass were ACCEPTED. Packet — m1596 "BEFORE readback".
   - AFTER: proved in one rolled-back live block 2026-12-23, 0 rows remain and the function is unchanged. Positive: a human staff member's approval of another person's session is accepted; other audit rows written by the machine still pass. Negative: the AI ISA's approval, break-glass and review are refused ("An AI seat never approves"), and so is a staff member while a tenant names them as its AI ISA; a NULL author and an UPDATE are still refused.
   - ROLLBACK: the file's own ROLLBACK, Packet — m1596 "Rollback" (m1401's body byte for byte; in the probe it restored md5 `853f76c0…`).
+- m1597 status: OWNER APPROVED AND APPLIED 2026-12-23 — `m1597-photo-presenter-consent-can-be-withdrawn.sql` (Wave 159 Dec 23, lane MD2; owner ruling 24, "photo presenter consent - yes"; ledger `20261223180125`).
+  - What it does: an agent can withdraw their own photo-presenter on-camera consent. `agent_did_consents` gains `revoked_at` and `revoked_by_user_id` (the users FK), mirroring `agent_voice_consents`; a shape CHECK keeps the two together; the one-consent-per-agent unique index now ignores withdrawn rows, so a new consent can follow a withdrawal (owner ruling 29). Packet — m1597.
+  - Needs first: nothing; 0 consent rows live.
+  - BEFORE: read 2026-12-23 — 12 columns, 0 rows, indexes pkey / did_id_key / one_verified / agent. Packet — m1597 "BEFORE readback".
+  - AFTER: proved 2026-12-23 in one rolled-back live block before apply (14 columns; a second live verified row refused 23505; one withdrawal stamped once and a repeat stamped nothing; a new consent after the withdrawal accepted; a half-stamped row refused 23514; afterwards 12 columns, 0 rows, the original indexes), then read back live after apply. Positive: 14 columns, `revoked_at` and `revoked_by_user_id` nullable, `agent_did_consents_revocation_shape` and `agent_did_consents_revoked_by_user_id_fkey` present, `agent_did_consents_one_live_verified` present. Negative: `agent_did_consents_one_verified` absent; 0 rows.
+  - ROLLBACK: the file's own ROLLBACK, Packet — m1597 "Rollback" (one transaction, only while no row is withdrawn).
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 
