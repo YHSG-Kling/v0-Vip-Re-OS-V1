@@ -11,7 +11,7 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 - Capabilities annotated: **71**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 236. Sampled call sites re-read: 305 (+ 9 plane sites).
 - Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1635**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
 - Acceptance map: **295** rows (W159 75 · OC 60 · G159 160). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
-- OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3231 — working 3105 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2860.
+- OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3232 — working 3106 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2861.
 - Proof ownership baseline: 0 unowned proofs.
 - Before grades: M0 0 · M1 1 · M2 67 · M3 3 · M4 0. Status: COMPLETE WITH PROOF 25 · PARTIAL 26 · OPEN ENGINEERING 13 · OWNER HELD 7. On the punch list (before ≤ M2 where M3–M4 is intended): **26**.
 
@@ -629,7 +629,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (E1, E2, Y9).
 - Registry ids: `md:legal_versions_receipts_and_two_boxes`, `md:website_acknowledgment_cookie_choices_and_phone_is_not_consent`, `md:every_marketing_email_unsubscribes_and_transactional_is_never_suppressed`, `acc:G159-N18`, `acc:G159-N23`, `acc:OC-C56`. Proofs (derived): `test:wave159-y9`, `test:wave159-e1`, `test:wave159-e2`.
 - Chain: consent boxes → legalReceiptVersionKey → receipts; send → enforceTCPACompliance → refuse / allow.
-- Evidence (re-read every run): `lib/communication/tcpa-gate.ts:176` defines `enforceTCPACompliance`; `lib/voicedrop/orchestrate-voicedrop-send.ts:196` calls `enforceTCPACompliance`; `lib/legal/subscription-agreement.ts:561` defines `legalReceiptVersionKey`; `app/actions/public/tos-acceptance.ts:257` calls `legalReceiptVersionKey`.
+- Evidence (re-read every run): `lib/communication/tcpa-gate.ts:176` defines `enforceTCPACompliance`; `lib/voicedrop/orchestrate-voicedrop-send.ts:182` calls `enforceTCPACompliance`; `lib/legal/subscription-agreement.ts:561` defines `legalReceiptVersionKey`; `app/actions/public/tos-acceptance.ts:257` calls `legalReceiptVersionKey`.
 - Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). R6 Y9 found the consent reader (answerConsentQuestion) letting a later Box-A-only submission shadow an earlier Box B for marketing questions (failing closed, but withdrawing a consent nobody withdrew), and a phone-only submission setting legacy contacts.tcpa_consent true. ZA2 fixed both readers, without touching any consent text (test:wave159-za2 P4, SIMULATED): a box answers only its own question, so an unticked Box A no longer shadows Box B; an explicit Box B 'no' still withdraws; a door's single consent keeps 'newest decides' (147A); and the reply notice alone no longer stamps the legacy TCPA flag. Still open: counsel-signed texts (G159-R3, owner) and legacy tcpa_consent rows (OC-C56).
 
 **`domain_sso`** — Domains and SSO: DNS TXT proof, exact FQDN, authorized SSO; numbers and domains granted only under verified ownership.

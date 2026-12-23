@@ -811,6 +811,10 @@
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
   },
+  "app/actions/twin-studio.ts::withdrawMyOnCameraConsent": {
+   "status": "ADJUDICATED",
+   "evidence": "own-row: the likeness owner only (owner ruling 24) - app/actions/twin-studio.ts:981 takes no argument; the tenant, person and seat come from resolveWriteContextForTenant; refuses a stand-in (actorUserId !== userId :984); reads the SESSION agent row in the SESSION tenant (.eq id/brokerage_id :986) and refuses unless its user_id is the session person (:988); the stamp is pinned to that agent's own standing consent (.eq id/agent_id/status, .is revoked_at null, counted :1004-1008)"
+  },
   "app/actions/twin-studio.ts::withdrawMyTwinGrant": {
    "status": "ADJUDICATED",
    "evidence": "own-row: ownTwinForGrant - app/actions/twin-studio.ts:760 pins the twin to the SESSION agent and brokerage (.eq agent_id/brokerage_id :768), refuses a stand-in (actorUserId !== userId :765) and proves the voice is the session user own through ownVoiceForConsent :775; called :825 - a person withdrawing their own twin grant"

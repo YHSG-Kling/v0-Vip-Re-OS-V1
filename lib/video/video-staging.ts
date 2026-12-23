@@ -894,7 +894,10 @@ async function resolveStudioPresenters(svc: Db, a: { brokerageId: string; row: R
       const media = deps.presenterMedia
         ? await deps.presenterMedia({ agentUserId, brokerageId: a.brokerageId }, svc).catch(() => ({ actorId: null, voiceId: null }))
         : await (await import("./presenter-media")).resolveAgentPresenterMedia({ agentUserId, brokerageId: a.brokerageId }, svc as never)
-      if (!media.actorId || !media.voiceId) twin = base("twin", { reason: "no digital twin is on file — record your face and voice in Settings → Twin Studio", faceId: media.actorId, voiceId: media.voiceId })
+      // A refused read is not "no twin on file" (lane MD2d, P2-5): the twin stays off, and says it could not be checked.
+      const unreadable = "unreadable" in media && typeof media.unreadable === "string" && media.unreadable ? media.unreadable : null
+      if (unreadable) twin = base("twin", { reason: `your twin could not be checked right now (${unreadable.slice(0, 120)}), so it stays off until it can be`, faceId: null, voiceId: null })
+      else if (!media.actorId || !media.voiceId) twin = base("twin", { reason: "no digital twin is on file — record your face and voice in Settings → Twin Studio", faceId: media.actorId, voiceId: media.voiceId })
       else {
         const g = await grant(svc, { tenantId: a.brokerageId, speakerUserId: agentUserId, voiceId: media.voiceId, likenessId: media.actorId, ...STUDIO_GRANT_REACH, phase: "render", now })
         if (!g.allowed) twin = base("twin", { reason: g.tenantMessage, faceId: media.actorId, voiceId: media.voiceId })

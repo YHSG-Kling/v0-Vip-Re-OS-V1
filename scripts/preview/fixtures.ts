@@ -758,7 +758,7 @@ export function buildFixtures(): Db {
     is_published: false, registration_required: false, allow_walkins: true, cancelled_at: null, created_at: iso(-6), updated_at: iso(-1),
   })
   put("lead_capture_forms", {
-    id: fx("ec", 1), brokerage_id: TENANT, agent_id: null, name: "Ask us about a home", slug: "larkhaven-ask", magnet_type: "contact", is_active: true, submission_count: 0,
+    id: fx("ec", 1), brokerage_id: TENANT, agent_id: null, name: "Ask us about a home", slug: "larkhaven-ask", magnet_type: "generic_form", is_active: true, submission_count: 0,
     fields: [
       { key: "name", label: "Full name", type: "text", required: true },
       { key: "email", label: "Email", type: "email", required: true },

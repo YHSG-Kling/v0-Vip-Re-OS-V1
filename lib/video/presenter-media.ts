@@ -23,8 +23,8 @@ export interface PresenterMedia {
   /** Whether we have ENOUGH to render a talking head (an actorId OR an avatar source). */
   canRender: boolean
   /** Set when a read this answer depends on was REFUSED (wave 159 Dec 23, lane MD2c — P2-b): the agent lookup, the avatar
-   *  asset or the voice profile. The other fields are then the best-effort answer from what COULD be read — "no avatar" there
-   *  may only mean "could not ask". A caller that decides on a missing avatar (the render door) reads this first. */
+   *  asset or the voice profile. No face is then answered (lane MD2d, P2-5 — never the profile photo in the asset's place), so
+   *  "no avatar" may only mean "could not ask": a caller that decides on a missing avatar reads this first and holds. */
   unreadable?: string
 }
 
@@ -73,6 +73,10 @@ export async function resolveAgentPresenterMedia(
     const expression = (["happy", "neutral", "surprise", "serious"].includes(exprRaw) ? exprRaw : undefined) as PresenterMedia["expression"]
 
     const unreadable = [assetErr && `the avatar asset could not be read: ${assetErr.message}`, profileErr && `the voice profile could not be read: ${profileErr.message}`].filter(Boolean).join("; ")
+    // NO FALL-THROUGH ON A REFUSED READ (lane MD2d, P2-5): with the asset read refused, the "best-effort" answer was the PROFILE
+    // photo — another face than the default twin a caller that ignores `unreadable` would then render. A refused read answers no
+    // face at all (canRender false, `unreadable` said); a caller that decides on a missing face reads `unreadable` first and holds.
+    if (unreadable) return { ...NONE, voiceId, expression, unreadable }
     return {
       actorId,
       avatarImageUrl,

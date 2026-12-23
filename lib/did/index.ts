@@ -423,7 +423,8 @@ export async function generateVideo(
   // status==="error" branch every caller here has) handles it correctly.
   if (avatarSrc.sourceUrl) {
     const { requireConsentForVideoAvatarSource } = await import("./avatar-consent-gate")
-    const consentCheck = await requireConsentForVideoAvatarSource(svc, agentRecordId, avatarSrc.sourceUrl, { speakerNamed: !!input.agentUserId })
+    // The tenant too (lane MD2d, P0-2): a photo that is ANY agent of this tenant's stored face needs THAT agent's standing consent.
+    const consentCheck = await requireConsentForVideoAvatarSource(svc, agentRecordId, avatarSrc.sourceUrl, { speakerNamed: !!input.agentUserId, tenantId: input.brokerageId || null })
     if (!consentCheck.ok) {
       return { videoId: "", videoUrl: null, status: "error", note: consentCheck.refusal.message }
     }

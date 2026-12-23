@@ -277,9 +277,23 @@ export function stagedLikenessOf(props: unknown): StagedLikeness {
   }
 }
 
-/** PURE. A photo / video url without its query (a signed token) or fragment — how a clip's recorded source is written and
- *  compared against the agent's avatar records (lane MD2c, P2-d). */
+/** The query parameters that SIGN or EXPIRE a media link rather than name the media (lane MD2d, P2-2): Supabase storage's
+ *  `token`, AWS SigV4 `X-Amz-*`, Google `X-Goog-*`, CloudFront `Expires` / `Signature` / `Key-Pair-Id` / `Policy`, and an Azure
+ *  SAS (`sv`, `se`, `sp`, `sr`, `st`, `spr`, `sig`, `sk*`). Compared case-insensitively. */
+const SIGNING_QUERY_PARAM = /^(token|x-amz-.+|x-goog-.+|expires|signature|key-pair-id|policy|sig|sv|se|sp|sr|st|spr|sk[a-z]*)$/i
+
+/** PURE. A photo / video url without its SIGNING query parameters or fragment — how a clip's recorded source is written and
+ *  compared against the agent's avatar records (lane MD2c, P2-d). A parameter that NAMES the media (`…/photo?id=A`) is kept,
+ *  sorted, so `?id=A` and `?id=B` stay two photos (lane MD2d, P2-2: the whole query used to be dropped, so they collided and a
+ *  withdrawal of one cancelled renders of the other). A hosted bucket path has no naming query and reads as before. */
 export function bareMediaUrl(u: string | null | undefined): string | null {
-  const s = (u ?? "").trim().split(/[?#]/)[0]
-  return s ? s : null
+  const raw = (u ?? "").trim().split("#")[0]
+  const q = raw.indexOf("?")
+  const base = q < 0 ? raw : raw.slice(0, q)
+  if (!base) return null
+  if (q < 0) return base
+  const kept = raw.slice(q + 1).split("&").filter((kv) => kv.length > 0)
+    .filter((kv) => { let k = kv.split("=")[0]; try { k = decodeURIComponent(k) } catch { /* the raw name is compared */ } return !SIGNING_QUERY_PARAM.test(k) })
+    .sort()
+  return kept.length ? `${base}?${kept.join("&")}` : base
 }

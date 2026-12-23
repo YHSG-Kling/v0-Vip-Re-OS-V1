@@ -212,7 +212,7 @@ async function main() {
       live?.ownVoice === true && /Your cloned voice — your spoken consent was recorded Nov 2, 2026\./.test(live?.label ?? ""), live)
     const page = code("app/dashboard/settings/twin-studio/page.tsx")
     check("C2 POSITIVE (RED AT BASE) — the page reads listMyTwins' refusal (error: twinsError), hands it down, and prints the Now: sentence from the same twins (null when the read was refused)",
-      /\{\s*twins,\s*error:\s*twinsError\s*\}/.test(page) && /twinsError=\{data\.twinsError\}/.test(page) && /twinVoiceNow\(\s*data\.twinsError\s*\?\s*null\s*:\s*data\.twins\s*\)/.test(page))
+      /\{\s*twins,\s*error:\s*twinsError(?:,\s*onCamera)?\s*\}/.test(page) /* + onCamera: lane MD2d (P2-3), the same listMyTwins answer */ && /twinsError=\{data\.twinsError\}/.test(page) && /twinVoiceNow\(\s*data\.twinsError\s*\?\s*null\s*:\s*data\.twins\s*\)/.test(page))
     const C = await load("app/dashboard/settings/twin-studio/twin-studio-client.tsx")
     const CT = await load("lib/did/contract.ts")
     const Client = C.TwinStudioClient

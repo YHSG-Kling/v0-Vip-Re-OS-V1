@@ -211,6 +211,10 @@ function brainWorld(o: { voice?: string; consents?: Row[]; embedMeta?: Row; refu
       { id: LS_SIMLI, brokerage_id: T1, agent_id: AGENT, contact_id: null, surface: "embed", provider: "simli", status: "active", started_at: at(-3), last_seen_at: at(0), metadata: {} },
     ],
     agent_voice_consents: o.consents ?? [consent({ id: "fg-1", face: FACE })],
+    // The agent's ON-CAMERA consent, standing (lane MD2d, P1-1): every D-ID avatar of an agent is minted under it
+    // (app/api/did/create-avatar), and a SIMLI face now needs it to stand on every turn (decideLiveAgentSpeech
+    // requireOnCameraConsent) — the realistic world for an agent with a twin. Its withdrawal / absence is test:wave159-md2 §N's.
+    agent_did_consents: [{ id: "dc-zb", agent_id: AGENT, did_consent_id: "SIMULATED-did-consent-zb", consent_text: "SIMULATED", status: "verified", verified_at: at(-60), language: "en", source_url: null, revoked_at: null, revoked_by_user_id: null }],
     vendor_usage_tracking: [], ai_identity_profiles: [], ai_isa_settings: [], usage_logs: [],
   }, o.refuse ? { refuse: o.refuse } : {})
 }

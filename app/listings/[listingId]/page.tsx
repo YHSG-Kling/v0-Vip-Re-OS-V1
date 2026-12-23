@@ -10,6 +10,7 @@ import { PublicShowingForm } from "./public-showing-form"
 import { OutsideAgentShowingForm } from "./outside-agent-showing-form"
 import { PublicInfoForm } from "./public-info-form"
 import { LandingVideo } from "@/app/components/public-site/LandingVideo"
+import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -54,13 +55,18 @@ async function publicAddressDisplay(listing: { id?: string | null; brokerage_id?
  *  list is gone; both reads below still pair it with `deleted_at IS NULL` (an archived listing is never public). */
 const PUBLIC_LISTING_STATUSES = publiclyVisibleListingStatuses()
 
+/** A read that failed, as opposed to one that found nothing. 22P02 is the address not being a listing id at all. */
+function listingReadFailed(error: { code?: string; message: string } | null): boolean {
+  return !!error && error.code !== "22P02"
+}
+
 // ─── Metadata ────────────────────────────────────────────────────────────────
 
 export async function generateMetadata({ params }: ListingPageProps): Promise<Metadata> {
   const { listingId } = await params
   const service = createServiceClient()
 
-  const { data: listing } = await service
+  const { data: listing, error: listingError } = await service
     .from("listings")
     .select("id, brokerage_id, status, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, description:public_remarks")
     .eq("id", listingId)
@@ -68,6 +74,9 @@ export async function generateMetadata({ params }: ListingPageProps): Promise<Me
     .is("deleted_at", null)
     .maybeSingle()
 
+  if (listingReadFailed(listingError)) {
+    return { title: "Listing temporarily unavailable", robots: { index: false } }
+  }
   if (!listing) {
     return { title: "Listing Not Found" }
   }
@@ -124,8 +133,18 @@ export default async function PublicListingPage({ params }: ListingPageProps) {
     .is("deleted_at", null)
     .maybeSingle()
 
-  if (listingError) console.error("[listings/public] listing read refused:", listingError.message)
-  if (listingError || !listing) {
+  // NOT FOUND ONLY WHEN THE ROW IS CONFIRMED ABSENT (wave 159 round QZ, lane SC3b): a refused read was a 404, which told
+  // the person holding a printed QR code the home no longer exists. It now says try again, and prints nothing of the row.
+  if (listingReadFailed(listingError)) {
+    console.error("[listings/public] listing read refused:", listingError!.message)
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-white p-6">
+        <SurfaceState kind="error" title="This listing could not be loaded" detail="The problem is on our side. Please try again in a moment."
+          next={{ label: "Try again", href: `/listings/${encodeURIComponent(listingId)}` }} />
+      </main>
+    )
+  }
+  if (!listing) {
     notFound()
   }
 

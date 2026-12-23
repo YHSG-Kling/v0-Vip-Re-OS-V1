@@ -629,7 +629,8 @@ export async function executeWorkflow(workflowId: string, contextData: any) {
       case "create_task":
         // contextData is the CALLER's: the tenant is proven from the session before the service client touches it (§4).
         const gate = await requireCaller()
-        if (!gate.ok || gate.brokerageId !== contextData.brokerageId) {
+        // The payload's brokerage is a CLAIM, decided by the one survivor (lib/platform/acting-context.ts decideClaimedTenant).
+        if (!gate.ok || !decideClaimedTenant({ actingBrokerageId: gate.brokerageId, claimedBrokerageId: contextData.brokerageId }).ok) {
           outcomes.push({ type: "create_task", status: "refused", detail: gate.ok ? "not your brokerage" : gate.error })
           break
         }
