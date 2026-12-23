@@ -471,7 +471,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | lead acquisition | /open-house/[eventId]/signin `/open-house/[eventId]/signin` | `app/open-house/[eventId]/signin/page.tsx` | app/actions/seller-open-house.ts (getOpenHouseEventPublic) · fetch /api/open-house/attend | BUILT |
 | lead acquisition | /open-house/feedback/[attendeeId] `/open-house/feedback/[attendeeId]` | `app/open-house/feedback/[attendeeId]/page.tsx` | app/actions/open-house-automation.ts (submitFeedback) · lib/platform/product-brand.ts | BUILT |
 | lead acquisition | /qr/[slug] `/qr/[slug]` | `app/qr/[slug]/page.tsx` | fetch /api/qr/submit · lib/marketing/qr-governance.ts | BUILT |
-| listings | /listing/[slug] `/listing/[slug]` | `app/listing/[slug]/page.tsx` | app/actions/listing-landing.ts (getListingBySlug, getLandingPageBySlug, incrementLandingPageViews, …) · app/actions/calculators.ts (calculatePropertyPayment) | BUILT |
+| listings | /listing/[slug] `/listing/[slug]` | `app/listing/[slug]/page.tsx` | app/actions/listing-landing.ts (getLandingPageBySlug) · lib/listings/listing-slug.ts | BUILT |
 | portals · dashboards · login · onboarding | /auth/error `/auth/error` | `app/auth/error/page.tsx` | — | STATIC |
 | portals · dashboards · login · onboarding | /auth/login `/auth/login` | `app/auth/login/page.tsx` | app/actions/demo-auth.ts (demoSignIn, getDemoUsers) · lib/platform/product-brand.ts | BUILT |
 | portals · dashboards · login · onboarding | /auth/reset-password-confirm `/auth/reset-password-confirm` | `app/auth/reset-password-confirm/page.tsx` | lib/platform/product-brand.ts | BUILT |

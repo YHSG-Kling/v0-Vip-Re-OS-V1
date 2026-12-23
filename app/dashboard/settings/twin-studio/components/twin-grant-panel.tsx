@@ -134,7 +134,7 @@ function describeTerms(v: TwinGrantVocabulary, t: NonNullable<Twin["likenessGran
  * WHAT IT SAYS STOPS (lane MD2d, P1-2) is what the server stops: the photos and videos, the avatars made from them (refused at the
  * one face judgment, resolveLikenessOwnership, on the server), their queued renders and their open live sessions.
  */
-function OnCameraConsentControl({ faceConsent, faceConsentWithdrawnAt }: { faceConsent?: Twin["faceConsent"]; faceConsentWithdrawnAt?: string | null }) {
+function OnCameraConsentControl({ faceConsent, faceConsentWithdrawnAt, withdrawnBySelf }: { faceConsent?: Twin["faceConsent"]; faceConsentWithdrawnAt?: string | null; withdrawnBySelf?: boolean }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [confirming, setConfirming] = useState(false)
@@ -151,7 +151,7 @@ function OnCameraConsentControl({ faceConsent, faceConsentWithdrawnAt }: { faceC
   // WITHDRAWN ALREADY: what still used it can be ended again (a teardown that was partly refused is retried by a second press).
   if (withdrawnAt) return (
     <div className="flex items-center justify-between gap-2">
-      <span className="text-muted-foreground">On-camera consent withdrawn {new Date(withdrawnAt).toLocaleDateString()} — your photos, videos and the avatars made from them aren&apos;t used. Withdraw again to end anything that still used them.</span>
+      <span className="text-muted-foreground">{withdrawnBySelf ? "You withdrew your on-camera consent on" : "Your on-camera consent was withdrawn on"} {new Date(withdrawnAt).toLocaleDateString()} — your photos, videos and the avatars made from them aren&apos;t used. Withdraw again to end anything that still used them.</span>
       <button type="button" className="text-muted-foreground hover:text-foreground underline" disabled={pending} onClick={withdraw}>{pending ? "Ending what used it…" : "Withdraw again"}</button>
     </div>
   )
@@ -181,11 +181,11 @@ function OnCameraConsentControl({ faceConsent, faceConsentWithdrawnAt }: { faceC
 }
 
 /** Lane MD2d (P2-3): the on-camera consent control for an agent with NO twin card to carry it (a profile-photo presenter only). */
-export function OnCameraConsentStandalone({ onCamera }: { onCamera?: { state: "verified" | "withdrawn" | "missing" | "unknown"; withdrawnAt?: string } | null }) {
+export function OnCameraConsentStandalone({ onCamera }: { onCamera?: { state: "verified" | "withdrawn" | "missing" | "unknown"; withdrawnAt?: string; withdrawnBySelf?: boolean } | null }) {
   if (!onCamera || (onCamera.state !== "verified" && !(onCamera.state === "withdrawn" && onCamera.withdrawnAt))) return null
   return (
     <div className="rounded border px-2 py-1.5 text-xs space-y-1">
-      <OnCameraConsentControl faceConsent={onCamera.state === "verified" ? "verified" : "missing"} faceConsentWithdrawnAt={onCamera.withdrawnAt ?? null} />
+      <OnCameraConsentControl faceConsent={onCamera.state === "verified" ? "verified" : "missing"} faceConsentWithdrawnAt={onCamera.withdrawnAt ?? null} withdrawnBySelf={onCamera.withdrawnBySelf === true} />
     </div>
   )
 }
@@ -232,7 +232,7 @@ export function TwinGrantPanel({ twin, vocabulary: v }: { twin: Twin; vocabulary
         {granted && <button type="button" className="text-muted-foreground hover:text-foreground underline" disabled={pending} onClick={withdraw}>Withdraw</button>}
       </div>
       {granted && <p className="text-muted-foreground">{describeTerms(v, terms)}{receipt ? ` Receipt ${receipt.slice(0, 12)}.` : ""}</p>}
-      <OnCameraConsentControl faceConsent={twin.faceConsent} faceConsentWithdrawnAt={twin.faceConsentWithdrawnAt} />
+      <OnCameraConsentControl faceConsent={twin.faceConsent} faceConsentWithdrawnAt={twin.faceConsentWithdrawnAt} withdrawnBySelf={twin.faceConsentWithdrawnBySelf === true} />
       {notSwitchedOn && <p className="text-muted-foreground">Choosing channels, websites and audiences for your twin isn&apos;t switched on yet (a platform update is pending). Until then your twin is used only where it already was, and never on a website.</p>}
       {awaiting && <p>Staff recorded evidence for your twin. It isn&apos;t used on that basis — confirm the grant yourself below.</p>}
       {!notSwitchedOn && (

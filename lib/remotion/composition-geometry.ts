@@ -281,19 +281,29 @@ export function stagedLikenessOf(props: unknown): StagedLikeness {
  *  `token`, AWS SigV4 `X-Amz-*`, Google `X-Goog-*`, CloudFront `Expires` / `Signature` / `Key-Pair-Id` / `Policy`, and an Azure
  *  SAS (`sv`, `se`, `sp`, `sr`, `st`, `spr`, `sig`, `sk*`). Compared case-insensitively. */
 const SIGNING_QUERY_PARAM = /^(token|x-amz-.+|x-goog-.+|expires|signature|key-pair-id|policy|sig|sv|se|sp|sr|st|spr|sk[a-z]*)$/i
+/** The query parameters that only TRANSFORM the same media (lane MD2f): an image CDN's or Supabase storage render's size, quality,
+ *  fit, format, crop and pixel-ratio knobs (`width` / `height` / `w` / `h`, `quality` / `q`, `fit`, `format` / `fm`, `auto`, `dpr`,
+ *  `crop`, `resize`) and the storage render `transform` family (`transform`, `transform[…]`, `transform.…`). `?width=400` of a
+ *  headshot is that headshot — before, it read as another photo and a withdrawn face animated through a resize. The NAMING
+ *  parameters (`id` and the like) are kept, as MD2d did. Compared case-insensitively. */
+const TRANSFORM_QUERY_PARAM = /^(width|height|w|h|quality|q|fit|format|fm|auto|dpr|crop|resize|transform(?:\[.*\]|\..*)?)$/i
+/** Supabase storage serves the SAME object transformed under `/storage/v1/render/image/…` and as stored under `/storage/v1/object/…`. */
+const STORAGE_RENDER_PATH = /\/storage\/v1\/render\/image\//
 
 /** PURE. A photo / video url without its SIGNING query parameters or fragment — how a clip's recorded source is written and
  *  compared against the agent's avatar records (lane MD2c, P2-d). A parameter that NAMES the media (`…/photo?id=A`) is kept,
  *  sorted, so `?id=A` and `?id=B` stay two photos (lane MD2d, P2-2: the whole query used to be dropped, so they collided and a
- *  withdrawal of one cancelled renders of the other). A hosted bucket path has no naming query and reads as before. */
+ *  withdrawal of one cancelled renders of the other). A hosted bucket path has no naming query and reads as before. A TRANSFORM
+ *  parameter is dropped too, and a Supabase render path reads as its stored object path (lane MD2f): a resized copy of a face is
+ *  the same face. */
 export function bareMediaUrl(u: string | null | undefined): string | null {
   const raw = (u ?? "").trim().split("#")[0]
   const q = raw.indexOf("?")
-  const base = q < 0 ? raw : raw.slice(0, q)
+  const base = (q < 0 ? raw : raw.slice(0, q)).replace(STORAGE_RENDER_PATH, "/storage/v1/object/")
   if (!base) return null
   if (q < 0) return base
   const kept = raw.slice(q + 1).split("&").filter((kv) => kv.length > 0)
-    .filter((kv) => { let k = kv.split("=")[0]; try { k = decodeURIComponent(k) } catch { /* the raw name is compared */ } return !SIGNING_QUERY_PARAM.test(k) })
+    .filter((kv) => { let k = kv.split("=")[0]; try { k = decodeURIComponent(k) } catch { /* the raw name is compared */ } return !SIGNING_QUERY_PARAM.test(k) && !TRANSFORM_QUERY_PARAM.test(k) })
     .sort()
   return kept.length ? `${base}?${kept.join("&")}` : base
 }
