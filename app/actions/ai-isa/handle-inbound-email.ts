@@ -126,6 +126,12 @@ export async function processInboundEmail(params: {
   if (!leadForDnc) {
     return { success: false, responded: false, error: 'Lead not found' }
   }
+  // FAIL CLOSED (wave 159 Dec 23, after lane AL): a lead with no brokerage is no tenant's lead. The intent classifier, its
+  // instruction screen and the hold below all run only under a tenant, so a tenantless lead used to skip them and reach the reply
+  // model and the send. Leads belong to the brokerage (CLAUDE.md §5); nobody's lead is answered automatically.
+  if (!leadForDnc.brokerage_id) {
+    return { success: false, responded: false, error: 'This lead belongs to no brokerage, so nothing was sent. A person should read it.' }
+  }
   if (deskScope) {
     const { leadRowInScope } = await import('@/lib/auth/lead-visibility')
     if (!leadRowInScope(deskScope, leadForDnc as { brokerage_id: string | null; agent_id: string | null })) {
@@ -276,8 +282,18 @@ export async function processInboundEmail(params: {
         return { success: true, responded: false, reason: 'held_for_person:instructions_in_message' }
       }
     } catch (err) {
-      // Non-blocking: a classifier failure must never break the inbound reply path.
-      console.error('[handle-inbound-email] intent classifier failed:', err)
+      // WAVE 159 (lane AL follow-up): FAIL CLOSED. This catch used to log and fall through to the reply path, so a classifier that
+      // THREW (its screen included) let the reply model, the send and keyword qualification run on a message nobody had judged. A
+      // throw now holds the message for a person: the reason is written on the lead's activity, nothing below runs.
+      const why = err instanceof Error ? err.message : String(err)
+      console.error('[handle-inbound-email] intent classifier failed — held for a person:', why)
+      await sentinelWrite(supabase, supabase.from('activities').insert({
+        contact_id: null, entity_type: 'lead', entity_id: params.leadId, brokerage_id: leadForDnc.brokerage_id,
+        activity_type: 'ai_isa_inbound_nurture', title: 'Inbound reply — held for a person (the classifier failed)',
+        description: `The intent classifier failed on this reply (${why.slice(0, 300)}), so it was not answered, sent to or scored automatically. A person should read it.`,
+        status: 'completed', completed_at: new Date().toISOString(), created_at: new Date().toISOString(),
+      }), { table: 'activities', flow: 'isa_inbound_classifier_failed_hold', brokerageId: leadForDnc.brokerage_id, reason: "the hold's only trace — a loss is ledgered so a held reply is never invisible" })
+      return { success: true, responded: false, reason: 'held_for_person:classifier_failed' }
     }
   }
 

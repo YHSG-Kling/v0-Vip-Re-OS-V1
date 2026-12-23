@@ -215,8 +215,9 @@ export async function loadVoiceUsage(svc: any, brokerageId: string, month: strin
 export type TelephoneSender = { kind: "agent"; userId: string } | { kind: "team"; teamId: string } | { kind: "brokerage" }
 export type TelephonePurpose = "sms" | "voice"
 
-/** A tenant_phone_numbers row as the sender rule reads it. Every such row is held by the BROKERAGE account (BYO → subaccount →
- *  master); a connected agent / team account sends only from the one number recorded on its own connection. */
+/** A tenant_phone_numbers row as the sender rule reads it. The sender rule sends such a row only on the brokerage account it is
+ *  held by (typed BYO → subaccount → master); a connected agent / team / brokerage (Twilio Connect) account sends only from the
+ *  one number recorded on its own connection. */
 export interface TelephoneNumberRow {
   phone_number: string | null
   agent_user_id: string | null
@@ -271,6 +272,8 @@ export type TelephoneSenderDecision =
  *   · a seat that is not active gets NOTHING — no fallback;
  *   · an agent's own account is used only for that agent's own sends, from the number on its own connection;
  *   · a team account serves the team's active members only while the team lets it (delegate_to_members), never another team;
+ *   · a brokerage connected through Twilio Connect sends on that account from the number chosen on it — never a tenant line
+ *     (an account's credentials and a number are only ever paired when the number is verified to be in that account);
  *   · a brokerage number is chosen agent line → the agent's team line → the agent's office line → the brokerage main line;
  *     another agent's line, another team's line and another office's line are never borrowed (no `list[0]`);
  *   · a connected account that cannot be used (no number on it yet, no platform token) REFUSES rather than quietly sending
@@ -297,19 +300,32 @@ function chooseTelephoneSender(f: TelephoneSenderFacts): TelephoneSenderDecision
   const team = find(teamOwner)
   if (team && team.delegateToMembers) return viaConnection(team, "team_connection")
 
-  // 3. the brokerage account — which line?
+  // 3. the brokerage's OWN account, when it brought one — shared with its members only while the brokerage lets it.
+  const brokerageConn = f.connections.find((c) => c.owner.type === "brokerage") ?? null
+  if (brokerageConn && (!brokerageConn.delegateToMembers && s.kind !== "brokerage")) {
+    return { ok: false, reason: "no_account", message: "The brokerage's own Twilio account is not shared with its members. Nothing was sent or dialed." }
+  }
+  // Lane TR (PR #52 review, Dec 23): a brokerage CONNECTED through Twilio Connect sends like any other connection — that
+  // account's AccountSid with the platform token, from the ONE number verified IN that account when it was chosen. It used to
+  // fall through to the tenant lines below and pair one of them (bought in the managed subaccount) with the connected
+  // account's credentials: Twilio refuses a From that is not in the account, and the number the brokerage chose was never used.
+  // A member's own, team or office line is not taken onto that account: no tenant line can be shown to be IN it
+  // (tenant_phone_numbers records no account), so a delegated member sends from the number the brokerage chose on it.
+  if (brokerageConn?.method === "connect") return viaConnection(brokerageConn, "brokerage_connection")
+
+  // 4. a line HELD by the brokerage account (typed BYO → managed subaccount → master) — which line?
   const pick = pickTelephoneLine(f.numbers, {
     agentUserId: s.kind === "agent" ? s.userId : null,
     teamId: s.kind === "team" ? s.teamId : s.kind === "agent" ? f.teamId : null,
     locationId: s.kind === "agent" ? f.locationId : null,
   })
   if (!pick?.phone_number) return { ok: false, reason: "no_number", message: "There is no Telephone line this sender may use. Nothing was sent or dialed." }
-
-  const brokerageConn = f.connections.find((c) => c.owner.type === "brokerage") ?? null
-  if (brokerageConn && (!brokerageConn.delegateToMembers && s.kind !== "brokerage")) {
-    return { ok: false, reason: "no_account", message: "The brokerage's own Twilio account is not shared with its members. Nothing was sent or dialed." }
-  }
   if (!f.brokerageCreds) return { ok: false, reason: "no_account", message: "The brokerage's Telephone account is not configured. Nothing was sent or dialed." }
+  // NEVER MIXED: a Twilio Connect account's credentials never carry a tenant line (and a tenant line never a connection's
+  // number — that pairing exists only in viaConnection). Reached only if the facts disagree with themselves; refused.
+  if (f.brokerageCreds.method === "connect") {
+    return { ok: false, reason: "connection_unusable", message: "The brokerage's connected Twilio account cannot send from a line held elsewhere. Nothing was sent or dialed." }
+  }
   const tier = f.brokerageCreds.tier
   return {
     ok: true, rung: tier === "byo" ? "brokerage_connection" : "brokerage_account", creds: f.brokerageCreds, fromNumber: pick.phone_number,
@@ -319,10 +335,12 @@ function chooseTelephoneSender(f: TelephoneSenderFacts): TelephoneSenderDecision
 }
 
 /** The texting-registration state that governs one decision: a connected account by the status recorded on its connection
- *  (synced from the carrier through syncConnectionRegistration, below), a brokerage-held number by the
- *  brokerage's 'twilio_a2p' state. Read errors are answered "pending" — never "approved". */
+ *  (synced from the carrier through syncConnectionRegistration, below — the campaign of the Messaging Service that holds the
+ *  connection's number), a brokerage-held number by the brokerage's 'twilio_a2p' state. A brokerage connected through Twilio
+ *  Connect is a connected account (lane TR): its chosen number is judged by its own account's campaign, never by a campaign
+ *  filed for the tenant lines. Read errors are answered "pending" — never "approved". */
 async function registrationOf(svc: any, brokerageId: string, d: Extract<TelephoneSenderDecision, { ok: true }>, connections: TelephoneConnection[]): Promise<TelephoneRegistrationStatus> {
-  if (d.rung === "own_connection" || d.rung === "team_connection") {
+  if (d.rung === "own_connection" || d.rung === "team_connection" || d.creds.method === "connect") {
     return connections.find((c) => c.id === d.connectionId)?.registration ?? "pending"
   }
   try {
@@ -687,17 +705,63 @@ export async function chooseConnectionNumber(svc: any, input: { brokerageId: str
   return { ok: true, fromNumber: e164 }
 }
 
+/** Why a connection's registration reads as it does — recorded beside the word (config.registration.reason). */
+type ConnectionRegistrationReason =
+  | "no_sending_number"              // no number chosen on the connection yet — nothing to judge
+  | "number_on_no_messaging_service" // the chosen number is in none of the account's Messaging Services
+  | "no_campaign_on_number_service"  // the number's Messaging Service has no 10DLC (Usa2p) campaign
+  | "campaign_status"                // the word is the carrier's status of the campaign on the number's Messaging Service
+
+const TWILIO_LIST_MAX_PAGES = 20
+
+/** Every item of one Twilio list, following `meta.next_page_url` on the same host. Any page that fails fails the whole read. */
+async function readTwilioList(transport: TwilioTransport, creds: { accountSid: string; authToken: string }, base: string, firstPath: string, key: string): Promise<{ ok: true; items: any[] } | { ok: false; error: string }> {
+  const items: any[] = []
+  let path: string | null = firstPath
+  for (let page = 0; path; page++) {
+    if (page >= TWILIO_LIST_MAX_PAGES) return { ok: false, error: `more than ${TWILIO_LIST_MAX_PAGES} pages` }
+    const res = await transport<any>({ creds, baseUrl: base, path, method: "GET" })
+    if (!res.ok) return { ok: false, error: String(res.error ?? res.status ?? "no answer") }
+    const list = (res.data as any)?.[key]
+    if (Array.isArray(list)) items.push(...list)
+    const next = (res.data as any)?.meta?.next_page_url
+    if (!next) break
+    let u: URL
+    try { u = new URL(String(next)) } catch { return { ok: false, error: "an unreadable next page" } }
+    if (u.origin !== base) return { ok: false, error: "a next page on another host" }
+    path = u.pathname + u.search
+  }
+  return { ok: true, items }
+}
+
 /**
- * Read the connected account's OWN texting registration from Twilio (its Messaging Services' Usa2p campaigns) and record the
- * vocabulary word on the connection. Only the carrier's status moves it; a read that fails leaves it as it was and says so.
+ * Read the connected account's OWN texting registration from Twilio and record the vocabulary word on the connection. Only the
+ * carrier's status moves it; a read that fails leaves it as it was and says so.
  * Injected transport (lib/voice/a2p-registration.ts TwilioTransport) — the proof drives it with a simulated Twilio.
+ *
+ * Lane TR (PR #52 review, Dec 23): ONLY the campaign of the Messaging Service that HOLDS the connection's chosen number counts
+ * (GET /v1/Services/{ServiceSid}/PhoneNumbers — Twilio's Messaging Service PhoneNumber list: phone_numbers[].phone_number in
+ * E.164, phone_numbers[].sid the number's PN SID). This used to take the best campaign across EVERY service of the account, so an
+ * approved campaign on service A marked the connection approved while its number sat on an unapproved service B, or on none,
+ * and texts left from a number no carrier had cleared. No number chosen, or a number on no service → "pending", reason recorded.
  */
-export async function syncConnectionRegistration(svc: any, input: { brokerageId: string; owner: TelephoneOwner }, deps: { transport?: TwilioTransport; platformToken?: string | null; now?: Date } = {}): Promise<{ ok: true; registration: TelephoneRegistrationStatus } | { ok: false; error: string }> {
+export async function syncConnectionRegistration(svc: any, input: { brokerageId: string; owner: TelephoneOwner }, deps: { transport?: TwilioTransport; platformToken?: string | null; now?: Date } = {}): Promise<{ ok: true; registration: TelephoneRegistrationStatus; reason: ConnectionRegistrationReason } | { ok: false; error: string }> {
   const { data: row, error } = await svc.from("platform_credentials").select("id, platform, account_id, owner_type, owner_id, agent_user_id, brokerage_id, config, is_active")
     .eq("owner_type", input.owner.type).eq("owner_id", input.owner.id).eq("platform", "twilio_byo").eq("brokerage_id", input.brokerageId).eq("is_active", true).maybeSingle()
   if (error) return { ok: false, error: error.message }
   const conn = telephoneConnectionOfRow(row)
   if (!conn || conn.method !== "connect") return { ok: false, error: "There is no connected Twilio account here." }
+  const cfg = row.config ?? {}
+  const record = async (status: TelephoneRegistrationStatus, reason: ConnectionRegistrationReason): Promise<{ ok: true; registration: TelephoneRegistrationStatus; reason: ConnectionRegistrationReason } | { ok: false; error: string }> => {
+    const { data: upd, error: uErr } = await svc.from("platform_credentials")
+      .update({ config: { ...cfg, registration: { status, reason, checked_at: (deps.now ?? new Date()).toISOString() } } })
+      .eq("id", row.id).eq("is_active", true).select("id")
+    if (uErr) return { ok: false, error: uErr.message }
+    if (!Array.isArray(upd) || upd.length !== 1) return { ok: false, error: "The registration was not saved (no row matched)." }
+    return { ok: true, registration: status, reason }
+  }
+  // Nothing to judge until a number is chosen — and no campaign elsewhere in the account can stand in for one.
+  if (!conn.fromNumber) return record("pending", "no_sending_number")
   const token = deps.platformToken !== undefined ? deps.platformToken : process.env.TWILIO_AUTH_TOKEN ?? null
   if (!token) return { ok: false, error: TWILIO_CONNECT_NOT_SET_UP }
   const transport = deps.transport ?? (async (req) => {
@@ -706,26 +770,30 @@ export async function syncConnectionRegistration(svc: any, input: { brokerageId:
   }) as TwilioTransport
   const creds = { accountSid: conn.accountSid, authToken: token }
   const base = "https://messaging.twilio.com"
-  const svcs = await transport<any>({ creds, baseUrl: base, path: "/v1/Services?PageSize=50", method: "GET" })
-  if (!svcs.ok) return { ok: false, error: `Twilio did not answer (${svcs.error ?? svcs.status ?? "no answer"}); the registration was left as it was.` }
-  let best: TelephoneRegistrationStatus = "pending"
-  const rank: Record<TelephoneRegistrationStatus, number> = { pending: 0, rejected: 1, registered: 2, approved: 3 }
-  for (const s of ((svcs.data?.services ?? []) as any[])) {
+  const unanswered = (why: string) => ({ ok: false as const, error: `Twilio did not answer (${why}); the registration was left as it was.` })
+  const svcs = await readTwilioList(transport, creds, base, "/v1/Services?PageSize=50", "services")
+  if (!svcs.ok) return unanswered(svcs.error)
+  // Which of the account's Messaging Services hold the chosen number (by its E.164, or the PN SID verified when it was chosen).
+  const fromSid = typeof cfg.from_number_sid === "string" && cfg.from_number_sid ? cfg.from_number_sid : null
+  const holding: string[] = []
+  for (const s of svcs.items) {
     if (!s?.sid) continue
-    const camp = await transport<any>({ creds, baseUrl: base, path: `/v1/Services/${s.sid}/Compliance/Usa2p`, method: "GET" })
-    if (!camp.ok) return { ok: false, error: `Twilio did not answer (${camp.error ?? camp.status ?? "no answer"}); the registration was left as it was.` }
+    const nums = await readTwilioList(transport, creds, base, `/v1/Services/${encodeURIComponent(String(s.sid))}/PhoneNumbers`, "phone_numbers")
+    if (!nums.ok) return unanswered(nums.error)
+    if (nums.items.some((n) => n && (String(n.phone_number ?? "") === conn.fromNumber || (!!fromSid && n.sid === fromSid)))) holding.push(String(s.sid))
+  }
+  if (!holding.length) return record("pending", "number_on_no_messaging_service")
+  let best: TelephoneRegistrationStatus | null = null
+  const rank: Record<TelephoneRegistrationStatus, number> = { pending: 0, rejected: 1, registered: 2, approved: 3 }
+  for (const sid of holding) {
+    const camp = await transport<any>({ creds, baseUrl: base, path: `/v1/Services/${encodeURIComponent(sid)}/Compliance/Usa2p`, method: "GET" })
+    if (!camp.ok) return unanswered(String(camp.error ?? camp.status ?? "no answer"))
     for (const c of ((camp.data?.compliance ?? []) as any[])) {
       const word = registrationFromCampaignStatus(c?.campaign_status, true)
-      if (rank[word] > rank[best]) best = word
+      if (best === null || rank[word] > rank[best]) best = word
     }
   }
-  const cfg = row.config ?? {}
-  const { data: upd, error: uErr } = await svc.from("platform_credentials")
-    .update({ config: { ...cfg, registration: { status: best, checked_at: (deps.now ?? new Date()).toISOString() } } })
-    .eq("id", row.id).eq("is_active", true).select("id")
-  if (uErr) return { ok: false, error: uErr.message }
-  if (!Array.isArray(upd) || upd.length !== 1) return { ok: false, error: "The registration was not saved (no row matched)." }
-  return { ok: true, registration: best }
+  return best === null ? record("pending", "no_campaign_on_number_service") : record(best, "campaign_status")
 }
 
 // ── THE AUTHORIZE STEP (the integrations OAuth door, app/api/integrations/oauth/[provider]/route.ts, slot TWILIO_CONNECT_PROVIDER,

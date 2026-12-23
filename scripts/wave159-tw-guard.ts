@@ -20,6 +20,13 @@
  *          (POSITIVE CONTROL: the old `list.find(own) ?? list.find(!agent) ?? list[0]` rule DID hand out another team's line).
  *   TR-S2  no text before approval: pending / registered / rejected → held (status said), approved → sent; the real SMS
  *          resolver throws rather than falling to the platform's env number; calls are unaffected.
+ *   TR-C   (lane TR, PR #52 review) a brokerage connected through Twilio Connect sends on THAT account from the number chosen
+ *          on it — for itself and its delegated members — never a managed tenant line on the connected credentials; not shared →
+ *          members refused; no number / no platform token → refused; its texts wait on ITS account's registration; managed-only
+ *          and typed-token tenants unchanged; every sender × state is checked by a mix finder (POSITIVE CONTROL: it flags a mix).
+ *   TR-R   (lane TR, PR #52 review) a connection's registration is the campaign of the Messaging Service that HOLDS its chosen
+ *          number (approved elsewhere ≠ approved); no number or a number on no service → pending with the reason; a failed read
+ *          (any list, any page, a next page off messaging.twilio.com) leaves it as it was.
  *   TR-P1  the Deauthorize callback: a body naming a different AccountSid than the signed one → 403, nothing revoked; a wrong
  *          token, another Connect App, Connect unconfigured → 403; the correctly signed POST (and GET) revokes.
  *   TR-02  a revoked account is never sent on again: the agent falls to the brokerage's managed line only while the brokerage
@@ -150,7 +157,9 @@ const U = { A: "ua000000-0000-4000-8000-00000000000a", B: "ub000000-0000-4000-80
 const AGENT = { A: "aa000000-0000-4000-8000-00000000000a", B: "ab000000-0000-4000-8000-00000000000b", C: "ac000000-0000-4000-8000-00000000000c" }
 const TEAM1 = "t1000000-0000-4000-8000-000000000001", TEAM2 = "t2000000-0000-4000-8000-000000000002"
 const AC_A = "AC" + "a".repeat(32), AC_B = "AC" + "b".repeat(32), AC_T = "AC" + "d".repeat(32), AC_SUB1 = "AC" + "1".repeat(32), AC_SUB2 = "AC" + "2".repeat(32)
-const NUM = { A_OWN_CONN: "+15125550101", A_LINE: "+13055550111", MAIN: "+13055550100", T1: "+13055550121", T2: "+13055550122", B2_MAIN: "+14155550100" }
+/** Lane TR: the account the BROKERAGE connected through Twilio Connect, and the number it chose on that account. */
+const AC_BRK = "AC" + "7".repeat(32)
+const NUM = { A_OWN_CONN: "+15125550101", A_LINE: "+13055550111", MAIN: "+13055550100", T1: "+13055550121", T2: "+13055550122", B2_MAIN: "+14155550100", BRK_CONN: "+13055550190" }
 
 function seed(over: { plan?: string; a2p?: Row | null; subaccount?: boolean } = {}): MemClient {
   const users = [
@@ -481,11 +490,15 @@ async function main() {
     delete process.env.TWILIO_ACCOUNT_SID; delete process.env.TWILIO_PHONE_NUMBER
 
     // The registration word comes from the carrier's own status (injected Twilio transport; Usa2p list per Messaging Service).
+    // PIN MOVED (lane TR, Dec 23): only the campaign of the Messaging Service that HOLDS the connection's number counts, so this
+    // simulated account now lists A's number on its one service (GET /v1/Services/{sid}/PhoneNumbers). The old shape — the
+    // number on no service — is kept below (TR-R4 REGRESSION CONTROL) and must now read 'pending', never the service's word.
     const calls: string[] = []
     const transport = (camp: string | null, failAt: string | null = null) => async (req: any) => {
       calls.push(req.path)
       if (failAt && req.path.includes(failAt)) return { ok: false, status: 503, data: null, error: "SIMULATED outage" }
       if (req.path.startsWith("/v1/Services?")) return { ok: true, status: 200, data: { services: [{ sid: "MG" + "0".repeat(32) }] }, error: null }
+      if (req.path.endsWith("/PhoneNumbers")) return { ok: true, status: 200, data: { phone_numbers: [{ sid: "PN" + "a".repeat(32), phone_number: NUM.A_OWN_CONN }], meta: { next_page_url: null } }, error: null }
       return { ok: true, status: 200, data: { compliance: camp ? [{ campaign_status: camp }] : [] }, error: null }
     }
     const memS = seed(); G.__TW.mem = memS
@@ -501,6 +514,216 @@ async function main() {
     const fail = await TC.syncConnectionRegistration(memS, { brokerageId: B1, owner: { type: "agent", id: U.A } }, { transport: transport("FAILED", "/Compliance/"), platformToken: PLATFORM_TOKEN })
     check("TR-S2 NEGATIVE a carrier read that fails leaves the registration AS IT WAS (never guessed approved, never downgraded on an outage)",
       fail?.ok === false && byoRows(memS).find((r) => r.owner_id === U.A)?.config?.registration?.status === before && before === "approved", { fail, before })
+  }
+
+  // ═══ TR-C · LANE TR (PR #52 review, Dec 23) · A BROKERAGE CONNECTED THROUGH TWILIO CONNECT ════════════════════════════
+  // The brokerage rung used to pick a TENANT line (bought in the managed subaccount) and send it with the brokerage account's
+  // credentials — which, for a Connect brokerage, are the CONNECTED AccountSid with the platform token. Twilio refuses a From
+  // that is not in the account, and the number the brokerage chose on its own account was never used. Every case below is
+  // driven through resolveTelephoneSender (and the real SMS resolver) on the in-memory database.
+  const BRK = { type: "brokerage", id: B1 }
+  const BRK_PN = "PN" + "7".repeat(32)
+  const brkReader = { findNumber: async (creds: any, e164: string) => ({ ok: true, status: 200, data: creds.accountSid === AC_BRK && e164 === NUM.BRK_CONN ? { sid: BRK_PN } : null, error: null }) }
+  /** The brokerage admin connects the brokerage's own account; optionally chooses its number (verified IN that account). */
+  const connectBrokerage = async (mem: MemClient, opts: { chooseNumber?: boolean; registration?: string; delegate?: boolean } = {}) => {
+    const connected = await connectVia(mem, ACTOR.ADMIN, BRK, AC_BRK)
+    const chosen = opts.chooseNumber === false ? null : await TC.chooseConnectionNumber(mem, { brokerageId: B1, owner: BRK, e164: NUM.BRK_CONN }, { reader: brkReader, platformToken: PLATFORM_TOKEN })
+    const row = byoRows(mem).find((r) => r.owner_type === "brokerage" && r.owner_id === B1)
+    if (row) row.config = { ...row.config, registration: { status: opts.registration ?? "approved", checked_at: null }, ...(opts.delegate === false ? { delegate_to_members: false } : {}) }
+    return { connected, chosen, row }
+  }
+  const MANAGED_LINES = [NUM.A_LINE, NUM.MAIN, NUM.T1, NUM.T2]
+  /** THE MIX FINDER: an account's credentials paired with a number that is not on that account. A connected (Connect) account is
+   *  paired ONLY with the number chosen on it; a managed line ONLY with the managed (or typed) account that holds it. */
+  const mixOf = (r: any): string | null => {
+    if (!r?.ok) return null
+    const sid = r.creds?.accountSid, from = r.fromNumber
+    if (sid === AC_BRK && from !== NUM.BRK_CONN) return `connected brokerage account ${String(sid).slice(-4)} with ${from}`
+    if (from === NUM.BRK_CONN && sid !== AC_BRK) return `the connected brokerage number with account ${String(sid).slice(-4)}`
+    if (MANAGED_LINES.includes(from) && r.creds?.method === "connect") return `a managed line ${from} with Connect credentials`
+    return null
+  }
+  const SENDERS: Array<[string, any]> = [["brokerage", { kind: "brokerage" }], ["agent A", { kind: "agent", userId: U.A }], ["agent B", { kind: "agent", userId: U.B }], ["agent C", { kind: "agent", userId: U.C }], ["team One", { kind: "team", teamId: TEAM1 }], ["team Two", { kind: "team", teamId: TEAM2 }]]
+
+  section("TR-C (lane TR) · a brokerage connected through Twilio Connect sends on ITS account from the number chosen ON it — never a managed line")
+  {
+    const mem = seed(); G.__TW.mem = mem
+    const { connected, chosen, row } = await connectBrokerage(mem)
+    check("TR-C SETUP the brokerage admin connects the brokerage's own account (Connect) and chooses a number verified to be IN it",
+      connected?.outcome === "connected" && chosen?.ok === true && row?.account_id === AC_BRK && row?.config?.from_number === NUM.BRK_CONN && row?.config?.from_number_sid === BRK_PN, { connected, chosen })
+    const b = await TT.resolveTelephoneSender(mem, { brokerageId: B1, sender: { kind: "brokerage" }, purpose: "voice" })
+    check("TR-C1 POSITIVE (RED AT BASE) the brokerage → brokerage_connection: the CONNECTED AccountSid with the platform token, from the number chosen ON that account, payer the connected account — not a tenant line from the managed subaccount",
+      b?.ok === true && b.rung === "brokerage_connection" && b.creds.accountSid === AC_BRK && b.creds.authToken === PLATFORM_TOKEN && b.creds.method === "connect"
+        && b.fromNumber === NUM.BRK_CONN && b.account.payer === "connected_account" && b.account.owner?.type === "brokerage" && b.connectionId === row?.id, b)
+    const members: Record<string, any> = {}
+    for (const [label, who] of [["A", U.A], ["B", U.B], ["C", U.C]] as const) members[label] = await TT.resolveTelephoneSender(mem, { brokerageId: B1, sender: { kind: "agent", userId: who }, purpose: "voice" })
+    check("TR-C1 POSITIVE (RED AT BASE) delegated members — A (its own managed line), B (team One's line), C (neither) — send on the brokerage's connected account from ITS chosen number; none of the managed lines rides those credentials",
+      Object.values(members).every((m: any) => m?.ok === true && m.rung === "brokerage_connection" && m.creds.accountSid === AC_BRK && m.fromNumber === NUM.BRK_CONN && !MANAGED_LINES.includes(m.fromNumber)),
+      Object.fromEntries(Object.entries(members).map(([k, m]: [string, any]) => [k, m?.ok ? { rung: m.rung, sid4: String(m.creds?.accountSid).slice(-4), from: m.fromNumber } : m])))
+    G.__TW.mem = mem
+    const sms = await settle(() => SMS.resolveSMSProviderForActor({ brokerageId: B1 }))
+    check("TR-C1 POSITIVE (the real SMS resolver, RED AT BASE) the brokerage's text goes from its chosen number on its connected account (approved there) — not a managed line, not the env fallback",
+      (sms.value as any)?.credentials?.apiKey === AC_BRK && (sms.value as any)?.credentials?.fromNumber === NUM.BRK_CONN && (sms.value as any)?.isEnvFallback === false,
+      { from: (sms.value as any)?.credentials?.fromNumber, sid4: String((sms.value as any)?.credentials?.apiKey ?? "").slice(-4), threw: sms.threw })
+
+    // The governing registration is the CONNECTED account's — the tenant lines' VERIFIED 10DLC campaign (twilio_a2p) does not
+    // clear a number on another account.
+    const memP = seed(); G.__TW.mem = memP
+    await connectBrokerage(memP, { registration: "pending" })
+    const held = await TT.resolveTelephoneSender(memP, { brokerageId: B1, sender: { kind: "brokerage" }, purpose: "sms" })
+    const heldVoice = await TT.resolveTelephoneSender(memP, { brokerageId: B1, sender: { kind: "brokerage" }, purpose: "voice" })
+    check("TR-C2 NEGATIVE (RED AT BASE) the connected number texts only on ITS account's registration: pending on the connection while the tenant lines' campaign is VERIFIED → held (not_registered, pending); calls still resolve on the connected account",
+      held?.ok === false && held.reason === "not_registered" && held.registration === "pending" && heldVoice?.ok === true && heldVoice.creds.accountSid === AC_BRK && heldVoice.fromNumber === NUM.BRK_CONN, { held, heldVoice: heldVoice?.ok })
+
+    // Every refusal stays: not shared with members, no number chosen, no platform token, inactive seat.
+    const memOff = seed(); G.__TW.mem = memOff
+    await connectBrokerage(memOff, { delegate: false })
+    const cOff = await TT.resolveTelephoneSender(memOff, { brokerageId: B1, sender: { kind: "agent", userId: U.C }, purpose: "voice" })
+    const aOff = await TT.resolveTelephoneSender(memOff, { brokerageId: B1, sender: { kind: "agent", userId: U.A }, purpose: "voice" })
+    const bOff = await TT.resolveTelephoneSender(memOff, { brokerageId: B1, sender: { kind: "brokerage" }, purpose: "voice" })
+    check("TR-C3 NEGATIVE the brokerage does not share its account: members C and A are REFUSED (no_account, 'not shared') — no managed line on any account; the brokerage itself still sends on its own",
+      cOff?.ok === false && cOff.reason === "no_account" && /not shared/.test(cOff.message) && aOff?.ok === false && aOff.reason === "no_account" && bOff?.ok === true && bOff.creds.accountSid === AC_BRK && bOff.fromNumber === NUM.BRK_CONN, { cOff, aOff, bOff: bOff?.ok })
+    const memN = seed(); G.__TW.mem = memN
+    await connectBrokerage(memN, { chooseNumber: false })
+    const nB = await TT.resolveTelephoneSender(memN, { brokerageId: B1, sender: { kind: "brokerage" }, purpose: "voice" })
+    const nC = await TT.resolveTelephoneSender(memN, { brokerageId: B1, sender: { kind: "agent", userId: U.C }, purpose: "voice" })
+    check("TR-C3 NEGATIVE (RED AT BASE) no number chosen on the connected account → REFUSED (connection_needs_number) for the brokerage and its members — never a managed line on the connected credentials",
+      nB?.ok === false && nB.reason === "connection_needs_number" && nC?.ok === false && nC.reason === "connection_needs_number", { nB, nC })
+    G.__TW.mem = mem
+    delete process.env.TWILIO_AUTH_TOKEN
+    const noTok = await TT.resolveTelephoneSender(mem, { brokerageId: B1, sender: { kind: "brokerage" }, purpose: "voice" })
+    const noTokC = await TT.resolveTelephoneSender(mem, { brokerageId: B1, sender: { kind: "agent", userId: U.C }, purpose: "voice" })
+    process.env.TWILIO_AUTH_TOKEN = PLATFORM_TOKEN
+    check("TR-C3 NEGATIVE no platform token on hand → REFUSED for the brokerage and its members — never quietly moved onto the managed subaccount or a managed line",
+      noTok?.ok === false && noTokC?.ok === false && ![AC_SUB1, ...MANAGED_LINES].some((s) => JSON.stringify([noTok, noTokC]).includes(s)), { noTok, noTokC })
+    const susp = await TT.resolveTelephoneSender(mem, { brokerageId: B1, sender: { kind: "agent", userId: U.SUSP }, purpose: "voice" })
+    check("TR-C3 NEGATIVE a SUSPENDED seat on a Connect brokerage gets nothing (seat_inactive)", susp?.ok === false && susp.reason === "seat_inactive", susp)
+
+    // A managed-only tenant, and a brokerage that TYPED its own token, are unchanged.
+    const memM = seed(); G.__TW.mem = memM
+    const managed: Record<string, any> = {}
+    for (const [label, who] of SENDERS) managed[label] = await TT.resolveTelephoneSender(memM, { brokerageId: B1, sender: who, purpose: "sms" })
+    check("TR-C4 POSITIVE a MANAGED-only tenant is unchanged: brokerage → MAIN, A → A's line, B → team One's, C → MAIN, team One → its line, team Two → its line — all on the managed subaccount, registration from its campaign",
+      managed["brokerage"]?.ok && managed["brokerage"].rung === "brokerage_account" && managed["brokerage"].fromNumber === NUM.MAIN && managed["agent A"]?.fromNumber === NUM.A_LINE && managed["agent B"]?.fromNumber === NUM.T1
+        && managed["agent C"]?.fromNumber === NUM.MAIN && managed["team One"]?.fromNumber === NUM.T1 && managed["team Two"]?.fromNumber === NUM.T2
+        && Object.values(managed).every((m: any) => m?.ok === true && m.creds.accountSid === AC_SUB1 && m.account.payer === "platform_managed" && m.registration === "approved"),
+      Object.fromEntries(Object.entries(managed).map(([k, m]: [string, any]) => [k, m?.ok ? { rung: m.rung, from: m.fromNumber } : m])))
+    const memTyped = seed(); G.__TW.mem = memTyped
+    memTyped.tables.platform_credentials.push({ id: "pc-byo-typed-tr", brokerage_id: B1, platform: "twilio_byo", account_id: AC_T, access_token: "typed-token-FIXTURE-0123456789", owner_type: "brokerage", owner_id: B1, is_active: true, config: { method: "token" } })
+    const typed = await TT.resolveTelephoneSender(memTyped, { brokerageId: B1, sender: { kind: "brokerage" }, purpose: "sms" })
+    check("TR-C4 POSITIVE a brokerage that TYPED its own token is unchanged: its typed account and token, the brokerage MAIN line it holds, registration from the brokerage's campaign",
+      typed?.ok === true && typed.rung === "brokerage_connection" && typed.creds.accountSid === AC_T && typed.creds.method === "token" && typed.fromNumber === NUM.MAIN && typed.registration === "approved", typed)
+
+    // MIXING IS IMPOSSIBLE: every sender × every state, each answer checked by the mix finder.
+    const states: Array<[string, () => Promise<MemClient>]> = [
+      ["managed only", async () => seed()],
+      ["Connect brokerage, number chosen", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m); return m }],
+      ["Connect brokerage, not shared", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m, { delegate: false }); return m }],
+      ["Connect brokerage, no number", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m, { chooseNumber: false }); return m }],
+      ["Connect brokerage revoked", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m); await TC.revokeTelephoneConnection(m, { accountSid: AC_BRK, brokerageId: B1 }); return m }],
+      ["Connect brokerage + agent A's own Connect", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m); await connectA(m, "approved"); return m }],
+    ]
+    const mixes: string[] = []
+    let judged = 0, resolved = 0
+    for (const [state, make] of states) {
+      const m = await make(); G.__TW.mem = m
+      for (const [label, who] of SENDERS) {
+        for (const purpose of ["voice", "sms"] as const) {
+          const r = await TT.resolveTelephoneSender(m, { brokerageId: B1, sender: who, purpose })
+          judged++; if (r?.ok) resolved++
+          const mix = mixOf(r)
+          if (mix) mixes.push(`${state} · ${label} · ${purpose}: ${mix}`)
+        }
+      }
+    }
+    check(`TR-C5 NEGATIVE (RED AT BASE) MIXING IS IMPOSSIBLE: ${judged} answers (${states.length} states × ${SENDERS.length} senders × voice/sms, ${resolved} resolved) — no account's credentials ever carry a number held by another account`,
+      mixes.length === 0 && judged === states.length * SENDERS.length * 2 && resolved > 0, mixes.slice(0, 6))
+    check("TR-C5 POSITIVE CONTROL the mix finder sees a mix: the connected AccountSid with A's managed line, and the connected number on the managed subaccount, are both flagged — a clean pairing is not",
+      !!mixOf({ ok: true, creds: { accountSid: AC_BRK, method: "connect" }, fromNumber: NUM.A_LINE }) && !!mixOf({ ok: true, creds: { accountSid: AC_SUB1 }, fromNumber: NUM.BRK_CONN })
+        && !!mixOf({ ok: true, creds: { accountSid: AC_T, method: "connect" }, fromNumber: NUM.MAIN }) && mixOf({ ok: true, creds: { accountSid: AC_BRK, method: "connect" }, fromNumber: NUM.BRK_CONN }) === null
+        && mixOf({ ok: true, creds: { accountSid: AC_SUB1, method: undefined }, fromNumber: NUM.MAIN }) === null)
+  }
+
+  // ═══ TR-R · LANE TR (PR #52 review, Dec 23) · THE REGISTRATION IS THE CAMPAIGN OF THE SERVICE HOLDING THE NUMBER ═════════
+  section("TR-R (lane TR) · a connection's registration is the campaign on the Messaging Service that HOLDS its chosen number — never another service's")
+  {
+    const MG_A = "MG" + "a".repeat(32), MG_B = "MG" + "b".repeat(32)
+    const A_PN = "PN" + "a".repeat(32)
+    type Sim = { services: string[]; numbersOn: Record<string, Array<{ sid?: string | null; phone_number?: string | null }>>; campaigns: Record<string, string[]>; failAt?: string; page2?: { service: string; host?: string } }
+    const simCalls: string[] = []
+    /** A simulated connected account (docs-shaped answers: services[], phone_numbers[] {sid, phone_number}, compliance[]). */
+    const sim = (s: Sim) => async (req: any) => {
+      simCalls.push(req.path)
+      if (s.failAt && req.path.includes(s.failAt)) return { ok: false, status: 503, data: null, error: "SIMULATED outage" }
+      if (req.path.startsWith("/v1/Services?")) return { ok: true, status: 200, data: { services: s.services.map((sid) => ({ sid })), meta: { next_page_url: null } }, error: null }
+      const m = /^\/v1\/Services\/([^/]+)\/PhoneNumbers(\?.*)?$/.exec(req.path)
+      if (m) {
+        const list = s.numbersOn[m[1]] ?? []
+        if (s.page2?.service === m[1] && !m[2]) return { ok: true, status: 200, data: { phone_numbers: [], meta: { next_page_url: `${s.page2.host ?? "https://messaging.twilio.com"}/v1/Services/${m[1]}/PhoneNumbers?PageSize=50&Page=1&PageToken=PT1` } }, error: null }
+        return { ok: true, status: 200, data: { phone_numbers: list, meta: { next_page_url: null } }, error: null }
+      }
+      const c = /^\/v1\/Services\/([^/]+)\/Compliance\/Usa2p$/.exec(req.path)
+      if (c) return { ok: true, status: 200, data: { compliance: (s.campaigns[c[1]] ?? []).map((campaign_status) => ({ campaign_status })) }, error: null }
+      return { ok: false, status: 404, data: null, error: `SIMULATED: unscripted ${req.path}` }
+    }
+    const ownerA = { type: "agent", id: U.A }
+    const statusOf = (m: MemClient) => byoRows(m).find((r) => r.owner_id === U.A)?.config?.registration
+    const syncWith = (m: MemClient, s: Sim) => TC.syncConnectionRegistration(m, { brokerageId: B1, owner: ownerA }, { transport: sim(s), platformToken: PLATFORM_TOKEN })
+    const onA = { sid: A_PN, phone_number: NUM.A_OWN_CONN }
+
+    const m1 = seed(); G.__TW.mem = m1
+    await connectA(m1, "pending")
+    const r1 = await syncWith(m1, { services: [MG_A, MG_B], numbersOn: { [MG_A]: [{ sid: "PN" + "9".repeat(32), phone_number: "+13055550999" }], [MG_B]: [onA] }, campaigns: { [MG_A]: ["VERIFIED"], [MG_B]: ["IN_PROGRESS"] } })
+    check("TR-R1 NEGATIVE (RED AT BASE) an APPROVED campaign on service A while the number sits on service B (campaign IN_PROGRESS) → registered, NOT approved — and recorded so",
+      r1?.ok === true && r1.registration === "registered" && r1.reason === "campaign_status" && statusOf(m1)?.status === "registered", { r1, rec: statusOf(m1) })
+    const held = await TT.resolveTelephoneSender(m1, { brokerageId: B1, sender: { kind: "agent", userId: U.A }, purpose: "sms" })
+    check("TR-R1 NEGATIVE (RED AT BASE) …so agent A's text stays HELD (not_registered, registered)", held?.ok === false && held.reason === "not_registered" && held.registration === "registered", held)
+    const r1b = await syncWith(m1, { services: [MG_A, MG_B], numbersOn: { [MG_A]: [], [MG_B]: [onA] }, campaigns: { [MG_A]: ["VERIFIED"] } })
+    check("TR-R1 NEGATIVE (RED AT BASE) approved on A, the number on B which has NO campaign → pending (no_campaign_on_number_service)",
+      r1b?.ok === true && r1b.registration === "pending" && r1b.reason === "no_campaign_on_number_service" && statusOf(m1)?.reason === "no_campaign_on_number_service", r1b)
+    const r1c = await syncWith(m1, { services: [MG_A, MG_B], numbersOn: { [MG_A]: [], [MG_B]: [] }, campaigns: { [MG_A]: ["VERIFIED"], [MG_B]: ["VERIFIED"] } })
+    check("TR-R1 NEGATIVE (RED AT BASE) the number on NO Messaging Service while every service's campaign is VERIFIED → pending, reason recorded (number_on_no_messaging_service)",
+      r1c?.ok === true && r1c.registration === "pending" && r1c.reason === "number_on_no_messaging_service" && statusOf(m1)?.status === "pending" && statusOf(m1)?.reason === "number_on_no_messaging_service", r1c)
+
+    const r2 = await syncWith(m1, { services: [MG_A, MG_B], numbersOn: { [MG_A]: [onA], [MG_B]: [] }, campaigns: { [MG_A]: ["VERIFIED"], [MG_B]: ["FAILED"] } })
+    const sent = await TT.resolveTelephoneSender(m1, { brokerageId: B1, sender: { kind: "agent", userId: U.A }, purpose: "sms" })
+    check("TR-R2 POSITIVE the number on the APPROVED service A (B's campaign FAILED) → approved (campaign_status), and agent A's text resolves",
+      r2?.ok === true && r2.registration === "approved" && r2.reason === "campaign_status" && sent?.ok === true && sent.fromNumber === NUM.A_OWN_CONN, { r2, sent: sent?.ok })
+    const r2s = await syncWith(m1, { services: [MG_B, MG_A], numbersOn: { [MG_A]: [{ sid: A_PN, phone_number: null }], [MG_B]: [] }, campaigns: { [MG_A]: ["VERIFIED"], [MG_B]: ["FAILED"] } })
+    check("TR-R2 POSITIVE the number is recognised on its service by the PN SID verified when it was chosen, too", r2s?.ok === true && r2s.registration === "approved", r2s)
+    const r2p = await syncWith(m1, { services: [MG_A], numbersOn: { [MG_A]: [onA] }, campaigns: { [MG_A]: ["VERIFIED"] }, page2: { service: MG_A } })
+    check("TR-R2 POSITIVE the service's number list is followed past its first page (meta.next_page_url on messaging.twilio.com)", r2p?.ok === true && r2p.registration === "approved", r2p)
+
+    const m3 = seed(); G.__TW.mem = m3
+    await connectVia(m3, ACTOR.A, ownerA, AC_A)
+    const rowN = byoRows(m3).find((r) => r.owner_id === U.A)!
+    rowN.config = { ...rowN.config, registration: { status: "approved", checked_at: null } }
+    simCalls.length = 0
+    const r3 = await syncWith(m3, { services: [MG_A], numbersOn: { [MG_A]: [onA] }, campaigns: { [MG_A]: ["VERIFIED"] } })
+    check("TR-R3 NEGATIVE (RED AT BASE) NO number chosen → pending (no_sending_number), recorded — a stale 'approved' does not survive, and no campaign of the account is consulted (Twilio not asked)",
+      r3?.ok === true && r3.registration === "pending" && r3.reason === "no_sending_number" && statusOf(m3)?.status === "pending" && statusOf(m3)?.reason === "no_sending_number" && simCalls.length === 0, { r3, calls: simCalls.length })
+
+    const m4 = seed(); G.__TW.mem = m4
+    await connectA(m4, "pending")
+    const ok4 = await syncWith(m4, { services: [MG_A], numbersOn: { [MG_A]: [onA] }, campaigns: { [MG_A]: ["VERIFIED"] } })
+    const failures: Record<string, any> = {}
+    const failCases: Array<[string, Sim]> = [
+      ["the services list", { services: [MG_A], numbersOn: { [MG_A]: [] }, campaigns: { [MG_A]: ["FAILED"] }, failAt: "/v1/Services?" }],
+      ["the service's number list", { services: [MG_A], numbersOn: { [MG_A]: [] }, campaigns: { [MG_A]: ["FAILED"] }, failAt: "/PhoneNumbers" }],
+      ["the campaign list", { services: [MG_A], numbersOn: { [MG_A]: [onA] }, campaigns: { [MG_A]: ["FAILED"] }, failAt: "/Compliance/" }],
+      ["a next page on another host", { services: [MG_A], numbersOn: { [MG_A]: [] }, campaigns: { [MG_A]: ["FAILED"] }, page2: { service: MG_A, host: "https://attacker.example" } }],
+    ]
+    for (const [label, s] of failCases) {
+      const r = await syncWith(m4, s)
+      failures[label] = { ok: r?.ok, status: statusOf(m4)?.status }
+    }
+    check("TR-R4 NEGATIVE a read that fails — the services list, the service's number list, the campaign list, or a next page off messaging.twilio.com — leaves the status AS IT WAS (approved stays approved; never downgraded, never guessed)",
+      ok4?.ok === true && ok4.registration === "approved" && Object.values(failures).every((f: any) => f.ok === false && f.status === "approved"), failures)
+    // REGRESSION CONTROL for the moved TR-S2 pin: the account shape TR-S2 used before (one service, its campaign, the number on
+    // NO service) — which the old rule called approved — now reads pending.
+    const r4old = await syncWith(m4, { services: ["MG" + "0".repeat(32)], numbersOn: {}, campaigns: { ["MG" + "0".repeat(32)]: ["VERIFIED"] } })
+    check("TR-R4 REGRESSION CONTROL the old TR-S2 account (a VERIFIED campaign, the number on no service) — approved under the old rule — is now pending (number_on_no_messaging_service)",
+      r4old?.ok === true && r4old.registration === "pending" && r4old.reason === "number_on_no_messaging_service", r4old)
   }
 
   // ═══ TR-P1 / TR-02 · THE DEAUTHORIZE CALLBACK AND A REVOKED ACCOUNT ═════════════════════════════════════════════════

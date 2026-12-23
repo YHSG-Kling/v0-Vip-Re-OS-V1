@@ -179,7 +179,7 @@ const CONNECTOR_ALLOWLIST: Record<string, string> = {
   // reached with the platform token): two READ-ONLY admin calls and nothing else — IncomingPhoneNumbers?PhoneNumber= (is the chosen
   // sender number really in the connected account) and GET Messaging Services → Compliance/Usa2p (the A2P campaign status shown and
   // enforced before any text).
-  "lib/voice/twilio-tenancy.ts":           "Twilio SUBACCOUNT administration (creates per-tenant subaccounts; admin API, not a message) and Twilio CONNECT administration (wave 159 lane TW) — READ-ONLY admin GETs on a connected account: IncomingPhoneNumbers lookup (the sender number is in that account) and Messaging Services / Compliance/Usa2p (A2P campaign status). Never a message; texts go through dispatchSms behind the gate",
+  "lib/voice/twilio-tenancy.ts":           "Twilio SUBACCOUNT administration (creates per-tenant subaccounts; admin API, not a message) and Twilio CONNECT administration (wave 159 lane TW) — READ-ONLY admin GETs on a connected account: IncomingPhoneNumbers lookup (the sender number is in that account) and Messaging Services, their PhoneNumbers and Compliance/Usa2p (the A2P campaign of the service that holds the sender number). Never a message; texts go through dispatchSms behind the gate",
   // bindNumberToTwilioLane moved verbatim from lib/voice/twilio-voice.ts (wave 157, lane 157P); the review moves with the call.
   "lib/voice/inbound-number-binding.ts":    "Twilio number VoiceUrl binding for the AI reception lane (admin API config write, not a message)",
   "app/actions/superadmin/platform-reception.ts": "PLATFORM line VoiceUrl binding (master-account admin API config write, not a message)",
