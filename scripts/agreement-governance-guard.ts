@@ -312,12 +312,37 @@ async function main() {
   {
     const AGR = { referral_agreement_document_id: "doc-ra", referral_agreement_executed_on: "2026-06-30" }
     const base = { id: "r", agent_id: "A", referring_agent_id: "R", partner_id: null, referral_fee_pct: 25, status: "received", transaction_id: null, created_at: "2026-07-01T00:00:00Z" }
-    const ctx = { transactionId: "T", producingAgentId: "A", asOf: "2026-08-15" }
+    // Owner ruling 2026-12-23: an inside fee pays only to a licensed referring agent — the paying fixtures carry a license of
+    // record; the hold without one is proved just below, with a positive control.
+    const LICENSED = new Map([["R", { id: "R", license_number: "SL-0000001", license_status: null, license_expiry: null }]])
+    const ctx = { transactionId: "T", producingAgentId: "A", asOf: "2026-08-15", referringAgents: LICENSED }
     const noPaper = RP.pickReferralForDeal([base], ctx)
     const paper = RP.pickReferralForDeal([{ ...base, ...AGR }], ctx)
     const late = RP.pickReferralForDeal([{ ...base, ...AGR, referral_agreement_executed_on: "2026-09-01" }], ctx)
     check("an INSIDE referral with an agreed 25 % but NO executed agreement HOLDS (owed, not payable on a guess); with the executed agreement it pays the referring agent; an agreement executed AFTER the deal's date holds",
       !!noPaper.hold && /executed referral agreement/.test(noPaper.hold) && paper.hold === null && paper.payee?.kind === "agent" && paper.feePct === 25 && !!late.hold)
+    type Lic = { license_number: string | null; license_status: string | null; license_expiry: string | null }
+    const lic = (o: Partial<Lic>) => new Map([["R", { id: "R", license_number: "SL-0000001", license_status: null, license_expiry: null, ...o }]])
+    const pay = (m: Map<string, { id: string } & Lic> | undefined) => RP.pickReferralForDeal([{ ...base, ...AGR }], { ...ctx, referringAgents: m })
+    const noRecord = pay(undefined), noNumber = pay(lic({ license_number: null })), suspended = pay(lic({ license_status: "suspended" }))
+    const lapsedFirst = pay(lic({ license_expiry: "2026-06-15" })), lapsedLater = pay(lic({ license_expiry: "2026-07-20" }))
+    const active = pay(lic({ license_status: "active", license_expiry: "2027-12-31" }))
+    check("OWNER RULING 2026-12-23 (\"referrals from agents to agents should only be for licensed agents\"): with an executed agreement on record, an inside fee still HOLDS by name — never paid on a guess, never dropped — when the referring agent has no record in this brokerage, no license number, a suspended license, or a license that lapsed before the referral was made or before the deal's date; POSITIVE CONTROL: an active license valid through the deal pays the 25 %",
+      [noRecord, noNumber, suspended, lapsedFirst, lapsedLater].every((p) => !!p.hold && p.payee === null && /licensed agent/.test(p.hold))
+      && /license number/.test(noNumber.hold ?? "") && /suspended/.test(suspended.hold ?? "") && /before the referral was made/.test(lapsedFirst.hold ?? "") && /before the deal's date/.test(lapsedLater.hold ?? "")
+      && active.hold === null && active.payee?.kind === "agent" && active.feePct === 25,
+      [noRecord, noNumber, suspended, lapsedFirst, lapsedLater].map((p) => p.hold))
+    const ofRecord = RP.referringAgentLicenseOfRecord
+    const agentRow = { id: "R", license_number: "AGENT-ROW", license_expiry: "2026-12-31" }
+    const wins = ofRecord(agentRow, [{ license_number: "OLD", license_status: "expired", expiration_date: "2025-01-01" }, { license_number: "NEW", license_status: "active", expiration_date: "2028-01-01" }])
+    const anyNumbered = ofRecord(agentRow, [{ license_number: " ", license_status: "active" }, { license_number: "ONLY", license_status: "pending", expiration_date: null }])
+    const fallback = ofRecord(agentRow, [])
+    const nothing = ofRecord({ id: "R", license_number: "  ", license_expiry: null }, [])
+    check("the license of record is resolved as the license-tracking roster resolves it: an ACTIVE numbered license row wins, else any numbered row (its expiry, else the agent row's), else the agent row's own number and expiry; a blank number is no number",
+      wins.license_number === "NEW" && wins.license_status === "active" && wins.license_expiry === "2028-01-01"
+      && anyNumbered.license_number === "ONLY" && anyNumbered.license_status === "pending" && anyNumbered.license_expiry === "2026-12-31"
+      && fallback.license_number === "AGENT-ROW" && fallback.license_status === null && fallback.license_expiry === "2026-12-31"
+      && nothing.license_number === null)
     const pbase = { ...base, referring_agent_id: null, partner_id: "P" }
     const partner = (o: Record<string, unknown>) => new Map([["P", { id: "P", partner_type: "real_estate_agent", partner_name: "Riley", company_name: "Outside Realty", active: true, ...o }]])
     const standing = RP.pickReferralForDeal([pbase], { ...ctx, partners: partner({ agreement_document_id: "doc-p", agreement_date: "2026-01-01" }) })
@@ -328,7 +353,7 @@ async function main() {
     const d = newDeal()
     const REFERRER = uuid()
     const svc = canaryClient(seed(d, { extra: {
-      agents: [{ id: d.A, brokerage_id: d.B, user_id: d.U, team_id: null, created_at: "2019-09-01T00:00:00Z" }, { id: REFERRER, brokerage_id: d.B, user_id: uuid(), team_id: null }],
+      agents: [{ id: d.A, brokerage_id: d.B, user_id: d.U, team_id: null, created_at: "2019-09-01T00:00:00Z" }, { id: REFERRER, brokerage_id: d.B, user_id: uuid(), team_id: null, license_number: "SL-0000001" }],
       referrals: [{ id: uuid(), brokerage_id: d.B, agent_id: d.A, referring_agent_id: REFERRER, referral_fee_pct: 25, status: "received", referred_contact_id: d.C, transaction_id: null, created_at: "2026-07-01T00:00:00Z" }],
       documents: [],
     } }) as never)
@@ -344,6 +369,24 @@ async function main() {
     check("a finance admin records the executed agreement ONCE (an agent cannot; a second recording is refused) — then the same FINAL pays $3,000 to the referring agent",
       !recA.ok && rec.ok && !rec2.ok && fin2.success && rows(svc, "commission_distributions").some((r) => r.distribution_type === "referral" && r.agent_id === REFERRER && cents(r.calculated_amount) === 300_000),
       JSON.stringify({ recA, rec, rec2, fin2 }).slice(0, 400))
+    // The REAL engine reads the license of record itself (03b): the same deal and executed agreement, but the referring agent's
+    // onboarding license row says suspended — the FINAL holds by name and posts nothing; the agent row's number alone is not enough.
+    {
+      const d2 = newDeal()
+      const REF2 = uuid()
+      const svc2 = canaryClient(seed(d2, { extra: {
+        agents: [{ id: d2.A, brokerage_id: d2.B, user_id: d2.U, team_id: null, created_at: "2019-09-01T00:00:00Z" }, { id: REF2, brokerage_id: d2.B, user_id: uuid(), team_id: null, license_number: "SL-0000002" }],
+        agent_licenses: [{ id: uuid(), brokerage_id: d2.B, agent_id: REF2, license_number: "SL-0000002", license_status: "suspended", expiration_date: "2027-12-31" }],
+        referrals: [{ id: uuid(), brokerage_id: d2.B, agent_id: d2.A, referring_agent_id: REF2, referral_fee_pct: 25, status: "received", referred_contact_id: d2.C, transaction_id: null, created_at: "2026-07-01T00:00:00Z", referral_agreement_document_id: uuid(), referral_agreement_executed_on: "2026-06-30" }],
+        documents: [],
+      } }) as never)
+      const held = await engine(svc2, d2)
+      rows(svc2, "agent_licenses")[0].license_status = "active"
+      const paid = await engine(svc2, d2)
+      check("the REAL engine (stage 03b reads the agent row AND the onboarding license row, tenant-pinned): a suspended license HOLDS the FINAL by name and posts nothing; once the license reads active the same FINAL pays the referring agent $3,000 — POSITIVE CONTROL",
+        held.success === false && /licensed agent/.test(held.error ?? "") && paid.success && rows(svc2, "commission_distributions").some((r) => r.distribution_type === "referral" && r.agent_id === REF2 && cents(r.calculated_amount) === 300_000),
+        JSON.stringify({ held: held.error, paid: paid.success }).slice(0, 300))
+    }
     const foreignDoc = await quiet(() => RA.recordPartnerReferralAgreement(svc as never, broker(d), { partnerId: uuid(), documentId: uuid(), agreementDate: "2026-01-01" }))
     check("POSITIVE CONTROL: a document that is not this brokerage's is refused", !foreignDoc.ok && /document_not_found/.test((foreignDoc as any).error))
   }

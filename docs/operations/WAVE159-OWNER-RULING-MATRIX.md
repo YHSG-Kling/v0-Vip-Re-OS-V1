@@ -335,3 +335,29 @@ its next action:**
 - `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM anon, authenticated;` needs
   a `supabase_admin` session (Supabase support). Today 0 public tables are owned by `supabase_admin`; m1414 closed TRUNCATE on
   every table that exists.
+
+## Dec 23 — agent-to-agent referral fees (the owner's answer to the reciprocity question)
+
+**Ruling (owner, 2026-12-23, verbatim):** "referrals from agents to agents should only be for licensed agents and for the
+referral, the agent referring a customer usually asks for a referral fee if there is a closed deal"
+
+**What the system does with it:**
+- **The fee is paid on a closed deal only, from that deal's commission.** This was already in force: the referral fee is the
+  commission waterfall's stage 03b (`lib/commission/waterfall/03b-referral-deduction.ts`), taken off the top of the gross on
+  that deal's calculation; one referral pays on one deal (compare-and-swap link). It also needs an executed referral agreement
+  on record (owner ruling 9).
+- **Only a licensed agent is paid — NEW, for the in-house referring agent.** `lib/commission/referral-payout.ts`
+  `pickReferralForDeal` now holds an in-house fee by name unless the referring agent is a licensee of record: a license number
+  on file, a license status of active (when one is recorded), and no recorded expiry before the day the referral was made or
+  the deal's date. The license is read the way the license-tracking roster reads it (`referringAgentLicenseOfRecord`: the
+  onboarding license row first, then the agent row), tenant-pinned. A refusal is a HOLD, never a skip, so an owed fee is
+  never dropped: a person records or confirms the license, then recalculates. Proof: `test:agreement-governance` §E (pure
+  rule with a positive control, and the real engine reading a suspended license, then an active one).
+- **An outside agent** was already limited to the one licensed partner type (`real_estate_agent`), paid broker-to-broker
+  to their brokerage of record under an executed agreement; lenders, title, vendors and sphere partners are never paid a
+  referral fee (RESPA §8; m1591 for sphere).
+- **Reciprocity is not rebuilt.** The agent-to-agent relationship is the fee on a closed deal, not a "did we send one back"
+  score; for settlement-service partners such a score would be the RESPA §8 risk the fix pass removed.
+
+**Not closed here — owner item:** an outside agent's license number and state are not stored (`referral_partners` has no
+license columns); today the executed brokerage-to-brokerage agreement is the license evidence. Storing them needs a packet.

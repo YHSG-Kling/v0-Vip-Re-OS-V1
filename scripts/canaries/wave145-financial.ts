@@ -132,7 +132,9 @@ export async function run() {
   // ── 3 · RULING 9: a referral payout needs an EXECUTED referral agreement on record ──
   const rp = await import("../../lib/commission/referral-payout")
   const ref = { id: "00000000-0000-4000-8000-0000000c7001", brokerage_id: B, agent_id: "AGENT", referring_agent_id: "REFERRER", partner_id: null, referral_fee_pct: 25, status: "received", transaction_id: null, created_at: "2026-07-01T00:00:00Z", referral_agreement_document_id: null as string | null, referral_agreement_executed_on: null as string | null }
-  const ctx = { transactionId: "T1", producingAgentId: "AGENT", asOf: "2026-10-01" }
+  // Owner ruling 2026-12-23: an inside fee pays only to a licensed referring agent — the referrer carries a license of record, so the
+  // hold this canary proves is the agreement's (the license hold: scripts/agreement-governance-guard.ts §E).
+  const ctx = { transactionId: "T1", producingAgentId: "AGENT", asOf: "2026-10-01", referringAgents: new Map([["REFERRER", { id: "REFERRER", license_number: "SL-0000001", license_status: null, license_expiry: null }]]) }
   const pays = (p: { referral: unknown; feePct: number | null; feeFlatCents?: number | null; hold?: string | null } | null) => !!p && !!p.referral && !p.hold && ((p.feePct ?? 0) > 0 || (p.feeFlatCents ?? 0) > 0)
   const noAgreement = rp.pickReferralForDeal([ref] as never, ctx)
   const ra = await bindContract(REFERRAL_AGREEMENTS)

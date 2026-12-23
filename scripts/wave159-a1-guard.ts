@@ -1509,8 +1509,11 @@ async function main() {
     // (c) holds: a residual awaiting the finance review; a referral owed without its executed agreement.
     const held = statusOf(direct, [])["L-res"], released = statusOf(graph("direct", "approved"), [])["L-res"]
     const ref: Row = { id: id("f", 111), agent_id: AGA1, referring_agent_id: AGA3, referral_fee_pct: 25, status: "active", transaction_id: null, created_at: "2026-01-01T00:00:00.000Z" }
-    const onHold = RP.pickReferralForDeal?.([ref], { transactionId: DA1, producingAgentId: AGA1, asOf: "2026-03-01" })
-    const paidOut = RP.pickReferralForDeal?.([{ ...ref, referral_agreement_document_id: id("f", 112), referral_agreement_executed_on: "2026-02-01" }], { transactionId: DA1, producingAgentId: AGA1, asOf: "2026-03-01" })
+    // Owner ruling 2026-12-23: an inside fee pays only to a licensed referring agent — this fixture's referrer carries a license of record
+    // so the hold it proves is the agreement's (the license hold is proved in scripts/agreement-governance-guard.ts §E).
+    const licensed = new Map([[AGA3, { id: AGA3, license_number: "SL-0000003", license_status: null, license_expiry: null }]])
+    const onHold = RP.pickReferralForDeal?.([ref], { transactionId: DA1, producingAgentId: AGA1, asOf: "2026-03-01", referringAgents: licensed })
+    const paidOut = RP.pickReferralForDeal?.([{ ...ref, referral_agreement_document_id: id("f", 112), referral_agreement_executed_on: "2026-02-01" }], { transactionId: DA1, producingAgentId: AGA1, asOf: "2026-03-01", referringAgents: licensed })
     check("T65 PRESERVED (commission and referral holds) — a residual awaiting the finance review reads 'held for review' and is payable once reviewed (held_for_review → unpaid); a 25% referral owed WITHOUT an executed referral agreement HOLDS the final in words, and pays the referring agent once the agreement is recorded",
       held === "held_for_review" && released === "unpaid" && /no executed referral agreement/.test(String(onHold?.hold)) && onHold?.feePct === null && !paidOut?.hold && paidOut?.feePct === 25 && paidOut?.payee?.agentId === AGA3,
       { held, released, onHold, paidOut })

@@ -72,6 +72,64 @@ export interface PartnerCandidate {
 }
 
 /**
+ * OWNER RULING (2026-12-23, verbatim): "referrals from agents to agents should only be for licensed agents and for the
+ * referral, the agent referring a customer usually asks for a referral fee if there is a closed deal".
+ * The INSIDE referring agent's license of record, resolved the way the license-tracking roster resolves it
+ * (app/actions/admin/license-tracking.ts: the onboarding license row `agent_licenses` first, the agent row second).
+ */
+export interface ReferringAgentLicense {
+  id: string
+  license_number: string | null
+  /** agent_licenses.license_status (active | expired | pending | revoked | suspended); null when only the agent row has it. */
+  license_status: string | null
+  license_expiry: string | null
+}
+
+/**
+ * PURE — one agent's license of record from its agent row and its license rows (both tenant-pinned by the caller). An
+ * ACTIVE license row with a number wins; then any license row with a number; then the agent row's own number and expiry.
+ */
+export function referringAgentLicenseOfRecord(
+  agent: { id: string; license_number?: string | null; license_expiry?: string | null },
+  licenses: ReadonlyArray<{ license_number?: string | null; license_status?: string | null; expiration_date?: string | null }>,
+): ReferringAgentLicense {
+  const numbered = licenses.filter((l) => String(l.license_number ?? "").trim().length > 0)
+  const row = numbered.find((l) => l.license_status === "active") ?? numbered[0] ?? null
+  if (row) {
+    return {
+      id: agent.id,
+      license_number: String(row.license_number).trim(),
+      license_status: row.license_status ?? null,
+      license_expiry: row.expiration_date ?? agent.license_expiry ?? null,
+    }
+  }
+  const own = String(agent.license_number ?? "").trim()
+  return { id: agent.id, license_number: own || null, license_status: null, license_expiry: agent.license_expiry ?? null }
+}
+
+/**
+ * PURE — is the INSIDE referring agent a licensee of record for this payout (owner ruling 2026-12-23, above)? A license
+ * number must be on record; a license whose status is not active is refused; an expiry, when recorded, must not fall before
+ * the day the referral was made nor the deal's date. Every refusal is a HOLD, never a skip: the fee may well be owed (state
+ * law decides whether a lapse between referral and closing forfeits it), so a person confirms the license and recalculates —
+ * an unproven licensee is never paid and an owed fee is never silently dropped.
+ */
+function referringAgentLicensed(
+  agentId: string,
+  license: ReferringAgentLicense | undefined,
+  madeOn: string,
+  asOf: string,
+): { ok: true; basis: string } | { ok: false; why: string } {
+  if (!license) return { ok: false, why: `the referring agent (${agentId}) has no record in this brokerage to read a license from` }
+  if (!license.license_number) return { ok: false, why: "no real-estate license number is on the referring agent's record" }
+  if (license.license_status && license.license_status !== "active") return { ok: false, why: `the referring agent's license is ${license.license_status}` }
+  const expiry = typeof license.license_expiry === "string" ? license.license_expiry.slice(0, 10) : null
+  if (expiry && expiry < madeOn) return { ok: false, why: `the referring agent's license expired ${expiry}, before the referral was made (${madeOn})` }
+  if (expiry && expiry < asOf) return { ok: false, why: `the referring agent's license expired ${expiry}, before the deal's date ${asOf}` }
+  return { ok: true, basis: `a license on record${license.license_status ? ` (${license.license_status})` : ""}${expiry ? `, valid through ${expiry}` : ""}` }
+}
+
+/**
  * WAVE 145 (lane 145C; owner ruling 9, 2026-10-27, verbatim: "There will be agreed and executed referral agreements if a
  * brokerage needs to pay the referral on a transaction."): PURE — is an EXECUTED referral agreement on record for this payout on
  * `asOf`? The referral's own executed agreement (m860 referrals.referral_agreement_document_id + executed_on, on/before the
@@ -171,6 +229,8 @@ export function referralFeeCents(baseCents: number, pct: number): number {
  *   · referring agent == producing agent (nobody pays themselves);
  *   · the referral is assigned to a different receiving agent than the one closing (a human must reassign);
  *   · no agreed fee percent is recorded.
+ * An INSIDE fee that is owed but not yet payable HOLDS by name: no executed referral agreement on record, or the referring
+ * agent is not a licensee of record (owner ruling 2026-12-23 — agent-to-agent referral fees are for licensed agents only).
  */
 export function pickReferralForDeal(
   rows: ReadonlyArray<ReferralCandidate>,
@@ -181,6 +241,9 @@ export function pickReferralForDeal(
     asOf?: string
     /** WAVE 144: the referral_partners rows behind partner referrals (tenant-pinned by the caller). */
     partners?: ReadonlyMap<string, PartnerCandidate>
+    /** Owner ruling 2026-12-23: the INSIDE referring agents' licenses of record (tenant-pinned by the caller). An agent absent
+     *  from the map is not proven licensed, so its fee HOLDS. */
+    referringAgents?: ReadonlyMap<string, ReferringAgentLicense>
   },
 ): ReferralPick {
   const findings: string[] = []
@@ -214,13 +277,20 @@ export function pickReferralForDeal(
       return none()
     }
     const asOf = ctx.asOf ?? new Date().toISOString().slice(0, 10)
+    const madeOn = typeof chosen.created_at === "string" && chosen.created_at.length >= 10 ? chosen.created_at.slice(0, 10) : asOf
+    const licensed = referringAgentLicensed(chosen.referring_agent_id, ctx.referringAgents?.get(chosen.referring_agent_id), madeOn, asOf)
+    if (!licensed.ok) {
+      const hold = `referral ${chosen.id}: a ${pct}% fee is owed to the referring agent, but ${licensed.why} — an agent-to-agent referral fee is paid only to a licensed agent; record or confirm the license on the agent's profile, then recalculate (owner ruling 2026-12-23)`
+      findings.push(hold)
+      return { ...none(), referral: chosen, alreadyLinked, hold }
+    }
     const paper = referralAgreementOnRecord(chosen, null, asOf)
     if (!paper.ok) {
       const hold = `referral ${chosen.id}: a ${pct}% fee is owed to the referring agent, but ${paper.why} — record the executed referral agreement, then recalculate (owner ruling 9)`
       findings.push(hold)
       return { ...none(), referral: chosen, alreadyLinked, hold }
     }
-    findings.push(`referral ${chosen.id}: paid on ${paper.basis}`)
+    findings.push(`referral ${chosen.id}: paid on ${paper.basis}; the referring agent holds ${licensed.basis}`)
     return { referral: chosen, feePct: pct, feeFlatCents: null, payee: { kind: "agent", agentId: chosen.referring_agent_id }, alreadyLinked, hold: null, findings }
   }
 
