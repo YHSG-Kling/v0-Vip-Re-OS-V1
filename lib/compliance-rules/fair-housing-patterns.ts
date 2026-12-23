@@ -157,6 +157,25 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
     fix: "Describe the home's features, not who may live there",
     reference: "Fair Housing Act § 3604(c) — familial status",
   },
+  // ── WAVE 159 (lane AL, gate RA10) — A PREFERENCE FOR OCCUPANTS WITH CHILDREN ──────────────────────────────────────────────
+  // Measured before this entry: "perfect for the kids", "great for kids" and "great for families with children" passed every gate
+  // that calls this list ("perfect for families" was caught, "great / ideal for families" and anything "for the kids" were not).
+  // 42 U.S.C. § 3604(c) bars a notice or advertisement that "indicates any preference, limitation, or discrimination based on ...
+  // familial status": a stated preference FOR a household with children is a familial-status preference exactly as "adults only" is
+  // a limitation, so it is HIGH like its neighbour "perfect for families" (and only a high hit is a hard flag — CLAUDE.md §5).
+  // Deliberately NOT matched, on HUD's own advertising guidance (Office of Fair Housing and Equal Opportunity, "Guidance Regarding
+  // Advertisements Under Section 804(c) of the Fair Housing Act", January 9, 1995): a description of the PROPERTY, its services or its
+  // facilities is not facially discriminatory ("no play area" is its own example), and room names in common use describe the housing
+  // ("master bedroom", "family room"). So "kids' room has built-ins", "the family room", "a playground for the kids down the street"
+  // and "great for family gatherings" pass — the entry needs the occupant-preference frame ("perfect / great / ideal ... for"), never
+  // the bare word. Corpus (positives, negatives, both scanners): scripts/wave159-al-guard.ts §RA10.
+  {
+    pattern: /\b(?:perfect|great|ideal|made|built|wonderful)\s+(?:place\s+|home\s+|house\s+|spot\s+)?for\s+(?:(?:the|your|little|young|small)\s+)*(?:kids|children|kiddos|little\s+ones)\b|\b(?:great|ideal)\s+for\s+(?:a\s+(?:young\s+|growing\s+)?family\b|(?:young\s+|growing\s+)?families\b)/gi,
+    phrase: "perfect for the kids",
+    severity: "high",
+    fix: "Describe the home's features (the yard, the bedrooms, the layout), not who should live there",
+    reference: "Fair Housing Act § 3604(c) — familial status (HUD FHEO advertising guidance, 1995)",
+  },
   {
     pattern: /\byoung\s+(?:married\s+)?couples?\b/gi,
     phrase: "young couple",

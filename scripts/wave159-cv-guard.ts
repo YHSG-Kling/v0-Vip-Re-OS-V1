@@ -35,6 +35,10 @@
  *      the verified close stamped the row.
  *   G  A FILTER AND A COUNT AGREE on the four types (PostgREST filter on the fake vs the row predicate the counts use), on
  *      the lifetime roster, on the Sphere Manager's book, and on the campaign audience the enroller picks.
+ *   J  THE FOLLOW-UP ARBITER (respondToLifeChangeSignal, driven with the real action ledger; wave 159 Dec 23, lane AL): the
+ *      subject class it answers by agrees with the vocabulary on every spelling — a buyer is the ISA's; a lifetime customer and
+ *      a sphere member (tag, legacy type spelling, relationship spelling) are the Sphere Manager's; a sphere member is never
+ *      lifetime; an unknown spelling is an ordinary contact; another tenant refuses; a same-day replay engages once.
  *   H  CENSUS (stripped source): only the verified-close writers write lifetime_customer to contact_type / lifecycle_state;
  *      the three request-driven writers (capture, edit, lead conversion) pass the gate; the contact list's type filter
  *      refuses a fifth spelling; the portal invite never defaults to the lifetime view. POSITIVE CONTROLS for every finder.
@@ -430,6 +434,60 @@ async function main() {
     check("the portal invite opens the LIFETIME view only for a stored lifetime_customer — never as the default for an unset / sphere / both contact",
       /let portalView = "buyer"/.test(invite) && /storedType === "lifetime_customer"\) portalView = "lifetime"/.test(invite) && !/let portalView = "lifetime"/.test(invite))
     check("POSITIVE CONTROL — the invite finder sees the old default", /let portalView = "lifetime"/.test(`  let portalView = "lifetime"\n  if (x) portalView = "seller"`))
+  }
+
+  // ─── J. THE FOLLOW-UP ARBITER reads the same vocabulary (wave 159 Dec 23, lane AL — RA03: the arbiter was absent here) ──
+  // respondToLifeChangeSignal (lib/ai-isa/followup-arbiter.ts) picks WHO answers a life change from contact_type + tags: the
+  // ISA engages an ordinary contact at once; a lifetime customer and a sphere member take the Sphere Manager's approval-gated
+  // path. Driven with the REAL withActionLedger on the fake; the signal recorder and the engagement are counted seams.
+  console.log("\n[J · THE FOLLOW-UP ARBITER — the same four types, the same tag; a sphere member is never answered as a past client]")
+  {
+    const arb = await import("../lib/ai-isa/followup-arbiter")
+    const people: Array<{ key: string; contact_type: string | null; tags: string[] | null }> = [
+      { key: "buyer", contact_type: "buyer", tags: null },
+      { key: "lifetime", contact_type: "lifetime_customer", tags: null },
+      { key: "sphere_tag", contact_type: null, tags: ["sphere"] },
+      { key: "legacy_sphere_type", contact_type: "sphere", tags: null },
+      { key: "friend_spelling", contact_type: "friend", tags: null },
+      { key: "unknown_spelling", contact_type: "zz_not_a_type", tags: null },
+      { key: "buyer_with_sphere_tag", contact_type: "buyer", tags: ["sphere"] },
+    ]
+    const idOf = (i: number) => `00000000-0000-4000-8000-0000000c1${String(i).padStart(3, "0")}`
+    const svc = world({ contacts: people.map((p, i) => ({ id: idOf(i), brokerage_id: A, first_name: p.key, contact_type: p.contact_type, tags: p.tags })), signal_reactivations: [], tenant_policy_versions: [] })
+    G.__CV.svc = svc
+    const engaged: string[] = [], recorded: string[] = []
+    const deps = {
+      recordSignal: async (p: { contactId?: string }) => { recorded.push(String(p.contactId)); return { id: `sig-${recorded.length}` } },
+      engage: async (p: { contactId: string }) => { engaged.push(p.contactId); return { success: true, channel: "email" } },
+    }
+    const answer = async (i: number, brokerageId = A) => quiet(() => arb.respondToLifeChangeSignal(svc, { brokerageId, subject: { type: "contact", id: idOf(i) }, signalType: "equity_milestone", source: "lane_al_proof", now: new Date("2026-12-23T12:00:00Z") }, deps as never))
+    const out: Record<string, { action: string; subjectClass: string | null; reason: string }> = {}
+    for (let i = 0; i < people.length; i++) out[people[i].key] = await answer(i) as never
+    const ledgerOf = (i: number) => rows(svc, "agent_action_ledger").find((l) => l.action === "life_change.signal.respond" && (l.subject_id === idOf(i) || (l as Row).subject?.id === idOf(i)))
+    check("POSITIVE CONTROL — the arbiter's classifier SEES a lifetime customer (the stored type): Sphere path, recorded, never engaged by the ISA",
+      out.lifetime.subjectClass === "lifetime" && out.lifetime.action === "sphere_signal_recorded" && !engaged.includes(idOf(1)), out.lifetime)
+    check("a BUYER is an ordinary contact to the arbiter: the ISA engages at once (one engagement, ledgered as the ISA's)",
+      out.buyer.subjectClass === "contact" && out.buyer.action === "isa_engagement" && engaged.filter((x) => x === idOf(0)).length === 1 && (ledgerOf(0)?.actor_manager_key ?? ledgerOf(0)?.manager_key ?? "ai_isa") === "ai_isa", { out: out.buyer, led: ledgerOf(0) })
+    check("NEGATIVE — a SPHERE-TAGGED person with no type is the Sphere Manager's (approval-gated), and is NOT a lifetime customer",
+      out.sphere_tag.subjectClass === "sphere" && out.sphere_tag.action === "sphere_signal_recorded" && /not a past client/.test(out.sphere_tag.reason) && !engaged.includes(idOf(2)), out.sphere_tag)
+    check("NEGATIVE — the legacy 'sphere' TYPE spelling reads as the tag: sphere, never lifetime, never the ISA's immediate engagement",
+      out.legacy_sphere_type.subjectClass === "sphere" && !engaged.includes(idOf(3)), out.legacy_sphere_type)
+    const friendTags = ct.classifyContactType("friend").tags
+    check("NEGATIVE — a relationship spelling ('friend') is never a lifetime customer to the arbiter (it reads as the tag the vocabulary gives it)",
+      out.friend_spelling.subjectClass !== "lifetime" && (friendTags.includes("sphere") ? out.friend_spelling.subjectClass === "sphere" : true), { out: out.friend_spelling, friendTags })
+    check("an UNKNOWN spelling is no fifth type: the arbiter treats it as an ordinary contact — never lifetime, never sphere by guess",
+      out.unknown_spelling.subjectClass === "contact" && ct.canonicalContactType("zz_not_a_type") === null, out.unknown_spelling)
+    check("a buyer who is ALSO tagged sphere is looked after by the Sphere Manager (the tag is ownership), and still not lifetime",
+      out.buyer_with_sphere_tag.subjectClass === "sphere", out.buyer_with_sphere_tag)
+    check("the arbiter and the vocabulary agree on EVERY row: lifetime ⇔ isLifetimeRelationshipType, sphere ⇔ isSphereManaged and not lifetime",
+      people.every((p) => { const c = out[p.key].subjectClass; const life = ct.isLifetimeRelationshipType(p.contact_type, p.tags); const sph = ct.isSphereManaged(p.contact_type, p.tags); return c === (life ? "lifetime" : sph ? "sphere" : "contact") }),
+      Object.fromEntries(people.map((p) => [p.key, out[p.key].subjectClass])))
+    const engagedBefore = engaged.length
+    const foreign = await answer(0, B) as unknown as { action: string; reason: string }
+    check("NEGATIVE — another tenant's brokerage finds no contact: refused with the reason, nothing engaged, nothing recorded for it",
+      foreign.action === "refused" && /not in this brokerage/.test(foreign.reason) && engaged.length === engagedBefore, foreign)
+    const replay = await answer(0) as unknown as { action: string }
+    check("the same signal the same day is answered ONCE (the ledger's replay — no second engagement)", replay.action === "replayed" && engaged.filter((x) => x === idOf(0)).length === 1, replay)
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE159_CV_PASS" : " ❌ WAVE159_CV_FAIL"}`)
