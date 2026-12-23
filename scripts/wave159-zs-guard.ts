@@ -633,7 +633,7 @@ async function sectionBrandData() {
     refusedBy(withPts([pt("2026-02-30", 41), pt("2026-03-01", 38)]), /not a calendar day/) && refusedBy(withPts([pt("2026-09-01", 41), pt("2026-08-01", 38)]), /not after the reading before it/) && refusedBy(withPts([pt("2026-09-01", 41), pt("2026-09-01", 38)]), /not after the reading before it/)
       && refusedBy(withPts([pt("2026-09-01", 41)]), /at least 2 dated readings/) && refusedBy(withPts([pt("2026-08-01", 41), pt("2026-09-01", Number.NaN)]), /reading 2 has no value/) && refusedBy(withPts([pt("2026-08-01", 41), pt("2026-09-01", 38, " ")]), /reading 2 names no source/), null])
   // THE STORE, DRIVEN: the listing's ZIP, this tenant's stored readings (and another tenant's for the SAME ZIP, which must not appear)
-  w.db.tables.listings.find((l: any) => l.id === LST).zip = "32571"
+  w.db.tables.listings.find((l: any) => l.id === LST)!.zip = "32571"
   const md = (b: string, day: string, dom: number, src = "rentcast") => ({ id: `md-${b.slice(-2)}-${day}`, brokerage_id: b, zip_code: "32571", data_date: day, source_type: src, avg_days_on_market: dom })
   w.db.tables.market_data = [md(BA, "2026-09-01", 38), md(BA, "2026-08-01", 41), md(BA, "2026-10-01", 33), md(BB, "2026-10-15", 99), md(BB, "2026-11-01", 97)]
   const withChart = (d: any) => { d.bindings = { ...(d.bindings ?? {}), listingId: LST }; d.pages[0].layers.find((l: any) => l.id === "p1").assetRef = { table: "marketing_assets", id: PHOTO1 }; d.pages[0].layers.push({ ...chartLayer }) }

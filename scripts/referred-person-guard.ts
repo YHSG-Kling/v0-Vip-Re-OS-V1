@@ -582,8 +582,8 @@ async function main() {
   }
   const byPartner = (partnerId: string, person: Record<string, string | null>, over: Record<string, unknown> = {}) => ({
     brokerageId: A, channel: "staff_referral" as const, enteredByUserId: "u-1", fallbackAgentId: AG1, referrer: { partnerId }, referred: person, ...over,
-  })
-  {
+  }) // the `;` below keeps the next block from parsing as this arrow's parameter list (tsc reads `({…})\n{` as `(…) => {`)
+  ;{
     const db = partnerWorld(); const w = wdeps(db)
     const r = await recordReferral(db as never, byPartner("p-own", { firstName: "Pia", lastName: "Partnered", email: "pia@example.com", phone: "512-555-0181" }), w.deps)
     const pia = T(db, "contacts").find((c) => c.email === "pia@example.com")

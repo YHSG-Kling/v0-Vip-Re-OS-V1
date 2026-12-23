@@ -3936,7 +3936,7 @@ export const STORED_FACTS_ONLY: PropertyLookupDeps = {
     public_records: async () => null,
     batchdata: async () => null,
   },
-  providerHealth: async () => null,
+  providerHealth: async () => ({ state: "healthy", routeAround: false, reason: "stored facts only — no provider is called, so none is routed around" }),
   estimate: async () => null,
   geocode: async () => null,
 }

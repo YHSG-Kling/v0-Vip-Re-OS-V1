@@ -526,7 +526,7 @@ async function main() {
       brokerages: [{ id: "b1", name: "Larkhaven Realty" }],
       lead_capture_forms: [{ slug: "ask", name: "Ask us", magnet_type: "generic_form", brokerage_id: "b1", is_active: true }, { slug: "buy", name: "First-home guide", magnet_type: "buyer_guide", brokerage_id: "b1", is_active: true }],
     }
-    const quietly = async <T,>(f: () => Promise<T>): Promise<T> => { const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}; try { return await f() } finally { console.error = e; console.warn = w } }
+    const quietly = async (f: () => any): Promise<any> => { const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}; try { return await f() } finally { console.error = e; console.warn = w } }
     const fresh = (refuse: string[] = []) => { G.__FE.db = fakeDb(tables, new Set(refuse)); G.__FE.sessions = []; G.__FE.views = [] }
     /** follow /listing/<key>: the redirect target, or the refusal word */
     const old = async (slug: string, query: Record<string, string> = {}, refuse: string[] = []) => quietly(async () => {

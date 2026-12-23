@@ -841,7 +841,7 @@ async function main() {
       { none: view(none), noLines: view(noLines), noLinesBr: view(noLinesBr), refusedBr: view(refusedBr) })
     G.__TW.mem = mem; resetDials()
     G.__TW.gateRefusal = { ok: false, error: "SIMULATED gate: no written consent", blocked: true, blockReason: "no_consent" }
-    const gated = await settle(() => OUT.placeOutboundAiCall(mem, { toNumber: CALLEE, contactId: null, brokerageId: B1, agentUserId: null, initiatedBy: U.ADMIN, objective: "fixture: gated" }))
+    const gated: { value?: any; threw?: string } = await settle(() => OUT.placeOutboundAiCall(mem, { toNumber: CALLEE, contactId: null, brokerageId: B1, agentUserId: null, initiatedBy: U.ADMIN, objective: "fixture: gated" }))
     const gatedCount = dialsOf().length, gatedAsked = G.__TW.gateCalls.length
     G.__TW.gateRefusal = null
     const outSrc = tokens("lib/voice/twilio-outbound.ts")
@@ -1354,7 +1354,9 @@ async function main() {
     for (const [f, rx] of [
       ["lib/direct-mail/orchestrate-bundle-send.ts", /pressedByUserId: args\.userId/],
       ["lib/communications/send-invitation.ts", /userId: \(await supabase\.auth\.getUser\(\)\)[^\n]*\n\s*agentId: contact\.agent_id \?\? undefined,\n\s*to: contact\.phone,\n\s*message:\n/],
-      ["app/actions/credit-copilot.ts", /userId: seat\.userId,/],
+      // The seat is read in advanceCreditFlow and handed to the helper that sends (integrator, 2026-12-23: the old pin matched a bare
+      // `userId: seat.userId` inside the helper, where no `seat` is in scope — tsc refused it; the pin now asks for the hand-off itself).
+      ["app/actions/credit-copilot.ts", /triggerCreditFlowActions\(accountId, toStage, currentAccount, seat\.userId\)[\s\S]*async function triggerCreditFlowActions\([^)]*pressedByUserId: string\)[\s\S]*userId: pressedByUserId,[\s\S]*userId: pressedByUserId,/],
       ["app/actions/ai-communication-hub.ts", /userId:\s+auth\.userId,[^\n]*\n\s*agentId:\s+callerAgentId,\n\s*to:\s+contact\.phone/],
       ["app/actions/lifetime-customer-touchpoints.ts", /userId: pressedByUserId,/],
       ["lib/application/listing-lifecycle.ts", /dispatchSms\(\{ brokerageId, userId: \(await supabase\.auth\.getUser\(\)\)/],

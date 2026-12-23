@@ -1408,6 +1408,22 @@ async function main() {
           opted?.applied === true && o1?.ok === true && o1.stopped === true && o1.origin === "person" && owner?.success === false && owner.refusedBecause === "person"
           && noWords?.reopened === false && back?.reopened === true && leadOf(w, L_A3).call_stop_flag === false && o2?.ok === true && o2.stopped === false, { opted, o1, owner, noWords, back, o2 })
       }
+      // S3b — the PERSON's stop recorded only on the SUPPRESSION LIST outranks a staff hold (integrator, 2026-12-23: the suppression
+      // arm named a tombstoned constant, PHONE_STOP_CHANNELS, so any contact holding a suppression row threw instead of answering —
+      // the worlds above seed the list EMPTY, so no check ever reached it). A legacy spelling ("voice") is the telephone stop.
+      {
+        const withRow = (channel: string) => stopWorld((s) => {
+          staffHold(s, "contact", C_A2, 77)
+          s.contact_suppression_list.push({ id: id("9", 78), brokerage_id: BA, contact_id: C_A2, channel })
+        })
+        const wv = withRow("voice"), we = withRow("email")
+        const ov = await withWorld(wv, () => call(originOf, svc(), { subject: "contact", id: C_A2, brokerageId: BA }))
+        const oe = await withWorld(we, () => call(originOf, svc(), { subject: "contact", id: C_A2, brokerageId: BA }))
+        check("§9 S3b POSITIVE — a 'voice' suppression row is the PERSON's call stop, ahead of the staff hold on the same contact (the suppression arm answers instead of throwing)",
+          ov?.ok === true && ov.stopped === true && ov.origin === "person", { ov })
+        check("§9 S3b CONTROL — an 'email' suppression row is not a call stop: the same contact's stop reads as the staff hold the ledger records",
+          oe?.ok === true && oe.stopped === true && oe.origin === "staff_hold", { oe })
+      }
       // S4 — a STAFF hold on a contact: put on and lifted by seats in reach, ONE ledger row each, the REAL seat on each.
       {
         const w = stopWorld()

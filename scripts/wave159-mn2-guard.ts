@@ -972,8 +972,8 @@ async function main() {
         })
         const rel = (mid: string) => drive(() => ACM.releaseClientMessageAsMachine({ brokerageId: BM, messageId: mid, actor: { kind: "ai_isa" } }))
         for (const mid of M) await rel(mid)
-        const rows = () => T("agent_action_ledger").filter((r) => r.action === RELEASE && M.includes(String(r.subject_id)))
-        const backlog = rows().map((r) => ({ ...r, detail: { ...(r.detail as Row) } }))
+        const rows = () => T("agent_action_ledger").filter((r) => r.action === RELEASE && (M as string[]).includes(String(r.subject_id)))
+        const backlog = rows().map((r): Row => ({ ...r, detail: { ...(r.detail as Row) } }))
         const heldA = backlog.length === K && backlog.every((r) => r.status === "skipped" && r.outcome === "daily_cap_reached" && (r.detail as Row)?.grant_id === gA.id) && G.__MN2.sends.length === 0
         // The owner REPLACES grant A with grant B: A revoked on its stored entry, B recorded with its signing receipt.
         T("brokerage_settings")[0].settings = policy([{ ...gA, revoked_at: at(0), revoked_by: U_O, revoke_reason: "replaced by a new grant" }, gB])
