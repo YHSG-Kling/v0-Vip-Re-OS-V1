@@ -3809,3 +3809,33 @@ File: `supabase/migrations/m1596-no-ai-seat-may-approve-a-support-grant.sql`. In
 **Owner one-liner.** Once this runs, the database itself refuses a support-session approval, break-glass or review that names the AI ISA (or any machine seat) as its author, whatever path wrote it.
 
 **Not closed here.** This is the only database function found that judges an approval by platform role. The tenant decision doors are application code, and lane AU closed them in code (`machineDeciderRefusal`).
+
+## Packet — m1597: a photo presenter's on-camera consent can be withdrawn (Dec 23, lane MD2c — owner ruling 2026-12-23)
+
+File: `supabase/migrations/m1597-photo-presenter-consent-can-be-withdrawn.sql`. Independent of every other packet. Additive and idempotent: two nullable columns, one shape CHECK, one partial unique index replaced. No data is rewritten.
+
+**Status: APPLIED 2026-12-23** by the integrator on the owner's ruling of 2026-12-23 — ledger `20261223180125 m1597_photo_presenter_consent_can_be_withdrawn`. Before applying: the live BEFORE state matched this section, and the body ran twice inside one rolled-back transaction (14 columns; a second live verified consent refused 23505; the withdrawal stamp 1 row, then 0; a new consent after a withdrawal accepted; a half-stamped withdrawal refused 23514; afterwards 12 columns, 0 rows, the original indexes). AFTER readback: 14 columns, the shape CHECK and the users FK present, `agent_did_consents_one_live_verified` present and `agent_did_consents_one_verified` absent, 0 rows.
+
+**Who runs it:** the integrator through the Supabase MCP (project hrvaqgvukzxfskkcrwbt), or the owner in the SQL editor as postgres. One transaction.
+
+**Why.** Owner ruling 2026-12-23: "an agent can withdraw their own photo-presenter on-camera consent". `public.agent_did_consents` holds the consent an agent records on camera before a photo or video of them may drive a talking avatar (`lib/did/avatar-consent-gate.ts`). Its status CHECK holds `pending` / `verified` / `failed` only, so it could not record a withdrawal (lane MD2b reported it as an owner item).
+
+**The vocabulary (CLAUDE.md §6).** A withdrawal is already spelled on `agent_voice_consents` as `revoked_at timestamptz` and `revoked_by_user_id uuid → users(id)`, held together by `agent_voice_consents_revocation_shape`. This packet mirrors all three by name. No status value is added, so `scripts/check-vocabularies.ts` does not move (the shape CHECK holds no value list).
+
+**The index.** `agent_did_consents_one_verified` is UNIQUE (agent_id) WHERE status = 'verified'. A withdrawn consent keeps status 'verified', so with that index an agent who withdrew could never record a new one (the verify route's UPDATE would be refused, 23505). It is replaced by the same index over consents still standing (`… AND revoked_at IS NULL`): still at most one live consent per agent. The new index is created before the old one is dropped.
+
+**The change:** (1) `ALTER TABLE public.agent_did_consents ADD COLUMN IF NOT EXISTS revoked_at timestamptz` and `… revoked_by_user_id uuid REFERENCES public.users(id)`, each with a comment naming `agent_voice_consents` as the vocabulary; (2) the shape CHECK `agent_did_consents_revocation_shape ((revoked_at IS NULL) = (revoked_by_user_id IS NULL))`, added only when absent; (3) `agent_did_consents_one_live_verified` UNIQUE (agent_id) WHERE status = 'verified' AND revoked_at IS NULL is created, then `agent_did_consents_one_verified` is dropped.
+
+**BEFORE readback** (live, read-only, 2026-12-23): 12 columns (id, agent_id, brokerage_id nullable, did_consent_id, consent_text, language, status, failure_reason, source_url, verified_at, created_at, updated_at); 0 rows; indexes `agent_did_consents_pkey`, `agent_did_consents_did_id_key`, `agent_did_consents_one_verified`, `agent_did_consents_agent`; FKs to agents (CASCADE) and brokerages (RESTRICT); status CHECK; one SELECT policy `agent_did_consents_tenant_read`.
+
+**AFTER readback.** Proved in one rolled-back live DO block (2026-12-23, lane MD2c). It ran the packet body TWICE (idempotent), then the probes, and ended in `RAISE EXCEPTION 'rollback probe: …'`: `cols=14 fks=3 idx=agent_did_consents_agent,agent_did_consents_did_id_key,agent_did_consents_one_live_verified,agent_did_consents_pkey pos-withdraw=1 cas-second=0 pos-new-after-withdraw=ok neg-second-live=23505 neg-shape=23514`. Read afterwards: 12 columns, 0 rows, the original four indexes.
+- **Positive:** a verified row is stamped `revoked_at` + `revoked_by_user_id` (1 row); the same compare-and-set a second time changes 0; a new verified consent for the same agent is then accepted.
+- **Negative:** a second LIVE verified consent for one agent is refused (23505); `revoked_at` without `revoked_by_user_id` is refused (23514).
+
+**Rollback** (exact, one transaction; the text is in the file header). PRECONDITION: no row has `revoked_at` set, otherwise rolling back would turn a withdrawn consent back into a live one.
+
+**Code waiting on this packet:** none now. m1597 was applied live on 2026-12-23 (ledger 20261223180125) and the schema caches were regenerated from live (input proven equal to live by digest), so `agent_did_consents.revoked_at` and `revoked_by_user_id` are in `scripts/schema-snapshot.ts`. The 3 register rows that waited here (`readOnCameraConsent`, `withdrawMyOnCameraConsent`) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guard they named (`test:wave159-md2`) still drives the same code with the columns simulated absent (42703 / PGRST204 → "could not be read" / "isn't available yet").
+
+**Before it ran** (true until 2026-12-23). Every on-camera consent read names `revoked_at`, so it is refused and read as "could not be read": the D-ID mint, the Simli face and the avatar gate refuse (fail closed), and the render door holds a photo video and retries. Live holds 0 consent rows today, so nothing visible changes. It was applied together with the merge of the code that reads it.
+
+**Owner one-liner.** Once this runs, an agent can withdraw the on-camera consent behind their photo presenter in Twin Studio, and can later record a new one.

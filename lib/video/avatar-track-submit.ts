@@ -234,14 +234,12 @@ export async function submitAvatarTrack(
     const { consentRequiredFor } = await import("@/lib/did/contract")
     const sourceType: "photo" | "video" = asset.source_type === "video" ? "video" : "photo"
     if (consentRequiredFor(sourceType)) {
-      const { data: consent, error: consentErr } = await supabase
-        .from("agent_did_consents")
-        .select("id")
-        .eq("agent_id", args.agentRecordId)
-        .eq("status", "verified")
-        .maybeSingle()
-      if (consentErr) return { submitted: false, reason: `agent_did_consents unreadable: ${consentErr.message}` }
-      if (!consent) return { submitted: false, reason: `the agent's avatar (${sourceType}-sourced) has no VERIFIED D-ID consent on file` }
+      // THE ONE READ (lib/did/consent.ts readOnCameraConsent, lane MD2c): a consent its owner withdrew is no consent here either.
+      const { readOnCameraConsent } = await import("@/lib/did/consent")
+      const consent = await readOnCameraConsent(supabase as never, args.agentRecordId)
+      if (consent.state === "unreadable") return { submitted: false, reason: `agent_did_consents unreadable: ${consent.detail}` }
+      if (consent.state === "withdrawn") return { submitted: false, reason: `the agent withdrew their on-camera consent (${consent.revokedAt}), so their ${sourceType}-sourced avatar is not submitted` }
+      if (consent.state !== "verified") return { submitted: false, reason: `the agent's avatar (${sourceType}-sourced) has no VERIFIED D-ID consent on file` }
     }
 
     // ── PRECONDITION 3: something to render WITH ────────────────────────────
@@ -333,6 +331,11 @@ export async function submitAvatarTrack(
         entity_type:  args.request.entity_type,
         entity_id:    args.request.entity_id,
         ...(args.voiceoverUrl ? { voiceover_url: args.voiceoverUrl } : {}),
+        // WHICH PHOTO the clip was made from (wave 159 Dec 23, lane MD2c — P2-d). A photo clip has no D-ID face id
+        // (provider_avatar_id is null), so this is the only record of whose face is in it: the bare url (no signed token) the
+        // resolver handed D-ID. lib/video/avatar-render-orchestrator.ts stamps it on the render, and the render door judges
+        // THAT photo's grant — not whichever photo the agent has as default by the time the clip finishes.
+        ...(!presenter.actorId && presenter.avatarImageUrl ? { presenter_source: (await import("@/lib/remotion/composition-geometry")).bareMediaUrl(presenter.avatarImageUrl) } : {}),
       },
     }).select("id").maybeSingle()
 

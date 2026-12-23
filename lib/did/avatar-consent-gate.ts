@@ -140,6 +140,8 @@ export async function requireConsentForVideoAvatarSource(
   }
 
   if (!agentId) return refuse(NO_IDENTITY_MESSAGE)
+  // A consent its owner WITHDREW (revoked_at, lane MD2c) is no consent: findVerifiedConsent is the "verified" projection of the
+  // one read (lib/did/consent.ts readOnCameraConsent) — a refused read is no consent too (fail closed).
   const consent = await findVerifiedConsent(svc, agentId)
   if (!consent) return refuse(NO_CONSENT_MESSAGE)
   return { ok: true }

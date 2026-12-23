@@ -228,6 +228,10 @@ export async function GET(request: Request) {
             input_props: inputProps,
             entity_type: "video_project",
             entity_id: row.id,
+            // WHICH PHOTO a photo-sourced clip was made from (lane MD2c, P2-d) — see lib/video/avatar-track-submit.ts; a stock
+            // presenter always has a face id, so this is only ever the agent's own photo or video — recorded for a photo
+            // presenter, and written null otherwise so a stale value from an earlier attempt (spread from `meta`) cannot linger.
+            presenter_source: !presenter.actorId && presenter.avatarImageUrl ? (await import("@/lib/remotion/composition-geometry")).bareMediaUrl(presenter.avatarImageUrl) : null,
           },
           error_message: null,
           updated_at: new Date().toISOString(),

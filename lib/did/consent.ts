@@ -191,29 +191,80 @@ export interface StoredConsent {
 }
 
 /**
- * The agent's VERIFIED consent, if they have one.
+ * THE ONE READ OF THE AGENT'S ON-CAMERA CONSENT (wave 159 Dec 23, lane MD2c — owner ruling 2026-12-23: an agent can withdraw
+ * their own photo-presenter on-camera consent). A verified row is the consent; a verified row stamped `revoked_at` is a consent
+ * its owner WITHDREW — the same two columns agent_voice_consents spells a withdrawal with (CLAUDE.md §6; added by
+ * supabase/migrations/m1597-photo-presenter-consent-can-be-withdrawn.sql). Every reader asks through here: findVerifiedConsent
+ * below is this answer's "verified" projection, so the D-ID mint, the avatar gate, the Simli face and Twin Studio's readiness all
+ * read a withdrawn consent as no consent; the render door and the avatar submit read the other states to hold or refuse.
+ *
+ * A REFUSED READ IS NEVER CONSENT, AND NEVER "NONE" (CLAUDE.md §3): `unreadable`, with `columnMissing` when the refusal is the
+ * withdrawal columns not existing yet (42703 / PGRST204 — the migration not applied), so a caller can say "not available yet".
+ * Once a consent can be withdrawn an agent who records a new one has two verified rows; only one of them stands (the index).
+ */
+export type OnCameraConsentRead =
+  | { state: "verified"; consent: StoredConsent }
+  | { state: "withdrawn"; consentRowId: string; revokedAt: string }
+  | { state: "missing" }
+  | { state: "unreadable"; detail: string; columnMissing: boolean }
+
+/** A refusal that says the withdrawal columns do not exist yet (the migration is written, not applied). */
+export function isMissingWithdrawalColumn(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  if (!error) return false
+  return error.code === "42703" || error.code === "PGRST204" || /revoked_(at|by_user_id)/.test(error.message ?? "")
+}
+
+export async function readOnCameraConsent(svc: AnyClient, agentId: string): Promise<OnCameraConsentRead> {
+  const unreadable = (error: { code?: string | null; message?: string | null }): OnCameraConsentRead =>
+    ({ state: "unreadable", detail: String(error.message ?? "refused"), columnMissing: isMissingWithdrawalColumn(error) })
+  try {
+    // The consent that STANDS — at most one per agent, so maybeSingle is safe: m1597's partial unique index
+    // agent_did_consents_one_live_verified (verified AND not withdrawn) is the survivor of m322's one_verified, which a withdrawn
+    // row (it stays 'verified', the evidence) kept beside a newly recorded one would otherwise break.
+    const { data, error } = await svc.from("agent_did_consents")
+      .select("id, did_consent_id, consent_text, status, verified_at, language, source_url, revoked_at")
+      .eq("agent_id", agentId).eq("status", "verified").is("revoked_at", null)
+      .maybeSingle()
+    if (error) return unreadable(error)
+    if (data) {
+      return {
+        state: "verified",
+        consent: {
+          id: data.id, didConsentId: data.did_consent_id,
+          consentText: data.consent_text, status: "verified",
+          verifiedAt: data.verified_at ?? null,
+          language: data.language ?? null,
+          sourceUrl: data.source_url ?? null,
+        },
+      }
+    }
+    // None stands: was one WITHDRAWN by its owner (newest first), or was none ever recorded?
+    const { data: gone, error: goneErr } = await svc.from("agent_did_consents")
+      .select("id, revoked_at")
+      .eq("agent_id", agentId).eq("status", "verified").not("revoked_at", "is", null)
+      .order("revoked_at", { ascending: false }).limit(1)
+    if (goneErr) return unreadable(goneErr)
+    const w = (Array.isArray(gone) ? gone[0] : null) as { id: string; revoked_at: string | null } | null
+    if (w?.revoked_at) return { state: "withdrawn", consentRowId: w.id, revokedAt: String(w.revoked_at) }
+    return { state: "missing" }
+  } catch (e) {
+    return { state: "unreadable", detail: String((e as Error)?.message ?? e).slice(0, 200), columnMissing: false }
+  }
+}
+
+/**
+ * The agent's VERIFIED consent, if they have one — and NOT withdrawn (lane MD2c: readOnCameraConsent above is the one read).
  *
  * D-ID saves a completed consent account-side and lets it back any number of
- * future avatars, so this is checked before anything is minted. The partial
- * unique index on status='verified' guarantees there is at most one.
+ * future avatars, so this is checked before anything is minted. A refused read
+ * is null here (fail closed); a caller that must tell "could not ask" from
+ * "none" reads readOnCameraConsent.
  */
 export async function findVerifiedConsent(
   svc: AnyClient, agentId: string,
 ): Promise<StoredConsent | null> {
-  try {
-    const { data } = await svc.from("agent_did_consents")
-      .select("id, did_consent_id, consent_text, status, verified_at, language, source_url")
-      .eq("agent_id", agentId).eq("status", "verified")
-      .maybeSingle()
-    if (!data) return null
-    return {
-      id: data.id, didConsentId: data.did_consent_id,
-      consentText: data.consent_text, status: "verified",
-      verifiedAt: data.verified_at ?? null,
-      language: data.language ?? null,
-      sourceUrl: data.source_url ?? null,
-    }
-  } catch { return null }
+  const read = await readOnCameraConsent(svc, agentId)
+  return read.state === "verified" ? read.consent : null
 }
 
 /**

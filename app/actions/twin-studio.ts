@@ -71,6 +71,10 @@ export interface Twin {
    *  lib/did/consent.ts findVerifiedConsent). Every twin kind needs it before it is used (twinPresenterReadiness). Set by
    *  listMyTwins only; a read that cannot be made is "unknown", never "verified". */
   faceConsent?: "verified" | "missing" | "unknown"
+  /** Lane MD2c (owner ruling 2026-12-23): when faceConsent is "missing" because the agent WITHDREW it (agent_did_consents
+   *  revoked_at, m1597) — when. Twin Studio then offers "end what still used it" again (withdrawMyOnCameraConsent re-runs its
+   *  teardown on a withdrawn consent). Never set from a refused read. */
+  faceConsentWithdrawnAt?: string
   /** Wave 159 (Y8, DG-02): what the twin grant ledger holds for this twin's FACE (its voice's grant rides voiceConsentRecord).
    *  "not_switched_on" = the ledger's columns are not applied yet (owner packet m1406); "unknown" = the read was refused. */
   likenessGrant?: {
@@ -149,6 +153,11 @@ export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string }> 
       .then(async ({ findVerifiedConsent }) => ((await findVerifiedConsent(supabase, ctx.agentId as string)) ? "verified" as const : "missing" as const))
       .catch(() => "unknown" as const)
     for (const t of twins) t.faceConsent = face
+    // No consent: say WITHDRAWN apart from never recorded (lane MD2c) — the same one read, asked only on this branch.
+    if (face === "missing") {
+      const why = await import("@/lib/did/consent").then(({ readOnCameraConsent }) => readOnCameraConsent(supabase, ctx.agentId as string)).catch(() => null)
+      if (why?.state === "withdrawn") for (const t of twins) t.faceConsentWithdrawnAt = why.revokedAt
+    }
   }
   // Wave 159 (Y8, DG-02): each FACE's grant, from the ledger, in the session tenant — fail closed ("unknown"), and an unapplied
   // ledger is said as such, never shown as granted.
@@ -831,6 +840,12 @@ export async function confirmMyTwinGrant(params: GrantChoice & { twinId: string;
   }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
 }
 
+/** A request to a person (a task) that the withdrawal could NOT record — lib/did/voice-consent.ts returns each such write in
+ *  its `errors` ("human task not written: …"). Not exported: a "use server" export is a public endpoint (CLAUDE.md §4). */
+function isUnrecordedRequestToAPerson(error: string): boolean {
+  return /\bnot (written|recorded)\b|could not be (written|recorded)/i.test(error)
+}
+
 /**
  * WITHDRAW MY TWIN'S GRANT — voice and face at once (DG-02 "revoke disables all paths at once"). The grant rows are stamped
  * withdrawn (every gate obeys on the next render, call or playback), cached narration in the voice is purged, the provider
@@ -854,11 +869,14 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
     const reaches: Array<{ liveSessionsEnded: string[]; embedSessionsEnded: string[]; rendersCancelled: string[] }> = []
     const teardownErrors: string[] = []
     const allErrors: string[] = []
+    // Requests to a person this withdrawal recorded (a task each), counted across both doors (lane MD2c, P1-2).
+    let handedToAPerson = 0
     if (voiceId) {
       const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: ctx.brokerageId, voiceId, revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter(), closeProviderSession })
       if (!r.ok) return { ok: false, error: r.error }
       withdrawn += r.reach.consentRowsWithdrawn
       allErrors.push(...r.reach.errors)
+      handedToAPerson += r.reach.humanTaskIds.length
       if (r.reach.liveReach) { reaches.push(r.reach.liveReach); teardownErrors.push(...r.reach.liveReach.errors) }
       // Already withdrawn, and the rows to retry the teardown from could not be read: the retry did not run — said so below.
       else if (r.reach.consentRowsWithdrawn === 0) teardownErrors.push(...r.reach.errors)
@@ -871,6 +889,7 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
       if (r.ok) {
         withdrawn += r.withdrawn
         allErrors.push(...r.errors)
+        handedToAPerson += r.humanTaskIds.length
         if (r.liveReach) { reaches.push(r.liveReach); teardownErrors.push(...r.liveReach.errors) }
       } else faceFailures.push(r.error)
     }
@@ -881,20 +900,39 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
     }
     const endedSaid = `${ended.liveSessions + ended.embedSessions} open session(s) ended and ${ended.renders} queued render(s) cancelled`
     const firstError = [...new Set(teardownErrors)][0]?.slice(0, 200)
-    // The person finishing a refused teardown is told by a task row — said only when one was written (§3: a refused insert resolves).
-    const whoFinishes = allErrors.some((e) => /human task not written/.test(e))
-      ? "The task asking a person to finish it could not be written either — press Withdraw again in a moment."
-      : "A task was written for a person to finish it; you can also press Withdraw again."
+    // ── EVERY ERROR THE WITHDRAWAL RETURNED IS IN THE ANSWER (lane MD2c, P1-2) ──────────────────────────────────────────────
+    // Two kinds. The TEARDOWN (open sessions, queued renders) is re-run by a second press (the doors' retry path), so only it is
+    // ever answered "press Withdraw again". Everything else — a request to a person that could not be recorded (the provider
+    // deletion of the voice and face exists ONLY as such a request), the narration-cache purge, the reach stamp — is never done by
+    // a second press (the retry path purges, deletes and asks nobody again), so it is said as not done, with who must do it.
+    // "Withdrawn everywhere" is said only when the withdrawal returned no error at all.
+    const teardownSet = new Set(teardownErrors)
+    const stuck = [...new Set(allErrors)].filter((e) => !teardownSet.has(e))
+    // Counted before de-duplication: two refused task inserts answer the same words and are still two requests nobody holds.
+    const unrecorded = allErrors.filter((e) => !teardownSet.has(e) && isUnrecordedRequestToAPerson(e)).length
+    const listed = (xs: string[]) => `${xs.slice(0, 3).map((e) => e.slice(0, 160)).join("; ")}${xs.length > 3 ? `; and ${xs.length - 3} more` : ""}`
+    const whoFinishes = firstError && unrecorded > 0
+      ? "Press Withdraw again to try that part again; the task asking a person to finish it could not be written either."
+      : firstError && handedToAPerson > 0 ? "A task was written for a person to finish it; you can also press Withdraw again to try that part again."
+      : "Press Withdraw again to try that part again."
+    // WHO finishes what a second press cannot: the person a written task asks, or — when no such request could be recorded —
+    // support, who hold the provider accounts (the voice and face are deleted there by hand: lib/did/voice-consent.ts).
+    const atProvider = voiceId && likenessIds.length ? "voice and face at the provider (ElevenLabs, D-ID / Simli)" : voiceId ? "voice at the provider (ElevenLabs)" : "face at the provider (D-ID / Simli)"
+    const whoElse = unrecorded === 0 && handedToAPerson > 0 ? " A task was written for a person to finish it."
+      : `${unrecorded === 0 ? "" : handedToAPerson === 0
+        ? ` None of the requests asking a person to finish this could be recorded, so nobody has been asked to delete this twin's ${atProvider}.`
+        : ` ${unrecorded} of ${handedToAPerson + unrecorded} requests asking a person to finish this could not be recorded — deleting this twin's ${atProvider} may be among them.`} Contact support and give them this message: they hold the provider accounts and can finish it.`
+    const notDone = stuck.length === 0 ? "" : ` Not done, and pressing Withdraw again will not do it: ${listed(stuck)}.${whoElse}`
     if (faceFailures.length > 0) {
       revalidatePath("/dashboard/settings/twin-studio")
-      return { ok: false, withdrawn, error: `${withdrawn > 0 ? `${withdrawn} grant(s) were withdrawn, but ` : ""}the grant for ${faceFailures.length === 1 ? "this twin's face" : `${faceFailures.length} of this twin's faces`} could not be withdrawn right now (${faceFailures[0]}). Try again — until it succeeds that face's grant still stands.` }
+      return { ok: false, withdrawn, error: `${withdrawn > 0 ? `${withdrawn} grant(s) were withdrawn, but ` : ""}the grant for ${faceFailures.length === 1 ? "this twin's face" : `${faceFailures.length} of this twin's faces`} could not be withdrawn right now (${faceFailures[0]}). Try again — until it succeeds that face's grant still stands.${notDone}` }
     }
     // ALREADY WITHDRAWN, TEARDOWN RE-RUN (the retry path of revokeClonedVoiceEverywhere / revokeTwinLikenessEverywhere): said as
     // what it did — never "no active grant", which reads as if nothing was ever granted or nothing still used it.
-    if (withdrawn === 0 && (reaches.length > 0 || firstError)) {
+    if (withdrawn === 0 && (reaches.length > 0 || firstError || stuck.length > 0)) {
       revalidatePath("/dashboard/settings/twin-studio")
-      if (reaches.length === 0) return { ok: false, withdrawn: 0, error: `This twin's grant was already withdrawn, so nothing new may use it — but what may still be using it could not be looked up to end it (${firstError}). Press Withdraw again in a moment.` }
-      if (firstError) return { ok: false, withdrawn: 0, ended, error: `This twin's grant was already withdrawn, so nothing new may use it. Ending what still used it was tried again — ${endedSaid} — but part of it was refused (${firstError}). ${whoFinishes}` }
+      if (reaches.length === 0 && firstError) return { ok: false, withdrawn: 0, error: `This twin's grant was already withdrawn, so nothing new may use it — but what may still be using it could not be looked up to end it (${firstError}). Press Withdraw again in a moment to try that part again.${notDone}` }
+      if (firstError || stuck.length > 0) return { ok: false, withdrawn: 0, ended, error: `This twin's grant was already withdrawn, so nothing new may use it. Ending what still used it was tried again — ${endedSaid}${firstError ? ` — but part of it was refused (${firstError}). ${whoFinishes}` : "."}${notDone}` }
       return { ok: true, withdrawn: 0, ended, message: `This twin's grant was already withdrawn. Ending what still used it was tried again: ${endedSaid}.` }
     }
     // Wave 159 round Y review (B1, owner item OI-Y8-1): a twin with a face but NO recorded voice consent and no grant row was
@@ -906,8 +944,99 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
     if (withdrawn === 0) return { ok: false, error: "There was no active grant to withdraw." }
     revalidatePath("/dashboard/settings/twin-studio")
     // The grant IS withdrawn (every gate refuses it from now) — but a teardown that was partly refused is said, not hidden.
-    if (firstError) return { ok: false, withdrawn, ended, error: `Your twin grant was withdrawn, so nothing new may use it — ${endedSaid}, but ending the rest was refused (${firstError}). ${whoFinishes}` }
-    return { ok: true, withdrawn, ended, message: `Your twin grant is withdrawn everywhere — ${endedSaid}.` }
+    if (firstError || stuck.length > 0) return { ok: false, withdrawn, ended, error: `Your twin grant was withdrawn, so nothing new may use it — ${endedSaid}${firstError ? `, but ending the rest was refused (${firstError}). ${whoFinishes}` : "."}${notDone}` }
+    return { ok: true, withdrawn, ended, message: `Your twin grant is withdrawn everywhere — ${endedSaid}.${handedToAPerson > 0 ? ` Deleting it at the provider is with a person: ${handedToAPerson} task(s) were written for it.` : ""}` }
+  }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
+}
+
+/**
+ * WITHDRAW MY ON-CAMERA CONSENT (wave 159 Dec 23, lane MD2c — owner ruling 2026-12-23: "an agent can withdraw their own
+ * photo-presenter on-camera consent"). The consent the agent recorded on camera (agent_did_consents, the passcode read aloud) is
+ * what lets a PHOTO or VIDEO of them drive a talking avatar (lib/did/avatar-consent-gate.ts). Withdrawing it:
+ *   · WHO — only the likeness owner: the agent whose agents.user_id is the session's person, in the session tenant, acting as
+ *     themselves (never impersonated, never on someone's behalf). No broker override: a likeness is its owner's.
+ *   · WHAT — the verified row is stamped revoked_at / revoked_by_user_id (the vocabulary of agent_voice_consents, CLAUDE.md §6),
+ *     a compare-and-set on revoked_at being null, counted. Kept, never deleted: it is the evidence of what was agreed and when.
+ *   · WHERE IT STOPS — every reader asks lib/did/consent.ts readOnCameraConsent, so the render door, the D-ID submit, the Simli
+ *     face and Twin Studio's readiness read it as no consent at once; and the same teardown the twin withdrawal runs, through the
+ *     same two survivors: the open live sessions showing the agent's photo-made (Simli) faces end
+ *     (lib/did/live-session-metering.ts tearDownLikenessSessions) and every queued or failed render made from the agent's photos
+ *     is cancelled (lib/remotion/registry.ts cancelQueuedRendersForLikeness, matched by the photo each clip recorded — P2-d — and,
+ *     when the agent's current presenter is a photo, by owner for a render that recorded none).
+ *   · RETRYABLE — a second press on a consent already withdrawn re-runs the teardown only.
+ * Until supabase/migrations/m1597-photo-presenter-consent-can-be-withdrawn.sql is applied the columns do not exist: the read is
+ * refused and this door says "not available yet", changing nothing (fail closed).
+ */
+export async function withdrawMyOnCameraConsent(): Promise<{ ok: boolean; error?: string; message?: string; withdrawn?: number; ended?: { liveSessions: number; embedSessions: number; renders: number } }> {
+  const ctx = await resolveWriteContextForTenant()
+  if (!ctx.ok || !ctx.agentId || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
+  if (ctx.actorUserId !== ctx.userId) return { ok: false, error: "Only the person whose face it is can withdraw their on-camera consent — it can't be done on their behalf." }
+  const svc = createServiceClient()
+  const { data: me, error: meErr } = await svc.from("agents").select("id, user_id").eq("id", ctx.agentId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (meErr) return { ok: false, error: "Your agent record could not be read right now — nothing was changed." }
+  if (!me || (me as { user_id: string | null }).user_id !== ctx.userId) return { ok: false, error: "Only the person whose face it is can withdraw their on-camera consent." }
+  const agentId = ctx.agentId, brokerageId = ctx.brokerageId, userId = ctx.userId
+  const NOT_YET = "Withdrawing your on-camera consent isn't available yet (a platform update is pending), so nothing was changed. Contact support and they will withdraw it for you by hand."
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<Awaited<ReturnType<typeof withdrawMyOnCameraConsent>>>({ brokerageId, action: "avatar.on_camera_consent.withdraw", actor: { type: "user", userId: ctx.actorUserId, agentId }, subject: { type: "agent_did_consent", id: null, ref: agentId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
+    const { readOnCameraConsent, isMissingWithdrawalColumn } = await import("@/lib/did/consent")
+    const before = await readOnCameraConsent(svc, agentId)
+    if (before.state === "unreadable") return { ok: false, error: before.columnMissing ? NOT_YET : "Your on-camera consent could not be read right now, so nothing was changed. Try again in a moment." }
+    if (before.state === "missing") return { ok: false, error: "There is no on-camera consent on file to withdraw." }
+    let withdrawn = 0
+    if (before.state === "verified") {
+      const now = new Date().toISOString()
+      const { data: stamped, error: stampErr } = await svc.from("agent_did_consents")
+        .update({ revoked_at: now, revoked_by_user_id: userId, updated_at: now })
+        .eq("id", before.consent.id).eq("agent_id", agentId).eq("status", "verified").is("revoked_at", null)
+        .select("id")
+      if (stampErr) return { ok: false, error: isMissingWithdrawalColumn(stampErr) ? NOT_YET : `Your on-camera consent could not be withdrawn right now (${String(stampErr.message).slice(0, 160)}), so it still stands. Try again in a moment.` }
+      // Zero rows: another press withdrew it in between — it IS withdrawn, and the teardown below runs either way.
+      withdrawn = ((stamped ?? []) as unknown[]).length
+    }
+    // THE TEARDOWN — what used the agent's photos, read in this tenant; a refused read is an error, never "nothing used it".
+    const errors: string[] = []
+    const [assets, profiles] = await Promise.all([
+      svc.from("agent_avatar_assets").select("id, source_url, did_avatar_id, simli_face_id").eq("agent_id", agentId).eq("brokerage_id", brokerageId),
+      svc.from("agent_voice_profiles").select("did_photo_url, did_video_url").eq("agent_id", agentId),
+    ])
+    if (assets.error) errors.push(`your twins could not be read to find what used your photos: ${assets.error.message}`)
+    if (profiles.error) errors.push(`your profile photo could not be read to find what used it: ${profiles.error.message}`)
+    const twins = (assets.data ?? []) as Array<{ source_url: string | null; did_avatar_id: string | null; simli_face_id: string | null }>
+    const photos = [...twins.map((t) => t.source_url), ...((profiles.data ?? []) as Array<{ did_photo_url: string | null; did_video_url: string | null }>).flatMap((p) => [p.did_photo_url, p.did_video_url])]
+      .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+    const simliFaces = twins.map((t) => t.simli_face_id).filter((f): f is string => typeof f === "string" && f.length > 0)
+    // The owner's renders that recorded no photo are judged on their CURRENT presenter: cancelled by owner only when that is a
+    // photo (a D-ID avatar is governed by its twin grant, not this consent) — or when it cannot be told (fail closed).
+    const { resolveAgentPresenterMedia } = await import("@/lib/video/presenter-media")
+    const current = await resolveAgentPresenterMedia({ agentUserId: userId, brokerageId, agentRecordId: agentId }, svc)
+    const byOwner = !current.actorId || !!current.unreadable
+    const reason = "the agent withdrew their on-camera consent"
+    let liveSessions = 0, embedSessions = 0, renders = 0
+    try {
+      if (simliFaces.length) {
+        const { tearDownLikenessSessions } = await import("@/lib/did/live-session-metering")
+        const { providerSessionClosers } = await import("@/lib/live-agent/face-render")
+        const t = await tearDownLikenessSessions(svc as never, { brokerageId, likenessIds: simliFaces, revokedByUserId: userId, reason: { code: "likeness_withdrawn", detail: reason }, closeProviderSession: providerSessionClosers() })
+        liveSessions = t.liveSessionsEnded.length; embedSessions = t.embedSessionsEnded.length; errors.push(...t.errors)
+      }
+      const { cancelQueuedRendersForLikeness } = await import("@/lib/remotion/registry")
+      const c = await cancelQueuedRendersForLikeness(svc, { brokerageId, ownerUserIds: byOwner ? [userId] : [], photoSources: photos, revokedByUserId: userId, reason })
+      renders = c.cancelled.length; errors.push(...c.errors)
+    } catch (e) {
+      errors.push(`the open sessions and queued renders could not be reached: ${String((e as Error)?.message ?? e).slice(0, 200)}`)
+    }
+    revalidatePath("/dashboard/settings/twin-studio")
+    const ended = { liveSessions, embedSessions, renders }
+    const endedSaid = `${liveSessions + embedSessions} open session(s) ended and ${renders} queued render(s) cancelled`
+    const stillYours = "A twin already made into a D-ID avatar keeps its own grant — withdraw that in its grant panel. Your consent recording stays on file as the record of what you agreed."
+    const head = withdrawn > 0 || before.state === "verified" ? "Your on-camera consent is withdrawn, so no photo or video of you can drive a new avatar video" : "Your on-camera consent was already withdrawn. Ending what still used it was tried again"
+    // EVERY error is said (lane MD2c, P1-2's rule). All of them are the teardown, which a second press re-runs.
+    if (errors.length) {
+      const listed = `${[...new Set(errors)].slice(0, 3).map((e) => e.slice(0, 160)).join("; ")}${new Set(errors).size > 3 ? `; and ${new Set(errors).size - 3} more` : ""}`
+      return { ok: false, withdrawn, ended, error: `${head} — ${endedSaid}, but part of ending what used it was refused (${listed}). Press Withdraw again to try that part again. Every render is still refused at its door.` }
+    }
+    return { ok: true, withdrawn, ended, message: `${head} — ${endedSaid}. ${stillYours}` }
   }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
 }
 
