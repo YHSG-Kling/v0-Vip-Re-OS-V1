@@ -1504,21 +1504,32 @@ async function tellAPersonTheTextDidNotLeave(params: DispatchSmsParams, contactA
     const entityId = tenantWide ? params.brokerageId : seatCause && agentId ? agentId : params.contactId ?? params.brokerageId
     const entityType = tenantWide ? "brokerage" : seatCause && agentId ? "agent" : params.contactId ? "contact" : "brokerage"
     const title = tenantWide || seatCause ? `Automatic texts are not leaving — ${tenantWide ?? seatCause}` : "An automatic text was not sent"
-    const { data: unread, error: unreadError } = await svc.from("notifications").select("id")
-      .eq("brokerage_id", params.brokerageId).eq("type", "sms_sender_refused").eq("entity_id", entityId).eq("title", title).eq("is_read", false).limit(1)
-    if (!unreadError && unread && unread.length > 0) return
+    // Two audiences, two unread dedupes (lane TR3): an unread admin copy never silences the affected agent's own notice.
+    const unread = (forEntity: string, userId: string | null) => {
+      let q = svc.from("notifications").select("id").eq("brokerage_id", params.brokerageId).eq("type", "sms_sender_refused").eq("entity_id", forEntity).eq("title", title).eq("is_read", false)
+      if (userId) q = q.eq("user_id", userId)
+      return q.limit(1)
+    }
     const n = {
       type: "sms_sender_refused", title, body: `${why} (${params.systemSource ?? "automated text"})`,
       entityType, entityId, priority: "high" as const,
     }
-    const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
-    const told = await notifyBrokerageAdmins(svc as never, params.brokerageId, n)
+    const admins = await unread(entityId, null)
+    let told = !admins.error && (admins.data ?? []).length > 0 ? 1 : 0
+    if (!told) {
+      const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
+      told = await notifyBrokerageAdmins(svc as never, params.brokerageId, n)
+    }
     if (agentId) {
       const { data: agent } = await svc.from("agents").select("user_id").eq("id", agentId).eq("brokerage_id", params.brokerageId).maybeSingle()
       if (agent?.user_id) {
+        // A tenant-wide cause keys the agent's copy by the agent, so it never stands in for the admins' copy.
+        const own = tenantWide ? { entity_type: "agent", entity_id: agentId } : { entity_type: entityType, entity_id: entityId }
+        const mine = await unread(own.entity_id, agent.user_id)
+        if (!mine.error && (mine.data ?? []).length > 0) return
         const { error } = await svc.from("notifications").insert({
           user_id: agent.user_id, brokerage_id: params.brokerageId, type: n.type, title: n.title, body: n.body.slice(0, 480),
-          entity_type: n.entityType, entity_id: entityId, priority: n.priority, channel: "in_app", is_read: false,
+          ...own, priority: n.priority, channel: "in_app", is_read: false,
         })
         if (error) console.error(`[Dispatch] the agent was NOT told a text did not leave: ${error.message}`)
         else return

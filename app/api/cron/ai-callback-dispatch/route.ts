@@ -213,7 +213,8 @@ export async function GET(request: Request) {
           status: "pending", updated_at: nowIso,
           contact_id: conv.contactId,
           assignee_type: "agent",
-          assigned_to_agent_id: conv.agentId ?? null,
+          // NOT NULL: a converted contact with no agent keeps the holder the task already has (lane TR3).
+          ...(conv.agentId ? { assigned_to_agent_id: conv.agentId } : {}),
           description: encodeCallbackNote({ ...note, leadId: null }),
         }).eq("id", taskId).eq("brokerage_id", brokerageId).select("id")
         if (rekeyErr || (rekeyed ?? []).length === 0) {

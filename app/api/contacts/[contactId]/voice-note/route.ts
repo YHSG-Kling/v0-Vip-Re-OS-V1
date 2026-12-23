@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
+import { createServiceClient } from "@/lib/supabase/service"
 import { createClient } from "@/lib/supabase/server"
 import { requireAuth } from "@/lib/kernel/api-auth"
 import { parseVoiceNote } from "@/lib/contacts/voice-note-parser"
@@ -95,7 +96,11 @@ export async function POST(
   // note append above, hence "partially" rather than an outright failure.
   const noteRecorded = !voiceNoteActivityError
 
-  const createdTasks: Array<{ id: string; title: string; due_date: string | null }> = []
+  const createdTasks: Array<{ id: string; title: string; due_date: string | null; note?: string }> = []
+  // Gated above (requireAuth + the contact's brokerage): the service client resolves the holder, so an unwritten task
+  // reaches self_heal_events (lib/kernel/write-sentinel.ts — a session client cannot write it).
+  const admins = await import("@/lib/notifications/brokerage-admins")
+  const svc = createServiceClient()
   for (const t of parsed.tasks) {
     const due = t.dueInDays != null
       ? new Date(Date.now() + t.dueInDays * 86_400_000).toISOString().slice(0, 10)
@@ -105,7 +110,7 @@ export async function POST(
     // row behind either agent_id FK, RLS) silently produced a shorter list and
     // the caller could not tell "the agent mentioned no follow-up" from "the
     // follow-up they DID mention was refused".
-    const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(supabase, auth.brokerageId, { preferred: auth.agentId, title: t.title, flow: "voice_note_task", entityType: "contact", entityId: contactId })
+    const holder = await admins.taskAssignee(svc, auth.brokerageId, { preferred: auth.agentId, title: t.title, flow: "voice_note_task", entityType: "contact", entityId: contactId })
     if (!holder.agentId) {
       console.error(`[voice-note] follow-up task NOT written (“${t.title}”): ${holder.error}`)
       continue
@@ -132,7 +137,7 @@ export async function POST(
     if (taskError) {
       console.error(`[voice-note] follow-up task REJECTED (“${t.title}”):`, taskError.message)
     }
-    if (row) createdTasks.push(row as any)
+    if (row) createdTasks.push({ ...(row as any), ...(holder.agentId !== auth.agentId ? { note: await admins.taskHeldByNote(svc, auth.brokerageId, holder.agentId) } : {}) })
   }
 
   return NextResponse.json({
