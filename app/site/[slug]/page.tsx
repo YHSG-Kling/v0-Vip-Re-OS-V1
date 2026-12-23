@@ -92,7 +92,7 @@ async function loadSite(slug: string, officeCode: string | null = null) {
     // withdrawn or ARCHIVED listing with a future open-house date was advertised on the public site. Now the shared public
     // predicate + the archive filter, like every public reader.
     svc.from("listings")
-      .select("slug, address, city, list_price, open_house_event_date, primary_photo_url")
+      .select("id, address, city, list_price, open_house_event_date, primary_photo_url")
       .eq("brokerage_id", (b as any).id)
       .in("status", publiclyVisibleListingStatuses())
       .is("deleted_at", null)
@@ -226,7 +226,7 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
           <h2 className="text-2xl font-bold mb-8">Featured listings</h2>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {listings.map((l: any) => (
-              <Link key={l.id} href={`/listing/${l.mls_number ?? l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow">
+              <Link key={l.id} href={`/listings/${l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow">
                 <div className="aspect-[4/3] bg-muted overflow-hidden">
                   {l.primary_photo_url && (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -253,7 +253,7 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
           <h2 className="text-2xl font-bold mb-8">Upcoming open houses</h2>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {openHouses.map((o: any) => (
-              <a key={o.slug ?? o.address} href={o.slug ? `/listing/${o.slug}` : "#"} className="rounded-lg border p-5 hover:bg-muted/40">
+              <a key={o.id} href={`/listings/${o.id}`} className="rounded-lg border p-5 hover:bg-muted/40">
                 <p className="text-sm font-semibold">{o.address}{o.city ? `, ${o.city}` : ""}</p>
                 <p className="mt-1 text-sm text-muted-foreground">
                   {o.open_house_event_date ? new Date(o.open_house_event_date).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }) : ""}

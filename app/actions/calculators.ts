@@ -1186,12 +1186,15 @@ async function resolvePublicCalculatorTenant(opts: { listingSlug?: string | null
   listing: { address: string; city: string | null; state: string | null; zip: string | null; listPrice: number | null } | null
 }> {
   if (opts.listingSlug?.trim()) {
-    const { getListingBySlug } = await import("@/app/actions/listing-landing")
-    const l = await getListingBySlug(opts.listingSlug.trim())
+    // The gated public lookup, on the service client: the session client gave a signed-out visitor nothing.
+    const { resolvePublicListing } = await import("@/lib/listings/listing-slug")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const found = await resolvePublicListing(createServiceClient(), opts.listingSlug, ["active"])
+    const l = found.ok ? found.listing : null
     if (!l || !l.brokerage_id || !l.address) return { brokerageId: null, listing: null }
     return {
       brokerageId: l.brokerage_id,
-      listing: { address: l.address, city: l.city ?? null, state: l.state ?? null, zip: l.zip ?? null, listPrice: l.list_price ?? null },
+      listing: { address: l.address, city: l.city, state: l.state, zip: l.zip, listPrice: l.list_price },
     }
   }
   const { getAgentContext } = await import("@/lib/identity/get-agent-context")

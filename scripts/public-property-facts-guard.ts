@@ -157,14 +157,14 @@ check("getPublicPropertyFacts rate-limits BEFORE resolving the tenant and BEFORE
   && gfn.indexOf("resolvePublicCalculatorTenant(") < gfn.indexOf("lookupPublicPropertyFacts("))
 check("the tenant resolver is file-local (not a public endpoint) and reads listing → session → agent slug, never a body uuid",
   /\nasync function resolvePublicCalculatorTenant\(/.test(calc) && !/export async function resolvePublicCalculatorTenant/.test(calc)
-  && /getListingBySlug\(/.test(calc) && /getAgentContext\(\)/.test(calc) && /getAgentBySlug\(/.test(calc)
+  && /resolvePublicListing\(createServiceClient\(\), opts\.listingSlug, \["active"\]\)/.test(calcStr) && /getAgentContext\(\)/.test(calc) && /getAgentBySlug\(/.test(calc)
   && !/brokerageId: input\.brokerageId/.test(calc))
 check("a listing-opened lookup uses the LISTING's address (tenant.listing?.address first), so a visitor cannot aim a metered read under a tenant's name",
   /const street = tenant\.listing\?\.address \?\?/.test(calc))
 check("calculatePropertyPayment feeds the property's own bill + HOA into the engine (buyerPaymentFor), labelled as the record",
   /buyerPaymentFor\(price,[\s\S]{0,300}annualPropertyTax: facts\?\.annualPropertyTax[\s\S]{0,200}recordHoaMonthly: recordHoa/.test(calcStr) && /facts\.hoaMonthly/.test(calcStr))
 check("the listing landing page mounts the payment card with the listing id (click-to-run, no spend on render)",
-  /<PropertyPaymentCard listingSlug=\{listing\.id\} \/>/.test(stripped("app/listing/[slug]/page.tsx"))
+  /<PropertyPaymentCard listingSlug=\{listing\.id\} \/>/.test(stripped("app/listings/[listingId]/page.tsx"))
   && /onClick=\{run\}/.test(stripped("app/components/listing-landing/PropertyPaymentCard.tsx")))
 const railSrc = stripped("lib/ai-isa/property-lookup-rail.ts")
 // Re-anchored wave 92 (lane 92B, owner: "also can use it for a simple property lookup"): the record

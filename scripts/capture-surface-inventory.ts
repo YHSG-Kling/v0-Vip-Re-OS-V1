@@ -211,7 +211,7 @@ export const CAPTURE_SURFACES: readonly CaptureSurfaceRow[] = [
     ],
     gaps: [] },
   { key: "showing_request", label: "Public listing showing requests", category: "appointment",
-    files: ["app/components/listing-landing/ShowingRequestForm.tsx", "app/listings/[listingId]/public-showing-form.tsx", "app/actions/listing-landing.ts"],
+    files: ["app/listings/[listingId]/public-showing-form.tsx", "app/actions/listing-landing.ts"],
     collects: "name, email, phone, preferred date / time, notes, representation status", purpose: "confirm the showing the person requested; optional marketing",
     noticeLink: C15_NOTICE, consentControls: C15_CONTROLS, versionLocaleTenant: C15_VERSION("showing_request"), optOut: C15_OPT_OUT, evidence: C15_EVIDENCE, retention: RETENTION_DSAR, dncTcpa: C15_DNC,
     manager: "listing_concierge", gaps: [] },

@@ -671,7 +671,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14867,
+  "census": 14864,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -1013,7 +1013,7 @@
     "app/actions/listing-dates.ts": 1,
     "app/actions/listing-documents.ts": 1,
     "app/actions/listing-health-actions.ts": 2,
-    "app/actions/listing-landing.ts": 11,
+    "app/actions/listing-landing.ts": 10,
     "app/actions/listing-lifecycle-core.ts": 9,
     "app/actions/listing-lifecycle.ts": 6,
     "app/actions/listing-media.ts": 14,
@@ -1931,10 +1931,8 @@
     "app/components/leads/LeadStatusBadge.tsx": 2,
     "app/components/learning/learn-this-week-card.tsx": 1,
     "app/components/lender/loan-list.tsx": 1,
-    "app/components/listing-landing/ListingHero.tsx": 1,
     "app/components/listing-landing/NeighborhoodWidget.tsx": 1,
     "app/components/listing-landing/PropertyPaymentCard.tsx": 1,
-    "app/components/listing-landing/ShowingRequestForm.tsx": 1,
     "app/components/listings/ListingAttribution.tsx": 1,
     "app/components/listings/SellerUpdateComposer.tsx": 1,
     "app/components/mobile/DailyBriefingCard.tsx": 1,
@@ -7644,7 +7642,6 @@
     "app/actions/listing-landing.ts": [
       "getLandingPageBySlug",
       "incrementLandingPageViews",
-      "getListingBySlug",
       "getNeighborhoodData",
       "getSimilarListings",
       "logLandingSession",
@@ -11660,17 +11657,11 @@
     "app/components/lender/loan-list.tsx": [
       "LenderLoanList"
     ],
-    "app/components/listing-landing/ListingHero.tsx": [
-      "ListingHero"
-    ],
     "app/components/listing-landing/NeighborhoodWidget.tsx": [
       "NeighborhoodWidget"
     ],
     "app/components/listing-landing/PropertyPaymentCard.tsx": [
       "PropertyPaymentCard"
-    ],
-    "app/components/listing-landing/ShowingRequestForm.tsx": [
-      "ShowingRequestForm"
     ],
     "app/components/listings/ListingAttribution.tsx": [
       "ListingAttribution"

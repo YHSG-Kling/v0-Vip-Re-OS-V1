@@ -118,6 +118,7 @@ export const PAGES: PagePlan[] = [
   { id: "public-site-empty", title: "Public website — a tenant with nothing listed yet", path: "/site/quietwater-realty", persona: null, note: "public: no sign-in; no listings, agents or articles, so those blocks are absent, not blank" },
   { id: "public-agent", title: "Public agent page — Jordan Reyes", path: "/p/jordan-reyes", persona: null, critical: true, note: "public: the agent, their brokerage, their active listings and the contact form" },
   { id: "public-listing", title: "Public listing page", path: `/listings/${fx("f1", 7)}`, persona: null, critical: true, note: "public: no seller-private field may appear", canaries: SELLER_PRIVATE_CANARIES },
+  { id: "public-listing-slug", title: "Public listing page reached by its old /listing/<key> address", path: `/listing/PW${2400000 + 6 * 173}`, persona: null, critical: true, note: "public: redirects to /listings/<id>; no seller-private field may appear", canaries: SELLER_PRIVATE_CANARIES },
   { id: "open-house-signin", title: "Open house — visitor sign-in", path: `/open-house/${fx("eb", 1)}/signin`, persona: null, critical: true, primary: ["Sign In"], note: "public kiosk: the home, the host business, the consent boxes" },
   { id: "public-lead-form", title: "Public lead form", path: "/forms/larkhaven-ask", persona: null, critical: true, note: "public: names whose form it is; phone optional" },
   // Telephone

@@ -285,7 +285,7 @@ export const LISTING_CHILD_RULES: readonly ChildRule[] = [
   { table: "ai_assistant_notes", column: "listing_id", disposition: "detach", why: "owned by brokerage / author" },
   { table: "agent_assistant_sessions", column: "context_listing_id", disposition: "detach", why: "an optional CONTEXT pointer, named as one" },
   { table: "income_gap_recommended_actions", column: "listing_id", disposition: "detach", why: "owned by a gap analysis" },
-  { table: "listing_landing_pages", column: "listing_id", disposition: "detach", why: "app/listing/[slug]/page.tsx renders the null case" },
+  { table: "listing_landing_pages", column: "listing_id", disposition: "detach", why: "app/listings/[listingId]/page.tsx renders the null case" },
   // wave 158 (m1241, applied 2026-12-03): the seller's intake belongs to the seller's contact and the appointment. A prospect who
   // booked before any listing exists has no listing row, so the pointer is optional and the live rule is ON DELETE SET NULL.
   { table: "seller_intakes", column: "listing_id", disposition: "detach", why: "owned by the seller's contact and the appointment; the listing pointer is optional (a prospect has no listing yet)" },
