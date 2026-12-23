@@ -980,6 +980,26 @@ export async function recordSpherePartnerIntentAction(input: { partnerId: string
 }
 
 /**
+ * The one write behind updatePartner, as the action ledger runs it: this agent's own row in this tenant, COUNTED (a delete or
+ * update that matches nothing resolves exactly like one that worked, CLAUDE.md §3). Module-private, so not an endpoint; it hands
+ * its outcome to the ledger as a value and updatePartner turns a refusal into a throw — the action reports failure BY THROW, and
+ * the post-scan sheet catches it (app/dashboard/agent/business-cards/page.tsx).
+ */
+async function writePartnerPatch(
+  db: ReturnType<typeof createServiceClient>,
+  partnerId: string,
+  brokerageId: string,
+  agentId: string,
+  patch: Record<string, unknown>,
+): Promise<{ success: boolean; error?: string }> {
+  const { data: updated, error } = await db.from("referral_partners").update({ ...patch, updated_at: new Date().toISOString() })
+    .eq("id", partnerId).eq("brokerage_id", brokerageId).eq("agent_id", agentId).select("id")
+  if (error) return { success: false, error: `The partner was not updated: ${error.message}` }
+  if (!updated || updated.length !== 1) return { success: false, error: "The partner was not updated — it matched no row of yours." }
+  return { success: true }
+}
+
+/**
  * UPDATE THE PARTNER A SCAN FILED (lane SP's open item a): the post-scan sheet edits the partner the card already filed instead of
  * creating a second one. This agent's own partner in this tenant, vocabulary-checked, notes APPENDED (never overwritten), no fee
  * fields (a fee goes through createPartner's RESPA gate), counted (a matched-nothing update is refused in words).
@@ -1018,13 +1038,8 @@ export async function updatePartner(input: { partnerId: string; partnerType?: st
   if (note) patch.notes = [read.partner.notes, note].filter(Boolean).join("\n")
   if (Object.keys(patch).length === 0) return { id: read.partner.id }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  const act = async (): Promise<{ success: boolean; error?: string }> => {
-    const { data: updated, error } = await db.from("referral_partners").update({ ...patch, updated_at: new Date().toISOString() })
-      .eq("id", read.partner!.id).eq("brokerage_id", seat.brokerageId).eq("agent_id", seat.agentId as string).select("id")
-    if (error) return { success: false, error: `The partner was not updated: ${error.message}` }
-    if (!updated || updated.length !== 1) return { success: false, error: "The partner was not updated — it matched no row of yours." }
-    return { success: true }
-  }
+  const partnerId = read.partner.id, agentId = seat.agentId as string
+  const act = () => writePartnerPatch(db, partnerId, seat.brokerageId, agentId, patch)
   const r = await ledgerSessionAction({ brokerageId: seat.brokerageId, action: "referral.partner.update", actor: { type: "user", userId: seat.userId }, subject: { type: "referral_partner", id: read.partner.id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, act)
   if (!r.success) throw new Error(r.error ?? "The partner was not updated: not recorded")
   return { id: read.partner.id }
