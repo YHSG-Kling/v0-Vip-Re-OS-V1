@@ -246,6 +246,9 @@ function embedWorld(extra: Record<string, Row[]> = {}): MemClient {
       widget("w-hour", "pub-hour", T1, AGENT, TWIN, [SITE_A]),
     ],
     agent_avatar_assets: [twin(TWIN, AGENT, T1), twin(TWIN_B, AGENT_B, T2)],
+    // OWNER RULING 28 (2026-12-23, "Require consent for both"): no face animates unless its owner's on-camera consent is on record
+    // and live. Both twins' faces were minted under their owners' consent (app/api/did/create-avatar asks it), so the world records it.
+    agent_did_consents: [AGENT, AGENT_B].map((a, i) => ({ id: `dc-f4-${i}`, agent_id: a, did_consent_id: "SIMULATED", consent_text: "SIMULATED", status: "verified", verified_at: "2026-05-01T00:00:00.000Z", language: "en", source_url: null, revoked_at: null })),
     embed_sessions: [], live_agent_sessions: [],
     agent_voice_consents: [
       faceGrant({ id: "fg-a", tenant: T1, agent: AGENT, user: AGENT_USER, face: `presenter-${TWIN}`, domains: [new URL(SITE_A).hostname, new URL(APP_URL).hostname] }),
@@ -284,6 +287,12 @@ async function main() {
     check("P1 POSITIVE a listed site's iframe (Referer judged and sealed by the page) mints a live session",
       p1.r?.status === 200 && G.__F4.did === 2 && typeof p1.body?.clientKey === "string", { status: p1.r?.status, body: p1.body, did: G.__F4.did, threw: p1.threw })
     check("P1 the stored origin is the one the browser stated (the ticket), not a body field", row1?.origin === SITE_A, row1)
+    // R28 REGRESSION CONTROL: the same legitimate iframe, with the twin owner's on-camera consent NOT on record, is refused before
+    // any paid call — the pre-gate avatar exception no longer animates a face (owner ruling 28).
+    resetCounts(); G.__F4.mem = embedWorld({ agent_did_consents: [] })
+    const p1r = await drive(() => POST(postS({ publicId: "pub-listed", visitorId: "v-1r", originTicket: ticketFor("pub-listed", `${SITE_A}/listings/12`) })))
+    check("R28 REGRESSION CONTROL the same iframe with no on-camera consent on record is refused (409), naming the next step, with ZERO D-ID calls",
+      p1r.r?.status === 409 && G.__F4.did === 0 && /no on-camera consent on record/.test(String(p1r.body?.error)), { status: p1r.r?.status, body: p1r.body, did: G.__F4.did })
 
     // P2 — THE EXPLOIT: anonymous script, no origin, no ticket.
     resetCounts(); G.__F4.mem = embedWorld()
@@ -589,6 +598,8 @@ async function main() {
     live_agent_sessions: opts.portalFor ? [{ id: "live-portal", brokerage_id: opts.portalTenant ?? T1, contact_id: opts.portalFor, surface: "portal", provider: "did", status: "active", last_seen_at: new Date(Date.now() - (opts.portalSeenMsAgo ?? 0)).toISOString(), metadata: {} }] : [],
     vendor_usage_tracking: [], ai_identity_profiles: [], ai_isa_settings: [], agent_action_ledger: [],
     agent_voice_consents: [faceGrant({ id: "fg-brain", tenant: T1, agent: AGENT, user: AGENT_USER, face: "presenter-t", domains: [new URL(SITE_A).hostname] })],
+    // OWNER RULING 28: the face's owner's on-camera consent is on record and live (the face was minted under it).
+    agent_did_consents: [AGENT, AGENT_B].map((a, i) => ({ id: `dc-f4b-${i}`, agent_id: a, did_consent_id: "SIMULATED", consent_text: "SIMULATED", status: "verified", verified_at: "2026-05-01T00:00:00.000Z", language: "en", source_url: null, revoked_at: null })),
   }, { uuidIds: true, stampCreatedAt: true })
   const brainTurn = (content: string) => new Request(`${APP_URL}/api/did/custom-llm`, { method: "POST", headers: { "content-type": "application/json", authorization: `Basic ${Buffer.from("d-id:SIMULATED-custom-llm-key").toString("base64")}` }, body: JSON.stringify({ model: "x", messages: [{ role: "user", content }] }) }) as any
   const resetBrain = (opts?: Parameters<typeof brainWorld>[0]) => { G.__F4.model = 0; G.__F4.prompts = []; G.__F4.mem = brainWorld(opts) }

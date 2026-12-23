@@ -56,7 +56,8 @@
  * consent on file," not "skip the check."
  */
 import "server-only"
-import { findVerifiedConsent } from "./consent"
+import { findVerifiedConsent, readOnCameraConsent } from "./consent"
+import { createServiceClient } from "@/lib/supabase/service"
 import { isVideoUrl } from "@/lib/video/broll-url"
 import { consentRequiredFor } from "./contract"
 import { bareMediaUrl } from "@/lib/remotion/composition-geometry"
@@ -77,7 +78,7 @@ export type VideoAvatarConsentCheck =
 const NO_CONSENT_MESSAGE =
   "This agent's face needs a verified on-camera consent statement (the " +
   "three-word passcode read aloud) before a photo or a video of them can drive " +
-  "a talking avatar. Record consent in Twin Studio."
+  "a talking avatar. Record consent in Settings → Twin Studio (/dashboard/settings/twin-studio) — nothing was deleted."
 
 const NO_IDENTITY_MESSAGE =
   "Avatar render refused — the agent's identity or face records could not be " +
@@ -102,23 +103,27 @@ async function isAgentsStoredFace(svc: AnyClient, agentId: string, url: string):
 }
 
 /**
- * WHOSE STORED FACE IS THIS, AMONG EVERY AGENT OF THE TENANT (wave 159 Dec 23 round B, lane MD2d — P0-2). The gate used to ask
- * only the SPEAKER's face records, and with no speaker named it asked nobody: a colleague (or the talking-photo action, which
- * names no speaker for D-ID's default voice) could paste a withdrawn agent's stored headshot and animate it. The tenant's twin
- * sources (agent_avatar_assets.source_url) and profile media (agent_voice_profiles.did_photo_url / did_video_url) are read,
- * tenant-pinned and narrowed to the url's path (a LIKE on the path — a superset; the match itself is bareMediaUrl's, exact).
- * Returns the agents.id of every owner; `null` = a read failed (refuse — "nobody could check" is never "nobody's face").
- * STATED BLIND SPOT: a profile row whose brokerage_id is null is found only for the speaker (isAgentsStoredFace, by agent_id).
+ * WHOSE STORED FACE IS THIS URL — every agent's, platform-wide (wave 159 Dec 23 round B, lane MD2d — P0-2; widened lane MD2e).
+ * MD2d asked only the tenant's rows (row brokerage_id = tenant): a colleague's profile row whose brokerage_id is NULL was missed,
+ * and a withdrawn agent of ANOTHER tenant whose public headshot url was pasted here animated. Now the twin sources
+ * (agent_avatar_assets.source_url) and profile media (agent_voice_profiles.did_photo_url / did_video_url) are read PLATFORM-WIDE
+ * through the SERVICE client (a session client's RLS would hide another tenant's rows and read as "nobody's face"), narrowed to
+ * the url's path (a LIKE on the path — a superset; the match itself is bareMediaUrl's, exact). Each owner's TENANT is its AGENT's
+ * (agents.brokerage_id), never the row's own column — a null there is resolved, never trusted.
+ * Returns the owners split by home: `inTenant` (this tenant's agents) and `elsewhere` (any other — or an agent row not found);
+ * `null` = a read failed (refuse — "nobody could check" is never "nobody's face"). Nothing about `elsewhere` leaves this module
+ * but the verdict the gate draws from it, and nothing about it is logged.
  */
-async function tenantFaceOwners(svc: AnyClient, tenantId: string, url: string): Promise<string[] | null> {
+async function faceOwnersOf(url: string, tenantId: string | null): Promise<{ inTenant: string[]; elsewhere: string[]; plat: AnyClient } | null> {
   try {
+    const plat = createServiceClient() as unknown as AnyClient
     const want = bareMediaUrl(url)
-    if (!want) return []
+    if (!want) return { inTenant: [], elsewhere: [], plat }
     const path = `${want.split("?")[0]}%`
     const reads = await Promise.all([
-      svc.from("agent_avatar_assets").select("agent_id, source_url").eq("brokerage_id", tenantId).like("source_url", path),
-      svc.from("agent_voice_profiles").select("agent_id, did_photo_url, did_video_url").eq("brokerage_id", tenantId).like("did_photo_url", path),
-      svc.from("agent_voice_profiles").select("agent_id, did_photo_url, did_video_url").eq("brokerage_id", tenantId).like("did_video_url", path),
+      plat.from("agent_avatar_assets").select("agent_id, source_url").like("source_url", path),
+      plat.from("agent_voice_profiles").select("agent_id, did_photo_url, did_video_url").like("did_photo_url", path),
+      plat.from("agent_voice_profiles").select("agent_id, did_photo_url, did_video_url").like("did_video_url", path),
     ])
     if (reads.some((r: any) => r?.error)) return null
     const owners = new Set<string>()
@@ -126,9 +131,23 @@ async function tenantFaceOwners(svc: AnyClient, tenantId: string, url: string): 
       if (!r.agent_id) continue
       if ([r.source_url, r.did_photo_url, r.did_video_url].some((u) => !!u && bareMediaUrl(u) === want)) owners.add(r.agent_id)
     }
-    return [...owners]
+    if (owners.size === 0) return { inTenant: [], elsewhere: [], plat }
+    const ag = await plat.from("agents").select("id, brokerage_id").in("id", [...owners])
+    if (ag?.error) return null
+    const home = new Map(((ag?.data ?? []) as Array<{ id: string; brokerage_id: string | null }>).map((r) => [r.id, r.brokerage_id]))
+    const inTenant: string[] = [], elsewhere: string[] = []
+    for (const o of owners) (tenantId && home.get(o) === tenantId ? inTenant : elsewhere).push(o)
+    return { inTenant, elsewhere, plat }
   } catch { return null }
 }
+
+/** Lane MD2e: the one verdict another tenant's face gives — no identity, no tenant, nothing of theirs. */
+const WITHDRAWN_FACE_MESSAGE =
+  "That photo or video is a person's face whose owner withdrew their on-camera consent, so it can't be used to make an avatar video."
+/** Owner ruling 28: the other verdict — a known face whose owner has no on-camera consent on record (no identity either). */
+const NOT_ON_RECORD_FACE_MESSAGE =
+  "That photo or video is a person's face whose on-camera consent is not on record, so it can't be used to make an avatar video. " +
+  "Its owner can record their consent in Settings → Twin Studio (/dashboard/settings/twin-studio)."
 
 /**
  * Gate a talking-avatar submission whose source is a raw PHOTO or VIDEO url (the name predates photo coverage; kept so its
@@ -148,8 +167,13 @@ async function tenantFaceOwners(svc: AnyClient, tenantId: string, url: string): 
  *   · a photo with a speaking agent named whose identity cannot be resolved, or whose faces cannot be read: refused —
  *     "nobody could check" is never "not their face".
  *   · ANY AGENT'S STORED FACE IN THE TENANT (`tenantId`, lane MD2d — P0-2): a photo or video that is a COLLEAGUE's twin source
- *     or profile media (tenantFaceOwners) needs THAT agent's standing consent, whoever speaks — and with no speaker named at
+ *     or profile media (faceOwnersOf) needs THAT agent's standing consent, whoever speaks — and with no speaker named at
  *     all. Before, only the speaker's records were asked, so a withdrawn agent's headshot pasted by anyone else animated.
+ *     The colleague is found by THEIR AGENT's brokerage (lane MD2e), so a profile row whose brokerage_id is null still counts.
+ *   · ANY OTHER AGENT'S STORED FACE, ANYWHERE (lane MD2e): asked only whether its owner's on-camera consent stands —
+ *     withdrawn, never recorded (owner ruling 28, "Require consent for both") or unreadable refuses, with no word of whose face
+ *     it is; a STANDING consent of another tenant's agent draws no refusal here. A photo that is nobody's face record (a stock
+ *     or generated headshot) is not asked.
  * Live held 0 avatar assets, 0 voice profiles and 0 consents when the photo arm landed, so no agent's existing videos pause.
  */
 export async function requireConsentForVideoAvatarSource(
@@ -166,17 +190,25 @@ export async function requireConsentForVideoAvatarSource(
     refusal: { kind: "ConsentRequired", status: 428, needsConsent: true, message },
   })
 
-  // WHOSE FACE, ACROSS THE TENANT (lane MD2d, P0-2) — every owner found must still stand behind it (a withdrawn consent, a
-  // refused read: refused). The speaker's own consent is still asked below for a video, and for a photo that is theirs.
-  const tenant = (opts.tenantId ?? "").trim()
-  if (tenant) {
-    const owners = await tenantFaceOwners(svc, tenant, sourceUrl)
-    if (owners === null) return refuse(NO_IDENTITY_MESSAGE)
-    for (const owner of owners.filter((o) => o !== agentId)) {
-      if (!(await findVerifiedConsent(svc, owner))) return refuse(NO_CONSENT_MESSAGE)
-    }
-    if (kind === "photo" && !opts.agentsOwnFace && agentId && owners.includes(agentId)) opts = { ...opts, agentsOwnFace: true }
+  // WHOSE FACE, PLATFORM-WIDE (lane MD2d, P0-2; lane MD2e). A face of THIS tenant's agent (by the agent's brokerage — a null
+  // row brokerage is resolved, never trusted) needs that agent's standing consent, whoever speaks. A face of ANY OTHER agent is
+  // asked the one narrow question — did its owner WITHDRAW? — and answers only refused / not refused (a refused read: refused).
+  // Asked with or without a tenant: a withdrawn face must not animate anywhere — nor, by owner ruling 28, a known face whose owner
+  // has no consent on record (a standing consent of another tenant's agent draws no refusal). The speaker's own is asked below.
+  const tenant = (opts.tenantId ?? "").trim() || null
+  const found = await faceOwnersOf(sourceUrl, tenant)
+  if (found === null) return refuse(NO_IDENTITY_MESSAGE)
+  for (const owner of found.inTenant.filter((o) => o !== agentId)) {
+    if (!(await findVerifiedConsent(svc, owner))) return refuse(NO_CONSENT_MESSAGE)
   }
+  for (const owner of found.elsewhere.filter((o) => o !== agentId)) {
+    const c = await readOnCameraConsent(found.plat as never, owner)
+    if (c.state === "unreadable") return refuse(NO_IDENTITY_MESSAGE)
+    if (c.state === "withdrawn") return refuse(WITHDRAWN_FACE_MESSAGE)
+    // OWNER RULING 28 ("Require consent for both"): a known face whose owner has NO consent on record does not animate either.
+    if (c.state !== "verified") return refuse(NOT_ON_RECORD_FACE_MESSAGE)
+  }
+  if (kind === "photo" && !opts.agentsOwnFace && agentId && found.inTenant.includes(agentId)) opts = { ...opts, agentsOwnFace: true }
 
   if (kind === "photo" && !opts.agentsOwnFace) {
     if (!agentId) return opts.speakerNamed ? refuse(NO_IDENTITY_MESSAGE) : { ok: true }

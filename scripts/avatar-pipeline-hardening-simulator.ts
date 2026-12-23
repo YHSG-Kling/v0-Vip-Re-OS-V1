@@ -1348,7 +1348,7 @@ function sideDoorSection() {
     // round QZ: a photo with a speaking agent named but unresolved is refused too (whose face it is cannot be told)
     /if \(!agentId\) return opts\.speakerNamed \? refuse\(NO_IDENTITY_MESSAGE\)/.test(gate))
   check("the gate reads the SAME verified-consent table create-avatar's own gate reads (findVerifiedConsent, not a second resolver)",
-    /import \{ findVerifiedConsent \} from "\.\/consent"/.test(gate) && /await findVerifiedConsent\(svc, agentId\)/.test(gate))
+    /import \{ findVerifiedConsent(?:, readOnCameraConsent)? \} from "\.\/consent"/.test(gate) /* + readOnCameraConsent: lane MD2e, the same one reader */ && /await findVerifiedConsent\(svc, agentId\)/.test(gate))
   check("the gate detects 'video' with the ONE extension predicate the repo already trusts (isVideoUrl, not a second regex — §6)",
     /import \{ isVideoUrl \} from "@\/lib\/video\/broll-url"/.test(gate))
   check("this module imports consent.ts's READ export only — it does not touch mintConsent/uploadConsentVideo (the write path the lane brief forbids editing)",
@@ -1359,7 +1359,7 @@ function sideDoorSection() {
   const didIndex = readStripped("lib/did/index.ts")
   check("generateVideo() imports and calls requireConsentForVideoAvatarSource",
     // Lane MD2d (P0-2): the call also names the session TENANT, so a photo that is any colleague's stored face is judged on that
-    // colleague's consent (the gate's tenantFaceOwners). The old call (speaker only) no longer satisfies this pin.
+    // colleague's consent (the gate's faceOwnersOf). The old call (speaker only) no longer satisfies this pin.
     /await import\("\.\/avatar-consent-gate"\)/.test(didIndex) && /requireConsentForVideoAvatarSource\(svc, agentRecordId, avatarSrc\.sourceUrl, \{ speakerNamed: !!input\.agentUserId, tenantId: input\.brokerageId \|\| null \}\)/.test(didIndex))
   check("REGRESSION CONTROL (lane MD2d): the speaker-only call shape — no tenant named — is no longer what generateVideo sends",
     !/requireConsentForVideoAvatarSource\(svc, agentRecordId, avatarSrc\.sourceUrl, \{ speakerNamed: !!input\.agentUserId \}\)/.test(didIndex))

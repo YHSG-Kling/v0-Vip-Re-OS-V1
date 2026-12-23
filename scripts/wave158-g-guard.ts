@@ -163,6 +163,9 @@ function world(opts: MemOptions = {}): MemClient {
       consent("vc-clone-isa2", T2, null, "clone-isa2", userOf("clone-cal"), { allowed_uses: ["video_narration"] }),
     ],
     agent_avatar_assets: [{ id: "twin-ada", agent_id: agentOf("clone-ada"), brokerage_id: T1, did_avatar_id: "avt-ada", status: "ready", is_default: true }],
+    // OWNER RULING 28 (2026-12-23, "Require consent for both"): no face animates unless its owner's on-camera consent is on record
+    // and live. Ada's D-ID avatar was minted under hers (app/api/did/create-avatar asks it), so the world records it.
+    agent_did_consents: [{ id: "dc-ada", agent_id: agentOf("clone-ada"), did_consent_id: "SIMULATED", consent_text: "SIMULATED", status: "verified", verified_at: "2026-05-01T00:00:00.000Z", language: "en", source_url: null, revoked_at: null }],
     ai_video_projects: [], vendor_usage_tracking: [], agent_action_ledger: [], video_render_log: [], ai_identity_profiles: [], ai_isa_settings: [],
     narration_cache: [], tasks: [], contacts: [],
   }, { unique: { agent_action_ledger: [["idempotency_key"]] }, uuidIds: true, stampCreatedAt: true, ...opts })
@@ -425,6 +428,10 @@ async function main() {
     check("T16 · its replay under the same key → still ONE D-ID charge", G.__G.didPosts.length === 1 && didRows(db).length === 1, { again: again.r, did: didRows(db).length })
     const refused = await drive(() => did.generateVideo({ script: "Hi.", submitOnly: true, voiceId: "clone-ivc", actorId: "avt-ada", agentUserId: userOf("clone-ivc"), brokerageId: T1, idempotencyKey: "w158g:t16-held" }))
     check("T16 NEG · a D-ID render in a HELD (IVC) clone is refused before D-ID: no new D-ID post, no new charge", G.__G.didPosts.length === 1 && didRows(db).length === 1, { refused: refused.r, threw: refused.threw })
+    // R28 REGRESSION CONTROL: with Ada's on-camera consent not on record the same render is refused before D-ID (no charge).
+    db.tables.agent_did_consents = []
+    const r28 = await drive(() => did.generateVideo({ script: "Hi.", submitOnly: true, voiceId: RACHEL, actorId: "avt-ada", agentUserId: userOf("clone-ada"), brokerageId: T1, idempotencyKey: "w158g:t16-r28" }))
+    check("R28 REGRESSION CONTROL · the same face with no on-camera consent on record is refused before D-ID: no new post, no new charge", G.__G.didPosts.length === 1 && didRows(db).length === 1 && /no on-camera consent on record/.test(String(r28.r?.note)), { r28: r28.r ?? r28.threw })
   } else check("lib/did/index.ts generateVideo loads", false)
   if (typeof tts.synthesizeSpeech === "function") {
     {

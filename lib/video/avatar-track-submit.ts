@@ -239,7 +239,8 @@ export async function submitAvatarTrack(
       const consent = await readOnCameraConsent(supabase as never, args.agentRecordId)
       if (consent.state === "unreadable") return { submitted: false, reason: `agent_did_consents unreadable: ${consent.detail}` }
       if (consent.state === "withdrawn") return { submitted: false, reason: `the agent withdrew their on-camera consent (${consent.revokedAt}), so their ${sourceType}-sourced avatar is not submitted` }
-      if (consent.state !== "verified") return { submitted: false, reason: `the agent's avatar (${sourceType}-sourced) has no VERIFIED D-ID consent on file` }
+      // Never recorded refuses too (owner ruling 28, "Require consent for both" — no pre-gate exception), with the next step.
+      if (consent.state !== "verified") return { submitted: false, reason: `the agent's avatar (${sourceType}-sourced) has no VERIFIED D-ID consent on file — the agent records their on-camera consent in Settings → Twin Studio (/dashboard/settings/twin-studio); nothing was deleted` }
     }
 
     // ── PRECONDITION 3: something to render WITH ────────────────────────────

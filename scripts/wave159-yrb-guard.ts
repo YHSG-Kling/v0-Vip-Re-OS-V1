@@ -143,7 +143,7 @@ const consentRow = (o: Row = {}): Row => ({
 /** The twin world. `face` is a PRE-LEDGER twin (a D-ID face + a cloned voice, a consent with no grant terms). */
 // TR6 — the brokerage's owner holds the follow-up task a withdrawal records (tasks.assigned_to_agent_id is NOT NULL, lib/
 // notifications/brokerage-admins.ts taskAssignee). `owner`: "agent_record" (every live tenant), "seat_only", or "none".
-function twinWorld(consents: Row[], o: { voice?: string | null; owner?: "agent_record" | "seat_only" | "none" } = {}, mem: Row = {}): MemClient {
+function twinWorld(consents: Row[], o: { voice?: string | null; owner?: "agent_record" | "seat_only" | "none"; onCamera?: "verified" | "none" } = {}, mem: Row = {}): MemClient {
   const owner = o.owner ?? "agent_record"
   const voice = o.voice === undefined ? "clone-ada" : o.voice
   const db = memSupabase({
@@ -153,6 +153,10 @@ function twinWorld(consents: Row[], o: { voice?: string | null; owner?: "agent_r
     agent_voice_profiles: voice ? [{ id: "vp-ada", agent_id: "a-ada", brokerage_id: T1, elevenlabs_voice_id: voice, training_status: "ready", is_default: true, did_agent_id: null, did_avatar_id: null }] : [],
     agent_avatar_assets: [{ id: "twin-ada", agent_id: "a-ada", brokerage_id: T1, did_avatar_id: "avt-ada", simli_face_id: null, voice_id: voice, status: "ready", is_default: true, approval_status: "approved", did_agent_id: null, label: "ada twin", source_type: "photo", created_at: "2026-05-01T00:00:00.000Z" }],
     agent_voice_consents: consents,
+    // OWNER RULING 28 (2026-12-23, "Require consent for both"): no face animates unless its owner's ON-CAMERA consent is on record
+    // and live. Ada's D-ID avatar was minted under hers (app/api/did/create-avatar asks it), so the realistic world records it;
+    // `onCamera: "none"` is the pre-gate avatar the ruling retires (the regression controls below).
+    agent_did_consents: (o.onCamera ?? "verified") === "verified" ? [{ id: "dc-ada", agent_id: "a-ada", did_consent_id: "SIMULATED-did-consent-ada", consent_text: "SIMULATED", status: "verified", verified_at: "2026-05-01T00:00:00.000Z", language: "en", source_url: null, revoked_at: null, revoked_by_user_id: null }] : [],
     teams: [], locations: [], ai_identity_profiles: [], ai_isa_settings: [], tasks: [], narration_cache: [], vendor_usage_tracking: [], agent_action_ledger: [],
   } as never, { unique: { agent_action_ledger: [["idempotency_key"]] }, uuidIds: true, stampCreatedAt: true, ...mem } as never)
   G.__Y10.mem = db
@@ -228,7 +232,15 @@ async function main() {
     const expired = await resolve(twinWorld([consentRow({ expires_at: "2026-05-15T00:00:00.000Z" })]))
     check("B1 NEGATIVE · a voice consent that has ENDED (expired before the instant judged) refuses the face too", expired.r?.ok === false, expired)
     const noVoiceRecord = await resolve(twinWorld([]))
-    check("B1 · a twin with NO voice consent on record at all stays on the pre-ledger rule (nothing recorded to withdraw — owner item OI-Y8-1)", noVoiceRecord.r?.ok === true, noVoiceRecord)
+    check("B1 · a twin with NO voice consent on record stays on the pre-ledger GRANT rule (nothing recorded to withdraw — owner item OI-Y8-1) once its owner's on-camera consent stands (owner ruling 28)", noVoiceRecord.r?.ok === true, noVoiceRecord)
+    // MOVED (owner ruling 28, 2026-12-23): the old pin allowed this face with NOTHING recorded at all. It is now refused, with the
+    // next step; the two regression controls record the old rule as failing.
+    const nothing = await resolve(twinWorld([], { onCamera: "none" }))
+    check("R28 REGRESSION CONTROL (yrb B1) · a pre-ledger twin with NOTHING recorded — no voice consent, no on-camera consent — is REFUSED now (the old OI-Y8-1 'stays allowed' fails), naming the next step",
+      nothing.r?.ok === false && /no on-camera consent on record/.test(nothing.r?.tenantMessage ?? "") && /Twin Studio/.test(nothing.r?.tenantMessage ?? ""), nothing)
+    const liveNoCamera = await resolve(twinWorld([consentRow()], { onCamera: "none" }))
+    check("R28 REGRESSION CONTROL (yrb B1) · the same pre-ledger twin whose voice consent is LIVE but whose owner recorded no on-camera consent is refused (the grant alone no longer animates a face)",
+      liveNoCamera.r?.ok === false && /no on-camera consent on record/.test(liveNoCamera.r?.tenantMessage ?? ""), liveNoCamera)
     const noVoice = await resolve(twinWorld([consentRow({ revoked_at: "2026-05-20T00:00:00.000Z", revoked_by_user_id: "u-ada" })], { voice: null }))
     check("B1 POSITIVE CONTROL · the refusal comes from the twin's VOICE link: the same withdrawn row beside a twin with no voice leaves the face allowed", noVoice.r?.ok === true, noVoice)
     // FAIL CLOSED: the consent read is refused (only the consent facts read — the ledger read before it succeeds).
@@ -268,8 +280,12 @@ async function main() {
       const db = twinWorld([], { voice: null })
       asAda()
       const w = await drive(() => studio.withdrawMyTwinGrant({ twinId: "twin-ada" }))
-      check("B1 · a FACE-ONLY pre-ledger twin: withdrawing is refused HONESTLY — says nothing is recorded to withdraw, that the button does not switch the face off, and points to support (OI-Y8-1)",
-        w.r?.ok === false && /before grants were recorded/.test(w.r?.error ?? "") && /not switched off by this button/.test(w.r?.error ?? "") && /support/i.test(w.r?.error ?? ""), w)
+      // MOVED (owner ruling 28): the face animates only while the on-camera consent stands, so the honest answer now names the
+      // control that DOES switch it off (withdraw the on-camera consent) — the old "not switched off by this button" is the control.
+      check("B1 · a FACE-ONLY pre-ledger twin: withdrawing is refused HONESTLY — says nothing is recorded to withdraw, that withdrawing the on-camera consent switches the face off (ruling 28), and points to support (OI-Y8-1)",
+        w.r?.ok === false && /before grants were recorded/.test(w.r?.error ?? "") && /withdraw your on-camera consent on this page to switch it off/.test(w.r?.error ?? "") && /support/i.test(w.r?.error ?? ""), w)
+      check("R28 REGRESSION CONTROL (yrb B1) · the answer no longer says the face cannot be switched off here (the old claim, untrue once ruling 28 ties the face to the on-camera consent)",
+        !/not switched off by this button/.test(w.r?.error ?? ""), w)
       void db
     }
     // OI-Y8-1 / twinGrantTermsOf null: a grant that is present but unreadable is NOT a pre-ledger consent.

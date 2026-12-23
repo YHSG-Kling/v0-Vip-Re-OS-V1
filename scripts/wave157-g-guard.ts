@@ -177,6 +177,9 @@ function world(): MemClient {
       { id: "twin-cal", agent_id: AB, brokerage_id: T2, did_avatar_id: "avt-cal", status: "ready", is_default: true },
     ],
     ai_video_projects: [{ id: "vp-1", brokerage_id: T1, agent_id: A1, status: "draft" }],
+    // OWNER RULING 28 (2026-12-23, "Require consent for both"): no face animates unless its owner's on-camera consent is on record
+    // and live. Each D-ID avatar here was minted under its owner's consent (app/api/did/create-avatar asks it), so the world records it.
+    agent_did_consents: [A1, AB].map((a) => ({ id: `dc-${a.slice(0, 4)}`, agent_id: a, did_consent_id: "SIMULATED", consent_text: "SIMULATED", status: "verified", verified_at: "2026-05-01T00:00:00.000Z", language: "en", source_url: null, revoked_at: null })),
     // ROUND 2: the RECORDED consents (m1125). clone-revoked has none (its licence is gone anyway).
     // WAVE 158 (158G, owner ruling — PROVIDER-EVIDENCE §6): a consent row with no provider facts is judged as the ElevenLabs
     // INSTANT-clone attestation, which is HELD by default. The clone that SPEAKS in these scenarios therefore carries the
@@ -267,6 +270,13 @@ async function main() {
     check("W157-17 POSITIVE (generateVideo) · one D-ID render submitted, speaking the premade voice through D-ID's ElevenLabs integration", g.r?.videoId === "tlk_1" && G.__G.didPosts.length === 1 && p?.body?.script?.type === "text" && p?.body?.script?.provider?.type === "elevenlabs" && p?.body?.script?.provider?.voice_id === RACHEL, { g, posts: G.__G.didPosts.length, script: p?.body?.script })
     check("W157-17 POSITIVE (generateVideo) · exactly ONE spend row (D-ID) with an executed receipt naming the job and the route", rows(db, "did").length === 1 && db.tables.agent_action_ledger.filter((r) => r.brokerage_id === T1 && r.status === "executed" && r.provider_ref === "tlk_1").length === 1, { did: rows(db, "did").length, receipts: db.tables.agent_action_ledger.map((r) => [r.status, r.provider_ref]) })
     check("W157-17 NEGATIVE (generateVideo) · ZERO ElevenLabs calls, ZERO ElevenLabs rows, and our ElevenLabs key NOT handed to D-ID", G.__G.el === 0 && rows(db, "elevenlabs").length === 0 && extKey(p) === null, { el: G.__G.el, elRows: rows(db, "elevenlabs").length, header: extKey(p) })
+    {
+      // R28 REGRESSION CONTROL: the same render with Ada's on-camera consent NOT on record is refused before D-ID — the pre-gate
+      // avatar exception (OI-Y8-1 analog) no longer animates a face.
+      const db0 = reset(); db0.tables.agent_did_consents = []
+      const g0 = await gen({ voiceId: RACHEL, actorId: "avt-ada", agentUserId: U1, brokerageId: T1, idempotencyKey: "w157-17:gen:r28" })
+      check("R28 REGRESSION CONTROL (generateVideo) · with no on-camera consent on record the same face is refused before D-ID: no post, no spend row", g0.r?.status === "error" && /no on-camera consent on record/.test(String(g0.r?.note)) && G.__G.didPosts.length === 0 && rows(db0, "did").length === 0, { g0: g0.r ?? g0.threw })
+    }
   }
   {
     delete process.env.ELEVENLABS_API_KEY
@@ -565,6 +575,8 @@ async function main() {
   {
     const db = resetLive()
     db.tables.agent_avatar_assets.push({ id: "twin-ben", agent_id: A2, brokerage_id: T1, did_avatar_id: "avt-ben", status: "ready", voice_id: RACHEL, is_default: true })
+    // OWNER RULING 28: Ben's face animates only with his on-camera consent on record (it was minted under it).
+    ;(db.tables.agent_did_consents ??= []).push({ id: "dc-ben", agent_id: A2, did_consent_id: "SIMULATED", consent_text: "SIMULATED", status: "verified", verified_at: "2026-05-01T00:00:00.000Z", language: "en", source_url: null, revoked_at: null })
     const r = await drive(async () => drain(await llm.POST(turn(C_BEN, "Hello?"))))
     check("LIVE NEG · a premade (D-ID catalogue) voice turn books ZERO ElevenLabs rows — the model still answers", r.r?.status === 200 && G.__G.llm === 1 && db.tables.vendor_usage_tracking.filter((x) => x.vendor_name === "elevenlabs").length === 0, { status: r.r?.status, threw: r.threw, llm: G.__G.llm })
   }

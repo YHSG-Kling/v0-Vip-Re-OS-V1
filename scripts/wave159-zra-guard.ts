@@ -814,7 +814,7 @@ async function liveSessions() {
       device: { ip: "203.0.113.9", userAgent: "SIMULATED-UA/1.0 (wave159-zra guard)", noticeVersion: GRANT_V }, evidenceNote: null },
     evidence_sha256: "f".repeat(64), likeness_ids: [FACE],
   })
-  const brainWorld = (o: { consents?: Row[]; refuse?: Record<string, string>; embedMeta?: Row } = {}): MemClient => mkMem({
+  const brainWorld = (o: { consents?: Row[]; refuse?: Record<string, string>; embedMeta?: Row; noOnCamera?: boolean } = {}): MemClient => mkMem({
     brokerages: [{ id: B1, plan_tier: "brokerage", name: "Harbor Homes" }],
     users: [{ id: UA, brokerage_id: B1, user_type: "agent" }],
     agents: [{ id: AGA, user_id: UA, brokerage_id: B1, voice_id: null, is_active: true }],
@@ -829,6 +829,9 @@ async function liveSessions() {
       { id: LS_SIMLI, brokerage_id: B1, agent_id: AGA, contact_id: null, surface: "embed", provider: "simli", status: "active", started_at: at(-3), last_seen_at: at(0), metadata: {} },
     ],
     agent_voice_consents: o.consents ?? [faceGrant()],
+    // OWNER RULING 28 (2026-12-23, "Require consent for both"): no face animates unless its owner's on-camera consent is on record
+    // and live. The agent's D-ID face was minted under it (app/api/did/create-avatar asks it), so the world records it.
+    agent_did_consents: o.noOnCamera ? [] : [{ id: "dc-zra", agent_id: AGA, did_consent_id: "SIMULATED", consent_text: "SIMULATED", status: "verified", verified_at: at(-30), language: "en", source_url: null, revoked_at: null }],
     vendor_usage_tracking: [], ai_identity_profiles: [], ai_isa_settings: [], usage_logs: [], self_heal_events: [], ingress_dead_letters: [],
   }, o.refuse ? { refuse: o.refuse } : {})
   const llm = await load("app/api/did/custom-llm/route.ts")
@@ -846,6 +849,9 @@ async function liveSessions() {
 
   const ok = await say(brainWorld(), PORTAL)
   check("A6 POSITIVE CONTROL an intact face grant — the portal turn proceeds: 200, the model is reached once", ok.r?.status === 200 && G.__ZRA.model === 1, { status: ok.r?.status, body: ok.body, threw: ok.threw })
+  const r28 = await say(brainWorld({ noOnCamera: true }), PORTAL)
+  check("R28 REGRESSION CONTROL the same intact face grant with its owner's on-camera consent NOT on record — nothing is spoken (403, model 0): a grant alone no longer animates a face",
+    r28.r?.status === 403 && G.__ZRA.model === 0 && r28.body?.refused === "likeness_not_allowed", { status: r28.r?.status, body: r28.body, threw: r28.threw })
   const hp = await say(brainWorld({ refuse: { agent_voice_consents: "SIMULATED: canceling statement due to statement timeout" } }), PORTAL)
   check("A6 NEGATIVE the grant ledger could not be READ on a portal turn: nothing is spoken (403, model 0), the turn is NOT terminal, and the session row stays open (not ended, no reason stamped)",
     hp.r?.status === 403 && G.__ZRA.model === 0 && hp.body?.terminated === false && stillOpen(LS_PORTAL), { status: hp.r?.status, body: hp.body, row: row("live_agent_sessions", LS_PORTAL) })
