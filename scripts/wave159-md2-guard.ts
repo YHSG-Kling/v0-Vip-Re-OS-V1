@@ -990,7 +990,7 @@ async function main() {
       !recordsPhoto(ats.replace(/\.bareMediaUrl\(presenter\.avatarImageUrl\)/g, "")) && !recordsPhoto("provider_avatar_id: presenter.actorId ?? null"))
 
     // ── CONSENT (owner ruling 2026-12-23): the agent withdraws their own photo-presenter on-camera consent ──────────────────
-    // agent_did_consents gains revoked_at / revoked_by_user_id (m1597, WRITTEN, NOT APPLIED — the vocabulary of
+    // agent_did_consents gains revoked_at / revoked_by_user_id (m1597, applied live 2026-12-23, ledger 20261223180125 — the vocabulary of
     // agent_voice_consents). The in-memory table holds the columns (the after-apply world); the seam's 42703 / PGRST204 is the
     // before-apply world. One rule: lib/did/consent.ts readOnCameraConsent, findVerifiedConsent its "verified" projection.
     const REVOKED_BY = AG5U
@@ -1210,7 +1210,7 @@ async function main() {
     TERMINAL with what to do; only a read that could not run holds it (failed, the bounded requeue retries).
   · §M CONSENT (MD2c, owner ruling 2026-12-23 — replaces MD2b's owner item "agent_did_consents records no withdrawal"): the
     on-camera consent is withdrawn by its owner (withdrawMyOnCameraConsent) into revoked_at / revoked_by_user_id, columns m1597
-    adds — WRITTEN, NOT APPLIED. The in-memory table holds them (the after-apply world); 42703 / PGRST204 from the seam is the
+    adds — applied live 2026-12-23 (ledger 20261223180125). The in-memory table holds them (the after-apply world); 42703 / PGRST204 from the seam is the
     before-apply world. Not simulated: the live CHECK and index m1597 adds (proved in one rolled-back live block instead), and
     D-ID's own copy of the consent (account-side, never deleted here — the answer says so). A D-ID avatar already minted from the
     photo is governed by its twin grant, not this consent, so its renders are not cancelled by this press.

@@ -3814,7 +3814,7 @@ File: `supabase/migrations/m1596-no-ai-seat-may-approve-a-support-grant.sql`. In
 
 File: `supabase/migrations/m1597-photo-presenter-consent-can-be-withdrawn.sql`. Independent of every other packet. Additive and idempotent: two nullable columns, one shape CHECK, one partial unique index replaced. No data is rewritten.
 
-**Status: NOT APPLIED.** Written by lane MD2c; the owner or the integrator reviews, proves and applies it.
+**Status: APPLIED 2026-12-23** by the integrator on the owner's ruling of 2026-12-23 — ledger `20261223180125 m1597_photo_presenter_consent_can_be_withdrawn`. Before applying: the live BEFORE state matched this section, and the body ran twice inside one rolled-back transaction (14 columns; a second live verified consent refused 23505; the withdrawal stamp 1 row, then 0; a new consent after a withdrawal accepted; a half-stamped withdrawal refused 23514; afterwards 12 columns, 0 rows, the original indexes). AFTER readback: 14 columns, the shape CHECK and the users FK present, `agent_did_consents_one_live_verified` present and `agent_did_consents_one_verified` absent, 0 rows.
 
 **Who runs it:** the integrator through the Supabase MCP (project hrvaqgvukzxfskkcrwbt), or the owner in the SQL editor as postgres. One transaction.
 
@@ -3834,14 +3834,8 @@ File: `supabase/migrations/m1597-photo-presenter-consent-can-be-withdrawn.sql`. 
 
 **Rollback** (exact, one transaction; the text is in the file header). PRECONDITION: no row has `revoked_at` set, otherwise rolling back would turn a withdrawn consent back into a live one.
 
-**Code waiting on this packet:**
+**Code waiting on this packet:** none now. m1597 was applied live on 2026-12-23 (ledger 20261223180125) and the schema caches were regenerated from live (input proven equal to live by digest), so `agent_did_consents.revoked_at` and `revoked_by_user_id` are in `scripts/schema-snapshot.ts`. The 3 register rows that waited here (`readOnCameraConsent`, `withdrawMyOnCameraConsent`) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guard they named (`test:wave159-md2`) still drives the same code with the columns simulated absent (42703 / PGRST204 → "could not be read" / "isn't available yet").
 
-| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
-|---|---|---|---|---|---|---|
-| `lib/did/consent.ts` | `readOnCameraConsent` | read | `agent_did_consents.revoked_at` | `test:wave159-md2` | `MD2c CONSENT HOLD (RED AT BASE) a refused consent read (42703) is never consent` | The read is refused 42703 by the seam (the column absent). It returns `unreadable` with `columnMissing: true`; `findVerifiedConsent` is null and the avatar gate refuses, so a refused read is never consent. The render door HOLDS the video (`MD2c CONSENT HOLD the consent read refused as the not-yet-applied column`). |
-| `app/actions/twin-studio.ts` | `withdrawMyOnCameraConsent` | write | `agent_did_consents.revoked_at` | `test:wave159-md2` | `MD2c CONSENT NEGATIVE (RED AT BASE) a stamp refused as the absent column (PGRST204)` | The stamp is refused PGRST204. The answer is `ok: false`, "isn't available yet", and nothing changes: the consent still stands and no render is cancelled. The read refused 42703 answers the same (`MD2c CONSENT NEGATIVE (RED AT BASE) before the migration is applied`). |
-| `app/actions/twin-studio.ts` | `withdrawMyOnCameraConsent` | write | `agent_did_consents.revoked_by_user_id` | `test:wave159-md2` | `MD2c CONSENT NEGATIVE (RED AT BASE) a stamp refused as the absent column (PGRST204)` | The same write as the row above; both columns are stamped in one UPDATE. |
-
-**Until this runs.** Every on-camera consent read names `revoked_at`, so it is refused and read as "could not be read": the D-ID mint, the Simli face and the avatar gate refuse (fail closed), and the render door holds a photo video and retries. Live holds 0 consent rows today, so nothing visible changes. Apply it with, or before, the code that reads it.
+**Before it ran** (true until 2026-12-23). Every on-camera consent read names `revoked_at`, so it is refused and read as "could not be read": the D-ID mint, the Simli face and the avatar gate refuse (fail closed), and the render door holds a photo video and retries. Live holds 0 consent rows today, so nothing visible changes. It was applied together with the merge of the code that reads it.
 
 **Owner one-liner.** Once this runs, an agent can withdraw the on-camera consent behind their photo presenter in Twin Studio, and can later record a new one.

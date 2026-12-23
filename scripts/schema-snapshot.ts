@@ -15,9 +15,9 @@
  * it is committed.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-12-16
+ * generated: 2026-12-23
  * source: public.live_schema_json()
- * body-sha256: a13057919b6a8047ff91c205186f0f969242643c68c13b062fa3f0851182dc45
+ * body-sha256: b3296cf474c0fc8fc57b1498b448be40b4eba35ac313584cbafe1d2d0d0d70d2
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -58,7 +58,7 @@ export const SCHEMA_SNAPSHOT: Record<string, string[]> = {
   agent_commissions: ["agent_commission", "agent_id", "agent_split_percent", "approved_at", "approved_by", "brokerage_commission", "brokerage_id", "calculation_version", "cap_applied", "close_date", "created_at", "deposit_received_at", "deposit_received_by", "dispute_reason", "dispute_resolution", "dispute_resolved_at", "dispute_resolved_by", "disputed_at", "disputed_by", "gross_commission", "id", "net_to_agent", "net_to_brokerage", "paid_at", "payment_initiated_at", "payment_method", "payment_received_at", "payment_received_attestation", "payment_received_by", "quickbooks_export_id", "quickbooks_synced_at", "reconciled_at", "reconciled_by", "reconciled_reference", "reconciled_via", "side", "status", "total_fees", "transaction_id", "updated_at"],
   agent_credentials: ["brokerage_id", "created_at", "created_by", "expires_at", "id", "is_active", "last_used_at", "name", "scopes", "token_hash"],
   agent_credit_budgets: ["agent_id", "brokerage_id", "created_at", "credit_budget_limit", "credit_budget_used", "id", "period_start", "updated_at"],
-  agent_did_consents: ["agent_id", "brokerage_id", "consent_text", "created_at", "did_consent_id", "failure_reason", "id", "language", "source_url", "status", "updated_at", "verified_at"],
+  agent_did_consents: ["agent_id", "brokerage_id", "consent_text", "created_at", "did_consent_id", "failure_reason", "id", "language", "revoked_at", "revoked_by_user_id", "source_url", "status", "updated_at", "verified_at"],
   agent_earnings: ["agent_id", "agent_net", "brokerage_id", "brokerage_net", "cap_progress_pct", "cap_status", "computed_at", "gross_commission", "id", "period_label", "period_type", "total_fees", "transaction_count"],
   agent_fee_assignments: ["agent_id", "brokerage_id", "created_at", "end_date", "fee_type_id", "id", "is_active", "start_date"],
   agent_fee_charges: ["agent_id", "amount", "brokerage_id", "created_at", "currency", "due_date", "fee_type_id", "id", "notes", "paid_at", "payment_method", "period_end", "period_start", "status", "stripe_invoice_id", "stripe_payment_intent_id", "updated_at"],

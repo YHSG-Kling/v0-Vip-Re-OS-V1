@@ -45,7 +45,7 @@
  * separator: every relname in this schema matches /^[a-z0-9_]+$/.
  *
  * ONLY PAIRS ABOVE ONE ARE STORED. A pair with exactly one FK is unambiguous and is the
- * overwhelming majority (2020 of 2114 pairs) — storing them would be
+ * overwhelming majority (2021 of 2115 pairs) — storing them would be
  * many times the bytes to encode "nothing to see here". An absent key therefore means "one FK or
  * none", i.e. NOT ambiguous. A self-referential pair (a === b) is stored under "t|t" and is
  * included: two self-FKs on one table are ambiguous exactly like two FKs between different
@@ -75,8 +75,8 @@
  * nothing, which the SAFETY PROPERTY above turns into a skipped embed rather than a wrong answer.
  * 4 columns are in that state.
  *
- * MEASURED AT GENERATION: 2236 edges across 778 source tables — one target per
- * (table, column), every ambiguous column excluded and listed separately. 2114 unordered
+ * MEASURED AT GENERATION: 2237 edges across 778 source tables — one target per
+ * (table, column), every ambiguous column excluded and listed separately. 2115 unordered
  * table pairs carry at least one FK; 94
  * carry more than one and are listed below. 25 of the constraints are self-referential.
  * THE PAIR COUNT COUNTS CONSTRAINTS, NOT COLUMNS: a composite FK is ONE relationship to PostgREST
@@ -84,9 +84,9 @@
  * unambiguous pair as ambiguous.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-12-16
+ * generated: 2026-12-23
  * source: public.live_foreign_keys_json()
- * body-sha256: 2ff646eb74e1b1dfd4d8313aa5ff61eedd17eba137e67fe6923c66bac9337d33
+ * body-sha256: 82a32c280835b8eee1e3d74a96af3d97f3a8d3d0fb9a6f7b03d28dd445deabd1
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -129,7 +129,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "agent_coordination_log": { "brokerage_id": "brokerages" },
   "agent_credentials": { "brokerage_id": "brokerages", "created_by": "users" },
   "agent_credit_budgets": { "agent_id": "agents", "brokerage_id": "brokerages" },
-  "agent_did_consents": { "agent_id": "agents", "brokerage_id": "brokerages" },
+  "agent_did_consents": { "agent_id": "agents", "brokerage_id": "brokerages", "revoked_by_user_id": "users" },
   "agent_earnings": { "agent_id": "agents", "brokerage_id": "brokerages" },
   "agent_fee_assignments": { "agent_id": "agents", "brokerage_id": "brokerages", "fee_type_id": "brokerage_fee_types" },
   "agent_fee_charges": { "agent_id": "agents", "brokerage_id": "brokerages", "fee_type_id": "brokerage_fee_types" },
