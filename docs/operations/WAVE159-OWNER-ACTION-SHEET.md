@@ -689,6 +689,26 @@ and none of them is MET.
   - ROLLBACK: the file's own ROLLBACK, Packet — m1589 "Rollback"; the AFTER probe ran it inside its rolled-back transaction and read the null arm back.
   - OWNER QUESTION, not in this packet: any staff seat of a brokerage may still edit or delete another agent's video, and the video's agent can be rewritten by the signed-in seat. The code no longer trusts that field for releases or renders (round QZ, the SQ-R2 review's C-1: a release counts only by its own pin to the video, and the render door renders a seat onto its own video only). Who may edit or delete a video is the owner's call (owner ruling matrix, SQ-R2 review D-1).
 
+- m1590 status: NOT APPLIED — `m1590-a-scanned-card-can-say-it-became-a-partner.sql` (Wave 159 Dec 22, lane SP; held deliberately — the code works against the live CHECK without it: it writes `routed_entity_type` 'none' and names the partner inside `extracted_data`, and the scan history reads that back as the 'partner' entity).
+  - What it does: lets a scanned card's own column say it became a partner (the owner's ruling that a card scan files a partner), and adds a typed link to that partner. Packet — m1590.
+  - Needs first: nothing; `referral_partners` holds 0 rows, so the backfill touches 0 rows today.
+  - BEFORE: read 2026-12-22 — the CHECK admits contact / vendor / recruit / none (Step 0 refuses any other text); no `referral_partner_id` column. Packet — m1590 "BEFORE readback".
+  - AFTER: to be read back at apply. Positive: the CHECK admits 'partner' and every earlier value, the column and index exist, every same-tenant partner-routed row carries the link. Negative: a value outside the six is still refused (23514); no backfill links another tenant's partner; a link naming no partner is refused (23503).
+  - ROLLBACK: the file's own ROLLBACK, Packet — m1590 "Rollback" (one transaction, only while no row reads 'partner').
+- m1591 status: OWNER APPROVED AND APPLIED 2026-12-22 — `m1591-sphere-is-its-own-partner-kind.sql` (Wave 159 Dec 22, lane FX-B, under the owner's ruling "Add sphere type"; ledger `20261222224615`, register row 70; round QZ evidence 15-m1591-m1595-applied.md).
+  - What it does: sphere of influence is its own partner kind, and a sphere partner can never carry money (no paid agreement, split or flat fee). Packet — m1591.
+  - Needs first: nothing; 0 partner rows live.
+  - BEFORE: read 2026-12-22 — `referral_partners_partner_type_check` admits the nine earlier values; no money constraint. Packet — m1591 "BEFORE readback".
+  - AFTER: read back live 2026-12-22, probes rolled back. Positive: both constraints present; a sphere partner with no money is accepted; a licensed agent on a paid agreement still is. Negative: a sphere partner on a paid agreement, with a flat fee or with a split, is refused (23514); 0 partner rows remain.
+  - ROLLBACK: the file's own ROLLBACK, Packet — m1591 "Rollback" (one transaction, only while no row reads 'sphere').
+- m1595 status: OWNER APPROVED AND APPLIED 2026-12-23 — `m1595-a-vendor-rating-is-written-only-by-the-server.sql` (Wave 159 Dec 22, lane VR follow-up; independently reviewed, APPLY AFTER FIXES, every fix made before apply; ledger `20261223022050`, register row 71; round QZ evidence 15-m1591-m1595-applied.md).
+  - What it does: no vendor, client or agent can change a star rating or a review from a browser; only the server writes them. Packet — m1595.
+  - Needs first: nothing; 0 rows in either table.
+  - BEFORE: read 2026-12-22/23 — one ALL policy per table on the seat's brokerage; anon and authenticated hold write grants on both. Packet — m1595 "BEFORE readback".
+  - AFTER: read back live 2026-12-23, probes rolled back, 0 probe rows remain. Positive: both read policies are SELECT to authenticated; a server write lands; the vendor seat still reads its brokerage's review and rollup. Negative: the vendor seat's review insert, review delete and rollup update are refused (42501); anon and authenticated hold SELECT only; a seat of no brokerage reads 0 reviews.
+  - ROLLBACK: the file's own ROLLBACK, Packet — m1595 "Rollback" (exact, one transaction).
+  - OWNER QUESTION, not in this packet: `vendor_bookings_vendor_update_own` still lets a vendor seat set `agent_rating` / `client_rating` on its own bookings from a browser (independent review P2; owner items).
+
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 
 - **Category:** database hardening without a packet
