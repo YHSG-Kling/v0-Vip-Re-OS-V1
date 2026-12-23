@@ -151,7 +151,7 @@ Unclassified rows (no plane matcher): 233.
 
 Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 0h → ok · 11.9h → ok · 12h → due · 23.9h → due · 24h → breached · 48h → breached; the per-kind rail breaches at 48h. A breach ESCALATES to a person; it never fires the held action.
 
-Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:758 → `checkSuppression` @ lib/providers/dispatch.ts:948 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:978 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1113 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1553 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2417.
+Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:759 → `checkSuppression` @ lib/providers/dispatch.ts:949 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:979 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1114 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1554 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2418.
 
 Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 75 rows hold for a human approver on the path; 2147 rows are decided by the signed-in person.
 
