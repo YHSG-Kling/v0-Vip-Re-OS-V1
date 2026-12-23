@@ -430,6 +430,8 @@ export type LikenessDecision = { ok: true; evidence: string } | {
 /** Lane MD2d (P1-2): the refusal for a face whose owner withdrew the on-camera consent it was made under — said the same way by the
  *  face judgment (resolveLikenessOwnership) and the Simli requirement (decideLiveAgentSpeech `requireOnCameraConsent`). */
 const ON_CAMERA_WITHDRAWN_REFUSAL = "The agent this avatar was made from withdrew their on-camera consent, so their face can't be used. Nothing was rendered or charged."
+/** Owner ruling 28 (2026-12-23): a face whose owner has NO on-camera consent on record — refused, with the plain next step. */
+const ON_CAMERA_NOT_ON_RECORD_REFUSAL = "The agent this face belongs to has no on-camera consent on record, so their face can't be used yet. To use it, the agent records their on-camera consent in Settings → Twin Studio (/dashboard/settings/twin-studio) — nothing was deleted. Nothing was rendered or charged."
 
 /** PURE. A D-ID public gallery presenter ("public_…" / the platform's listed stock avatars) belongs to nobody here. */
 function isPublicPresenter(actorId: string): boolean {
@@ -494,14 +496,20 @@ export async function resolveLikenessOwnership(
     // writers of a D-ID id onto agent_avatar_assets / agent_voice_profiles are that door and its completion). So the consent
     // is what licenses the avatar: once its owner WITHDRAWS it (agent_did_consents.revoked_at, m1597) the avatar is refused
     // here, the ONE face judgment every render, D-ID submit, live door and per-turn check asks — whatever its grant says. A
-    // consent that cannot be READ refuses as a read (callers hold); an agent with no consent ever recorded (a pre-gate avatar)
-    // keeps the rules above (there is nothing recorded to withdraw — the pre-ledger rule, OI-Y8-1). A new consent recorded
-    // later licenses the avatars again. Read through lib/did/consent.ts readOnCameraConsent, never a second reader.
+    // consent that cannot be READ refuses as a read (callers hold). OWNER RULING 28 (2026-12-23, "Require consent for both"): an
+    // agent with NO on-camera consent on record is refused too — the pre-gate avatar exception (MD2d kept a never-recorded
+    // owner on the old rule, the OI-Y8-1 analog) is RETIRED: no face animates unless its owner's on-camera consent is on record
+    // and live. The answer names the next step (record the consent in Twin Studio); nothing is deleted. OWNER RULING 29
+    // (2026-12-23, "yes, re-consent re-enables older avatars"): a NEW live, verified consent of the SAME agent (each owning agent
+    // is asked for their OWN consent below — a colleague's never counts) licenses the avatars made from their footage again, for
+    // NEW renders and sessions only: what the withdrawal cancelled stays cancelled (the cancel writes `cancelled`, which no
+    // requeue reads). Read through lib/did/consent.ts readOnCameraConsent, never a second reader.
     const { readOnCameraConsent } = await import("./consent")
     for (const agentId of agentIds as string[]) {
       const c = await readOnCameraConsent(svc, agentId)
       if (c.state === "unreadable") return { ok: false, tenantMessage: "We couldn't confirm the on-camera consent behind that avatar, so nothing was rendered or charged. Please try again in a moment.", unreadable: "consent" }
       if (c.state === "withdrawn") return { ok: false, tenantMessage: ON_CAMERA_WITHDRAWN_REFUSAL }
+      if (c.state !== "verified") return { ok: false, tenantMessage: ON_CAMERA_NOT_ON_RECORD_REFUSAL }
     }
   }
   if (ledger?.ok && ledger.granted) return { ok: true, evidence: ledger.evidence }
@@ -509,8 +517,9 @@ export async function resolveLikenessOwnership(
   // ready avatar" even after its owner withdrew the twin — revokeTwinLikenessEverywhere finds no row to stamp for a face the
   // ledger never recorded, so the face kept speaking once the voice was gone. The twin's face and voice are one twin (one
   // agent_avatar_assets row names both), so a face whose twin's VOICE consent was withdrawn (or has ended) is refused, and a
-  // voice consent that cannot be read refuses too. A twin with no voice consent on record at all stays on the pre-ledger rule
-  // (owner item OI-Y8-1: there is nothing recorded to withdraw — see withdrawMyTwinGrant).
+  // voice consent that cannot be read refuses too. A twin with no voice consent on record at all stays on the pre-ledger GRANT
+  // rule (owner item OI-Y8-1: there is no grant recorded to withdraw — see withdrawMyTwinGrant) — but only once its owner's
+  // ON-CAMERA consent stood above (owner ruling 28): a face with nothing recorded at all no longer reaches this line.
   const twinVoices = [...new Set(assets.map((x) => (typeof x.voice_id === "string" ? x.voice_id.trim() : "")).filter((v) => v.length > 0 && liveAgentSpeaksThroughOurKey(v)))]
   if (twinVoices.length > 0) {
     const { readVoiceConsent } = await import("./voice-consent")
@@ -635,7 +644,7 @@ export async function decideLiveAgentSpeech(
     const { readOnCameraConsent } = await import("./consent")
     const onCamera = await readOnCameraConsent(svc, a.agentId)
     if (onCamera.state === "unreadable") return { ok: false, code: "voice_consent_unverifiable", tenantMessage: "The live agent's on-camera consent couldn't be confirmed right now, so it said nothing. Please try again in a moment." }
-    if (onCamera.state !== "verified") return { ok: false, code: "likeness_not_allowed", tenantMessage: onCamera.state === "withdrawn" ? ON_CAMERA_WITHDRAWN_REFUSAL : "This live face was made from the agent's photo, and no on-camera consent of theirs is on file, so the session stopped. Nothing more was spoken or charged." }
+    if (onCamera.state !== "verified") return { ok: false, code: "likeness_not_allowed", tenantMessage: onCamera.state === "withdrawn" ? ON_CAMERA_WITHDRAWN_REFUSAL : ON_CAMERA_NOT_ON_RECORD_REFUSAL }
     return null
   }
   const named = (a.likenessId ?? "").trim()

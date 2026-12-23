@@ -64,6 +64,9 @@ function qb(table) {
   const api = {
     select() { return api }, eq(k, v) { q.filters.push([k, v]); return api }, in() { return api }, or() { return api },
     order() { return api }, limit() { return api }, is() { return api },
+    // .like: the photo gate's platform-wide face-owner read (lib/did/avatar-consent-gate.ts faceOwnersOf, lane MD2e) narrows by
+    // the url's path; ignored here (a superset — the gate's own match is exact), as .in / .or are.
+    like() { return api },
     update(p) { q.op = "update"; q.payload = p; return api }, insert(p) { q.op = "insert"; q.payload = p; return api },
     maybeSingle() { q.single = true; return api }, single() { q.single = true; return api },
     then(res, rej) { return Promise.resolve(run()).then(res, rej) },

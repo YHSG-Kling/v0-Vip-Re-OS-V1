@@ -209,6 +209,9 @@ function world(opts: { tenant?: Row; ownership?: Row | null; grants?: Row[]; ext
       widget("w-t2", "pub-t2", T2, AGENT_B, null, TWIN_B, [SITE_A]),
     ],
     agent_avatar_assets: [twin(TWIN, AGENT, T1), twin(TWIN_B, AGENT_B, T2)],
+    // OWNER RULING 28 (2026-12-23, "Require consent for both"): no face animates unless its owner's on-camera consent is on record
+    // and live. Both twins' faces were minted under their owners' consent (app/api/did/create-avatar asks it), so the world records it.
+    agent_did_consents: [AGENT, AGENT_B].map((a, i) => ({ id: `dc-y7a-${i}`, agent_id: a, did_consent_id: "SIMULATED", consent_text: "SIMULATED", status: "verified", verified_at: "2026-05-01T00:00:00.000Z", language: "en", source_url: null, revoked_at: null })),
     tenant_custom_domains: [
       ...(ownership ? [{ id: "dom-a", brokerage_id: T1, domain: HOST_A, status: "pending_dns", created_at: at(-3), added_by: U_ADMIN, last_checked_at: null, verified_at: null, error_detail: null,
         verification: { site_routing: false, challenges: [], ownership, grants: opts.grants ?? [grant("g-agent", "agent", AGENT, ["website", "voice"]), grant("g-team", "team", TEAM, ["voice"])] } }] : []),
@@ -252,6 +255,12 @@ async function main() {
       p1.r?.status === 200 && G.__Y7A.did === 2 && typeof p1.body?.clientKey === "string", { status: p1.r?.status, body: p1.body, did: G.__Y7A.did, threw: p1.threw })
     check("N16 POSITIVE the session row records the judged origin, the spent ticket id and the proof that admitted it",
       row1?.origin === SITE_A && typeof row1?.metadata?.ticket_jti === "string" && String(row1?.metadata?.origin_proof ?? "").includes(HOST_A), row1)
+    // R28 REGRESSION CONTROL: the same proved, granted embed with the twin owner's on-camera consent NOT on record is refused before
+    // any paid call (owner ruling 28 — the pre-gate avatar exception no longer animates a face).
+    reset(world({ extra: { agent_did_consents: [] } }))
+    const p1r = await mint("pub-agent", ticket("pub-agent", T1, `${SITE_A}/listings/1`))
+    check("R28 REGRESSION CONTROL the same embed with no on-camera consent on record is refused (409), naming the next step, ZERO D-ID calls",
+      p1r.r?.status === 409 && G.__Y7A.did === 0 && /no on-camera consent on record/.test(String(p1r.body?.error)), { status: p1r.r?.status, body: p1r.body, did: G.__Y7A.did })
 
     reset(world())
     const p1b = await mint("pub-brk", ticket("pub-brk", T1, `${SITE_A}/`))
