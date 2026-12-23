@@ -1979,20 +1979,58 @@ export async function rerouteDecision(client: Db | undefined, input: { brokerage
  * use idempotency"). The decision on an artifact revision is claimed on the action ledger's unique idempotency key; the
  * person who wins it runs `run` (the approve / reject); anyone else — another person, or the AI ISA under a grant — is told
  * who holds it and nothing runs. A failed decision frees the key for a later, guarded re-claim (the ledger's own rule).
+ * THE ROW SAYS WHO DECIDED (wave 159 Dec 23 round B, lane MN2b — review B P1-3). A re-claim rewrites only status and attempts, so a
+ * person who re-claimed the row the AI ISA's attempt left was recorded as the AI ISA (its action, its grant). Now, before `run`, the
+ * claimed row is re-read: a PERSON re-claiming a row another decider left makes it theirs (actor, action, reason, detail — the
+ * earlier decider kept as `earlier_decider`), counted, or nothing runs; the MACHINE never takes a row a person left ("a person has
+ * already acted"). The machine's attempt that does not complete settles `skipped`, never `failed`: it never spends a person's
+ * retries toward the ledger's loop stop (LEDGER_FAILURE_LOOP_CAP) and never locks the person out.
  */
 export async function decideWithClaim<T extends { ok: boolean }>(client: Db | undefined, input: { brokerageId: string; actor: { type: "user"; userId: string } | { type: "manager"; managerKey: "ai_isa" }; resource: { kind: "client_message"; id: string; revision: string }; verdict: "approve" | "reject"; action?: string; detail?: Record<string, unknown>; now?: Date }, run: () => Promise<T>): Promise<{ ok: true; result: T } | { ok: false; reason: string; held: true }> {
   const svc = await db(client)
-  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const { withActionLedger, takeOverClaimedAction } = await import("@/lib/kernel/action-ledger")
   const key = decisionClaimKey(input.resource.kind, input.resource.id, input.resource.revision)
   let refusal: string | null = null
+  const actor = input.actor
+  const action = input.action ?? DECISION_LEDGER_ACTIONS.execute
+  const detail = { verdict: input.verdict, revision: input.resource.revision, ...(input.detail ?? {}) }
+  const claimIsMine = async (): Promise<boolean> => {
+    const { data, error } = await svc.from("agent_action_ledger").select("id, actor_type, actor_user_id, actor_manager_key, action, detail")
+      .eq("brokerage_id", input.brokerageId).eq("idempotency_key", key).eq("status", "proposed").maybeSingle()
+    const row = data as { id: string; actor_type: string | null; actor_user_id: string | null; actor_manager_key: string | null; action: string | null; detail: Record<string, unknown> | null } | null
+    if (error || !row) { refusal = `Nothing was decided — the decision's claim could not be re-read (${error?.message ?? "no row"}).`; return false }
+    if (actor.type === "manager") {
+      if (row.actor_manager_key === actor.managerKey) return true
+      refusal = "A person has already acted on this message — it waits for a person."
+      return false
+    }
+    if (row.actor_type === "user" && row.actor_user_id === actor.userId && !row.actor_manager_key && row.action === action) return true
+    // The one ledger writer makes it theirs (lib/kernel/action-ledger.ts takeOverClaimedAction — counted, tenant-pinned).
+    const mine = await takeOverClaimedAction({
+      id: row.id, brokerageId: input.brokerageId, userId: actor.userId, action, reasonCode: "HUMAN_REQUESTED",
+      detail: { ...(row.detail ?? {}), ...detail, earlier_decider: { actor_type: row.actor_type, actor_user_id: row.actor_user_id, actor_manager_key: row.actor_manager_key, action: row.action } },
+    }, { client: svc as any, now: input.now })
+    if (!mine.ok) { refusal = `Nothing was decided — the decision could not be recorded as yours (${mine.error}).`; return false }
+    return true
+  }
+  if (actor.type === "manager") {
+    // The machine never re-claims a decision row a PERSON left (their failed or skipped attempt): it holds before claiming.
+    const { data: prior, error: priorErr } = await svc.from("agent_action_ledger").select("actor_manager_key, status")
+      .eq("brokerage_id", input.brokerageId).eq("idempotency_key", key).maybeSingle()
+    if (priorErr) return { ok: false, held: true, reason: `Nothing was decided — the decision's claim could not be read (${priorErr.message}).` }
+    const p = prior as { actor_manager_key?: string | null; status?: string | null } | null
+    if (p && p.actor_manager_key !== actor.managerKey) return { ok: false, held: true, reason: `A person has already acted on this message (${p.status ?? "recorded"}) — it waits for a person.` }
+  }
   const result = await withActionLedger<T | null>({
-    brokerageId: input.brokerageId, action: input.action ?? DECISION_LEDGER_ACTIONS.execute,
-    actor: input.actor.type === "user" ? { type: "user", userId: input.actor.userId } : { type: "manager", managerKey: input.actor.managerKey },
+    brokerageId: input.brokerageId, action,
+    actor: actor.type === "user" ? { type: "user", userId: actor.userId } : { type: "manager", managerKey: actor.managerKey },
     subject: { type: "agent_client_message", id: input.resource.id }, idempotencyKey: key,
-    reasonCode: input.actor.type === "user" ? "HUMAN_REQUESTED" : null, riskClass: "COMMUNICATION",
-    detail: { verdict: input.verdict, revision: input.resource.revision, ...(input.detail ?? {}) },
-  }, run, {
-    settle: (r) => r && r.ok ? { status: "executed", outcome: input.verdict === "approve" ? "approved" : "rejected" } : { status: "failed", outcome: "decision_failed", error: "the decision did not complete" },
+    reasonCode: actor.type === "user" ? "HUMAN_REQUESTED" : null, riskClass: "COMMUNICATION",
+    detail,
+  }, async () => ((await claimIsMine()) ? run() : null), {
+    settle: (r) => r && r.ok ? { status: "executed", outcome: input.verdict === "approve" ? "approved" : "rejected" }
+      : actor.type === "manager" ? { status: "skipped", outcome: "machine_attempt_not_completed", error: refusal ?? "the machine's release did not complete — the message waits for a person" }
+      : { status: "failed", outcome: "decision_failed", error: refusal ?? "the decision did not complete" },
     replay: (claim) => {
       refusal = claim.kind === "replay" ? "This message was already decided."
         : claim.kind === "in_flight" ? "Someone else is deciding this message right now."
@@ -2498,15 +2536,15 @@ async function readMachineGrantFacts(svc: Db, brokerageId: string, now: Date): P
   // grant read as unreceipted) and, worse, lost today's releases (a spent daily cap read as room left: FAIL OPEN). Now: the signing
   // and revocation receipts OF THESE GRANTS, and today's executed releases UNDER THESE GRANTS, each paged to the end
   // (readRosterPages); a refused page refuses the whole judgement.
-  type ReceiptRow = { action: string; status: string; detail: Record<string, any> | null; created_at: string | null }
+  type ReceiptRow = { action: string; status: string; detail: Record<string, any> | null; created_at: string | null; updated_at?: string | null }
   const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
   const grantIds = grants.map((g) => g.id)
   const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
   const [signedRead, releasedRead] = await Promise.all([
     readRosterPages<ReceiptRow>((from, to) => svc.from("agent_action_ledger").select("id, action, status, detail, created_at").eq("brokerage_id", brokerageId)
       .in("action", [MACHINE_GRANT_ACTIONS.record, MACHINE_GRANT_ACTIONS.revoke]).in("detail->>grant_id", grantIds).order("id", { ascending: true }).range(from, to)),
-    readRosterPages<ReceiptRow>((from, to) => svc.from("agent_action_ledger").select("id, action, status, detail, created_at").eq("brokerage_id", brokerageId)
-      .eq("action", MACHINE_GRANT_ACTIONS.release).eq("status", "executed").in("detail->>grant_id", grantIds).gte("created_at", new Date(dayStart).toISOString())
+    readRosterPages<ReceiptRow>((from, to) => svc.from("agent_action_ledger").select("id, action, status, detail, created_at, updated_at").eq("brokerage_id", brokerageId)
+      .eq("action", MACHINE_GRANT_ACTIONS.release).eq("status", "executed").in("detail->>grant_id", grantIds).or(`created_at.gte.${new Date(dayStart).toISOString()},updated_at.gte.${new Date(dayStart).toISOString()}`)
       .order("id", { ascending: true }).range(from, to)),
   ])
   if (!signedRead.ok || !releasedRead.ok) return { ok: false, reason: "the grants' signing records could not be read" }
@@ -2520,7 +2558,8 @@ async function readMachineGrantFacts(svc: Db, brokerageId: string, now: Date): P
       receiptMatches: rows.some((r) => r.action === MACHINE_GRANT_ACTIONS.record && r.status === "executed" && r.detail?.grant_id === g.id && r.detail?.digest === g.digest),
       revokedOnLedger: rows.some((r) => r.action === MACHINE_GRANT_ACTIONS.revoke && r.status === "executed" && r.detail?.grant_id === g.id),
       signerStillPermitted: (await standingPolicySignerPermitted(svc, brokerageId, g.signed_by)).ok,
-      releasedToday: rows.filter((r) => r.action === MACHINE_GRANT_ACTIONS.release && r.status === "executed" && r.detail?.grant_id === g.id && !!r.created_at && Date.parse(r.created_at) >= dayStart).length,
+      // Counted by when each release was CLAIMED or SETTLED (MN2b P1-3): a re-claimed row keeps its first created_at.
+      releasedToday: rows.filter((r) => r.action === MACHINE_GRANT_ACTIONS.release && r.status === "executed" && r.detail?.grant_id === g.id && [r.created_at, r.updated_at].some((t) => !!t && Date.parse(String(t)) >= dayStart)).length,
     })
   }
   return { ok: true, machineUserId, grants: out }
@@ -2571,6 +2610,9 @@ export async function machineGrantCoversSend(client: Db | undefined, input: { br
  * own insert committed, so of two concurrent claims the later reader always sees both — the cap is never exceeded. At the edge,
  * two claims racing for the last slot can BOTH see the other and both be held (the cap under-filled for that moment, never
  * over-filled); a held claim settles skipped / failed and stops counting. A stale 'proposed' claim keeps its slot for the day.
+ * COUNTED BY WHEN EACH RELEASE WAS CLAIMED OR SETTLED (lane MN2b — review B P1-3): a re-claim (lib/kernel/action-ledger.ts
+ * rereadWinner) rewrites status, attempts and updated_at but keeps the row's first created_at, so a release held yesterday and
+ * re-claimed today was never counted today — a backlog went out above max_per_day. A row claimed or settled today counts today.
  * FAIL CLOSED: an unreadable count, or a cap that is not a positive number, holds.
  */
 export async function machineGrantReleaseWithinCap(client: Db | undefined, input: { brokerageId: string; grantId: string; maxPerDay: number | null | undefined; now?: Date }): Promise<{ ok: true; counted: number } | { ok: false; reason: string; counted: number | null }> {
@@ -2582,7 +2624,7 @@ export async function machineGrantReleaseWithinCap(client: Db | undefined, input
   const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
   const read = await readRosterPages<{ id: string; status: string; detail: Record<string, unknown> | null; created_at: string | null }>((from, to) => svc.from("agent_action_ledger")
     .select("id, status, detail, created_at").eq("brokerage_id", input.brokerageId).eq("action", MACHINE_GRANT_ACTIONS.release)
-    .in("status", ["proposed", "executed"]).eq("detail->>grant_id", input.grantId).gte("created_at", dayStart)
+    .in("status", ["proposed", "executed"]).eq("detail->>grant_id", input.grantId).or(`created_at.gte.${dayStart},updated_at.gte.${dayStart}`)
     .order("id", { ascending: true }).range(from, to))
   if (!read.ok) return { ok: false, reason: "today's releases under the standing grant could not be counted", counted: null }
   const counted = read.rows.filter((r) => (r.status === "proposed" || r.status === "executed") && r.detail?.grant_id === input.grantId).length

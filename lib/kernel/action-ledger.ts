@@ -650,6 +650,32 @@ export async function attachActionEvidence(
   }
 }
 
+/**
+ * A PERSON TAKES OVER A CLAIM ANOTHER DECIDER LEFT (wave 159 Dec 23 round B, lane MN2b — review B P1-3), THROUGH THE LEDGER. A
+ * re-claim (rereadWinner) rewrites only status / attempts / updated_at, so a person who re-claimed a row an earlier decider left (the
+ * AI ISA's attempt) was recorded as that decider. lib/kernel/approval-authority.ts decideWithClaim calls this — never its own
+ * update, which would make it a second writer of the table — once the person holds the row (status 'proposed'): the actor columns,
+ * the action and the reason become the person's, and the earlier decider is kept in the detail. Tenant-pinned (id AND brokerage),
+ * guarded on the 'proposed' status the claim left, and COUNTED (an update matching nothing is said). Never throws.
+ */
+export async function takeOverClaimedAction(
+  p: { id: string; brokerageId: string; userId: string; action: string; reasonCode: ActionReasonCode; detail: Record<string, unknown> },
+  opts?: { client?: LedgerClient; now?: Date },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const svc = opts?.client ?? createServiceClient()
+    const { data, error } = await svc.from("agent_action_ledger").update({
+      actor_type: "user", actor_user_id: p.userId, actor_agent_id: null, actor_manager_key: null, action: p.action, reason_code: p.reasonCode,
+      detail: redactSecretValues(p.detail) as Record<string, unknown>, updated_at: (opts?.now ?? new Date()).toISOString(),
+    }).eq("id", p.id).eq("brokerage_id", p.brokerageId).eq("status", "proposed").select("id")
+    if (error) return { ok: false, error: error.message }
+    if (!Array.isArray(data) || data.length !== 1) return { ok: false, error: `the claim changed (the update matched ${Array.isArray(data) ? data.length : 0} rows)` }
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+}
+
 export type NonActingClaim = Exclude<ClaimResult, { kind: "claimed" } | { kind: "unledgered" }>
 
 /**

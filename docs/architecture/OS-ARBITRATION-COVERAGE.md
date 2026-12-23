@@ -49,7 +49,7 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:108 · `approverFor` @ lib/kernel/approval-authority.ts:138 |
 | COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1908 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
 | EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:430 · `dispatchSms` @ lib/providers/dispatch.ts:431 · `callConnector` @ lib/agentic-os/connector-gateway.ts:312 |
-| VERIFY · LEDGER · READER | `withActionLedger` @ lib/kernel/action-ledger.ts:660 · `ledgerToolCall` @ lib/kernel/action-ledger.ts:756 |
+| VERIFY · LEDGER · READER | `withActionLedger` @ lib/kernel/action-ledger.ts:686 · `ledgerToolCall` @ lib/kernel/action-ledger.ts:782 |
 | RECOVER / LEARN | `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:340 · `redispatchSendIntent` @ lib/providers/dispatch.ts:426 |
 
 ## 3. The ten planes of A2

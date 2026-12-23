@@ -216,6 +216,35 @@ async function parkVendorEvent(
 }
 
 /**
+ * THE ONE ORDERING READ for a vendor's Stripe subscription events (wave 159 Dec 23 round B, lane MN2b — review B P1-4 / P2-1).
+ * Stripe does not promise order, so an event OLDER than one already applied never moves the status back — in EITHER direction and
+ * on EITHER path. Two records hold what was applied: the executed receipts of the ledgered path (agent_action_ledger
+ * vendor.subscription.apply_provider_event, its detail.event_created_at) and the restrictive events applied without a tenant
+ * (self_heal_events, brokerage NULL, detail.applied true). Before, each path read only its own record: a cancellation applied
+ * without a tenant was undone by an older 'active' redelivered once the seat had its brokerage (P1-4), and an old failed payment
+ * retried after the seat lost its tenant restricted a vendor a newer receipt had reinstated (P2-1). The receipts are read by the
+ * profile (the subject our own row names) across every tenant the seat has belonged to — timestamps only, for ordering; nothing
+ * read here is shown or written anywhere. A refused read is an error: the caller holds the event (500 → Stripe redelivers).
+ */
+async function vendorEventOrder(svc: ReturnType<typeof createServiceClient>, vendorProfileId: string, eventId: string, eventCreatedAtIso: string | null | undefined): Promise<{ ok: true; newerApplied: boolean; appliedTenantless: boolean } | { ok: false; error: string }> {
+  const [receipts, tenantless] = await Promise.all([
+    svc.from("agent_action_ledger").select("detail").eq("action", "vendor.subscription.apply_provider_event").eq("subject_type", "vendor_marketplace_profile")
+      .eq("subject_id", vendorProfileId).eq("status", "executed").order("created_at", { ascending: false }).limit(200),
+    svc.from("self_heal_events").select("subject, detail").is("brokerage_id", null).eq("detail->>vendor_profile_id", vendorProfileId).eq("detail->>applied", "true").limit(500),
+  ])
+  if (receipts.error) return { ok: false, error: `the order of this vendor's earlier events could not be read: ${receipts.error.message}` }
+  if (tenantless.error) return { ok: false, error: `this vendor's earlier tenantless events could not be read (${tenantless.error.message})` }
+  type Applied = { subject?: string | null; detail?: { event_created_at?: string | null } | null }
+  const applied = [...((receipts.data ?? []) as Applied[]), ...((tenantless.data ?? []) as Applied[])]
+  const at = eventCreatedAtIso ? Date.parse(eventCreatedAtIso) : NaN
+  return {
+    ok: true,
+    appliedTenantless: ((tenantless.data ?? []) as Applied[]).some((r) => r.subject === `stripe_vendor:${eventId}`),
+    newerApplied: Number.isFinite(at) && applied.some((r) => { const t = Date.parse(String(r.detail?.event_created_at ?? "")); return Number.isFinite(t) && t > at }),
+  }
+}
+
+/**
  * THE VENDOR SUBSCRIPTION APPLIER — moved here from app/actions/vendor-billing.ts (wave 155, lane 155R5).
  * It was an EXPORT of a "use server" file, which made it a public HTTP endpoint (CLAUDE.md §4): any caller could
  * name any vendorProfileId and suspend or reinstate that vendor without the Stripe signature this route checks.
@@ -292,28 +321,33 @@ async function applyVendorSubscriptionEvent(input: {
     // Stripe ids do not tie is not enough) — touching only its status fields, pinned to the profile id AND the matching Stripe id,
     // counted. It is recorded on the tenantless self-heal ledger (escalated, applied: true — a person still gives the seat its
     // brokerage) and that record is read back: one that cannot be confirmed holds the event (500 → redelivery applies the same
-    // status again and records it). A redelivery of an applied event writes nothing; an event OLDER than one already applied this
-    // way is stale. The PERMISSIVE direction (active / trialing — a reinstatement) is still HELD below: nothing grants without a
+    // status again and records it). A redelivery of an applied event writes nothing; an event OLDER than one already applied — on
+    // either path (vendorEventOrder, MN2b) — is stale. The PERMISSIVE direction (active / trialing — a reinstatement) is still HELD below: nothing grants without a
     // tenant's receipt.
     const restrictive = mapped.suspendAccount || mapped.status === "past_due" || mapped.status === "canceled"
     let restrictiveWhy: string | null = null
     if (restrictive && !profErr && prof) {
       const { data: ids, error: idsErr } = await svc.from("vendor_marketplace_profiles").select("stripe_customer_id, stripe_subscription_id").eq("id", input.vendorProfileId).maybeSingle()
       const own = ids as { stripe_customer_id?: string | null; stripe_subscription_id?: string | null } | null
-      const tiedBy: { col: "stripe_customer_id" | "stripe_subscription_id"; value: string } | null = idsErr || !own ? null
-        : input.stripeCustomerId && own.stripe_customer_id === input.stripeCustomerId ? { col: "stripe_customer_id", value: input.stripeCustomerId }
-          : input.stripeSubscriptionId && own.stripe_subscription_id === input.stripeSubscriptionId ? { col: "stripe_subscription_id", value: input.stripeSubscriptionId }
+      // MN2b (review B P2-2): the SUBSCRIPTION ties first. When the profile records a subscription and the event names another, the
+      // event is about a superseded subscription — it never suspends the vendor's current one (held, by name). The customer id
+      // ties only an event that names no subscription, or a profile that records none.
+      const recordedSub = own?.stripe_subscription_id || null
+      const eventSub = input.stripeSubscriptionId || null
+      const otherSub = !!recordedSub && !!eventSub && recordedSub !== eventSub
+      const tiedBy: { col: "stripe_customer_id" | "stripe_subscription_id"; value: string } | null = idsErr || !own || otherSub ? null
+        : recordedSub && eventSub ? { col: "stripe_subscription_id", value: eventSub }
+          : input.stripeCustomerId && own.stripe_customer_id === input.stripeCustomerId ? { col: "stripe_customer_id", value: input.stripeCustomerId }
             : null
       if (idsErr) restrictiveWhy = `the profile's Stripe ids could not be read (${idsErr.message})`
+      else if (otherSub) restrictiveWhy = `the event is for Stripe subscription ${eventSub}, not the one recorded on the profile (${recordedSub}) — a superseded subscription never suspends the vendor`
       else if (!tiedBy) restrictiveWhy = "the event's Stripe customer / subscription id is not the one recorded on the profile"
       else {
-        const appliedRows = await svc.from("self_heal_events").select("subject, detail").is("brokerage_id", null).eq("detail->>vendor_profile_id", input.vendorProfileId).eq("detail->>applied", "true").limit(500)
-        if (appliedRows.error) restrictiveWhy = `this vendor's earlier tenantless events could not be read (${appliedRows.error.message})`
+        const order = await vendorEventOrder(svc, input.vendorProfileId, input.eventId, input.eventCreatedAtIso)
+        if (!order.ok) restrictiveWhy = order.error
         else {
-          const rows = (appliedRows.data ?? []) as Array<{ subject?: string | null; detail?: { event_created_at?: string | null } | null }>
-          if (rows.some((r) => r.subject === subject)) return result
-          const evAt = input.eventCreatedAtIso ? Date.parse(input.eventCreatedAtIso) : NaN
-          if (Number.isFinite(evAt) && rows.some((r) => { const t = Date.parse(String(r.detail?.event_created_at ?? "")); return Number.isFinite(t) && t > evAt })) return { ...result, stale: true }
+          if (order.appliedTenantless) return result
+          if (order.newerApplied) return { ...result, stale: true }
           const restrict: Record<string, unknown> = { subscription_status: mapped.status, updated_at: new Date().toISOString(), ...(mapped.suspendAccount ? { status: "suspended" } : {}) }
           const { data: hit, error: upErr } = await svc.from("vendor_marketplace_profiles").update(restrict).eq("id", input.vendorProfileId).eq(tiedBy.col, tiedBy.value).select("id")
           const n = Array.isArray(hit) ? hit.length : 0
@@ -350,17 +384,12 @@ async function applyVendorSubscriptionEvent(input: {
   // delivered after the `subscription.deleted` it preceded used to reinstate a cancelled vendor. The receipts of this vendor's
   // applied events carry the provider's event time; an event OLDER than one already applied settles `skipped` and writes nothing.
   // The ordering read is part of the decision, so a refused read holds the event (500 → Stripe redelivers, and it is parked).
-  const eventAt = input.eventCreatedAtIso ? Date.parse(input.eventCreatedAtIso) : NaN
+  // MN2b (review B P1-4): the ONE ordering read (vendorEventOrder) — this vendor's executed receipts AND the restrictive events
+  // applied without a tenant. An older event redelivered after the seat got its brokerage never undoes a newer tenantless one.
   const ledgeredWrite = async (): Promise<{ saved: boolean; error: string | null; stale?: true }> => {
-    if (Number.isFinite(eventAt)) {
-      const { data: prior, error: priorErr } = await svc.from("agent_action_ledger").select("detail")
-        .eq("brokerage_id", brokerageId).eq("action", "vendor.subscription.apply_provider_event").eq("subject_id", input.vendorProfileId).eq("status", "executed")
-        .order("created_at", { ascending: false }).limit(25)
-      if (priorErr) return { saved: false, error: `the order of this vendor's earlier events could not be read: ${priorErr.message}` }
-      const newer = ((prior ?? []) as Array<{ detail?: { event_created_at?: string | null } | null }>)
-        .some((r) => { const t = Date.parse(String(r.detail?.event_created_at ?? "")); return Number.isFinite(t) && t > eventAt })
-      if (newer) return { saved: false, error: null, stale: true }
-    }
+    const order = await vendorEventOrder(svc, input.vendorProfileId, input.eventId, input.eventCreatedAtIso)
+    if (!order.ok) return { saved: false, error: order.error }
+    if (order.newerApplied) return { saved: false, error: null, stale: true }
     return write()
   }
 

@@ -20,6 +20,10 @@
  * import of the real module for the autonomy gate), every other server-action module (inert). SIMULATED: no live database, no
  * row security, no CHECKs. Every instant is derived from the run's clock (never a calendar fixture judged against it).
  *
+ * MN2b (wave 159 Dec 23 round B, review B of lane MN2, P1-3): the AI ISA's release receipt on its OWN key, a cap hold that leaves the
+ * person's decision key untouched, the person recorded as themselves, no lockout, and the cap counted by claim / settle across days
+ * (assertions prefixed "MN2b"; red at base = f6d8cc5a2 — restore lib/kernel/approval-authority.ts and
+ * lib/agents/agent-client-messages.ts from it, run, restore).
  * Red at base:  W159QA_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-qa-guard.ts
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-qa-guard.ts
  * Result:       WAVE159_QA_PASS | WAVE159_QA_FAIL, then "N passed, M failed", then BLIND SPOTS.
@@ -184,6 +188,19 @@ function fresh(opts: { isaColumn?: boolean } = {}): MemClient {
     ],
     agent_action_ledger: [], notifications: [], managed_agents: [], transparency_updates: [],
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] }, ...(opts.isaColumn ? {} : { missingColumns: { contacts: ["isa_user_id"] } }) }) as any
+  // The live ledger's column defaults (read 2026-12-23, information_schema): attempts NOT NULL DEFAULT 1, updated_at NOT NULL
+  // DEFAULT now(). A re-claim is guarded on the attempts it read, and the grant's cap counts by created_at OR updated_at (MN2b
+  // P1-3) — a fixture without the defaults would answer neither the way the database does.
+  const orig = m.from.bind(m)
+  m.from = (t: string) => {
+    const b: any = orig(t)
+    if (t === "agent_action_ledger") {
+      const ins = b.insert.bind(b)
+      const dflt = (r: Row) => ({ attempts: 1, updated_at: new Date().toISOString(), ...r })
+      b.insert = (p: any, o?: any) => ins(Array.isArray(p) ? p.map(dflt) : dflt(p), o)
+    }
+    return b
+  }
   m.rpc = async () => ({ data: null, error: { message: "rpc not available (fixture)", code: "PGRST202" } })
   Q.mem = m; Q.sends = []; Q.model = 0; Q.compliance = 0; Q.seatQueue = []
   return m as MemClient
@@ -744,6 +761,98 @@ async function main() {
       { self: errOf(self), settings: (Q.mem.tables.brokerage_settings ?? []).length, send: afterSelf?.outcome })
   }
 
+  // ═══ MN2b P1-3 — a machine's held release never leaves a row on the person's decision key; the cap counts by claim / settle ═══
+  // Review B of lane MN2 (wave 159 Dec 23 round B). Red at base = f6d8cc5a2. The in-claim cap is reached by an IN-FLIGHT release
+  // under the same grant (a 'proposed' receipt another send holds): the machine's pre-check counts EXECUTED releases only, the
+  // in-claim count also counts claims in flight — exactly the concurrent case the cap reservation exists for.
+  section("MN2b P1-3 · a cap hold settles on the machine's own key; the person who approves is recorded as themselves; no overshoot across days")
+  {
+    const L = () => (Q.mem.tables.agent_action_ledger ?? []) as Row[]
+    const decisionRows = (mid: string) => L().filter((r) => String(r.idempotency_key ?? "").startsWith(`authority:decide:client_message:${mid}:`))
+    const reservation = (mid: string) => L().filter((r) => String(r.idempotency_key ?? "").startsWith(`authority:machine_release:${mid}:`))
+    const inFlight = (grantId: string, mid: string): Row => ({
+      id: id("8", 90 + Object.values(M).indexOf(mid)), brokerage_id: BA, action: "authority.machine_release.approve", status: "proposed", actor_type: "manager", actor_manager_key: "ai_isa",
+      subject_type: "agent_client_message", subject_id: mid, idempotency_key: `authority:machine_release:${mid}:in-flight`, attempts: 1, detail: { grant_id: grantId }, created_at: iso(0), updated_at: iso(0),
+    })
+    const capFn = fn(AUTH, "machineGrantReleaseWithinCap")
+    const machineRel = (mid: string) => (release ? quiet(() => release({ brokerageId: BA, messageId: mid, actor: { kind: "ai_isa" } })) : Promise.resolve({ r: null as any, threw: "absent" }))
+
+    // (A) one cap hold, then the person approves.
+    fresh()
+    const g = await ownerGrants({ purposes: ["deal_coordinator"], channels: ["email"], audiences: ["seller"], maxPerDay: 1 })
+    const gid = String((g.r as any)?.grantId ?? "")
+    Q.mem.tables.agent_action_ledger.push(inFlight(gid, M.M4))
+    const held1 = await machineRel(M.M2)
+    const resv = reservation(M.M2)[0]
+    check("MN2b P1-3 NEGATIVE (RED AT BASE) the AI ISA's release reaches the grant's daily cap inside its claim (another send's release is in flight): nothing is sent, and NO row is left on the decision key a person's card takes — the hold settles on the machine's own key, skipped (daily_cap_reached), never failed",
+      !!release && refused(held1) && /daily cap/.test(errOf(held1)) && sendsTo(C.C2) === 0 && decisionRows(M.M2).length === 0 && resv?.status === "skipped" && resv?.outcome === "daily_cap_reached" && resv?.actor_manager_key === "ai_isa",
+      { held: errOf(held1), decisionRows: decisionRows(M.M2).map((r) => [r.status, r.actor_manager_key, r.action]), reservation: resv ? [resv.status, resv.outcome] : null })
+    const person = await approve(U.OWN, M.M2)
+    const drow = decisionRows(M.M2)[0]
+    check("MN2b P1-3 POSITIVE (RED AT BASE) the owner then approves the same message through their card: sent once, approved_by = the owner, and the decision row is THEIRS — actor the owner (no manager key), action authority.decision.execute, no grant id, executed",
+      !refused(person) && sendsTo(C.C2) === 1 && rowOf("agent_client_messages", M.M2)?.approved_by === U.OWN && decisionRows(M.M2).length === 1
+        && drow?.status === "executed" && drow?.actor_type === "user" && drow?.actor_user_id === U.OWN && !drow?.actor_manager_key && drow?.action === "authority.decision.execute" && drow?.detail?.grant_id === undefined,
+      { person: errOf(person) || "decided", row: drow ? { status: drow.status, actor: drow.actor_type, user: drow.actor_user_id, mgr: drow.actor_manager_key, action: drow.action, grant: drow.detail?.grant_id } : null })
+    const counted = capFn ? (await quiet(() => capFn(Q.mem, { brokerageId: BA, grantId: gid, maxPerDay: 5 }))).r as any : null
+    const execUnder = L().filter((r) => r.action === "authority.machine_release.approve" && r.status === "executed" && r.detail?.grant_id === gid).length
+    check("MN2b P1-3 NEGATIVE (RED AT BASE) the person's approval never counts against the AI ISA's grant: today's releases under it are the one in flight only (counted 1), and no executed release receipt names the grant",
+      counted?.ok === true && counted?.counted === 1 && execUnder === 0, { counted, execUnder })
+
+    // (B) no lockout: three machine cap holds on one message, then the person approves.
+    fresh()
+    const gB = await ownerGrants({ purposes: ["deal_coordinator"], channels: ["email"], audiences: ["seller"], maxPerDay: 1 })
+    Q.mem.tables.agent_action_ledger.push(inFlight(String((gB.r as any)?.grantId ?? ""), M.M4))
+    for (let i = 0; i < 4; i++) await machineRel(M.M6)
+    const resB = reservation(M.M6)[0]
+    const personB = await approve(U.OWN, M.M6)
+    check("MN2b P1-3 NEGATIVE (RED AT BASE) four machine cap holds on one message never lock the person out: the machine's own receipt is skipped (re-claimed each time, never failed), the person's key is untouched, and the owner's approval then goes through — sent once",
+      resB?.status === "skipped" && Number(resB?.attempts) >= 4 && !refused(personB) && sendsTo(C.C6) === 1 && decisionRows(M.M6).length === 1 && decisionRows(M.M6)[0]?.actor_user_id === U.OWN,
+      { reservation: resB ? [resB.status, resB.attempts] : null, person: errOf(personB) || "decided", rows: decisionRows(M.M6).map((r) => [r.status, r.actor_user_id, r.attempts]) })
+
+    // (C) no overshoot across days: held yesterday, re-claimed and released today — it counts TODAY.
+    for (const maxPerDay of [1, 2]) {
+      fresh()
+      const gC = await ownerGrants({ purposes: ["deal_coordinator"], channels: ["email"], audiences: ["seller"], maxPerDay })
+      const inF = inFlight(String((gC.r as any)?.grantId ?? ""), M.M4)
+      Q.mem.tables.agent_action_ledger.push(inF)
+      if (maxPerDay === 2) Q.mem.tables.agent_action_ledger.push({ ...inFlight(String((gC.r as any)?.grantId ?? ""), M.M7), id: id("8", 120) })
+      const y1 = await machineRel(M.M2)
+      // A DAY PASSES (SIMULATED): every receipt so far moves back 24 hours; the in-flight claims settle yesterday (no longer in flight).
+      for (const r of L()) {
+        for (const c of ["created_at", "updated_at", "settled_at"]) if (r[c]) r[c] = new Date(Date.parse(String(r[c])) - DAY).toISOString()
+        if (String(r.idempotency_key ?? "").endsWith(":in-flight")) r.status = "skipped"
+      }
+      const t1 = await machineRel(M.M2)
+      const t2 = await machineRel(M.M5)
+      const today = Date.UTC(new Date(NOW).getUTCFullYear(), new Date(NOW).getUTCMonth(), new Date(NOW).getUTCDate())
+      const m2row = reservation(M.M2)[0]
+      const sentToday = [C.C2, C.C5].filter((c) => sendsTo(c) === 1).length
+      if (maxPerDay === 1) {
+        check("MN2b P1-3 NEGATIVE (RED AT BASE) no overshoot across days: a release held by the cap YESTERDAY and re-claimed TODAY counts today (its receipt keeps yesterday's created_at; updated_at is today) — with a cap of one a day, the next release today is held: one send today, not two",
+          refused(y1) && !refused(t1) && Date.parse(String(m2row?.created_at)) < today && Date.parse(String(m2row?.updated_at)) >= today && m2row?.status === "executed" && refused(t2) && /daily cap/.test(errOf(t2)) && sentToday === 1,
+          { y1: errOf(y1), t1: errOf(t1) || "released", t2: errOf(t2) || "released", m2: m2row ? { c: m2row.created_at, u: m2row.updated_at, s: m2row.status } : null, sentToday })
+      } else {
+        check("MN2b P1-3 POSITIVE CONTROL the same two days under a cap of two a day: both of today's releases go — the cap counts, it does not simply refuse",
+          refused(y1) && !refused(t1) && !refused(t2) && sentToday === 2, { y1: errOf(y1), t1: errOf(t1) || "released", t2: errOf(t2) || "released", sentToday })
+      }
+    }
+
+    // (D) the machine never re-claims a decision row a PERSON left.
+    fresh()
+    await ownerGrants({ purposes: ["deal_coordinator"], channels: ["email"], audiences: ["seller"], maxPerDay: 5 })
+    const seen = await cards(U.OWN)
+    const rev7 = String(seen?.cards?.[M.M7]?.revision ?? "")
+    Q.mem.tables.agent_action_ledger.push({ id: id("8", 121), brokerage_id: BA, action: "authority.decision.execute", status: "failed", actor_type: "user", actor_user_id: U.OWN, actor_manager_key: null, subject_type: "agent_client_message", subject_id: M.M7, idempotency_key: `authority:decide:client_message:${M.M7}:${rev7}`, attempts: 1, detail: { verdict: "approve", revision: rev7 }, created_at: iso(-HOUR), updated_at: iso(-HOUR) })
+    const mD = await machineRel(M.M7)
+    const pRow = decisionRows(M.M7)[0]
+    check("MN2b P1-3 NEGATIVE (RED AT BASE) a decision row a PERSON left (their attempt that did not complete) is never re-claimed by the AI ISA: held ('a person has already acted'), nothing sent, the row still the person's",
+      !!rev7 && refused(mD) && /person has already acted/i.test(errOf(mD)) && sendsTo(C.C7) === 0 && pRow?.actor_user_id === U.OWN && !pRow?.actor_manager_key && pRow?.status === "failed",
+      { rev7, machine: errOf(mD) || "released", row: pRow ? [pRow.status, pRow.actor_user_id, pRow.actor_manager_key] : null })
+    const mOk = await machineRel(M.M1)
+    check("MN2b P1-3 POSITIVE CONTROL (both trees) a message no person has touched is still released by the AI ISA under the grant: sent once",
+      !refused(mOk) && sendsTo(C.C1) === 1, { machine: errOf(mOk) || "released" })
+  }
+
   // ═══ QZ04 — a missing broker delegates; money and legal authority stay protected ═════════════════════════════════════════
   section("QZ04 · a missing broker delegates in scope; irreversible money and legal authority stay protected")
   {
@@ -1170,6 +1279,9 @@ async function main() {
   console.log(`BLIND SPOTS:
   · SIMULATED — the in-memory client: no row security, no CHECKs, no triggers; the tenant / office / team / assignment predicates and the
     claim's uniqueness (agent_action_ledger.idempotency_key, modelled) are what is driven. Nothing here touched the live database.
+  · MN2b P1-3 moves time by rewriting the ledger rows' timestamps back 24 hours (a day passing, SIMULATED); the in-claim cap is reached
+    by a seeded in-flight receipt (another send holding its claim), not by two real concurrent sends. The fixture models the live
+    ledger's defaults (attempts 1, updated_at now — read from information_schema on 2026-12-23).
   · The human ISA's assignment column (contacts.isa_user_id) is OWNER SQL m1350, NOT APPLIED: QZ02 adds it to the fixture (SIMULATED);
     every other section models the live schema without it, where the ISA's reach read is refused and the ISA decides nothing.
   · The Command Center rail's own client component (the button handler) is not clicked here — test:wave159-zc drives the rail against
