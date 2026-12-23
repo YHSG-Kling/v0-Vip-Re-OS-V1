@@ -855,7 +855,8 @@ async function ninePlaneCensus(h: any): Promise<void> {
     const FN = await import("../lib/fraud-network/network")
     const T = "c2700000-0000-4000-8000-000000000156"
     const bulletin = { id: "fb-1", status: "published", typology: "wire_diversion_lookalike_domain", title: "Look-alike title domains", indicators: [{ kind: "lookalike_domain", value: "tit1e-co.example" }], claim_class: "verified_pattern" }
-    const w = world({ fraud_bulletins: [bulletin], tasks: [] })
+    // TR2c: tasks.assigned_to_agent_id is NOT NULL — with no deal agent the brokerage's broker holds the task.
+    const w = world({ fraud_bulletins: [bulletin], tasks: [], users: [{ id: UA, brokerage_id: B1, user_type: "broker" }], agents: [{ id: "a2700000-0000-4000-8000-000000000156", brokerage_id: B1, user_id: UA, is_active: true }] })
     const r = await quiet(() => FN.proposeWireVerificationTasks(w as never, { brokerageId: B1, flags: [{ key: "lookalike_domain" }], senderEmail: "closing@tit1e-co.example", transactionId: T, subjectRef: "wire-doc-1" }))
     const task = (w.tables.tasks as Row[])[0]
     const rec = ledgerRows(w).find((x: Row) => x.action === "fraud.verification_task.propose")

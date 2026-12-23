@@ -193,8 +193,8 @@ function brainWorld(o: { voice?: string; consents?: Row[]; embedMeta?: Row; refu
   const voice = o.voice ?? STOCK
   return mkMem({
     brokerages: [{ id: T1, plan_tier: "brokerage", name: "Harbor Homes" }, { id: T2, plan_tier: "brokerage", name: "Bayview" }],
-    users: [{ id: AGENT_USER, brokerage_id: T1, user_type: "agent" }, { id: AGENT_B_USER, brokerage_id: T2, user_type: "agent" }],
-    agents: [{ id: AGENT, user_id: AGENT_USER, brokerage_id: T1, voice_id: null, is_active: true }, { id: AGENT_B, user_id: AGENT_B_USER, brokerage_id: T2, voice_id: null, is_active: true }],
+    users: [{ id: AGENT_USER, brokerage_id: T1, user_type: "agent" }, { id: AGENT_B_USER, brokerage_id: T2, user_type: "agent" }, { id: "u-broker-zb", brokerage_id: T1, user_type: "broker" }], // TR2c: the broker holds the hand tasks
+    agents: [{ id: "a-broker-zb", user_id: "u-broker-zb", brokerage_id: T1, voice_id: null, is_active: true }, { id: AGENT, user_id: AGENT_USER, brokerage_id: T1, voice_id: null, is_active: true }, { id: AGENT_B, user_id: AGENT_B_USER, brokerage_id: T2, voice_id: null, is_active: true }],
     contacts: [{ id: C, contact_id: C, brokerage_id: T1, agent_id: AGENT, first_name: "Pat", last_name: "Harbor" }],
     agent_avatar_assets: [
       { id: TWIN, agent_id: AGENT, brokerage_id: T1, did_avatar_id: FACE, voice_id: voice, status: "ready", approval_status: "approved", is_default: true, label: "Agent", personality: null, greeting: null },

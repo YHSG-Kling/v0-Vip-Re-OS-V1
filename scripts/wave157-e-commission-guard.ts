@@ -95,6 +95,8 @@ function seed(): MemClient {
       { id: U_AG, brokerage_id: B1, user_type: "agent", email: "ag@example.test", first_name: "Ada", last_name: "Agent", platform_role: null, status: "active", deleted_at: null },
     ],
     agents: [
+// TR2c: tasks.assigned_to_agent_id is NOT NULL — the brokerage's broker holds an agents row, as live
+      { id: "a9000000-0000-4000-8000-00000000b0b0", user_id: U_BROKER, brokerage_id: B1, team_id: null, is_active: true },
       { id: A_LEAD, user_id: U_LEAD, brokerage_id: B1, team_id: T1, is_active: true, license_number: "L-LEAD" },
       { id: A_AG, user_id: U_AG, brokerage_id: B1, team_id: T1, is_active: true, license_number: "L-ADA", license_state: "TX" },
     ],

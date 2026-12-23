@@ -448,13 +448,24 @@ export async function createCallbackTask(
     leadId: contactId ? null : params.leadId ?? null,
   })
 
+  // tasks.assigned_to_agent_id is NOT NULL (lane TR2c): an AI-ISA callback names no agent of its own, so it sits under the
+  // contact's agent, else the brokerage's responsible person; assignee_type still says WHO DIALS (the dispatch reads it).
+  if (!assignedToAgentId && contactId) {
+    const { data: c, error: cErr } = await svc.from("contacts").select("agent_id").eq("id", contactId).eq("brokerage_id", params.brokerageId).maybeSingle()
+    if (cErr) console.error(`[callback-task] the contact's agent could not be read — the brokerage's responsible person holds the callback: ${cErr.message}`)
+    assignedToAgentId = (c as { agent_id?: string | null } | null)?.agent_id ?? null
+  }
+  const title = `Call back${params.reason ? ` — ${params.reason}` : ""}`.slice(0, 200)
+  const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(svc, params.brokerageId, { preferred: assignedToAgentId, title, body: `${phone} asked to be called back ${params.whenPhrase}. ${params.reason ?? ""}`.trim(), flow: "ai_callback_task", entityType: contactId ? "contact" : null, entityId: contactId ?? null })
+  if (!holder.agentId) return { ok: false, error: holder.error ?? "no one to hold the callback" }
+
   const { data, error } = await svc
     .from("tasks")
     .insert({
       brokerage_id: params.brokerageId,
       contact_id: contactId,
-      assigned_to_agent_id: assignedToAgentId,
-      title: `Call back${params.reason ? ` — ${params.reason}` : ""}`.slice(0, 200),
+      assigned_to_agent_id: holder.agentId,
+      title,
       description,
       due_date: resolved.dueIso,
       status: "pending",

@@ -1026,13 +1026,16 @@ export async function runAppraiserPacketCoaching(args: {
   //    space as tasks.assigned_to_agent_id — see lib/kernel/flow-integrity.ts). ──
   let taskId: string | null = null
   try {
+    // tasks.assigned_to_agent_id is NOT NULL (lane TR2c): the deal's agent, else the brokerage's responsible person.
+    const who = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(svc, args.brokerageId, { preferred: tx.agent_id, title: "Prep for the appraisal — be present + bring the packet", body: description, flow: "appraiser_prep_task", entityType: "transaction", entityId: tx.id })
+    if (!who.agentId) return { fired: false, reason: `failed: task insert (${who.error})`, documentId: packet.documentId, pdfUrl: packet.pdfUrl }
     const { data: task, error } = await svc
       .from("tasks")
       .insert({
         brokerage_id: args.brokerageId,
         transaction_id: tx.id,
         contact_id: tx.seller_contact_id ?? tx.contact_id ?? null,
-        assigned_to_agent_id: tx.agent_id ?? null,
+        assigned_to_agent_id: who.agentId,
         title: "Prep for the appraisal — be present + bring the packet",
         description,
         due_date: new Date(Date.now() + 2 * 86_400_000).toISOString(),

@@ -206,6 +206,8 @@ function sponsorWorld(): MemClient {
     subscription_tiers: TIERS.map((r) => ({ ...r })),
     users: [usr(A.BO, A.B1, "broker_owner", "Bree"), usr(A.AGT, A.B1, "agent", "Ann"), usr(A.SUCC, A.B1, "agent", "Sid"), usr(A.TC, A.B1, "tc", "Tia"), usr(A.X, A.B9, "agent", "Xena")],
     agents: [
+// TR2c: tasks.assigned_to_agent_id is NOT NULL — the brokerage's broker holds an agents row, as live
+      { id: u("3", 90), user_id: A.BO, brokerage_id: A.B1, team_id: null, location_id: null, license_number: "LIC-BREE", is_active: true },
       { id: A.AG_AGT, user_id: A.AGT, brokerage_id: A.B1, team_id: null, location_id: null, license_number: "LIC-ANN", is_active: true },
       { id: A.AG_SUCC, user_id: A.SUCC, brokerage_id: A.B1, team_id: null, location_id: null, license_number: "LIC-SID", is_active: true },
       { id: A.AG_X, user_id: A.X, brokerage_id: A.B9, team_id: null, location_id: null, license_number: "LIC-X", is_active: true },

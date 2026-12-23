@@ -166,10 +166,13 @@ export const assignTaskAdapter: ChannelAdapter = {
       assignedToAgentId = agentRow?.id ?? null
     }
 
+    const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(supabase, brokerageId, { preferred: assignedToAgentId, title, body: notes, flow: "workflow_assign_task", entityType: contact?.id ? "contact" : null, entityId: contact?.id ?? null })
+    if (!holder.agentId) return { status: "error", providerKey: "tasks", error: holder.error ?? "no one to assign the task to" }
+
     const { data: task, error } = await supabase.from("tasks").insert({
       brokerage_id: brokerageId,
       contact_id: contact?.id ?? null,
-      assigned_to_agent_id: assignedToAgentId,
+      assigned_to_agent_id: holder.agentId,
       title,
       description: notes,                         // tasks.description (not "notes")
       due_date: dueAt,                            // tasks.due_date (not "due_at")

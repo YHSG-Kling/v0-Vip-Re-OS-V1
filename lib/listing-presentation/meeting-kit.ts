@@ -1298,7 +1298,9 @@ export async function syncEvidenceTask(svc: Db, a: { brokerageId: string; presen
     const { error: e } = await svc.from("tasks").update({ description }).eq("id", task.id).eq("brokerage_id", a.brokerageId)
     return { taskId: task.id, action: e ? "none" : "updated", error: e?.message ?? null }
   }
-  const { data: ins, error: e } = await svc.from("tasks").insert({ brokerage_id: a.brokerageId, contact_id: a.contactId, assigned_to_agent_id: a.agentId, assignee_type: "agent", title: presell ? `Pre-meeting series needs the seller's facts — ${a.address}` : box ? `Box kit has blanks to confirm with the seller — ${a.address}` : `Meeting kit needs the seller's facts — ${a.address}`, description, priority: "medium", status: "pending", source: KIT_EVIDENCE_TASK_SOURCE, auto_generated: true, tags: [tag] }).select("id").single()
+  const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(svc, a.brokerageId, { preferred: a.agentId, title: `Seller facts needed — ${a.address}`, body: description, flow: "meeting_kit_evidence_task", entityType: a.contactId ? "contact" : null, entityId: a.contactId })
+  if (!holder.agentId) return { taskId: null, action: "none", error: holder.error }
+  const { data: ins, error: e } = await svc.from("tasks").insert({ brokerage_id: a.brokerageId, contact_id: a.contactId, assigned_to_agent_id: holder.agentId, assignee_type: "agent", title: presell ? `Pre-meeting series needs the seller's facts — ${a.address}` : box ? `Box kit has blanks to confirm with the seller — ${a.address}` : `Meeting kit needs the seller's facts — ${a.address}`, description, priority: "medium", status: "pending", source: KIT_EVIDENCE_TASK_SOURCE, auto_generated: true, tags: [tag] }).select("id").single()
   return e || !ins ? { taskId: null, action: "none", error: e?.message ?? "no row" } : { taskId: String((ins as { id: string }).id), action: "created", error: null }
 }
 

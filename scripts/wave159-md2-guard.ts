@@ -214,8 +214,9 @@ function world(o: { consents?: Row[]; renders?: Row[]; sessions?: Row[]; extra?:
   // Also the service client the product reaches by createServiceClient() (resolvers that take no client) — the same rows.
   return (G.__MD2.mem = memSupabase({
     brokerages: [{ id: T1, plan_tier: "brokerage", name: "Harbor Homes (sample)" }, { id: T2, plan_tier: "brokerage", name: "Bayview (sample)" }],
-    users: [AGENT_USER, AGENT2_USER, AGENT3_USER, AGENT4_USER].map((id) => ({ id, brokerage_id: T1, user_type: "agent", first_name: "Sample", last_name: "Agent" })).concat([{ id: AGENT_B_USER, brokerage_id: T2, user_type: "agent", first_name: "Other", last_name: "Agent" }]),
+    users: [AGENT_USER, AGENT2_USER, AGENT3_USER, AGENT4_USER].map((id) => ({ id, brokerage_id: T1, user_type: "agent", first_name: "Sample", last_name: "Agent" })).concat([{ id: AGENT_B_USER, brokerage_id: T2, user_type: "agent", first_name: "Other", last_name: "Agent" }]).concat([{ id: "u-broker-md2", brokerage_id: T1, user_type: "broker", first_name: "Sample", last_name: "Broker" }]), // TR2c: holds the hand tasks
     agents: [
+      { id: "a-broker-md2", user_id: "u-broker-md2", brokerage_id: T1, voice_id: null, is_active: true },
       { id: AGENT, user_id: AGENT_USER, brokerage_id: T1, voice_id: null, is_active: true },
       { id: AGENT2, user_id: AGENT2_USER, brokerage_id: T1, voice_id: null, is_active: true },
       // AGENT3 speaks the clone only through agents.voice_id (no twin, no voice profile) — the portal door's fallback voice.
