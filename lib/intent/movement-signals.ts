@@ -1688,7 +1688,10 @@ export type ExistingContactChange =
   | { kind: "valuation_request"; referenceId: string; summary: string; at: string }
   | { kind: "criteria_change"; referenceIds: readonly string[]; fields: readonly string[]; at: string }
   | { kind: "education_engagement"; referenceIds: readonly string[]; topic: string; at: string }
-  | { kind: "seller_appointment_request"; referenceId: string; summary: string; at: string; quote?: string | null }
+  | { kind: "seller_appointment_request"; referenceId: string; summary: string; at: string; quote?: string | null
+      /** "agent" (Dec 23 review C, P1-4): staff RELAYED it (a tour note) — filed as an inference from the agent's note, never as
+       *  reported by the person themselves. Absent: the person's own request. */
+      notedBy?: "agent" }
   | { kind: "stated_date"; deadline: { kind: KnownDeadlineKind; at: string }; quote: string; referenceId: string; at: string; side?: MovementSide }
   | { kind: "stated_timeline"; bucket: string; quote: string; referenceId: string; at: string; side?: MovementSide }
 
@@ -1728,6 +1731,9 @@ function movementInputForContactChange(brokerageId: string, contactId: string, c
       return { ...base, eventRelevance: kinds.length === 1 && kinds[0] === "move" ? "relocation" : "property_event", intents: [...new Set(kinds.map((k) => OPPORTUNITY_INTENT[k]))], evidence: { confidence: "inferred", basis: change.referenceIds.map((id) => `blog_post_views:${id}`), method: "repeated reads of the tenant's own education on a home-decision topic (the topic is the content's, never the person's)", summary: `engaged ${change.referenceIds.length} times with education on ${kinds.join(" / ")}`, fields: kinds.map(opportunityTag) } }
     }
     case "seller_appointment_request":
+      // An agent's note of what the person said is not the person's statement: lower evidence (inferred — below "reported", so it
+      // is never read as a stated, verified intent downstream), its basis the note's own reference, and no "self" anywhere.
+      if (change.notedBy === "agent") return { ...base, eventRelevance: door.relevance, intents: ["home_sale"], side: "seller", evidence: { confidence: "inferred", basis: [`agent_note:${change.referenceId}`], method: "the agent's own note of what the person said (relayed by staff, not the person's words)", summary: change.summary } }
       return { ...base, eventRelevance: door.relevance, intents: ["home_sale"], side: "seller", evidence: { confidence: "reported", reportedBy: "self", reference: { kind: "person_message", id: change.referenceId, retrievedAt: change.at, quote: change.quote ?? null }, summary: change.summary } }
     case "stated_date": {
       if (!change.quote || change.quote.trim().length < 5) return { refused: "a stated date needs the person's own words (the quote) — never a date without its source" }

@@ -22,7 +22,7 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
   {
     // Up to two words may sit between "for" and "famil…": "perfect for young families" and "perfect for growing young
     // families" steer on familial status exactly as the bare phrase does, and the earlier pattern missed both.
-    pattern: /perfect\s+(for|area\s+for)\s+(?:[a-z'-]+\s+){0,2}famil/gi,
+    pattern: /perfect\s+(for|area\s+for)\s+(?:[a-z'-]+\s+){0,2}famil(?!y[\s-]+(?:room|rooms|gathering|gatherings|reunion|reunions|dinner|dinners|night|nights)\b)/gi,
     phrase: "perfect for families",
     severity: "high",
     fix: "Spacious layout with multiple bedrooms",
@@ -168,9 +168,11 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
   // facilities is not facially discriminatory ("no play area" is its own example), and room names in common use describe the housing
   // ("master bedroom", "family room"). So "kids' room has built-ins", "the family room", "a playground for the kids down the street"
   // and "great for family gatherings" pass — the entry needs the occupant-preference frame ("perfect / great / ideal ... for"), never
-  // the bare word. Corpus (positives, negatives, both scanners): scripts/wave159-al-guard.ts §RA10.
+  // the bare word. Dec 23 review C (P2-4): the frame alone still caught a ROOM inside it — "great for a family room", "ideal for a
+  // family gathering", "perfect for the kids' room" — so a room, gathering or possessive right after the noun ends the match.
+  // Corpus (positives, negatives, both scanners): scripts/wave159-al-guard.ts §RA10.
   {
-    pattern: /\b(?:perfect|great|ideal|made|built|wonderful)\s+(?:place\s+|home\s+|house\s+|spot\s+)?for\s+(?:(?:the|your|little|young|small)\s+)*(?:kids|children|kiddos|little\s+ones)\b|\b(?:great|ideal)\s+for\s+(?:a\s+(?:young\s+|growing\s+)?family\b|(?:young\s+|growing\s+)?families\b)/gi,
+    pattern: /\b(?:perfect|great|ideal|made|built|wonderful)\s+(?:place\s+|home\s+|house\s+|spot\s+)?for\s+(?:(?:the|your|little|young|small)\s+)*(?:kids|children|kiddos|little\s+ones)\b(?!['’]|\s+(?:room|rooms|bedroom|bedrooms|bath|baths|bathroom|bathrooms|playroom|playrooms|wing|area|nook|space|corner)\b)|\b(?:great|ideal)\s+for\s+(?:a\s+(?:young\s+|growing\s+)?family\b(?![\s-]+(?:room|rooms|gathering|gatherings|reunion|reunions|dinner|dinners|night|nights)\b)|(?:young\s+|growing\s+)?families\b(?!['’]))/gi,
     phrase: "perfect for the kids",
     severity: "high",
     fix: "Describe the home's features (the yard, the bedrooms, the layout), not who should live there",
