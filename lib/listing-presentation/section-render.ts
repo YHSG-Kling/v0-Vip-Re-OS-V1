@@ -513,10 +513,10 @@ export async function queueVerticalChapterVersion(
   input: { brokerageId: string; renderId: string },
 ): Promise<VerticalChapterResult> {
   const { data: master, error: mErr } = await supabase.from("remotion_composition_renders")
-    .select("id, brokerage_id, composition_id, agent_user_id, entity_type, entity_id, render_status, input_props")
+    .select("id, brokerage_id, composition_id, agent_user_id, entity_type, entity_id, render_status, input_props, used_did_avatar, used_voiceover")
     .eq("id", input.renderId).eq("brokerage_id", input.brokerageId).maybeSingle()
   if (mErr) return { queued: false, reason: `the chapter could not be read (${mErr.message}) — no vertical version was queued` }
-  const m = master as { id: string; composition_id: string | null; agent_user_id: string | null; entity_type: string | null; entity_id: string | null; render_status: string | null; input_props: Record<string, unknown> | null } | null
+  const m = master as { id: string; composition_id: string | null; agent_user_id: string | null; entity_type: string | null; entity_id: string | null; render_status: string | null; input_props: Record<string, unknown> | null; used_did_avatar?: boolean | null; used_voiceover?: boolean | null } | null
   if (!m) return { queued: false, reason: "no such chapter at this brokerage" }
   if (m.composition_id !== "ListingSectionReel" || m.entity_type !== "listing_presentation" || !m.entity_id) return { queued: false, reason: "only a listing-presentation chapter has a vertical version" }
   if (m.render_status !== "succeeded") return { queued: false, reason: "the chapter has not finished rendering" }
@@ -542,14 +542,25 @@ export async function queueVerticalChapterVersion(
   const hits = words.flatMap(([where, v]) => findSellerPrivateFigures(typeof v === "string" ? v : null, privateFigures).map((label) => `${label} in the ${where}`))
   if (hits.length > 0) return { queued: false, reason: `a private seller figure is in the chapter — ${hits.join("; ")} — no vertical version was queued` }
 
+  // WAVE 159 Dec 23 round B (lane MD2, P0-1): THE FACE AND THE VOICE ARE ASKED AGAIN before the child is queued — the master
+  // rendered under a grant that may have been withdrawn while it rendered. The same two door rules the render route asks
+  // (lib/video/reel-voiceover.ts: the staged narration's voice, then the face and the avatar clip's voice); any refusal — or a
+  // check that could not run — queues nothing, and says why.
+  const flags = { used_did_avatar: m.used_did_avatar === true, used_voiceover: m.used_voiceover === true }
+  const { stagedVoiceoverRefusal, stagedLikenessRefusal } = await import("@/lib/video/reel-voiceover")
+  const asked = { brokerage_id: input.brokerageId, agent_user_id: m.agent_user_id ?? null, composition_id: "ListingSectionReel", input_props: props, ...flags }
+  const refused = (await stagedVoiceoverRefusal(supabase as never, asked)) ?? (await stagedLikenessRefusal(supabase as never, asked))
+  if (refused) return { queued: false, reason: `the chapter's face or voice may no longer be used — no vertical version was queued. ${refused.reason}` }
+
   const { data: row, error: iErr } = await supabase.from("remotion_composition_renders").insert({
     brokerage_id:    input.brokerageId,
     composition_id:  "ListingSectionReel",
     agent_user_id:   m.agent_user_id ?? null,
     entity_type:     VERTICAL_CHAPTER_ENTITY_TYPE,
     entity_id:       m.entity_id,
-    used_did_avatar: false,
-    used_voiceover:  false,
+    // The MASTER's truth (P0-1): a child of an avatar or voiced chapter shows that face and speaks that voice, so a withdrawal's
+    // render cancel (lib/remotion/registry.ts cancelQueuedRendersForLikeness) finds it — it was stamped false and hid from it.
+    ...flags,
     render_status:   "queued",
     input_props:     { ...props, placement: VERTICAL_CHAPTER_PLACEMENT, vertical_of: m.id },
     scope_type:      "agent",

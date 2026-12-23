@@ -367,13 +367,17 @@ export async function recordRenderCompleted(args: {
  * WAVE 159 Dec 23 (lane MD, Z16) — A QUEUED RENDER OF A WITHDRAWN LIKENESS IS CANCELLED, AND SAYS WHY. Called by the withdrawal
  * doors (lib/did/voice-consent.ts) beside lib/did/live-session-metering.ts tearDownLikenessSessions. The render route also
  * re-asks the voice at the door (stagedVoiceoverRefusal), but a queued face render waited in the queue reading as work to do.
- * In THIS tenant, every `queued` row:
- *   · whose props name a withdrawn face (likenessId / avatarId / presenterId) or voice (voiceId), whoever queued it; or
- *   · queued by an owner of the likeness (agents.user_id) that uses an avatar or a voiceover with no likeness named in its props
- *     (minted before the props carried one — cancelled, never guessed to be someone else's); or
+ * In THIS tenant, every `queued` — or `failed`, which the bounded requeue would put back in the queue (lane MD2, P0-1) — row:
+ *   · whose props name a withdrawn face or voice, whoever queued it — read by the ONE reader of the keys the producers write
+ *     (lib/remotion/composition-geometry.ts stagedLikenessOf: `likenessId` / `presenter.faceId`, `narrationVoiceId` /
+ *     `presenter.voiceId`); or
+ *   · queued by an owner of the likeness (agents.user_id) that names NO face and NO voice at all (minted before the props carried
+ *     one) and shows an avatar (a face withdrawal) or speaks (a voice withdrawal) — cancelled, never guessed to be someone else's.
+ *     A render that NAMES its face or voice and names none of the withdrawn ones is not this likeness and stays (P2-1: the cancel
+ *     read dead keys, so a voice withdrawal cancelled every voiced render its owner had queued); or
  *   · `allOfOwners` (an agent leaving): every avatar or voiceover render that owner queued.
- * Moved queued → cancelled in ONE counted write (`.select()`), pinned to the tenant and to `queued`, so a render already claimed
- * is never rewritten; error_message names who withdrew, why and when. A refused read or write is an error, never "nothing".
+ * Moved to cancelled in ONE counted write (`.select()`), pinned to the tenant and to the state it was read in, so a render already
+ * claimed is never rewritten; error_message names who withdrew, why and when. A refused read or write is an error, never "nothing".
  */
 export async function cancelQueuedRendersForLikeness(
   svc: ReturnType<typeof createServiceClient>,
@@ -383,26 +387,33 @@ export async function cancelQueuedRendersForLikeness(
   const L = new Set((a.likenessIds ?? []).filter(Boolean)), V = new Set((a.voiceIds ?? []).filter(Boolean)), owners = new Set(a.ownerUserIds.filter(Boolean))
   if (!L.size && !V.size && !owners.size) return out
   const { data, error } = await svc.from("remotion_composition_renders")
-    .select("id, agent_user_id, used_did_avatar, used_voiceover, input_props").eq("brokerage_id", a.brokerageId).eq("render_status", "queued").limit(2000)
+    .select("id, agent_user_id, render_status, used_did_avatar, used_voiceover, input_props").eq("brokerage_id", a.brokerageId).in("render_status", ["queued", "failed"]).limit(2000)
   if (error) { out.errors.push(`the queued renders could not be read: ${error.message}`); return out }
-  const str = (p: Record<string, unknown>, k: string): string | null => (typeof p[k] === "string" && p[k] ? (p[k] as string) : null)
-  const ids = ((data ?? []) as Array<{ id: string; agent_user_id: string | null; used_did_avatar: boolean | null; used_voiceover: boolean | null; input_props: unknown }>).filter((r) => {
-    const p = (r.input_props && typeof r.input_props === "object" && !Array.isArray(r.input_props) ? r.input_props : {}) as Record<string, unknown>
-    const faces = ["likenessId", "avatarId", "presenterId"].map((k) => str(p, k)).filter((x): x is string => !!x), voice = str(p, "voiceId")
-    if (faces.some((f) => L.has(f)) || (voice && V.has(voice))) return true
+  const { stagedLikenessOf } = await import("@/lib/remotion/composition-geometry")
+  const matched = ((data ?? []) as Array<{ id: string; agent_user_id: string | null; render_status: string; used_did_avatar: boolean | null; used_voiceover: boolean | null; input_props: unknown }>).filter((r) => {
+    const s = stagedLikenessOf(r.input_props)
+    if (s.faceIds.some((f) => L.has(f)) || s.voiceIds.some((v) => V.has(v))) return true
     if (!r.agent_user_id || !owners.has(r.agent_user_id)) return false
-    if (a.allOfOwners) return !!(r.used_did_avatar || r.used_voiceover)
-    return (!!r.used_did_avatar && faces.length === 0) || (!!r.used_voiceover && !voice)
-  }).map((r) => r.id)
-  if (!ids.length) return out
+    const showsFace = !!r.used_did_avatar || s.avatarTrack
+    if (a.allOfOwners) return showsFace || !!r.used_voiceover
+    if (s.faceIds.length > 0 || s.voiceIds.length > 0) return false
+    return (L.size > 0 && showsFace) || (V.size > 0 && (showsFace || !!r.used_voiceover))
+  })
+  if (!matched.length) return out
   const when = new Date().toISOString()
   const who = a.revokedByUserId ? `withdrawn by user ${a.revokedByUserId}` : "withdrawn"
-  const { data: moved, error: moveErr } = await svc.from("remotion_composition_renders")
-    .update({ render_status: "cancelled", error_message: `likeness_withdrawn: ${a.reason} (${who}, at ${when})`.slice(0, 500), completed_at: when })
-    .in("id", ids).eq("brokerage_id", a.brokerageId).eq("render_status", "queued").select("id")
-  if (moveErr) { out.errors.push(`the queued renders were not cancelled: ${moveErr.message}`); return out }
-  out.cancelled = ((moved ?? []) as Array<{ id: string }>).map((r) => r.id)
-  if (out.cancelled.length !== ids.length) out.errors.push(`${ids.length} queued renders matched, ${out.cancelled.length} cancelled (the rest were claimed in between — the render door re-asks the voice)`)
+  // One counted write per state read, each pinned to that state — a row claimed or requeued in between matches nothing.
+  for (const state of ["queued", "failed"] as const) {
+    const ids = matched.filter((r) => r.render_status === state).map((r) => r.id)
+    if (!ids.length) continue
+    const { data: moved, error: moveErr } = await svc.from("remotion_composition_renders")
+      .update({ render_status: "cancelled", error_message: `likeness_withdrawn: ${a.reason} (${who}, at ${when})`.slice(0, 500), completed_at: when })
+      .in("id", ids).eq("brokerage_id", a.brokerageId).eq("render_status", state).select("id")
+    if (moveErr) { out.errors.push(`the ${state} renders were not cancelled: ${moveErr.message}`); continue }
+    const got = ((moved ?? []) as Array<{ id: string }>).map((r) => r.id)
+    out.cancelled.push(...got)
+    if (got.length !== ids.length) out.errors.push(`${ids.length} ${state} renders matched, ${got.length} cancelled (the rest moved in between — the render door re-asks the face and the voice)`)
+  }
   return out
 }
 
@@ -537,6 +548,7 @@ export async function claimQueuedRender(svc: any, renderId: string): Promise<{ d
     .update({ render_status: "rendering" })
     .eq("id", renderId)
     .eq("render_status", PICKABLE_RENDER_STATUS)
-    .select("id, brokerage_id, composition_id, agent_user_id, entity_type, entity_id, scope_type, scope_id, input_props")
+    // used_did_avatar / used_voiceover (lane MD2, P0-1): the render door's face check reads whether the row shows an avatar.
+    .select("id, brokerage_id, composition_id, agent_user_id, entity_type, entity_id, scope_type, scope_id, input_props, used_did_avatar, used_voiceover")
     .maybeSingle()
 }

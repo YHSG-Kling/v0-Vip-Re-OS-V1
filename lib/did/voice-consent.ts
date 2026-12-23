@@ -885,8 +885,38 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   const w = await withdrawVoiceConsent(svc, a)
   if (!w.ok) return w
   const reach: VoiceRevocationReach = { consentRowsWithdrawn: w.withdrawn, narrationCacheRowsPurged: null, providerVoice: { attempted: false, reason: "" }, humanTasks: [], humanTaskIds: [], errors: [] }
-  // Nothing was live in THIS tenant: nothing to reach (and no other tenant's cache or tasks are touched).
-  if (w.withdrawn === 0) { reach.providerVoice = { attempted: false, reason: "no active consent in this account" }; return { ok: true, reach } }
+  // Nothing was live in THIS tenant: nothing to withdraw (and no other tenant's cache or tasks are touched).
+  if (w.withdrawn === 0) {
+    reach.providerVoice = { attempted: false, reason: "no active consent in this account" }
+    // WAVE 159 Dec 23 round B (lane MD2, P2-2) — THE TEARDOWN IS RETRYABLE. Once the rows were stamped, a second click found
+    // nothing live and returned before the teardown — so after a transient failure (a refused session read, a render cancel
+    // that lost a race) only the human task remained, and the face stayed on screen. A withdrawal of a voice THIS caller already
+    // withdrew (or that is theirs) in THIS tenant re-runs ONLY the teardown — open sessions and queued renders — never the purge,
+    // the provider deletion or a second task for what the first call already recorded. Someone else's voice: nothing runs.
+    const prior = await svc.from("agent_voice_consents").select("id, revoked_by_user_id, voice_owner_user_id")
+      .eq("brokerage_id", a.brokerageId).eq("elevenlabs_voice_id", a.voiceId).not("revoked_at", "is", null)
+    if (prior.error) { reach.errors.push(`the withdrawn consent rows could not be read to retry the teardown: ${prior.error.message}`); return { ok: true, reach } }
+    const mine = ((prior.data ?? []) as Array<{ id: string; revoked_by_user_id: string | null; voice_owner_user_id: string | null }>)
+      .filter((r) => r.revoked_by_user_id === a.revokedByUserId || r.voice_owner_user_id === a.revokedByUserId)
+    if (!mine.length) return { ok: true, reach }
+    const faces = await readTwinGrantTerms(svc, { ids: mine.map((r) => r.id) })
+    if (faces.ledger === "unreadable") reach.errors.push(`the faces this grant covered could not be read: ${faces.error}`)
+    reach.liveReach = await endOpenUsesOfLikeness(svc, {
+      brokerageId: a.brokerageId, likenessIds: faces.ledger === "unreadable" ? [] : [...new Set(faces.rows.flatMap((r) => r.likenessIds))], voiceIds: [a.voiceId],
+      revokedByUserId: a.revokedByUserId, reason: `the cloned voice ${a.voiceId} was withdrawn by its owner (teardown retried)`, closeProviderSession: a.closeProviderSession ?? null,
+    })
+    if (reach.liveReach.errors.length) {
+      reach.errors.push(...reach.liveReach.errors)
+      const title = `End every open live session and queued render using voice ${a.voiceId} by hand — the retried teardown was refused (${reach.liveReach.errors[0].slice(0, 120)}). Every new turn and render is still refused by the consent gate.`
+      const t = await svc.from("tasks").insert({
+        brokerage_id: a.brokerageId, title: title.slice(0, 200), description: title, status: "pending", priority: "high",
+        assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
+      }).select("id").maybeSingle()
+      if (t.error) reach.errors.push(`human task not written: ${t.error.message}`)
+      else if ((t.data as { id?: string } | null)?.id) reach.humanTaskIds.push((t.data as { id: string }).id)
+    }
+    return { ok: true, reach }
+  }
   const purge = await svc.from("narration_cache").delete().eq("brokerage_id", a.brokerageId).eq("voice_id", a.voiceId).select("id")
   if (purge.error) {
     reach.errors.push(`narration cache not purged: ${purge.error.message}`)
@@ -976,10 +1006,15 @@ export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: s
     else if ((t.data as { id?: string } | null)?.id) humanTaskIds.push((t.data as { id: string }).id)
   }
   // Z16 (lane MD): a face withdrawn here leaves every open session NOW (its voices were reached by the voice door above).
+  // RETRYABLE (lane MD2, P2-2): a face whose every grant row in this tenant was ALREADY withdrawn (a second click after a
+  // teardown that failed) re-runs the teardown — the sessions and renders only; nothing is withdrawn or tasked twice. The voices
+  // are then every voice the face's rows named (the standing set is empty by then).
+  const retry = withdrawn === 0 && g.rows.length > 0 && g.rows.every((r) => !!r.revokedAt)
+  const teardownVoices = retry ? [...new Set(g.rows.map((r) => r.voiceId).filter((x): x is string => !!x))] : voices
   let liveReach: LiveLikenessReach | undefined
-  if (withdrawn > 0) {
+  if (withdrawn > 0 || retry) {
     liveReach = await endOpenUsesOfLikeness(svc, {
-      brokerageId: a.brokerageId, likenessIds: [a.likenessId], voiceIds: voices, revokedByUserId: a.revokedByUserId,
+      brokerageId: a.brokerageId, likenessIds: [a.likenessId], voiceIds: teardownVoices, revokedByUserId: a.revokedByUserId,
       reason: `the twin's face ${a.likenessId} was withdrawn by its owner`, closeProviderSession: a.closeProviderSession ?? null,
     })
     if (liveReach.errors.length) {

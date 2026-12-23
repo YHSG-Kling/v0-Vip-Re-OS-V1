@@ -160,6 +160,8 @@ interface CloseResult {
   ok: boolean
   minutesBilled?: number
   error?: string
+  /** Lane MD2 (P2-4): false when the close matched NO active row — another close got there first. Nothing was booked. */
+  closed?: boolean
 }
 
 /** Shared close path for BOTH the explicit-end and sweep callers — the only
@@ -182,7 +184,11 @@ async function closeLiveAgentSession(
   // wave (provider column DEFAULT 'did', m624) and for any unrecognized value.
   const provider: "did" | "simli" = row.provider === "simli" ? "simli" : "did"
 
-  const { error: updateError } = await svc
+  // COUNTED (wave 159 Dec 23 round B, lane MD2 — P2-4): an UPDATE that matched nothing also resolves, byte-identical to one
+  // that worked (§3). A row closed concurrently (the sweeper, the client's own end, a second withdrawal) matched nothing here,
+  // yet this reported it closed and booked its minutes on the vendor ledger a second time. The write now returns its rows: zero
+  // = somebody else closed it — reported as not closed by this call, and nothing is booked.
+  const { data: closedRows, error: updateError } = await svc
     .from("live_agent_sessions")
     .update({
       ...patch,
@@ -192,11 +198,13 @@ async function closeLiveAgentSession(
     })
     .eq("id", row.id)
     .eq("status", "active")
+    .select("id")
 
   if (updateError) {
     console.error("[live-session-metering] close update failed:", updateError.message)
     return { ok: false, error: updateError.message }
   }
+  if (((closedRows ?? []) as Array<{ id: string }>).length === 0) return { ok: true, minutesBilled: 0, closed: false }
 
   if (minutes > 0) {
     // THE VENDOR LEDGER (platform-pays, §5) — what the platform owes the
@@ -213,7 +221,7 @@ async function closeLiveAgentSession(
     })
   }
 
-  return { ok: true, minutesBilled: minutes }
+  return { ok: true, minutesBilled: minutes, closed: true }
 }
 
 /** The client's own accurate report — LIVE-mode elapsed seconds it tracked
@@ -266,7 +274,8 @@ export async function terminateLiveAgentSession(
   const res = await closeLiveAgentSession(svc, row, seconds, "ended", "grant_withdrawn", {
     metadata: { ...prior, terminated_reason: reason.code, terminated_detail: reason.detail.slice(0, 300), terminated_at: new Date().toISOString(), ...(reason.byUserId ? { terminated_by_user_id: reason.byUserId } : {}) },
   })
-  return { ...res, terminated: res.ok }
+  // terminated = THIS call closed it (lane MD2, P2-4): a row another close got to first is not "terminated" by this one.
+  return { ...res, terminated: res.ok && res.closed === true }
 }
 
 /**
@@ -318,16 +327,34 @@ export async function tearDownLikenessSessions(svc: Svc, a: LikenessTeardownInpu
   const departing = new Set((a.agentIds ?? []).filter(Boolean))
   const agents = new Set<string>(departing), twins = new Set<string>()
   // 1. WHOSE — read in THIS tenant only; a refused read is an error, never "nothing open".
+  // The withdrawn twin's OTHER face too (lane MD2, P1-1): a twin is one person on two renderers — its D-ID avatar and its Simli
+  // face. A Simli fail-over session is stamped with the Simli face, so a withdrawal naming the D-ID face (or the voice) must
+  // match it by the twin's simli_face_id as well, and the reverse.
+  const twinFaces = new Set<string>(L)
   const twinReads: Array<{ col: string; vals: string[] }> = [{ col: "did_avatar_id", vals: L }, { col: "simli_face_id", vals: L }, { col: "voice_id", vals: V }]
   for (const { col, vals } of twinReads) {
     if (!vals.length) continue
-    const { data, error } = await svc.from("agent_avatar_assets").select("id, agent_id").eq("brokerage_id", a.brokerageId).in(col, vals)
+    const { data, error } = await svc.from("agent_avatar_assets").select("id, agent_id, did_avatar_id, simli_face_id").eq("brokerage_id", a.brokerageId).in(col, vals)
     if (error) { out.errors.push(`the twins showing this likeness could not be read (${col}): ${error.message}`); continue }
-    for (const r of (data ?? []) as Array<{ id: string; agent_id: string | null }>) { twins.add(r.id); if (r.agent_id) agents.add(r.agent_id) }
+    for (const r of (data ?? []) as Array<{ id: string; agent_id: string | null; did_avatar_id?: string | null; simli_face_id?: string | null }>) {
+      twins.add(r.id); if (r.agent_id) agents.add(r.agent_id)
+      for (const f of [r.did_avatar_id, r.simli_face_id]) if (typeof f === "string" && f) twinFaces.add(f)
+    }
   }
   if (V.length) {
     const { data, error } = await svc.from("agent_voice_profiles").select("agent_id").in("elevenlabs_voice_id", V)
     if (error) out.errors.push(`the voice profiles speaking this voice could not be read: ${error.message}`)
+    else for (const r of (data ?? []) as Array<{ agent_id: string | null }>) if (r.agent_id) agents.add(r.agent_id)
+    // THE FALLBACK VOICE (lane MD2, P2-3): the portal door speaks agents.voice_id when the agent has no voice profile, so an
+    // agent speaking the withdrawn voice only through that column is found too (tenant-pinned here; re-filtered below).
+    const fb = await svc.from("agents").select("id").eq("brokerage_id", a.brokerageId).in("voice_id", V)
+    if (fb.error) out.errors.push(`the agents speaking this voice could not be read: ${fb.error.message}`)
+    else for (const r of (fb.data ?? []) as Array<{ id: string | null }>) if (r.id) agents.add(r.id)
+  }
+  if (L.length) {
+    // THE FALLBACK FACE (lane MD2, P2-3): the portal door shows agent_voice_profiles.did_avatar_id when no twin is pinned.
+    const { data, error } = await svc.from("agent_voice_profiles").select("agent_id").in("did_avatar_id", L)
+    if (error) out.errors.push(`the voice profiles showing this face could not be read: ${error.message}`)
     else for (const r of (data ?? []) as Array<{ agent_id: string | null }>) if (r.agent_id) agents.add(r.agent_id)
   }
   if (!agents.size) return out
@@ -347,7 +374,7 @@ export async function tearDownLikenessSessions(svc: Svc, a: LikenessTeardownInpu
     if (s.agent_id && departing.has(s.agent_id)) return true
     const face = stamp(s.metadata, "likeness_id"), twin = stamp(s.metadata, "twin_id"), voice = stamp(s.metadata, "voice_id")
     if (!face && !twin && !voice) return true
-    return (!!face && L.includes(face)) || (!!twin && twins.has(twin)) || (!!voice && V.includes(voice))
+    return (!!face && twinFaces.has(face)) || (!!twin && twins.has(twin)) || (!!voice && V.includes(voice))
   })
   // 3. ENDED — through the one close, with who and why.
   for (const s of ending) {

@@ -361,11 +361,16 @@ async function main() {
         { id: LS_T2, brokerage_id: T2, agent_id: AGENT_B, contact_id: null, surface: "widget", provider: "did", status: "active", started_at: at(-3), last_seen_at: at(0), metadata: stamp(FACE_B, TWIN_B, STOCK) },
       )
       const r = (id: string, o: Row) => ({ id, brokerage_id: T1, agent_user_id: AGENT_USER, render_status: "queued", used_did_avatar: true, used_voiceover: false, composition_id: "AgentTalkingHeadReel", ...o })
+      // PIN MOVED (wave 159 Dec 23 round B, lane MD2 — P2-1): the renders name their face and voice under the keys the PRODUCERS
+      // write (likenessId — lib/video/avatar-render-orchestrator.ts; narrationVoiceId + voiceoverUrl — the section narration
+      // write-back), read by lib/remotion/composition-geometry.ts stagedLikenessOf. The old fixtures used `avatarId` / a top-level
+      // `voiceId`, keys no producer writes, so these checks proved the cancel against rows that cannot exist. The regression
+      // control (a row naming its face only under the retired key is NOT matched by name) is test:wave159-md2.
       m.tables.remotion_composition_renders = [
-        r("rq-face", { input_props: { avatarId: FACE } }), r("rq-voice", { used_did_avatar: false, used_voiceover: true, input_props: { voiceId: CLONE } }),
-        r("rq-unlabeled", { input_props: {} }), r("rq-twin2", { input_props: { avatarId: FACE2 } }),
-        r("rq-plain", { used_did_avatar: false, input_props: { title: "Market update" } }), r("rq-done", { render_status: "succeeded", input_props: { avatarId: FACE } }),
-        r("rq-other", { agent_user_id: OTHER_USER, input_props: { avatarId: "presenter-someone-else" } }), r("rq-t2", { brokerage_id: T2, agent_user_id: AGENT_B_USER, input_props: { avatarId: FACE_B } }),
+        r("rq-face", { input_props: { likenessId: FACE } }), r("rq-voice", { used_did_avatar: false, used_voiceover: true, input_props: { narrationVoiceId: CLONE, voiceoverUrl: "https://media.example/vo-zb.mp3" } }),
+        r("rq-unlabeled", { input_props: {} }), r("rq-twin2", { input_props: { likenessId: FACE2 } }),
+        r("rq-plain", { used_did_avatar: false, input_props: { title: "Market update" } }), r("rq-done", { render_status: "succeeded", input_props: { likenessId: FACE } }),
+        r("rq-other", { agent_user_id: OTHER_USER, input_props: { likenessId: "presenter-someone-else" } }), r("rq-t2", { brokerage_id: T2, agent_user_id: AGENT_B_USER, input_props: { likenessId: FACE_B } }),
       ]
       m.tables.tasks = []; m.tables.narration_cache = []
       return m

@@ -964,7 +964,7 @@ export async function artifactChannelVariantsFor(
 export async function artifactSocialVariantFor(
   svc: Db,
   a: { brokerageId: string; documentId: string; origin: string; sealer: import("@/lib/storage/signed-doc-url").ShareGrantSealer | null; purpose?: "client_presentation" | "lead_magnet" | "market_report" | "book"; now?: Date; caption?: string | null; actor?: { userId: string; userType: string | null } | null; authorize?: ArtifactAuthorizer },
-): Promise<{ ok: true; variant: import("@/lib/video/media-variant-contract").NonVideoSocialVariant } | { ok: false; reason: string; refused: string[] }> {
+): Promise<{ ok: true; variant: import("@/lib/video/media-variant-contract").NonVideoSocialVariant; pieces: ArtifactSocialPieces } | { ok: false; reason: string; refused: string[]; pieces?: ArtifactSocialPieces }> {
   const no = (reason: string, refused: string[] = [reason]) => ({ ok: false as const, reason, refused })
   const { data: doc, error: dErr } = await svc.from("generated_documents").select("id, brokerage_id, contact_id, metadata").eq("id", a.documentId).eq("brokerage_id", a.brokerageId).maybeSingle()
   if (dErr) return no(`the document could not be read (${dErr.message})`)
@@ -997,12 +997,27 @@ export async function artifactSocialVariantFor(
     const url = g.ok ? documentShareUrl(thumbRef, g.grant, a.origin) : null
     if (url) preview = { url, mime: /\.png$/i.test(thumbRef) ? "image/png" : null, width: Number(facts?.width) || null, height: Number(facts?.height) || null, ofSha256: typeof facts?.of_sha256 === "string" ? facts.of_sha256 : null }
   }
-  const { planNonVideoSocialVariant } = await import("@/lib/video/media-variant-contract")
+  const { planNonVideoSocialVariant, nonVideoThumbnail, shortLinkVerdict } = await import("@/lib/video/media-variant-contract")
+  const artifact: import("@/lib/video/media-variant-contract").NonVideoArtifact = { kind: "pdf", title: rec.title, privacyClass: rec.privacy_class, released, media: [{ url: String(rec.storage?.ref ?? ""), mime: "application/pdf" }], preview, sha256: rec.sha256 }
+  // EACH PIECE'S OWN STATE (wave 159 Dec 23 round B, lane MD2 — P2-5): the screen that shows an artifact's channel versions
+  // shows the thumbnail and the short link one by one — ready, or why not — so a refused social version says WHICH piece is
+  // missing. Read by the SAME two rules planNonVideoSocialVariant composes (never a second judgment of either).
+  const thumb = nonVideoThumbnail(artifact)
+  const link = shortLink ? shortLinkVerdict(a.origin, shortLink) : { ok: false as const, reason: "no short link is minted for this file (its QR code)" }
+  const pieces: ArtifactSocialPieces = {
+    thumbnail: thumb.ok ? { ok: true, url: thumb.url, source: thumb.source } : { ok: false, reason: thumb.reason },
+    shortLink: link.ok ? { ok: true, url: link.url } : { ok: false, reason: link.reason },
+  }
   const plan = planNonVideoSocialVariant({
-    artifact: { kind: "pdf", title: rec.title, privacyClass: rec.privacy_class, released, media: [{ url: String(rec.storage?.ref ?? ""), mime: "application/pdf" }], preview, sha256: rec.sha256 },
-    origin: a.origin, shortLink, caption: a.caption ?? null,
+    artifact, origin: a.origin, shortLink, caption: a.caption ?? null,
     legal: { brokerageName: brk.name ?? null, licenseLine: brk.license_number ? `License #${brk.license_number}${brk.license_state ? ` (${brk.license_state})` : ""}` : null },
   })
-  if (!plan.ok) return no(plan.refused.join("; "), released ? plan.refused : [`not released — ${st.reason}`, ...plan.refused.filter((r) => !/not released/.test(r))])
-  return { ok: true, variant: plan.variant }
+  if (!plan.ok) return { ...no(plan.refused.join("; "), released ? plan.refused : [`not released — ${st.reason}`, ...plan.refused.filter((r) => !/not released/.test(r))]), pieces }
+  return { ok: true, variant: plan.variant, pieces }
+}
+
+/** The thumbnail and the short link of one artifact's social version, each ready or with its reason (lane MD2, P2-5). */
+export interface ArtifactSocialPieces {
+  thumbnail: { ok: true; url: string; source: "the_image" | "first_slide" | "preview_image" } | { ok: false; reason: string }
+  shortLink: { ok: true; url: string } | { ok: false; reason: string }
 }

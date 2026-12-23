@@ -43,6 +43,7 @@
 
 import { classifyPublicVideo, PUBLIC_MARKETING_VIDEO_TYPES, readVideoAutoPublishPolicy } from "./public-video"
 import { VIDEO_FINISHED_STATUSES } from "./video-status"
+import { STUDIO_PRESENTER_GRANT_REACH } from "@/lib/remotion/composition-geometry"
 
 type Db = { from: (table: string) => any }
 
@@ -804,8 +805,10 @@ export async function listStagedVideos(svc: Db, input: { brokerageId: string; li
 const STUDIO_COLUMNS = "id, brokerage_id, agent_id, contact_id, learning_module_id, title, video_type, audience_type, usage_intent, script_content, approval_status, status, is_published, provider_metadata, video_metadata"
 /** The render queue's entity type for a studio frame — never `video_project` (that one rewrites the master on completion). */
 export const STUDIO_PLACEMENT_ENTITY_TYPE = "video_project_placement" as const
-/** The grant reach a studio video asks for: a marketing reel, posted socially, to the public, from a script a person reviewed. */
-const STUDIO_GRANT_REACH = { use: "marketing_reels" as const, channel: "social_post" as const, recipientClass: "public" as const, scriptClass: "reviewed_by_person" as const }
+/** The grant reach a studio video asks for: a marketing reel, posted socially, to the public, from a script a person reviewed.
+ *  Wave 159 Dec 23 round B (lane MD2): DEFINED in lib/remotion/composition-geometry.ts STUDIO_PRESENTER_GRANT_REACH, so the render
+ *  door (lib/video/reel-voiceover.ts stagedLikenessRefusal) re-asks the presenter under this same reach at render time. */
+const STUDIO_GRANT_REACH = STUDIO_PRESENTER_GRANT_REACH
 
 type StudioPresenterT = import("./media-variant-contract").StudioPresenter
 type StudioModeT = import("./media-variant-contract").StudioPresenterMode

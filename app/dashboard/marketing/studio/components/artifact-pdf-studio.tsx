@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   getArtifactStudioAction, approveBookChapterAction, createBookEditionAction, createListingPresentationPdfAction, createEducationalDeckAction, approveArtifactAction,
-  setBookEditionLayoutAction, restructureArtifactAction, getArtifactChannelVariantsAction,
+  setBookEditionLayoutAction, restructureArtifactAction, getArtifactChannelVariantsAction, getArtifactSocialVariantAction,
 } from "@/app/actions/artifact-pdf-actions"
 
 /** Move `chapter` one place within the printed order. */
@@ -41,6 +41,7 @@ const DECK_COPIES = [
 type DeckCopy = (typeof DECK_COPIES)[number][0]
 const DECK_PURPOSES = [["buyer_consultation", "Buyer consultation"], ["buyer_education", "Buyer education"], ["seller_education", "Seller education"], ["local_market", "Local market"], ["recruiting", "Recruiting"]] as const
 type Variants = Extract<Awaited<ReturnType<typeof getArtifactChannelVariantsAction>>, { success: true }>["variants"]
+type SocialAnswer = Awaited<ReturnType<typeof getArtifactSocialVariantAction>>
 const CHANNEL_LABEL: Record<string, string> = { email: "Email", sms: "Text message", portal: "Their portal", direct_mail: "Mail" }
 const STATE_LABEL: Record<string, string> = { draft: "Draft", render_failed: "Render failed", rendered_verified: "Rendered & verified", approved: "Approved", delivered: "Delivered" }
 
@@ -109,6 +110,17 @@ export default function ArtifactPdfStudio() {
       const r = await getArtifactChannelVariantsAction({ documentId, contactId })
       if (r.success) setGoesOut({ documentId, variants: r.variants })
       else setMessage(r.error)
+    } finally { setBusy(false) }
+  }
+  // WAVE 159 Dec 23 round B (lane MD2 — P2-5): the SOCIAL version of one approved public file — its thumbnail, its short link
+  // and the post's caption, each ready or with its reason (app/actions/artifact-pdf-actions.ts getArtifactSocialVariantAction).
+  // Nothing is posted here: the person posting copies the caption and saves the picture.
+  const [social, setSocial] = useState<{ documentId: string; answer: SocialAnswer } | null>(null)
+  const showSocial = async (documentId: string) => {
+    if (social?.documentId === documentId) { setSocial(null); return }
+    setBusy(true); setMessage(null)
+    try {
+      setSocial({ documentId, answer: await getArtifactSocialVariantAction({ documentId }) })
     } finally { setBusy(false) }
   }
 
@@ -297,6 +309,9 @@ export default function ArtifactPdfStudio() {
                 {(a.state === "approved" || a.state === "delivered") && !a.superseded && a.contactId && !a.privateMeetingCopy && (
                   <button className="rounded border px-2 py-1" disabled={busy} onClick={() => void showGoesOut(a.documentId, a.contactId!)}>{goesOut?.documentId === a.documentId ? "Close" : "How it goes out"}</button>
                 )}
+                {a.privacyClass !== "private_client" && !a.privateMeetingCopy && !a.superseded && (
+                  <button className="rounded border px-2 py-1" disabled={busy} onClick={() => void showSocial(a.documentId)}>{social?.documentId === a.documentId ? "Close social version" : "Social version"}</button>
+                )}
                 {a.privateMeetingCopy && (
                   <span className="text-xs text-muted-foreground">Your private meeting copy (net sheet and value range) — shown in the meeting, never sent. Send the shareable copy instead.</span>
                 )}
@@ -344,6 +359,31 @@ export default function ArtifactPdfStudio() {
                   ))}
                 </ul>
               )}
+              {social?.documentId === a.documentId && (() => {
+                const ans = social.answer
+                const pieces = "pieces" in ans ? ans.pieces : undefined
+                const thumb = pieces?.thumbnail, link = pieces?.shortLink
+                const thumbUrl: string | null = thumb && thumb.ok ? thumb.url : null
+                const thumbWhy: string = thumb && !thumb.ok ? thumb.reason : "it could not be checked"
+                const linkUrl: string | null = link && link.ok ? link.url : null
+                const linkWhy: string = link && !link.ok ? link.reason : "it could not be checked"
+                return (
+                  <div className="mt-2 space-y-1 rounded border p-2 text-xs" aria-label={`Social version of ${a.title}`}>
+                    <p>
+                      <span className="font-medium">Thumbnail</span>
+                      {thumbUrl ? <span className="text-green-900"> · ready (the file&apos;s preview card)</span> : <span className="text-amber-800"> · not ready: {thumbWhy}</span>}
+                    </p>
+                    {thumbUrl && <img src={thumbUrl} alt={`Preview card of ${a.title}`} className="max-h-48 rounded border" />}
+                    <p>
+                      <span className="font-medium">Short link</span>
+                      {linkUrl ? <span className="text-green-900"> · {linkUrl}</span> : <span className="text-amber-800"> · not ready: {linkWhy}</span>}
+                    </p>
+                    {ans.success
+                      ? <><p className="font-medium">Post caption (with the required lines)</p><pre className="whitespace-pre-wrap font-sans text-muted-foreground">{ans.variant.caption}</pre></>
+                      : <p className="text-amber-800">Not ready to post: {ans.refused?.length ? ans.refused.join("; ") : ans.error}</p>}
+                  </div>
+                )
+              })()}
               {preview === a.documentId && a.openHref && <iframe title={`Preview of ${a.title}`} src={a.openHref} className="mt-2 h-[640px] w-full rounded border" />}
             </li>
           ))}

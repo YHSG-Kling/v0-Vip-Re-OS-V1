@@ -222,6 +222,33 @@ export async function getArtifactChannelVariantsAction(input: { documentId: stri
   return r.ok ? { success: true, variants: r.variants } : { success: false, error: `This file can't be prepared for that person: ${r.reason}.` }
 }
 
+/**
+ * WAVE 159 Dec 23 round B (lane MD2 — P2-5): ONE approved file → its SOCIAL version (a post goes to everyone, so it is planned
+ * on its own — lib/documents/artifact-producer.ts artifactSocialVariantFor): the preview card as the picture, the file's QR short
+ * link as the link, and a caption carrying the brokerage's name, license line and the Equal Housing Opportunity line. Each piece
+ * comes back with its own state (ready, or why not), so the screen shows what is missing. The session names the tenant and the
+ * person, who needs the SEPARATE send authority. Nothing is posted: this is the hand-off the person posting carries.
+ */
+export async function getArtifactSocialVariantAction(input: { documentId: string; caption?: string | null }): Promise<
+  | { success: true; variant: import("@/lib/video/media-variant-contract").NonVideoSocialVariant; pieces: import("@/lib/documents/artifact-producer").ArtifactSocialPieces }
+  | (Fail & { refused?: string[]; pieces?: import("@/lib/documents/artifact-producer").ArtifactSocialPieces })
+> {
+  const w = await writer()
+  if (!("ok" in w)) return w
+  if (!UUID.test(String(input?.documentId ?? ""))) return { success: false, error: "Choose a file first." }
+  const caption = typeof input?.caption === "string" ? input.caption.slice(0, 600) : null
+  const { artifactSocialVariantFor } = await import("@/lib/documents/artifact-producer")
+  const { encryptSecret, decryptSecret, isEncrypted } = await import("@/lib/security/secret-crypto")
+  const { siteUrl } = await import("@/lib/platform/site-url")
+  const r = await artifactSocialVariantFor(await service(), {
+    brokerageId: w.brokerageId, documentId: input.documentId, origin: siteUrl(), caption,
+    sealer: { seal: encryptSecret, open: decryptSecret, isSealed: isEncrypted }, actor: { userId: w.userId, userType: w.userType },
+  })
+  return r.ok
+    ? { success: true, variant: r.variant, pieces: r.pieces }
+    : { success: false, error: `This file can't be posted yet: ${r.reason}.`, refused: r.refused, ...(r.pieces ? { pieces: r.pieces } : {}) }
+}
+
 /** Reorder / remove chapters of a book's edition (the stored layout; the next edition is a NEW version needing approval). */
 export async function setBookEditionLayoutAction(bookId: string, order: number[]): Promise<{ success: boolean; error?: string; changed?: boolean }> {
   const w = await writer()

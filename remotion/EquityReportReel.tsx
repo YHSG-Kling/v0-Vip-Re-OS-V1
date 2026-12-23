@@ -51,6 +51,8 @@ import { QrOutroBadge } from "./components/QrOutroBadge"
 import { AvatarPIP } from "./components/AvatarPIP"
 import { cinemaDisclosureStyle, cinemaFrame } from "../lib/video/cinema-finish"
 import { CaptionLayer } from "./components/CaptionLayer"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 import type { CaptionCue } from "../lib/video/caption-plan"
 
 export interface EquityReportReelBrand {
@@ -112,6 +114,9 @@ export interface EquityReportReelProps {
   bodyVisualPlan?: BodyVisualPlan | null
   /** The avatar clip is a keyed (transparent webm) presenter — see remotion/components/AvatarPIP.tsx. */
   avatarVideoTransparent?: boolean | null
+  /** WHO is on camera (wave 159 Dec 23 round B, lane MD2 — P1-2): an AI presenter's disclosure is printed IN THE FRAME
+   *  (lib/remotion/composition-geometry.ts presenterDisclosureOf). */
+  presenter?: { mode?: string | null; disclosure?: string | null } | null
 }
 
 const FPS    = 30
@@ -264,7 +269,7 @@ export const EquityReportReel: React.FC<EquityReportReelProps> = ({
   agentName, agentPhotoUrl, avatarVideoUrl, brandColors,
   address, estimatedValue, purchasePrice, appreciation, appreciationPct,
   estimatedEquity, yearsHeld, qrCodeDataUrl, qrCaption, avatarDurationSeconds,
-  captionsCues, captionScript, bodyVisualPlan, avatarVideoTransparent,
+  captionsCues, captionScript, bodyVisualPlan, avatarVideoTransparent, presenter,
 }) => {
   const frame     = useCurrentFrame()
   const upColor   = brandColors.upColor   ?? "#22C55E"
@@ -471,6 +476,11 @@ export const EquityReportReel: React.FC<EquityReportReelProps> = ({
           agent name, EHO mark and tracked QR. */}
       <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brandColors.accentColor}
         visibleFromFrame={COVER} hiddenFromFrame={COVER + BODY} />
+
+      {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2, P1-2): an AI presenter says what it is in the frame, on every frame
+          before the outro card (remotion/components/AdPlacementChrome.tsx — the one layer), below the anniversary chip. */}
+      <AdPlacementChrome placement={null} brokerageName={brandColors.brokerageName ?? ""} showEhoMark={showEho}
+        accentColor={brandColors.accentColor} hiddenFromFrame={COVER + BODY} offsetTop={84} presenterDisclosure={presenterDisclosureOf({ presenter })} />
     </AbsoluteFill>
   )
 }

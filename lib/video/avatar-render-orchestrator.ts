@@ -213,7 +213,9 @@ export async function enqueueAvatarCompositionForProject(
 
   const { data: project, error: projectErr } = await supabase
     .from("ai_video_projects")
-    .select("id, brokerage_id, agent_id, video_url, provider_metadata, duration_seconds")
+    // provider_avatar_id / provider_voice_id / video_type (lane MD2, P0-1): whose face and voice the clip was rendered with, and
+    // under which use — recorded at submit (lib/video/avatar-track-submit.ts, app/api/cron/director-reel-render).
+    .select("id, brokerage_id, agent_id, video_url, provider_metadata, provider_avatar_id, provider_voice_id, video_type, duration_seconds")
     .eq("id", projectId)
     .maybeSingle()
   // supabase-js RESOLVES a refused read (§3) — a refusal is NOT "project not
@@ -234,6 +236,41 @@ export async function enqueueAvatarCompositionForProject(
   // request alone — an opaque fallback stays opaque.
   const { isWebmResult } = await import("@/lib/did/contract")
   const avatarVideoTransparent = meta.transparent === true || (meta.transparent_requested === true && isWebmResult(avatarVideoUrl))
+
+  // buildAvatarRenderRow fills remotion_composition_renders.agent_user_id (users-class); ai_video_projects.agent_id is
+  // agents-class since m366, so it crosses here — read once, for the grant check below and for the new-row fallback.
+  // Client-agnostic resolver on purpose — this module declares itself "not server-only" above, so it must never drag
+  // `server-only` into a bundle.
+  let agentUserIdRead: { v: string | null } | null = null
+  const agentUserIdOf = async (): Promise<string | null> => {
+    if (agentUserIdRead) return agentUserIdRead.v
+    const { resolveUserIdForAgentRecord } = await import("@/lib/kernel/agent-identity")
+    agentUserIdRead = { v: project.agent_id ? await resolveUserIdForAgentRecord(supabase, project.agent_id) : null }
+    return agentUserIdRead.v
+  }
+
+  // ── WAVE 159 Dec 23 round B (lane MD2, P0-1): THE CLIP'S FACE IS ASKED BEFORE IT IS QUEUED INTO A RENDER ─────────────────
+  // A D-ID clip that finished AFTER its owner withdrew the twin was merged into a render and queued like any other. The face and
+  // voice the clip was rendered with (recorded on the project at submit) are asked now, under the use the D-ID render was judged
+  // under (lib/did/index.ts: presentation_clips for a presentation chapter, else video_narration) — the render door's own rule,
+  // lib/video/reel-voiceover.ts stagedLikenessRefusal. A refusal, or a check that could not run, queues no avatar render (a
+  // staged photo cut stays the deliverable). The face is then STAMPED on the render's props (`likenessId`, `likenessUse`, and the
+  // clip's voice as `narrationVoiceId` unless a narration already names one), so the render door re-asks THIS face and the
+  // withdrawal's render cancel finds the row by name. A project that recorded no face is stamped nothing here; the render door
+  // then judges the agent's presenter (its stated fallback).
+  const clipFace = typeof project.provider_avatar_id === "string" && project.provider_avatar_id.trim() ? project.provider_avatar_id.trim() : null
+  const clipVoice = typeof project.provider_voice_id === "string" && project.provider_voice_id.trim() ? project.provider_voice_id.trim() : null
+  const faceStamp: Record<string, unknown> = clipFace ? { likenessId: clipFace, likenessUse: project.video_type === "presentation_chapter" ? "presentation_clips" : "video_narration" } : {}
+  const voiceStampFor = (base: Record<string, unknown> | null | undefined): Record<string, unknown> =>
+    clipFace && clipVoice && !(typeof base?.narrationVoiceId === "string" && base.narrationVoiceId.trim()) ? { narrationVoiceId: clipVoice } : {}
+  if (clipFace) {
+    const { stagedLikenessRefusal } = await import("@/lib/video/reel-voiceover")
+    const refused = await stagedLikenessRefusal(supabase as never, {
+      brokerage_id: project.brokerage_id, agent_user_id: await agentUserIdOf(), composition_id: compositionId,
+      input_props: { avatarVideoUrl, ...faceStamp, ...voiceStampFor(null) }, used_did_avatar: true,
+    })
+    if (refused) return { ok: false, skipped: `the avatar clip's face or voice may no longer be used — no avatar render was queued. ${refused.reason}` }
+  }
 
   // ── THE `target_render_id` READER (built 2026-09-01; §1.2) ────────────────
   // Both presentation lanes (section-narration-orchestrator + the buyer
@@ -302,6 +339,8 @@ export async function enqueueAvatarCompositionForProject(
       const mergedProps: Record<string, unknown> = {
         ...(staged.input_props ?? {}),
         avatarVideoUrl,
+        // P0-1 (lane MD2): whose face — and voice — this clip shows (see the grant check above).
+        ...faceStamp, ...voiceStampFor(staged.input_props),
         // Never blank a voiceover the staging lane already synthesized onto
         // the row — merge ours only when the request actually carried one.
         ...(voiceover ? { voiceoverUrl: voiceover } : {}),
@@ -339,8 +378,8 @@ export async function enqueueAvatarCompositionForProject(
   // unattributed rather than stamped with an id from the other space.
   // Client-agnostic resolver on purpose — this module declares itself "not
   // server-only" above, so it must never drag `server-only` into a bundle.
-  const { resolveUserIdForAgentRecord } = await import("@/lib/kernel/agent-identity")
-  const agentUserId = project.agent_id ? await resolveUserIdForAgentRecord(supabase, project.agent_id) : null
+  // (Read once, above, by agentUserIdOf — the grant check may already have asked it.)
+  const agentUserId = await agentUserIdOf()
   if (project.agent_id && !agentUserId) {
     console.warn(`[avatar-render-orchestrator] no users row behind agents.id=${project.agent_id} (project ${projectId}) — render enqueued unattributed`)
   }
@@ -361,7 +400,8 @@ export async function enqueueAvatarCompositionForProject(
     // The staged render's own props win over meta.input_props: they are the
     // slide as it was actually staged (title/body/brand/…), which the
     // replacement row must carry or the content contract cancels it.
-    extraInputProps: staged?.input_props ?? (meta.input_props as Record<string, unknown>) ?? {},
+    // P0-1 (lane MD2): plus whose face — and voice — the clip shows (the grant check above).
+    extraInputProps: { ...(staged?.input_props ?? (meta.input_props as Record<string, unknown>) ?? {}), ...faceStamp, ...voiceStampFor(staged?.input_props ?? (meta.input_props as Record<string, unknown>) ?? null) },
     entityType:      (meta.entity_type as string | null) ?? null,
     entityId:        (meta.entity_id as string | null) ?? null,
     // The replacement inherits the staged row's LIVING identity, or the
