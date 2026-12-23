@@ -1470,7 +1470,7 @@ export const VERSIUM_PRODUCT_MATRIX: readonly VersiumProduct[] = Object.freeze([
     creditKeys: ["contact_email", "contact_phone", "contact_email_multi_per_email"],
     capability: "owner_contact", alsoCapabilities: ["reverse_contact"], status: "WIRED", contract: "VERIFIED",
     caller: { file: "lib/ai-isa/property-lookup-rail.ts", symbol: "runVersiumContactLeg" },
-    note: "Versium FIRST for owner / person email + phone (owner cost decision 2026-10-01); also the first provider of reverse_contact. A `phone` answer may be a landline — the DNC / line-type scrub decides what may be dialled.",
+    note: "Versium FIRST for owner / person email + phone (owner cost decision 2026-10-01); also the first provider of reverse_contact. A `phone` answer may be a landline — the DNC / line-type scrub decides what may be dialed.",
   },
   {
     id: "demographic_append", name: "Demographic Append (basic, household / financial / auto)", interface: "rest", endpoint: "GET /v2/demographic",

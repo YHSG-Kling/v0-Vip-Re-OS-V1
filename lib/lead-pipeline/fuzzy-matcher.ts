@@ -130,51 +130,13 @@ export function foldNameForMatch(name: string | null | undefined): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// THE INBOUND SENDER VERDICT (wave 159 Dec 22, owner §6) — pure and import-free, used statically by the provider router
-// (app/api/providers/inbound/route.ts Steps 3–4). FOLDED here from lib/contact-pipeline/inbound-sender-match.ts (deleted) so the
-// router adds no module to the app import graph (test:proxy-graph-budget, union cap 5300): this file was already in it.
-// The review a held verdict leads to is recordIdentityReview (lib/contact-pipeline/contact-capture.ts), loaded lazily.
+// TOMBSTONE (wave 159 Dec 23, lane ID — orphan doctrine §1.1: a duplicate verdict merged onto the survivor, then deleted).
+// `inboundSenderMatch` (with its `InboundSenderMatch` type) decided an inbound sender by ROW COUNT — one row from a
+// case-sensitive `.or("email.eq.…,phone_digits.in.(…)")` read was "that record", two were ambiguous — and never compared a name,
+// never read the second phone and never folded the e-mail's case. `senderPhoneDigitForms` built the router's digit forms for
+// that read. Both are replaced by THE sender verdict: lib/contact-pipeline/contact-capture.ts:2279 resolveSenderIdentity
+// (candidates through findCaptureCandidates :413 — whose captureIdentityKeys :391 already asks both North American digit forms
+// on both phone fields — and findOpenLeadsForPerson, decided by bestCaptureMatch :2151 tier by tier in judgeIdentityTiers :2218).
+// The only caller, app/api/providers/inbound/route.ts Steps 3–4, now calls the survivor; the held shape it returned is the
+// survivor's `TieredIdentity` 'held' variant.
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** What the inbound provider router may do with a sender lookup (app/api/providers/inbound/route.ts Steps 3–4). */
-export type InboundSenderMatch =
-  | { kind: 'match'; id: string }
-  | { kind: 'none' }
-  | { kind: 'held'; verdict: 'ambiguous' | 'unresolved'; entity: { type: 'contact' | 'lead'; id: string } | null; candidates: Array<{ type: 'contact' | 'lead'; id: string }>; reason: string }
-
-/**
- * PURE — the identity verdict for an INBOUND SENDER (a text or an email arriving with only a number or an address, no name).
- * Wave 159 Dec 22, owner §6: "a shared phone or email is not proof of one person". The router read this with `.maybeSingle()`
- * and never read the error: two records on one household number made the read REFUSE, the refusal read as "nobody", and the
- * sender was minted as a NEW person — a duplicate (CLAUDE.md §3). Exactly one row is that record; two or more is AMBIGUOUS
- * (attach to none, mint nobody, review with candidate ids); a refused read is UNRESOLVED (the same, with no candidates); none
- * is a stranger. The caller reads at most two rows (`.limit(2)`) — two are enough to know it is not one.
- */
-export function inboundSenderMatch(
-  type: 'contact' | 'lead',
-  rows: ReadonlyArray<{ id: unknown }> | null | undefined,
-  error: { message?: string } | null | undefined,
-): InboundSenderMatch {
-  if (error) return { kind: 'held', verdict: 'unresolved', entity: null, candidates: [], reason: `${type} read refused: ${error.message ?? 'unknown error'}` }
-  const ids = (rows ?? []).map((r) => String(r.id)).filter((id) => id && id !== 'undefined' && id !== 'null')
-  if (ids.length === 0) return { kind: 'none' }
-  if (ids.length === 1) return { kind: 'match', id: ids[0] }
-  return {
-    kind: 'held', verdict: 'ambiguous', entity: { type, id: ids[0] }, candidates: ids.map((id) => ({ type, id })),
-    reason: `more than one ${type === 'contact' ? 'contact' : 'open lead'} shares this sender's email or phone`,
-  }
-}
-
-/**
- * PURE — the stored digit forms one inbound number can have. contacts.phone_digits and leads.phone_digits are generated from
- * the typed phone, so a North American number saved without "+1" is 10 digits while the carrier sends 11. Returns the digits
- * as sent plus the other North American form ("1"+10 ⇄ 10); any other length is asked for as sent. Digits only, so the
- * values are safe inside a PostgREST `in.(…)` list.
- */
-export function senderPhoneDigitForms(digits: string | null | undefined): string[] {
-  const d = (digits ?? "").replace(/\D/g, "")
-  if (!d) return []
-  if (d.length === 11 && d.startsWith("1")) return [d, d.slice(1)]
-  if (d.length === 10) return [d, `1${d}`]
-  return [d]
-}

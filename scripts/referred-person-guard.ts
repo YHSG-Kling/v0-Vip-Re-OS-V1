@@ -568,6 +568,161 @@ async function main() {
     check("IR-X1 …and NO lead is closed on it (l-house stays open until the check is retried)", T(db, "leads").find((l) => l.id === "l-house")?.is_active === true && r.leadsClosed.length === 0)
   }
 
+  // ── 5b. Wave 159 Dec 23 (lane ID) — THE SPHERE PARTNER'S BOOK, AN UNKNOWN INTENT, A SUPPRESSED PERSON, THE AGENT HAND-OFF ─────────
+  const partnerWorld = () => {
+    const db = wmem()
+    ;(db.tables.referral_partners as any[]).push(
+      { id: "p-own", brokerage_id: A, agent_id: AG2, active: true, partner_type: "sphere", partner_name: "Pam Partner" },
+      { id: "p-off", brokerage_id: A, agent_id: AG2, active: false, partner_type: "sphere", partner_name: "Ollie Offline" },
+      { id: "p-brk", brokerage_id: A, agent_id: null, active: true, partner_type: "lender", partner_name: "Bea Brokerage" },
+      { id: "p-gone", brokerage_id: A, agent_id: AG3, active: true, partner_type: "sphere", partner_name: "Gus Gone" },
+      { id: "p-b", brokerage_id: B, agent_id: "ag-b", active: true, partner_type: "sphere", partner_name: "Ben Bee" },
+    )
+    return db
+  }
+  const byPartner = (partnerId: string, person: Record<string, string | null>, over: Record<string, unknown> = {}) => ({
+    brokerageId: A, channel: "staff_referral" as const, enteredByUserId: "u-1", fallbackAgentId: AG1, referrer: { partnerId }, referred: person, ...over,
+  })
+  {
+    const db = partnerWorld(); const w = wdeps(db)
+    const r = await recordReferral(db as never, byPartner("p-own", { firstName: "Pia", lastName: "Partnered", email: "pia@example.com", phone: "512-555-0181" }), w.deps)
+    const pia = T(db, "contacts").find((c) => c.email === "pia@example.com")
+    check("ID-R1 POSITIVE (RULING FOR THE OWNER TO CONFIRM — the directive's text): a referral from the receiving agent's OWN active partner is that agent's DIRECT BOOK — a Contact assigned to them at once, no lead, no consent",
+      r.ok && r.branch === "direct_book" && pia?.agent_id === AG2 && w.leadCalls.length === 0 && pia?.tcpa_consent === false && T(db, "contact_consent_events").length === 0
+      && T(db, "referrals")[0]?.partner_id === "p-own" && T(db, "referrals")[0]?.agent_id === AG2, JSON.stringify({ r: { ...r, warnings: undefined }, pia: pia?.agent_id }))
+    for (const [pid, why] of [["p-brk", "a brokerage-level partner (no agent)"], ["p-off", "an INACTIVE partner"], ["p-1", "REGRESSION CONTROL — the partner row the old read knew (no agent, no active flag)"]] as const) {
+      const d = partnerWorld(); const ww = wdeps(d)
+      const g = await recordReferral(d as never, byPartner(pid, { firstName: "Gia", lastName: "General", email: "gia@example.com", phone: "512-555-0182" }), ww.deps)
+      check(`ID-R1 NEGATIVE: ${why} → the GENERAL branch — a brokerage Lead, no contact assigned`,
+        g.ok && g.branch === "general" && g.how === "lead" && ww.leadCalls.length === 1 && !T(d, "contacts").some((c) => c.email === "gia@example.com"), JSON.stringify({ g: { ...g, warnings: undefined } }))
+    }
+    const d2 = partnerWorld(); const w2 = wdeps(d2)
+    const other = await recordReferral(d2 as never, byPartner("p-own", { firstName: "Ari", lastName: "Asked", email: "ari@example.com", phone: "512-555-0183" }, { requestedAgentId: AG1 }), w2.deps)
+    check("ID-R1 NEGATIVE: the agent's own partner asking for ANOTHER agent is not the book — general branch, the requested agent recorded",
+      other.ok && other.branch === "general" && w2.leadCalls.length === 1 && T(d2, "referrals")[0]?.agent_id === AG1, JSON.stringify({ other: other.branch }))
+    const d3 = partnerWorld(); const w3 = wdeps(d3)
+    const gone = await recordReferral(d3 as never, byPartner("p-gone", { firstName: "Ida", lastName: "Idle", email: "ida@example.com", phone: "512-555-0184" }), w3.deps)
+    check("ID-R1 NEGATIVE: an own partner of an INACTIVE seat → no direct assignment; an inactive_seat exception raised ON THE PARTNER (ids only)",
+      gone.ok && gone.branch === "general" && gone.exceptions.includes("inactive_seat")
+      && T(d3, "manager_signals").some((x) => x.signal_type === "referral_exception_escalated" && x.entity_type === "referral_partner" && x.entity_id === "p-gone"), JSON.stringify({ gone: gone.exceptions, sig: T(d3, "manager_signals").map((x) => [x.entity_type, x.entity_id]) }))
+    const d4 = partnerWorld(); const w4 = wdeps(d4)
+    const foreign = await recordReferral(d4 as never, byPartner("p-b", { firstName: "Fay", lastName: "Foreign", email: "fay@example.com", phone: "512-555-0185" }), w4.deps)
+    check("ID-R1 NEGATIVE: another tenant's partner is not found — nothing recorded", !foreign.ok && foreign.refused === "partner_not_found" && T(d4, "referrals").length === 0)
+  }
+  {
+    const db = wmem(); const w = wdeps(db)
+    const r = await recordReferral(db as never, direct("c-cust", { firstName: "Una", lastName: "Unstated", email: "una@example.com", phone: "512-555-0186" }, { notes: "a friend from work, not sure what they want" }), w.deps)
+    const una = T(db, "contacts").find((c) => c.email === "una@example.com")
+    check("ID-R2 an UNKNOWN-INTENT referral (no buyer/seller stated) is recorded: a Contact on the book with the type NOT SET — never guessed — and no consent",
+      r.ok && r.branch === "direct_book" && !!una && (una.contact_type ?? null) === null && una.tcpa_consent === false && T(db, "contact_consent_events").length === 0, JSON.stringify(una))
+    const d2 = wmem(); const w2 = wdeps(d2)
+    const g = await recordReferral(d2 as never, { brokerageId: A, channel: "staff_referral", enteredByUserId: "u-1", fallbackAgentId: AG1, referrer: { name: "Nobody Known" }, referred: { firstName: "Ugo", lastName: "Unstated", email: "ugo@example.com", phone: null } }, w2.deps)
+    check("ID-R2 …and on the general branch: a brokerage Lead with no intent written for them", g.ok && g.how === "lead" && w2.leadCalls.length === 1 && !("contact_type" in (w2.leadCalls[0] ?? {})) && !("intent" in (w2.leadCalls[0] ?? {})), JSON.stringify(w2.leadCalls[0]))
+  }
+  {
+    const { checkSuppression } = await import("../lib/kernel/compliance/check-suppression")
+    const db = wmem(); const w = wdeps(db)
+    ;(db.tables.contacts as any[]).push({ id: "c-opt", brokerage_id: A, agent_id: AG2, first_name: "Opal", last_name: "Optout", email: "opal@example.com", phone: "5125550191", phone_digits: "5125550191",
+      contact_type: "buyer", tags: null, deleted_at: null, tcpa_consent: false, sms_opt_out: true, email_opt_out: true, email_unsubscribed: true, sms_unsubscribed: true })
+    // contact_suppression_list's live columns and channel CHECK (scripts/schema-snapshot.ts, scripts/check-vocabularies.ts).
+    ;(db.tables as any).contact_suppression_list = [
+      { id: "s-1", brokerage_id: A, contact_id: "c-opt", email: null, phone: "5125550191", channel: "sms", suppression_reason: "opt_out", source: "sms_stop" },
+      { id: "s-2", brokerage_id: A, contact_id: null, email: null, phone: "5125550192", channel: "sms", suppression_reason: "opt_out", source: "sms_stop" },
+    ]
+    ;(db.tables as any).platform_suppression_list = []
+    const before = JSON.stringify(T(db, "contact_suppression_list"))
+    // The capture's notification fan-out is STAFF-facing (the new-contact heads-up); recorded so the proof can say nothing in it
+    // is addressed to the person, and that the opted-out person (linked, not created) set none off.
+    const notified: any[] = []
+    const deps = { ...w.deps, captureEffects: { notify: (async (e: any) => { notified.push(e); return {} }) as never, enrich: async () => {} } }
+    const known = await recordReferral(db as never, direct("c-cust", { firstName: "Opal", lastName: "Optout", email: "opal@example.com", phone: "512-555-0191" }), deps)
+    const fresh = await recordReferral(db as never, direct("c-cust", { firstName: "Sol", lastName: "Suppressed", email: "sol@example.com", phone: "512-555-0192" }), deps)
+    const opal = T(db, "contacts").find((c) => c.id === "c-opt"), sol = T(db, "contacts").find((c) => c.email === "sol@example.com")
+    check("ID-R3 a referred person ALREADY OPTED OUT is linked, never re-created, and every opt-out flag SURVIVES (no consent recorded)",
+      known.ok && known.how === "existing_contact" && opal?.sms_opt_out === true && opal?.email_opt_out === true && opal?.tcpa_consent === false && T(db, "contact_consent_events").length === 0, JSON.stringify({ known: known.how, opal }))
+    check("ID-R3 …the suppression list is UNTOUCHED by either referral (rows byte-identical) and the new person is captured with NO consent",
+      fresh.ok && JSON.stringify(T(db, "contact_suppression_list")) === before && !!sol && sol.tcpa_consent === false, JSON.stringify({ fresh: fresh.how, sol }))
+    const sOpal = await checkSuppression({ brokerageId: A, contactId: "c-opt", phone: "5125550191", email: "opal@example.com", channel: "sms" }, { client: db as never })
+    const sSol = await checkSuppression({ brokerageId: A, contactId: sol?.id ?? null, phone: "5125550192", email: "sol@example.com", channel: "sms" }, { client: db as never })
+    const sCase = await checkSuppression({ brokerageId: A, contactId: "c-cust", phone: "5125550100", email: "casey@example.com", channel: "sms" }, { client: db as never })
+    const outreachTables = ["messages", "communications", "sms_messages", "email_sends", "scheduled_messages", "outbound_messages"]
+    check("ID-R3 …NO OUTREACH: the one suppression check still refuses a text to both people after the referral; nothing was queued or sent to either, and no notification names the opted-out person",
+      sOpal.suppressed === true && sSol.suppressed === true && outreachTables.every((t) => T(db, t).length === 0)
+      && !notified.some((e) => JSON.stringify(e).includes("c-opt")), JSON.stringify({ sOpal, sSol, notified: notified.map((e) => e?.event ?? e?.type) }))
+    check("ID-R3 POSITIVE CONTROL: the same check clears a person who never opted out", sCase.suppressed === false, JSON.stringify(sCase))
+  }
+  {
+    // THE AGENT-TO-AGENT HAND-OFF (lib/referrals/agent-referral.ts createAgentReferral → THE ONE workflow).
+    const db = wmem(); const w = wdeps(db)
+    const hand = { brokerageId: A, channel: "staff_referral" as const, enteredByUserId: "u-1", referrer: {}, referred: {}, referringAgentId: AG1, referralFeePct: 25, referredContactId: "c-ag1", requestedAgentId: AG2, referralSource: "agent_referral", status: "received" as const }
+    const r = await recordReferral(db as never, hand, w.deps)
+    const row = T(db, "referrals")[0]
+    check("ID-R4 the agent-to-agent hand-off rides THE ONE workflow: the row names the receiving agent, the referring agent and the fee; the client is not moved or re-created",
+      r.ok && r.how === "agent_handoff" && row?.agent_id === AG2 && row?.referring_agent_id === AG1 && row?.referral_fee_pct === 25 && row?.referred_contact_id === "c-ag1"
+      && T(db, "contacts").find((c) => c.id === "c-ag1")?.agent_id === AG1 && w.leadCalls.length === 0 && T(db, "agent_action_ledger").some((x) => x.action === "referral.intake.record"), JSON.stringify({ r: { ...r, warnings: undefined }, row }))
+    const again = await recordReferral(db as never, hand, w.deps)
+    check("ID-R4 …the same open hand-off again is that referral (one per client + referring agent), nothing new", again.ok && again.referralId === r.referralId && T(db, "referrals").length === 1)
+    const d2 = wmem(); const w2 = wdeps(d2)
+    const xc = await recordReferral(d2 as never, { ...hand, referredContactId: "c-other-tenant" }, w2.deps)
+    const xa = await recordReferral(d2 as never, { ...hand, requestedAgentId: "ag-b" }, w2.deps)
+    check("ID-R4 NEGATIVE (the old insert took both ids from the body unchecked): another tenant's contact, or another tenant's agent, refuses — nothing written",
+      !xc.ok && !xa.ok && T(d2, "referrals").length === 0, JSON.stringify({ xc: xc.reason, xa: xa.reason }))
+    const ar = stripComments(readFileSync("lib/referrals/agent-referral.ts", "utf8"))
+    const pl = stripComments(readFileSync("app/actions/portal-lifetime.ts", "utf8"))
+    const insertReferral = /from\(\s*["']referrals["']\s*\)\s*\.insert\(/
+    const submit = pl.slice(pl.indexOf("export async function submitReferral("), pl.indexOf("export async function getReferralHistory("))
+    check("ID-R5 BOTH remaining doors reach THE ONE workflow — createAgentReferral and the portal's submitReferral call recordReferral and insert no referrals row of their own",
+      /recordReferral\(/.test(ar) && !insertReferral.test(ar) && submit.length > 200 && /recordReferral\(/.test(submit) && !insertReferral.test(submit) && /referrer: \{ contactId: data\.contactId \}/.test(submit) && /return referral/.test(submit))
+    check("ID-R5 REGRESSION CONTROL — the finder sees the old direct insert in a specimen", insertReferral.test(`await supabase.from("referrals").insert({ referred_by: data.contactId })`))
+  }
+
+  // ── 5c. Wave 159 Dec 23 (lane ID — the PR #52 review): THE ONCE-KEY NAMES THE PERSON, NOT ONLY THE SHARED IDENTIFIER ─────────
+  {
+    // RED AT BASE: the referred part of the key was the e-mail, else the phone, else the name — spouse B on the household phone
+    // got spouse A's key, the ledger REPLAYED A's referral ("recorded"), and nothing was recorded for B.
+    const db = wmem(); const w = wdeps(db)
+    const a = await recordReferral(db as never, direct("c-cust", { firstName: "Avery", lastName: "Home", email: null, phone: "512-555-0301" }), w.deps)
+    const b = await recordReferral(db as never, direct("c-cust", { firstName: "Blake", lastName: "Home", email: null, phone: "(512) 555-0301" }), w.deps)
+    const people = T(db, "contacts").filter((c) => String(c.phone ?? "").replace(/\D/g, "").endsWith("5125550301"))
+    check("ID-R6 RED AT BASE → GREEN: spouse A then spouse B, the same referrer, the shared household phone → TWO keys, TWO referrals, TWO people (B is never a replay of A)",
+      a.ok && b.ok && !b.replay && !b.duplicate && a.idempotencyKey !== b.idempotencyKey && T(db, "referrals").length === 2 && people.length === 2
+      && new Set(T(db, "referrals").map((r) => r.referred_contact_id)).size === 2, JSON.stringify({ a: [a.how, a.idempotencyKey], b: [b.how, b.replay, b.duplicate, b.idempotencyKey], n: T(db, "referrals").length, people: people.map((c) => c.first_name) }))
+    const again = await recordReferral(db as never, direct("c-cust", { firstName: " avery ", lastName: "HOME", email: null, phone: "+1 512 555 0301" }), w.deps)
+    check("ID-R6 the SAME person submitted twice (same name in any case or spacing, same phone) → ONE key, ONE referral (a replay of the first)",
+      again.ok && again.idempotencyKey === a.idempotencyKey && again.referralId === a.referralId && T(db, "referrals").length === 2, JSON.stringify({ again: [again.replay, again.duplicate, again.referralId === a.referralId] }))
+    const n1 = await recordReferral(db as never, direct("c-cust", { firstName: "Nameonly", lastName: "Person", email: null, phone: null }), w.deps)
+    const n2 = await recordReferral(db as never, direct("c-cust", { firstName: "NAMEONLY", lastName: "person", email: null, phone: null }), w.deps)
+    check("ID-R6 a person known by NAME ONLY keeps the name-only key (the same name collapses to one key)", n1.idempotencyKey === n2.idempotencyKey, JSON.stringify([n1.idempotencyKey, n2.idempotencyKey]))
+  }
+  {
+    // THE VARIANT SPELLING ("Jon" / "Jonathan") of the same person. Shared E-MAIL: the verdict cannot tell them apart (ambiguous) —
+    // the person is kept as a held record with the candidate link, and the ONE-CREDIT check now looks across the ambiguous
+    // candidates: this referrer already referred Jon, so the referral IS Jon's — nothing is credited twice.
+    const db = wmem(); const w = wdeps(db)
+    const jon = await recordReferral(db as never, direct("c-cust", { firstName: "Jon", lastName: "Varga", email: "varga.family@example.com", phone: null }), w.deps)
+    const jonathan = await recordReferral(db as never, direct("c-cust", { firstName: "Jonathan", lastName: "Varga", email: "VARGA.family@example.com", phone: null }), w.deps)
+    check("ID-R7 the same person under a VARIANT SPELLING on the shared e-mail → a different key, the verdict holds it AMBIGUOUS, and the one-credit check returns the FIRST referral — no second referral row, no second REFERRAL_RECEIVED",
+      jon.ok && jonathan.ok && jonathan.idempotencyKey !== jon.idempotencyKey && jonathan.duplicate === true && jonathan.referralId === jon.referralId
+      && jonathan.exceptions.includes("identity_ambiguous") && T(db, "referrals").length === 1 && w.emits.length === 1, JSON.stringify({ j2: { dup: jonathan.duplicate, ex: jonathan.exceptions, same: jonathan.referralId === jon.referralId }, n: T(db, "referrals").length, emits: w.emits.length }))
+    check("ID-R7 …and nothing is merged: Jonathan is kept as their own HELD record with the candidate link (the Data Steward decides who they are)",
+      T(db, "contacts").filter((c) => String(c.email).toLowerCase() === "varga.family@example.com").length === 2
+      && T(db, "manager_signals").some((x) => x.signal_type === "identity_review_escalated"), JSON.stringify(T(db, "contacts").filter((c) => String(c.email).toLowerCase() === "varga.family@example.com").map((c) => [c.first_name, c.metadata?.identity_review?.verdict])))
+    // THE TRADE-OFF, asserted as it is: on a shared PHONE alone, a different first word IS the household rule's different person
+    // (shared_phone_different_person) — "Jonathan" there cannot be told from a spouse, so a second referral row is recorded.
+    const d2 = wmem(); const w2 = wdeps(d2)
+    await recordReferral(d2 as never, direct("c-cust", { firstName: "Jon", lastName: "Varga", email: null, phone: "512-555-0302" }), w2.deps)
+    const ph = await recordReferral(d2 as never, direct("c-cust", { firstName: "Jonathan", lastName: "Varga", email: null, phone: "512-555-0302" }), w2.deps)
+    check("ID-R7 TRADE-OFF (stated, not hidden): a variant spelling on a shared PHONE alone is the spouse case — recorded as a second person with a second referral row",
+      ph.ok && !ph.duplicate && T(d2, "referrals").length === 2, JSON.stringify({ ph: ph.how, n: T(d2, "referrals").length }))
+    // …and why that row cannot pay twice: REFERRAL_RECEIVED pays nothing (its per-referral award is tombstoned), and the one referral
+    // award (REFERRAL_CONVERTED) is keyed once per CLOSED TRANSACTION that evidences a won referral — a second row for one person
+    // earns nothing a deal has not already earned once.
+    const awards = stripComments(readFileSync("lib/gamification/award-points.ts", "utf8"))
+    check("ID-R7 …NO SECOND PAYOUT: no award rule pays REFERRAL_RECEIVED, and REFERRAL_CONVERTED pays once per closed transaction (scope per_reference, reference = the transaction)",
+      !/event: KernelEvent\.REFERRAL_RECEIVED/.test(awards) && /event: KernelEvent\.REFERRAL_CONVERTED, reason: "REFERRAL_CONVERTED", scope: "per_reference"[^}]*referenceType: "transaction"/.test(awards)
+      && /event: KernelEvent\.REFERRAL_RECEIVED/.test('{ event: KernelEvent.REFERRAL_RECEIVED, reason: "REFERRAL_CREATED" }'))
+  }
+
   // ── 4. THE DOORS (stripped source) ─────────────────────────────────────────
   const src = (f: string) => stripComments(readFileSync(f, "utf8"))
   const body = (s: string, start: RegExp, endMarker: RegExp) => { const m = start.exec(s); if (!m) return ""; const rest = s.slice(m.index); const e = endMarker.exec(rest.slice(1)); return e ? rest.slice(0, e.index + 1) : rest }
@@ -623,9 +778,11 @@ async function main() {
   // Vercel review on bf3da4526: the provider router (Twilio SMS, SendGrid/Postmark/Mailgun email) resolves a known lead itself
   // and never reached the recorder's hook — the lead branch must promote, and the promoted contact must replace the lead.
   const router = src("app/api/providers/inbound/route.ts")
-  const leadBranch = body(router, /if \(lead\) \{/, /\n  \/\/ ── Step 5/)
+  // Lane ID (wave 159 Dec 23) — PIN MOVED: the lead branch opened `if (lead) {` on the count-based verdict's row; it now opens on
+  // THE sender verdict's lead match (`entityType === "lead"`, set only from resolveSenderIdentity).
+  const leadBranch = body(router, /if \(entityType === "lead" && entityId\) \{/, /\n  \/\/ ── Step 4b/)
   check("S3b the provider router promotes a referred lead who texts or emails the agent directly",
-    /entityType = "lead"/.test(leadBranch) && /promoteReferralLeadOnDirectContact\s*\(/.test(leadBranch) &&
+    leadBranch.length > 80 && /leadId: entityId/.test(leadBranch) && /promoteReferralLeadOnDirectContact\s*\(/.test(leadBranch) &&
     /if \(promoted\.contactId\) \{ entityType = "contact"; entityId = promoted\.contactId \}/.test(leadBranch), leadBranch.slice(0, 80))
 
   check("S3c the router passes the number owner's users.id as agentUserIdHint and names the sender + channel for the verdict",
@@ -633,38 +790,81 @@ async function main() {
   check("S3c REGRESSION CONTROL: the finder sees the old users.id-as-agents.id hint in a specimen", /agentIdHint:\s*numberCtx\?\.agentUserId/.test("{ leadId: lead.id, agentIdHint: numberCtx?.agentUserId ?? null }"))
 
   // IR-X2 — THE INBOUND SENDER (wave 159 Dec 22, integrator, owner §6: "a shared phone or email is not proof of one person").
-  // The provider router read the sender with `.maybeSingle()` and never read the error: two contacts on one household number
-  // made the read refuse, the refusal read as "nobody", and the sender was minted as a NEW person. Driven on the pure verdict.
-  const { inboundSenderMatch } = await import("../lib/lead-pipeline/fuzzy-matcher")
-  const one = inboundSenderMatch("contact", [{ id: "c-1" }], null)
-  check("IR-X2a one record on the sender's phone/email IS that record", one.kind === "match" && one.id === "c-1", JSON.stringify(one))
-  const two = inboundSenderMatch("contact", [{ id: "c-1" }, { id: "c-2" }], null)
-  check("IR-X2b two records on one household phone are AMBIGUOUS — held with both candidate ids, attached to neither",
-    two.kind === "held" && two.verdict === "ambiguous" && two.candidates.map((c) => c.id).join() === "c-1,c-2" && two.entity?.id === "c-1", JSON.stringify(two))
-  const refused = inboundSenderMatch("lead", null, { message: "JSON object requested, multiple (or no) rows returned" })
+  // Lane ID (wave 159 Dec 23) — PINS MOVED: IR-X2a–h drove the count-based inboundSenderMatch (one row = that record) and pinned
+  // the router's `.or("email.eq.…")` reads. Both are TOMBSTONED (lib/lead-pipeline/fuzzy-matcher.ts) onto THE sender verdict
+  // (lib/contact-pipeline/contact-capture.ts resolveSenderIdentity), now DRIVEN here over the in-memory client through the real
+  // finders; each moved pin keeps a REGRESSION CONTROL naming what the old rule did.
+  const { resolveSenderIdentity, judgeIdentityTiers } = await import("../lib/contact-pipeline/contact-capture")
+  const senderWorld = () => ({
+    contacts: [
+      { id: "c-solo", brokerage_id: A, first_name: "Sol", last_name: "Lone", email: "Sol.Lone@Example.com", phone: "5125550311", phone_digits: "5125550311", phone_secondary: null, deleted_at: null },
+      { id: "c-sec", brokerage_id: A, first_name: "Sec", last_name: "Line", email: "sec@example.com", phone: "5125550321", phone_digits: "5125550321", phone_secondary: "+1 (512) 555-0322", deleted_at: null },
+      { id: "c-pat", brokerage_id: A, first_name: "Pat", last_name: "Home", email: "pat.home@example.com", phone: "5125550300", phone_digits: "5125550300", phone_secondary: null, deleted_at: null },
+      { id: "c-jordan", brokerage_id: A, first_name: "Jordan", last_name: "Home", email: "jordan.home@example.com", phone: "(512) 555-0300", phone_digits: "5125550300", phone_secondary: null, deleted_at: null },
+      { id: "c-kim", brokerage_id: A, first_name: "Kim", last_name: "Duo", email: "kim.duo@example.com", phone: "5125550340", phone_digits: "5125550340", phone_secondary: null, deleted_at: null },
+      { id: "c-b", brokerage_id: B, first_name: "Bo", last_name: "B", email: "bo.b@example.com", phone: "5125550350", phone_digits: "5125550350", phone_secondary: null, deleted_at: null },
+    ],
+    leads: [
+      { id: "l-solo", brokerage_id: A, contact_id: null, is_active: true, first_name: "Lee", last_name: "Only", email: "lee.only@example.com", phone: "5125550330", phone_digits: "5125550330", phone_secondary: null },
+      { id: "l-kim-dup", brokerage_id: A, contact_id: null, is_active: true, first_name: "Kim", last_name: "Duo", email: "kim.other@example.com", phone: "5125550340", phone_digits: "5125550340", phone_secondary: null },
+      { id: "l-spouse", brokerage_id: A, contact_id: null, is_active: true, first_name: "Sam", last_name: "Solo", email: "sam.solo@example.com", phone: "5125550311", phone_digits: "5125550311", phone_secondary: null },
+      { id: "l-gone", brokerage_id: A, contact_id: null, is_active: false, first_name: "Gone", last_name: "Away", email: "gone@example.com", phone: "5125550360", phone_digits: "5125550360", phone_secondary: null },
+    ],
+  })
+  const ask = async (q: { email?: string; phone?: string }, opts: Record<string, unknown> = {}, leads: "open" | "open_active" = "open_active") =>
+    resolveSenderIdentity(memSupabase(senderWorld(), opts as never) as never, { brokerageId: A, email: q.email ?? null, phone: q.phone ?? null, leads })
+  const one = await ask({ phone: "+15125550330" })
+  check("IR-X2a one record on the sender's number IS that record (an open lead, the carrier's +1 form)", one.kind === "match" && one.type === "lead" && one.id === "l-solo", JSON.stringify(one))
+  const byCase = await ask({ email: "sol.lone@example.com" })
+  check("IR-X2a′ an e-mail saved in ANOTHER CASE is the same address — that contact (REGRESSION CONTROL: the old `email.eq.` read was case-sensitive and minted the sender again)",
+    byCase.kind === "match" && byCase.type === "contact" && byCase.id === "c-solo", JSON.stringify(byCase))
+  const bySecond = await ask({ phone: "+15125550322" })
+  check("IR-X2a″ a number held on a contact's SECOND phone is that contact (the old router never asked phone_secondary)",
+    bySecond.kind === "match" && bySecond.type === "contact" && bySecond.id === "c-sec", JSON.stringify(bySecond))
+  const house = await ask({ phone: "+15125550300" })
+  check("IR-X2b two contacts on one household number are AMBIGUOUS — held with both candidate ids, attached to neither",
+    house.kind === "held" && house.verdict === "ambiguous" && house.candidates.map((c) => c.id).sort().join() === "c-jordan,c-pat", JSON.stringify(house))
+  const spouse = await ask({ phone: "+15125550311" })
+  check("IR-X2b′ a contact AND another person's open lead on one number (the spouse's lead) is a SHARED number — held, both named, neither attached",
+    spouse.kind === "held" && spouse.verdict === "ambiguous" && spouse.candidates.map((c) => `${c.type}:${c.id}`).sort().join() === "contact:c-solo,lead:l-spouse", JSON.stringify(spouse))
+  const dup = await ask({ phone: "+15125550340" })
+  check("IR-X2b″ CONTROL — a contact and an unlinked open lead of the SAME person (same name, same number) is that contact, not a household",
+    dup.kind === "match" && dup.type === "contact" && dup.id === "c-kim", JSON.stringify(dup))
+  const refused = await ask({ phone: "+15125550311" }, { refuse: { contacts: "permission denied for table contacts" } })
   check("IR-X2c a refused read is UNRESOLVED — held, no candidates, never read as 'nobody' (CLAUDE.md §3)",
-    refused.kind === "held" && refused.verdict === "unresolved" && refused.candidates.length === 0 && refused.entity === null, JSON.stringify(refused))
-  check("IR-X2d no record is a stranger (the existing unknown-sender path)", inboundSenderMatch("lead", [], null).kind === "none")
+    refused.kind === "held" && refused.verdict === "unresolved" && refused.candidates.length === 0, JSON.stringify(refused))
+  const refusedLeads = await ask({ phone: "+15125550330" }, { refuse: { leads: "permission denied for table leads" } })
+  check("IR-X2c′ a refused OPEN-LEAD read is unresolved too — never 'nobody', never a minted texter",
+    refusedLeads.kind === "held" && refusedLeads.verdict === "unresolved", JSON.stringify(refusedLeads))
+  const stranger = await ask({ phone: "+15125550399" })
+  const inactive = await ask({ phone: "+15125550360" })
+  const otherTenant = await ask({ phone: "+15125550350" })
+  check("IR-X2d no record is a stranger (the existing unknown-sender path); an INACTIVE lead and another tenant's contact are not candidates",
+    stranger.kind === "none" && inactive.kind === "none" && otherTenant.kind === "none", JSON.stringify({ stranger, inactive, otherTenant }))
+  const withheld = await ask({ phone: "Anonymous" })
+  check("IR-X2d′ a withheld caller id is no key at all — nobody is matched on the literal text", withheld.kind === "none", JSON.stringify(withheld))
+  check("IR-X2 PURE — the tier verdict: a contact tier that says NEW (a household member under another first name) falls through to the next tier; an ambiguous tier holds",
+    judgeIdentityTiers([{ type: "contact", rows: [{ id: "c1", first_name: "Jordan", last_name: "Home", phone: "5125550300" }] }, { type: "lead", rows: [{ id: "l1", first_name: "Pat", last_name: "Home", phone: "5125550300" }] }], { first_name: "Pat", last_name: "Home", phone: "5125550300" }).kind === "match"
+      && judgeIdentityTiers([{ type: "contact", rows: [{ id: "c1", first_name: "Pat", last_name: "Home", phone: "5125550300" }, { id: "c2", first_name: "Pat", last_name: "Home", phone: "5125550300" }] }], { first_name: "Pat", last_name: "Home", phone: "5125550300" }).kind === "held")
   const routeCode = stripComments(router)
-  check("IR-X2e the router reads BOTH lookups through the verdict with the error, at most two rows — no `.maybeSingle()` sender read",
-    /inboundSenderMatch\("contact", contacts, contactErr\)/.test(routeCode) && /inboundSenderMatch\("lead", leads, leadErr\)/.test(routeCode)
-    && (routeCode.match(/Query\.limit\(2\)/g) ?? []).length === 2 && !/(contactQuery|leadQuery)\.maybeSingle\(\)/.test(routeCode))
+  check("IR-X2e the router reads the sender through THE verdict (resolveSenderIdentity, active open leads) — no `.or(\"email.eq.…\")` string, no count-based verdict, no `.maybeSingle()` sender read",
+    /resolveSenderIdentity\(/.test(routeCode) && /leads: "open_active"/.test(routeCode) && !/inboundSenderMatch\(/.test(routeCode) && !/email\.eq\.\$\{/.test(routeCode)
+    && !/(contactQuery|leadQuery)\.maybeSingle\(\)/.test(routeCode))
+  check("IR-X2e REGRESSION CONTROL — the finder sees the old case-sensitive or-string and the old count verdict in a specimen",
+    /email\.eq\.\$\{/.test("contactQuery.or(`email.eq.${emailNorm},phone_digits.in.(${phoneForms.join(\",\")})`)") && /inboundSenderMatch\(/.test('const m = inboundSenderMatch("contact", contacts, contactErr)'))
   const heldIdx = routeCode.indexOf("if (identityHeld) {"), step5Idx = routeCode.indexOf("if (!entityType || !entityId) {")
   check("IR-X2f a held identity returns BEFORE Step 5 (no texting contact, no unknown-sender lead minted) and files the Data Steward review",
     heldIdx > -1 && step5Idx > heldIdx && /recordIdentityReview\(/.test(routeCode.slice(heldIdx, step5Idx))
     && /return NextResponse\.json\(\{ linked: false, identity: identityHeld\.verdict \}\)/.test(routeCode.slice(heldIdx, step5Idx)))
-  const { senderPhoneDigitForms } = await import("../lib/lead-pipeline/fuzzy-matcher")
-  check("IR-X2g a carrier's +1 number also finds a contact saved without the country code (and back) — both North American forms",
-    senderPhoneDigitForms("15550197731").join() === "15550197731,5550197731" && senderPhoneDigitForms("5550197731").join() === "5550197731,15550197731"
-    && senderPhoneDigitForms("447700900123").join() === "447700900123" && senderPhoneDigitForms(null).length === 0)
-  check("IR-X2h the router asks phone_digits for every form (never one exact digits string) on both lookups",
-    (routeCode.match(/phone_digits\.in\.\(\$\{phoneForms\.join\(","\)\}\)/g) ?? []).length === 2
-    && (routeCode.match(/\.in\("phone_digits", phoneForms\)/g) ?? []).length === 2 && !/phone_digits\.eq\.\$\{phoneDigits\}/.test(routeCode)
-    && !/\.eq\("phone_digits", phoneDigits\)/.test(routeCode))
-  check("IR-X2h REGRESSION CONTROL — the finder sees the old exact-digits match in a specimen",
-    /phone_digits\.eq\.\$\{phoneDigits\}/.test("`email.eq.${emailNorm},phone_digits.eq.${phoneDigits}`"))
-  check("IR-X2 REGRESSION CONTROL — the finder sees the old unread single-row sender read in a specimen",
-    /(contactQuery|leadQuery)\.maybeSingle\(\)/.test("const { data: contact } = await contactQuery.maybeSingle()"))
+  const voiceCode = stripComments(readFileSync("app/api/voice/twilio/inbound/route.ts", "utf8"))
+  check("IR-X2g the inbound CALL resolves the caller through the same verdict — no unread `.maybeSingle()` contact read, no first-open-lead `.limit(1)`, no `.or()` carrying the caller's number",
+    /resolveSenderIdentity\(/.test(voiceCode) && !/\.eq\("phone_digits", digits\)\.maybeSingle\(\)/.test(voiceCode) && !/\.limit\(1\)\.maybeSingle\(\)/.test(voiceCode) && !/\.or\(`phone_digits\.eq\./.test(voiceCode))
+  check("IR-X2g REGRESSION CONTROL — the finder sees the old voice reads in a specimen",
+    /\.eq\("phone_digits", digits\)\.maybeSingle\(\)/.test('svc.from("contacts").select("id").eq("brokerage_id", b).eq("phone_digits", digits).maybeSingle()') && /\.or\(`phone_digits\.eq\./.test(".or(`phone_digits.eq.${digits},phone.eq.${from}`)"))
+  const heldCall = voiceCode.slice(voiceCode.indexOf("if (identityHeld) {"), voiceCode.indexOf("if (contactId || leadId || identityHeld) {"))
+  check("IR-X2h a held caller attaches to NOBODY: no capture on the held path, the review is filed, the call row carries the candidate ids and no contact/lead",
+    heldCall.length > 100 && /recordIdentityReview\(/.test(heldCall) && !/captureContact\(/.test(heldCall) && /identity_review: \{ verdict: identityHeld\.verdict, candidates: identityHeld\.candidates/.test(voiceCode)
+    && /if \(insertedCall\?\.id && !alreadyRecorded && \(contactId \|\| leadId\)\)/.test(voiceCode))
 
   const cards = src("app/dashboard/agent/business-cards/page.tsx")
   check("S4 a scanned business card makes a PARTNER, not a referral of the card holder to themself", /createPartner\s*\(/.test(cards) && !/createReferral\s*\(/.test(cards))

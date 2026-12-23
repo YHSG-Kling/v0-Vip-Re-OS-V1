@@ -10,6 +10,8 @@
 // Pure (no I/O): callers pass the contact's consent columns, so this is unit-tested
 // directly and reused by both the dispatch gate and the compliance ledger.
 
+import { optOutListStops, type OptOutFamily } from "@/lib/kernel/compliance/outbound-predicates"
+
 export type DispatchChannel = "portal" | "portal_push" | "email" | "sms" | "voice_drop"
 
 /** The consent-relevant columns on a contact (all live booleans + the array). */
@@ -41,8 +43,14 @@ const NO_PHONE_EVIDENCE = "flagged as consenting, but no consent record for this
 export const CONSENT_NOT_LOADED = "consent not loaded — the consent record for this number could not be read, so neither allowed nor refused is claimed; nothing is sent until it is read"
 const notLoaded = (ev: ContactConsentState["phone_consent_evidence"]) => !ev || ev.loaded === false
 
-function optedOutOfChannel(state: ContactConsentState, channel: string): boolean {
-  return Array.isArray(state.opt_out_channels) && state.opt_out_channels.includes(channel)
+/**
+ * Wave 159 Dec 23 (lane ID, lane AL's finding): the stored list is read in THE ONE vocabulary
+ * (lib/kernel/compliance/outbound-predicates.ts optOutListStops) — the telephone opt-out is spelled `phone`, and `all` stops
+ * every channel. TOMBSTONE: this function used to ask for the literal `voice` / `voice_drop`, spellings no writer writes, so a
+ * stored `phone` opt-out never stopped a voice drop; the survivor is optOutListStops (outbound-predicates.ts).
+ */
+function optedOutOfChannel(state: ContactConsentState, family: OptOutFamily): boolean {
+  return optOutListStops(state.opt_out_channels, family)
 }
 
 /**
@@ -85,8 +93,8 @@ export function canDispatchToContact(state: ContactConsentState, channel: Dispat
       if (!state.tcpa_consent) return { allowed: false, reason: "TCPA consent required for voice — not sent" }
       if (state.dnc_status)    return { allowed: false, reason: "contact is on the do-not-call list" }
       if (state.phone_opt_out) return { allowed: false, reason: "contact opted out of phone contact" }
-      if (optedOutOfChannel(state, "voice") || optedOutOfChannel(state, "voice_drop"))
-        return { allowed: false, reason: "voice in contact opt_out_channels" }
+      if (optedOutOfChannel(state, "phone"))
+        return { allowed: false, reason: "telephone (phone) in contact opt_out_channels" }
       if (notLoaded(state.phone_consent_evidence)) return { allowed: false, reason: CONSENT_NOT_LOADED, consentNotLoaded: true }
       if (state.phone_consent_evidence?.voice !== true) return { allowed: false, reason: NO_PHONE_EVIDENCE }
       return { allowed: true }

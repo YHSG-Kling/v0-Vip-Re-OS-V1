@@ -111,13 +111,13 @@ export async function forwardNumberOnTenantRoster(
       svc.from("teams").select("phone, deleted_at").eq("brokerage_id", brokerageId),
     ])
     const refused = [br, tm].find((r: { error?: { message?: string } | null }) => r?.error)
-    if (refused) return { ok: false, reason: `the roster could not be read (${refused.error.message}) — nobody is dialled` }
+    if (refused) return { ok: false, reason: `the roster could not be read (${refused.error.message}) — nobody is dialed` }
     const is = (v: unknown) => consentPhoneDigits(typeof v === "string" ? v : null) === want
     if (((br.data ?? []) as any[]).some((r) => is(r.phone))) return { ok: true, line: "brokerage" }
     if (((tm.data ?? []) as any[]).some((r) => !r.deleted_at && is(r.phone))) return { ok: true, line: "team" }
     return { ok: false, reason: "that number is not the brokerage's or one of its teams' lines — a transfer only ever rings a line the office controls (a person's own phone needs to be verified for calling first)" }
   } catch (e) {
-    return { ok: false, reason: `the roster check failed (${e instanceof Error ? e.message : String(e)}) — nobody is dialled` }
+    return { ok: false, reason: `the roster check failed (${e instanceof Error ? e.message : String(e)}) — nobody is dialed` }
   }
 }
 

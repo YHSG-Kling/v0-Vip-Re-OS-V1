@@ -2180,3 +2180,128 @@ export function bestCaptureMatch(
   }
   return { id: null, score: 0, samePerson: false, verdict: 'new', reasons: judged.length ? ['no_candidate_is_this_person', ...new Set(judged.flatMap((x) => x.j.reasons.slice(3)))] : ['no_candidates'], candidateIds: [] }
 }
+
+/**
+ * PURE — the verdict's own FIRST-NAME rule, asked on its own (wave 159 Dec 23, lane ID): true when both records carry a first name
+ * and the first names differ once folded (foldNameForMatch). Not a second matcher — it is nameRelation's 'conflict', exported so a
+ * caller holding a record ANOTHER process named (the lead promotion's leads.duplicate_of_contact_id, written by a pipeline that
+ * scored names fuzzily) can refuse to honour that naming for a different person before it asks bestCaptureMatch.
+ */
+export function identityNamesConflict(a: IdentityPerson, b: IdentityPerson): boolean {
+  return nameRelation(a, b) === 'conflict'
+}
+
+// ─── THE TIERED IDENTITY (wave 159 Dec 23, lane ID — owner: "correct the remaining household identity-matching defect") ─────────
+// The intake paths that resolve a person against MORE THAN ONE table — the inbound call (app/api/voice/twilio/inbound/route.ts),
+// the provider router for texts and e-mail (app/api/providers/inbound/route.ts) and the raw-lead pipeline
+// (lib/lead-pipeline/pipeline-processor.ts findBestMatch) — each had its own decision: the oldest/only row, a count of rows, or
+// the highest fuzzy score. They now RETRIEVE with the verdict's own finders (findCaptureCandidates: e-mail case-insensitive, both
+// phone fields; findOpenLeadsForPerson: the open leads on the same keys) and DECIDE with bestCaptureMatch, tier by tier, contacts
+// first (the router's documented precedence — "contacts are primary"): a tier whose verdict is `match` is the answer; `ambiguous`
+// or `unresolved` HOLDS (attach to nobody, merge nothing, mint nobody — the caller records the candidate ids); `new` falls through
+// to the next tier (a spouse on the household phone is not the caller, so the spouse's open lead is asked next, on its own).
+
+export type IdentityTier = 'contact' | 'lead' | 'raw'
+export interface IdentityTierCandidates {
+  type: IdentityTier
+  /** The tier's candidate rows; `null` = the read was refused (unresolved — never "nobody"). */
+  rows: Array<Record<string, any>> | null
+  /** Why the read was refused (machine text for the log; never shown to a contact). */
+  refusal?: string
+}
+export type TieredIdentity =
+  | { kind: 'match'; type: IdentityTier; id: string; row: Record<string, any>; verdict: CaptureMatch }
+  | { kind: 'none'; reasons: string[] }
+  | { kind: 'held'; verdict: 'ambiguous' | 'unresolved'; candidates: Array<{ type: IdentityTier; id: string }>; reasons: string[]; reason: string }
+
+/** PURE — THE verdict (bestCaptureMatch) asked tier by tier, in the order given. See the section header. */
+export function judgeIdentityTiers(tiers: ReadonlyArray<IdentityTierCandidates>, person: IdentityPerson): TieredIdentity {
+  const seenReasons: string[] = []
+  for (const t of tiers) {
+    const v = bestCaptureMatch(t.rows, person)
+    if (v.verdict === 'unresolved') return { kind: 'held', verdict: 'unresolved', candidates: [], reasons: v.reasons, reason: t.refusal ?? `${t.type} candidate read refused` }
+    if (v.verdict === 'match' && v.id) {
+      const row = (t.rows ?? []).find((r) => String(r?.id) === v.id) ?? { id: v.id }
+      return { kind: 'match', type: t.type, id: v.id, row, verdict: v }
+    }
+    if (v.verdict === 'ambiguous') {
+      return {
+        kind: 'held', verdict: 'ambiguous', candidates: v.candidateIds.map((id) => ({ type: t.type, id })), reasons: v.reasons,
+        reason: `more than one ${t.type === 'contact' ? 'contact' : t.type === 'lead' ? 'open lead' : 'raw record'} may be this person, or one shares a key without proof`,
+      }
+    }
+    seenReasons.push(...v.reasons)
+  }
+  return { kind: 'none', reasons: seenReasons.length ? [...new Set(seenReasons)] : ['no_candidates'] }
+}
+
+/**
+ * The CONTACT and OPEN-LEAD candidates of one person in one tenant, read with the verdict's own finders (never a `.maybeSingle()`,
+ * never an `.or()` string carrying a raw sender value, never a case-sensitive e-mail). `leads`: 'open' = contact_id NULL (the
+ * inbound call's old rule), 'open_active' = also is_active (the provider router's old rule), 'none' = contacts only. Never throws:
+ * a refused read is the tier's `rows: null` and the verdict reads it as unresolved.
+ */
+export async function findIdentityTiers(
+  svc: CaptureClient,
+  p: { brokerageId: string; email?: string | null; phone?: string | null; phone_secondary?: string | null; leads?: 'open' | 'open_active' | 'none' },
+): Promise<IdentityTierCandidates[]> {
+  const tiers: IdentityTierCandidates[] = []
+  try {
+    tiers.push({ type: 'contact', rows: await findCaptureCandidates(svc, p.brokerageId, { email: p.email, phone: p.phone, phone_secondary: p.phone_secondary }) })
+  } catch (e) {
+    tiers.push({ type: 'contact', rows: null, refusal: e instanceof Error ? e.message : String(e) })
+    return tiers
+  }
+  if ((p.leads ?? 'open') === 'none') return tiers
+  try {
+    const found = await findOpenLeadsForPerson(svc, { brokerageId: p.brokerageId, emails: [p.email], phones: [p.phone, p.phone_secondary] })
+    if (found.warnings.length) { tiers.push({ type: 'lead', rows: null, refusal: found.warnings.join('; ') }); return tiers }
+    if (found.ids.length === 0) { tiers.push({ type: 'lead', rows: [] }); return tiers }
+    const { data, error } = await svc.from('leads').select('*').eq('brokerage_id', p.brokerageId).is('contact_id', null).in('id', found.ids)
+    if (error) { tiers.push({ type: 'lead', rows: null, refusal: `open-lead candidate read refused: ${error.message}` }); return tiers }
+    const rows = ((data ?? []) as Array<Record<string, any>>).filter((r) => r?.id && (p.leads !== 'open_active' || r.is_active === true))
+    tiers.push({ type: 'lead', rows })
+  } catch (e) {
+    tiers.push({ type: 'lead', rows: null, refusal: e instanceof Error ? e.message : String(e) })
+  }
+  return tiers
+}
+
+/**
+ * THE SENDER — a person who reaches the office by a call, a text or an e-mail, known only by the address it came from (wave 159
+ * Dec 23, lane ID). The provider ingress authenticates the PROVIDER, not the person (owner §6: "Authenticated provider ingress is
+ * not proof that a shared sender number uniquely identifies a person"). Judged with NO name: a placeholder label such as
+ * "Caller 0101" is not a name and is never compared (it would read as a first-name conflict and call everyone "new"). One record
+ * holding the number or the e-mail is that record (phone_only_single_holder / unique_email_no_conflicting_name); two records on
+ * a household number are AMBIGUOUS — the caller attaches the message to neither and records the candidate ids; a refused read is
+ * UNRESOLVED — the caller captures nobody.
+ */
+export async function resolveSenderIdentity(
+  svc: CaptureClient,
+  p: { brokerageId: string; email?: string | null; phone?: string | null; leads?: 'open' | 'open_active' | 'none' },
+): Promise<TieredIdentity> {
+  const email = String(p.email ?? '').trim().toLowerCase() || null
+  // A withheld or malformed caller id ("Anonymous", a short code) is no key at all — never asked as a literal phone value.
+  const phone = String(p.phone ?? '').replace(/\D/g, '').length >= 10 ? String(p.phone).trim() : null
+  if (!email && !phone) return { kind: 'none', reasons: ['no_sender_key'] }
+  const tiers = await findIdentityTiers(svc, { brokerageId: p.brokerageId, email, phone, leads: p.leads ?? 'open' })
+  const verdict = judgeIdentityTiers(tiers, { email, phone })
+  // THE HOUSEHOLD ACROSS TABLES: the sender has no name, so a contact that alone holds the key is that person only if every OPEN
+  // LEAD on the same key is the same person as that contact (an unlinked duplicate of them). A lead under another first name on
+  // the household number means the number is SHARED — ambiguous, attached to neither. Asked with the same verdict, record to record.
+  if (verdict.kind === 'match' && verdict.type === 'contact') {
+    const leadTier = tiers.find((t) => t.type === 'lead')
+    if (leadTier && leadTier.rows === null) return { kind: 'held', verdict: 'unresolved', candidates: [], reasons: ['candidate_read_refused', 'identity_not_confirmed'], reason: leadTier.refusal ?? 'open-lead candidate read refused' }
+    const c = verdict.row
+    const holder: IdentityPerson = { first_name: c.first_name, last_name: c.last_name, email: c.email, phone: c.phone, phone_secondary: c.phone_secondary }
+    const others = (leadTier?.rows ?? []).filter((l) => bestCaptureMatch([l], holder).verdict !== 'match')
+    if (others.length > 0) {
+      return {
+        kind: 'held', verdict: 'ambiguous', reasons: ['sender_key_shared_across_records', ...verdict.verdict.reasons],
+        candidates: [{ type: 'contact', id: verdict.id }, ...others.map((l) => ({ type: 'lead' as const, id: String(l.id) }))],
+        reason: 'the sender\'s number or e-mail is held by a contact AND by an open lead under another name — a shared household key',
+      }
+    }
+  }
+  return verdict
+}

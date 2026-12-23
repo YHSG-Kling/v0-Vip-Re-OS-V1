@@ -1819,11 +1819,12 @@ export async function dispatchDirectMail(
           error: "Outbound blocked: this lead has opted out of mail",
         }
       }
-      if (Array.isArray(supRow?.opt_out_channels) && supRow.opt_out_channels.some((c) => c === "direct_mail" || c === "mail")) {
-        // Both spellings on purpose: the lead row's channel list and
-        // contact_suppression_list.channel are DIFFERENT vocabularies for one idea
-        // ("direct_mail" vs the CHECK-admitted "mail"), and honouring only one of them
-        // is how a recorded opt-out becomes an unhonoured one.
+      const { optOutListStops } = await import("@/lib/kernel/compliance/outbound-predicates")
+      if (optOutListStops(supRow?.opt_out_channels, "direct_mail")) {
+        // Both spellings, and the global `all`, are read by THE ONE opt_out_channels vocabulary
+        // (lib/kernel/compliance/outbound-predicates.ts optOutListStops; wave 159 Dec 23, lane ID): the lead row's list says
+        // "direct_mail", contact_suppression_list.channel says the CHECK-admitted "mail" — honouring only one of them is how
+        // a recorded opt-out becomes an unhonoured one. TOMBSTONE: the inline `c === "direct_mail" || c === "mail"` test.
         console.warn(`[Dispatch] direct mail blocked for lead ${params.leadId}: mail is in opt_out_channels`)
         return {
           success: false,

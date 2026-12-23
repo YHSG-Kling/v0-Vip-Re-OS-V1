@@ -13,6 +13,7 @@
 // This module owns step 3's matching + agent-pick semantics only.
 
 import type { LeadLifecycleState } from "@/lib/lead-pipeline/lead-lifecycle"
+import { optOutListStops } from "@/lib/kernel/compliance/outbound-predicates"
 
 /**
  * The methods a broker can choose from. All five are admitted by
@@ -203,10 +204,11 @@ export const LEAD_OPT_OUT_COLUMNS = "dnc_status, reengagement_status, opt_out_ch
 export function assignmentOptOut(lead: LeadOptOutFacts): string | null {
   if (lead.dnc_status === true) return "the person asked not to be contacted at all"
   if (lead.reengagement_status === "opted_out") return "the person opted out of all outreach"
-  const ch = new Set((lead.opt_out_channels ?? []).map((c) => String(c).toLowerCase()))
-  const email = lead.email_opt_out === true || ch.has("email")
-  const sms = lead.sms_opt_out === true || ch.has("sms")
-  const phone = lead.phone_opt_out === true || ch.has("phone")
+  // THE ONE opt_out_channels vocabulary (outbound-predicates.ts optOutListStops; wave 159 Dec 23, lane ID): `all` and the legacy
+  // spellings are read there, never re-listed here.
+  const email = lead.email_opt_out === true || optOutListStops(lead.opt_out_channels, "email")
+  const sms = lead.sms_opt_out === true || optOutListStops(lead.opt_out_channels, "sms")
+  const phone = lead.phone_opt_out === true || optOutListStops(lead.opt_out_channels, "phone")
   if (email && sms && phone) return "the person opted out of email, text and telephone"
   return null
 }

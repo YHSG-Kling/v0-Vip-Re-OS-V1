@@ -127,6 +127,13 @@ export interface TCPAGateInput {
   liveHumanCall?: boolean
 }
 
+/**
+ * Wave 159 Dec 23 (lane ID): the system sources whose `conversation` send IS the reply inside the person's own thread — the AI ISA
+ * answering the text the person just sent (lib/communications/inbound-reply-executors.ts sendInboundSmsReply) and a person's reply
+ * in the inbox thread (lib/kernel/communications.ts). Only these may rest on a direct-inquiry record without express written consent.
+ */
+export const IN_THREAD_REPLY_SOURCES: ReadonlySet<string> = new Set(["ai_isa_inbound_reply", "inbox_reply"])
+
 export interface TCPAGateResult {
   allowed:        boolean
   blockReason?:   TCPABlockReason
@@ -322,7 +329,16 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
         return { allowed: false, blockReason: "opted_out", message: "Contact texted STOP — opted out", logEntryId: log }
       }
       // EWC required for non-transactional (marketing) outbound auto-dialer/SMS. A person dialling by hand is neither (wave 159).
-      if (!input.transactional && !live && contact.tcpa_consent !== true) {
+      // WAVE 159 DEC 23 (lane ID, owner §5 — "a direct inquiry records INQUIRY-SCOPED permission, never blanket marketing consent;
+      // do not incorrectly label a real direct inquiry as having no communication permission"): a person who texted or called the
+      // office in has NO express written consent (tcpa_consent stays false) and a recorded direct-inquiry scope instead. The REPLY
+      // inside their own thread may go on that record alone — and only that: the send must be a conversation reply from a
+      // thread-reply source (IN_THREAD_REPLY_SOURCES), and the decision below must rest on the person's own direct-inquiry row for
+      // THIS channel and THIS number (decision.inquiryScoped). A campaign, a nurture touch or any other source still needs the flag
+      // AND a marketing-purpose record, exactly as before.
+      const inquiryReply = input.transactional !== true && !live && contact.tcpa_consent !== true
+        && input.channelPurpose === "conversation" && IN_THREAD_REPLY_SOURCES.has(String(input.systemSource ?? ""))
+      if (!input.transactional && !live && contact.tcpa_consent !== true && !inquiryReply) {
         const log = await writeLog(input, "blocked", "no_consent", { tcpa_consent: false })
         return { allowed: false, blockReason: "no_consent", message: "No TCPA express written consent on file", logEntryId: log }
       }
@@ -357,6 +373,12 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
         if (live) {
           consentReadback = { live_human_call: true, consent_decision: { basis: decision.basis, evidence: decision.evidence, consent_event_id: decision.consentEventId, privacy: decision.privacy } }
         } else {
+          // The in-thread reply is asked FIRST: it rests on the person's own direct-inquiry row (inquiryScoped implies evidence), and
+          // its refusal must say what is missing — the person is NOT flagged as consenting, so the flag sentence below is not theirs.
+          if (inquiryReply && decision.inquiryScoped !== true) {
+            const log = await writeLog(input, "blocked", "no_consent", { tcpa_consent: false, reason: "no_direct_inquiry_on_this_channel", consent_decision: decision })
+            return { allowed: false, blockReason: "no_consent", message: "No TCPA express written consent on file, and no direct inquiry from this person on this channel and number — nothing was sent.", logEntryId: log }
+          }
           if (!decision.evidence) {
             const log = await writeLog(input, "blocked", "no_consent", { reason: "no_evidence", tcpa_consent: true, consent_decision: decision })
             return {
@@ -364,7 +386,7 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
               message: "Not sent: the contact is flagged as consenting, but no consent record for this number is on file (what they agreed to, when and where) — the flag alone authorizes nothing.",
             }
           }
-          consentReadback = { consent_decision: { basis: decision.basis, evidence: decision.evidence, consent_event_id: decision.consentEventId, consent_text_version: decision.consentTextVersion, consent_text_hash: decision.consentTextHash, privacy: decision.privacy } }
+          consentReadback = { consent_decision: { basis: decision.basis, evidence: decision.evidence, consent_event_id: decision.consentEventId, consent_text_version: decision.consentTextVersion, consent_text_hash: decision.consentTextHash, privacy: decision.privacy }, ...(inquiryReply ? { in_thread_reply_on_direct_inquiry: true } : {}) }
         }
       }
       // Phone-status guard

@@ -72,6 +72,7 @@
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
+import { optOutListStops } from "@/lib/kernel/compliance/outbound-predicates"
 
 /** The channel a lead asked to be left alone on. `all` = a global DNC request. */
 export type LeadOptOutChannel = "email" | "sms" | "phone" | "direct_mail" | "all"
@@ -822,14 +823,15 @@ export type CallStopChange =
   | { ok: true; changed: boolean; warning?: string }
   | { ok: false; code: "person" | "unknown" | "reason_missing" | "unreadable" | "not_found" | "changed" | "refused"; error: string }
 
-const PHONE_STOP_CHANNELS = new Set(["phone", "all", "voice", "call", "calls"])
+// TOMBSTONE (wave 159 Dec 23, lane ID): PHONE_STOP_CHANNELS ("phone", "all", "voice", "call", "calls") — the telephone entry and its
+// legacy spellings are read by THE ONE vocabulary, lib/kernel/compliance/outbound-predicates.ts optOutListStops(…, "phone").
 type StopRow = { call_stop_flag?: boolean | null; phone_opt_out?: boolean | null; dnc_status?: boolean | null; opt_out_source?: string | null; opted_out_at?: string | null; opt_out_channels?: unknown }
 
 /** The person's own stop, as the row records it. An opt-out stamp naming no channel cannot be told apart from a call stop → the person's. */
 function personStopOnRow(row: StopRow): boolean {
   if (row.phone_opt_out === true || row.dnc_status === true) return true
   const channels = Array.isArray(row.opt_out_channels) ? (row.opt_out_channels as unknown[]).map((c) => String(c).toLowerCase()) : []
-  if (channels.some((c) => PHONE_STOP_CHANNELS.has(c))) return true
+  if (optOutListStops(channels, "phone")) return true
   return channels.length === 0 && (!!row.opted_out_at || String(row.opt_out_source ?? "").trim().length > 0)
 }
 

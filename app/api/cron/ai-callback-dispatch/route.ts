@@ -206,7 +206,7 @@ export async function GET(request: Request) {
             phone: note.phone, reason: note.reason, rawPhrase: note.rawPhrase, attempts: note.attempts ?? 0,
           })
           if (handoff.humanTask !== "none" || handoff.notified > 0) handedToHuman++
-          refusals.push({ task_id: taskId, error: `lead callback not dialled — conversion refused: ${conv.error ?? "unknown"}` })
+          refusals.push({ task_id: taskId, error: `lead callback not dialed — conversion refused: ${conv.error ?? "unknown"}` })
           continue
         }
         const { data: rekeyed, error: rekeyErr } = await svc.from("tasks").update({
