@@ -354,7 +354,9 @@ async function registrationOf(svc: any, brokerageId: string, d: Extract<Telephon
 
 export type TelephoneSenderResult =
   | (Extract<TelephoneSenderDecision, { ok: true }> & { registration: TelephoneRegistrationStatus })
-  | { ok: false; reason: Extract<TelephoneSenderDecision, { ok: false }>["reason"] | "read_failed" | "not_registered"; message: string; registration?: TelephoneRegistrationStatus }
+  | { ok: false; reason: Extract<TelephoneSenderDecision, { ok: false }>["reason"] | "read_failed" | "not_registered"; message: string; registration?: TelephoneRegistrationStatus
+      /** read_failed only: WHICH read refused — a dialer names a refused line read apart from a refused account read. */
+      read?: "tenant" | "seat" | "team" | "connections" | "lines" }
 
 /**
  * THE SENDER RESOLVER — the account, the number and (for a text) the registration ONE sender of ONE tenant uses. The tenant is
@@ -362,28 +364,42 @@ export type TelephoneSenderResult =
  * never in reach. A refused read FAILS CLOSED ("read_failed"), never into the platform master.
  * For purpose "sms", nothing is returned unless the governing registration is "approved" (owner, Dec 22: no send before
  * approval) — "not_registered" carries the status so a screen can say pending / registered / rejected.
+ *
+ * `dial: true` — an OUTBOUND CALL (lib/voice/twilio-outbound.ts placeOutboundAiCall and placeWhisperBridgeCall; lane TR, Dec 23).
+ * The SAME decision (chooseTelephoneSender) on the facts a call has always had, so a call and a text can never pair an account
+ * with a number in different ways:
+ *   · a call stays on the BROKERAGE's account — the facts carry only the brokerage's own connection, never an agent's or a team's
+ *     (lane TW: a call's answer / status / turn webhooks find the tenant by the number and check Twilio's signature with the
+ *     brokerage account's token — lib/voice/twilio-voice.ts resolveInboundContext — so a leg on a seat's own account would be
+ *     dialed and then hung up). A brokerage connected through Twilio Connect therefore calls from the number chosen ON that
+ *     account, with that account's credentials — and its webhooks find it by that number;
+ *   · the line is the agent's own, else the brokerage main line, as calls always chose it (no team or office line);
+ *   · the seat is not re-judged: the door that asked gated it (the session, the autonomy / consent / quiet-hours gate stack —
+ *     lib/voice/outbound-call-gates.ts — runs BEFORE this), and the agent named on an AI dial only picks a line.
  */
-export async function resolveTelephoneSender(svc: any, input: { brokerageId: string; sender: TelephoneSender; purpose: TelephonePurpose }): Promise<TelephoneSenderResult> {
+export async function resolveTelephoneSender(svc: any, input: { brokerageId: string; sender: TelephoneSender; purpose: TelephonePurpose; dial?: boolean }): Promise<TelephoneSenderResult> {
   const { brokerageId, sender, purpose } = input
-  if (!brokerageId) return { ok: false, reason: "read_failed", message: "No tenant — nothing was sent or dialed." }
-  let seatActive = sender.kind === "brokerage"
+  const dial = input.dial === true
+  if (!brokerageId) return { ok: false, reason: "read_failed", read: "tenant", message: "No tenant — nothing was sent or dialed." }
+  let seatActive = sender.kind === "brokerage" || dial
   let teamId: string | null = null
   let locationId: string | null = null
 
-  if (sender.kind === "agent") {
+  // A call's facts have no seat, team or office read (see above); a team is still checked to be this tenant's.
+  if (sender.kind === "agent" && !dial) {
     const { data: u, error } = await svc.from("users").select("id, brokerage_id, status, deleted_at, location_id").eq("id", sender.userId).maybeSingle()
-    if (error) return { ok: false, reason: "read_failed", message: `The seat could not be read (${error.message}). Nothing was sent or dialed.` }
+    if (error) return { ok: false, reason: "read_failed", read: "seat", message: `The seat could not be read (${error.message}). Nothing was sent or dialed.` }
     const { holdsWorkingSeatStatus } = await import("@/lib/kernel/seat-usage")
     seatActive = !!u && u.brokerage_id === brokerageId && holdsWorkingSeatStatus(u)
     locationId = u?.location_id ?? null
     if (seatActive) {
       const team = await activeTeamOf(svc, brokerageId, sender.userId)
-      if (team.error) return { ok: false, reason: "read_failed", message: `The seat's team could not be read (${team.error}). Nothing was sent or dialed.` }
+      if (team.error) return { ok: false, reason: "read_failed", read: "team", message: `The seat's team could not be read (${team.error}). Nothing was sent or dialed.` }
       teamId = team.teamId
     }
   } else if (sender.kind === "team") {
     const { data: t, error } = await svc.from("teams").select("id, brokerage_id").eq("id", sender.teamId).maybeSingle()
-    if (error) return { ok: false, reason: "read_failed", message: `The team could not be read (${error.message}). Nothing was sent or dialed.` }
+    if (error) return { ok: false, reason: "read_failed", read: "team", message: `The team could not be read (${error.message}). Nothing was sent or dialed.` }
     seatActive = !!t && t.brokerage_id === brokerageId
   }
 
@@ -393,12 +409,14 @@ export async function resolveTelephoneSender(svc: any, input: { brokerageId: str
     svc.from("tenant_phone_numbers").select("phone_number, agent_user_id, scope_type, team_id, location_id")
       .eq("brokerage_id", brokerageId).eq("is_active", true).limit(200),
   ])
-  if (conns.error) return { ok: false, reason: "read_failed", message: `The Telephone connections could not be read (${conns.error.message}). Nothing was sent or dialed.` }
-  if (nums.error) return { ok: false, reason: "read_failed", message: `The Telephone lines could not be read (${nums.error.message}). Nothing was sent or dialed.` }
+  if (conns.error) return { ok: false, reason: "read_failed", read: "connections", message: `The Telephone connections could not be read (${conns.error.message}). Nothing was sent or dialed.` }
+  if (nums.error) return { ok: false, reason: "read_failed", read: "lines", message: `The Telephone lines could not be read (${nums.error.message}). Nothing was sent or dialed.` }
   // Owner connections are Connect accounts (no customer token is held). A brokerage TOKEN account is read with its token by
   // resolveTenantTwilioCreds below, the one reader of that secret.
   const connections = ((conns.data ?? []) as any[]).map((r) => telephoneConnectionOfRow({ ...r, brokerage_id: r.brokerage_id ?? brokerageId }))
     .filter((c): c is TelephoneConnection => !!c && (c.method === "connect" || c.owner.type === "brokerage"))
+    // A call stays on the brokerage's account: its facts hold no seat's or team's own connection.
+    .filter((c) => !dial || c.owner.type === "brokerage")
   const brokerageCreds = await resolveTenantTwilioCreds(svc, brokerageId)
 
   const decision = chooseTelephoneSender({

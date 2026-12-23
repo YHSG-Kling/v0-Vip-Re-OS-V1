@@ -40,6 +40,7 @@ export function validateTwilioSignature(authToken: string, url: string, params: 
 export interface InboundCallContext {
   brokerageId: string
   agentUserId: string | null
+  /** The tenant_phone_numbers row — or, for a Connect brokerage's chosen number, its platform_credentials connection row. */
   numberRowId: string
   identity: InboundIdentity
   forwardNumber: string | null
@@ -55,8 +56,18 @@ export async function resolveInboundContext(svc: any, toNumber: string): Promise
   const { data: num } = await svc.from("tenant_phone_numbers")
     .select("id, brokerage_id, agent_user_id")
     .eq("phone_digits", digits).eq("is_active", true).maybeSingle()
-  if (!num) return null
-  const n = num as any
+  let n = num as any
+  if (!n) {
+    // Lane TR (Dec 23): a brokerage connected through Twilio Connect calls from the number chosen ON that account
+    // (lib/voice/twilio-tenancy.ts resolveTelephoneSender, `dial: true`) — never a tenant line, so the legs' webhooks name that
+    // number. It is found on the brokerage's ACTIVE Connect connection only (an agent's or a team's own account is never dialed
+    // on); exactly one match or none, and the signature below is checked with that brokerage account's token.
+    const { data: conns, error } = await svc.from("platform_credentials").select("id, brokerage_id, owner_type, owner_id, config")
+      .eq("platform", "twilio_byo").eq("is_active", true).eq("owner_type", "brokerage").eq("config->>from_number", `+${digits}`).limit(2)
+    const hits = error ? [] : ((conns ?? []) as any[]).filter((c) => c?.config?.method === "connect" && c.owner_id === c.brokerage_id)
+    if (hits.length !== 1) return null
+    n = { id: hits[0].id, brokerage_id: hits[0].brokerage_id, agent_user_id: null }
+  }
 
   // The scope's AI identity profile — the FULL settings cascade (owner rule:
   // nothing hardcoded, brand flows platform → brokerage → team → agent):

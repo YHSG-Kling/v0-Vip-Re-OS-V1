@@ -27,6 +27,15 @@
  *   TR-R   (lane TR, PR #52 review) a connection's registration is the campaign of the Messaging Service that HOLDS its chosen
  *          number (approved elsewhere ≠ approved); no number or a number on no service → pending with the reason; a failed read
  *          (any list, any page, a next page off messaging.twilio.com) leaves it as it was.
+ *   TR-D   (lane TR) a CALL takes its account and number from the same sender decision as a text (resolveTelephoneSender,
+ *          dial: true), driven through the real dialers: a Connect brokerage dials from its own number on its own account and its
+ *          webhooks find it; not shared / no number / no token / no account / no line → refused, nothing dialed; the gate stack
+ *          still runs first; managed-only and typed-token calls unchanged; a seat's own account is never dialed on; a mix finder
+ *          over every state × door × caller (POSITIVE CONTROL: it flags the old pairing).
+ *   TR-E   (lane TR) a TENANT's text refuses by name (TenantSmsSenderRefused) instead of leaving from the platform's env number:
+ *          no line, a member of a brokerage that does not share its Connect account, a seat with no brokerage, a platform-owned
+ *          row; the platform's own sends (no tenant named; systemSource platform_prospect_signup_link) keep the env number; a
+ *          sweep of every state × tenant sender (POSITIVE CONTROL: the finder flags an env resolution).
  *   TR-P1  the Deauthorize callback: a body naming a different AccountSid than the signed one → 403, nothing revoked; a wrong
  *          token, another Connect App, Connect unconfigured → 403; the correctly signed POST (and GET) revokes.
  *   TR-02  a revoked account is never sent on again: the agent falls to the brokerage's managed line only while the brokerage
@@ -81,7 +90,7 @@ process.env.TWILIO_CONNECT_APP_SID = CN
 process.env.NEXT_PUBLIC_APP_URL = "https://os.example.test"
 
 const G = globalThis as any
-G.__TW = { mem: null as MemClient | null, session: null as any, acting: null as any, jar: new Map<string, string>(), fetches: 0, gateway: 0, oauthCodePath: 0, twilioCalls: [] as Array<{ name: string; args: any[] }>, twilio: {} as Record<string, (...a: any[]) => any> }
+G.__TW = { gateCalls: [] as any[], gateRefusal: null as any, mem: null as MemClient | null, session: null as any, acting: null as any, jar: new Map<string, string>(), fetches: 0, gateway: 0, oauthCodePath: 0, twilioCalls: [] as Array<{ name: string; args: any[] }>, twilio: {} as Record<string, (...a: any[]) => any> }
 G.fetch = async (url: unknown) => { G.__TW.fetches++; throw new Error(`network is stubbed in wave159-tw-guard (${String(url).slice(0, 60)})`) }
 const S = "globalThis.__TW"
 
@@ -116,9 +125,13 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/voice/inbound-number-binding": `export async function bindNumberToTwilioLane(){ return { ok: true } }; export function composeBusinessHoursRule(){ return "" }`,
   "@/lib/kernel/immediate-operations": `export * from ${JSON.stringify(realUrl("lib/kernel/immediate-operations.ts"))}; export async function reportOperationOutcome(){ return { ok: true } }`,
   "@/lib/billing/phone-plan-resolve": `export const TELEPHONE_NUMBER_PURCHASE_ACTION = "telephony.number.purchase"; export async function evaluateTenantNumberProvisioning(){ return { allowed: true, billing: "included", monthlyOverageCents: 0 } }; export async function readTelephoneSpend(){ return { ok: true, verdict: { allowed: true, paid: false, capRequired: false, perNumberCents: null } } }`,
+  // Lane TR: the call gate stack (consent, quiet hours, suppression, autonomy, budget — lib/voice/outbound-call-gates.ts, lane AU's)
+  // is a COUNTED seam here: it answers "pass" unless a case sets a refusal, so the dial proofs reach the sender decision. Its own
+  // rules are its own proofs; this one proves the dialers ask it BEFORE any account or line is read (TR-D2).
+  "@/lib/voice/outbound-call-gates": `export * from ${JSON.stringify(realUrl("lib/voice/outbound-call-gates.ts"))}; export async function runOutboundCallGates(i){ ${S}.gateCalls.push(i); return ${S}.gateRefusal ?? null }`,
   "@/lib/voice/a2p-registration": `export * from ${JSON.stringify(realUrl("lib/voice/a2p-registration.ts"))}; export async function kickCarrierRegistration(){ return { statusLine: "fixture: registration not filed by this guard" } }`,
 }
-const REEXPORTS = new Set(["@/lib/voice/a2p-registration", "@/lib/kernel/immediate-operations"])
+const REEXPORTS = new Set(["@/lib/voice/a2p-registration", "@/lib/kernel/immediate-operations", "@/lib/voice/outbound-call-gates"])
 /** The integrations OAuth door hosts the Authorize URL ahead of its code-exchange path. ITS OWN imports for that path are stubbed
  *  here and nowhere else (scoped to that parent file), so no module this proof drives changes; the Supabase server client throws
  *  if the code path is ever reached — the Twilio Connect slot must answer before it. */
@@ -215,7 +228,8 @@ async function main() {
   const AUTH = await load(OAUTH_DOOR)
   const DEAUTH = await load("app/api/webhooks/twilio-connect-deauthorize/route.ts")
   const RL = await load("lib/outcomes/reconciliation-ledger.ts")
-  for (const [n, m] of Object.entries({ TT, GATE, CC, TV, NP, VA, SMS, AUTH, DEAUTH, RL })) if ((m as any).__err) console.log(`  · ${n} did not load: ${(m as any).__err}`)
+  const OUT = await load("lib/voice/twilio-outbound.ts")
+  for (const [n, m] of Object.entries({ TT, GATE, CC, TV, NP, VA, SMS, AUTH, DEAUTH, RL, OUT })) if ((m as any).__err) console.log(`  · ${n} did not load: ${(m as any).__err}`)
   const { NextRequest } = await import("next/server")
   /** Connect the way a person does: a state issued for this seat and owner, this browser's nonce, Twilio's AccountSid back. */
   const ACTOR: Record<string, { userId: string; brokerageId: string; userType: string }> = {
@@ -724,6 +738,247 @@ async function main() {
     const r4old = await syncWith(m4, { services: ["MG" + "0".repeat(32)], numbersOn: {}, campaigns: { ["MG" + "0".repeat(32)]: ["VERIFIED"] } })
     check("TR-R4 REGRESSION CONTROL the old TR-S2 account (a VERIFIED campaign, the number on no service) — approved under the old rule — is now pending (number_on_no_messaging_service)",
       r4old?.ok === true && r4old.registration === "pending" && r4old.reason === "number_on_no_messaging_service", r4old)
+  }
+
+  // ═══ TR-D · LANE TR (Dec 23) · A CALL TAKES ITS ACCOUNT AND NUMBER FROM THE SAME SENDER DECISION AS A TEXT ══════════════
+  // The two dialers (lib/voice/twilio-outbound.ts placeOutboundAiCall and placeWhisperBridgeCall) read the line (pickTelephoneLine on
+  // the tenant lines) and the account (resolveTenantTwilioCreds) APART — so a brokerage connected through Twilio Connect dialed a
+  // managed line on the connected account's credentials. Driven here through the REAL dialers: the Twilio adapter is the counted
+  // stub (placeCall records the account and the From it was handed), the gate stack the counted seam above.
+  section("TR-D (lane TR) · a call takes its account AND its number from the same sender decision a text uses — never mixed")
+  {
+    const CALLEE = "+13055550999"
+    const C_TR = "c0000000-0000-4000-8000-0000000000c1"
+    const dialsOf = () => (G.__TW.twilioCalls as Array<{ name: string; args: any[] }>).filter((c) => c.name === "placeCall")
+    const resetDials = () => { G.__TW.twilioCalls = []; G.__TW.twilio = { placeCall: async () => ({ ok: true, status: 201, data: { sid: "CA" + "e".repeat(32) }, error: null }) }; G.__TW.gateCalls = []; G.__TW.gateRefusal = null }
+    /** One AI dial through the real chokepoint; what reached Twilio (account, From) and what was written. */
+    const aiDial = async (mem: MemClient, agentUserId: string | null) => {
+      G.__TW.mem = mem; resetDials()
+      const r = await settle(() => OUT.placeOutboundAiCall(mem, { toNumber: CALLEE, contactId: null, brokerageId: B1, agentUserId, initiatedBy: U.ADMIN, objective: "fixture: lane TR call", transactional: true }))
+      const d = dialsOf()
+      return { r: r.value as any, threw: r.threw, dials: d.length, creds: d[0]?.args?.[0], from: d[0]?.args?.[1]?.from ?? null, gate: G.__TW.gateCalls.length,
+        row: (mem.tables.voice_calls ?? []).find((v) => v.vendor_call_id === "CA" + "e".repeat(32)) ?? null }
+    }
+    /** The agent's own whisper bridge (the session seat's), through the real door's chokepoint; the verified line is the proof's seam. */
+    const bridge = async (mem: MemClient) => {
+      G.__TW.mem = mem; resetDials()
+      if (!(mem.tables.contacts ?? []).some((c) => c.id === C_TR)) (mem.tables.contacts ??= []).push({ id: C_TR, contact_id: "cc000000-0000-4000-8000-0000000000c1", brokerage_id: B1, agent_id: AGENT.A, first_name: "Pat", last_name: "Buyer", phone: CALLEE, deleted_at: null })
+      const r = await settle(() => OUT.placeWhisperBridgeCall(mem, { viewer: { userId: U.A, brokerageId: B1, userType: "agent", agentId: AGENT.A }, targetId: C_TR, context: "fixture: lane TR bridge" },
+        { verifiedAgentLine: async () => ({ ok: true, number: "+13055550888" }) }))
+      const d = dialsOf()
+      return { r: r.value as any, threw: r.threw, dials: d.length, creds: d[0]?.args?.[0], from: d[0]?.args?.[1]?.from ?? null, gate: G.__TW.gateCalls.length }
+    }
+    const pair = (x: any) => x?.dials ? { ok: true, creds: x.creds, fromNumber: x.from } : null
+    const view = (x: any) => x?.dials ? { sid4: String(x.creds?.accountSid ?? "").slice(-4), from: x.from } : { refused: x?.r?.error ?? x?.threw, blockReason: x?.r?.blockReason }
+
+    // 1. A Connect brokerage dials from ITS number, with ITS credentials — for itself and its delegated members, on both doors.
+    const mem = seed(); await connectBrokerage(mem)
+    const own = await aiDial(mem, null)
+    check("TR-D1 POSITIVE (RED AT BASE) the AI dial of a brokerage connected through Twilio Connect → placed on the CONNECTED account (its AccountSid, the platform token) from the number chosen ON it; the call row and the result name that number",
+      own.dials === 1 && own.creds?.accountSid === AC_BRK && own.creds?.authToken === PLATFORM_TOKEN && own.from === NUM.BRK_CONN && own.r?.ok === true && own.r.fromNumber === NUM.BRK_CONN && own.row?.phone_from === NUM.BRK_CONN,
+      { own: view(own), row: own.row?.phone_from, threw: own.threw })
+    const members: Record<string, any> = {}
+    for (const [label, who] of [["A", U.A], ["B", U.B], ["C", U.C]] as const) members[label] = await aiDial(mem, who)
+    check("TR-D1 POSITIVE (RED AT BASE) AI dials naming members A (its own managed line), B (team One's) and C → the connected account from ITS number — no managed line rides those credentials",
+      Object.values(members).every((m: any) => m.dials === 1 && m.creds?.accountSid === AC_BRK && m.from === NUM.BRK_CONN), Object.fromEntries(Object.entries(members).map(([k, m]) => [k, view(m)])))
+    const br = await bridge(mem)
+    check("TR-D1 POSITIVE (RED AT BASE) agent A's whisper bridge on the Connect brokerage → the agent leg on the connected account from ITS number",
+      br.dials === 1 && br.creds?.accountSid === AC_BRK && br.from === NUM.BRK_CONN && br.r?.ok === true, { br: view(br), threw: br.threw })
+    const ctx = await settle(() => TV.resolveInboundContext(mem, NUM.BRK_CONN))
+    check("TR-D1 POSITIVE (RED AT BASE) that leg's answer / status webhooks find the tenant by that number (resolveInboundContext → this brokerage, checked with the connected account's token) — the call is not dialed and then hung up",
+      (ctx.value as any)?.brokerageId === B1 && (ctx.value as any)?.authToken === PLATFORM_TOKEN && (ctx.value as any)?.agentUserId === null, { brokerage: (ctx.value as any)?.brokerageId ?? null, threw: ctx.threw })
+
+    // 2. Every refusal stays — and the gate stack still runs FIRST.
+    const memOff = seed(); await connectBrokerage(memOff, { delegate: false })
+    const offA = await aiDial(memOff, U.A), offBr = await bridge(memOff), offOwn = await aiDial(memOff, null)
+    check("TR-D2 NEGATIVE the brokerage does not share its account → a member's AI dial and a member's bridge are REFUSED ('not shared'), nothing dialed; the brokerage's own AI dial still goes on its account",
+      offA.dials === 0 && /not shared/.test(String(offA.r?.error)) && offBr.dials === 0 && offBr.r?.ok === false && /not shared/.test(String(offBr.r?.error)) && offOwn.dials === 1 && offOwn.creds?.accountSid === AC_BRK && offOwn.from === NUM.BRK_CONN,
+      { offA: view(offA), offBr: view(offBr), offOwn: view(offOwn) })
+    const memNoNum = seed(); await connectBrokerage(memNoNum, { chooseNumber: false })
+    const nn = await aiDial(memNoNum, null), nnBr = await bridge(memNoNum)
+    check("TR-D2 NEGATIVE (RED AT BASE) no number chosen on the connected account → REFUSED on both doors, nothing dialed — never a managed line on the connected credentials",
+      nn.dials === 0 && nn.r?.ok === false && /no sending number/.test(String(nn.r?.error)) && nnBr.dials === 0 && nnBr.r?.ok === false, { nn: view(nn), nnBr: view(nnBr) })
+    G.__TW.mem = mem
+    delete process.env.TWILIO_AUTH_TOKEN
+    const noTok = await aiDial(mem, null)
+    process.env.TWILIO_AUTH_TOKEN = PLATFORM_TOKEN
+    check("TR-D2 NEGATIVE no platform token on hand → REFUSED, nothing dialed — never moved onto the managed subaccount", noTok.dials === 0 && noTok.r?.ok === false, view(noTok))
+    const memNone = seed({ subaccount: false })
+    const none = await aiDial(memNone, U.A)
+    const memNoLines = seed(); memNoLines.tables.tenant_phone_numbers = memNoLines.tables.tenant_phone_numbers.filter((n) => n.brokerage_id !== B1)
+    const noLines = await aiDial(memNoLines, U.A)
+    const noLinesBr = await bridge(memNoLines)
+    const memRefused = memSupabase({ ...Object.fromEntries(Object.entries(seed().tables).map(([k, v]) => [k, v])) }, { uuidIds: true, stampCreatedAt: true, refuse: { platform_credentials: "permission denied for table platform_credentials" } })
+    const refusedBr = await bridge(memRefused)
+    check("TR-D2 NEGATIVE (unchanged) a managed tenant with no account, with no line, or whose account cannot be read → refused in words, nothing dialed — the bridge says no_tenant_number / tenant_telephony_unconfigured as before",
+      none.dials === 0 && none.r?.ok === false && noLines.dials === 0 && noLines.r?.ok === false && noLinesBr.dials === 0 && noLinesBr.r?.blockReason === "no_tenant_number" && refusedBr.dials === 0 && refusedBr.r?.blockReason === "tenant_telephony_unconfigured",
+      { none: view(none), noLines: view(noLines), noLinesBr: view(noLinesBr), refusedBr: view(refusedBr) })
+    G.__TW.mem = mem; resetDials()
+    G.__TW.gateRefusal = { ok: false, error: "SIMULATED gate: no written consent", blocked: true, blockReason: "no_consent" }
+    const gated = await settle(() => OUT.placeOutboundAiCall(mem, { toNumber: CALLEE, contactId: null, brokerageId: B1, agentUserId: null, initiatedBy: U.ADMIN, objective: "fixture: gated" }))
+    const gatedCount = dialsOf().length, gatedAsked = G.__TW.gateCalls.length
+    G.__TW.gateRefusal = null
+    const outSrc = tokens("lib/voice/twilio-outbound.ts")
+    const aiBody = outSrc.slice(outSrc.indexOf("async function placeOutboundAiCallUnledgered("), outSrc.indexOf("export interface WhisperBridgeViewer"))
+    const brBody = outSrc.slice(outSrc.indexOf("export async function placeWhisperBridgeCall("), outSrc.indexOf("export async function endOutboundAiCall("))
+    const gateFirst = (body: string) => { const g = body.lastIndexOf("runOutboundCallGates("), d = body.indexOf("resolveTelephoneSender("); return g > -1 && d > g && body.indexOf("placeCall(") > d }
+    check("TR-D2 CONTROL the call gate stack (consent, quiet hours, suppression, the AI ISA autonomy gate — lib/voice/outbound-call-gates.ts) still runs FIRST: its refusal is returned as it was, nothing dialed; in both dialers it precedes the sender decision, which precedes placeCall (comment-stripped source)",
+      gated.value?.ok === false && gated.value?.blockReason === "no_consent" && gatedCount === 0 && gatedAsked === 1 && gateFirst(aiBody) && gateFirst(brBody), { gated: gated.value, gatedCount, gatedAsked, ai: gateFirst(aiBody), br: gateFirst(brBody) })
+    check("TR-D2 POSITIVE both dialers take the account and the number from the ONE decision (resolveTelephoneSender, dial: true) — neither reads the tenant lines or the account apart any more (comment-stripped source)",
+      [aiBody, brBody].every((b) => /resolveTelephoneSender\(svc,\s*\{[\s\S]{0,260}dial:\s*true/.test(b) && !/pickTelephoneLine\(|resolveTenantTwilioCreds\(|from\("tenant_phone_numbers"\)/.test(b)))
+
+    // 3. A managed-only tenant's calls are unchanged — and an agent's own connected account is still never dialed on.
+    const memM = seed()
+    const m: Record<string, any> = { A: await aiDial(memM, U.A), B: await aiDial(memM, U.B), C: await aiDial(memM, U.C), none: await aiDial(memM, null), bridgeA: await bridge(memM) }
+    const want: Record<string, string> = { A: NUM.A_LINE, B: NUM.MAIN, C: NUM.MAIN, none: NUM.MAIN, bridgeA: NUM.A_LINE }
+    check("TR-D3 POSITIVE a MANAGED-only tenant's calls are unchanged: A → A's own line, B (team One) → the MAIN line (a call never took a team line), C → MAIN, no agent → MAIN, A's bridge → A's line — all on the managed subaccount with its token",
+      Object.entries(want).every(([k, n]) => m[k].dials === 1 && m[k].from === n && m[k].creds?.accountSid === AC_SUB1 && m[k].creds?.authToken === SUB_TOKEN), Object.fromEntries(Object.entries(m).map(([k, x]) => [k, view(x)])))
+    const memAc = seed(); await connectA(memAc, "approved")
+    const acA = await aiDial(memAc, U.A), acBr = await bridge(memAc)
+    check("TR-D3 POSITIVE (unchanged) agent A has its OWN connected account: A's calls still go on the brokerage's managed account from A's managed line — a call is never placed on a seat's own account (its webhooks could not be matched)",
+      acA.dials === 1 && acA.creds?.accountSid === AC_SUB1 && acA.from === NUM.A_LINE && acBr.dials === 1 && acBr.creds?.accountSid === AC_SUB1 && acBr.from === NUM.A_LINE, { acA: view(acA), acBr: view(acBr) })
+    const memTyped = seed()
+    memTyped.tables.platform_credentials.push({ id: "pc-byo-typed-trd", brokerage_id: B1, platform: "twilio_byo", account_id: AC_T, access_token: "typed-token-FIXTURE-0123456789", owner_type: "brokerage", owner_id: B1, is_active: true, config: { method: "token" } })
+    const typed = await aiDial(memTyped, U.A)
+    check("TR-D3 POSITIVE (unchanged) a brokerage that TYPED its own token calls on that account with that token, from A's line it holds", typed.dials === 1 && typed.creds?.accountSid === AC_T && typed.creds?.authToken === "typed-token-FIXTURE-0123456789" && typed.from === NUM.A_LINE, view(typed))
+
+    // 4. MIXING IS IMPOSSIBLE ON CALLS: every state × every door × every caller.
+    const callStates: Array<[string, () => Promise<MemClient>]> = [
+      ["managed only", async () => seed()],
+      ["Connect brokerage, number chosen", async () => { const x = seed(); G.__TW.mem = x; await connectBrokerage(x); return x }],
+      ["Connect brokerage, not shared", async () => { const x = seed(); G.__TW.mem = x; await connectBrokerage(x, { delegate: false }); return x }],
+      ["Connect brokerage, no number", async () => { const x = seed(); G.__TW.mem = x; await connectBrokerage(x, { chooseNumber: false }); return x }],
+      ["Connect brokerage revoked", async () => { const x = seed(); G.__TW.mem = x; await connectBrokerage(x); await TC.revokeTelephoneConnection(x, { accountSid: AC_BRK, brokerageId: B1 }); return x }],
+      ["Connect brokerage + agent A's own Connect", async () => { const x = seed(); G.__TW.mem = x; await connectBrokerage(x); await connectA(x, "approved"); return x }],
+      ["managed + agent A's own Connect", async () => { const x = seed(); G.__TW.mem = x; await connectA(x, "approved"); return x }],
+    ]
+    const callMixes: string[] = []
+    let callsJudged = 0, callsPlaced = 0
+    for (const [state, make] of callStates) {
+      const x = await make()
+      const answers: Array<[string, any]> = [["AI dial · no agent", await aiDial(x, null)], ["AI dial · A", await aiDial(x, U.A)], ["AI dial · B", await aiDial(x, U.B)], ["AI dial · C", await aiDial(x, U.C)], ["bridge · A", await bridge(x)]]
+      for (const [label, a] of answers) {
+        callsJudged++; if (a.dials) callsPlaced++
+        const mix = mixOf(pair(a)) ?? ((a.creds?.accountSid === AC_A || a.from === NUM.A_OWN_CONN) ? "a call on agent A's own connected account" : null) ?? (a.dials > 1 ? "more than one leg" : null)
+        if (mix) callMixes.push(`${state} · ${label}: ${mix}`)
+      }
+    }
+    check(`TR-D4 NEGATIVE (RED AT BASE) MIXING IS IMPOSSIBLE ON CALLS: ${callsJudged} dials (${callStates.length} states × 2 doors / 5 callers, ${callsPlaced} placed) — no account ever dialed with a number it does not hold, and no call on a seat's own account`,
+      callMixes.length === 0 && callsJudged === callStates.length * 5 && callsPlaced > 0, callMixes.slice(0, 6))
+    check("TR-D4 POSITIVE CONTROL the call mix finder flags what the old dialer handed Twilio (the connected AccountSid with the managed MAIN line, a call on A's own account) and passes a clean pairing",
+      !!mixOf(pair({ dials: 1, creds: { accountSid: AC_BRK, method: "connect" }, from: NUM.MAIN })) && !!mixOf(pair({ dials: 1, creds: { accountSid: AC_SUB1 }, from: NUM.BRK_CONN }))
+        && mixOf(pair({ dials: 1, creds: { accountSid: AC_BRK, method: "connect" }, from: NUM.BRK_CONN })) === null && mixOf(pair({ dials: 1, creds: { accountSid: AC_SUB1, method: undefined }, from: NUM.A_LINE })) === null)
+
+    // 5. The webhook side: only the brokerage's own ACTIVE Connect number is found off the tenant lines.
+    const memW = seed(); await connectBrokerage(memW); await connectA(memW, "approved")
+    const agentNum = await settle(() => TV.resolveInboundContext(memW, NUM.A_OWN_CONN))
+    await TC.revokeTelephoneConnection(memW, { accountSid: AC_BRK, brokerageId: B1 })
+    const revokedNum = await settle(() => TV.resolveInboundContext(memW, NUM.BRK_CONN))
+    const memLine = seed(); const main = memLine.tables.tenant_phone_numbers.find((n) => n.id === "n-main")!; main.phone_digits = "1" + String(main.phone_digits)
+    const line = await settle(() => TV.resolveInboundContext(memLine, NUM.MAIN))
+    check("TR-D5 NEGATIVE an agent's own connected number, and a REVOKED brokerage connection's number, are not found (no tenant, nothing answered); CONTROL a tenant line still resolves by tenant_phone_numbers, on the managed account's token (unchanged)",
+      agentNum.value === null && !agentNum.threw && revokedNum.value === null && !revokedNum.threw && (line.value as any)?.brokerageId === B1 && (line.value as any)?.authToken === SUB_TOKEN,
+      { agentNum: agentNum.value ?? agentNum.threw, revokedNum: revokedNum.value ?? revokedNum.threw, line: (line.value as any)?.brokerageId ?? line.threw })
+  }
+
+  // ═══ TR-E · LANE TR (Dec 23) · A TENANT'S TEXT NEVER FALLS TO THE PLATFORM'S NUMBER ════════════════════════════════════
+  // lib/providers/messaging/resolve-sms-provider.ts: when the tenant sender decision said "no line" or "no account" (which is
+  // also what a member of a brokerage that turned delegation OFF on its own Connect account gets), the resolver fell through to
+  // the PLATFORM's env number (TWILIO_PHONE_NUMBER) with no registration check — the tenant's text left on another account's
+  // number and registration (directive §2). Driven through the REAL resolver (its cascade, the sender decision, the env tier).
+  section("TR-E (lane TR) · a tenant's text refuses by name instead of leaving from the platform's env number; the platform's own sends keep it")
+  {
+    const ENV_SID = "AC" + "e".repeat(32), ENV_NUM = "+15005550006"
+    const PLATFORM_ROW_SID = "AC" + "f".repeat(32), PLATFORM_ROW_NUM = "+15005550007"
+    const setEnv = () => { process.env.TWILIO_ACCOUNT_SID = ENV_SID; process.env.TWILIO_PHONE_NUMBER = ENV_NUM; process.env.TWILIO_AUTH_TOKEN = PLATFORM_TOKEN }
+    const clearEnv = () => { delete process.env.TWILIO_ACCOUNT_SID; delete process.env.TWILIO_PHONE_NUMBER }
+    /** One resolution; a refusal keeps its NAME and its reason. */
+    const attempt = async (mem: MemClient, ctx: Record<string, unknown>): Promise<{ value?: any; threw?: string; name?: string | null; reason?: string | null }> => {
+      G.__TW.mem = mem
+      try { return { value: await SMS.resolveSMSProviderForActor(ctx) } } catch (e: any) { return { threw: String(e?.message ?? e), name: e?.name ?? null, reason: e?.reason ?? null } }
+    }
+    /** THE PLATFORM-NUMBER FINDER: a resolution that hands a text the platform's env account / number, or a platform-owned row. */
+    const platformUsed = (x: any): boolean => !!x?.value && (x.value.isEnvFallback === true || x.value.resolvedScope === "env" || x.value.credentials?.fromNumber === ENV_NUM
+      || x.value.credentials?.apiKey === ENV_SID || x.value.credentials?.fromNumber === PLATFORM_ROW_NUM || x.value.credentials?.apiKey === PLATFORM_ROW_SID)
+    const view = (x: any) => x?.value ? { from: x.value.credentials?.fromNumber, sid4: String(x.value.credentials?.apiKey ?? "").slice(-4), env: x.value.isEnvFallback, scope: x.value.resolvedScope } : { refused: x?.threw?.slice(0, 120), name: x?.name, reason: x?.reason }
+    const noLine = (m: MemClient) => { m.tables.tenant_phone_numbers = m.tables.tenant_phone_numbers.filter((n) => n.brokerage_id !== B1); return m }
+    const withPlatformRow = (m: MemClient) => {
+      m.tables.platform_credentials.push({ id: "pc-platform-twilio-tre", platform: "twilio", owner_type: "platform", owner_id: "platform", brokerage_id: null, api_key: PLATFORM_ROW_SID, access_token: null, refresh_token: null,
+        account_id: PLATFORM_ROW_SID, config: { from_number: PLATFORM_ROW_NUM, auth_token: "platform-row-token-FIXTURE" }, is_active: true, last_tested_at: null })
+      return m
+    }
+    const refusedByName = (x: any, reason: string) => !x?.value && x?.name === "TenantSmsSenderRefused" && x?.reason === reason && /never leaves from the platform's number/.test(String(x?.threw))
+    setEnv()
+
+    // 1. A tenant with no line.
+    const memNoLine = noLine(seed())
+    const nlA = await attempt(memNoLine, { brokerageId: B1, userId: U.A }), nlB = await attempt(memNoLine, { brokerageId: B1 }), nlT = await attempt(memNoLine, { brokerageId: B1, teamId: TEAM1 })
+    check("TR-E1 NEGATIVE (RED AT BASE) a tenant with NO line, the platform's env number set → its texts (an agent's, the team's, the brokerage's own) are REFUSED by name (TenantSmsSenderRefused / no_number) — never sent from the platform's number",
+      refusedByName(nlA, "no_number") && refusedByName(nlB, "no_number") && refusedByName(nlT, "no_number") && /no Telephone line/.test(String(nlA.threw)), { nlA: view(nlA), nlB: view(nlB), nlT: view(nlT) })
+    const seatOnly = await attempt(seed(), { userId: U.A })
+    check("TR-E1 NEGATIVE (RED AT BASE) a text that names a seat but no brokerage is the tenant's too → refused by name (no_tenant), never the platform's number", refusedByName(seatOnly, "no_tenant"), view(seatOnly))
+
+    // 2. A brokerage that turned delegation OFF on its own Connect account.
+    const memOff = seed(); G.__TW.mem = memOff; await connectBrokerage(memOff, { delegate: false })
+    const offA = await attempt(memOff, { brokerageId: B1, userId: U.A }), offC = await attempt(memOff, { brokerageId: B1, userId: U.C }), offOwn = await attempt(memOff, { brokerageId: B1 })
+    check("TR-E2 NEGATIVE (RED AT BASE) a brokerage that turned delegation OFF on its own Connect account → its members' texts (A, C) are REFUSED by name (no_account, 'not shared') — never sent from the platform's number",
+      refusedByName(offA, "no_account") && refusedByName(offC, "no_account") && /not shared/.test(String(offA.threw)), { offA: view(offA), offC: view(offC) })
+    check("TR-E2 POSITIVE (unchanged) the same brokerage's OWN text still leaves from the number chosen on its connected account, on that account",
+      offOwn.value?.credentials?.fromNumber === NUM.BRK_CONN && offOwn.value?.credentials?.apiKey === AC_BRK && offOwn.value?.isEnvFallback === false, view(offOwn))
+
+    // 3. The platform's own sends keep the env number.
+    const memP = seed()
+    const pNone = await attempt(memP, {})
+    const pSrc = await attempt(memP, { brokerageId: B1, systemSource: "platform_prospect_signup_link" })
+    check("TR-E3 POSITIVE (RED AT BASE for the listed source, which took the named brokerage's line) a PLATFORM send keeps the platform's env number: one that names no tenant, and the platform's prospect signup link (lib/platform/prospect-agent-tools.ts send_signup_link, systemSource platform_prospect_signup_link)",
+      pNone.value?.isEnvFallback === true && pNone.value?.credentials?.fromNumber === ENV_NUM && pSrc.value?.isEnvFallback === true && pSrc.value?.credentials?.fromNumber === ENV_NUM && pSrc.value?.resolvedScope === "env",
+      { pNone: view(pNone), pSrc: view(pSrc) })
+    const pLook = await attempt(memNoLine, { brokerageId: B1, systemSource: "platform_prospect_signup_link_v2" }), pIsa = await attempt(memNoLine, { brokerageId: B1, systemSource: "ai_isa" })
+    check("TR-E3 NEGATIVE (RED AT BASE) a source NOT on the closed platform list (a look-alike, an AI ISA text) is the tenant's → refused by name, never the platform's number",
+      refusedByName(pLook, "no_number") && refusedByName(pIsa, "no_number"), { pLook: view(pLook), pIsa: view(pIsa) })
+    clearEnv()
+    const pUnset = await attempt(memP, { brokerageId: B1, systemSource: "platform_prospect_signup_link" })
+    setEnv()
+    check("TR-E3 NEGATIVE (RED AT BASE) with the platform's number unset, a platform send is refused ('No SMS provider is configured') — it never borrows the named brokerage's line",
+      !pUnset.value && /No SMS provider is configured/.test(String(pUnset.threw)), view(pUnset))
+
+    // 4. A platform-owned connection is never handed to a tenant's text.
+    const memPR = withPlatformRow(noLine(seed()))
+    const prT = await attempt(memPR, { brokerageId: B1, userId: U.A }), prP = await attempt(memPR, {})
+    check("TR-E4 NEGATIVE (RED AT BASE) a PLATFORM-owned Twilio connection (owner_type platform) is never handed to a tenant's text → refused by name; CONTROL the platform's own send still finds it",
+      refusedByName(prT, "no_number") && prP.value?.credentials?.fromNumber === PLATFORM_ROW_NUM && prP.value?.credentials?.apiKey === PLATFORM_ROW_SID, { prT: view(prT), prP: view(prP) })
+
+    // 5. The sweep: every state × every tenant sender — no tenant text on the platform's number.
+    const smsStates: Array<[string, () => Promise<MemClient>]> = [
+      ["managed, lines", async () => seed()],
+      ["managed, no line", async () => noLine(seed())],
+      ["Connect, shared", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m); return m }],
+      ["Connect, not shared", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m, { delegate: false }); return m }],
+      ["Connect, no number", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m, { chooseNumber: false }); return m }],
+      ["Connect, registration pending", async () => { const m = seed(); G.__TW.mem = m; await connectBrokerage(m, { registration: "pending" }); return m }],
+      ["platform-owned row, no line", async () => withPlatformRow(noLine(seed()))],
+      ["platform-owned row, lines", async () => withPlatformRow(seed())],
+    ]
+    const smsSenders: Array<[string, Record<string, unknown>]> = [["brokerage", { brokerageId: B1 }], ["A", { brokerageId: B1, userId: U.A }], ["B", { brokerageId: B1, userId: U.B }], ["C", { brokerageId: B1, userId: U.C }], ["team One", { brokerageId: B1, teamId: TEAM1 }], ["A, no brokerage", { userId: U.A }]]
+    const leaks: string[] = []
+    let judged = 0, refusedN = 0
+    for (const [state, make] of smsStates) {
+      const m = await make()
+      for (const [label, ctx] of smsSenders) {
+        const x = await attempt(m, ctx); judged++
+        if (!x.value) refusedN++
+        if (platformUsed(x)) leaks.push(`${state} · ${label}: ${JSON.stringify(view(x))}`)
+      }
+    }
+    check(`TR-E5 NEGATIVE (RED AT BASE) NO TENANT TEXT ON THE PLATFORM'S NUMBER: ${judged} resolutions (${smsStates.length} states × ${smsSenders.length} tenant senders, ${refusedN} refused) — none got the env account / number or a platform-owned row`,
+      leaks.length === 0 && judged === smsStates.length * smsSenders.length && refusedN > 0 && refusedN < judged, leaks.slice(0, 6))
+    check("TR-E5 POSITIVE CONTROL the platform-number finder flags an env resolution and a platform-owned row, and passes a tenant line",
+      platformUsed({ value: { isEnvFallback: true, resolvedScope: "env", credentials: { apiKey: ENV_SID, fromNumber: ENV_NUM } } }) && platformUsed({ value: { isEnvFallback: false, resolvedScope: "brokerage", credentials: { apiKey: PLATFORM_ROW_SID, fromNumber: PLATFORM_ROW_NUM } } })
+        && !platformUsed({ value: { isEnvFallback: false, resolvedScope: "platform_managed", credentials: { apiKey: AC_SUB1, fromNumber: NUM.MAIN } } }))
+    const sendPath = tokens("lib/providers/messaging/index.ts"), dispatchPath = tokens("lib/providers/dispatch.ts")
+    check("TR-E5 POSITIVE (RED AT BASE) the source rides the send path: sendSMS hands its systemSource to the resolver, and dispatchSms hands its own to sendSMS (comment-stripped source)",
+      /resolveSMSProviderForActor\(\{[\s\S]{0,260}systemSource:\s*params\.systemSource/.test(sendPath) && /messagingSendSMS\(\{[\s\S]{0,600}systemSource:\s*params\.systemSource/.test(dispatchPath))
+    clearEnv()
   }
 
   // ═══ TR-P1 / TR-02 · THE DEAUTHORIZE CALLBACK AND A REVOKED ACCOUNT ═════════════════════════════════════════════════

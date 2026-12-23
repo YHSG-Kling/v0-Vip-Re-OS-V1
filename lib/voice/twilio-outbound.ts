@@ -225,25 +225,23 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
   })
   if (refusal) return refusal
 
-  // 2. FROM number: the agent's own line first (contacts recognize it), else
-  //    the brokerage main line — dialing needs a real tenant number; no
-  //    shared-platform fallback on this lane (caller ID honesty). Wave 159 lane
-  //    TW: the line is picked by THE line rule (pickTelephoneLine) — a
-  //    colleague's line or another team's line is never borrowed (the old
-  //    `?? list[0]`), and a refused read refuses the call.
-  const numQ = svc.from("tenant_phone_numbers")
-    .select("id, phone_number, agent_user_id, scope_type, team_id, location_id")
-    .eq("brokerage_id", params.brokerageId).eq("is_active", true)
-  const { data: numbers, error: numErr } = await numQ
-  if (numErr) return { ok: false, error: `The tenant's phone numbers could not be read (${numErr.message}). No call was placed.` }
-  const { resolveTenantTwilioCreds, pickTelephoneLine } = await import("@/lib/voice/twilio-tenancy")
-  const fromRow = pickTelephoneLine((numbers ?? []) as Array<{ phone_number: string | null; agent_user_id: string | null }>, { agentUserId: params.agentUserId ?? null })
-  if (!fromRow?.phone_number) {
-    return { ok: false, error: "No active tenant phone number this sender may dial from — provision a number first. No call was placed." }
-  }
-
-  const creds = await resolveTenantTwilioCreds(svc, params.brokerageId)
-  if (!creds) return { ok: false, error: "Twilio not configured for this tenant — no call was placed." }
+  // 2. THE ACCOUNT AND THE FROM NUMBER, together, from THE sender decision a text uses (resolveTelephoneSender with
+  //    `dial: true` — lib/voice/twilio-tenancy.ts; lane TR, Dec 23): the agent's own line first (contacts recognize it), else the
+  //    brokerage main line, on the brokerage account — or, for a brokerage connected through Twilio Connect, the number chosen
+  //    ON that account with that account's credentials. Dialing needs a real tenant number; no shared-platform fallback on this
+  //    lane (caller ID honesty); a colleague's or another team's line is never borrowed, a refused read refuses the call, and an
+  //    account is never paired with a number it does not hold (the line and the credentials used to be read apart:
+  //    pickTelephoneLine on the tenant lines + resolveTenantTwilioCreds, which for a Connect brokerage paired a managed line
+  //    with the connected account's credentials).
+  const { resolveTelephoneSender } = await import("@/lib/voice/twilio-tenancy")
+  const sender = await resolveTelephoneSender(svc, {
+    brokerageId: params.brokerageId,
+    sender: params.agentUserId ? { kind: "agent", userId: params.agentUserId } : { kind: "brokerage" },
+    purpose: "voice", dial: true,
+  })
+  if (!sender.ok) return { ok: false, error: `${sender.message} No call was placed.` }
+  const creds = sender.creds
+  const fromNumber = sender.fromNumber
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL
   if (!appUrl) return { ok: false, error: "NEXT_PUBLIC_APP_URL not set — the answer webhook can't be registered. No call was placed." }
@@ -271,7 +269,7 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
   const recParams = recordingDialParams(recordingPolicy, base)
   const res = await placeCall(creds, {
     to: params.toNumber,
-    from: fromRow.phone_number,
+    from: fromNumber,
     url: `${base}/api/voice/twilio/outbound`,
     method: "POST",
     machineDetection: "Enable",
@@ -301,7 +299,7 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
     direction: "outbound",
     call_type: "ai_isa_call",
     status: "initiated",
-    phone_from: fromRow.phone_number,
+    phone_from: fromNumber,
     phone_to: params.toNumber,
     started_at: new Date().toISOString(),
     // THE ONLY HONEST WRITER OF THIS COLUMN, and it is reached only past the
@@ -339,7 +337,7 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
     console.error("[twilio-outbound] voice_calls insert failed — call is live without a session row:", insErr.message)
   }
 
-  return { ok: true, callSid: res.data.sid, voiceCallId: (row as any)?.id ?? null, fromNumber: fromRow.phone_number }
+  return { ok: true, callSid: res.data.sid, voiceCallId: (row as any)?.id ?? null, fromNumber }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -475,16 +473,20 @@ export async function placeWhisperBridgeCall(
     })
     if (refusal) return { ...refusal, blocked: true }
 
-    // 5. THE TENANT's caller ID and connection — the route every voice door takes. No tenant number → no call.
-    const { data: numbers, error: numErr } = await svc.from("tenant_phone_numbers").select("phone_number, agent_user_id, scope_type, team_id, location_id")
-      .eq("brokerage_id", viewer.brokerageId).eq("is_active", true)
-    if (numErr) return refuse(`Your brokerage's phone numbers could not be read (${numErr.message}) — nothing was dialled.`, "tenant_number_unreadable")
-    // Wave 159 lane TW: THE line rule — the viewer's own line, else the brokerage main line; never a colleague's (`?? list[0]`).
-    const { resolveTenantTwilioCreds, pickTelephoneLine } = await import("@/lib/voice/twilio-tenancy")
-    const from = pickTelephoneLine((numbers ?? []) as Array<{ phone_number: string | null; agent_user_id: string | null }>, { agentUserId: viewer.userId })?.phone_number ?? null
-    if (!from) return refuse("Your brokerage has no active phone number to call from — a call never goes out under the platform's number. Nothing was dialled.", "no_tenant_number")
-    const creds = await resolveTenantTwilioCreds(svc, viewer.brokerageId)
-    if (!creds) return refuse("Calling is not connected for your brokerage — nothing was dialled.", "tenant_telephony_unconfigured")
+    // 5. THE TENANT's caller ID and connection, together — THE sender decision every voice door and every text takes
+    //    (resolveTelephoneSender, `dial: true`; lane TR): the viewer's own line, else the brokerage main line, on the brokerage
+    //    account; a brokerage connected through Twilio Connect calls from the number chosen ON it with its own credentials (and a
+    //    brokerage that does not share that account refuses its members). Never a colleague's line (`?? list[0]`), never an
+    //    account paired with a number it does not hold. No tenant number → no call.
+    const { resolveTelephoneSender } = await import("@/lib/voice/twilio-tenancy")
+    const sender = await resolveTelephoneSender(svc, { brokerageId: viewer.brokerageId, sender: { kind: "agent", userId: viewer.userId }, purpose: "voice", dial: true })
+    if (!sender.ok) {
+      if (sender.reason === "read_failed" && sender.read === "lines") return refuse(sender.message, "tenant_number_unreadable")
+      if (sender.reason === "no_number") return refuse("Your brokerage has no active phone number to call from — a call never goes out under the platform's number. Nothing was dialed.", "no_tenant_number")
+      return refuse(sender.message, "tenant_telephony_unconfigured")
+    }
+    const creds = sender.creds
+    const from = sender.fromNumber
     const base = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "")
     if (!base) return refuse("The app address is not configured, so the call cannot be connected — nothing was dialled.", "app_url_missing")
 

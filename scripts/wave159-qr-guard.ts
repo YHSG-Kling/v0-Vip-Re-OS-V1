@@ -268,7 +268,8 @@ function world(): MemClient {
       { id: CRED_B, brokerage_id: BB, owner_type: "brokerage", owner_id: BB, platform: "showingtime", api_key: "st-key-b", api_url: null, account_id: null, is_active: true },
       { id: TW_A, brokerage_id: BA, owner_type: "brokerage", owner_id: BA, platform: "twilio_byo", account_id: "AC-tenant-a", access_token: "tw-token-a", is_active: true },
     ],
-    tenant_phone_numbers: [{ id: PHONE_A, brokerage_id: BA, is_active: true }],
+    // phone_number: the line a call dials from (lane TR — readiness takes the executor's sender decision, which needs a number).
+    tenant_phone_numbers: [{ id: PHONE_A, brokerage_id: BA, is_active: true, phone_number: "+13055550100", agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null }],
     lifecycle_events: [], agent_action_ledger: [], activities: [],
   }, { uuidIds: true })
 }
