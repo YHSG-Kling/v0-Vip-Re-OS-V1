@@ -661,3 +661,52 @@ export const PASSWORD_REQUIREMENTS = {
 // vocabulary no reader or writer ever compared against (repo-wide, zero literal
 // matches outside this file). Auth errors are BUILT ANOTHER WAY: supabase-js
 // AuthError codes/messages surfaced by app/actions/auth.ts (AuthActionResult).
+
+// ============================================
+// THE TAB ON A TENANT'S PUBLIC PAGE
+// ============================================
+/**
+ * WHOSE NAME THE TAB CARRIES (wave 159 round QZ, lane SC1 — the review: the root title template appended the PLATFORM's name to
+ * a tenant's public pages, so a visitor on a brokerage's listing, agent page, lead form or kiosk read "… · <platform>").
+ * proxy.ts forwards a tenant public page's path to the render in PAGE_PATH_HEADER (only for these pages, after any vanity-host
+ * rewrite); app/layout.tsx reads it, asks tenantPublicPage, and uses the TENANT's name in the title template — every other route
+ * keeps the platform's. The header is a hint, never authority: the layout re-classifies the path itself, and the name is read
+ * from the database by the handle (lib/platform/product-brand.ts loadTenantPageName), never taken from the request.
+ */
+export const PAGE_PATH_HEADER = 'x-vip-page-path'
+
+/** The tenant's own published handle in a public page's path — what the title's brand is read by. `none`: a tenant page
+ *  whose path names no handle the layout may read (a token, a share link, a bare funnel) — its tab carries no brand at all. */
+export type TenantPageHandle =
+  | { kind: 'brokerage_slug' | 'agent_slug' | 'team_slug' | 'listing_id' | 'form_slug' | 'open_house_id' | 'blog_slug'; value: string }
+  | { kind: 'none' }
+
+/** The tenant-owned visitor pages: a brokerage's or an agent's public surface. NOT here (the platform's own pages keep its
+ *  name): /login, /signup, /auth, /legal, /trust, /pricing, /get-started, /demo, /own-plan, /privacy/request, the portal logins. */
+const TENANT_PUBLIC_PAGE_ROUTES = [
+  '/site', '/p', '/team', '/recruiting', '/widget', '/home-value', '/listing', '/forms', '/lm', '/open-house', '/blog', '/v', '/qr',
+  '/embed', '/showings/feedback', '/buyer-intake', '/search/join', '/unsubscribe', '/documents/shared', '/vendor-invite',
+  '/portal/listing-plan',
+] as const
+
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const HANDLE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/
+
+/** PURE. null = not a tenant public page (the platform's template); otherwise the handle its brand is read by. */
+export function tenantPublicPage(pathname: string): TenantPageHandle | null {
+  if (typeof pathname !== 'string' || !pathname.startsWith('/')) return null
+  const seg = pathname.split('/').filter(Boolean)
+  if (PUBLIC_LISTING_DETAIL_PATH.test(pathname)) return { kind: 'listing_id', value: seg[1].toLowerCase() }
+  if (!TENANT_PUBLIC_PAGE_ROUTES.some((route) => publicRouteMatches(pathname, route))) return null
+  const second = seg[1] ?? ''
+  const handle = (kind: Exclude<TenantPageHandle, { kind: 'none' }>['kind'], ok: boolean): TenantPageHandle => (ok ? { kind, value: second } : { kind: 'none' })
+  switch (seg[0]) {
+    case 'site': case 'recruiting': case 'widget': return handle('brokerage_slug', HANDLE_SEGMENT.test(second))
+    case 'p': case 'home-value': return handle('agent_slug', HANDLE_SEGMENT.test(second) && !(seg[0] === 'home-value' && second === 'result'))
+    case 'team': return handle('team_slug', HANDLE_SEGMENT.test(second))
+    case 'forms': case 'lm': return handle('form_slug', HANDLE_SEGMENT.test(second))
+    case 'open-house': return handle('open_house_id', UUID_SEGMENT.test(second))
+    case 'blog': return handle('blog_slug', HANDLE_SEGMENT.test(second))
+    default: return { kind: 'none' }
+  }
+}

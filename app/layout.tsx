@@ -20,9 +20,24 @@ const newsreader = Newsreader({ subsets: ["latin"], variable: "--font-newsreader
 // The platform's NAME is a setting (platform_settings.product_brand), never
 // hardcoded — the root metadata resolves it per request and gives every child
 // page a title template so no page carries the name itself.
+//
+// A TENANT's public page carries the TENANT's name instead (wave 159 round QZ, lane SC1 — the review: a visitor on a
+// brokerage's listing, agent page, lead form or kiosk read the platform's name in the tab). proxy.ts forwards such a page's
+// path in PAGE_PATH_HEADER; the path is RE-CLASSIFIED here (tenantPublicPage — the header is a hint, never authority) and the
+// tenant's name is read from the database by the path's handle (loadTenantPageName), never from the request. A tenant page
+// whose tenant cannot be read gets the page's own words and no brand at all — never the platform's. Every other route keeps
+// the platform's template, and the platform's pitch is not the description of a tenant's page.
 export async function generateMetadata(): Promise<Metadata> {
-  const { loadProductBrand } = await import('@/lib/platform/product-brand')
+  const { loadProductBrand, loadTenantPageName, tenantTitle } = await import('@/lib/platform/product-brand')
   const { createServiceClient } = await import('@/lib/supabase/service')
+  const { PAGE_PATH_HEADER, tenantPublicPage } = await import('@/app/constants/auth')
+  const { headers } = await import('next/headers')
+  const tenantPage = tenantPublicPage((await headers()).get(PAGE_PATH_HEADER) ?? '')
+  if (tenantPage) {
+    const title = tenantTitle(await loadTenantPageName(createServiceClient(), tenantPage)) // never throws — null inside
+    const { description: _platformPitch, ...tenantSafe } = baseMetadata
+    return { title, appleWebApp: { capable: true, statusBarStyle: 'default', title: title.default }, ...tenantSafe }
+  }
   const brand = await loadProductBrand(createServiceClient()) // never throws — defaults inside
   return {
     title: { default: brand.name, template: `%s · ${brand.name}` },

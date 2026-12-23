@@ -36,7 +36,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug, eventId } = await params
   const site = await loadSite(slug)
   if (!site) return { title: "Not Found", robots: { index: false, follow: false } }
-  return { title: site.name ? `Register — ${site.name}` : "Register", alternates: { canonical: `${siteUrl()}${tenantWebsitePath(site.slug)}/events/${eventId}` } }
+  // Names the tenant itself, so the root's tenant template must not add it twice (wave 159 round QZ, lane SC1).
+  return { title: site.name ? { absolute: `Register — ${site.name}` } : "Register", alternates: { canonical: `${siteUrl()}${tenantWebsitePath(site.slug)}/events/${eventId}` } }
 }
 
 export default async function TenantEventRegistrationPage({ params }: PageProps) {

@@ -17,7 +17,8 @@ export async function generateMetadata({ params }: PageProps) {
     .maybeSingle()
   if (!brokerage) return { title: "Real Estate Careers" }
   return {
-    title:       `Join ${brokerage.name} · Careers`,
+    // Names the tenant itself, so the root's tenant template must not add it twice (wave 159 round QZ, lane SC1).
+    title:       { absolute: `Join ${brokerage.name} · Careers` },
     description: brokerage.recruiting_pitch ?? `See why agents are switching to ${brokerage.name}.`,
   }
 }

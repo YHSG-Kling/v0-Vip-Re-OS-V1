@@ -129,7 +129,8 @@ export async function generateMetadata({ params, searchParams }: PageProps) {
   if (!data || "archived" in data || "officeMissing" in data) return { title: "Real Estate", robots: { index: false, follow: false } }
   const desc = (data.b.about_text ?? data.b.bio_text ?? `${data.b.name} — real estate.`).slice(0, 160)
   return {
-    title: data.office ? `${data.office.name} — ${data.b.name}` : data.b.name,
+    // Already the tenant's name, so the root's tenant template must not add it twice (wave 159 round QZ, lane SC1).
+    title: { absolute: data.office ? `${data.office.name} — ${data.b.name}` : data.b.name },
     description: desc,
     openGraph: { title: data.b.name, description: desc, type: "website" },
   }

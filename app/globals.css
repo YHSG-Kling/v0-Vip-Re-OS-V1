@@ -278,6 +278,23 @@
   }
 }
 
+/* WAVE 159 round QZ · LANE SC1 — THE TOUCH FLOOR (WCAG 2.5.5 / 2.5.8). The round-QZ review, Command Center at 360 / 390: "Polish
+   with AI", "Announce", "Give objective", "Propose mission", "Send" and the suggestion chips were 22–32 px tall; its fix: "give
+   every button and chip a minimum height of 44 px at ≤768". Every shared Button (app/components/ui/button.tsx, data-slot
+   "button") and every select trigger is at least one --touch-target tall and wide on a screen up to 768 px, whatever size the
+   page gave it — a page that set h-6 no longer ships a 24 px button to a phone. Only a floor: a larger control keeps its size.
+   In the BASE layer, so a utility on the element still wins where a page means it (a deliberate `lg:min-h-0` above the phone);
+   width is a floor too, so an icon button becomes a 44 px square rather than a 36 × 44 sliver. */
+@layer base {
+  @media (width <= 48rem) {
+    [data-slot="button"],
+    [data-slot="select-trigger"] {
+      min-height: var(--touch-target);
+      min-width: var(--touch-target);
+    }
+  }
+}
+
 /* WAVE 159 · LANE 159K1 — reduced motion (WCAG 2.2 SC 2.3.3): a person who asked their device for less motion gets no
    spinners sliding, no smooth scrolling and no animated transitions anywhere in the app — the state still changes. */
 @media (prefers-reduced-motion: reduce) {

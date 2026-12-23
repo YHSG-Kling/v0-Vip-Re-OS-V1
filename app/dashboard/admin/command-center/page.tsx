@@ -561,24 +561,61 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   const signals = workspaceSignals({ actions: isSuperadmin ? [] : data.pendingActions, exceptions: data.exceptionsFirst?.exceptions ?? [], setupPct: setupReadiness?.overallPct ?? null })
   const workspaceStrip = { tiles: workspaceLinks.offered.map((w) => ({ ...w, signal: signals[w.key] ?? null })), absent: workspaceLinks.absent, platform: isSuperadmin }
   const decisionRail = <DecisionRail authority={rail.authority} heldSendTotals={isSuperadmin ? null : (data.heldSendTotals ?? null)} autoHandled={handledAutomaticallyFor(data.exceptionsFirst)} />
+  // WHAT WAITS ON SOMEONE ELSE (wave 159 round QZ, lane SC1 — the review, team lead: "1 item needs you" and NEEDS YOU 1 beside
+  // "Decisions for you 0" and a hero that said "Not yours to decide"). Every ranked item that stands for drafts gets the same
+  // verdict the hero gets (nextActionVerdictFor over the SAME rail); an item none of whose drafts this seat may decide is counted
+  // as waiting on someone else, never as needing this seat. Only where the inspector renders, as for the hero's verdict.
+  const notYours = inspector
+    ? (data.exceptionsFirst?.exceptions ?? []).filter((x) => { const v = nextActionVerdictFor({ item: x, rail }); return !!v && !v.mayDecide }).map((x) => x.key)
+    : []
   // UNFINISHED SETUP LEADS THE PAGE (wave 159 round QZ, fix lane FQ1): the same readiness the checklist renders gives the hero its
   // "Finish setup — N of M done" and next step, and the checklist is the first card under the hero — it sat after the panel,
   // below the fold, while an empty tenant's hero read "All clear".
   const setupLead = setupLeadFor(setupReadiness)
   const setupCard = setupLead && setupReadiness ? <CriticalSetupMeter readiness={setupReadiness} heading="Finish your setup" foldSteps /> : null
 
+  // MORE TOOLS (wave 159 round QZ, lane SC1 — the review, owner: "after the decisions come about 15 more sections of forms with
+  // buttons that all look alike"; its fix: "put Announce, Resource allocation, Missions, standing grants, availability and
+  // coverage under one 'More tools' disclosure"). The tools a person USES — not the work that waits on them — fold into ONE
+  // disclosure under the decisions, so the decisions, the people and the managers' standup are no longer 15 cards apart.
+  // NOTHING THAT NEEDS A PERSON IS FOLDED AWAY: a tool that holds something waiting on a decision (a mission that needs one, an
+  // open allocation recommendation) or that could not be read OPENS the disclosure, and its summary says why.
+  const showAllocation = !!(data.allocationBoard && brokerageId && !isSuperadmin && isAdminOrBroker({ user_type: userType }))
+  const openRecommendations = showAllocation && data.allocationBoard && !data.allocationBoard.degraded ? data.allocationBoard.open : 0
+  const toolsAttention: string[] = []
+  if (missions && !missions.ok) toolsAttention.push("the missions could not be listed")
+  else if (missions?.ok && missions.data.readRefused) toolsAttention.push("the missions could not be read")
+  else if (missions?.ok && missions.data.attention.length > 0) toolsAttention.push(missions.data.attention.length === 1 ? "1 mission needs a decision" : `${missions.data.attention.length} missions need a decision`)
+  if (openRecommendations > 0) toolsAttention.push(openRecommendations === 1 ? "1 allocation recommendation waits for a decision" : `${openRecommendations} allocation recommendations wait for a decision`)
+  const toolNames = [
+    controls ? "your availability and stand-ins" : null,
+    controls?.maySignGrants ? "what the AI ISA may send on its own" : null,
+    brokerageId && !isSuperadmin ? "announcements" : null,
+    showAllocation ? "resource allocation" : null,
+    missions ? "missions" : null,
+    teammates?.ok ? "AI teammates" : null,
+    qbr?.ok ? "assumed views and coverage" : null,
+  ].filter((n): n is string => !!n)
+
   return (
     <DecisionQueueProvider initial={rail.actions} live={rail.authority.mode === "decide"}>
       {/* EXCEPTIONS FIRST (wave 108D) — the page LEADS with the sentence and the ranked list (wave 159: always rendered, so a
-          view the loader could not build is SAID, never a missing card). */}
+          view the loader could not build is SAID, never a missing card). The cards in `after` read BESIDE the decision rail on a
+          wide screen (lane SC1): the viewer's agents, the quarter, what the AI team has earned and the policy decisions — facts, not
+          tools. */}
       <div className="mx-4 mt-4 sm:mx-6">
-        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} />
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} notYours={notYours}
+          after={<>
+            {agentPulse ? <YourAgentsCard pulse={agentPulse.pulse} refused={agentPulse.refused} unit={agentPulse.unit} coachHref={coachHref} teamHref={teamHref} /> : null}
+            {qbr?.ok && tenantPrincipalView && (
+              <QuarterlyReviewCard review={qbr.review} pulse={qbr.pulse} />
+            )}
+            {autonomyAccuracy && <AutonomyAccuracyCard summary={autonomyAccuracy} />}
+            {earned?.ok && earned.grants && <EarnedAutonomyPanel grants={earned.grants} />}
+            {policyDecisions?.ok && policyDecisions.groups && <PolicyDecisionsPanel groups={policyDecisions.groups} whole={listScope?.kind === "tenant"} />}
+          </>}
+        />
       </div>
-      {agentPulse ? (
-        <div className="mx-4 mt-4 sm:mx-6">
-          <YourAgentsCard pulse={agentPulse.pulse} refused={agentPulse.refused} unit={agentPulse.unit} coachHref={coachHref} teamHref={teamHref} />
-        </div>
-      ) : null}
       {tenantHalt?.halted && (
         <div className="mx-6 mt-4">
           <AutonomyHaltBanner reason={tenantHalt.reason} haltedAt={tenantHalt.haltedAt} />
@@ -589,69 +626,65 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           <AuthorityInspectorPanel view={inspector} />
         </div>
       ) : null}
-      {controls ? (
-        <div className="mx-4 mt-4 sm:mx-6">
-          <AuthorityControls {...controls} />
-        </div>
-      ) : null}
       {/* Inside the page's gutter like every other card (wave 159 round QZ, lane QU0: it ran edge to edge, out of line). */}
       {trust && <div className="mx-6 mt-4"><TrustMeter outcomes={trust.outcomes} feedback={trust.feedback} /></div>}
-      {/* ANNOUNCE TO MY TEAM — the principal's internal broadcast composer.
-          Page entry is already principal-gated (mayEnter above, the same
-          tier-parity rule); the server action re-enforces it. In-app only. */}
-      {brokerageId && !isSuperadmin && (
-        <div className="mx-6 mt-4">
-          <TeamAnnouncementComposer />
-        </div>
-      )}
-      {/* RESOURCE ALLOCATION (wave 106A) — the open recommendations a human decides; admin roster only. */}
-      {data.allocationBoard && brokerageId && !isSuperadmin && isAdminOrBroker({ user_type: userType }) && (
-        <div className="mx-6 mt-4">
-          <AllocationCard board={data.allocationBoard} />
-        </div>
-      )}
-      {missions?.ok && (
-        <div id="missions" className="mx-6 mt-4">
-          <MissionsCard active={missions.data.active} attention={missions.data.attention} readRefused={missions.data.readRefused} delegations={missions.data.delegations} delegationsRefused={missions.data.delegationsRefused} verdicts={missions.data.verdicts} managers={missionManagers} missionTypes={MISSION_TYPES} />
-        </div>
-      )}
-      {missions && !missions.ok && (
-        <div className="mx-6 mt-4 rounded-lg border p-3 text-sm text-red-700">Missions could not be listed: {missions.error}</div>
-      )}
-      {earned?.ok && earned.grants && (
-        <div className="mx-6 mt-4">
-          <EarnedAutonomyPanel grants={earned.grants} />
-        </div>
-      )}
-      {policyDecisions?.ok && policyDecisions.groups && (
-        <div className="mx-6 mt-4">
-          <PolicyDecisionsPanel groups={policyDecisions.groups} whole={listScope?.kind === "tenant"} />
-        </div>
-      )}
-      {autonomyAccuracy && (
-        <div className="mx-6 mt-4">
-          <AutonomyAccuracyCard summary={autonomyAccuracy} />
-        </div>
-      )}
-      {teammates?.ok && (
-        <div className="mx-6 mt-4">
-          <AiTeammatesPanel
-            teammates={teammates.teammates}
-            limit={teammates.limit}
-            autonomousUnlocked={teammates.autonomousUnlocked}
-          />
-        </div>
-      )}
-      {qbr?.ok && tenantPrincipalView && (
-        <div className="mx-6 mt-4">
-          <QuarterlyReviewCard review={qbr.review} pulse={qbr.pulse} />
-        </div>
-      )}
-      {qbr?.ok && (
-        <div className="mx-6 mt-4 grid items-start gap-4 lg:grid-cols-2">
-          <ActingAsLog rows={actingAsRows} refused={actingAsRefused} />
-          <CoverageCard agents={coverageAgents} active={activeCoverages} />
-        </div>
+      {toolNames.length > 0 && (
+        <details id="more-tools" open={toolsAttention.length > 0} className="group mx-4 mt-4 sm:mx-6">
+          <summary className="flex min-h-touch cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-panel border border-border bg-card px-5 py-3 shadow-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">
+            <span className="min-w-0">
+              <span className="block font-display text-title font-normal text-vip-ink">More tools</span>
+              <span className="block text-sm text-muted-foreground">{toolNames.join(" · ").replace(/^./, (c) => c.toUpperCase())}</span>
+              {toolsAttention.length > 0 ? <span role="status" className="mt-1 block text-sm font-medium text-warning">Opened because {toolsAttention.join(" and ")}.</span> : null}
+            </span>
+            <span aria-hidden="true" className="text-sm font-medium text-primary">
+              <span className="group-open:hidden">Show</span><span className="hidden group-open:inline">Hide</span>
+            </span>
+          </summary>
+          {controls ? (
+            <div className="mt-4">
+              <AuthorityControls {...controls} />
+            </div>
+          ) : null}
+          {/* ANNOUNCE TO MY TEAM — the principal's internal broadcast composer.
+              Page entry is already principal-gated (mayEnter above, the same
+              tier-parity rule); the server action re-enforces it. In-app only. */}
+          {brokerageId && !isSuperadmin && (
+            <div className="mt-4">
+              <TeamAnnouncementComposer />
+            </div>
+          )}
+          {/* RESOURCE ALLOCATION (wave 106A) — the open recommendations a human decides; admin roster only. */}
+          {showAllocation && data.allocationBoard && (
+            <div className="mt-4">
+              <AllocationCard board={data.allocationBoard} />
+            </div>
+          )}
+          {missions?.ok && (
+            <div id="missions" className="mt-4">
+              <MissionsCard active={missions.data.active} attention={missions.data.attention} readRefused={missions.data.readRefused} delegations={missions.data.delegations} delegationsRefused={missions.data.delegationsRefused} verdicts={missions.data.verdicts} managers={missionManagers} missionTypes={MISSION_TYPES} />
+            </div>
+          )}
+          {missions && !missions.ok && (
+            <div className="mt-4 rounded-lg border p-3 text-sm text-red-700">Missions could not be listed: {missions.error}</div>
+          )}
+          {teammates?.ok && (
+            <div className="mt-4">
+              <AiTeammatesPanel
+                teammates={teammates.teammates}
+                limit={teammates.limit}
+                autonomousUnlocked={teammates.autonomousUnlocked}
+              />
+            </div>
+          )}
+          {/* Assumed views over coverage, each the full width (lane SC1 — side by side, the short log left a blank block under
+              itself beside the taller coverage form at 1440, and squeezed its label at 390). */}
+          {qbr?.ok && (
+            <div className="mt-4 space-y-4">
+              <ActingAsLog rows={actingAsRows} refused={actingAsRefused} />
+              <CoverageCard agents={coverageAgents} active={activeCoverages} />
+            </div>
+          )}
+        </details>
       )}
       {lift && (lift.playedTotal > 0 || lift.verdict !== "insufficient") && (
         <div className={"mx-6 mt-4 rounded-lg border p-3 text-sm " + (lift.verdict === "lift" ? "border-emerald-200 bg-emerald-50/50" : "bg-muted/20")}>
