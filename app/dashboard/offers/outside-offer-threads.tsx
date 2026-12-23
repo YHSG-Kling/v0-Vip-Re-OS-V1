@@ -86,8 +86,8 @@ const VERIFIED_LABEL: Record<string, string> = {
   agent_confirmed: "Confirmed by you",
 }
 
-const btn = "rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted/50 disabled:opacity-50 transition-colors inline-flex items-center gap-1"
-const btnPrimary = "rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors inline-flex items-center gap-1"
+const btn = "min-h-9 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted/50 disabled:opacity-50 transition-colors inline-flex items-center gap-1"
+const btnPrimary = "min-h-9 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors inline-flex items-center gap-1"
 const input = "w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
 
 function when(at: string | null): string {
@@ -226,19 +226,20 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
     <div className={cn("rounded-lg border px-4 py-3 space-y-3", thread.needsAgent ? "border-amber-300 bg-amber-50/60" : "border-border bg-card")}>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="min-w-0">
-          <p className="text-sm font-medium truncate">{thread.propertyAddress ?? "Outside listing"}</p>
+          <p className="text-sm font-medium break-words">{thread.propertyAddress ?? "Outside listing"}</p>
           <p className="text-xs text-muted-foreground">
             Round {thread.headRound} · {thread.headIssuedBy === "buyer" ? "your counter" : thread.headIssuedBy === "seller_side" ? "seller's counter" : "original offer"}
-            {thread.headStatus ? ` · ${thread.headStatus}` : ""}
+            {/* the stored code is never printed: a seller counter reading "submitted" said nothing about whose move it is (lane SC2) */}
+            {thread.headStatus ? ` · ${sellerSideHead && thread.headStatus === "submitted" ? "waiting for your buyer's answer" : thread.headStatus.replace(/_/g, " ")}` : ""}
           </p>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground break-words">
             {thread.recipientEmail
               ? <>Listing agent: {thread.recipientEmail}{thread.verifiedBy ? ` (${VERIFIED_LABEL[thread.verifiedBy] ?? thread.verifiedBy})` : " (not yet verified)"}</>
               : "No listing agent email recorded yet."}
           </p>
         </div>
         {thread.needsAgent && (
-          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-800">
+          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-xs font-medium uppercase tracking-wide text-amber-800">
             <MailQuestion className="h-3 w-3" /> Reply needs you
           </span>
         )}

@@ -2394,7 +2394,7 @@ export function NewslettersClient({
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="font-medium truncate">{campaign.campaign_name}</p>
+                      <p className="font-medium break-words">{campaign.campaign_name}</p>
                       <Badge
                         className={`text-xs ${STATUS_COLORS[campaign.status] ?? "bg-muted text-muted-foreground"}`}
                         variant="secondary"

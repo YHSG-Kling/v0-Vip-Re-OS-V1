@@ -304,7 +304,8 @@ function SlideContent({
       const c = slide.content as { low: number; mid: number; high: number; narrative: string }
       return (
         <div className="space-y-6">
-          <div className="grid grid-cols-3 gap-4">
+          {/* one column on a phone: three ~95 px cells could not hold a price (lane SC2) */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-4">
             {[
               { label: "Conservative", value: c.low,  border: presentMode ? "border-slate-600" : "border-slate-300" },
               { label: "Target",       value: c.mid,  border: presentMode ? "border-emerald-500" : "border-emerald-500", highlight: true },
@@ -328,7 +329,7 @@ function SlideContent({
     case "net-sheet": {
       const c = slide.content as { rows: Presentation["netSheet"] }
       return (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0} role="region" aria-label="Net sheet by price point">
           <table className="w-full text-sm">
             <thead className={presentMode ? "border-b border-slate-700" : "border-b"}>
               <tr>
