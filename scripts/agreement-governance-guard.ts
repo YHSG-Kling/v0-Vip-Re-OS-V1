@@ -337,7 +337,7 @@ async function main() {
       && /license number/.test(noNumber.hold ?? "") && /suspended/.test(suspended.hold ?? "") && /failed verification/.test(failedCheck.hold ?? "")
       && /before the referral was made/.test(lapsedFirst.hold ?? "") && /before the deal's date/.test(lapsedLater.hold ?? "")
       && [active, onboarded, verified].every((p) => p.hold === null && p.payee?.kind === "agent" && p.feePct === 25),
-      [noRecord, noNumber, suspended, failedCheck, lapsedFirst, lapsedLater, onboarded, verified].map((p) => p.hold))
+      JSON.stringify([noRecord, noNumber, suspended, failedCheck, lapsedFirst, lapsedLater, onboarded, verified].map((p) => p.hold)))
     const ofRecord = RP.referringAgentLicenseOfRecord
     const agentRow = { id: "R", license_number: "AGENT-ROW", license_expiry: "2026-12-31" }
     const lapsedRow = { license_number: "OLD", license_status: "expired", verification_status: "verified", expiration_date: "2025-01-01" }
@@ -353,7 +353,7 @@ async function main() {
       && renewed.license_expiry === "2028-06-30" && onlyLapsed.license_number === "OLD" && onlyLapsed.license_status === "expired"
       && fallback.license_number === "AGENT-ROW" && fallback.license_status === null && fallback.license_expiry === "2026-12-31"
       && nothing.license_number === null,
-      { pickA, pickB, renewed, onlyLapsed })
+      JSON.stringify({ pickA, pickB, renewed, onlyLapsed }))
     const pbase = { ...base, referring_agent_id: null, partner_id: "P" }
     const partner = (o: Record<string, unknown>) => new Map([["P", { id: "P", partner_type: "real_estate_agent", partner_name: "Riley", company_name: "Outside Realty", active: true, ...o }]])
     const standing = RP.pickReferralForDeal([pbase], { ...ctx, partners: partner({ agreement_document_id: "doc-p", agreement_date: "2026-01-01" }) })
