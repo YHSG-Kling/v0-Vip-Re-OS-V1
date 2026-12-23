@@ -383,7 +383,10 @@ export async function cancelQueuedRendersForLikeness(
   svc: ReturnType<typeof createServiceClient>,
   // photoSources (lane MD2c): the PHOTOS a withdrawn on-camera consent covered — a render naming the photo its clip was made from
   // (`likenessSource`, the P2-d record) is matched by it, compared bare (no signed token).
-  a: { brokerageId: string; ownerUserIds: readonly string[]; likenessIds?: readonly string[]; voiceIds?: readonly string[]; photoSources?: readonly string[]; allOfOwners?: boolean; revokedByUserId: string | null; reason: string },
+  // everyFaceOfOwners (lane MD2d, P1-3): the withdrawal covers EVERY face of the owners (an on-camera consent — every photo of the
+  // agent and every D-ID avatar made from them), so an owner's render that shows an avatar and names NO face at all is cancelled
+  // even when it names a voice (`narrationVoiceId`) — the voice says nothing about whose face the clip shows.
+  a: { brokerageId: string; ownerUserIds: readonly string[]; likenessIds?: readonly string[]; voiceIds?: readonly string[]; photoSources?: readonly string[]; allOfOwners?: boolean; everyFaceOfOwners?: boolean; revokedByUserId: string | null; reason: string },
 ): Promise<{ cancelled: string[]; errors: string[] }> {
   const out = { cancelled: [] as string[], errors: [] as string[] }
   const L = new Set((a.likenessIds ?? []).filter(Boolean)), V = new Set((a.voiceIds ?? []).filter(Boolean)), owners = new Set(a.ownerUserIds.filter(Boolean))
@@ -414,10 +417,13 @@ export async function cancelQueuedRendersForLikeness(
   const matched = rows.filter((r) => {
     const s = stagedLikenessOf(r.input_props)
     if (s.faceIds.some((f) => L.has(f)) || s.voiceIds.some((v) => V.has(v))) return true
-    if (P.size && s.photoSource && P.has(bareMediaUrl(s.photoSource) ?? "")) return true
     if (!r.agent_user_id || !owners.has(r.agent_user_id)) return false
+    // A PHOTO is matched only on its OWNER's renders (lane MD2d, P2-1): a photo url is any string an agent writes onto their profile
+    // (app/api/agent/update-video-profile), so a colleague's url pasted there and then withdrawn cancelled the colleague's renders.
+    if (P.size && s.photoSource && P.has(bareMediaUrl(s.photoSource) ?? "")) return true
     const showsFace = !!r.used_did_avatar || s.avatarTrack
     if (a.allOfOwners) return showsFace || !!r.used_voiceover
+    if (a.everyFaceOfOwners && showsFace && s.faceIds.length === 0 && s.presenter?.mode !== "ai_stock") return true
     if (s.faceIds.length > 0 || s.voiceIds.length > 0) return false
     // An AI stock presenter's FACE is never the owner's (lane MD2b, P2-1) — the render door does not judge it on their face
     // either. Its voiceover is still the narration the door's voice check asks, so a voice withdrawal still reaches it.

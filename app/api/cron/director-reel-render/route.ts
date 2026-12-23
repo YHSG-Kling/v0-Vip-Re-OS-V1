@@ -151,6 +151,14 @@ export async function GET(request: Request) {
       const renderVoiceId = await resolveVideoVoiceId(
         { voiceKind: (vmeta.voice as "agent_own" | "assistant" | undefined) ?? null, presenterVoiceId: presenter.voiceId, brokerageId }, svc,
       )
+      // A REFUSED READ HOLDS (lane MD2d, P2-5): it parked the reel as "finish your avatar" and told the agent so. The claim is handed
+      // back (generating → queued, counted) and the next tick asks again; nothing is parked, notified or submitted.
+      if ("unreadable" in presenter && presenter.unreadable) {
+        const { data: released, error: releaseErr } = await svc.from("ai_video_projects")
+          .update({ status: "queued", updated_at: new Date().toISOString() }).eq("id", row.id).eq("status", "generating").select("id")
+        if (releaseErr || !Array.isArray(released) || released.length !== 1) console.error(`[director-reel-render] ${row.id}: the presenter could not be read (${presenter.unreadable}) and the claim was not handed back (${releaseErr?.message ?? "no row matched"}) — the stuck-render watchdog reaps it`)
+        return NextResponse.json({ ran_at: ranAt, processed: 1, render_id: row.id, result: "held_presenter_unreadable", note: presenter.unreadable })
+      }
       if (!presenter.canRender) {
         // GRACEFUL DEGRADE — the agent hasn't finished their avatar setup. Park + notify them.
         await sentinelWrite(svc, svc.from("ai_video_projects")

@@ -379,10 +379,15 @@ export async function stagedVoiceoverRefusal(
 // (`provider_metadata.presenter_source`, lib/video/avatar-track-submit.ts and app/api/cron/director-reel-render) and the avatar
 // orchestrator stamps it as `likenessSource`; the door judges THAT photo — its on-camera consent, its twin's grant, and that it is
 // still one of the agent's face records (a twin removed since → terminal).
-// STATED BLIND SPOT: a render whose avatar clip names neither a face (`likenessId`) nor its photo (`likenessSource`) — every clip
-// submitted before lane MD2c, and a Partners' Meeting show the agent fronts — is judged on the agent's CURRENT presenter; the
-// withdrawal's render cancel (lib/remotion/registry.ts cancelQueuedRendersForLikeness) still cancels it as the owner's unlabeled
-// avatar render when it is queued at the withdrawal.
+// A CLIP THAT NAMES NO FACE (lane MD2d, P1-3 — the header used to promise more than the cancel did): a render whose avatar clip
+// names neither a face (`likenessId`) nor its photo (`likenessSource`) — every clip submitted before lane MD2c, and a Partners'
+// Meeting show the agent fronts — is judged on the agent's CURRENT presenter. A withdrawn on-camera consent refuses EVERY presenter
+// the agent has (a photo through the gate below; a D-ID avatar through resolveLikenessOwnership, which reads the same consent for
+// an agent's avatar — lane MD2d, P1-2), so the withdrawn photo cannot render through a newer avatar either. And the withdrawal's
+// render cancel (lib/remotion/registry.ts cancelQueuedRendersForLikeness, `everyFaceOfOwners`) cancels the agent's queued or
+// failed render that shows an avatar and names no face, whatever its voice and whatever the agent's presenter is now.
+// STATED BLIND SPOT: such a clip judged on a presenter that is NOT the agent's own face (none is resolved for an agent today) would
+// not be caught here — the cancel at the withdrawal is then the only stop.
 
 export async function stagedLikenessRefusal(
   svc: import("@supabase/supabase-js").SupabaseClient<any, any, any>,
@@ -447,7 +452,9 @@ export async function stagedLikenessRefusal(
             ...((twins.data ?? []) as Array<{ source_url: string | null }>).map((t) => bareMediaUrl(t.source_url)),
             ...((profiles.data ?? []) as Array<{ did_photo_url: string | null; did_video_url: string | null }>).flatMap((p) => [bareMediaUrl(p.did_photo_url), bareMediaUrl(p.did_video_url)]),
           ].filter((x): x is string => !!x))
-          if (!known.has(bareMediaUrl(recorded) ?? "")) return ended("the photo it was made from is no longer one of the agent's avatars (its twin was removed), so that face can't be used. Re-create the video from the agent's current twin in Settings → Twin Studio.")
+          // Lane MD2d (P2-6): said as it is — the photo is no longer among the agent's face records (a twin removed, or the profile
+          // photo replaced since), so whose face it shows can't be confirmed. Not "its twin was removed" when it was a new headshot.
+          if (!known.has(bareMediaUrl(recorded) ?? "")) return ended("the photo it was made from is no longer one of the agent's face records (its twin was removed, or the profile photo was replaced since), so whose face it shows can't be confirmed. Re-create the video from the agent's current photo or twin in Settings → Twin Studio.")
         }
         // A PHOTO / VIDEO PRESENTER: the decision lib/did/index.ts generateVideo asked before this clip was made (the agent's
         // VERIFIED on-camera consent, lib/did/avatar-consent-gate.ts) — the url came from the agent's own face records.

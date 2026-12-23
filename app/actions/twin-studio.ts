@@ -112,8 +112,9 @@ function rowToTwin(row: any): Twin {
 
 // ─── Read ─────────────────────────────────────────────────────────────────
 
-/** Twins owned by the current agent. */
-export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string }> {
+/** Twins owned by the current agent — and (lane MD2d, P2-3) the agent's on-camera consent, which is the AGENT's, not a twin's: an
+ *  agent whose presenter is only a profile photo (no twin row) has a consent to withdraw too, and Twin Studio offers it from this. */
+export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string; onCamera?: { state: "verified" | "withdrawn" | "missing" | "unknown"; withdrawnAt?: string } }> {
   const ctx = await resolveActingContext()
   if (!ctx.ok || !ctx.agentId) {
     return { twins: [], error: "Unauthorized" }
@@ -176,7 +177,14 @@ export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string }> 
       terms: live?.terms ?? null, evidenceSha256: live?.evidenceSha256 ?? null, grantedAt: live?.consentedAt ?? null,
     }
   }
-  return { twins }
+  // THE AGENT'S OWN ON-CAMERA CONSENT (lane MD2d, P2-3), through the one read; a read that cannot be made is "unknown", never
+  // "verified". With twins it is what their cards already carry; with none it is read here.
+  const onCamera = twins.length > 0
+    ? (twins[0].faceConsent === "verified" ? { state: "verified" as const } : twins[0].faceConsentWithdrawnAt ? { state: "withdrawn" as const, withdrawnAt: twins[0].faceConsentWithdrawnAt } : twins[0].faceConsent === "unknown" ? { state: "unknown" as const } : { state: "missing" as const })
+    : await import("@/lib/did/consent").then(({ readOnCameraConsent }) => readOnCameraConsent(supabase, ctx.agentId as string))
+      .then((c) => (c.state === "verified" ? { state: "verified" as const } : c.state === "withdrawn" ? { state: "withdrawn" as const, withdrawnAt: c.revokedAt } : c.state === "missing" ? { state: "missing" as const } : { state: "unknown" as const }))
+      .catch(() => ({ state: "unknown" as const }))
+  return { twins, onCamera }
 }
 
 /** Pending-approval twins for the brokerage (broker / superadmin only). */
@@ -958,14 +966,17 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
  *   · WHAT — the verified row is stamped revoked_at / revoked_by_user_id (the vocabulary of agent_voice_consents, CLAUDE.md §6),
  *     a compare-and-set on revoked_at being null, counted. Kept, never deleted: it is the evidence of what was agreed and when.
  *   · WHERE IT STOPS — every reader asks lib/did/consent.ts readOnCameraConsent, so the render door, the D-ID submit, the Simli
- *     face and Twin Studio's readiness read it as no consent at once; and the same teardown the twin withdrawal runs, through the
- *     same two survivors: the open live sessions showing the agent's photo-made (Simli) faces end
- *     (lib/did/live-session-metering.ts tearDownLikenessSessions) and every queued or failed render made from the agent's photos
- *     is cancelled (lib/remotion/registry.ts cancelQueuedRendersForLikeness, matched by the photo each clip recorded — P2-d — and,
- *     when the agent's current presenter is a photo, by owner for a render that recorded none).
+ *     face and Twin Studio's readiness read it as no consent at once — and (lane MD2d, P1-2) so does the ONE face judgment
+ *     (lib/did/speech-route.ts resolveLikenessOwnership) for every D-ID avatar recorded for the agent: each was minted from the
+ *     agent's own photo or video under this consent, so a withdrawal stops it as a twin withdrawal stops a twin, whatever its
+ *     grant says. Then the same teardown the twin withdrawal runs, through the same two survivors: the open live sessions showing
+ *     ANY face of the agent (its D-ID avatars and Simli faces) end (lib/did/live-session-metering.ts tearDownLikenessSessions),
+ *     and every queued or failed render is cancelled (lib/remotion/registry.ts cancelQueuedRendersForLikeness) that names one of
+ *     those faces, or the photo its clip recorded (P2-d — on the agent's own renders only, P2-1), or is the agent's and shows an
+ *     avatar naming no face at all (a legacy clip — P1-3, `everyFaceOfOwners`, whatever the agent's presenter is now).
  *   · RETRYABLE — a second press on a consent already withdrawn re-runs the teardown only.
  * Until supabase/migrations/m1597-photo-presenter-consent-can-be-withdrawn.sql is applied the columns do not exist: the read is
- * refused and this door says "not available yet", changing nothing (fail closed).
+ * refused and this door says "not available yet", changing nothing (fail closed). (m1597 is applied live, ledger 20261223180125.)
  */
 export async function withdrawMyOnCameraConsent(): Promise<{ ok: boolean; error?: string; message?: string; withdrawn?: number; ended?: { liveSessions: number; embedSessions: number; renders: number } }> {
   const ctx = await resolveWriteContextForTenant()
@@ -998,30 +1009,33 @@ export async function withdrawMyOnCameraConsent(): Promise<{ ok: boolean; error?
     const errors: string[] = []
     const [assets, profiles] = await Promise.all([
       svc.from("agent_avatar_assets").select("id, source_url, did_avatar_id, simli_face_id").eq("agent_id", agentId).eq("brokerage_id", brokerageId),
-      svc.from("agent_voice_profiles").select("did_photo_url, did_video_url").eq("agent_id", agentId),
+      svc.from("agent_voice_profiles").select("did_photo_url, did_video_url, did_avatar_id").eq("agent_id", agentId),
     ])
     if (assets.error) errors.push(`your twins could not be read to find what used your photos: ${assets.error.message}`)
     if (profiles.error) errors.push(`your profile photo could not be read to find what used it: ${profiles.error.message}`)
     const twins = (assets.data ?? []) as Array<{ source_url: string | null; did_avatar_id: string | null; simli_face_id: string | null }>
-    const photos = [...twins.map((t) => t.source_url), ...((profiles.data ?? []) as Array<{ did_photo_url: string | null; did_video_url: string | null }>).flatMap((p) => [p.did_photo_url, p.did_video_url])]
+    const profileRows = (profiles.data ?? []) as Array<{ did_photo_url: string | null; did_video_url: string | null; did_avatar_id: string | null }>
+    const photos = [...twins.map((t) => t.source_url), ...profileRows.flatMap((p) => [p.did_photo_url, p.did_video_url])]
       .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
-    const simliFaces = twins.map((t) => t.simli_face_id).filter((f): f is string => typeof f === "string" && f.length > 0)
-    // The owner's renders that recorded no photo are judged on their CURRENT presenter: cancelled by owner only when that is a
-    // photo (a D-ID avatar is governed by its twin grant, not this consent) — or when it cannot be told (fail closed).
-    const { resolveAgentPresenterMedia } = await import("@/lib/video/presenter-media")
-    const current = await resolveAgentPresenterMedia({ agentUserId: userId, brokerageId, agentRecordId: agentId }, svc)
-    const byOwner = !current.actorId || !!current.unreadable
+    // EVERY FACE MADE FROM THEM (lane MD2d, P1-2 — owner ruling 24, "exactly as a twin withdrawal does"): the Simli faces made from
+    // the photos AND the D-ID avatars minted from them (app/api/did/create-avatar mints only under this consent). Each is refused
+    // from now at the ONE face judgment (lib/did/speech-route.ts resolveLikenessOwnership reads this consent for an agent's avatar),
+    // and here their open sessions end and their queued renders are cancelled.
+    const faces = [...new Set([...twins.flatMap((t) => [t.did_avatar_id, t.simli_face_id]), ...profileRows.map((p) => p.did_avatar_id)]
+      .filter((f): f is string => typeof f === "string" && f.trim().length > 0))]
     const reason = "the agent withdrew their on-camera consent"
     let liveSessions = 0, embedSessions = 0, renders = 0
     try {
-      if (simliFaces.length) {
+      if (faces.length) {
         const { tearDownLikenessSessions } = await import("@/lib/did/live-session-metering")
         const { providerSessionClosers } = await import("@/lib/live-agent/face-render")
-        const t = await tearDownLikenessSessions(svc as never, { brokerageId, likenessIds: simliFaces, revokedByUserId: userId, reason: { code: "likeness_withdrawn", detail: reason }, closeProviderSession: providerSessionClosers() })
+        const t = await tearDownLikenessSessions(svc as never, { brokerageId, likenessIds: faces, revokedByUserId: userId, reason: { code: "likeness_withdrawn", detail: reason }, closeProviderSession: providerSessionClosers() })
         liveSessions = t.liveSessionsEnded.length; embedSessions = t.embedSessionsEnded.length; errors.push(...t.errors)
       }
+      // The renders: by face (whoever queued it), by recorded photo (the owner's own), and every render of the owner that shows an
+      // avatar and names no face at all (lane MD2d, P1-3 — a legacy clip, whatever the agent's presenter is now, voice named or not).
       const { cancelQueuedRendersForLikeness } = await import("@/lib/remotion/registry")
-      const c = await cancelQueuedRendersForLikeness(svc, { brokerageId, ownerUserIds: byOwner ? [userId] : [], photoSources: photos, revokedByUserId: userId, reason })
+      const c = await cancelQueuedRendersForLikeness(svc, { brokerageId, ownerUserIds: [userId], likenessIds: faces, photoSources: photos, everyFaceOfOwners: true, revokedByUserId: userId, reason })
       renders = c.cancelled.length; errors.push(...c.errors)
     } catch (e) {
       errors.push(`the open sessions and queued renders could not be reached: ${String((e as Error)?.message ?? e).slice(0, 200)}`)
@@ -1029,8 +1043,8 @@ export async function withdrawMyOnCameraConsent(): Promise<{ ok: boolean; error?
     revalidatePath("/dashboard/settings/twin-studio")
     const ended = { liveSessions, embedSessions, renders }
     const endedSaid = `${liveSessions + embedSessions} open session(s) ended and ${renders} queued render(s) cancelled`
-    const stillYours = "A twin already made into a D-ID avatar keeps its own grant — withdraw that in its grant panel. Your consent recording stays on file as the record of what you agreed."
-    const head = withdrawn > 0 || before.state === "verified" ? "Your on-camera consent is withdrawn, so no photo or video of you can drive a new avatar video" : "Your on-camera consent was already withdrawn. Ending what still used it was tried again"
+    const stillYours = "Your consent recording stays on file as the record of what you agreed. To use your face again, record a new consent in Twin Studio."
+    const head = withdrawn > 0 || before.state === "verified" ? "Your on-camera consent is withdrawn, so neither your photos and videos nor the avatars made from them can be used in a video or a live session" : "Your on-camera consent was already withdrawn. Ending what still used it was tried again"
     // EVERY error is said (lane MD2c, P1-2's rule). All of them are the teardown, which a second press re-runs.
     if (errors.length) {
       const listed = `${[...new Set(errors)].slice(0, 3).map((e) => e.slice(0, 160)).join("; ")}${new Set(errors).size > 3 ? `; and ${new Set(errors).size - 3} more` : ""}`

@@ -573,8 +573,8 @@ async function main() {
   {
     const embed = stripComments(src("app/api/embed/session/route.ts"))
     const dGuarded = (s: string) => /const liveSession = await startLiveAgentSession\(\{[\s\S]{0,900}?\bif \(!liveSession\.ok\) \{[\s\S]{0,200}?failClaim\([\s\S]{0,300}?status: 503[\s\S]{0,200}?confirmAfterRow\(liveSession\.id\)[\s\S]{0,200}?status: 409[\s\S]{0,300}?clientKey: keyResult\.clientKey/.test(s)
-    const sGuarded = (s: string) => /openSimliFailover\([\s\S]{0,900}?confirmAfterRow \}\)[\s\S]{0,400}?"withdrawn_during_mint"\) return NextResponse\.json\([\s\S]{0,200}?status: 409/.test(s)
-    const confirmCloses = (s: string) => /const confirmAfterRow = async \(liveSessionId: string\)[\s\S]{0,300}?await askGrant\(\)[\s\S]{0,400}?terminateLiveAgentSession\(liveSessionId, \{ code: "grant_withdrawn_during_mint"/.test(s)
+    const sGuarded = (s: string) => /openSimliFailover\([\s\S]{0,900}?confirmAfterRow(?: \}\)|: \(id\) => confirmAfterRow\(id, \{ simli: true \}\) \}\))[\s\S]{0,400}?"withdrawn_during_mint"\) return NextResponse\.json\([\s\S]{0,200}?status: 409/.test(s)
+    const confirmCloses = (s: string) => /const confirmAfterRow = async \(liveSessionId: string(?:, o: \{ simli\?: boolean \} = \{\})?\)[\s\S]{0,300}?await askGrant\((?:o)?\)[\s\S]{0,400}?terminateLiveAgentSession\(liveSessionId, \{ code: "grant_withdrawn_during_mint"/.test(s)
     check("I POSITIVE (RED AT BASE) the WEBSITE door: no row → the claim fails and 503 (no key); then the grant is re-asked → 409; only then the key — and the Simli backup is re-asked the same way",
       dGuarded(embed) && sGuarded(embed) && confirmCloses(embed), { d: dGuarded(embed), s: sGuarded(embed), c: confirmCloses(embed) })
     const base = `const liveSession = await startLiveAgentSession({ brokerageId }, supabase)\n  await bindClaim(ensured.didAgentId, liveSession.ok ? { live_session_id: liveSession.id } : {})\n  return NextResponse.json({ clientKey: keyResult.clientKey })`
@@ -964,7 +964,7 @@ async function main() {
       check("MD2c P2-d POSITIVE the same recorded photo with its twin's grant intact renders (null): the new default is not what it is judged on", d2 === null, d2)
       const d3 = await run(() => refusal(pw({ newDefault: true, dropOld: true }), prow({ likenessSource: P5 })))
       check("MD2c P2-d NEGATIVE (RED AT BASE) a clip whose photo is no longer one of the agent's avatars (its twin removed) is refused terminally, saying so",
-        d3?.terminal === true && /no longer one of the agent's avatars/.test(String(d3?.reason)), d3)
+        d3?.terminal === true && /no longer one of the agent's (avatars|face records)/.test(String(d3?.reason)), d3)
       const d4 = await run(() => refusal(pw({ revoked: true, newDefault: true }), prow()))
       check("MD2c P2-d POSITIVE CONTROL a legacy clip with NOTHING recorded is judged as before, on the agent's current photo (the stated blind spot) — it renders here", d4 === null, d4)
     }
@@ -1059,9 +1059,14 @@ async function main() {
         rr(m1, RC1)?.render_status === "cancelled" && rr(m1, RC2)?.render_status === "cancelled" && rr(m1, RC3)?.render_status === "queued" && rr(m1, RC4)?.render_status === "completed"
           && ls(m1, LSC)?.status === "ended" && ls(m1, LSO)?.status === "active" && w1?.ended?.renders === 2 && w1?.ended?.liveSessions === 1,
         { RC1: rr(m1, RC1)?.render_status, RC2: rr(m1, RC2)?.render_status, RC3: rr(m1, RC3)?.render_status, LSC: ls(m1, LSC)?.status, LSO: ls(m1, LSO)?.status, ended: w1?.ended })
-      check("MD2c CONSENT POSITIVE (RED AT BASE) it leaves the action-ledger evidence (avatar.on_camera_consent.withdraw) and an honest answer (what stopped, what it does not touch)",
-        (m1.tables.agent_action_ledger ?? []).some((x) => x.action === "avatar.on_camera_consent.withdraw") && /on-camera consent is withdrawn/.test(saidC(w1)) && /2 queued render\(s\) cancelled/.test(saidC(w1)) && /keeps its own grant/.test(saidC(w1)),
+      // MOVED (lane MD2d, P1-2): the answer used to say a D-ID avatar made from the photo "keeps its own grant". The withdrawal now
+      // stops those avatars too (resolveLikenessOwnership reads this consent), so the honest answer says they stop — and the old
+      // claim is gone (the regression control below).
+      check("MD2c CONSENT POSITIVE (RED AT BASE) it leaves the action-ledger evidence (avatar.on_camera_consent.withdraw) and an honest answer (what stopped, including the avatars made from the photos)",
+        (m1.tables.agent_action_ledger ?? []).some((x) => x.action === "avatar.on_camera_consent.withdraw") && /on-camera consent is withdrawn/.test(saidC(w1)) && /2 queued render\(s\) cancelled/.test(saidC(w1)) && /avatars made from them/.test(saidC(w1)),
         { said: saidC(w1).slice(0, 300), ledger: (m1.tables.agent_action_ledger ?? []).map((x) => x.action) })
+      check("MD2d P1-2 REGRESSION CONTROL the answer no longer claims an avatar made from the photo 'keeps its own grant' (the old, over-narrow scope)",
+        !/keeps its own grant/.test(saidC(w1)), saidC(w1).slice(0, 300))
       const c5 = refusal ? await run(() => refusal(m1, prow({ likenessSource: P5 }))) : null
       check("MD2c CONSENT POSITIVE (RED AT BASE) after the press, a new photo video of the agent is refused at the door (the write and the gate agree)", c5?.terminal === true && /withdrew their on-camera consent/.test(String(c5?.reason)), c5)
       const w1b = await pressC(m1)
@@ -1108,8 +1113,10 @@ async function main() {
       if (cancelL) {
         const RP = "bbbbbbbb-0000-4000-8000-0000000000c5"
         const mp = pw({ renders: [{ id: RP, ...prow({ likenessSource: P5 }), agent_user_id: AGENT_USER, render_status: "queued", used_voiceover: false, retry_count: 0 }] })
-        const k1 = await run(() => cancelL(mp, { brokerageId: T1, ownerUserIds: [], photoSources: [`${P5}?token=OTHER-signed`], revokedByUserId: AG5U, reason: "probe" }))
-        check("MD2c CONSENT POSITIVE (RED AT BASE) the cancel matches a render by the photo its clip recorded (bare url, whoever's seat queued it)",
+        // MOVED (lane MD2d, P2-1): "whoever's seat queued it" was the cross-agent cancel the review found — a photo url is any string
+        // an agent writes. The photo now matches only the OWNER's renders: here the owner is the seat that queued it.
+        const k1 = await run(() => cancelL(mp, { brokerageId: T1, ownerUserIds: [AGENT_USER], photoSources: [`${P5}?token=OTHER-signed`], revokedByUserId: AG5U, reason: "probe" }))
+        check("MD2c CONSENT POSITIVE (RED AT BASE) the cancel matches a render by the photo its clip recorded (bare url, the owner's own render)",
           rr(mp, RP)?.render_status === "cancelled" && (k1?.cancelled ?? []).includes(RP), { k1, st: rr(mp, RP)?.render_status })
         const mp2 = pw({ renders: [{ id: RP, ...prow({ likenessSource: P5 }), agent_user_id: AGENT_USER, render_status: "queued", used_voiceover: false, retry_count: 0 }] })
         const k2 = await run(() => cancelL(mp2, { brokerageId: T1, ownerUserIds: [], photoSources: [P7], revokedByUserId: AG5U, reason: "probe" }))
@@ -1119,7 +1126,7 @@ async function main() {
     // THE UI: a Withdraw control beside the on-camera consent, behind a confirmation that says what stops (read from source).
     const panel = stripComments(src("app/dashboard/settings/twin-studio/components/twin-grant-panel.tsx"))
     const hasConsentControl = (x: string) => /withdrawMyOnCameraConsent\(\)/.test(x) && /<DialogTitle>Withdraw your on-camera consent\?<\/DialogTitle>/.test(x)
-      && /What stops:/.test(x) && /cancelled/.test(x) && /end\./.test(x) && /twin\.faceConsent !== "verified"/.test(x)
+      && /What stops:/.test(x) && /cancelled/.test(x) && /end\./.test(x) && /faceConsent !== "verified"/.test(x)
     check("MD2c CONSENT POSITIVE (RED AT BASE) Twin Studio's grant panel offers Withdraw beside the on-camera consent, confirmed by a dialog that says what stops (read from source)", hasConsentControl(panel))
     check("MD2c CONSENT POSITIVE CONTROL the UI finder rejects a panel with the action but no confirmation", !hasConsentControl(panel.replace(/<DialogTitle>Withdraw your on-camera consent\?<\/DialogTitle>/, "")))
 
@@ -1193,6 +1200,241 @@ async function main() {
           JSON.stringify({ held5: held5?.sentence, ord5: ord5?.sentence, spent: spent?.sentence }).slice(0, 700))
       } else check("[load] lib/remotion/render-escalation.ts presentRenderFailure", false)
     }
+    // ═══ §N MD2d ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    section("§N MD2d — the review of MD2c: every photo door asks the one consent rule; the avatars made from the footage stop; Simli asks it; the cancel and the url are honest")
+    const srD = await load("lib/did/speech-route.ts")
+    const rlo = fnOf(srD, "resolveLikenessOwnership"), dls = fnOf(srD, "decideLiveAgentSpeech")
+    check("[load] lib/did/speech-route.ts resolveLikenessOwnership + decideLiveAgentSpeech (MD2d)", !!rlo && !!dls)
+    // AGENT's twin FACE (a D-ID avatar, grant fg-1) was minted under AGENT's on-camera consent dc-1 (world()).
+    const offCamera = (m: MemClient, agent = AGENT): MemClient => { for (const r of m.tables.agent_did_consents ?? []) if (r.agent_id === agent) { r.revoked_at = at(-1); r.revoked_by_user_id = AGENT_USER } return m }
+    const WITHDREW = /withdrew their on-camera consent/
+    if (rlo) {
+      const ask = (m: MemClient) => run(() => rlo(m, { actorId: FACE, tenantId: T1, speakerUserId: AGENT_USER, use: "video_narration" }))
+      const n1 = await ask(offCamera(world()))
+      check("MD2d P1-2 NEGATIVE (RED AT BASE) the agent's D-ID avatar is refused once they WITHDRAW the on-camera consent it was minted under — its twin grant still standing",
+        n1?.ok === false && WITHDREW.test(String(n1?.tenantMessage)) && !n1?.unreadable, n1)
+      const n2 = await ask(seam(world(), { down: new Set(["agent_did_consents"]) }))
+      check("MD2d P1-2 HOLD (RED AT BASE) the consent read refused is a READ refusal (unreadable 'consent' — every caller holds), never ok", n2?.ok === false && n2?.unreadable === "consent", n2)
+      const p1 = await ask(world())
+      check("MD2d P1-2 POSITIVE CONTROL the same avatar with the consent standing is allowed — the judgment still passes a consented face", p1?.ok === true, p1)
+      const mMissing = world(); mMissing.tables.agent_did_consents = []
+      const p2 = await ask(mMissing)
+      check("MD2d P1-2 POSITIVE an agent with NO consent ever recorded (a pre-gate avatar) keeps the previous rules — nothing recorded to withdraw (the pre-ledger rule, OI-Y8-1)", p2?.ok === true, p2)
+    }
+    if (refusal) {
+      const legacy = (props: Row = {}): Row => ({ brokerage_id: T1, agent_user_id: AGENT_USER, composition_id: "AgentTalkingHeadReel", used_did_avatar: true,
+        input_props: { ...reel, agentName: "Sample Agent", avatarVideoUrl: "https://media.example/legacy-did-clip-md2d.mp4", ...props } })
+      const l1 = await run(() => refusal(offCamera(world()), legacy()))
+      check("MD2d P1-3 NEGATIVE (RED AT BASE) a legacy clip naming no face, whose agent's CURRENT presenter is a D-ID avatar, is refused terminally once the on-camera consent is withdrawn",
+        l1?.terminal === true && WITHDREW.test(String(l1?.reason)), l1)
+      const l3 = await run(() => refusal(offCamera(world()), legacy({ narrationVoiceId: STOCK })))
+      check("MD2d P1-3 NEGATIVE (RED AT BASE) the same when the legacy clip names a narration voice (the voice says nothing about the face)",
+        l3?.terminal === true && WITHDREW.test(String(l3?.reason)), l3)
+      const l2 = await run(() => refusal(world(), legacy({ narrationVoiceId: STOCK })))
+      check("MD2d P1-3 POSITIVE CONTROL the same legacy clip with the consent standing renders (null)", l2 === null, l2)
+    }
+    if (dls) {
+      const live = (m: MemClient, simli: boolean) => run(() => dls(m, { agentId: AGENT, tenantId: T1, voiceId: STOCK, ...(simli ? { requireOnCameraConsent: true } : {}) }))
+      const s1 = await live(offCamera(world()), true)
+      check("MD2d P1-1 NEGATIVE (RED AT BASE) a SIMLI face (asked with requireOnCameraConsent) is refused once the agent withdrew their on-camera consent — likeness_not_allowed",
+        s1?.ok === false && s1?.code === "likeness_not_allowed" && WITHDREW.test(String(s1?.tenantMessage)), s1)
+      const s2 = await live(seam(world(), { down: new Set(["agent_did_consents"]) }), true)
+      check("MD2d P1-1 HOLD (RED AT BASE) the consent read refused holds the Simli turn (voice_consent_unverifiable — retryable), never ok", s2?.ok === false && s2?.code === "voice_consent_unverifiable", s2)
+      const s3 = await live(world(), true)
+      check("MD2d P1-1 POSITIVE CONTROL the consent standing, the Simli face speaks (ok)", s3?.ok === true, s3)
+      const s4 = await live(offCamera(world()), false)
+      check("MD2d P1-1 POSITIVE a caller that shows no Simli face and names no face is judged as before (the flag is what asks)", s4?.ok === true, s4)
+    }
+    const doorAsks = (x: string) => /confirmAfterRow: \(id\) => confirmAfterRow\(id, \{ simli: true \}\)/.test(x) && /o\.simli \? \{\s*requireOnCameraConsent: true \}/.test(x)
+    const portalDoor = stripComments(src("app/api/did/agents/session/route.ts")), embedDoor = stripComments(src("app/api/embed/session/route.ts")), turnDoor = stripComments(src("app/api/did/custom-llm/route.ts"))
+    check("MD2d P1-1 POSITIVE (RED AT BASE; read from source) both session doors re-ask the Simli backup AFTER its row with the on-camera requirement", doorAsks(portalDoor) && doorAsks(embedDoor))
+    check("MD2d P1-1 POSITIVE (RED AT BASE; read from source) the per-turn check asks it for a Simli face — the session's provider, the embed's face provider, or the relay's self-TTS leg — on both the portal and the embed path",
+      /const simliFace = portalSession\?\.provider === "simli" \|\| embedCtx\?\.metadata\?\.face_render_provider === "simli" \|\| body\.speech_leg === "self_tts"/.test(turnDoor)
+      && /simliFace \? \{ requireOnCameraConsent: true \}/.test(turnDoor) && /o\.simliFace \? \{ requireOnCameraConsent: true \}/.test(turnDoor))
+    check("MD2d P1-1 POSITIVE CONTROL the door finder rejects a door whose Simli confirm drops the flag", doorAsks(portalDoor) && !doorAsks(portalDoor.replace(/confirmAfterRow\(id, \{ simli: true \}\)/, "confirmAfterRow(id)")))
+
+    // ── P0-2: the photo gate judges the TENANT's face records; the photo action requires the session ────────────────────────
+    if (gateFn) {
+      const g = (m: MemClient, url: string) => run(() => gateFn(m, null, url, { speakerNamed: false, tenantId: T1 }))
+      const gw = pw(); withdrawOnCamera(gw)
+      const t1 = await g(gw, `${P5}?token=ANOTHER-signed`)
+      check("MD2d P0-2 NEGATIVE (RED AT BASE) no speaker named (the 'default' voice): a colleague's stored headshot whose owner WITHDREW is refused — judged against the TENANT's face records", t1?.ok === false, t1)
+      const t4 = await g(seam(pw(), { down: new Set(["agent_avatar_assets"]) }), P5)
+      check("MD2d P0-2 NEGATIVE (RED AT BASE) the tenant's face records unreadable REFUSES (fail closed), never passes", t4?.ok === false, t4)
+      const t2 = await g(pw(), `${P5}?token=ANOTHER-signed`)
+      check("MD2d P0-2 POSITIVE CONTROL the same headshot with its owner's consent standing is allowed", t2?.ok === true, t2)
+      const t3 = await g(gw, "https://media.example/a-stock-headshot.jpg")
+      check("MD2d P0-2 POSITIVE a photo that is nobody's face record here (a stock headshot) is not asked", t3?.ok === true, t3)
+    }
+    const avc = await load("app/actions/avatar-voice-catalog.ts")
+    const ctpv = fnOf(avc, "createTalkingPhotoVideo")
+    check("[load] app/actions/avatar-voice-catalog.ts createTalkingPhotoVideo (MD2d)", !!ctpv)
+    if (ctpv) {
+      const prevKey = process.env.DID_API_KEY
+      process.env.DID_API_KEY = "SIMULATED-did-key-md2d"
+      try {
+        pw(); G.__MD2.user = null
+        const f0 = G.__MD2.fetches.length
+        const a1 = await run(() => ctpv({ photoUrl: P7, script: "Hello there.", voiceId: "default" }))
+        check("MD2d P0-2 NEGATIVE (RED AT BASE) an anonymous call is refused before anything ('Sign in…') — nothing reaches D-ID",
+          a1?.success === false && /Sign in/.test(String(a1?.error)) && G.__MD2.fetches.length === f0, { a1, fetched: G.__MD2.fetches.slice(f0) })
+        const mA = pw(); withdrawOnCamera(mA); G.__MD2.user = { id: AGENT_USER }
+        const f1 = G.__MD2.fetches.length
+        const a2 = await run(() => ctpv({ photoUrl: `${P5}?token=PASTED`, script: "Hello there.", voiceId: "default" }))
+        check("MD2d P0-2 NEGATIVE (RED AT BASE) a signed-in agent animating a COLLEAGUE's withdrawn headshot in the 'default' voice is refused by the consent gate — nothing reaches D-ID",
+          a2?.success === false && /consent/i.test(String(a2?.error)) && G.__MD2.fetches.length === f1, { a2, fetched: G.__MD2.fetches.slice(f1) })
+      } finally { G.__MD2.user = null; if (prevKey === undefined) delete process.env.DID_API_KEY; else process.env.DID_API_KEY = prevKey }
+    }
+
+    // ── P0-1: /api/did/generate-video asks the gate for a body-supplied photo / video, and stamps the face it made ────────────
+    const gvRoute = stripComments(src("app/api/did/generate-video/route.ts"))
+    const gvGated = (x: string) => {
+      const gate = x.search(/requireConsentForVideoAvatarSource\(ownershipReader, \(speakerAgent\.data as \{ id\?: string \} \| null\)\?\.id \?\? null, String\(sourceUrl\), \{ speakerNamed: true, tenantId: auth\.brokerageId \?\? null \}\)/)
+      const claim = x.search(/\.neq\("status", "generating"\)/), paid = x.search(/runPaidEgress</)
+      return gate > 0 && claim > gate && paid > gate && /needs_consent: true, refused: "on_camera_consent_required"/.test(x)
+        && /\.eq\("user_id", speakerUserId\)\.eq\("brokerage_id", auth\.brokerageId \?\? ""\)\.maybeSingle\(\)/.test(x) && /if \(speakerAgent\.error\) return/.test(x)
+    }
+    const gvStamps = (x: string) => /provider_avatar_id: resolvedAvatarId \?\? null/.test(x) && /presenter_source: bareMediaUrl\(String\(sourceUrl\)\)/.test(x)
+      && /resolveLikenessOwnership\(ownershipReader, \{ actorId: String\(resolvedAvatarId\)/.test(x)
+    check("MD2d P0-1 POSITIVE (RED AT BASE; read from source) the route asks THE consent gate for a body photo / video against the SPEAKER's agent row (session tenant, error read) BEFORE the slot claim and the paid door, refusing 'needs_consent'", gvGated(gvRoute))
+    check("MD2d P0-1 POSITIVE (RED AT BASE; read from source) it judges the RESOLVED avatar (the caller's or the agent's default) and stamps the face on the project (provider_avatar_id, else presenter_source, bare)", gvStamps(gvRoute))
+    check("MD2d P0-1 POSITIVE CONTROL the finder rejects the route with the gate moved after the slot claim, and with the stamp removed",
+      gvGated(gvRoute) && !gvGated(gvRoute.replace(/\.neq\("status", "generating"\)/, "").replace(/(const \{ data: claimed)/, '.neq("status", "generating") $1').replace(/requireConsentForVideoAvatarSource\(ownershipReader/, "X(ownershipReader") + ' requireConsentForVideoAvatarSource(ownershipReader, (speakerAgent.data as { id?: string } | null)?.id ?? null, String(sourceUrl), { speakerNamed: true, tenantId: auth.brokerageId ?? null })')
+      && !gvStamps(gvRoute.replace(/presenter_source: bareMediaUrl\(String\(sourceUrl\)\)/, "")))
+    // The gate the route asks, DRIVEN as the route calls it (the speaker's own agent row, speakerNamed): withdrawn → refused 428.
+    if (gateFn) {
+      const gr = pw(); withdrawOnCamera(gr)
+      const r1 = await run(() => gateFn(gr, AG5, `${P5}?token=BODY`, { speakerNamed: true, tenantId: T1 }))
+      const r2 = await run(() => gateFn(pw(), AG5, `${P5}?token=BODY`, { speakerNamed: true, tenantId: T1 }))
+      const r3 = await run(() => gateFn(pw(), null, `${P5}?token=BODY`, { speakerNamed: true, tenantId: T1 }))
+      check("MD2d P0-1 NEGATIVE the route's call: the speaker's own withdrawn photo is refused 428; a speaker with no agent row in the tenant is refused — POSITIVE CONTROL: standing, allowed",
+        r1?.ok === false && r1?.refusal?.status === 428 && r3?.ok === false && r2?.ok === true, { r1: r1?.refusal?.status ?? r1, r2: r2?.ok, r3: r3?.ok })
+    }
+
+    // ── P1-2 (the teardown half): the withdrawal ends the sessions and renders of the D-ID avatars made from the footage ───────
+    if (withdrawConsent) {
+      const DA = "did-avatar-md2d-f5", LSD = "eeeeeeee-0000-4000-8000-0000000000d7", LSX = "eeeeeeee-0000-4000-8000-0000000000d8"
+      const RD = "bbbbbbbb-0000-4000-8000-0000000000d7", RN = "bbbbbbbb-0000-4000-8000-0000000000d8", RS = "bbbbbbbb-0000-4000-8000-0000000000d9", RX = "bbbbbbbb-0000-4000-8000-0000000000da"
+      const tw = (): MemClient => {
+        const m = pw({ renders: [
+          { id: RD, ...prow({ likenessId: DA }), render_status: "queued", used_voiceover: false, retry_count: 0 },
+          // P1-3: a legacy row of the owner naming a VOICE and no face — the old owner fallback skipped it.
+          { id: RN, brokerage_id: T1, agent_user_id: AG5U, composition_id: "AgentTalkingHeadReel", input_props: { ...reel, avatarVideoUrl: "https://media.example/legacy-f5.mp4", narrationVoiceId: STOCK }, used_did_avatar: true, used_voiceover: false, render_status: "queued", retry_count: 0 },
+          // An AI stock presenter's face is never the owner's — not cancelled.
+          { id: RS, brokerage_id: T1, agent_user_id: AG5U, composition_id: "AgentTalkingHeadReel", input_props: { ...reel, avatarVideoUrl: "https://media.example/stock-f5.mp4", presenter: { mode: "ai_stock", faceId: "public_stock_face" } }, used_did_avatar: true, used_voiceover: false, render_status: "queued", retry_count: 0 },
+          // P2-1: a COLLEAGUE's render whose clip recorded the same photo url — not the withdrawing agent's to cancel.
+          { id: RX, brokerage_id: T1, agent_user_id: AGENT_USER, composition_id: "AgentTalkingHeadReel", input_props: { ...reel, avatarVideoUrl: "https://media.example/colleague.mp4", likenessSource: P5 }, used_did_avatar: true, used_voiceover: false, render_status: "queued", retry_count: 0 },
+        ] })
+        m.tables.agent_voice_profiles.push({ id: "vp-f5", agent_id: AG5, brokerage_id: T1, elevenlabs_voice_id: null, training_status: "ready", is_default: true, did_avatar_id: DA })
+        m.tables.live_agent_sessions.push(session(LSD, AG5, { likeness_id: DA }), session(LSX, AGENT, { likeness_id: FACE }))
+        return m
+      }
+      const ctxD = { userId: AG5U, actorUserId: AG5U, agentId: AG5, brokerageId: T1, userType: "agent", isImpersonating: false, impersonatorUserId: null, readOnly: false }
+      const mT = tw()
+      G.__MD2.mem = mT; G.__MD2.write = ctxD
+      let wT: any
+      try { wT = await run(() => withdrawConsent()) } finally { G.__MD2.write = null }
+      check("MD2d P1-2 NEGATIVE (RED AT BASE) the withdrawal ENDS the open session showing the agent's D-ID avatar (made from their footage) and cancels its queued render — a colleague's session untouched",
+        wT?.ok === true && ls(mT, LSD)?.status === "ended" && rr(mT, RD)?.render_status === "cancelled" && ls(mT, LSX)?.status === "active", { wT: JSON.stringify(wT).slice(0, 300), LSD: ls(mT, LSD)?.status, RD: rr(mT, RD)?.render_status, LSX: ls(mT, LSX)?.status })
+      check("MD2d P1-3 NEGATIVE (RED AT BASE) it cancels the owner's legacy render that names a narration voice and no face", rr(mT, RN)?.render_status === "cancelled", rr(mT, RN)?.render_status)
+      check("MD2d P2-1 NEGATIVE (RED AT BASE) a COLLEAGUE's render whose clip recorded the same photo url is NOT cancelled (the photo matches the owner's renders only)", rr(mT, RX)?.render_status === "queued", rr(mT, RX)?.render_status)
+      check("MD2d P1-3 POSITIVE CONTROL an AI stock presenter render of the owner is not cancelled (its face is nobody's)", rr(mT, RS)?.render_status === "queued", rr(mT, RS)?.render_status)
+    }
+    {
+      const regD = await load("lib/remotion/registry.ts")
+      const cancelD = fnOf(regD, "cancelQueuedRendersForLikeness")
+      if (cancelD) {
+        const RN2 = "bbbbbbbb-0000-4000-8000-0000000000db"
+        const mk = () => world({ renders: [{ id: RN2, brokerage_id: T1, agent_user_id: AGENT_USER, composition_id: "AgentTalkingHeadReel", input_props: { ...reel, avatarVideoUrl: "https://media.example/legacy-twin.mp4", narrationVoiceId: STOCK }, used_did_avatar: true, used_voiceover: false, render_status: "queued", retry_count: 0 }] })
+        const mq = mk()
+        await run(() => cancelD(mq, { brokerageId: T1, ownerUserIds: [AGENT_USER], likenessIds: [FACE_2], revokedByUserId: AGENT_USER, reason: "probe" }))
+        check("MD2d P1-3 POSITIVE CONTROL a TWIN withdrawal (one face, not every face) still leaves a legacy row naming a voice alone — everyFaceOfOwners is the on-camera withdrawal's, not a widening of every cancel",
+          rr(mq, RN2)?.render_status === "queued", rr(mq, RN2)?.render_status)
+      }
+    }
+
+    // ── P2-2: bareMediaUrl keeps the params that NAME the media, drops only the signing ones ──────────────────────────────────
+    {
+      const geoD = await load("lib/remotion/composition-geometry.ts")
+      const b = (u: string) => geoD?.bareMediaUrl?.(u)
+      check("MD2d P2-2 NEGATIVE (RED AT BASE) two photos told apart only by their query (?id=A, ?id=B) stay DISTINCT", b("https://cdn.example/photo?id=A") !== b("https://cdn.example/photo?id=B"), [b("https://cdn.example/photo?id=A"), b("https://cdn.example/photo?id=B")])
+      check("MD2d P2-2 POSITIVE the signing params (token, X-Amz-*, Expires, Signature, sig…) are dropped, the naming ones kept in a stable order",
+        b("https://cdn.example/photo?id=A&token=1") === b("https://cdn.example/photo?X-Amz-Signature=z&id=A&Expires=9") && b("https://cdn.example/p?b=2&a=1") === b("https://cdn.example/p?a=1&b=2") && b("https://cdn.example/p?a=1") === "https://cdn.example/p?a=1",
+        [b("https://cdn.example/photo?id=A&token=1"), b("https://cdn.example/photo?X-Amz-Signature=z&id=A&Expires=9")])
+      check("MD2d P2-2 POSITIVE CONTROL a signed url still compares bare to its unsigned self (the MD2c match is kept)", b(`${P5}?token=SIMULATED-signed`) === P5 && b(`${P5}#frag`) === P5, b(`${P5}?token=SIMULATED-signed`))
+    }
+
+    // ── P2-3: the withdraw control for an agent with no twin (a profile-photo presenter) ──────────────────────────────────────
+    {
+      const panelD = stripComments(src("app/dashboard/settings/twin-studio/components/twin-grant-panel.tsx"))
+      const clientD = stripComments(src("app/dashboard/settings/twin-studio/twin-studio-client.tsx"))
+      const studioD = stripComments(src("app/actions/twin-studio.ts"))
+      const standalone = (p: string, c: string) => /export function OnCameraConsentStandalone\(/.test(p) && /<OnCameraConsentControl faceConsent=/.test(p.slice(p.indexOf("export function OnCameraConsentStandalone(")))
+        && /twins\.length === 0 \? \([\s\S]{0,200}<OnCameraConsentStandalone onCamera=\{onCamera\} \/>/.test(c)
+      check("MD2d P2-3 POSITIVE (RED AT BASE; read from source) with NO twin card, Twin Studio still offers the on-camera Withdraw (OnCameraConsentStandalone, fed by listMyTwins' onCamera)",
+        standalone(panelD, clientD) && /onCamera\?: \{ state: "verified" \| "withdrawn" \| "missing" \| "unknown"/.test(studioD) && /readOnCameraConsent\(/.test(studioD.slice(studioD.indexOf("export async function listMyTwins("))))
+      check("MD2d P2-3 POSITIVE CONTROL the finder rejects a client that renders the empty state without it", !standalone(panelD, clientD.replace(/<OnCameraConsentStandalone onCamera=\{onCamera\} \/>/, "")))
+      check("MD2d P1-2 POSITIVE (RED AT BASE; read from source) the confirmation says the avatars made from the photos stop too — and no longer that they 'keep their own grant' (the UI never claims less or more than the code)",
+        /avatars made from/.test(panelD) && !/keep(s)? (its|their) own grant/.test(panelD) && /avatars made from them/.test(studioD) && !/keeps its own grant/.test(studioD))
+    }
+
+    // ── P2-4: the verify route answers a withdrawn consent as withdrawn ───────────────────────────────────────────────────────
+    {
+      const vr = await load("app/api/did/consent/verify/route.ts")
+      const POSTv = fnOf(vr, "POST")
+      check("[load] app/api/did/consent/verify/route.ts POST (MD2d)", !!POSTv)
+      if (POSTv) {
+        const verify = async (m: MemClient) => {
+          G.__MD2.mem = m; G.__MD2.user = { id: AG5U }
+          try {
+            const res = await run(() => POSTv({ json: async () => ({ consent_id: "SIMULATED-did-consent-f5", source_url: "https://media.example/consent-f5.mp4" }) }))
+            return { status: res?.status, body: res && typeof res.json === "function" ? await res.json().catch(() => null) : res }
+          } finally { G.__MD2.user = null }
+        }
+        const v1m = pw(); withdrawOnCamera(v1m)
+        const v1 = await verify(v1m)
+        check("MD2d P2-4 NEGATIVE (RED AT BASE) a replayed consent_id of a WITHDRAWN consent is answered withdrawn (409), never 'verified' — and nothing re-verifies it",
+          v1.status === 409 && v1.body?.status === "withdrawn" && !!(v1m.tables.agent_did_consents ?? []).find((r) => r.id === "dc-f5")?.revoked_at, v1)
+        const v3 = await verify(seam(pw(), { down: new Set(["agent_did_consents"]) }))
+        check("MD2d P2-4 NEGATIVE (RED AT BASE) the consent read refused is 503 — never 'not found', never 'verified'", v3.status === 503 && v3.body?.status !== "verified", v3)
+        const v2 = await verify(pw())
+        check("MD2d P2-4 POSITIVE CONTROL a standing verified consent is still answered verified (idempotent)", v2.status === 200 && v2.body?.status === "verified", v2)
+      }
+    }
+
+    // ── P2-5: a refused presenter read answers no face (never the profile photo), and its callers hold ────────────────────────
+    {
+      const pm = await load("lib/video/presenter-media.ts")
+      const rap = fnOf(pm, "resolveAgentPresenterMedia")
+      check("[load] lib/video/presenter-media.ts resolveAgentPresenterMedia (MD2d)", !!rap)
+      if (rap) {
+        const q1 = await run(() => rap({ agentUserId: AGENT4_USER, brokerageId: T1 }, seam(world(), { down: new Set(["agent_avatar_assets"]) })))
+        check("MD2d P2-5 NEGATIVE (RED AT BASE) the avatar-asset read refused answers NO face (canRender false, unreadable said) — never the profile's avatar in the default twin's place",
+          q1?.canRender === false && !q1?.actorId && !q1?.avatarImageUrl && typeof q1?.unreadable === "string" && q1.unreadable.length > 0, q1)
+        const q2 = await run(() => rap({ agentUserId: AGENT4_USER, brokerageId: T1 }, world()))
+        check("MD2d P2-5 POSITIVE CONTROL the reads answering, the profile's avatar is that agent's presenter (canRender)", q2?.canRender === true && q2?.actorId === FACE_P && !q2?.unreadable, q2)
+      }
+      const cron = stripComments(src("app/api/cron/director-reel-render/route.ts"))
+      const cronHolds = (x: string) => {
+        const hold = x.search(/result: "held_presenter_unreadable"/), park = x.search(/awaiting_presenter_setup/)
+        return hold > 0 && park > hold && /\.update\(\{ status: "queued", updated_at: new Date\(\)\.toISOString\(\) \}\)\.eq\("id", row\.id\)\.eq\("status", "generating"\)\.select\("id"\)/.test(x)
+      }
+      check("MD2d P2-5 POSITIVE (RED AT BASE; read from source) the director's reel cron HANDS BACK the claim (generating → queued, counted) on a refused presenter read — before it would park the reel as 'finish your avatar' and notify",
+        cronHolds(cron))
+      check("MD2d P2-5 POSITIVE CONTROL the finder rejects the cron with the hand-back removed", !cronHolds(cron.replace(/result: "held_presenter_unreadable"/, "")))
+      const subm = stripComments(src("lib/video/avatar-track-submit.ts")), stg = stripComments(src("lib/video/video-staging.ts"))
+      check("MD2d P2-5 POSITIVE (RED AT BASE; read from source) the avatar-track submit and the Studio staging say a refused read as one — never 'no avatar' / 'no twin on file'",
+        /if \(presenter\.unreadable\) return \{ submitted: false, reason: `the agent's presenter could not be read/.test(subm) && /your twin could not be checked right now/.test(stg))
+    }
+
+    // ── P2-6: a replaced headshot is refused with a true reason ───────────────────────────────────────────────────────────────
+    if (refusal) {
+      const e1 = await run(() => refusal(pw({ newDefault: true, dropOld: true }), prow({ likenessSource: P5 })))
+      check("MD2d P2-6 NEGATIVE (RED AT BASE) a clip whose photo is no longer a face record of the agent says WHY truly (removed, or the profile photo replaced) — not 'no longer one of the agent's avatars'",
+        e1?.terminal === true && /no longer one of the agent's face records/.test(String(e1?.reason)) && /replaced/.test(String(e1?.reason)) && !/no longer one of the agent's avatars/.test(String(e1?.reason)), e1)
+      const e2 = await run(() => refusal(pw({ newDefault: true }), prow({ likenessSource: P5 })))
+      check("MD2d P2-6 POSITIVE CONTROL the photo still a face record renders (null)", e2 === null, e2)
+    }
   }
 
   section("no network, no provider")
@@ -1212,8 +1454,9 @@ async function main() {
     on-camera consent is withdrawn by its owner (withdrawMyOnCameraConsent) into revoked_at / revoked_by_user_id, columns m1597
     adds — applied live 2026-12-23 (ledger 20261223180125). The in-memory table holds them (the after-apply world); 42703 / PGRST204 from the seam is the
     before-apply world. Not simulated: the live CHECK and index m1597 adds (proved in one rolled-back live block instead), and
-    D-ID's own copy of the consent (account-side, never deleted here — the answer says so). A D-ID avatar already minted from the
-    photo is governed by its twin grant, not this consent, so its renders are not cancelled by this press.
+    D-ID's own copy of the consent (account-side, never deleted here — the answer says so). Since MD2d (P1-2) a D-ID avatar minted
+    from the agent's footage is stopped by this withdrawal too: resolveLikenessOwnership reads the consent for every avatar
+    recorded for an agent, and the press cancels its renders and ends its sessions.
   · The portal door still counts the session in usage_logs (logMediaUsage) before the row is written and re-asked; a refused mint
     leaves that one count. No money moves there; the vendor minutes are booked only by a close that closed a row (§E).
   · No D-ID or Simli session-close API is verified for this repo (P2-6): an ended row stops the browser at its next status poll and
