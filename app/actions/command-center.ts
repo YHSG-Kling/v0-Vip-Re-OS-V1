@@ -757,6 +757,67 @@ export async function recordMachineGrantAction(input: { purposes: string[]; chan
   return { ok: true, grantId: grant.id, digest }
 }
 
+/**
+ * ADD VOICE DROPS TO THE STANDING POLICY (lane TR5) — one explicit action for a tenant whose routine grant was signed before voice
+ * drops joined it; nothing widens silently. Same signer question as recording; it records a NEW grant (same clients, cap and end
+ * date, plus voice drop, `supersedes` signed) and revokes the old one in ONE settings write, each with its receipt naming both ids.
+ * Today's releases under the old grant count against the new one's cap (supersededChainIds).
+ */
+export async function addVoiceDropsToStandingPolicyAction(grantId: string): Promise<{ ok: true; grantId: string; supersededGrantId: string } | { ok: false; error: string }> {
+  const actor = await requireSessionSeat()
+  if ("error" in actor) return { ok: false, error: actor.error }
+  const svc = createServiceClient()
+  const authority = await import("@/lib/kernel/approval-authority")
+  const signer = await authority.machineGrantSignerPermitted(svc, actor.brokerageId, actor.userId)
+  if (!signer.ok) return { ok: false, error: `Not recorded — ${signer.reason}.` }
+  const { data: br, error: brErr } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", actor.brokerageId).maybeSingle()
+  if (brErr) return { ok: false, error: "Not recorded — the AI ISA's identity could not be read." }
+  const machineUserId = (br as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id ?? null
+  if (!machineUserId) return { ok: false, error: "Not recorded — this brokerage's AI ISA identity is not set up." }
+  if (machineUserId === actor.userId) return { ok: false, error: "Not recorded — the AI ISA cannot grant itself anything." }
+  const now = new Date()
+  const { data: st, error: stErr } = await svc.from("brokerage_settings").select("settings").eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (stErr) return { ok: false, error: "Not recorded — the brokerage's settings could not be read." }
+  const grants = authority.parseMachineGrants((st as { settings?: unknown } | null)?.settings)
+  const old = authority.voiceDropUpgradeCandidate(grants, now)
+  if (!old || old.id !== grantId) return { ok: false, error: "Not recorded — that grant is no longer the one to extend. Reload and look again." }
+  const { digest: oldDigest, revoked_at: _r, revoked_by: _b, revoke_reason: _w, ...oldSigned } = old
+  // Never re-sign terms that were changed after signing.
+  if ((await authority.machineGrantDigest(oldSigned)) !== oldDigest) return { ok: false, error: "Not recorded — that grant's stored terms no longer match what was signed. Revoke it and record a new one." }
+  const v = authority.validateMachineGrantClass({ machine: "ai_isa", purposes: old.purposes, channels: [...old.channels, "voice_drop"], audiences: old.audiences, max_per_day: old.max_per_day, effective_from: now.toISOString(), expires_at: old.expires_at }, now)
+  if (!v.ok) return { ok: false, error: `Not recorded — ${v.errors.join("; ")}.` }
+  const body = { id: crypto.randomUUID(), revision: grants.length + 1, ...v.value, machine_user_id: machineUserId, consent_rule: authority.MACHINE_GRANT_CONSENT_RULE, signed_by: actor.userId, signer_user_type: actor.role, signed_at: now.toISOString(), supersedes: old.id }
+  const digest = await authority.machineGrantDigest(body)
+  const grant = { ...body, digest }
+  const why = "replaced by a grant that adds voice drops"
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const receipt = { brokerageId: actor.brokerageId, actor: { type: "user" as const, userId: actor.userId }, subject: { type: "brokerage" as const, id: actor.brokerageId }, riskClass: "COMMUNICATION" as const, reasonCode: "HUMAN_REQUESTED" as const }
+  const write = async () => {
+    const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+    const key = authority.PUBLICATION_APPROVAL_POLICY_KEY
+    let replaced = false
+    const w = await mergeBrokerageSettings(svc, actor.brokerageId, (cur: Record<string, unknown>) => {
+      const pa = cur[key] && typeof cur[key] === "object" && !Array.isArray(cur[key]) ? (cur[key] as Record<string, unknown>) : {}
+      const list = Array.isArray(pa[authority.MACHINE_GRANTS_KEY]) ? (pa[authority.MACHINE_GRANTS_KEY] as Array<Record<string, unknown>>) : []
+      replaced = list.some((g) => g?.id === old.id && !g.revoked_at)
+      if (!replaced) return {}
+      return { [key]: { ...pa, [authority.MACHINE_GRANTS_KEY]: [...list.map((g) => (g?.id === old.id ? { ...g, revoked_at: now.toISOString(), revoked_by: actor.userId, revoke_reason: why } : g)), grant] } }
+    }, { policy: { type: "user", userId: actor.userId, reason: "voice drops added to the AI ISA's standing grant" } })
+    if (!w.ok) return { success: false, error: `Not recorded — ${w.error}` }
+    return replaced ? { success: true } : { success: false, error: "Not recorded — that grant was already replaced or revoked." }
+  }
+  const out = await ledgerSessionAction({
+    ...receipt, action: authority.MACHINE_GRANT_ACTIONS.record,
+    detail: { grant_id: grant.id, digest, revision: grant.revision, class: v.value, machine_user_id: machineUserId, supersedes: old.id },
+  }, () => ledgerSessionAction({
+    ...receipt, action: authority.MACHINE_GRANT_ACTIONS.revoke,
+    detail: { grant_id: old.id, superseded_by: grant.id, reason: why },
+  }, write))
+  if (!("success" in out) || !out.success) return { ok: false, error: ("error" in out && out.error) || "Not recorded." }
+  revalidatePath("/dashboard/admin/command-center")
+  return { ok: true, grantId: grant.id, supersededGrantId: old.id }
+}
+
 /** Revoke a standing grant for the AI ISA — by a person who holds a brokerage approver seat, with a reason; ledgered. */
 export async function revokeMachineGrantAction(grantId: string, reason: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const why = String(reason ?? "").trim()

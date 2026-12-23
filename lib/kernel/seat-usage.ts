@@ -124,6 +124,24 @@ export function holdsWorkingSeatStatus(u: { status?: string | null; deleted_at?:
 }
 
 /**
+ * THE SEAT A SEND IS ATTRIBUTED TO, when it must not leave at all (owner rulings 25 and 27): the named person, else the contact's
+ * own agent's. Null = it may go. An inactive seat refuses (never the brokerage line); an unread seat refuses. A person with no seat
+ * in this tenant (platform staff) has no line here. Read-only. Asked by the voice drop at send and by the AI ISA's release facts.
+ */
+export async function sendingSeatRefusal(svc: Svc, input: { brokerageId: string; agentId?: string | null; agentUserId?: string | null }): Promise<string | null> {
+  let userId = input.agentUserId ?? null
+  if (!userId && input.agentId) {
+    const { data, error } = await svc.from("agents").select("user_id").eq("id", input.agentId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (error) return `seat_unreadable: ${error.message}`
+    userId = (data?.user_id as string | null) ?? null
+  }
+  if (!userId) return null
+  const { data: seat, error } = await svc.from("users").select("brokerage_id, status, deleted_at").eq("id", userId).maybeSingle()
+  if (error) return `seat_unreadable: ${error.message}`
+  return seat?.brokerage_id === input.brokerageId && !holdsWorkingSeatStatus(seat) ? "seat_inactive: this seat is not active, so nothing was sent or dialed" : null
+}
+
+/**
  * Resolve a brokerage's seat usage. Never throws — a read failure returns zeroes
  * rather than a misleading number, and the caller renders an honest empty state.
  */
