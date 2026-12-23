@@ -16,11 +16,16 @@
  *   §I POST /api/did/agents/session (driven) and app/api/embed/session/route.ts (read from source): re-asked after the row
  *   §J the four explainer compositions mount the burned-in line (composed + read) and the director carries the presenter
  *   §K the social version (action + studio UI) and the session-ended reader in the three players
+ *   §L MD2b (the review of the above): a photo / video presenter is asked ITS grant at the render door and every answer that
+ *      cannot change is terminal (P1-1); an in-flight stock clip is judged on the stock face (P2-1); a check that could not run
+ *      stays retryable (P2-2); the cancel reads each state, every page (P2-3); the withdrawal says what its teardown did
+ *      (P2-4, withdrawMyTwinGrant driven); the five avatar compositions burn the presenter line in, composed (P2-5)
  * SIMULATED AND COUNTED: the D-ID agent and its client key, every fetch (Simli's readiness probe reaches a stub that throws),
  * the vendor ledger, the media-usage counter. No live database, no provider call, nothing sent, nothing charged.
  *
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-md2-guard.ts
  * Red at base:  swap the product files for 1737a8a5f's (git show 1737a8a5f:<file> > <file>), run, restore from the commit.
+ *               §L (MD2b): the same against e04bc108d, the MD2 commit the review read.
  */
 import { registerHooks } from "node:module"
 import { readFileSync, existsSync, statSync } from "node:fs"
@@ -41,7 +46,7 @@ const src = (f: string): string => { const p = join(ROOT, f); return existsSync(
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__MD2 = { mem: null as MemClient | null, user: null as Row | null, ensure: 0, clientKey: 0, onKey: null as null | (() => void), vendor: [] as any[], media: 0, fetches: [] as string[], frame: 0, config: { width: 1080, height: 1920, fps: 30, durationInFrames: 900 } }
+G.__MD2 = { write: null as Row | null, mem: null as MemClient | null, user: null as Row | null, ensure: 0, clientKey: 0, onKey: null as null | (() => void), vendor: [] as any[], media: 0, fetches: [] as string[], frame: 0, config: { width: 1080, height: 1920, fps: 30, durationInFrames: 900 } }
 const S = "globalThis.__MD2"
 const REPLACE: Record<string, string> = {
   "lib/supabase/service.ts": `export function createServiceClient(){ return ${S}.mem }`,
@@ -58,11 +63,19 @@ const OVERRIDE: Record<string, string> = {
     export async function issueClientKey(){ ${S}.clientKey++; if (${S}.onKey) await ${S}.onKey(); return { ok: true, clientKey: 'SIMULATED-client-key' } }`,
   "lib/usage/check-cap.ts": "export async function checkUsageCap(){ return { allowed: true } }",
   "lib/usage/log-media-usage.ts": `export async function logMediaUsage(){ ${S}.media++; return }`,
+  // §L THE SESSION SEAM for withdrawMyTwinGrant: the tenant, the person and the seat come from here — never from an argument.
+  "lib/platform/acting-context.ts": `export async function resolveWriteContextForTenant(){ const w = ${S}.write; return w ? { ok: true, ...w } : { ok: false, error: 'Not authenticated' } }
+    export async function resolveActingContext(){ const w = ${S}.write; return w ? { ok: true, readOnly: false, ...w } : { ok: false, error: 'Not authenticated' } }`,
+  // No ElevenLabs deletion call is wired here (the provider step is owner-held — a task, never a claimed deletion).
+  "lib/providers/elevenlabs/client.ts": "export function elevenLabsVoiceDeleter(){ return null }",
 }
 // The composition runtime for §J: a `remotion` whose hooks read the frame this proof sets (the same shape test:wave159-md uses).
 const REMOTION = `
   import React from "react"
-  export const useCurrentFrame = () => ${S}.frame
+  // A Sequence's children see ITS clock (frame − the sequence's absolute start), as in Remotion — §L composes a card whose
+  // presenter line is mounted inside the CTA Sequence.
+  const SeqCtx = React.createContext(0)
+  export const useCurrentFrame = () => ${S}.frame - React.useContext(SeqCtx)
   export const useVideoConfig = () => ${S}.config
   export function interpolate(x, input, output, o = {}) {
     const a = input[0], b = input[input.length - 1], c = output[0], d = output[output.length - 1]
@@ -74,7 +87,7 @@ const REMOTION = `
   export const spring = () => 1
   export const Easing = { bezier: () => (t) => t, inOut: (f) => f, out: (f) => f, in: (f) => f, ease: (t) => t, cubic: (t) => t, linear: (t) => t, quad: (t) => t, sin: (t) => t, exp: (t) => t, back: () => (t) => t, elastic: () => (t) => t, bounce: (t) => t, circle: (t) => t, poly: () => (t) => t }
   export const AbsoluteFill = ({ children, style }) => React.createElement("div", { "data-layer": "fill", style }, children)
-  export const Sequence = ({ from = 0, durationInFrames = Infinity, children }) => (${S}.frame >= from && ${S}.frame < from + durationInFrames ? React.createElement("section", { "data-seq": from }, children) : null)
+  export const Sequence = ({ from = 0, durationInFrames = Infinity, children }) => { const at = React.useContext(SeqCtx) + from; return ${S}.frame >= at && ${S}.frame < at + durationInFrames ? React.createElement(SeqCtx.Provider, { value: at }, React.createElement("section", { "data-seq": from }, children)) : null }
   export const Series = ({ children }) => React.createElement(React.Fragment, null, children)
   Series.Sequence = ({ children }) => React.createElement(React.Fragment, null, children)
   export const Loop = ({ children }) => React.createElement(React.Fragment, null, children)
@@ -613,6 +626,211 @@ async function main() {
       !!read && read({ ok: true, ended: true, endedReason: "likeness_withdrawn" })?.reason === "likeness_withdrawn" && read({ ok: true }) === null && read(null) === null && read({ ended: "yes" }) === null)
   }
 
+  // ═══ §L ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§L MD2b — the review of MD2: a photo presenter's own grant, the stock face, a retryable check, every page, the teardown said, five frames")
+  {
+    const AGENT5 = "cccccccc-0000-4000-8000-0000000000d5", AGENT5_USER = "aaaaaaaa-0000-4000-8000-0000000000d5"
+    const AGENT6 = "cccccccc-0000-4000-8000-0000000000d6", AGENT6_USER = "aaaaaaaa-0000-4000-8000-0000000000d6"
+    const GONE_USER = "aaaaaaaa-0000-4000-8000-0000000000ff"
+    const TWIN_5 = "dddddddd-0000-4000-8000-0000000000d5", CLONE_5 = "clone-voice-md2-0005", PHOTO_5 = "https://media.example/agent-five-photo.jpg"
+    // AGENT5's presenter is a PHOTO twin: a ready asset with a source photo and NO D-ID avatar id (resolveAgentPresenterMedia →
+    // actorId null, avatarImageUrl = the photo — the case lib/video/presenter-media.ts calls renderable). AGENT6 has no avatar.
+    const photoWorld = (o: { voiceRevoked?: boolean; didConsent?: boolean; active?: boolean } = {}): MemClient => {
+      const m = world({ consents: [consent({ id: "fg-1", face: FACE }), consent({ id: "pv-5", agent: AGENT5, user: AGENT5_USER, voice: CLONE_5, revokedAt: o.voiceRevoked ? at(-1) : null })] })
+      m.tables.users.push({ id: AGENT5_USER, brokerage_id: T1, user_type: "agent", first_name: "Photo", last_name: "Agent" }, { id: AGENT6_USER, brokerage_id: T1, user_type: "agent", first_name: "Bare", last_name: "Agent" })
+      m.tables.agents.push({ id: AGENT5, user_id: AGENT5_USER, brokerage_id: T1, voice_id: null, is_active: o.active ?? true }, { id: AGENT6, user_id: AGENT6_USER, brokerage_id: T1, voice_id: null, is_active: true })
+      m.tables.agent_avatar_assets.push({ id: TWIN_5, agent_id: AGENT5, brokerage_id: T1, did_avatar_id: null, simli_face_id: null, voice_id: CLONE_5, status: "ready", approval_status: "approved", is_default: true, label: "Photo twin", personality: null, greeting: null, avatar_url: PHOTO_5, source_url: `${PHOTO_5}?token=SIMULATED-signed` })
+      if (o.didConsent !== false) m.tables.agent_did_consents.push({ id: "dc-5", agent_id: AGENT5, did_consent_id: "SIMULATED-did-consent-5", consent_text: "SIMULATED", status: "verified", verified_at: at(-60), language: "en", source_url: null })
+      return m
+    }
+    const prow = (props: Row, o: Row = {}) => ({ brokerage_id: T1, agent_user_id: AGENT5_USER, composition_id: "AgentTalkingHeadReel", input_props: { avatarVideoUrl: "https://media.example/photo-clip-md2b.mp4", ...props }, used_did_avatar: true, ...o })
+    const row = (props: Row, o: Row = {}) => ({ brokerage_id: T1, agent_user_id: AGENT_USER, composition_id: "AgentTalkingHeadReel", input_props: props, used_did_avatar: true, ...o })
+    if (refusal) {
+      // ── P1-1: the photo presenter ───────────────────────────────────────────────────────────────────────────────────────
+      const l1 = await run(() => refusal(photoWorld(), prow({})))
+      check("MD2b P1-1 POSITIVE (RED AT BASE) a PHOTO presenter (no D-ID avatar id) with an intact grant — verified on-camera consent, its twin's consent standing — RENDERS (null)",
+        l1 === null, l1)
+      const l2 = await run(() => refusal(photoWorld({ voiceRevoked: true }), prow({})))
+      check("MD2b P1-1 NEGATIVE (RED AT BASE) the same photo twin after its owner WITHDREW the twin's grant is refused TERMINALLY, saying so",
+        l2?.terminal === true && /withdr/i.test(String(l2?.reason)), l2)
+      const l2b = await run(() => refusal(photoWorld({ voiceRevoked: true }), prow({ narrationVoiceId: STOCK })))
+      check("MD2b P1-1 NEGATIVE (RED AT BASE) …even when the clip speaks in a stock voice: the FACE is refused (the twin is one twin), not only its voice",
+        l2b?.terminal === true && /face/i.test(String(l2b?.reason)) && /withdr/i.test(String(l2b?.reason)), l2b)
+      const l3 = await run(() => refusal(photoWorld({ didConsent: false }), prow({})))
+      check("MD2b P1-1 NEGATIVE (RED AT BASE) a photo presenter with NO verified on-camera consent is refused terminally by the gate the D-ID submit asked (requireConsentForVideoAvatarSource), naming what to do",
+        l3?.terminal === true && /on-camera consent/i.test(String(l3?.reason)) && /Twin Studio/.test(String(l3?.reason)), l3)
+      const l3b = await run(() => refusal(seam(photoWorld({ didConsent: false }), { down: new Set(["agent_did_consents"]) }), prow({})))
+      check("MD2b P1-1 NEGATIVE (fail closed) an on-camera consent that cannot be READ holds the render (retryable) — the gate's refusal is not taken as an answer",
+        l3b?.terminal === false && /could not be checked/.test(String(l3b?.reason)), l3b)
+      const l4 = await run(() => refusal(photoWorld(), prow({}, { agent_user_id: null })))
+      check("MD2b P1-1 NEGATIVE (RED AT BASE) an avatar render naming no face AND no agent is refused TERMINALLY with what to do — never held to cycle forever",
+        l4?.terminal === true && /no face and no agent/.test(String(l4?.reason)) && /Twin Studio/.test(String(l4?.reason)), l4)
+      const l5 = await run(() => refusal(photoWorld({ active: false }), prow({})))
+      check("MD2b P1-1 NEGATIVE (RED AT BASE) a photo presenter whose agent LEFT is refused terminally (an agent who left takes their face)",
+        l5?.terminal === true && /no longer active/.test(String(l5?.reason)), l5)
+      const l6 = await run(() => refusal(photoWorld(), prow({}, { agent_user_id: AGENT6_USER })))
+      const l7 = await run(() => refusal(photoWorld(), prow({}, { agent_user_id: GONE_USER })))
+      check("MD2b P1-1 NEGATIVE (RED AT BASE) an agent with no avatar at all, and an agent no longer on the account, are refused terminally — each saying what to do",
+        l6?.terminal === true && /no avatar set up/.test(String(l6?.reason)) && /Twin Studio/.test(String(l6?.reason)) && l7?.terminal === true && /no longer on this account/.test(String(l7?.reason)), { l6, l7 })
+      const l8 = await run(() => refusal(seam(photoWorld(), { down: new Set(["agents"]) }), prow({})))
+      const l8b = await run(() => refusal(seam(photoWorld(), { down: new Set(["agent_avatar_assets"]) }), prow({}, { agent_user_id: AGENT6_USER })))
+      check("MD2b P1-1 NEGATIVE (fail closed) the agent's record, or their avatar records, unreadable → HELD (retryable), never terminal and never rendered",
+        l8?.terminal === false && l8b?.terminal === false, { l8, l8b })
+      const l9 = await run(() => refusal(world(), row({ avatarVideoUrl: "https://media.example/legacy.mp4" })))
+      const l9b = await run(() => refusal(world({ consents: [consent({ id: "fg-1", face: FACE, revokedAt: at(-1) })] }), row({ avatarVideoUrl: "https://media.example/legacy.mp4" })))
+      check("MD2b P1-1 POSITIVE CONTROL an agent whose presenter IS a D-ID avatar id is still judged through resolveLikenessOwnership: intact renders, withdrawn refused",
+        l9 === null && l9b?.terminal === true, { l9, l9b })
+    }
+
+    // ── P2-1 / P2-2 / P2-5(a): the orchestrator stamps the presenter, and a check that could not run stays retryable ──────────
+    if (enqueue && refusal) {
+      const staged = (): Row => ({ id: STAGED, brokerage_id: T1, composition_id: "ListingSectionReel", agent_user_id: AGENT_USER, entity_type: "listing_presentation", entity_id: PRES, render_status: "queued", used_did_avatar: false, used_voiceover: false,
+        input_props: { title: "Your home's value", bullets: ["Three nearby sales"], agentName: "Sample Agent", brand: { primaryColor: "#1f4e79", accentColor: "#d4a017", brokerageName: "Harbor Homes (sample)" } }, living_kind: null, facts_key: null, facts: null })
+      const project = (face: string | null, vmeta: Row = {}): Row => ({ id: PROJ, brokerage_id: T1, agent_id: AGENT, video_url: "https://media.example/did-clip-md2b.mp4", provider_metadata: { target_composition_id: "ListingSectionReel", target_render_id: STAGED },
+        video_metadata: vmeta, provider_avatar_id: face, provider_voice_id: face ? STOCK : null, video_type: "presentation_chapter", duration_seconds: 12 })
+      const revoked = () => [consent({ id: "fg-1", face: FACE, revokedAt: at(-1) })]
+      const sW = world({ consents: revoked(), renders: [staged()], extra: { ai_video_projects: [project(null, { presenter: { mode: "ai_stock" } })] } })
+      const p1 = await run(() => enqueue(PROJ, sW))
+      const sp = rr(sW, STAGED)
+      const d1 = await run(() => refusal(sW, sp ?? {}))
+      check("MD2b P2-1 POSITIVE (RED AT BASE) an IN-FLIGHT director STOCK clip (no face recorded, commissioned ai_stock) is staged as the stock presenter and the door admits it — the agent's withdrawn twin is not asked",
+        p1?.ok === true && sp?.input_props?.presenter?.mode === "ai_stock" && d1 === null, { p1, presenter: sp?.input_props?.presenter, d1 })
+      const tW = world({ consents: revoked(), renders: [staged()], extra: { ai_video_projects: [project(null)] } })
+      await run(() => enqueue(PROJ, tW))
+      const d2 = await run(() => refusal(tW, rr(tW, STAGED) ?? {}))
+      check("MD2b P2-1 POSITIVE CONTROL the same clip NOT commissioned as stock is still judged on the agent's face — withdrawn → refused (the stock rule waves no twin through)",
+        d2?.terminal === true, d2)
+      check("MD2b P2-5 POSITIVE (RED AT BASE) every D-ID clip the orchestrator merges is staged with its presenter — a twin clip as `twin`, so the frame says it is AI",
+        rr(tW, STAGED)?.input_props?.presenter?.mode === "twin", rr(tW, STAGED)?.input_props?.presenter)
+      const okW = world({ renders: [staged()], extra: { ai_video_projects: [project(FACE)] } })
+      const flags = { down: new Set<string>(["agent_voice_consents"]) }
+      const downW = seam(okW, flags)
+      const p2 = await run(() => enqueue(PROJ, downW))
+      const s2 = rr(okW, STAGED)
+      check("MD2b P2-2 POSITIVE (RED AT BASE) a grant check that could NOT RUN when the clip finished does not lose the composite: the clip is merged into its render, named (likenessId)",
+        p2?.ok === true && s2?.used_did_avatar === true && s2?.input_props?.likenessId === FACE, { p2, s2: s2 && { a: s2.used_did_avatar, l: s2.input_props?.likenessId } })
+      const h1 = await run(() => refusal(downW, s2 ?? {}))
+      flags.down.clear()
+      const h2 = await run(() => refusal(downW, s2 ?? {}))
+      check("MD2b P2-2 NEGATIVE (fail closed) …and the render door still asks before any frame: unreadable → held (failed, the bounded requeue retries); readable and intact → renders",
+        h1?.terminal === false && h2 === null, { h1, h2 })
+      const xW = world({ consents: revoked(), renders: [staged()], extra: { ai_video_projects: [project(FACE)] } })
+      const p3 = await run(() => enqueue(PROJ, xW))
+      check("MD2b P2-2 POSITIVE CONTROL a TERMINAL refusal still queues nothing (only the could-not-run case moved)",
+        p3?.ok === false && rr(xW, STAGED)?.used_did_avatar === false, p3)
+    }
+
+    // ── P2-1 (cancel) / P2-3: the cancel agrees with the door, and reads each state, every page ─────────────────────────────
+    if (cancel) {
+      const r = (id: string, owner: string, props: Row, o: Row = {}): Row => ({ id, brokerage_id: T1, composition_id: "AgentTalkingHeadReel", agent_user_id: owner, render_status: "queued", used_did_avatar: true, used_voiceover: false, input_props: props, ...o })
+      const mS = world({ renders: [r("r-stock", AGENT_USER, { avatarVideoUrl: "https://media.example/s.mp4", presenter: { mode: "ai_stock" } }), r("r-twin", AGENT_USER, { avatarVideoUrl: "https://media.example/t.mp4", presenter: { mode: "twin" } })] })
+      await run(() => cancel(mS, { brokerageId: T1, ownerUserIds: [AGENT_USER], likenessIds: [FACE], revokedByUserId: AGENT_USER, reason: "SIMULATED face withdrawal" }))
+      const mA = world({ renders: [r("r-stock", AGENT_USER, { avatarVideoUrl: "https://media.example/s.mp4", presenter: { mode: "ai_stock" } })] })
+      await run(() => cancel(mA, { brokerageId: T1, ownerUserIds: [AGENT_USER], allOfOwners: true, revokedByUserId: AGENT_USER, reason: "SIMULATED departure" }))
+      check("MD2b P2-1 POSITIVE (RED AT BASE) the cancel agrees with the door: the owner's face withdrawal cancels their unlabeled TWIN render and leaves their STOCK-presented one (never their face) — an agent leaving still takes both",
+        rr(mS, "r-twin")?.render_status === "cancelled" && rr(mS, "r-stock")?.render_status === "queued" && rr(mA, "r-stock")?.render_status === "cancelled",
+        { twin: rr(mS, "r-twin")?.render_status, stock: rr(mS, "r-stock")?.render_status, departed: rr(mA, "r-stock")?.render_status })
+      const pad = (i: number) => String(i).padStart(5, "0")
+      const failedFirst = [...Array.from({ length: 2100 }, (_, i) => r(`f-${pad(i)}`, AGENT2_USER, { title: "A plain reel" }, { render_status: "failed", used_did_avatar: false })), r("q-late", AGENT_USER, { avatarVideoUrl: "https://media.example/late.mp4", likenessId: FACE })]
+      const mC = world({ renders: failedFirst })
+      const c1 = await run(() => cancel(mC, { brokerageId: T1, ownerUserIds: [AGENT_USER], likenessIds: [FACE], revokedByUserId: AGENT_USER, reason: "SIMULATED face withdrawal" }))
+      check("MD2b P2-3 NEGATIVE (RED AT BASE) 2,100 failed renders read first no longer hide the QUEUED render that was about to play the withdrawn face — it is cancelled",
+        rr(mC, "q-late")?.render_status === "cancelled" && (c1?.cancelled ?? []).includes("q-late"), { st: rr(mC, "q-late")?.render_status, errors: c1?.errors })
+      const many = Array.from({ length: 2500 }, (_, i) => r(`q-${pad(i)}`, AGENT2_USER, { avatarVideoUrl: "https://media.example/m.mp4", likenessId: FACE }))
+      const mP = world({ renders: many })
+      const c2 = await run(() => cancel(mP, { brokerageId: T1, ownerUserIds: [AGENT_USER], likenessIds: [FACE], revokedByUserId: AGENT_USER, reason: "SIMULATED face withdrawal" }))
+      const got = (c2?.cancelled ?? []) as string[]
+      check("MD2b P2-3 POSITIVE (RED AT BASE) 2,500 queued renders naming the face — past one page and past the old cap — are ALL cancelled, each once (the page boundary neither drops nor repeats a row), no error",
+        got.length === 2500 && new Set(got).size === 2500 && (mP.tables.remotion_composition_renders ?? []).every((x) => x.render_status === "cancelled") && (c2?.errors ?? []).length === 0,
+        { n: got.length, uniq: new Set(got).size, errors: c2?.errors })
+    }
+
+    // ── P2-4: withdrawMyTwinGrant says what its teardown did ─────────────────────────────────────────────────────────────
+    const studio = await load("app/actions/twin-studio.ts")
+    const withdrawAction = fnOf(studio, "withdrawMyTwinGrant")
+    check("[load] app/actions/twin-studio.ts withdrawMyTwinGrant", !!withdrawAction)
+    if (withdrawAction) {
+      const LS = "a0000000-0000-4000-8000-0000000000b1"
+      const flags = { down: new Set<string>(["live_agent_sessions"]) }
+      const m = world({ consents: [consent({ id: "fg-1", face: FACE })], sessions: [session(LS, AGENT, { likeness_id: FACE, twin_id: TWIN })] })
+      G.__MD2.mem = seam(m, flags)
+      G.__MD2.write = { userId: AGENT_USER, actorUserId: AGENT_USER, agentId: AGENT, brokerageId: T1, userType: "agent", isImpersonating: false, impersonatorUserId: null, readOnly: false }
+      const w1 = await run(() => withdrawAction({ twinId: TWIN }))
+      check("MD2b P2-4 NEGATIVE (RED AT BASE) the first click withdraws the grant but its teardown is refused: the answer says the grant is withdrawn AND that ending what used it was refused — never 'withdrawn everywhere' with the session still on screen",
+        w1?.ok === false && w1?.withdrawn === 1 && /withdrawn/.test(String(w1?.error)) && /refused/.test(String(w1?.error)) && ls(m, LS)?.status === "active" && !!(m.tables.agent_voice_consents ?? []).find((x) => x.id === "fg-1")?.revoked_at, { w1, st: ls(m, LS)?.status })
+      flags.down.clear()
+      const w2 = await run(() => withdrawAction({ twinId: TWIN }))
+      check("MD2b P2-4 POSITIVE (RED AT BASE) the second click re-runs the teardown and SAYS what it did — the session ended (1), already withdrawn — never 'There was no active grant to withdraw.'",
+        w2?.ok === true && w2?.withdrawn === 0 && w2?.ended?.liveSessions === 1 && /already withdrawn/.test(String(w2?.message)) && /1 open session\(s\) ended/.test(String(w2?.message)) && ls(m, LS)?.status === "ended" && !/no active grant/.test(JSON.stringify(w2)),
+        { w2, st: ls(m, LS)?.status })
+      const m2 = world({ consents: [consent({ id: "fg-1", face: FACE })] })
+      G.__MD2.mem = m2
+      const w3 = await run(() => withdrawAction({ twinId: TWIN_2 }))
+      check("MD2b P2-4 POSITIVE CONTROL a twin whose face NO grant ever named is not reported as a re-run teardown (the honest pre-ledger answer stands)",
+        w3?.ok === false && /before grants were recorded/.test(String(w3?.error)) && !w3?.ended, w3)
+      G.__MD2.write = null
+    }
+
+    // ── P2-5: the five avatar compositions burn the presenter line into the frame ─────────────────────────────────────────
+    let React: any = null, RDS: any = null
+    try { React = await import("react"); RDS = await import("react-dom/server") } catch (e) { check("[load] react and react-dom/server", false, String(e)) }
+    const geo = await load("lib/remotion/composition-geometry.ts")
+    const TWIN_LINE = String(geo.PRESENTER_DISCLOSURE_WHEN_UNSTATED ?? "AI presenter: a computer-generated face and voice.")
+    const lineOf = (html: string): string | null => { const mm = /<div data-disclosure="presenter"[^>]*>([^<]*)<\/div>/.exec(html); return mm ? mm[1].replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&") : null }
+    check("MD2b P2-5 POSITIVE CONTROL the frame reader finds the line only as the presenter layer's own text (a bare string or another layer is not it)",
+      lineOf(`<div data-disclosure="presenter" style="x">${TWIN_LINE}</div>`) === TWIN_LINE && lineOf(`<p>${TWIN_LINE}</p>`) === null && lineOf(`<div data-layer="fill">${TWIN_LINE}</div>`) === null)
+    if (React && RDS) {
+      const brand = { primaryColor: "#1f4e79", accentColor: "#d4a017", brokerageName: "Harbor Homes (sample)", showEhoMark: true }
+      const clip = "https://media.example/did-clip-md2b.mp4"
+      const slide = { kind: "title", slideNumber: 1, totalSlides: 3, title: "Your buying plan", body: ["Search", "Offer", "Close"], avatarVideoUrl: clip, avatarStartFrame: 0, avatarEndFrame: 300, agentPhotoUrl: null, agentName: "Sample Agent", brand }
+      const durPM = 900
+      const cases: Array<{ id: string; file: string; props: Row; frame: number; dur: number; w?: number; h?: number }> = [
+        { id: "BuyerConsultationSlide", file: "BuyerConsultationSlide", props: slide, frame: 45, dur: 300, w: 1920, h: 1080 },
+        { id: "ListingPresentationSlide", file: "ListingPresentationSlide", props: slide, frame: 45, dur: 300, w: 1920, h: 1080 },
+        { id: "ListingPresentationSlide (deck)", file: "ListingPresentationSlide", props: { ...slide, layout: "deck_columns", eyebrow: "Discovery" }, frame: 45, dur: 300, w: 1920, h: 1080 },
+        { id: "ListingSectionReel", file: "ListingSectionReel", props: { sectionKey: "intro", title: "Why list with us", bullets: ["Pricing", "Marketing"], agentName: "Sample Agent", avatarVideoUrl: clip, brand }, frame: 45, dur: 300, w: 1920, h: 1080 },
+        { id: "ComingSoonReel", file: "ComingSoonReel", props: { address: "12 Harbor Way", cityState: "Destin, FL", whenString: "Next week", agentName: "Sample Agent", avatarVideoUrl: clip, brand }, frame: 350, dur: 360, w: 1080, h: 1080 },
+        { id: "PartnersMeetingReel", file: "PartnersMeetingReel", props: { weekLabel: "Week of Dec 21", cards: [{ value: "3", label: "Listings won", kind: "team" }], oneAsk: "Call the two warm sellers", agentName: "Ava (AI assistant)", avatarVideoUrl: clip, agentPhotoUrl: null, brand }, frame: 200, dur: durPM },
+      ]
+      const drawAt = (C0: any, p: Row, frame: number, dur: number, w = 1080, h = 1920): string => {
+        G.__MD2.frame = frame; G.__MD2.config = { width: w, height: h, fps: 30, durationInFrames: dur }
+        try { return RDS.renderToStaticMarkup(React.createElement(C0, p)) } catch (e) { return `RENDER-THREW: ${String((e as Error)?.message ?? e).slice(0, 200)}` }
+      }
+      const composed = await Promise.all(cases.map(async (c) => {
+        const mod = await load(`remotion/${c.file}.tsx`)
+        const C0 = mod?.[c.file]
+        if (typeof C0 !== "function") return { id: c.id, on: "absent", off: "absent", end: "absent" }
+        return { id: c.id, on: drawAt(C0, { ...c.props, presenter: { mode: "twin" } }, c.frame, c.dur, c.w, c.h), off: drawAt(C0, c.props, c.frame, c.dur, c.w, c.h),
+          end: c.id === "PartnersMeetingReel" ? drawAt(C0, { ...c.props, presenter: { mode: "twin" } }, c.dur - 5, c.dur, c.w, c.h) : "" }
+      }))
+      const bad = composed.filter((c) => lineOf(c.on) !== TWIN_LINE || lineOf(c.off) !== null || /^(RENDER-THREW|absent)/.test(c.off))
+      check("MD2b P2-5 POSITIVE (RED AT BASE) composed, each of the five avatar compositions (both slide layouts) carries the AI presenter's line in the frame as TEXT — and none without a presenter",
+        bad.length === 0, bad.map((c) => `${c.id}: on=${c.on.slice(0, 120)} | off=${c.off.slice(0, 80)}`))
+      const pmEnd = composed.find((c) => c.id === "PartnersMeetingReel")?.end ?? "absent"
+      check("MD2b P2-5 NEGATIVE the line stops at the end card (the end card is the brand's, and carries its own disclosure)",
+        !/^(RENDER-THREW|absent)/.test(pmEnd) && lineOf(pmEnd) === null, pmEnd.slice(0, 160))
+      const full = await load("remotion/FullListingPresentation.tsx")
+      const fullSrc = stripComments(src("remotion/FullListingPresentation.tsx"))
+      const fullHtml = typeof full?.FullListingPresentation === "function"
+        ? drawAt(full.FullListingPresentation, { chapters: [{ title: "Intro", src: "https://media.example/chapter-1.mp4", durationSeconds: 20 }], frontCard: { title: "12 Harbor Way" }, backCard: null, cta: { headline: "Let's talk" }, agentName: "Sample Agent", agentPhotoUrl: "https://media.example/agent.jpg", brand }, 10, 900, 1920, 1080)
+        : "absent"
+      check("MD2b P2-5 POSITIVE FullListingPresentation shows NO AI presenter of its own: its cards pass avatarVideoUrl={null} (the agent's real photo) and its chapters are finished chapter files whose own frames carry the line — so it is not labeled AI",
+        /avatarVideoUrl=\{null\}/.test(fullSrc) && !/avatarVideoUrl=\{props\./.test(fullSrc) && !/^(RENDER-THREW|absent)/.test(fullHtml) && lineOf(fullHtml) === null, fullHtml.slice(0, 200))
+    }
+    const pm = stripComments(src("lib/intelligence/partners-meeting.ts"))
+    const stages = (x: string) => /props\.presenter = \{ mode: identity\.kind === "agent" \? "twin" : "ai_stock" \}/.test(x) && /if \(identity\.expressiveAvatarId\) props\.likenessId = identity\.expressiveAvatarId/.test(x) && /\.\.\.\(agentFronted \? \{ agentUserId: p\.agentUserId \} : \{\}\)/.test(x)
+    check("MD2b P2-5 POSITIVE (RED AT BASE) the Partners' Meeting producer stages its presenter (the AI assistant as ai_stock, the agent as twin), names the assistant's V4 face, and names the agent who fronts it",
+      stages(pm))
+    check("MD2b P2-5 POSITIVE CONTROL the producer finder rejects the producer without the stamp, and a commented-out stamp",
+      !stages(pm.replace(/props\.presenter = /, "props.presenterX = ")) && !stages(stripComments(`// props.presenter = { mode: identity.kind === "agent" ? "twin" : "ai_stock" }`)))
+    if (refusal) {
+      const a1 = await run(() => refusal(world(), { brokerage_id: T1, agent_user_id: null, composition_id: "PartnersMeetingReel", input_props: { avatarVideoUrl: "https://media.example/pm.mp4", presenter: { mode: "ai_stock" } }, used_did_avatar: true }))
+      const a2 = await run(() => refusal(world(), { brokerage_id: T1, agent_user_id: null, composition_id: "PartnersMeetingReel", input_props: { avatarVideoUrl: "https://media.example/pm.mp4", presenter: { mode: "twin" } }, used_did_avatar: true }))
+      check("MD2b P2-5 POSITIVE (RED AT BASE) the assistant-presented show (no agent on the row) is admitted at the door — the assistant is nobody's face — while a twin-presented row naming no agent is refused terminally",
+        a1 === null && a2?.terminal === true, { a1, a2 })
+    }
+  }
+
   section("no network, no provider")
   const reached = G.__MD2.fetches as string[]
   check("nothing left the process: the only fetches were Simli readiness probes into the stub that throws (no live call, nothing bought)",
@@ -622,14 +840,23 @@ async function main() {
   · Evidence tier: code-simulated throughout (in-memory database, counted provider stubs). §A's route order, §I's website door,
     §J's director carry and §K's wiring are READ FROM SOURCE (comment-stripped), each with a positive control; the portal door,
     the 9:16 child, the clip merge, the cancel, the close, the teardown, the retry and the Simli seam are DRIVEN.
-  · A legacy avatar render that names no face is judged on the agent's CURRENT recorded face (resolveAgentPresenterMedia); a render
-    whose agent has no recorded face is HELD (failed, the bounded requeue retries) — fail closed, never rendered unasked.
+  · A legacy avatar render that names no face is judged on the agent's CURRENT recorded face (resolveAgentPresenterMedia): a D-ID
+    avatar id through resolveLikenessOwnership, a photo / video url through the on-camera consent gate the submit asked, the
+    agent leaving and the photo twin's voice consent (MD2b). A render naming no agent, an agent gone, or no avatar at all is
+    TERMINAL with what to do; only a read that could not run holds it (failed, the bounded requeue retries).
+  · OWNER ITEM (MD2b, P1-1): agent_did_consents records no withdrawal (its CHECK allows failed / pending / verified), so a photo
+    presenter's OWN on-camera consent cannot be withdrawn; Twin Studio's withdrawal of a photo twin stamps its voice consent,
+    which the door reads. A profile photo with no twin is ended only by the agent leaving.
   · The portal door still counts the session in usage_logs (logMediaUsage) before the row is written and re-asked; a refused mint
     leaves that one count. No money moves there; the vendor minutes are booked only by a close that closed a row (§E).
   · No D-ID or Simli session-close API is verified for this repo (P2-6): an ended row stops the browser at its next status poll and
     the provider key lapses on its own — nothing here claims a provider-side close.
-  · Six other avatar compositions (BuyerConsultationSlide, ComingSoonReel, FullListingPresentation, ListingPresentationSlide,
-    ListingSectionReel, PartnersMeetingReel) mount no disclosure layer and their producers stage no presenter — an owner item.`)
+  · §L composes the five avatar compositions under a stub runtime (renderToStaticMarkup at chosen frames): it proves the line is
+    in the element tree as text, not where it sits against each layout's logo or chips — no screen capture was taken here.
+    FullListingPresentation mounts none: its cards show the agent's real photo and its chapters carry the line in their own pixels.
+  · The cancel reads at most 50 pages of 1,000 rows per state and says so past that (not driven: 50,000 rows); the render door
+    still re-asks every row it claims.
+  · The Partners' Meeting producer's stamp is READ FROM SOURCE (with a control); its render row is driven at the door.`)
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed) { console.log(`FAILED:\n  - ${fails.join("\n  - ")}`); process.exitCode = 1 }
 }

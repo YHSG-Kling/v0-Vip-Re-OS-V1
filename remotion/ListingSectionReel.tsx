@@ -62,6 +62,9 @@ export interface ListingSectionReelProps {
   /** The slide's ONE brand shape (it renders the footer). The Equal Housing switch is named here too because this reel
    *  passes it straight through to the slide's disclosure line — the tenant's kit sets it, never this file. */
   brand: ListingPresentationSlideProps["brand"] & { showEhoMark?: boolean }
+  /** WAVE 159 Dec 23 round B (lane MD2b, P2-5): who presents it, staged by the avatar orchestrator when the chapter's D-ID clip
+   *  joins it — handed to the slide, which prints an AI presenter's disclosure IN THE FRAME (lib/remotion/composition-geometry.ts presenterDisclosureOf). */
+  presenter?: { mode?: string | null; disclosure?: string | null } | null
 }
 
 export const ListingSectionReel: React.FC<ListingSectionReelProps> = (props) => {
@@ -94,6 +97,7 @@ export const ListingSectionReel: React.FC<ListingSectionReelProps> = (props) => 
         eyebrow={props.eyebrow ?? null}
         subtitle={props.subtitle ?? null}
         chapterNumber={props.chapterNumber ?? null}
+        presenter={props.presenter ?? null}
       />
       {isOutroSection && (
         <QrOutroBadge

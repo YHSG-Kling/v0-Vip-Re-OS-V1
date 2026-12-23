@@ -445,6 +445,16 @@ export async function queuePartnersMeetingReel(
   // measured length (avatarDurationSeconds) sizes the show through
   // narrationLengthFromProps, which reads it ahead of the word estimate below.
   const narratesByAvatar = typeof props.avatarVideoUrl === "string" && props.avatarVideoUrl.length > 0
+  // WHO PRESENTS IT, IN THE FRAME AND AT THE RENDER DOOR (lane MD2b, P2-5 / P1-1). The clip is a computer-generated presenter:
+  // the named AI ASSISTANT (never the agent — `ai_stock`, so the door never judges it on a person's face) or, with no assistant,
+  // the agent's own face (`twin`). PartnersMeetingReel prints presenterDisclosureOf(presenter) in the frame. The assistant's
+  // V4 face is named (`likenessId`) so the door asks it; an agent-fronted show names its agent (agent_user_id below), so the door
+  // asks that agent's grant and their withdrawal finds the row — with neither, the door could not say whose face it shows.
+  const agentFronted = narratesByAvatar && identity.kind === "agent" && !!p.agentUserId
+  if (narratesByAvatar) {
+    props.presenter = { mode: identity.kind === "agent" ? "twin" : "ai_stock" }
+    if (identity.expressiveAvatarId) props.likenessId = identity.expressiveAvatarId
+  }
   const vo = narratesByAvatar ? null : await prepareReelVoiceover({
     brokerageId: p.brokerageId, narration: req.inputProps.narration,
     voiceId: identity.voiceId, renderKey: `partners-${p.brokerageId.slice(0, 8)}`,
@@ -481,6 +491,7 @@ export async function queuePartnersMeetingReel(
   const { recordRenderQueued } = await import("@/lib/remotion/registry")
   const r = await recordRenderQueued({
     brokerageId: p.brokerageId, compositionId: req.compositionId,
+    ...(agentFronted ? { agentUserId: p.agentUserId } : {}), ...(narratesByAvatar ? { usedDidAvatar: true } : {}),
     entityType: PARTNERS_MEETING_REEL_ENTITY, entityId: p.brokerageId,
     inputProps: props, scopeType: "brokerage", scopeId: p.brokerageId, requestedVia: "cron",
   })

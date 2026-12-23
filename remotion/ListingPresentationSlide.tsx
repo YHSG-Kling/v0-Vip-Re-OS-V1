@@ -60,6 +60,8 @@ import React from "react"
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { SafeImg } from "./components/SafeImg"
 import { AvatarPIP } from "./components/AvatarPIP"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 import { cinemaDisclosureStyle, cinemaFrame, cinemaSlideFooterStack, deckBandHeight, deckPortraitFit, SLIDE_PRESENTER_PIP, slideDisclosureText } from "../lib/video/cinema-finish"
 
 export type SlideKind = "title" | "image" | "comps" | "chart" | "closing"
@@ -118,11 +120,32 @@ export interface ListingPresentationSlideProps {
   subtitle?:       string | null
   /** Deck layout, content slides: the chapter number shown large in the brand column. */
   chapterNumber?:  number | null
+  /** WAVE 159 Dec 23 round B (lane MD2b, P2-5): who presents it, staged by the avatar orchestrator when a D-ID clip joins the
+   *  render — an AI presenter's disclosure is printed IN THE FRAME (lib/remotion/composition-geometry.ts presenterDisclosureOf). */
+  presenter?: { mode?: string | null; disclosure?: string | null } | null
 }
 
 export const ListingPresentationSlide: React.FC<ListingPresentationSlideProps> = (props) => {
-  if (props.layout === "deck_columns") return <DeckColumnsSlide {...props} />
-  return <ClassicSlide {...props} />
+  const slide = props.layout === "deck_columns" ? <DeckColumnsSlide {...props} /> : <ClassicSlide {...props} />
+  // THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2b, P2-5) — ONE mount for both layouts (and for ListingSectionReel, which
+  // renders this slide and hands it its presenter): an AI presenter narrating the slide is said in the frame on every frame.
+  // No presenter → the slide renders exactly as before (FullListingPresentation's cards pass none: they show the agent's photo).
+  const line = presenterDisclosureOf({ presenter: props.presenter })
+  if (!line) return slide
+  return (
+    <AbsoluteFill>
+      {slide}
+      <SlidePresenterLine line={line} brand={props.brand} deck={props.layout === "deck_columns"} />
+    </AbsoluteFill>
+  )
+}
+
+const SlidePresenterLine: React.FC<{ line: string; brand: ListingPresentationSlideProps["brand"]; deck: boolean }> = ({ line, brand, deck }) => {
+  const { width, height, durationInFrames } = useVideoConfig()
+  const { safe } = cinemaFrame(width, height)
+  // Under the classic layout's 80 px brand bar; the deck layout's accent bar is thin, so its line keeps the safe inset.
+  return <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={brand.showEhoMark ?? true}
+    accentColor={brand.accentColor} hiddenFromFrame={durationInFrames} offsetTop={deck ? 0 : Math.max(0, 92 - safe.top)} presenterDisclosure={line} />
 }
 
 const ClassicSlide: React.FC<ListingPresentationSlideProps> = ({
