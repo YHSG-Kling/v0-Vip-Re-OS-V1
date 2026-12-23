@@ -185,3 +185,35 @@ export function adPlacementOf(props: Record<string, unknown> | null | undefined)
   const raw = props?.placement
   return typeof raw === "string" && (AD_PLACEMENT_IDS as readonly string[]).includes(raw) ? AD_PLACEMENTS[raw as AdPlacementId] : null
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// § THE PRESENTER DISCLOSURE, BURNED INTO THE FRAME (wave 159 Dec 23, lane MD — Z17 / QZ26)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The line an AI stock presenter carries. MOVED HERE from lib/video/media-variant-contract.ts (which re-exports it, so every
+ * caller keeps its import) because the FRAME must print it: remotion/** imports only relative, pure modules, and this file is
+ * the one pure module the compositions and the studio contract both already import. One sentence, one copy (§6).
+ */
+export const STUDIO_AI_PRESENTER_DISCLOSURE = "AI presenter: a computer-generated face and voice, not a real person and not the agent."
+/** The fail-closed line: an AI presenter (stock or twin) whose staged props carry no disclosure is still said to be AI. */
+export const PRESENTER_DISCLOSURE_WHEN_UNSTATED = "AI presenter: a computer-generated face and voice."
+const AI_PRESENTER_MODES: ReadonlySet<string> = new Set(["ai_stock", "twin"])
+
+/**
+ * The disclosure a render's frames must CARRY for its presenter — read from the staged props (`presenter`, written by
+ * lib/video/video-staging.ts requestStudioFormatRenders) and drawn by remotion/components/AdPlacementChrome.tsx on every frame
+ * before the end card, on every ratio, with or without an ad placement. Before this, the line rode the render props and no
+ * pixel showed it. An AI presenter (stock face or the agent's twin) with no stated line gets the fail-closed one; a presenter
+ * that is not AI (a street interview) carries its own line when it states one; no presenter → nothing is drawn. PURE.
+ */
+export function presenterDisclosureOf(props: Record<string, unknown> | null | undefined): string | null {
+  const p = props?.presenter
+  if (!p || typeof p !== "object") return null
+  const mode = typeof (p as { mode?: unknown }).mode === "string" ? String((p as { mode: string }).mode) : null
+  const raw = (p as { disclosure?: unknown }).disclosure
+  const said = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, 160) : ""
+  if (said) return said
+  if (!mode || !AI_PRESENTER_MODES.has(mode)) return null
+  return mode === "ai_stock" ? STUDIO_AI_PRESENTER_DISCLOSURE : PRESENTER_DISCLOSURE_WHEN_UNSTATED
+}

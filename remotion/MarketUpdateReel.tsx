@@ -55,7 +55,7 @@ import { AvatarPIP } from "./components/AvatarPIP"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaDisclosureStyle, cinemaFrame } from "../lib/video/cinema-finish"
 import { AdPlacementChrome, HookHeadline } from "./components/AdPlacementChrome"
-import { adPlacementOf } from "../lib/remotion/composition-geometry"
+import { adPlacementOf, presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export type StatDirection = "up_good" | "up_bad" | "down_good" | "down_bad" | "flat"
 
@@ -113,6 +113,8 @@ export interface MarketUpdateReelProps {
   sourceLine?:    string | null
   /** WAVE 159 (lane ZV) — an ad placement id (AD_PLACEMENTS). Present → re-framed + identity line. */
   placement?:     string | null
+  /** Who fronts the video and the line it must carry (lib/video/video-staging.ts) — BURNED into the frame (lane MD, Z17/QZ26). */
+  presenter?:     { mode?: string | null; disclosure?: string | null } | null
   /** Tracked outro QR (lib/video/video-qr → mintVideoQr). Default-off: absent → no badge. */
   qrCodeDataUrl?: string | null
   qrCaption?:     string
@@ -257,7 +259,7 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
   areaName, period, stats, ctaLabel, agentName, agentPhone,
   avatarVideoUrl, agentPhotoUrl, brand, captionsCues, captionScript,
   qrCodeDataUrl, qrCaption, mlsClean, avatarDurationSeconds, bodyVisualPlan, avatarVideoTransparent,
-  hook, sourceLine, placement,
+  hook, sourceLine, placement, presenter,
 }) => {
   const frame     = useCurrentFrame()
   const upColor   = brand.upColor   ?? "#22C55E"
@@ -396,9 +398,10 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
         <AbsoluteFill />
       </Sequence>
 
-      {/* THE AD IDENTITY LINE (lane ZV) — only when a placement is named; hidden on the end card. */}
+      {/* THE AD IDENTITY LINE (lane ZV) — only when a placement is named; hidden on the end card. THE PRESENTER'S DISCLOSURE
+          (lane MD) rides the same layer on every frame before the end card, placement or not. */}
       <AdPlacementChrome placement={placement} brokerageName={brand.brokerageName} showEhoMark={showEho}
-        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} />
+        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} presenterDisclosure={presenterDisclosureOf({ presenter })} />
 
       {/* NO CAPTION OVER BRANDING (wave 57): clip the track before the CTA
           tile's EHO mark + QR code — see CaptionLayer.hiddenFromFrame.

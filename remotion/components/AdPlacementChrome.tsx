@@ -33,14 +33,23 @@ export interface AdPlacementChromeProps {
   sourceLine?: string | null
   /** px to push the line down when the composition already owns the top-left corner (e.g. an area chip). */
   offsetTop?: number
+  /**
+   * THE PRESENTER'S DISCLOSURE, BURNED IN (wave 159 Dec 23, lane MD — Z17 / QZ26): the line an AI presenter (a stock face or the
+   * agent's twin) must carry, resolved by lib/remotion/composition-geometry.ts presenterDisclosureOf from the staged props. It is
+   * drawn on every frame before the end card, on every ratio — WITH OR WITHOUT an ad placement — so the disclosure is in the
+   * pixels a viewer sees, not only in the render's props.
+   */
+  presenterDisclosure?: string | null
 }
 
 export const AdPlacementChrome: React.FC<AdPlacementChromeProps> = ({
-  placement, brokerageName, showEhoMark, accentColor, hiddenFromFrame, sourceLine, offsetTop = 0,
+  placement, brokerageName, showEhoMark, accentColor, hiddenFromFrame, sourceLine, offsetTop = 0, presenterDisclosure,
 }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
-  if (!adPlacementOf({ placement })) return null
+  const placed = !!adPlacementOf({ placement })
+  const disclosure = String(presenterDisclosure ?? "").trim()
+  if (!placed && !disclosure) return null
   if (frame >= hiddenFromFrame) return null
   const { safe, type } = cinemaFrame(width, height)
   const fade = interpolate(frame, [0, 8], [0.0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
@@ -52,7 +61,7 @@ export const AdPlacementChrome: React.FC<AdPlacementChromeProps> = ({
       display: "flex", flexDirection: "column", alignItems: "flex-start", gap: Math.round(type.caption * 0.35),
       opacity: fade, pointerEvents: "none",
     }}>
-      <div style={{
+      {placed && <div style={{
         display: "inline-flex", alignItems: "center", gap: Math.round(type.caption * 0.45),
         padding: `${Math.round(type.caption * 0.32)}px ${Math.round(type.caption * 0.6)}px`,
         borderRadius: Math.round(type.caption * 0.3),
@@ -63,8 +72,8 @@ export const AdPlacementChrome: React.FC<AdPlacementChromeProps> = ({
         <span style={{ width: Math.round(type.caption * 0.28), height: Math.round(type.caption * 0.28), borderRadius: 999, backgroundColor: accentColor, display: "inline-block" }} />
         <span>{name}</span>
         {eho && <span style={{ fontWeight: 500, opacity: 0.82 }}>· Equal Housing Opportunity</span>}
-      </div>
-      {sourceLine && String(sourceLine).trim() && (
+      </div>}
+      {placed && sourceLine && String(sourceLine).trim() && (
         <div style={{
           padding: `${Math.round(type.caption * 0.22)}px ${Math.round(type.caption * 0.5)}px`,
           borderRadius: Math.round(type.caption * 0.25),
@@ -73,6 +82,17 @@ export const AdPlacementChrome: React.FC<AdPlacementChromeProps> = ({
           lineHeight: 1.25, maxWidth: width - safe.left - safe.right,
         }}>
           {String(sourceLine).trim()}
+        </div>
+      )}
+      {disclosure && (
+        <div data-disclosure="presenter" style={{
+          padding: `${Math.round(type.caption * 0.22)}px ${Math.round(type.caption * 0.5)}px`,
+          borderRadius: Math.round(type.caption * 0.25),
+          backgroundColor: "rgba(10, 16, 24, 0.62)",
+          color: "#fff", fontSize: Math.round(type.caption * 0.6), fontWeight: 600, letterSpacing: 0.4,
+          lineHeight: 1.25, maxWidth: width - safe.left - safe.right,
+        }}>
+          {disclosure}
         </div>
       )}
     </div>

@@ -647,6 +647,10 @@ export async function generateVideo(
         idempotencyKey: `${input.idempotencyKey?.trim() || `did_talk:${talkId}`}:elevenlabs_via_did`,
         systemSource: "video_generation",
         metadata: {
+          // Z15 (wave 159 Dec 23, lane MD): the row names the plan receipt it IS — `video.did.render:elevenlabs`, the voice charge
+          // booked on the render (planBooks above) — so the booked set can be held to the plan. It was the one plan row with no
+          // action, and read as an unplanned voice charge (test:wave159-qk "Z15 PLAN-EXACT").
+          action: "video.did.render",
           via: "did_x_api_key_external", did_job: talkId, speech_route: speech.route, voice_id: speech.voiceId, ...stampSpeechPlan(speechPlan),
           evidence: "D-ID accepted a submit carrying x-api-key-external; per the D-ID reference it consumes our ElevenLabs quota",
           invoice_verified: false,
