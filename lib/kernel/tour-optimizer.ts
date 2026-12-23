@@ -686,6 +686,21 @@ export interface PushRecapResult {
   loved: number
   liked: number
   total: number
+  /** Wave 159 (lane AL): the seller side — the buyer said on this tour that they also need to sell (the existing-contact door's answer). */
+  sellerHandoff?: { status: string; reason: string; recordId: string | null }
+}
+
+/** PURE (wave 159, lane AL). The buyer's OWN words on a tour that say they also need to sell — first person ("we need to sell",
+ *  "selling our house", "list my condo"); a remark about THE sellers ("the sellers need to sell fast") is not theirs. Returns the
+ *  matched words only (never the whole note — the rest of a note is not evidence of this, and may name protected classes). */
+function buyerSellerIntentWords(notes: readonly (string | null | undefined)[]): string | null {
+  const HOME = String.raw`(?:current\s+|own\s+|old\s+)?(?:home|house|place|condo|townhouse|townhome)`
+  const SAYS = [
+    new RegExp(String.raw`\b(?:we|i)(?:'(?:ll|d|re|m|ve))?\b[^.!?\n]{0,30}?\b(?:need|have|want|plan(?:ning)?|going|got)\s+to\s+sell\b(?:\s+(?:our|my)\s+${HOME})?`, "i"),
+    new RegExp(String.raw`\b(?:sell|selling|list|listing)\s+(?:our|my)\s+${HOME}\b`, "i"),
+  ]
+  for (const n of notes) for (const re of SAYS) { const m = String(n ?? "").match(re); if (m) return m[0].trim().slice(0, 160) }
+  return null
 }
 
 /**
@@ -774,7 +789,7 @@ function buyerFacingNextStep(plan: Pick<BuyerNextStepPlan, "stage" | "homes">): 
 export async function pushTourRecap(
   tourId: string,
   client?: Svc,
-  opts: { now?: Date; copyGenerator?: CopyGenerator } = {},
+  opts: { now?: Date; copyGenerator?: CopyGenerator; reassess?: typeof import("@/lib/intent/movement-signals").reassessExistingContact } = {},
 ): Promise<PushRecapResult> {
   const supabase = client ?? (await import("@/lib/supabase/service")).createServiceClient()
   const now = opts.now ?? new Date()
@@ -907,6 +922,21 @@ export async function pushTourRecap(
     if (!sig.ok) console.error(`[tour-optimizer] tour ${tourId}: the ${plan.stage} hand-off was not filed — ${sig.reason}`)
   }
 
+  // THE SELLER SIDE (wave 159, lane AL): a buyer who says on the tour that they also need to sell opens the seller path ONCE through
+  // the canonical existing-contact door (reassessExistingContact, seller_appointment_request — one C9 record on the SAME contact:
+  // never a new lead or contact, so the contact's agent stays the agent of record). Idempotent on the tour (the record's reference).
+  const sellerWords = buyerSellerIntentWords(ratings.map((r) => r.note))
+  let sellerHandoff: PushRecapResult["sellerHandoff"]
+  if (sellerWords) {
+    const reassess = opts.reassess ?? (await import("@/lib/intent/movement-signals")).reassessExistingContact
+    const r = await reassess(supabase as never, {
+      brokerageId: (tour as any).brokerage_id, contactId: (tour as any).contact_id, capturedBy: "person",
+      change: { kind: "seller_appointment_request", referenceId: `tour:${tourId}`, summary: "told us on a home tour that they also need to sell their current home", at: now.toISOString(), quote: sellerWords },
+    }).catch((e: unknown) => ({ status: "refused" as const, reason: e instanceof Error ? e.message : String(e), recordId: null }))
+    sellerHandoff = { status: r.status, reason: r.reason, recordId: r.recordId ?? null }
+    if (r.status === "refused") console.error(`[tour-optimizer] tour ${tourId}: the seller side was not opened — ${r.reason}`)
+  }
+
   // Stamp tours.report_sent_at + report_url ONLY when unset — finalizeTour() already
   // stamps them at lock-in for the itinerary report, and that record must not be
   // overwritten. (The recap's own idempotency is the card above, not this column.)
@@ -918,7 +948,7 @@ export async function pushTourRecap(
     if (reportStampErr) console.error(`[tour-optimizer] tour report NOT stamped sent: ${reportStampErr.message}`)
   }
 
-  return { ...base, ok: true, pushed: pushed.pushed, cardId: pushed.id }
+  return { ...base, ok: true, pushed: pushed.pushed, cardId: pushed.id, ...(sellerHandoff ? { sellerHandoff } : {}) }
 }
 
 // ─── RUNNER (brokerage sweep — used by the cron) ──────────────────────────────────

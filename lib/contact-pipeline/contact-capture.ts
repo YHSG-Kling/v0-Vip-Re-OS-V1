@@ -727,7 +727,8 @@ export async function captureContact(
         ...(params.lead_temperature ? { lead_temperature: params.lead_temperature } : {}),
         ...(params.lender_status ? { lender_status: params.lender_status } : {}),
         ...columns.firstTouch, ...columns.situation, ...columns.createOnly,
-        preferred_channel: params.preferred_channel ?? 'email',
+        // Wave 159 (lane AL): STATED only — a default here read as their word to every reader (readers fall back at read time).
+        preferred_channel: params.preferred_channel ?? null,
         source: params.source,
         tcpa_consent: params.tcpa_consent,
         tcpa_consent_date: params.tcpa_consent
@@ -1027,7 +1028,8 @@ export async function captureContact(
       ...(params.lead_temperature ? { lead_temperature: params.lead_temperature } : {}),
       ...(params.lender_status ? { lender_status: params.lender_status } : {}),
       ...columns.firstTouch, ...columns.situation, ...columns.createOnly,
-      preferred_channel: params.preferred_channel ?? (params.tcpa_consent ? 'phone' : 'email'),
+      // Wave 159 (lane AL): STATED only — never a default from consent; readers that need a channel derive it at read time.
+      preferred_channel: params.preferred_channel ?? null,
       source: params.source,
       tcpa_consent: params.tcpa_consent,
       tcpa_consent_date: params.tcpa_consent
