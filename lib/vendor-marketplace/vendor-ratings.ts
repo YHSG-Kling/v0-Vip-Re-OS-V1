@@ -58,6 +58,23 @@ export async function recalculateVendorRatingsCore(
     ? clientRatings.reduce((a, b) => a + b, 0) / clientRatings.length
     : null
 
+  // vendor_ratings is unique on vendor_id ALONE, and the upsert below rewrites brokerage_id. A row that already belongs to
+  // ANOTHER tenant (a vendor booked from two brokerages) is never moved or overwritten from here: refused and logged, so
+  // one brokerage's ratings can neither take over nor read back another's star (m1595 independent review, P2).
+  const { data: held, error: heldError } = await supabase
+    .from("vendor_ratings")
+    .select("brokerage_id")
+    .eq("vendor_id", vendorId)
+    .maybeSingle()
+  if (heldError) {
+    console.error(`[vendor-ratings] vendor_ratings read refused for vendor ${vendorId}:`, heldError.message)
+    return
+  }
+  if (held && (held as { brokerage_id: string | null }).brokerage_id !== brokerageId) {
+    console.error(`[vendor-ratings] vendor ${vendorId}'s rollup belongs to another brokerage — not moved, not overwritten`)
+    return
+  }
+
   // Upsert vendor_ratings
   const { error } = await supabase
     .from("vendor_ratings")

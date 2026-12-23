@@ -584,6 +584,20 @@ export async function rateVendorBooking(data: {
 
   if (!booking) throw new Error("Booking not found in your brokerage")
 
+  // ONE rating per rater per booking: a repeat call used to stack another APPROVED review into the one star a vendor shows
+  // (m1595 independent review, P3). The service client reads it — m1595 leaves browser seats only the read they had.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: priorReview, error: priorError } = await svc
+    .from("vendor_reviews")
+    .select("id")
+    .eq("booking_id", data.bookingId)
+    .eq("user_id", user.id)
+    .eq("brokerage_id", booking.brokerage_id)
+    .limit(1)
+  if (priorError) throw new Error(`Your earlier rating of this booking could not be checked (${priorError.message}) — nothing was saved.`)
+  if ((priorReview ?? []).length > 0) throw new Error("You have already rated this booking — nothing was saved.")
+
   // Update booking with rating — scoped
   const { error: updateError } = await supabase
     .from("vendor_bookings")
@@ -605,8 +619,6 @@ export async function rateVendorBooking(data: {
   // Insert vendor review (agent booking rating — a verified, in-house review; auto-approved). Written on the SERVICE
   // client: the gate is above (staff seat, booking read scoped to the caller's own brokerage), and m1595 takes write
   // access to vendor_reviews / vendor_ratings away from browser seats — the server is their only writer.
-  const { createServiceClient } = await import("@/lib/supabase/service")
-  const svc = createServiceClient()
   const { error: reviewError } = await svc
     .from("vendor_reviews")
     .insert({
@@ -935,7 +947,13 @@ async function recomputeVendorReviewStats(vendorId: string, brokerageId: string)
   const stats = weightedReviewAverage(((rows ?? []) as Array<{ rating: number | null; is_verified: boolean }>).map((r) => ({ rating: r.rating, isVerified: !!r.is_verified })))
 
   // vendor_ratings is unique on vendor_id — upsert the review columns without disturbing the booking rollup.
-  const { data: existing } = await svc.from("vendor_ratings").select("id").eq("vendor_id", vendorId).maybeSingle()
+  const { data: existing } = await svc.from("vendor_ratings").select("id, brokerage_id").eq("vendor_id", vendorId).maybeSingle()
+  // Unique on vendor_id ALONE: a rollup row that belongs to ANOTHER tenant is never overwritten from this tenant's reviews
+  // (m1595 independent review, P2) — this tenant's reviews still stand; only the other tenant's star is left alone.
+  if (existing && (existing as { brokerage_id: string | null }).brokerage_id !== brokerageId) {
+    console.error(`[vendor-review] vendor ${vendorId}'s rollup belongs to another brokerage — not overwritten`)
+    return stats
+  }
   if (existing) {
     await sentinelWrite(svc, svc.from("vendor_ratings").update({
       review_avg: stats.avg, review_count: stats.count, verified_review_count: stats.verifiedCount, last_updated: new Date().toISOString(),
