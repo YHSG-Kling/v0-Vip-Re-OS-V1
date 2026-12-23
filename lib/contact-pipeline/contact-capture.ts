@@ -148,7 +148,7 @@ export interface CaptureContactParams {
   contact_type?: string | null
   /**
    * Wave 159 Dec 22 (lane SP): the door's OWN evidence that this person bought or sold with us — today an import row's close date
-   * or closings count (lib/contact-types.ts importRowCloseEvidence). Read only by the sphere rule (sphereTagWriteVerdict): a
+   * or closings count (lib/contact-types.ts importRowPriorCloseVerdict — its `evidence`). Read only by the sphere rule (sphereTagWriteVerdict): a
    * sphere ask carrying it is kept as a contact, flagged for lifetime review. A claim — it never sets a type.
    */
   businessEvidence?: string | null

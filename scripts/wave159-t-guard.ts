@@ -830,9 +830,16 @@ async function main() {
     check("P2-4 NEGATIVE — a REFERRAL-PARTNER row is never a contact on its row's claims (a with-us flag + close date + closings): a partner, no contact",
       !contactOf("partner.row@example.test") && !!partnerOf("partner.row@example.test"), { contact: contactOf("partner.row@example.test") ?? null, partner: partnerOf("partner.row@example.test") ?? null })
     const pc = contactOf("past.client@example.test")
-    check("P2-4 POSITIVE CONTROL — the row that PROVES it (Past Client = Yes AND Close Date 2024-05-01) is kept as a contact with the sphere relationship, no type, the claim in its note",
-      !!pc && (pc.contact_type ?? null) === null && (pc.tags ?? []).includes("sphere") && /Past Client=Yes; Close Date=2024-05-01/.test(String(pc.notes ?? "")) && !partnerOf("past.client@example.test"), { r5, pc: pc ?? null })
-  }
+    // Pin MOVED (lane FX-C — the owner's ruling this block quotes, "that would be a contact type lifetime customer", now
+    // implemented): FX-B pinned "no type" while the ruling was queued — a waypoint. The rule now: the row that PROVES a prior close
+    // with the importing agent is a LIFETIME CUSTOMER by type, the close kept as provenance (metadata.imported_prior_close — never a
+    // transaction of this brokerage), and the verified-close stamp (lifecycle_state) is NOT written. The sphere relationship and the
+    // note stay as they were.
+    const prior = ((pc?.metadata ?? {}) as Record<string, any>).imported_prior_close ?? null
+    check("P2-4 POSITIVE CONTROL — the row that PROVES it (Past Client = Yes AND Close Date 2024-05-01) is kept as a contact with the sphere relationship and the claim in its note — typed LIFETIME CUSTOMER on the imported prior close (owner ruling 1), never the verified-close stamp",
+      !!pc && pc.contact_type === "lifetime_customer" && pc.lifecycle_state !== "lifetime_customer" && prior?.closed_on === "2024-05-01" && prior?.not_a_transaction_of_this_brokerage === true
+      && (pc.tags ?? []).includes("sphere") && /Past Client=Yes; Close Date=2024-05-01/.test(String(pc.notes ?? "")) && !partnerOf("past.client@example.test") && (r5 as any)?.lifetimeFromPriorClose === 1,
+      { type: pc?.contact_type ?? null, lifecycle: pc?.lifecycle_state ?? null, prior, tags: pc?.tags ?? null, notes: pc?.notes ?? null, lifetimeFromPriorClose: (r5 as any)?.lifetimeFromPriorClose })  }
 
   // ── R2B-07 (P0) · a SEAT's capture: no merge outside its write reach, and its "they consented" is an attestation ────────────
   section("R2B-07 — staff create / lead import: no merge onto a contact the seat cannot edit; a seat's consent is a staff attestation")

@@ -539,7 +539,7 @@ export interface SphereTagWriteVerdict {
 /**
  * PURE — THE SPHERE RULE. May the 'sphere' relationship stand on a CONTACT? Only when the person has bought or sold with us
  * (evidence: `current` carries the verified-close stamp or a stored lifetime type, or `closedDeals` > 0). An import row that
- * itself records a closing with us (`rowStatesClose`, importRowCloseEvidence — a with-us signal AND a usable closing date: an
+ * itself records a closing with us (`rowStatesClose`, importRowPriorCloseVerdict's evidence — a with-us signal AND a usable closing date: an
  * imported prior close, owner ruling 1/8) is also business. Otherwise the person is a PARTNER: `contact` false, `partner` set. A
  * 'referral_partner' ask always files the partner (the survivor); the tag itself never lands on a contact.
  */
@@ -569,7 +569,7 @@ export function sphereTagWriteVerdict(input: {
     || (input.closedDeals ?? 0) > 0
   // Lane FX-B (review P2-4): an import row's claim is never read for a referral PARTNER ask — a partner's closings are its own
   // production, not business with us.
-  // Lane FX-C (owner ruling 1/8): the row evidence importRowCloseEvidence returns IS an imported prior close (a with-us signal AND
+  // Lane FX-C (owner ruling 1/8): the row evidence importRowPriorCloseVerdict returns IS an imported prior close (a with-us signal AND
   // a usable closing date) — lifetime evidence (lifetimeTypeWriteVerdict importedPriorClose), so it is business, never a review.
   const claimed = !verified && !relationship.includes("referral_partner") && !!String(input.rowStatesClose ?? "").trim()
   const stated = !verified && !claimed && (CONTACT_INTENTS as readonly string[]).includes(String(input.statedIntent ?? ""))
@@ -740,17 +740,10 @@ export function importRowPriorCloseVerdict(
   }
 }
 
-/**
- * PURE — the import row's OWN evidence that this person closed WITH US: a with-us signal (the row's Past Client / Bought With Us /
- * Sold With Us = yes, or — lane FX-C — the import's past-clients declaration) AND a closing date that parses and is not in the
- * future. Returns the evidence sentence ("Past Client=Yes; Close Date=2024-05-01") or null. It is the evidence side of
- * importRowPriorCloseVerdict (one reading, two shapes). Never asked for a referral PARTNER row (the importer and the verdict both
- * refuse it).
- */
-export function importRowCloseEvidence(row: Record<string, unknown> | null | undefined, now: Date = new Date(), opts: { declaredPastClients?: boolean } = {}): string | null {
-  const v = importRowPriorCloseVerdict(row, { now, declaredPastClients: opts.declaredPastClients })
-  return v.kind === "evidence" ? v.evidence : null
-}
+// TOMBSTONE (lane FX-C, orphan doctrine §1 — the functionality lives elsewhere): `importRowCloseEvidence(row, now, opts)` was the
+// evidence-string half of the import row's close reading; once the importer called the verdict itself it had no product caller.
+// Survivor: importRowPriorCloseVerdict (lib/contact-types.ts:709) — `kind === "evidence"` carries the same sentence in `.evidence`
+// ("Past Client=Yes; Close Date=2024-05-01"), and importRowCloseUnproven below asks it directly.
 
 /**
  * PURE — what the row SAYS about past deals that is NOT evidence of business with us (preserve and flag, §4): a public-record
@@ -759,7 +752,7 @@ export function importRowCloseEvidence(row: Record<string, unknown> | null | und
  * nothing.
  */
 export function importRowCloseUnproven(row: Record<string, unknown> | null | undefined, now: Date = new Date(), opts: { declaredPastClients?: boolean } = {}): string | null {
-  if (importRowCloseEvidence(row, now, opts)) return null
+  if (importRowPriorCloseVerdict(row, { now, declaredPastClients: opts.declaredPastClients }).kind === "evidence") return null
   const declared = opts.declaredPastClients === true
   const cells = importRowCells(row)
   const seen: string[] = []

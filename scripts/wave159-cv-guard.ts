@@ -341,8 +341,9 @@ async function main() {
       core({ "Past Client": "Yes", "Close Date": "2024-05-01" }, { partnerRow: true }).kind === "none"
       && core({ "Past Client": "Yes", "Close Date": "2024-05-01" }, { importingAgent: false }).kind === "flag")
     check("POSITIVE CONTROL — the finder still recognises the row FX-B's pin accepts (row flag + close date), with the same evidence sentence",
-      ct.importRowCloseEvidence({ "Past Client": "Yes", "Close Date": "2024-05-01" }, NOW) === "Past Client=Yes; Close Date=2024-05-01"
-      && ct.importRowCloseEvidence({ "Close Date": "2024-05-01" }, NOW, { declaredPastClients: true }) === "Declared your past clients; Close Date=2024-05-01")
+      // importRowCloseEvidence is retired onto this survivor (its tombstone in lib/contact-types.ts) — the sentence is `.evidence`.
+      (() => { const a = core({ "Past Client": "Yes", "Close Date": "2024-05-01" }), b = core({ "Close Date": "2024-05-01" }, { declaredPastClients: true })
+        return a.kind === "evidence" && a.evidence === "Past Client=Yes; Close Date=2024-05-01" && b.kind === "evidence" && b.evidence === "Declared your past clients; Close Date=2024-05-01" })())
     // 4. THE GATE — the second evidence kind.
     const g = (o: Record<string, unknown>) => ct.lifetimeTypeWriteVerdict({ requested: "lifetime_customer", current: null, ...o } as never)
     check("THE GATE POSITIVE — lifetimeTypeWriteVerdict admits Lifetime Customer on an imported prior close (re-validated date), even for a sphere-tagged ask",

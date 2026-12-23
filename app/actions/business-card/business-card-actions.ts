@@ -554,8 +554,8 @@ async function routeClassifiedCard(args: {
       agentUserId: null,
     }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
 
-    return {
-      ...resultBase, contactId: null, vendorId: null, recruitId: null, partnerId: partner.partnerId, entity: { kind: "partner", id: partner.partnerId }, ...(existingMember ? { existingUserId: subjectUserId } : {}),
+    // The entity rides on the return's FIRST line (scripts/entity-types-guard.ts reads each return of the routing body line by line).
+    return { ...resultBase, contactId: null, vendorId: null, recruitId: null, partnerId: partner.partnerId, entity: { kind: "partner", id: partner.partnerId }, ...(existingMember ? { existingUserId: subjectUserId } : {}),
       ...(leadLink.linked.length ? { linkedLeadIds: leadLink.linked } : {}),
       ...(leadLink.ambiguous.length || leadLink.unresolved ? { openLeadCandidates: leadLink.ambiguous, openLeadNote: leadLink.unresolved ? "Whether this person is an open lead could not be checked (a read was refused) — nothing was linked." : `Possibly the same person as open lead ${leadLink.ambiguous.join(", ")} — a person resolves it; nothing was linked.` } : {}),
     }

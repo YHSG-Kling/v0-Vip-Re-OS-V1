@@ -10,7 +10,7 @@
  * WHAT IS HELD (each rule: a driven POSITIVE case, a driven NEGATIVE case, and a POSITIVE CONTROL):
  *   A  THE PURE VERDICT lib/contact-types.ts sphereTagWriteVerdict (beside lifetimeTypeWriteVerdict): the 'sphere' tag stands on a
  *      contact only with the close evidence lifetime uses (the verified-close stamp / a stored lifetime type / a recorded closed
- *      transaction) or an import row's own close evidence (importRowCloseEvidence — kept, flagged for lifetime review); without
+ *      transaction) or an import row's own close evidence (importRowPriorCloseVerdict — lane FX-C: an imported prior close, typed lifetime_customer); without
  *      it the person is a PARTNER. 'referral_partner' never lands on a contact. The vocabulary it files under is the live CHECK's.
  *   B  THE ONE CONTACT WRITER captureContact, driven on scripts/in-memory-supabase.ts: a friend with no business is filed in
  *      public.referral_partners (THE SURVIVOR) and NO contacts row is written; the same person again is `existing` (one row);
@@ -185,7 +185,7 @@ async function main() {
   check("POSITIVE — a recorded closed deal, the verified-close stamp, or a stored lifetime type each admits the 'sphere' tag on a contact (no partner filed)",
     [vDeal, vStamp, vStored].every((v) => v.contact && v.contactTags.includes("sphere") && v.partner === null), { vDeal, vStamp, vStored })
   // PIN MOVED (lane FX-C — owner ruling 1/8, "that would be a contact type lifetime customer"). OLD RULE: the row evidence was a
-  // CLAIM, flagged `lifetimeReview` until a recorded close. NEW RULE: the evidence importRowCloseEvidence returns (a with-us signal AND
+  // CLAIM, flagged `lifetimeReview` until a recorded close. NEW RULE: the evidence importRowPriorCloseVerdict returns (a with-us signal AND
   // a usable closing date) is an IMPORTED PRIOR CLOSE — lifetime evidence (lifetimeTypeWriteVerdict importedPriorClose), so the
   // verdict carries no review field at all (tombstone in lib/contact-types.ts). Regression control: the reason no longer says it waits.
   const vRow = ct.sphereTagWriteVerdict({ tags: friend, rowStatesClose: "Past Client=Yes; Close Date=2024-05-01" })
@@ -215,18 +215,20 @@ async function main() {
   // CLOSING date, both; public-record dates and production counts alone are kept and named (importRowCloseUnproven), never
   // evidence. The clock is pinned so "future" is deterministic.
   const NOW = new Date("2026-12-22T12:00:00Z")
-  const ev = (r: Record<string, unknown> | null) => ct.importRowCloseEvidence(r, NOW) // lane SP2: `| null` — ev(null) below did not type-check
-  check("importRowCloseEvidence POSITIVE: an explicit with-us flag AND a parseable past closing date (ISO, M/D/YYYY, M/D/YY)",
+  // Lane FX-C: importRowCloseEvidence is retired onto its survivor (lib/contact-types.ts importRowPriorCloseVerdict) — the same
+  // evidence sentence, read off the verdict. The checks below are unchanged.
+  const ev = (r: Record<string, unknown> | null) => { const v = ct.importRowPriorCloseVerdict(r, { now: NOW }); return v.kind === "evidence" ? v.evidence : null } // lane SP2: `| null` — ev(null) below did not type-check
+  check("import row close evidence (importRowPriorCloseVerdict) POSITIVE: an explicit with-us flag AND a parseable past closing date (ISO, M/D/YYYY, M/D/YY)",
     ev({ "Past Client": "Yes", "Close Date": "2024-05-01" }) === "Past Client=Yes; Close Date=2024-05-01" && !!ev({ "Sold With Us": "x", "Closing Date": "3/1/2021" })
     && !!ev({ bought_with_us: "TRUE", date_closed: "12/22/26" }))
-  check("importRowCloseEvidence NEGATIVE (THE P2-4 DEFECT): a PURCHASE / LAST-SALE date (public record) and a CLOSINGS / HOMES-SOLD count (someone's own production) are NOT evidence — even beside a with-us flag",
+  check("import row close evidence (importRowPriorCloseVerdict) NEGATIVE (THE P2-4 DEFECT): a PURCHASE / LAST-SALE date (public record) and a CLOSINGS / HOMES-SOLD count (someone's own production) are NOT evidence — even beside a with-us flag",
     ev({ "Purchase Date": "2019-06-01" }) === null && ev({ "Last Sale Date": "2020-02-02" }) === null && ev({ sold_date: "3/1/2021" }) === null
     && ev({ Closings: "12" }) === null && ev({ "Homes Sold": "40" }) === null && ev({ "Past Client": "Yes", "Purchase Date": "2020-01-01", Closings: "3" }) === null)
-  check("importRowCloseEvidence NEGATIVE: one signal alone (a closing date with no flag; a flag with no date), a FUTURE date, an unparseable or impossible date, a 'No' flag",
+  check("import row close evidence (importRowPriorCloseVerdict) NEGATIVE: one signal alone (a closing date with no flag; a flag with no date), a FUTURE date, an unparseable or impossible date, a 'No' flag",
     ev({ "Close Date": "2024-05-01" }) === null && ev({ "Past Client": "Yes" }) === null && ev({ "Past Client": "Yes", "Close Date": "2027-01-15" }) === null
     && ev({ "Past Client": "Yes", "Close Date": "13/45/2020" }) === null && ev({ "Past Client": "Yes", "Close Date": "2023-02-30" }) === null && ev({ "Past Client": "Yes", "Close Date": "spring 2020" }) === null
     && ev({ "Past Client": "No", "Close Date": "2024-05-01" }) === null)
-  check("importRowCloseEvidence NEGATIVE (kept from the old pin): no column, an empty / 'N/A' cell, an unrelated date — no evidence",
+  check("import row close evidence (importRowPriorCloseVerdict) NEGATIVE (kept from the old pin): no column, an empty / 'N/A' cell, an unrelated date — no evidence",
     ev({}) === null && ev({ "Close Date": "" }) === null && ev({ "Close Date": "N/A" }) === null && ev({ Birthday: "1990-01-01", "Move-in Date": "2024-05-01" }) === null && ev(null) === null)
   const un = (r: Record<string, unknown>) => ct.importRowCloseUnproven(r, NOW)
   check("PRESERVE AND FLAG: what the row said but did not prove is NAMED for the note — the public-record date, the production count, the lone flag, the future date; nothing when the row proves it or says nothing",
@@ -1473,8 +1475,8 @@ async function main() {
     routeAt > 0 && fastAt > routeAt && insertAt > routeAt && /&& !relationshipAsk/.test(capSrc), { routeAt, fastAt, insertAt })
   // E7: every relationship-capable door handles the routed code.
   const imp = code("app/actions/lead-import/import-actions.ts"), crmSrc = code("lib/kernel/crm.ts")
-  // PIN MOVED (lane FX-C, owner ruling 1/8): the row's evidence is read by THE import's pure core, importRowPriorCloseVerdict (whose
-  // evidence side importRowCloseEvidence is), for every row — no longer importRowCloseEvidence(r) on sphere rows only.
+  // PIN MOVED (lane FX-C, owner ruling 1/8): the row's evidence is read by THE import's pure core, importRowPriorCloseVerdict (the
+  // evidence string its `.evidence` carries), for every row — no longer the retired importRowCloseEvidence(r) on sphere rows only.
   check("the import passes the row's own close evidence and COUNTS a routed row (partnersFiled), never as a failure",
     /businessEvidence:\s*rowCloseEvidence/.test(imp) && /importRowPriorCloseVerdict\(r,/.test(imp) && /rowCloseEvidence = prior\.kind === 'evidence' \? prior\.evidence : null/.test(imp) && /code === CAPTURE_ROUTED_TO_PARTNER\)\s*\{\s*partnersFiled\+\+/.test(imp) && /partners_filed:\s*partnersFiled/.test(imp))
   check("…and keeps lane RF's referral-partner relay (referred-person-guard's pin) — the partner lands in the store through the same door",
