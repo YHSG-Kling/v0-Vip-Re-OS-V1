@@ -1176,9 +1176,104 @@ async function ra03(): Promise<void> {
   G.__AL.mem = mem
 }
 
+// ─── LANE TR4 — OWNER RULING 27: VOICE DROPS JOIN THE AI ISA'S ROUTINE GRANT, behind every per-recipient check ────────────
+async function tr4(): Promise<void> {
+  section("TR4 · ruling 27 — a voice drop under the routine AI ISA grant is released only past consent, quiet hours, suppression, seat, cap and spend")
+  const AUTH = await load("lib/kernel/approval-authority.ts")
+  const VD = await load("lib/voicedrop/orchestrate-voicedrop-send.ts")
+  const DSP = await load("lib/providers/dispatch.ts")
+  const routine = AUTH.ROUTINE_AI_ISA_GRANT as { purposes: readonly string[]; channels: readonly string[]; audiences: readonly string[]; maxPerDay: number; days: number }
+  check("TR4 NEGATIVE (RED AT BASE) · the routine grant names voice_drop (ruling 27) beside email, sms and portal", ["email", "sms", "portal", "voice_drop"].every((c) => routine.channels.includes(c)), J(routine.channels))
+  check("TR4 POSITIVE CONTROL · ai_call stays out of the routine grant, and every channel it names is the one grant vocabulary's", !routine.channels.includes("ai_call") && routine.channels.every((c) => (AUTH.MACHINE_GRANT_CHANNELS as readonly string[]).includes(c)), J(routine.channels))
+  delete process.env.VOICEDROP_API_KEY // a released drop stops at "voicedrop_provider_not_configured" — every gate passed, no provider call
+
+  const B = id("b4", 1), OWN = id("04", 1), ISA = id("04", 2), AG = id("a4", 1), AGU = id("04", 3), CT = id("c4", 1), PRESET = id("84", 1), PHONE = "+12125550123"
+  const DAY = 86_400_000, iso = (ms: number) => new Date(Date.now() + ms).toISOString()
+  // A zone where it is early afternoon now, and one where it is the small hours (Etc/GMT signs are inverted).
+  const zoneAt = (hour: number) => { let off = (hour - new Date().getUTCHours() + 36) % 24 - 12; return off === 0 ? "Etc/GMT" : `Etc/GMT${off > 0 ? "-" : "+"}${Math.abs(off)}` }
+  const DAYTIME = zoneAt(13), NIGHT = zoneAt(2)
+  const world = async (o: { channels?: readonly string[]; maxPerDay?: number; contact?: Row; consent?: string[]; suppressed?: boolean; agentStatus?: string; blocked?: boolean } = {}) => {
+    const grant: Row = { id: id("94", 1), revision: 1, machine: "ai_isa", machine_user_id: ISA, purposes: [...routine.purposes], channels: [...(o.channels ?? routine.channels)], audiences: [...routine.audiences],
+      max_per_day: o.maxPerDay ?? routine.maxPerDay, effective_from: iso(-DAY), expires_at: iso(routine.days * DAY), consent_rule: AUTH.MACHINE_GRANT_CONSENT_RULE, signed_by: OWN, signer_user_type: "broker_owner", signed_at: iso(-DAY) }
+    grant.digest = await AUTH.machineGrantDigest(grant)
+    const mem = memSupabase({
+      brokerages: [{ id: B, name: "Alpha Realty", state: "FL", plan_tier: "multi_location", status: o.blocked ? "suspended" : "active", trial_ends_at: null, ai_isa_system_user_id: ISA }],
+      subscriptions: [{ id: id("54", 1), brokerage_id: B, status: o.blocked ? "canceled" : "active", plan_tier: "multi_location", current_period_end: iso(30 * DAY), trial_end: null, created_at: iso(-30 * DAY) }],
+      brokerage_settings: [{ id: id("54", 2), brokerage_id: B, settings: { publication_approval: { machine_grants: [grant] } } }],
+      users: [{ id: OWN, brokerage_id: B, user_type: "broker_owner", status: "active", deleted_at: null }, { id: ISA, brokerage_id: B, user_type: "isa", status: "active", deleted_at: null },
+        { id: AGU, brokerage_id: B, user_type: "agent", status: o.agentStatus ?? "active", deleted_at: null }],
+      agents: [{ id: AG, user_id: AGU, brokerage_id: B }],
+      contacts: [{ id: CT, brokerage_id: B, agent_id: AG, type: "buyer", contact_type: "buyer", first_name: "Nora", last_name: "Q", phone: PHONE, email: "nora@example.test", status: "active", time_zone: DAYTIME,
+        tcpa_consent: true, tcpa_consent_date: iso(-30 * DAY), dnc_status: false, dnc_verified_at: iso(-DAY), tcpa_verified_at: iso(-DAY), phone_opt_out: false, sms_opt_out: false, call_stop_flag: false, ...(o.contact ?? {}) }],
+      contact_consent_events: [{ id: id("74", 1), brokerage_id: B, contact_id: CT, lead_id: null, consent_type: "tcpa", consented: true, consent_source: "qr_landing", channels: o.consent ?? ["voice", "sms"],
+        purposes: ["real_estate_services", "market_updates"], consent_text: "I agree to receive marketing calls and texts, including calls using an artificial or prerecorded voice.", evidence: { phone_covered: "2125550123" }, created_at: iso(-30 * DAY) }],
+      contact_suppression_list: o.suppressed ? [{ id: id("64", 1), brokerage_id: B, contact_id: null, phone: PHONE, email: null, channel: "phone", suppression_reason: "asked not to be called" }] : [],
+      platform_suppression_list: [], privacy_acceptances: [], leads: [], compliance_events: [], outbound_message_compliance_log: [], platform_contract_templates: [], notifications: [],
+      agent_action_ledger: [{ id: id("34", 1), brokerage_id: B, action: AUTH.MACHINE_GRANT_ACTIONS.record, status: "executed", detail: { grant_id: grant.id, digest: grant.digest }, created_at: iso(-DAY), updated_at: iso(-DAY) }],
+      voicedrop_presets: [{ id: PRESET, brokerage_id: B, name: "Check-in", tts_script: null, audio_url: "https://example.test/check-in.mp3", voice_id_override: null, is_active: true }],
+      agent_client_messages: [],
+    }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+    G.__AL.mem = mem
+    return mem
+  }
+  const drop = (extra: Record<string, unknown> = {}): Promise<any> => quiet(() => VD.orchestrateVoicedropSend({ brokerageId: B, presetId: PRESET, contactId: CT, toPhone: PHONE, recipientFirstName: "Nora", systemSource: "ai_isa_contact", ...extra }))
+  const receipts = (m: MemClient) => rows(m, "agent_action_ledger").filter((r) => r.action === AUTH.MACHINE_GRANT_ACTIONS.release && r.status === "executed" && r.detail?.channel === "voice_drop")
+  const released = (r: any) => r?.error === "voicedrop_provider_not_configured"
+
+  let m = await world()
+  const ok = await drop()
+  check("TR4 NEGATIVE (RED AT BASE) · under a routine grant recorded after ruling 27 the AI ISA's voice drop is released — past the grant, consent, quiet hours, suppression, seat and spend, to the provider step (no provider key: nothing is called)", released(ok) && receipts(m).length === 1, J({ ok, receipts: receipts(m).length }))
+  m = await world({ channels: ["email", "sms", "portal"] })
+  const old = await drop()
+  check("TR4 NEGATIVE · a grant recorded before ruling 27 (email, sms, portal by value) is not widened: the drop is held", old?.providerKey === "autonomy_gate" && receipts(m).length === 0, J(old))
+  await world({ consent: ["sms"] })
+  const noVoice = await drop()
+  check("TR4 NEGATIVE · a text consent is not a voice consent: no drop", /tcpa|TCPA|consent|artificial/.test(String(noVoice?.error)) && !released(noVoice), J(noVoice))
+  await world({ contact: { time_zone: NIGHT } })
+  const night = await drop()
+  check("TR4 NEGATIVE · inside the client's quiet hours (their recorded time zone, not the area code): no drop", /quiet/i.test(String(night?.error)), J({ NIGHT, night }))
+  await world({ suppressed: true })
+  const sup = await drop()
+  check("TR4 NEGATIVE (RED AT BASE) · a number on the brokerage's suppression list gets no drop", /suppressed/.test(String(sup?.error)), J(sup))
+  await world({ agentStatus: "inactive" })
+  const gone = await drop(), goneNamed = await drop({ agentUserId: AGU })
+  check("TR4 NEGATIVE (RED AT BASE) · an inactive seat's client gets no drop, whether or not the caller names the seat — never the brokerage line", /seat_inactive/.test(String(gone?.error)) && /seat_inactive/.test(String(goneNamed?.error)), J({ gone, goneNamed }))
+  await world({ blocked: true })
+  const lapsed = await drop()
+  check("TR4 NEGATIVE (RED AT BASE) · a lapsed subscription is refused before synthesis or the provider (the dispatchers' own spend pre-flight)", lapsed?.providerKey === "billing_gate", J(lapsed))
+  m = await world({ maxPerDay: 1 })
+  const mail: any = await quiet(() => DSP.autonomyHoldFor({ brokerageId: B, contactId: CT, leadId: null, systemSource: "ai_isa_contact", channelPurpose: "campaign" }, "email"))
+  const after = await drop()
+  check("TR4 POSITIVE CONTROL · email passes under the same grant", !mail, J(mail))
+  check("TR4 NEGATIVE · the daily cap counts voice drops with the grant's other channels: after that email, a cap of one holds the drop", after?.providerKey === "autonomy_gate" && receipts(m).length === 0, J(after))
+  await world()
+  const call: any = await quiet(() => DSP.autonomyHoldFor({ brokerageId: B, contactId: CT, leadId: null, systemSource: "ai_isa_contact", channelPurpose: "campaign" }, "ai_call"))
+  check("TR4 NEGATIVE · an AI call under the routine grant is still refused", call?.providerKey === "autonomy_gate", J(call ?? "not held"))
+
+  section("TR4 · the release door (a voice-drop draft the AI ISA releases) asks the same checks")
+  const draft = async (o: Parameters<typeof world>[0]) => {
+    const w = await world(o)
+    w.tables.agent_client_messages.push({ id: id("24", 1), brokerage_id: B, status: "proposed", channel: "voice_drop", subject: `preset:${PRESET}`, body: "Checking in on your home search.", audience: "buyer", agent_kind: "ai_isa", recipient_contact_id: CT, agent_id: AG, created_at: iso(-3600_000) })
+    const ACM = await load("lib/agents/agent-client-messages.ts")
+    const r: any = await quiet(() => ACM.releaseClientMessageAsMachine({ brokerageId: B, messageId: id("24", 1), actor: { kind: "ai_isa" } }, w))
+    return { r, status: rows(w, "agent_client_messages")[0]?.status }
+  }
+  // With a fake provider key and fetch refused, a draft that clears every check claims the drop on the ledger before the (refused)
+  // network call; one that any check stops never reaches that claim.
+  process.env.VOICEDROP_API_KEY = "fixture-not-a-key"
+  const placed = () => rows(G.__AL.mem, "agent_action_ledger").filter((r) => r.action === "comms.voice_drop.send").length
+  const good = await draft({})
+  check("TR4 NEGATIVE (RED AT BASE) · a released voice-drop draft that clears every check reaches the provider step (ledger claim; the network is refused)", placed() === 1, J({ good, placed: placed(), ledger: rows(G.__AL.mem, "agent_action_ledger").map((r) => [r.action, r.status, r.outcome, r.error]), msg: rows(G.__AL.mem, "agent_client_messages")[0] }))
+  for (const [label, o] of [["no voice consent", { consent: ["sms"] }], ["quiet hours", { contact: { time_zone: NIGHT } }], ["suppressed", { suppressed: true }], ["inactive seat", { agentStatus: "inactive" }]] as const) {
+    const d = await draft(o as Parameters<typeof world>[0])
+    check(`TR4 NEGATIVE · a released draft with ${label} never reaches the provider and is never marked sent`, placed() === 0 && d.status !== "sent" && d.r?.status !== "sent", J({ d, placed: placed() }))
+  }
+  delete process.env.VOICEDROP_API_KEY
+}
+
 async function main() {
   console.log(`wave159-al guard — root ${ROOT}`)
-  for (const [name, f] of [["RA10", ra10], ["QZ14", qz14], ["TR2c", tr2c], ["TR3", tr3], ["RA08", ra08], ["RA08-stated", statedChannel], ["RA10-external", externalMatches], ["RA11", ra11], ["OC-C17", occ17], ["RA03", ra03]] as Array<[string, () => Promise<void>]>) {
+  for (const [name, f] of [["RA10", ra10], ["QZ14", qz14], ["TR2c", tr2c], ["TR3", tr3], ["TR4", tr4], ["RA08", ra08], ["RA08-stated", statedChannel], ["RA10-external", externalMatches], ["RA11", ra11], ["OC-C17", occ17], ["RA03", ra03]] as Array<[string, () => Promise<void>]>) {
     try { await f() } catch (e) { check(`${name} · the section ran to the end`, false, e instanceof Error ? `${e.message}\n${e.stack?.split("\n").slice(1, 4).join("\n")}` : String(e)) }
   }
   console.log("\nBLIND SPOTS: code-simulated throughout (in-memory database, counted seams, a mock language model; fetch refused). The award's")

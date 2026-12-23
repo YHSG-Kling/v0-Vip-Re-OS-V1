@@ -2338,12 +2338,14 @@ export async function inspectDecisionAuthority(client: Db | undefined, session: 
 export const MACHINE_GRANTS_KEY = "machine_grants" as const
 export const MACHINE_GRANT_ACTIONS = { record: "authority.machine_grant.record", revoke: "authority.machine_grant.revoke", release: "authority.machine_release.approve", held: "authority.machine_release.hold" } as const
 // QA-19 (round QZ, lane AU): the AI ISA's VOICE DROP is a machine message to a client too (lib/voicedrop/orchestrate-voicedrop-send.ts
-// asks dispatch.ts autonomyHoldFor before it places one), so a grant names it like any channel. It is NOT in ROUTINE_AI_ISA_GRANT:
-// a ringless voicemail is signed for explicitly, never inside the one-click routine policy.
+// asks dispatch.ts autonomyHoldFor before it places one), so a grant names it like any channel. It IS in ROUTINE_AI_ISA_GRANT (owner
+// ruling 27, 2026-12-23: voice drops join the AI ISA's routine grant), behind the same per-recipient consent, quiet-hours,
+// suppression, inactive-seat and spend checks every AI ISA send passes (the send path enforces them, never the grant).
 // 'ai_call' (lane AU follow-up — the AI ISA's outbound CALL): lib/voice/outbound-call-gates.ts runAutonomyGate asks the same
 // dispatch.ts autonomyHoldFor before a dial, so a grant names a call like any channel. The spelling is the send vocabulary's own
 // (lib/campaigns/channels.ts: the Phone channel's adapterChannel; the live campaign_sequence_steps.channel CHECK; the step
-// executor's TCPA_CHANNELS) — never a second word for it. Not in ROUTINE_AI_ISA_GRANT either: a call is signed for explicitly.
+// executor's TCPA_CHANNELS) — never a second word for it. NOT in ROUTINE_AI_ISA_GRANT (ruling 27 covers voice drops only): a call is
+// signed for explicitly.
 export const MACHINE_GRANT_CHANNELS = ["email", "sms", "portal", "voice_drop", "ai_call"] as const
 /** Routine audiences only — a lead is the lead plan's work, never a client message the AI ISA releases for an agent. */
 export const MACHINE_GRANT_AUDIENCES = ["buyer", "seller"] as const
@@ -2640,11 +2642,13 @@ function machineAudienceFor(contactType: string | null | undefined): "buyer" | "
 
 /** THE ONE-CLICK STANDING POLICY for routine AI ISA messages (the coordinator: "authorized roles see a one-click 'grant a standing
  *  policy for routine AI ISA messages' action that records a real grant"). Only the CLASS is preset here — the AI ISA's own
- *  messages to buyer and seller clients by email, text and the portal, a daily cap, a 90-day window. It is recorded through the
+ *  messages to buyer and seller clients by email, text, the portal and voice drop (owner ruling 27, 2026-12-23), a daily cap counted
+ *  across those channels together, a 90-day window. A grant stores its own channels by value, so one recorded before ruling 27 is not
+ *  widened: it keeps the channels its signer saw. It is recorded through the
  *  same door as any grant (app/actions/command-center.ts recordMachineGrantAction): a person whose seat may sign, never the
  *  machine, digest-signed with a ledger receipt. Nothing records it automatically — and the tenant's AI ISA on/off switch is not
  *  a grant (lib/ai-isa/resolve-isa-settings.ts readAiIsaSwitch answers a different question). */
-export const ROUTINE_AI_ISA_GRANT = { purposes: ["ai_isa"], channels: ["email", "sms", "portal"], audiences: ["buyer", "seller"], maxPerDay: 50, days: 90 } as const
+export const ROUTINE_AI_ISA_GRANT = { purposes: ["ai_isa"], channels: ["email", "sms", "portal", "voice_drop"], audiences: ["buyer", "seller"], maxPerDay: 50, days: 90 } as const
 
 /**
  * MAY THIS PERSON SIGN A STANDING GRANT FOR THE AI ISA? (wave 159 round QZ, fix lane FQ1 — the reviewer: the office broker was
