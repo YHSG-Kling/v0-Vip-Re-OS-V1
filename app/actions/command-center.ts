@@ -51,6 +51,12 @@ async function requireApprover(): Promise<{ userId: string; brokerageId: string;
   // tenant checks downstream (loadScopedAction, approveContentSource) were written `brokerageId && row.brokerage_id !== …`, so a
   // null tenant skipped them and approved ANY tenant's action (fail open). There is no tenant to approve in without one.
   if (!u?.brokerage_id) return { error: "Your account has no brokerage — nothing to approve." }
+  // N25 (wave 159 round QZ, lane AU — architectural law 4): NO AI SEAT MAY APPROVE, whatever person's seat its row carries
+  // (lib/kernel/approval-authority.ts machineDeciderRefusal — a non-human platform_role, the service seat 'system', or any
+  // tenant's named AI ISA). Every door behind this gate — approveAgentAction / rejectAgentAction for the marketing, asset, ads,
+  // content and held-send queues — inherits the refusal. Fail closed: an unreadable seat refuses.
+  const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusal(createServiceClient(), user.id)
+  if (machine) return { error: `Not authorized to approve agent actions — ${machine}.` }
   return { userId: user.id, brokerageId: u.brokerage_id, isSuperadmin: role === "superadmin", role }
 }
 
@@ -69,6 +75,10 @@ async function requireSessionSeat(): Promise<Approver | { error: string }> {
   const { data: u, error: uErr } = await supabase.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
   if (uErr) return { error: "Your account could not be read — try again in a moment." }
   if (!u?.brokerage_id) return { error: "Your account has no brokerage — nothing to approve." }
+  // N25 (lane AU): the same machine refusal as requireApprover — every door behind this seat (clientMessageDecision,
+  // recordMachineGrantAction, revokeMachineGrantAction, setDecisionCoverageAction) refuses an AI seat before it reads a fact.
+  const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusal(createServiceClient(), user.id)
+  if (machine) return { error: `Not authorized — ${machine}.` }
   return { userId: user.id, brokerageId: u.brokerage_id, isSuperadmin: false, role: u.user_type ?? "" }
 }
 

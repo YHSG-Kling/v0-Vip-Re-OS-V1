@@ -495,8 +495,14 @@ async function main() {
     await ownerGrants({ purposes: ["ai_isa"], channels: ["email"], audiences: ["seller"] })
     const cov = covers ? (await quiet(() => covers(Q.mem, { brokerageId: BA, channel: "email" }))).r as any : null
     const covSms = covers ? (await quiet(() => covers(Q.mem, { brokerageId: BA, channel: "sms" }))).r as any : null
-    check("QZ03 POSITIVE nothing legitimately allowed today is closed: a recorded posture or a grant lets it through, another manager and a caller that does not ask are untouched, and a grant the owner recorded for the AI ISA's own conversations covers email (not text — not granted)",
-      !!okGrant?.allow && !!okPosture?.allow && !!okOther?.allow && !!okUnasked?.allow && cov?.covered === true && covSms?.covered === false, { okGrant, okPosture, okOther, okUnasked, cov, covSms })
+    // PIN MOVED (round QZ, lane AU — QA-20, architectural law 4: a posture may inform but never authorise). This control read "a
+    // recorded posture OR a grant lets it through", and asserted okPosture.allow — the defect itself. The RULE it held is kept: what a
+    // person legitimately authorised (a grant) still goes, another manager and a caller that does not ask are untouched. The posture
+    // half is now the regression control just below, which must HOLD.
+    check("QZ03 POSITIVE nothing legitimately allowed today is closed: a grant lets it through, another manager and a caller that does not ask are untouched, and a grant the owner recorded for the AI ISA's own conversations covers email (not text — not granted)",
+      !!okGrant?.allow && !!okOther?.allow && !!okUnasked?.allow && cov?.covered === true && covSms?.covered === false, { okGrant, okOther, okUnasked, cov, covSms })
+    check("QA-20 NEGATIVE (RED AT BASE — the old pin's regression control) a recorded 'autonomous' posture with no standing grant no longer lets the AI ISA message a client: the pure rule HOLDS it and says the setting informs but never authorises",
+      !!okPosture && okPosture.allow === false && okPosture.held === true && /never authorises/.test(String(okPosture.reason)), okPosture)
   }
 
   // ═══ QZ03 (coordinator follow-up) — the AI ISA's own messages to a contact: sent under a grant in scope, else held for a person ══
@@ -599,12 +605,74 @@ async function main() {
       (capped.r as any)?.ok === true && cap1?.outcome !== "held" && cap2?.outcome !== "held" && cap3?.outcome === "held" &&
         dispatchReceipts.length === 2 && dispatchReceipts.every((r: Row) => !!r.detail?.grant_id),
       { cap1: cap1?.outcome, cap2: cap2?.outcome, cap3: cap3?.outcome, heldBecause: cap3?.heldBecause, receipts: dispatchReceipts.length })
+    // ── QA-20 / QA-21 (round QZ, lane AU — architectural law 4): A POSTURE INFORMS AND NEVER AUTHORISES; THE CAP COUNTS EVERY SEND ──
+    // The posture is the tenant's managed_agents.config.autonomy_tier (a broker's override), read by the REAL dispatcher's gate.
+    const clearPosture = () => { if (fn(GATE, "__clearAutonomyCache")) GATE.__clearAutonomyCache() }
+    const withPosture = (tier: string) => {
+      ;(Q.mem.tables.managed_agents ??= []).push({ id: id("7", 1), brokerage_id: BA, agent_kind: "ai_isa", config: { autonomy_tier: tier }, archived_at: null, updated_at: iso(-HOUR) })
+      clearPosture()
+    }
+    const viaDispatch = () => ledger("authority.machine_release.approve").filter((r: Row) => r.detail?.via === "dispatch" && r.status === "executed")
+    fresh(); withPosture("autonomous")
+    const netBefore = Q.net
+    const postureOnly = await contactSend(C.C1)
+    check("QA-20 NEGATIVE (RED AT BASE) a broker's recorded 'autonomous' posture with NO standing grant: the AI ISA's message to a client is HELD by the real dispatcher (the posture is named as informing only), 0 network calls, 0 release receipts",
+      postureOnly?.outcome === "held" && /never authorises/.test(String(postureOnly?.heldBecause ?? "")) && Q.net === netBefore && viaDispatch().length === 0,
+      { outcome: postureOnly?.outcome, heldBecause: postureOnly?.heldBecause, net: Q.net - netBefore, receipts: viaDispatch().length })
+    fresh(); withPosture("autonomous")
+    const cappedP = await routineGrant(U.OWN, { maxPerDay: 2 })
+    const p1 = await contactSend(C.C1), p2 = await contactSend(C.C2), p3 = await contactSend(C.C1)
+    const pReceipts = viaDispatch()
+    check("QA-21 NEGATIVE (RED AT BASE) under the same 'autonomous' posture the grant's daily cap counts EVERY machine send under the grant: with two a day, two go and the third is HELD — two release receipts, each naming the grant",
+      (cappedP.r as any)?.ok === true && p1?.outcome !== "held" && p2?.outcome !== "held" && p3?.outcome === "held" && pReceipts.length === 2 && pReceipts.every((r: Row) => r.detail?.grant_id === (cappedP.r as any)?.grantId),
+      { p1: p1?.outcome, p2: p2?.outcome, p3: p3?.outcome, heldBecause: p3?.heldBecause, receipts: pReceipts.length })
+    fresh(); withPosture("approval_required")
+    await routineGrant(U.OWN)
+    const stillHeld = await contactSend(C.C1)
+    check("QA-20 POSITIVE CONTROL a posture may still HOLD what a grant would let go: 'approval_required' with a routine grant in force holds the send, and no receipt is spent on it",
+      stillHeld?.outcome === "held" && /approval_required/.test(String(stillHeld?.heldBecause ?? "")) && viaDispatch().length === 0, { outcome: stillHeld?.outcome, heldBecause: stillHeld?.heldBecause, receipts: viaDispatch().length })
+    clearPosture()
+
+    // ── QA-19 (round QZ, lane AU): the AI ISA's VOICE DROP obeys the same grant and the same cap ──────────────────────────────────
+    // lib/voicedrop/orchestrate-voicedrop-send.ts driven for real (engage-contact's own fields: systemSource 'ai_isa_contact', the
+    // client named). No provider key is set, so a drop the gate admits stops at "voicedrop_provider_not_configured" or an earlier
+    // gate — never a paid call; the network is blocked and counted.
+    delete process.env.VOICEDROP_API_KEY
+    const VD = await load("lib/voicedrop/orchestrate-voicedrop-send.ts")
+    const drop = fn(VD, "orchestrateVoicedropSend")
+    const PRESET = id("8", 1)
+    const seedPreset = () => { Q.mem.tables.voicedrop_presets = [{ id: PRESET, brokerage_id: BA, name: "Check-in", tts_script: null, audio_url: "https://example.test/check-in.mp3", voice_id_override: null, is_active: true }] }
+    const dropTo = (cid: string, systemSource = "ai_isa_contact") => drop ? quiet(() => drop({ brokerageId: BA, presetId: PRESET, contactId: cid, toPhone: "+12125550123", recipientFirstName: "Nora", systemSource })) : Promise.resolve({ r: undefined, threw: "absent" })
+    const gateHeld = (x: { r: any; threw: string | null }) => x.r?.success === false && x.r?.providerKey === "autonomy_gate"
+    const voiceReceipts = () => viaDispatch().filter((r: Row) => r.detail?.channel === "voice_drop")
+    fresh(); clearPosture(); seedPreset()
+    const vNet = Q.net
+    const vNoGrant = await dropTo(C.SMS)
+    await ownerGrants({ purposes: ["ai_isa"], channels: ["email", "sms", "portal"], audiences: ["buyer", "seller"] })
+    const vEmailOnly = await dropTo(C.SMS)
+    check("QA-19 NEGATIVE (RED AT BASE) the AI ISA's voice drop to a client with no grant — and with a grant that names email, text and portal but not voice drops — is HELD by the same autonomy gate before any spend: 0 network calls, 0 receipts",
+      !!drop && gateHeld(vNoGrant) && gateHeld(vEmailOnly) && /standing grant/.test(String(vNoGrant.r?.error ?? "")) && Q.net === vNet && voiceReceipts().length === 0,
+      { noGrant: vNoGrant.r ?? vNoGrant.threw, emailOnly: vEmailOnly.r ?? vEmailOnly.threw, net: Q.net - vNet, err: VD.__err })
+    fresh(); clearPosture(); seedPreset()
+    const vg = await ownerGrants({ purposes: ["ai_isa"], channels: ["voice_drop"], audiences: ["buyer", "seller"], maxPerDay: 1 })
+    const vNet2 = Q.net
+    const d1 = await dropTo(C.SMS), d2 = await dropTo(C.C2)
+    const vr = voiceReceipts()
+    check("QA-19 POSITIVE a grant the owner signed that names 'voice_drop' lets ONE drop past the gate and leaves one release receipt naming the grant (channel voice_drop); with a cap of one a day the second drop is HELD by the gate; no paid call (0 network)",
+      (vg.r as any)?.ok === true && !d1.threw && d1.r?.providerKey !== "autonomy_gate" && gateHeld(d2) && vr.length === 1 && vr[0]?.detail?.grant_id === (vg.r as any)?.grantId && Q.net === vNet2,
+      { grant: (vg.r as any)?.ok ?? errOf(vg), d1: d1.r ?? d1.threw, d2: d2.r ?? d2.threw, receipts: vr.length, net: Q.net - vNet2 })
+    fresh(); clearPosture(); seedPreset()
+    const seqDrop = await dropTo(C.SMS, "sequence")
+    const personDrop = await dropTo(C.SMS, "agent_client_message")
+    check("QA-19 POSITIVE CONTROL the grant rule is the machine's alone: a sequence's drop (the campaign manager, no posture recorded) and a person-approved drop are not held by the gate",
+      !!drop && !seqDrop.threw && !gateHeld(seqDrop) && !personDrop.threw && !gateHeld(personDrop), { sequence: seqDrop.r ?? seqDrop.threw, person: personDrop.r ?? personDrop.threw })
+
     // THE AI ISA CANNOT GRANT ITSELF — and nothing records a grant on its own.
     fresh()
     const self = await routineGrant(U.MACH)
     const afterSelf = await contactSend(C.C1)
     check("QZ03 NEGATIVE the AI ISA cannot grant itself the routine policy: its own seat is refused at the door, nothing is written, and its message stays held",
-      !!recordGrant && refused(self) && /cannot grant itself|records a standing automation policy/.test(errOf(self)) && (Q.mem.tables.brokerage_settings ?? []).length === 0 && afterSelf?.outcome === "held",
+      !!recordGrant && refused(self) && /cannot grant itself|records a standing automation policy|never approves, signs or decides/.test(errOf(self)) && (Q.mem.tables.brokerage_settings ?? []).length === 0 && afterSelf?.outcome === "held",
       { self: errOf(self), settings: (Q.mem.tables.brokerage_settings ?? []).length, send: afterSelf?.outcome })
   }
 
@@ -1055,10 +1123,13 @@ async function main() {
     and leaves the old roster row behind with its window closed. A roster row closed only by is_active=false reads the same before
     and after this lane, so it is not the negative. The approval doors and the grant check read the team through the tenant roster
     resolver (fails closed); the one-person resolveUserTeam, which logs a refused read and falls through, is not used for authority.
-  · The AI ISA's voice drop to a contact (engage-contact, systemSource 'ai_isa_contact') now carries the AI ISA manager, so a recorded
-    posture governs it; the standing-grant rule does not reach it — a grant has no voice channel. Not driven here.
-  · A recorded autonomy posture for the AI ISA (managed_agents.config — a broker's override or the eval-derived recommendation) still
-    lets a contact send through without a grant (the QZ03 "nothing legitimately allowed today is closed" control).`)
+  · QA-19 / QA-20 / QA-21 closed (lane AU): a recorded posture informs and never authorises (only a grant lets the AI ISA message a
+    client; a posture can still hold); the cap counts every machine send under the grant whatever the posture; the voice drop asks the
+    same gate (a grant must name 'voice_drop'). The voice drop is driven through orchestrateVoicedropSend with a pre-recorded preset and
+    no provider key, so a drop the gate admits stops before any provider — the drop itself is never placed.
+  · NOT closed here: the AI ISA's outbound CALL (engage-contact's phone branch → placeOutboundAiCall, gated by
+    lib/voice/outbound-call-gates.ts runAutonomyGate) asks autonomyDecision with no machineSend, so the grant rule does not reach a
+    live call; a grant has no call channel. Reported for the owner, not driven.`)
   if (failed > 0) process.exit(1)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

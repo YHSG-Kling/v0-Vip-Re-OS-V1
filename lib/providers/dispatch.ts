@@ -476,7 +476,7 @@ async function autonomyGate(args: {
   leadId?: string | null
   userId?: string | null
   channelPurpose?: string | null
-}, channel?: "email" | "sms" | "direct_mail" | "video" | "portal"): Promise<DispatchResult | null> {
+}, channel?: "email" | "sms" | "direct_mail" | "video" | "portal" | "voice_drop"): Promise<DispatchResult | null> {
   // Explicit managerKey wins; otherwise infer the owning manager from the systemSource so
   // existing autonomous senders are governed without rewiring. No manager ⇒ not gated.
   const managerKey = managerForDispatch(args.managerKey, args.systemSource)
@@ -508,7 +508,7 @@ async function autonomyGate(args: {
   // AUTHORITY LADDER (wave 98, lane 98C): the tenant's rung for this agent kind — an autonomous send is
   // a COMMUNICATION and needs ≥3. Same cached row as the posture above; skipped for a human-approved send.
   const authorityLevel = humanApproved ? null : await resolveAgentAuthorityLevel(args.brokerageId, managerKey)
-  // MACHINE ACTOR TO A CLIENT, NO RECORDED POSTURE (wave 159 round QZ, lane QA): the send needs a standing grant a person signed
+  // MACHINE ACTOR TO A CLIENT (wave 159 round QZ, lane QA; any posture since lane AU): the send needs a standing grant a person signed
   // (lib/kernel/approval-authority.ts machineGrantCoversSend) — asked only in that one case, and an unreadable grant says no.
   // "On its own" is read off the send's declared fields: a CLIENT (contactId, no leadId — lead-desk work keeps the tenant's AI
   // ISA rule), NOT a reply inside the person's own live thread (channelPurpose "conversation" — they wrote first), and NOT a
@@ -516,7 +516,10 @@ async function autonomyGate(args: {
   let machineSend: { toClient: boolean; standingGrant: boolean; grantNote: string | null } | null = null
   let coveringGrantId: string | null = null
   const machineOnItsOwnToClient = !!args.contactId && !args.leadId && !args.userId && args.channelPurpose !== "conversation"
-  if (!humanApproved && effective === null && MACHINE_ACTOR_MANAGERS.has(managerKey) && machineOnItsOwnToClient) {
+  // QA-20 / QA-21 (round QZ, lane AU): asked WHATEVER posture is recorded — a posture informs and never authorises
+  // (autonomyDecision), so a send under an 'autonomous' setting needs the grant too, and the receipt below counts it against the
+  // grant's daily cap like every other machine send under that grant.
+  if (!humanApproved && MACHINE_ACTOR_MANAGERS.has(managerKey) && machineOnItsOwnToClient) {
     let covered = { covered: false, grantId: null as string | null, reason: "the standing grants could not be read" }
     try {
       const { machineGrantCoversSend } = await import("@/lib/kernel/approval-authority")
@@ -566,7 +569,9 @@ async function autonomyGate(args: {
  * this, that note was the one AI ISA message to a client no gate saw. null = it may go; otherwise the held result, exactly as a
  * dispatcher would return it (providerKey "autonomy_gate").
  */
-export async function autonomyHoldFor(args: Parameters<typeof autonomyGate>[0], channel: "portal"): Promise<DispatchResult | null> {
+// QA-19 (round QZ, lane AU): and the AI ISA's VOICE DROP (lib/voicedrop/orchestrate-voicedrop-send.ts) — the same grant rule and
+// the same daily cap (the receipt the gate writes counts it), so no machine channel to a client sits outside the grant.
+export async function autonomyHoldFor(args: Parameters<typeof autonomyGate>[0], channel: "portal" | "voice_drop"): Promise<DispatchResult | null> {
   return autonomyGate(args, channel)
 }
 

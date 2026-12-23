@@ -239,7 +239,22 @@ export async function orchestrateVoicedropSend(
   if (preset.brokerage_id !== args.brokerageId) return { success: false, error: "tenant_mismatch", presetName: preset.name }
   if (!preset.is_active) return { success: false, error: "preset_deactivated", presetName: preset.name }
 
-  // TCPA gate FIRST — no synthesis spend on a blocked send.
+  // THE AUTONOMY GATE, FIRST SPEND-FREE STEP (QA-19, wave 159 round QZ, lane AU — architectural law 4). The voice drop was the one
+  // machine channel to a client that no gate saw: the AI ISA's contact engine (app/actions/ai-isa/engage-contact.ts tryVoiceDrop,
+  // systemSource 'ai_isa_contact') placed one with no standing grant and nothing counted it against a grant's daily cap. It now
+  // asks THE SAME gate every dispatcher asks (lib/providers/dispatch.ts autonomyHoldFor → autonomyGate): an AI ISA drop to a
+  // client needs a grant that names 'voice_drop', and the release receipt that gate writes counts it toward the grant's cap. A
+  // send whose systemSource names another manager (a sequence) meets that manager's recorded posture, exactly as its email and
+  // text would; a person-approved send (systemSource 'agent_client_message') names no manager and is not gated. Before synthesis,
+  // before the TCPA read, before any provider: a held drop spends nothing.
+  const { autonomyHoldFor } = await import("@/lib/providers/dispatch")
+  const held = await autonomyHoldFor({
+    brokerageId: args.brokerageId, contactId: args.contactId ?? null, leadId: args.leadId ?? null,
+    systemSource: args.systemSource, channelPurpose: "campaign",
+  }, "voice_drop")
+  if (held) return { success: false, providerKey: held.providerKey, error: held.error ?? "held by the autonomy gate", presetName: preset.name }
+
+  // TCPA gate next (after the autonomy gate above) — no synthesis spend on a blocked send.
   const gate = await ensureCompliance({
     brokerageId: args.brokerageId,
     contactId:   args.contactId,

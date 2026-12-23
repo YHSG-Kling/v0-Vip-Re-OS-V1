@@ -1947,7 +1947,7 @@ export interface AuthorityControlsProps {
   routineCovered?: boolean
 }
 
-const AC_CHANNELS: ReadonlyArray<{ key: string; label: string }> = [{ key: "email", label: "Email" }, { key: "sms", label: "Text message" }, { key: "portal", label: "Client portal" }]
+const AC_CHANNELS: ReadonlyArray<{ key: string; label: string }> = [{ key: "email", label: "Email" }, { key: "sms", label: "Text message" }, { key: "portal", label: "Client portal" }, { key: "voice_drop", label: "Voice drop" }]
 const AC_AUDIENCES: ReadonlyArray<{ key: string; label: string }> = [{ key: "buyer", label: "Buyer clients" }, { key: "seller", label: "Seller clients" }]
 const AC_FIELD = "min-h-touch w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 const AC_BUTTON = "inline-flex min-h-touch items-center justify-center rounded-full px-5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"

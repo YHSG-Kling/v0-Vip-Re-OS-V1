@@ -146,14 +146,18 @@ export function autonomyDecision(input: AutonomyDecisionInput): AutonomyDecision
     }
   }
 
-  // MACHINE ACTOR, NO POLICY — fail closed (wave 159 round QZ): below the halts and the ladder, above the posture. Only an
-  // EXPLICIT posture the tenant recorded, or a standing grant a person signed, lets the machine message a client unattended.
-  if (input.machineSend?.toClient && input.effective == null && !input.machineSend.standingGrant && MACHINE_ACTOR_MANAGERS.has(input.managerKey)) {
+  // MACHINE ACTOR, NO GRANT — fail closed (wave 159 round QZ): below the halts and the ladder, above the posture.
+  // QA-20 (round QZ, lane AU — architectural law 4: "AI never bypasses business rules"): A POSTURE MAY INFORM BUT NEVER
+  // AUTHORISE. Before this, `effective == null` sat in the test, so a recorded posture — a broker's override of 'autonomous',
+  // or the eval's recommendation — let the machine message a client with no grant at all. A posture is a dial a setting
+  // writes; a standing grant is a bounded authority a PERSON who may sign recorded (purpose, channel, audience, window, daily
+  // cap). Only the grant lets the machine message a client unattended; a posture can still hold it further (below).
+  if (input.machineSend?.toClient && !input.machineSend.standingGrant && MACHINE_ACTOR_MANAGERS.has(input.managerKey)) {
     return {
       allow: false,
       held: true,
       posture: "approval_required",
-      reason: `The AI ISA has no recorded autonomy setting and no standing grant covers this message to a client (${input.machineSend.grantNote ?? "none on record"}) — held for a person to approve`,
+      reason: `The AI ISA has no standing grant covering this message to a client (${input.machineSend.grantNote ?? "none on record"})${input.effective ? ` — the recorded '${input.effective}' setting informs the AI ISA but never authorises it` : ""} — held for a person to approve`,
     }
   }
 

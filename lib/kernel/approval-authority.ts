@@ -26,6 +26,7 @@
 
 import { ORG_STAFF_ROLES } from "@/lib/kernel/org-recipients"
 import { TENANT_COMMERCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES, BROKERAGE_FINANCE_ADMIN_USER_TYPES, AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { isMachineActorSeat } from "@/lib/platform/platform-staff-roster"
 
 type Db = { from: (table: string) => any }
 
@@ -258,6 +259,46 @@ async function scopeOfAsset(svc: Db, brokerageId: string, assetTable: string, as
 }
 
 /**
+ * N25 — NO AI SEAT MAY APPROVE (wave 159 round QZ, lane AU; architectural law 4: "AI manager → tool → authority → policy →
+ * capability → domain service. An AI seat is a MACHINE actor; it executes and never authorises").
+ * The ONE door check every approval / signature / decision door asks before it admits a person. A seat is a machine when its
+ * own row says so (lib/platform/platform-staff-roster.ts isMachineActorSeat: a non-human platform_role, or the service seat
+ * type 'system') OR when ANY tenant names it as its AI ISA (brokerages.ai_isa_system_user_id) — the named check is not pinned
+ * to the caller's tenant, so a machine id moved between tenants is still a machine. A machine acts only through
+ * decideMachineRelease under a standing grant a PERSON recorded; it is never the person who decides.
+ * Returns the refusal sentence, or null for a person. FAIL CLOSED: a seat that cannot be read, or a refused tenant read, refuses.
+ */
+export async function machineDeciderRefusal(client: Db | undefined, userId: string): Promise<string | null> {
+  if (!userId) return "no approver — an approval is a person's act"
+  const svc = await db(client)
+  const [{ data: seat, error: seatErr }, { data: named, error: namedErr }] = await Promise.all([
+    svc.from("users").select("id, user_type, platform_role").eq("id", userId).maybeSingle(),
+    svc.from("brokerages").select("id").eq("ai_isa_system_user_id", userId).limit(1),
+  ])
+  if (seatErr) return `who is approving could not be read (${seatErr.message ?? "refused"}) — nothing is approved`
+  if (!seat) return "who is approving could not be found — nothing is approved"
+  if (namedErr) return `whether this seat is an AI ISA could not be read (${namedErr.message ?? "refused"}) — nothing is approved`
+  const s = seat as { user_type?: string | null; platform_role?: string | null }
+  if (isMachineActorSeat(s.user_type, s.platform_role) || ((named ?? []) as unknown[]).length > 0) {
+    return "this is an AI seat (an AI ISA or another machine) — a machine executes under a standing grant a person recorded and never approves, signs or decides"
+  }
+  return null
+}
+
+/** N25 (lane AU): which of these seats ANY tenant names as its AI ISA (brokerages.ai_isa_system_user_id) — the roster-wide form of
+ *  machineDeciderRefusal's second read, for the decision context and the backup offer. Read in chunks; a refused read refuses. */
+async function namedMachineIds(svc: Db, userIds: readonly string[]): Promise<{ ok: true; ids: Set<string> } | { ok: false; reason: string }> {
+  const ids = new Set<string>()
+  const all = [...new Set(userIds.filter(Boolean))]
+  for (let i = 0; i < all.length; i += 150) {
+    const { data, error } = await svc.from("brokerages").select("ai_isa_system_user_id").in("ai_isa_system_user_id", all.slice(i, i + 150))
+    if (error) return { ok: false, reason: `which seats are an AI ISA could not be read (${error.message ?? "refused"})` }
+    for (const r of (data ?? []) as Array<{ ai_isa_system_user_id?: string | null }>) if (r.ai_isa_system_user_id) ids.add(r.ai_isa_system_user_id)
+  }
+  return { ok: true, ids }
+}
+
+/**
  * THE DOOR'S CHECK: may THIS person approve THIS asset? Every publish door calls it before its approval write, with
  * the session's user and tenant. Returns the decision so the door can say who CAN approve when the answer is no.
  */
@@ -271,6 +312,9 @@ export async function requirePublishApprover(input: {
 }): Promise<{ ok: true; decision: Extract<ApproverDecision, { ok: true }> } | { ok: false; reason: string; decision?: ApproverDecision }> {
   if (!input.approverUserId) return { ok: false, reason: "no approver — an approval is a person's act" }
   const svc = await db(input.client)
+  // N25 (lane AU): a machine never approves a publish, whatever seat its row carries.
+  const machine = await machineDeciderRefusal(svc, input.approverUserId)
+  if (machine) return { ok: false, reason: machine }
   const scope = await scopeOfAsset(svc, input.brokerageId, input.assetTable, input.assetId)
   if (!scope.ok) return { ok: false, reason: scope.reason }
   const decision = await approverFor({ brokerageId: input.brokerageId, assetKind: input.assetKind, scope: scope.scope, client: svc })
@@ -630,6 +674,9 @@ export async function marketingArtifactScope(client: Db | undefined, brokerageId
 export async function requireMarketingApprover(input: { brokerageId: string; approverUserId: string; approverUserType: string | null; table: string; id: string; authority: MarketingAuthority; renderProven?: boolean | null; client?: Db }): Promise<{ ok: true; decision: Extract<MarketingApprovalDecision, { ok: true }>; scope: MarketingArtifactScope; row: Record<string, unknown> } | { ok: false; reason: string }> {
   if (!input.approverUserId) return { ok: false, reason: "no approver — an approval is a person's act" }
   const svc = await db(input.client)
+  // N25 (lane AU): a machine never approves marketing — content, compliance or a send — whatever seat its row carries.
+  const machine = await machineDeciderRefusal(svc, input.approverUserId)
+  if (machine) return { ok: false, reason: machine }
   const art = await marketingArtifactScope(svc, input.brokerageId, input.table, input.id)
   if (!art.ok) return art
   const facts = await loadMarketingApproverFacts(svc, { userId: input.approverUserId, brokerageId: input.brokerageId, userType: input.approverUserType })
@@ -1072,6 +1119,10 @@ export function parseStandingAutomationPolicies(settings: unknown): StandingAuto
 export async function standingPolicySignerPermitted(client: Db | undefined, brokerageId: string, userId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (!brokerageId || !userId) return { ok: false, reason: "no tenant or no person" }
   const svc = await db(client)
+  // N25 (lane AU): a machine never signs a standing policy or a standing grant — and a grant a machine signed stops covering
+  // (readMachineGrantFacts re-asks this as signerStillPermitted at every send).
+  const machine = await machineDeciderRefusal(svc, userId)
+  if (machine) return { ok: false, reason: machine }
   const roster = await brokerageApprovers(svc, brokerageId)
   if (!roster.ok) return { ok: false, reason: roster.reason }
   return roster.ids.includes(userId) ? { ok: true } : { ok: false, reason: "only a broker, an admin or a compliance officer of the brokerage records a standing automation policy" }
@@ -1278,7 +1329,7 @@ export type DecisionResource =
   | { kind: "scope"; officeId?: string | null; teamId?: string | null; ownerAgentId?: string | null; act?: string | null; label?: string | null }
 
 interface MembershipRow { id: string; user_id: string; scope_kind: string | null; location_id: string | null; team_id: string | null; role: string | null; revoked_at: string | null; permissions: unknown }
-interface SeatRow { id: string; first_name: string | null; last_name: string | null; user_type: string | null; status: string | null; deleted_at: string | null; brokerage_id: string | null }
+interface SeatRow { id: string; first_name: string | null; last_name: string | null; user_type: string | null; platform_role?: string | null; status: string | null; deleted_at: string | null; brokerage_id: string | null }
 
 interface DecisionFacts {
   kind: "client_message" | "scope"
@@ -1423,6 +1474,8 @@ interface AuthorityContext {
   leads: Map<string, Promise<{ ok: true; reaches: boolean } | { ok: false; error: string }>>
   /** The tenant's AI ISA identity (brokerages.ai_isa_system_user_id) — a MACHINE actor, never a person who decides. */
   machineUserId: string | null
+  /** N25 (lane AU): the seats of this roster that ANY tenant names as its AI ISA — machines, whatever seat their row carries. */
+  namedMachines: Set<string>
 }
 
 async function loadAuthorityContext(svc: Db, brokerageId: string, rule: DecisionDomainRule, now: Date, onlyUserIds?: string[]): Promise<{ ok: true; ctx: AuthorityContext } | { ok: false; reason: string }> {
@@ -1454,14 +1507,14 @@ async function loadAuthorityContext(svc: Db, brokerageId: string, rule: Decision
     roleHolders.push(h.userId)
   }
   const seatRead = await readRosterPages<SeatRow>((from, to) => {
-    const uq = svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, brokerage_id").eq("brokerage_id", brokerageId)
+    const uq = svc.from("users").select("id, first_name, last_name, user_type, platform_role, status, deleted_at, brokerage_id").eq("brokerage_id", brokerageId)
     return (onlyUserIds ? uq.in("id", onlyUserIds) : uq.in("user_type", [...rule.seats])).order("id", { ascending: true }).range(from, to)
   })
   if (!seatRead.ok) return { ok: false, reason: `the tenant's seats could not be read (${seatRead.error})` }
   const seats = new Map<string, SeatRow>(seatRead.rows.map((u) => [u.id, u]))
   const missing = [...new Set(roleHolders)].filter((id) => !seats.has(id))
   if (!onlyUserIds && missing.length) {
-    const { data: more, error: moreErr } = await svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, brokerage_id").eq("brokerage_id", brokerageId).in("id", missing)
+    const { data: more, error: moreErr } = await svc.from("users").select("id, first_name, last_name, user_type, platform_role, status, deleted_at, brokerage_id").eq("brokerage_id", brokerageId).in("id", missing)
     if (moreErr) return { ok: false, reason: `the tenant's seats could not be read (${moreErr.message ?? "refused"})` }
     for (const u of (more ?? []) as SeatRow[]) seats.set(u.id, u)
   }
@@ -1470,6 +1523,8 @@ async function loadAuthorityContext(svc: Db, brokerageId: string, rule: Decision
   const { data: brk, error: bErr } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", brokerageId).maybeSingle()
   if (bErr) return { ok: false, reason: `the brokerage's AI ISA identity could not be read (${bErr.message ?? "refused"})` }
   const machineUserId = (brk as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id ?? null
+  const named = await namedMachineIds(svc, [...seats.keys()])
+  if (!named.ok) return { ok: false, reason: named.reason }
   // WORKLOAD — decisions routed to each person in the last three days (the ledger's own route rows; read, never guessed).
   const since = new Date(now.getTime() - 3 * 86_400_000).toISOString()
   const routed = await readRosterPages<{ detail?: { assignee_user_id?: string } | null }>((from, to) =>
@@ -1480,7 +1535,7 @@ async function loadAuthorityContext(svc: Db, brokerageId: string, rule: Decision
     const a = r.detail?.assignee_user_id
     if (a) workload.set(a, (workload.get(a) ?? 0) + 1)
   }
-  return { ok: true, ctx: { svc, brokerageId, now, seats, memberships, holders, workload, scopes: new Map(), leads: new Map(), machineUserId } }
+  return { ok: true, ctx: { svc, brokerageId, now, seats, memberships, holders, workload, scopes: new Map(), leads: new Map(), machineUserId, namedMachines: named.ids } }
 }
 
 async function loadMessageFacts(svc: Db, brokerageId: string, messageIds: string[], now: Date): Promise<{ ok: true; facts: Map<string, DecisionFacts> } | { ok: false; reason: string }> {
@@ -1629,6 +1684,11 @@ async function judgeCandidate(ctx: AuthorityContext, domain: DecisionDomain, use
   const no = (why: string): DecisionCandidate => ({ ...base, eligible: false, why })
   if (user.brokerage_id !== ctx.brokerageId) return no("they are not in this brokerage")
   if (ctx.machineUserId && user.id === ctx.machineUserId) return no("this is the AI ISA — a machine acts only under a standing grant a person recorded, never as a person deciding")
+  if (ctx.namedMachines.has(user.id)) return no("this is an AI seat another brokerage names as its AI ISA — a machine never decides as a person")
+  // N25 (lane AU): the tenant's NAMED machine above is one machine; a seat whose OWN row is a machine (a non-human platform_role,
+  // or the service seat type 'system' — lib/platform/platform-staff-roster.ts isMachineActorSeat) is refused the same way,
+  // whatever person's seat it also carries and whether or not a tenant names it.
+  if (isMachineActorSeat(user.user_type, user.platform_role)) return no("this is an AI seat — a machine acts only under a standing grant a person recorded, never as a person deciding")
   if (user.deleted_at) return no("their account was removed")
   const status = String(user.status ?? "").toLowerCase()
   if (INACTIVE_SEAT_STATUSES.has(status)) return no(`their account is ${status}`)
@@ -1959,7 +2019,7 @@ export async function listDecisionCardsForActor(client: Db | undefined, session:
   const c = await loadAuthorityContext(svc, session.brokerageId, rule, now)
   if (!c.ok) return { ok: false, reason: c.reason }
   const me = c.ctx.seats.get(session.userId) ?? (await (async () => {
-    const { data } = await svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, brokerage_id").eq("id", session.userId).eq("brokerage_id", session.brokerageId).maybeSingle()
+    const { data } = await svc.from("users").select("id, first_name, last_name, user_type, platform_role, status, deleted_at, brokerage_id").eq("id", session.userId).eq("brokerage_id", session.brokerageId).maybeSingle()
     return (data as SeatRow | null) ?? null
   })())
   if (!me) return { ok: false, reason: "your seat is not in this brokerage" }
@@ -2042,7 +2102,7 @@ export async function listOpenEscalationsForActor(client: Db | undefined, sessio
   const c = await loadAuthorityContext(svc, session.brokerageId, rule, now)
   if (!c.ok) return { ok: false, reason: c.reason }
   const me = c.ctx.seats.get(session.userId) ?? (await (async () => {
-    const { data } = await svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, brokerage_id").eq("id", session.userId).eq("brokerage_id", session.brokerageId).maybeSingle()
+    const { data } = await svc.from("users").select("id, first_name, last_name, user_type, platform_role, status, deleted_at, brokerage_id").eq("id", session.userId).eq("brokerage_id", session.brokerageId).maybeSingle()
     return (data as SeatRow | null) ?? null
   })())
   if (!me) return { ok: false, reason: "your seat is not in this brokerage" }
@@ -2184,7 +2244,10 @@ export async function inspectDecisionAuthority(client: Db | undefined, session: 
 /** publication_approval.<this> holds the tenant's machine grants (an array), beside the standing automation policies. */
 export const MACHINE_GRANTS_KEY = "machine_grants" as const
 export const MACHINE_GRANT_ACTIONS = { record: "authority.machine_grant.record", revoke: "authority.machine_grant.revoke", release: "authority.machine_release.approve", held: "authority.machine_release.hold" } as const
-export const MACHINE_GRANT_CHANNELS = ["email", "sms", "portal"] as const
+// QA-19 (round QZ, lane AU): the AI ISA's VOICE DROP is a machine message to a client too (lib/voicedrop/orchestrate-voicedrop-send.ts
+// asks dispatch.ts autonomyHoldFor before it places one), so a grant names it like any channel. It is NOT in ROUTINE_AI_ISA_GRANT:
+// a ringless voicemail is signed for explicitly, never inside the one-click routine policy.
+export const MACHINE_GRANT_CHANNELS = ["email", "sms", "portal", "voice_drop"] as const
 /** Routine audiences only — a lead is the lead plan's work, never a client message the AI ISA releases for an agent. */
 export const MACHINE_GRANT_AUDIENCES = ["buyer", "seller"] as const
 export const MACHINE_GRANT_CONSENT_RULE = "per_recipient_consent_quiet_hours_and_suppression_checked_at_release_and_send" as const
@@ -2213,7 +2276,7 @@ export function validateMachineGrantClass(input: Record<string, unknown>, now: D
   const purposes = uniqSorted(input.purposes)
   if (purposes.length === 0 || purposes.some((p) => !/^[a-z][a-z_]{2,40}$/.test(p))) errors.push("name the kinds of routine message it covers")
   const channels = uniqSorted(input.channels)
-  if (channels.length === 0 || channels.some((c) => !(MACHINE_GRANT_CHANNELS as readonly string[]).includes(c))) errors.push("a grant covers email, text message or portal messages only")
+  if (channels.length === 0 || channels.some((c) => !(MACHINE_GRANT_CHANNELS as readonly string[]).includes(c))) errors.push("a grant covers email, text message, portal messages or voice drops only")
   const audiences = uniqSorted(input.audiences)
   if (audiences.length === 0 || audiences.some((a) => !(MACHINE_GRANT_AUDIENCES as readonly string[]).includes(a))) errors.push("a grant covers messages to buyer or seller clients only")
   const maxPerDay = Number(input.max_per_day)
@@ -2522,11 +2585,14 @@ export async function loadAuthorityControls(client: Db | undefined, session: { u
   // EVERY seat that may decide (wave 159 round QZ, fix lane FP1 — review A, P2-2): this read stopped at 200 unordered rows, so in a
   // larger brokerage the person's own team lead could be missing from the choices. Paged to the end; a refused page refuses.
   const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
-  const people = await readRosterPages<SeatRow>((from, to) => svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at").eq("brokerage_id", session.brokerageId)
+  const people = await readRosterPages<SeatRow>((from, to) => svc.from("users").select("id, first_name, last_name, user_type, platform_role, status, deleted_at").eq("brokerage_id", session.brokerageId)
     .in("user_type", [...DECISION_DOMAINS.routine_message.seats]).order("id", { ascending: true }).range(from, to))
   if (!people.ok) return { ok: false, reason: "the people of your brokerage could not be read" }
+  const named = await namedMachineIds(svc, people.rows.map((u) => u.id))
+  if (!named.ok) return { ok: false, reason: named.reason }
   const backupChoices = people.rows
-    .filter((u) => u.id !== session.userId && u.id !== machineUserId && !u.deleted_at && !INACTIVE_SEAT_STATUSES.has(String(u.status ?? "").toLowerCase()))
+    // N25 (lane AU): no AI seat is offered as a backup — the named machine (of this tenant or any), and any seat whose own row is a machine.
+    .filter((u) => u.id !== session.userId && u.id !== machineUserId && !named.ids.has(u.id) && !isMachineActorSeat(u.user_type, u.platform_role) && !u.deleted_at && !INACTIVE_SEAT_STATUSES.has(String(u.status ?? "").toLowerCase()))
     .map((u) => ({ userId: u.id, name: personName(u), seatWords: seatWords(u.user_type) }))
     .sort((a, b) => a.name.localeCompare(b.name))
   // The offer and the record door ask the SAME question (machineGrantSignerPermitted): an approver seat whose routine reach is the
