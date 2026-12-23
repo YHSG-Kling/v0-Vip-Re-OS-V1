@@ -19,7 +19,7 @@ Rows: **3229** — working **3103** · partial **0** · missing **58** · owner-
 | http | 126 |
 | webhook | 29 |
 | server_action | 2070 |
-| server_action (read-only, not rows) | 1211 |
+| server_action (read-only, not rows) | 1212 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
 | runtime files scanned | 5545 |
