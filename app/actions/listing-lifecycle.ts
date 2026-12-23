@@ -423,8 +423,8 @@ export async function sendReviewRequest(requestId: string, platform: string) {
 // 86F lib/listing-lifecycle/lifecycle-event-tasks.ts::scheduleClosingGiftForListing
 // (the lib/application copy was cookie-bound and refused every event dispatch).
 // UPDATED (wave 157, lane 157X3): scheduleClosingGiftForListing was itself retired in wave 157 (lane 157N, tombstone at
-// lib/listing-lifecycle/lifecycle-event-tasks.ts:156). CURRENT SURVIVOR: lib/gifting/closing-gift-handoff.ts:237
-// onFinalWalkthroughScheduled → lib/gifting/closing-gift-handoff.ts:335 requestPolicyGiftOrder.
+// lib/listing-lifecycle/lifecycle-event-tasks.ts:156). CURRENT SURVIVOR: lib/gifting/closing-gift-handoff.ts:249
+// onFinalWalkthroughScheduled → lib/gifting/closing-gift-handoff.ts:348 requestPolicyGiftOrder.
 
 // ─── Portal Visibility ────────────────────────────────────────────────────────
 
