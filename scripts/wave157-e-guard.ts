@@ -164,6 +164,8 @@ function world(): MemClient {
       ...[L2, N1].map((id, i) => ({ id: u("3", i + 11), user_id: id, brokerage_id: B3, team_id: T2, license_number: `T2-${i}`, is_active: true })),
       ...[P1, P2].map((id, i) => ({ id: u("3", i + 21), user_id: id, brokerage_id: TT, team_id: null, license_number: `TT-${i}`, is_active: true })),
       { id: u("3", 31), user_id: Q1, brokerage_id: TT2, team_id: null, license_number: "TT2-1", is_active: true },
+      // TR2c: tasks.assigned_to_agent_id is NOT NULL — the brokerage's broker holds an agents row, as live
+      { id: u("3", 40), user_id: BO, brokerage_id: B1, team_id: null, license_number: "LIC-BO", license_state: "TX", is_active: true },
     ],
     teams: [
       { id: T1, brokerage_id: B3, name: "Alpha Team", team_lead_id: L1, deleted_at: null, location_id: null },

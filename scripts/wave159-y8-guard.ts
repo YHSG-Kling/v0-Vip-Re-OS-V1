@@ -191,10 +191,11 @@ function world(o: { ledger: boolean }, mem: MemOptions = {}): MemClient {
     brokerages: [{ id: T1, plan_tier: "brokerage", name: "Fixture Realty One", default_isa_voice_id: null }, { id: T2, plan_tier: "brokerage", name: "Fixture Realty Two", default_isa_voice_id: null }],
     users: [
       ...AGENTS.map((n) => ({ id: `u-${n}`, brokerage_id: T1, user_type: "agent", location_id: null, team_id: null })),
+      { id: "u-broker", brokerage_id: T1, user_type: "broker", location_id: null, team_id: null }, // TR2c: holds the deletion tasks
       { id: "u-co", brokerage_id: T1, user_type: "compliance_officer", location_id: null, team_id: null },
       { id: "u-co2", brokerage_id: T2, user_type: "compliance_officer", location_id: null, team_id: null },
     ],
-    agents: AGENTS.map((n) => ({ id: `a-${n}`, user_id: `u-${n}`, brokerage_id: T1, voice_id: voiceOf(n), is_active: n !== "hal", team_id: null, location_id: null })),
+    agents: AGENTS.map((n) => ({ id: `a-${n}`, user_id: `u-${n}`, brokerage_id: T1, voice_id: voiceOf(n), is_active: n !== "hal", team_id: null, location_id: null })).concat([{ id: "a-broker", user_id: "u-broker", brokerage_id: T1, voice_id: null as never, is_active: true, team_id: null, location_id: null }]),
     agent_voice_profiles: [...CLONED].map((n) => ({ id: `vp-${n}`, agent_id: `a-${n}`, brokerage_id: T1, elevenlabs_voice_id: `clone-${n}`, training_status: "ready", is_default: true, did_agent_id: null })),
     agent_avatar_assets: [...FACED].map((n) => ({
       id: `twin-${n}`, agent_id: `a-${n}`, brokerage_id: T1, did_avatar_id: `avt-${n}`, simli_face_id: null, voice_id: voiceOf(n), status: "ready",

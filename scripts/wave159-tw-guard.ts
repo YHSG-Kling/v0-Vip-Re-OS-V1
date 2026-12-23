@@ -1376,6 +1376,18 @@ async function main() {
       auto.r?.success === false && auto.sent === 0 && notices(m).length === 2 && notices(m).some((x) => x.user_id === U.ADMIN) && notices(m).some((x) => x.user_id === U.C), { r: auto.r, notices: notices(m).map((x) => x.user_id), threw: auto.threw })
     const m2 = await shut(); const pressed = await send(m2, { userId: U.C })
     check("TR2b POSITIVE CONTROL a person who pressed send reads the refusal on screen — no notice", pressed.r?.success === false && /not shared/.test(String(pressed.r?.error)) && notices(m2).length === 0, { r: pressed.r, n: notices(m2).length })
+
+    section("TR2c · a tenant-wide refusal cause is ONE notice for the brokerage, not one per contact")
+    const many = await shut()
+    const cts = [1, 2, 3, 4].map((i) => `c2000000-0000-4000-8000-00000000001${i}`)
+    many.tables.contacts = cts.map((cid) => ({ id: cid, brokerage_id: B1, agent_id: AGENT.C }))
+    let refused = 0
+    for (const cid of cts) refused += (await send(many, { contactId: cid })).r?.success === false ? 1 : 0
+    check("TR2c NEGATIVE (RED AT BASE) four contacts refused for the same unshared account write ONE notice to the admin (and one to the first contact's agent), not four",
+      refused === 4 && notices(many).filter((x) => x.user_id === U.ADMIN).length === 1 && notices(many).length === 2 && notices(many).every((x) => x.entity_id === B1), { refused, notices: notices(many).map((x) => [x.user_id, x.entity_id, x.title]) })
+    for (const n of many.tables.notifications) n.is_read = true
+    await send(many, { contactId: cts[0] })
+    check("TR2c POSITIVE CONTROL once the notice is read, the next refusal is said again", notices(many).filter((x) => x.user_id === U.ADMIN && x.is_read === false).length === 1, { n: notices(many).length })
   }
 
   // ═══ NETWORK ═════════════════════════════════════════════════════════════════════════════════════════════════════════

@@ -427,7 +427,7 @@ export async function holdInboundForPerson(
     /** Why it was held, in the activity title: "(the classifier failed)", "(the classifier could not judge it)". */
     titleWhy: string
   },
-): Promise<void> {
+): Promise<{ reached: boolean }> {
   const { lead } = p
   const leadId = lead.id
   if (p.writeActivity) {
@@ -444,20 +444,24 @@ export async function holdInboundForPerson(
   if (!lead.agent_id) {
     const { data: unread, error: unreadErr } = await supabase.from("notifications").select("id")
       .eq("brokerage_id", lead.brokerage_id).eq("type", "isa_inbound_held").eq("entity_id", leadId).eq("is_read", false).ilike("body", `%${messageTag}%`).limit(1)
-    if (!unreadErr && Array.isArray(unread) && unread.length > 0) return
+    if (!unreadErr && Array.isArray(unread) && unread.length > 0) return { reached: true }
     const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
+    let failure = "no admin could be notified, or the notice was refused"
     const told = await notifyBrokerageAdmins(supabase, lead.brokerage_id, {
       type: "isa_inbound_held", title: "Read and answer a held inbound reply", entityType: "lead", entityId: leadId, priority: "high",
       body: `[${messageTag}] Held for a person: ${p.why.slice(0, 120)}. From ${p.from}: ${p.body.slice(0, 200)}`,
-    })
-    if (told === 0) console.error(`[inbound-hold] NOBODY was told about a held message for lead ${leadId}`)
-    return
+    }).catch((e) => { failure = e instanceof Error ? e.message : String(e); return 0 })
+    if (told > 0) return { reached: true }
+    // NOBODY was reached: ledgered like the old task path's refusal (lane TR2c), never a console line only.
+    const { recordBestEffortLoss } = await import("@/lib/kernel/write-sentinel")
+    await recordBestEffortLoss(supabase, { table: "notifications", flow: "isa_inbound_hold_notice", brokerageId: lead.brokerage_id, reason: "the held reply's only person — nobody was reached" }, `lead ${leadId}: ${failure}`)
+    return { reached: false }
   }
   // Only an OPEN task stands for this message: the same words again after it was closed open a new one.
   const { data: open, error: openErr } = await supabase.from("tasks").select("id")
     .eq("brokerage_id", lead.brokerage_id).eq("source", "isa_inbound_held").in("status", ["pending", "in_progress"]).contains("tags", [messageTag]).limit(1)
-  if (!openErr && Array.isArray(open) && open.length > 0) return
-  await sentinelWrite(supabase, supabase.from("tasks").insert({
+  if (!openErr && Array.isArray(open) && open.length > 0) return { reached: true }
+  const written = await sentinelWrite(supabase, supabase.from("tasks").insert({
     brokerage_id: lead.brokerage_id,
     contact_id: lead.contact_id, // contacts.id (leads.contact_id FKs contacts) — null for a lead not yet converted
     assigned_to_agent_id: lead.agent_id, // agents.id
@@ -474,6 +478,7 @@ export async function holdInboundForPerson(
     tags: ["isa_inbound_held", messageTag],
     due_date: new Date().toISOString().slice(0, 10),
   }), { table: "tasks", flow: "isa_inbound_hold_task", brokerageId: lead.brokerage_id, reason: "the held reply's human task — a refusal is ledgered so the hold is never invisible" })
+  return { reached: written }
 }
 
 /** The person-facing sentence for why the classifier's verdict is held. */

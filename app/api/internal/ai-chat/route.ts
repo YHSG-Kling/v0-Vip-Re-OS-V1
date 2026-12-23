@@ -660,12 +660,15 @@ export async function POST(req: NextRequest) {
       }),
       execute: async ({ title, description, priority, due_date, contact_id, transaction_id }) => { const deal = await deskDealForTool(transaction_id, { userId: user.id, userType: profileUserType, brokerageId }); if (!deal.ok) return { success: false, error: deal.error }
         const who = await deskContactForTool(contact_id, { intent: "write", brokerageId, viewer: sessionViewer }); if (!who.ok) return { success: false, error: who.error }
+        const mine = await resolveAgentId(service as any, user.id)
+        const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(service, brokerageId, { preferred: mine, title, body: description, flow: "ai_chat_task", entityType: deal.id ? "transaction" : null, entityId: deal.id ?? null })
+        if (!holder.agentId) return { success: false, error: holder.error }
         const { data, error } = await service
           .from("tasks")
           .insert({
             brokerage_id: brokerageId,
-            assigned_to_agent_id: await resolveAgentId(service as any, user.id),
-            created_by_agent_id: await resolveAgentId(service as any, user.id),
+            assigned_to_agent_id: holder.agentId,
+            created_by_agent_id: mine,
             title,
             description: description ?? undefined,
             priority,

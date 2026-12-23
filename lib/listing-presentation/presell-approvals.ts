@@ -111,8 +111,10 @@ export async function ensurePresellApprovalTask(svc: Svc, i: EnsurePresellApprov
       if (agErr) console.error(`[presell-approvals] agent seat unreadable for ${i.agentUserId}: ${agErr.message}`)
       assignee = (ag as { id?: string } | null)?.id ?? null
     }
+    const who = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(svc, i.brokerageId, { preferred: assignee, title, body: `${i.detail}${when}`, flow: "presell_approval_task", entityType: "contact", entityId: i.contactId })
+    if (!who.agentId) return { ...base, ok: false, error: `approval task not created: ${who.error}` }
     const { data: ins, error } = await svc.from("tasks").insert({
-      brokerage_id: i.brokerageId, contact_id: i.contactId, assigned_to_agent_id: assignee, assignee_type: "agent",
+      brokerage_id: i.brokerageId, contact_id: i.contactId, assigned_to_agent_id: who.agentId, assignee_type: "agent",
       title, description: `${i.detail}${when}`, due_date: i.deadlineIso, priority: esc.priority, status: "pending",
       source: PRESELL_APPROVAL_TASK_SOURCE, auto_generated: true, tags: [tag, `level:${esc.level}`],
     }).select("id").single()
