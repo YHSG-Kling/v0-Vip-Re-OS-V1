@@ -25,7 +25,7 @@ import { peopleDataProfileToContactColumns, HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS 
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
 import { resolveLeadAcquisitionCost } from './acquisition-cost'
 import { ENUM_VOCABULARIES, normalizeEnumValue } from '@/lib/data-steward/value-normalizer'
-import { canonicalContactType, isStorableContactType, writableContactType, lifetimeTypeWriteVerdict, sphereTagWriteVerdict, LIFETIME_CUSTOMER_TYPE, LIFETIME_REVIEW_TAG, type ContactTypeChoice } from "@/lib/contact-types"
+import { canonicalContactType, isStorableContactType, writableContactType, lifetimeTypeWriteVerdict, sphereTagWriteVerdict, isSpherePartner, CONTACT_INTENTS, LIFETIME_CUSTOMER_TYPE, LIFETIME_REVIEW_TAG, MET_IN_PERSON_ACTIVITY_TYPE, type ContactIntent, type ContactTypeChoice } from "@/lib/contact-types"
 import { normalizeContactPersona } from "@/lib/campaigns/contact-sources"
 import { pickUserOffice } from "@/lib/kernel/resolve-user-office"
 import { withActionLedger } from "@/lib/kernel/action-ledger"
@@ -229,7 +229,12 @@ export async function createContactFromLead(
       riskClass: "LOW_RISK_WRITE",
       detail: { door: seat?.door ?? "automatic", agent_id: data.agentId },
     },
-    () => convertLeadOnce(supabase, data),
+    async () => {
+      const r = await convertLeadOnce(supabase, data)
+      // Lane FX-C (owner ruling 4): a SPHERE partner a business-card scan linked to this lead closes out onto the contact.
+      if (r.contactId && !r.error && !r.reused) await carryMetInPersonPartners(supabase, data, r)
+      return r
+    },
     {
       settle: (r) => r.error || !r.contactId
         ? { status: "failed", outcome: "conversion_refused", error: r.error ?? "no contact came back" }
@@ -246,6 +251,42 @@ export async function createContactFromLead(
     },
     { client: supabase },
   )
+}
+
+/**
+ * LANE FX-C (owner ruling 4, "Link and flag owner") — AT CONVERSION, THE PARTNER A CARD SCAN LINKED TO THIS LEAD. The link is the
+ * lead-timeline fact MET_IN_PERSON_ACTIVITY_TYPE (lib/referrals/referral-record.ts linkScannedCardToOpenLeads; metadata.partner_id),
+ * read tenant-pinned. A SPHERE partner (isSpherePartner) is CLOSED OUT onto the contact through THE close carry
+ * (lib/kernel/lifetime-conversion.ts carrySpherePartnerOntoContact — retired with a note naming the contact, the 'sphere' tag
+ * carried), admitted by the intent the conversion records (the contact's buyer / seller / both). A PROFESSIONAL partner stays
+ * linked and untouched (the brokerage's bench). NO assist credit: no referral row, no fee, no production. Best-effort: a refusal
+ * is a carry warning, never a failed conversion.
+ */
+async function carryMetInPersonPartners(supabase: any, data: ContactCreationData, r: ContactCreationResult): Promise<void> {
+  const warn = (w: string) => { if (r.carry) r.carry.warnings.push(w); else console.warn(`[createContactFromLead] ${w}`) }
+  const { data: links, error: linkErr } = await supabase.from("activities").select("metadata")
+    .eq("brokerage_id", data.brokerageId).eq("entity_type", "lead").eq("entity_id", data.leadId).eq("activity_type", MET_IN_PERSON_ACTIVITY_TYPE).limit(50)
+  if (linkErr) { warn(`a business-card partner link could not be read (${linkErr.message}) — any linked sphere partner stays active`); return }
+  const partnerIds = [...new Set(((links ?? []) as Array<{ metadata?: Record<string, unknown> | null }>).map((l) => String(l.metadata?.partner_id ?? "")).filter(Boolean))]
+  if (partnerIds.length === 0) return
+  const { data: partners, error: pErr } = await supabase.from("referral_partners").select("id, partner_type, notes, active")
+    .eq("brokerage_id", data.brokerageId).in("id", partnerIds)
+  if (pErr) { warn(`the linked partners could not be read (${pErr.message}) — they stay active`); return }
+  const sphere = ((partners ?? []) as Array<{ id: string; partner_type?: string | null; notes?: string | null; active?: boolean | null }>)
+    .filter((p) => isSpherePartner(p) && p.active === true)
+  if (sphere.length === 0) return
+  const { data: contact, error: cErr } = await supabase.from("contacts").select("id, tags, contact_type").eq("id", r.contactId).eq("brokerage_id", data.brokerageId).maybeSingle()
+  if (cErr || !contact) { warn(`the contact could not be re-read for the sphere carry (${cErr?.message ?? "not found"}) — the linked sphere partner stays active`); return }
+  const intent = (CONTACT_INTENTS as readonly string[]).includes(String((contact as { contact_type?: string | null }).contact_type ?? "")) ? ((contact as { contact_type: string }).contact_type as ContactIntent) : null
+  const { carrySpherePartnerOntoContact } = await import("@/lib/kernel/lifetime-conversion")
+  for (const p of sphere) {
+    const step = await carrySpherePartnerOntoContact(supabase, {
+      brokerageId: data.brokerageId, contact: contact as { id: string; tags?: unknown }, partner: { id: p.id, notes: p.notes ?? null },
+      evidence: { statedIntent: intent },
+      note: `${new Date().toISOString().slice(0, 10)}: the open lead they were linked to (met in person — business card scan) converted — now contact ${r.contactId}; the sphere relationship moved onto the contact. No referral or assist credit.`,
+    })
+    if (step.warning) warn(step.warning)
+  }
 }
 
 async function convertLeadOnce(

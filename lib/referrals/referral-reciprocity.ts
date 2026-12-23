@@ -1,40 +1,28 @@
 // lib/referrals/referral-reciprocity.ts
 //
-// REFERRAL-RECIPROCITY TRACKER — the pure engine.
+// REFERRAL THANKS — the pure engine (the module keeps its name: the cron, the runner and the proof import it).
 //
-// THE GAP (verified white space, with an honesty constraint): the agent's referral
-// relationships are a two-way street, but the stack only tracked ONE way. Inbound referrals
-// a partner SENT the agent are counted (referral_partners.total_referrals_received); outbound
-// referrals/business the agent sends TO a partner lived in a separate identity space
-// (vendor_bookings keyed by vendors.id) with no link back to referral_partners. So a partner
-// who's sent the agent 5 clients while getting nothing back went unnoticed — and the agent
-// looked ungrateful to their best referrers.
+// LANE FX-C (wave 159, legal item — RESPA §8: no thing of value, INCLUDING business sent back, may be given for the referral of
+// settlement-service business). TOMBSTONE: this engine used to be a "reciprocity" tracker — it counted a partner's INBOUND
+// referrals (referral_partners.total_referrals_received) against our OUTBOUND business to them (vendor_bookings through the
+// vendor link) and told the agent to "reciprocate a top referrer" / "ask for two-way referrals". For a settlement-service partner
+// (lender, title, inspector, attorney …) that is precisely a referral tied to business sent back. The outbound side, the
+// one-sided / balanced verdicts, the imbalance and the "link them to track whether you're reciprocating" advice are GONE; no
+// survivor carries them, on purpose. What remains is what is lawful for every partner: a partner who has referred clients is
+// THANKED — a note or a call, never business, a referral or anything of value in return.
 //
-// THE HONESTY CONSTRAINT (why this wasn't trivial): without the vendor link (m1103), outbound
-// is UNKNOWN, not zero. Claiming "you've sent them 0" when we simply don't track it is
-// fabrication. So this engine NEVER asserts a one-sided relationship from absent data: a
-// partner with no measurable outbound is `outbound_untracked` (suggest linking), never
-// `one_sided_inbound`. Only a LINKED partner (outbound is a real count from vendor_bookings)
-// can be flagged as one-sided.
-//
-// PURE (no I/O): given each partner's received + (nullable) sent counts, classify the
-// balance and surface the relationships worth acting on. The runner does the I/O.
+// PURE (no I/O): given each partner's received count, say who is worth a thank-you. The runner does the I/O.
 
 export type ReciprocityStatus =
-  | "balanced"
-  | "one_sided_inbound" // they send us business, we don't reciprocate (the relationship to protect)
-  | "one_sided_outbound" // we feed them, they never reciprocate (worth a direct ask)
-  | "outbound_untracked" // a valued inbound partner whose outbound we can't measure (link them)
-  | "insufficient" // not enough signal either way
+  | "thank_referrer" // they have referred clients — thank them (never anything of value in return)
+  | "insufficient" // not enough referral history yet
 
 export interface PartnerReciprocityInput {
   partnerId: string
   partnerName: string | null
   partnerType: string | null
-  /** referrals the partner SENT the agent (reliable: referral_partners.total_referrals_received) */
+  /** referrals the partner SENT the agent (referral_partners.total_referrals_received) — the ONLY count this engine reads. */
   received: number
-  /** referrals/business the agent sent the partner — null when UNTRACKED (no vendor link) */
-  sent: number | null
 }
 
 export interface PartnerReciprocity {
@@ -42,78 +30,49 @@ export interface PartnerReciprocity {
   partnerName: string | null
   partnerType: string | null
   received: number
-  sent: number | null
   status: ReciprocityStatus
-  /** received − (sent ?? 0); null when outbound untracked */
-  imbalance: number | null
-  /** worth a gated nurture/ask (one-sided, measurable) */
+  /** worth a thank-you nudge to the keeping agent */
   flagged: boolean
   message: string
 }
 
-// A relationship has to clear this many referrals on the strong side before we call it
-// one-sided (one stray referral isn't a pattern).
+// One stray referral is not a relationship to thank on a schedule.
 export const MIN_RECEIVED = 2
-const MIN_SENT = 2
 
 function name(p: PartnerReciprocityInput): string {
   return p.partnerName ?? "this partner"
 }
 
-/** Classify one partner's reciprocity. Pure, honest on untracked outbound. */
+/** The RESPA line every thank-you nudge carries (one sentence, one place). */
+export const REFERRAL_THANKS_RESPA_LINE =
+  "Thank them with a note or a call — never business, a referral or anything of value in return: a referral is never tied to business sent back (RESPA §8)."
+
+/** Classify one partner. Pure. Reads the inbound count ONLY — nothing we send them is ever weighed against it. */
 export function classifyReciprocity(p: PartnerReciprocityInput): PartnerReciprocity {
-  const base = { partnerId: p.partnerId, partnerName: p.partnerName, partnerType: p.partnerType, received: p.received, sent: p.sent }
-
-  // Outbound UNKNOWN — we can measure what they gave us, not what we gave them.
-  if (p.sent === null) {
-    if (p.received >= MIN_RECEIVED) {
-      return {
-        ...base, status: "outbound_untracked", imbalance: null, flagged: false,
-        message: `${name(p)} has sent you ${p.received} referral${p.received === 1 ? "" : "s"}. Link them to a vendor record to track whether you're reciprocating — right now their outbound side isn't measured.`,
-      }
-    }
-    return { ...base, status: "insufficient", imbalance: null, flagged: false, message: `Not enough referral history with ${name(p)} yet.` }
-  }
-
-  const imbalance = p.received - p.sent
-
-  if (p.received >= MIN_RECEIVED && p.sent === 0) {
+  const base = { partnerId: p.partnerId, partnerName: p.partnerName, partnerType: p.partnerType, received: p.received }
+  if (p.received >= MIN_RECEIVED) {
     return {
-      ...base, status: "one_sided_inbound", imbalance, flagged: true,
-      message: `${name(p)} has sent you ${p.received} referral${p.received === 1 ? "" : "s"} and you've sent them 0. Reciprocate or thank them — this is a relationship worth protecting.`,
+      ...base, status: "thank_referrer", flagged: true,
+      message: `${name(p)} has referred ${p.received} client${p.received === 1 ? "" : "s"} to you. ${REFERRAL_THANKS_RESPA_LINE}`,
     }
   }
-  if (p.sent >= MIN_SENT && p.received === 0) {
-    return {
-      ...base, status: "one_sided_outbound", imbalance, flagged: true,
-      message: `You've sent ${name(p)} ${p.sent} referral${p.sent === 1 ? "" : "s"} and received 0 back. Worth a direct conversation about two-way referrals.`,
-    }
-  }
-  if (p.received < MIN_RECEIVED && p.sent < MIN_SENT) {
-    return { ...base, status: "insufficient", imbalance, flagged: false, message: `Not enough referral history with ${name(p)} yet.` }
-  }
-  return { ...base, status: "balanced", imbalance, flagged: false, message: `Your referral relationship with ${name(p)} is roughly balanced (${p.received} in / ${p.sent} out).` }
+  return { ...base, status: "insufficient", flagged: false, message: `Not enough referral history with ${name(p)} yet.` }
 }
 
 export interface ReciprocityReport {
   partners: PartnerReciprocity[]
-  /** the one-sided relationships worth acting on, most imbalanced first */
+  /** the partners worth a thank-you, most referrals first */
   flagged: PartnerReciprocity[]
-  /** valued inbound partners we can't measure reciprocation for (suggest linking) */
-  untracked: PartnerReciprocity[]
 }
 
-/** Classify a whole book of partners and surface what's actionable. Pure. */
+/** Classify a whole book of partners and surface who to thank. Pure. */
 export function buildReciprocityReport(inputs: PartnerReciprocityInput[]): ReciprocityReport {
   const partners = inputs.map(classifyReciprocity)
-  const flagged = partners
-    .filter((p) => p.flagged)
-    .sort((a, b) => Math.abs(b.imbalance ?? 0) - Math.abs(a.imbalance ?? 0))
-  const untracked = partners.filter((p) => p.status === "outbound_untracked")
-  return { partners, flagged, untracked }
+  const flagged = partners.filter((p) => p.flagged).sort((a, b) => b.received - a.received)
+  return { partners, flagged }
 }
 
-/** Normalize a name for high-confidence exact matching (partner ↔ vendor bootstrap link). */
+/** Normalize a name for an exact-name comparison (the runner's partner ↔ vendor link SUGGESTION — never a write). */
 export function normalizeName(s: string | null | undefined): string {
   return (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
 }

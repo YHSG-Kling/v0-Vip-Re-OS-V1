@@ -301,6 +301,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // door — see the header ruling). A sender already matched at Steps 3/4 never reaches
     // this block at all, so a portal-forwarded lead (already a lead/contact by the time it
     // replies) or an existing contact never re-enters here either.
+    // LANE FX-C — A KNOWN SPHERE PARTNER IS NOT AN UNKNOWN SENDER (lib/communications/inbound-record.ts
+    // proposeSpherePartnerIntentOnInbound): proposed to the agent who keeps them, never landed as unknown; anything less proceeds.
+    if ((!entityType || !entityId) && inbound.providerType !== "twilio" && inbound.fromEmail && inbound.brokerageId) {
+      const { proposeSpherePartnerIntentOnInbound } = await import("@/lib/communications/inbound-record")
+      const partnerProposal = await proposeSpherePartnerIntentOnInbound(supabase, {
+        brokerageId: inbound.brokerageId, sender: { email: inbound.fromEmail }, channel: "email",
+        providerRef: inbound.messageId ?? null, subject: inbound.subject ?? null, body: inbound.text ?? inbound.subject ?? "",
+      })
+      for (const w of partnerProposal.warnings) console.warn(`[InboundRouter] sphere partner check: ${w}`)
+      if (partnerProposal.proposed) return NextResponse.json({ linked: false, sphere_partner: partnerProposal.partnerId, proposed_to_keeper: true })
+    }
     if ((!entityType || !entityId) && inbound.providerType !== "twilio" && inbound.fromEmail) {
       try {
         const { identifyAndRouteUnknownSender, resolveInboundMailboxOwner } =
