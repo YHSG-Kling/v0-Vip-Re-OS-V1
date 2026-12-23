@@ -260,6 +260,7 @@ export interface ApproveResult {
  * the message — otherwise it stays 'approved' with the draft ready to copy.
  */
 export async function approveSentinelActionAction(id: string, opts: { send?: boolean } = {}): Promise<ApproveResult> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   const g = await gate(true)
   if (!g.ok) return { ok: false, error: g.error }
   const svc = createServiceClient()

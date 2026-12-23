@@ -49,6 +49,7 @@ export async function approveAssetManagerAction(actionId: string): Promise<{
   result?: Record<string, unknown>
   error?:  string
 }> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   const access = await resolvePolicyScopeAccess()
   if (!access.canEditBrokerage || !access.brokerageScopeId) {
     return { success: false, error: "Brokerage admin scope required" }

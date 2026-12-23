@@ -190,6 +190,7 @@ export async function approveSubscriptionContractTemplateAction(input: {
   /** Who approved (owner / counsel), the date or reference — stored verbatim. */
   note: string
 }): Promise<{ ok: true } | { ok: false; error: string }> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   const gate = await requireSuperadmin()
   if (!gate.ok) return { ok: false, error: gate.error }
   const templateId = (input.templateId ?? "").trim()

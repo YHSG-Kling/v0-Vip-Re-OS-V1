@@ -82,6 +82,7 @@ export async function recordLeaveBehindHandoverAction(input: { runId: string; do
 
 /** Approve the kit file you previewed (bound to its checksum). A file prepared on the agent's behalf is approved by the agent. */
 export async function approveMeetingKitPieceAction(input: { documentId: string; sha256: string }): Promise<{ success: boolean; error?: string; held?: boolean; state?: string }> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   const w = await writer()
   if (!("ok" in w)) return w
   if (!UUID.test(String(input?.documentId ?? ""))) return { success: false, error: "Choose a file first." }

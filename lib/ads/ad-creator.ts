@@ -536,6 +536,7 @@ export async function approveCreativeVariation(
   variationId: string,
   _brokerageId: string
 ): Promise<{ success: boolean; error?: string }> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   // ── 0. Session gate — approval is what makes a creative launchable ──────────
   const actor = await resolveAdActor()
   if (!actor.ok) return { success: false, error: actor.error }

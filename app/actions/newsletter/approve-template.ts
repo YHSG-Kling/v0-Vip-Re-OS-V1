@@ -106,6 +106,7 @@ export async function submitTemplateForApproval(templateId: string) {
  * signature so existing call sites keep type-checking.
  */
 export async function approveTemplate(templateId: string, _approvingUserId?: string) {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) throw new Error(machine) } // lane MN2 (review A, P2-3): a machine never approves
   const supabase = await createClient()
 
   const {

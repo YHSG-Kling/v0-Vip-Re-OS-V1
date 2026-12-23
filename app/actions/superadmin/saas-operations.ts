@@ -19,6 +19,7 @@ import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { PLATFORM_SUPPORT_SUBJECT_TYPE, transitionMission } from "@/lib/kernel/missions"
 
 export async function decidePlatformSupportMission(input: { missionId: string; decision: "approve" | "dismiss"; reason?: string }): Promise<{ ok: boolean; error?: string; state?: string }> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   const gate = await requirePlatformCapability("sentinel", { requireWrite: true })
   if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
   if (!input?.missionId || (input.decision !== "approve" && input.decision !== "dismiss")) return { ok: false, error: "missionId and a decision (approve | dismiss) are required" }

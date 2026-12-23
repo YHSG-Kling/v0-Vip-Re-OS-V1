@@ -134,6 +134,7 @@ export async function approveInspectionQuoteAction(params: {
   vendorName: string
   notes?: string
 }) {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   const auth = await requireStaffCallerTenant(params.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
 
@@ -443,6 +444,7 @@ export async function approveInsuranceQuoteAction(params: {
   vendorName: string
   notes?: string
 }) {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   const auth = await requireStaffCallerTenant(params.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
 

@@ -263,35 +263,65 @@ async function scopeOfAsset(svc: Db, brokerageId: string, assetTable: string, as
  * capability → domain service. An AI seat is a MACHINE actor; it executes and never authorises").
  * The ONE door check every approval / signature / decision door asks before it admits a person. A seat is a machine when its
  * own row says so (lib/platform/platform-staff-roster.ts isMachineActorSeat: a non-human platform_role, or the service seat
- * type 'system') OR when ANY tenant names it as its AI ISA (brokerages.ai_isa_system_user_id) — the named check is not pinned
- * to the caller's tenant, so a machine id moved between tenants is still a machine. A machine acts only through
+ * type 'system') OR when ITS OWN BROKERAGE names it as its AI ISA (brokerages.ai_isa_system_user_id). A machine acts only through
  * decideMachineRelease under a standing grant a PERSON recorded; it is never the person who decides.
+ * WAVE 159 Dec 23 round B (lane MN2 — independent review A, P2-2): the naming used to count from ANY tenant, and a brokerage
+ * admin may write any column of their own brokerages row (063 brokerages_update), so an admin of tenant X could name a broker of
+ * tenant Y as X's AI ISA and remove Y's approver from every door — and void every standing grant they had signed. A naming now
+ * counts only from the seat's OWN brokerage (users.brokerage_id); a machine whose own row says so is a machine wherever it sits.
  * Returns the refusal sentence, or null for a person. FAIL CLOSED: a seat that cannot be read, or a refused tenant read, refuses.
  */
 export async function machineDeciderRefusal(client: Db | undefined, userId: string): Promise<string | null> {
   if (!userId) return "no approver — an approval is a person's act"
   const svc = await db(client)
+  // brokerages.ai_isa_system_user_id is UNIQUE, so at most one tenant names a seat; it is read whoever names it and honoured only
+  // when that tenant is the seat's own.
   const [{ data: seat, error: seatErr }, { data: named, error: namedErr }] = await Promise.all([
-    svc.from("users").select("id, user_type, platform_role").eq("id", userId).maybeSingle(),
-    svc.from("brokerages").select("id").eq("ai_isa_system_user_id", userId).limit(1),
+    svc.from("users").select("id, user_type, platform_role, brokerage_id").eq("id", userId).maybeSingle(),
+    svc.from("brokerages").select("id").eq("ai_isa_system_user_id", userId).limit(5),
   ])
   if (seatErr) return `who is approving could not be read (${seatErr.message ?? "refused"}) — nothing is approved`
   if (!seat) return "who is approving could not be found — nothing is approved"
   if (namedErr) return `whether this seat is an AI ISA could not be read (${namedErr.message ?? "refused"}) — nothing is approved`
-  const s = seat as { user_type?: string | null; platform_role?: string | null }
-  if (isMachineActorSeat(s.user_type, s.platform_role) || ((named ?? []) as unknown[]).length > 0) {
+  const s = seat as { user_type?: string | null; platform_role?: string | null; brokerage_id?: string | null }
+  const namedByOwnTenant = !!s.brokerage_id && ((named ?? []) as Array<{ id?: string | null }>).some((b) => b.id === s.brokerage_id)
+  if (isMachineActorSeat(s.user_type, s.platform_role) || namedByOwnTenant) {
     return "this is an AI seat (an AI ISA or another machine) — a machine executes under a standing grant a person recorded and never approves, signs or decides"
   }
   return null
 }
 
-/** N25 (lane AU): which of these seats ANY tenant names as its AI ISA (brokerages.ai_isa_system_user_id) — the roster-wide form of
- *  machineDeciderRefusal's second read, for the decision context and the backup offer. Read in chunks; a refused read refuses. */
-async function namedMachineIds(svc: Db, userIds: readonly string[]): Promise<{ ok: true; ids: Set<string> } | { ok: false; reason: string }> {
+/**
+ * THE SESSION FORM OF THE DOOR CHECK (wave 159 Dec 23 round B, lane MN2 — independent review A, P2-3). Every "use server" approval /
+ * decision door asks this FIRST, before it reads or writes anything: the seat on the SESSION (the impersonated seat while platform
+ * staff act as a tenant user — the seat whose name the approval carries) must be a person, by machineDeciderRefusal's one rule.
+ * Returns the refusal sentence, or null. No session at all answers null — the door's own sign-in gate refuses that, in its own
+ * words. FAIL CLOSED: a session the identity resolver could not read, while a signed-in user exists, is checked on that user; a
+ * session that cannot be read at all refuses. scripts/wave159-mn2-guard.ts holds every approve / decide door to calling it.
+ */
+export async function machineDeciderRefusalForSession(client?: Db): Promise<string | null> {
+  try {
+    const { getAgentContext } = await import("@/lib/identity/get-agent-context")
+    const ctx = await getAgentContext()
+    if (ctx?.isAuthenticated && ctx.userId) return await machineDeciderRefusal(client, ctx.userId)
+    const { createClient } = await import("@/lib/supabase/server")
+    const auth = await (await createClient()).auth.getUser()
+    const userId = auth?.data?.user?.id ?? null
+    return userId ? await machineDeciderRefusal(client, userId) : null
+  } catch (e) {
+    return `who is approving could not be read (${e instanceof Error ? e.message : String(e)}) — nothing is approved`
+  }
+}
+
+/** N25 (lane AU): which of these seats THEIR OWN brokerage names as its AI ISA (brokerages.ai_isa_system_user_id) — the roster-wide
+ *  form of machineDeciderRefusal's second read, for the decision context and the backup offer. Every caller passes seats of ONE
+ *  tenant (read pinned to it), so the naming is pinned to that tenant too: another tenant's naming never makes this tenant's person
+ *  a machine (lane MN2 — review A, P2-2). Read in chunks; a refused read refuses. */
+async function namedMachineIds(svc: Db, brokerageId: string, userIds: readonly string[]): Promise<{ ok: true; ids: Set<string> } | { ok: false; reason: string }> {
   const ids = new Set<string>()
   const all = [...new Set(userIds.filter(Boolean))]
   for (let i = 0; i < all.length; i += 150) {
-    const { data, error } = await svc.from("brokerages").select("ai_isa_system_user_id").in("ai_isa_system_user_id", all.slice(i, i + 150))
+    const { data, error } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", brokerageId).in("ai_isa_system_user_id", all.slice(i, i + 150))
     if (error) return { ok: false, reason: `which seats are an AI ISA could not be read (${error.message ?? "refused"})` }
     for (const r of (data ?? []) as Array<{ ai_isa_system_user_id?: string | null }>) if (r.ai_isa_system_user_id) ids.add(r.ai_isa_system_user_id)
   }
@@ -1523,7 +1553,7 @@ async function loadAuthorityContext(svc: Db, brokerageId: string, rule: Decision
   const { data: brk, error: bErr } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", brokerageId).maybeSingle()
   if (bErr) return { ok: false, reason: `the brokerage's AI ISA identity could not be read (${bErr.message ?? "refused"})` }
   const machineUserId = (brk as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id ?? null
-  const named = await namedMachineIds(svc, [...seats.keys()])
+  const named = await namedMachineIds(svc, brokerageId, [...seats.keys()])
   if (!named.ok) return { ok: false, reason: named.reason }
   // WORKLOAD — decisions routed to each person in the last three days (the ledger's own route rows; read, never guessed).
   const since = new Date(now.getTime() - 3 * 86_400_000).toISOString()
@@ -1684,7 +1714,7 @@ async function judgeCandidate(ctx: AuthorityContext, domain: DecisionDomain, use
   const no = (why: string): DecisionCandidate => ({ ...base, eligible: false, why })
   if (user.brokerage_id !== ctx.brokerageId) return no("they are not in this brokerage")
   if (ctx.machineUserId && user.id === ctx.machineUserId) return no("this is the AI ISA — a machine acts only under a standing grant a person recorded, never as a person deciding")
-  if (ctx.namedMachines.has(user.id)) return no("this is an AI seat another brokerage names as its AI ISA — a machine never decides as a person")
+  if (ctx.namedMachines.has(user.id)) return no("this is the seat this brokerage names as its AI ISA — a machine never decides as a person")
   // N25 (lane AU): the tenant's NAMED machine above is one machine; a seat whose OWN row is a machine (a non-human platform_role,
   // or the service seat type 'system' — lib/platform/platform-staff-roster.ts isMachineActorSeat) is refused the same way,
   // whatever person's seat it also carries and whether or not a tenant names it.
@@ -2477,7 +2507,7 @@ async function readMachineGrantFacts(svc: Db, brokerageId: string, now: Date): P
  * still seated, under its daily cap — cover the AI ISA's own conversation with a client on this channel? A read that fails says
  * no (fail closed).
  */
-export async function machineGrantCoversSend(client: Db | undefined, input: { brokerageId: string; channel: string; purpose?: string; now?: Date; contactId?: string | null; audience?: string | null }): Promise<{ covered: boolean; grantId: string | null; reason: string }> {
+export async function machineGrantCoversSend(client: Db | undefined, input: { brokerageId: string; channel: string; purpose?: string; now?: Date; contactId?: string | null; audience?: string | null }): Promise<{ covered: boolean; grantId: string | null; reason: string; maxPerDay?: number | null }> {
   const svc = await db(client)
   const now = input.now ?? new Date()
   const g = await readMachineGrantFacts(svc, input.brokerageId, now)
@@ -2500,9 +2530,39 @@ export async function machineGrantCoversSend(client: Db | undefined, input: { br
     if (!(Date.parse(gr.effective_from) <= t && Date.parse(gr.expires_at) > t)) continue
     if (!gr.channels.includes(input.channel) || !gr.purposes.includes(purpose) || x.releasedToday >= gr.max_per_day) continue
     if (audience && !gr.audiences.includes(audience)) continue
-    return { covered: true, grantId: gr.id, reason: `standing grant signed ${dayWords(gr.signed_at)}` }
+    return { covered: true, grantId: gr.id, reason: `standing grant signed ${dayWords(gr.signed_at)}`, maxPerDay: Number(gr.max_per_day) }
   }
   return { covered: false, grantId: null, reason: g.grants.length ? "no standing grant in force covers it" : "no standing grant for the AI ISA is on record" }
+}
+
+/**
+ * THE GRANT'S DAILY CAP, COUNTED AFTER THE RECEIPT IS CLAIMED (wave 159 Dec 23 round B, lane MN2 — independent review A, P2-4).
+ * machineGrantCoversSend and decideMachineRelease read today's EXECUTED releases and then a release was written: N sends at once
+ * all read the same count and all went, past the signed max_per_day. Now every release under a grant first claims its receipt
+ * (withActionLedger inserts it 'proposed' before the work runs — lib/providers/dispatch.ts for a send, decideWithClaim for a held
+ * draft), and only THEN asks this: today's releases under the grant, executed AND still in flight — its own claim included — must
+ * not exceed max_per_day. Insert-then-count is the reservation rule the Telephone number cap already uses
+ * (lib/billing/phone-plan-resolve.ts readTelephoneSpend counting in-flight number claims): each claim's count is read after its
+ * own insert committed, so of two concurrent claims the later reader always sees both — the cap is never exceeded. At the edge,
+ * two claims racing for the last slot can BOTH see the other and both be held (the cap under-filled for that moment, never
+ * over-filled); a held claim settles skipped / failed and stops counting. A stale 'proposed' claim keeps its slot for the day.
+ * FAIL CLOSED: an unreadable count, or a cap that is not a positive number, holds.
+ */
+export async function machineGrantReleaseWithinCap(client: Db | undefined, input: { brokerageId: string; grantId: string; maxPerDay: number | null | undefined; now?: Date }): Promise<{ ok: true; counted: number } | { ok: false; reason: string; counted: number | null }> {
+  const max = Number(input.maxPerDay)
+  if (!Number.isFinite(max) || max < 1) return { ok: false, reason: "the standing grant's daily cap could not be read", counted: null }
+  const svc = await db(client)
+  const now = input.now ?? new Date()
+  const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString()
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const read = await readRosterPages<{ id: string; status: string; detail: Record<string, unknown> | null; created_at: string | null }>((from, to) => svc.from("agent_action_ledger")
+    .select("id, status, detail, created_at").eq("brokerage_id", input.brokerageId).eq("action", MACHINE_GRANT_ACTIONS.release)
+    .in("status", ["proposed", "executed"]).eq("detail->>grant_id", input.grantId).gte("created_at", dayStart)
+    .order("id", { ascending: true }).range(from, to))
+  if (!read.ok) return { ok: false, reason: "today's releases under the standing grant could not be counted", counted: null }
+  const counted = read.rows.filter((r) => (r.status === "proposed" || r.status === "executed") && r.detail?.grant_id === input.grantId).length
+  if (counted > max) return { ok: false, reason: `the standing grant's daily cap of ${max} is reached`, counted }
+  return { ok: true, counted }
 }
 
 /** PURE. The client side an AI ISA message to a contact is for — the convention its contact engine writes a held draft with
@@ -2592,10 +2652,10 @@ export async function loadAuthorityControls(client: Db | undefined, session: { u
   const people = await readRosterPages<SeatRow>((from, to) => svc.from("users").select("id, first_name, last_name, user_type, platform_role, status, deleted_at").eq("brokerage_id", session.brokerageId)
     .in("user_type", [...DECISION_DOMAINS.routine_message.seats]).order("id", { ascending: true }).range(from, to))
   if (!people.ok) return { ok: false, reason: "the people of your brokerage could not be read" }
-  const named = await namedMachineIds(svc, people.rows.map((u) => u.id))
+  const named = await namedMachineIds(svc, session.brokerageId, people.rows.map((u) => u.id))
   if (!named.ok) return { ok: false, reason: named.reason }
   const backupChoices = people.rows
-    // N25 (lane AU): no AI seat is offered as a backup — the named machine (of this tenant or any), and any seat whose own row is a machine.
+    // N25 (lane AU): no AI seat is offered as a backup — the machine this tenant names, and any seat whose own row is a machine.
     .filter((u) => u.id !== session.userId && u.id !== machineUserId && !named.ids.has(u.id) && !isMachineActorSeat(u.user_type, u.platform_role) && !u.deleted_at && !INACTIVE_SEAT_STATUSES.has(String(u.status ?? "").toLowerCase()))
     .map((u) => ({ userId: u.id, name: personName(u), seatWords: seatWords(u.user_type) }))
     .sort((a, b) => a.name.localeCompare(b.name))

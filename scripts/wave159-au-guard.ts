@@ -142,8 +142,11 @@ function fresh(): MemClient {
     ({ id: cid, brokerage_id: b, agent_id, close_date: `${new Date().getFullYear()}-02-01`, gross_commission: 9000, agent_split_percent: 70, agent_commission: 6300, brokerage_commission: 2700, side: "listing", status: "paid", transaction_id: null })
   const m = memSupabase({
     brokerages: [
-      { id: BA, plan_tier: "multi_location", name: "Alder Realty", ai_isa_system_user_id: U.MACH, billing_metadata: null },
-      { id: BB, plan_tier: "brokerage", name: "Birch Homes", ai_isa_system_user_id: U.NAMED, billing_metadata: null },
+      // PIN MOVED (round B, lane MN2 — review A, P2-2): a naming counts only from the seat's OWN brokerage. Tenant A names NAMED (its
+      // own broker seat — the named machine); tenant B names BRK1, tenant A's human broker — the regression control: another
+      // tenant's naming must never make A's person a machine (BRK1 is admitted at every door below). MACH stays a machine by its own row.
+      { id: BA, plan_tier: "multi_location", name: "Alder Realty", ai_isa_system_user_id: U.NAMED, billing_metadata: null },
+      { id: BB, plan_tier: "brokerage", name: "Birch Homes", ai_isa_system_user_id: U.BRK1, billing_metadata: null },
       { id: BP, plan_tier: "brokerage", name: "Platform workspace", ai_isa_system_user_id: null, billing_metadata: null },
     ],
     locations: [
@@ -162,7 +165,7 @@ function fresh(): MemClient {
       usr(U.CO1, BA, "compliance_officer", LA1, null, null, "Cora"), usr(U.TWO, BA, "broker", null, null, null, "Tara"), usr(U.ISA, BA, "isa", null, null, null, "Ivy"),
       // THE MACHINES. MACH is the live shape (user_type 'system', platform_role 'ai_isa_system', named by tenant A). MBRK carries a
       // non-human platform_role but a PERSON's approver seat; MSYS the service seat type with no platform_role; NAMED a person's
-      // approver seat and no platform role, but tenant B names it as its AI ISA — a machine moved into a broker's seat.
+      // approver seat and no platform role, but its OWN tenant (A) names it as its AI ISA — a machine moved into a broker's seat.
       usr(U.MACH, BA, "system", null, null, "ai_isa_system", "Assistant"), usr(U.MBRK, BA, "broker", null, null, "ai_isa_system", "Assistant"),
       usr(U.MSYS, BA, "system", null, null, null, "Service"), usr(U.NAMED, BA, "broker", null, null, null, "Moved"),
       usr(U.OWNB, BB, "broker_owner", null, null, null, "Bo"), usr(U.AGB, BB, "agent", LB1, null, null, "Bea"), usr(U.BRKB, BB, "broker", LB1, null, null, "Bram"),
@@ -222,9 +225,9 @@ async function main() {
     fresh()
     const verdicts: Record<string, string | null> = {}
     if (refusal) for (const [k, u] of Object.entries({ MACH: U.MACH, MBRK: U.MBRK, MSYS: U.MSYS, NAMED: U.NAMED, OWN: U.OWN, BRK1: U.BRK1, ISA: U.ISA, PLAT: U.PLAT })) verdicts[k] = (await quiet(() => refusal(Q.mem, u))).r as string | null
-    check("N25 NEGATIVE the door check refuses all four machines — the live AI ISA, a non-human role on a broker seat, the service seat type, and a broker seat ANOTHER tenant names as its AI ISA",
+    check("N25 NEGATIVE the door check refuses all four machines — the live AI ISA, a non-human role on a broker seat, the service seat type, and a broker seat ITS OWN tenant names as its AI ISA",
       !!refusal && ["MACH", "MBRK", "MSYS", "NAMED"].every((k) => typeof verdicts[k] === "string" && /AI seat/.test(String(verdicts[k]))), refusal ? verdicts : absent("machineDeciderRefusal"))
-    check("N25 POSITIVE the door check admits people: the owner, an office broker, a human ISA and a human platform superadmin",
+    check("N25 POSITIVE the door check admits people: the owner, an office broker (whom ANOTHER tenant names as its AI ISA — lane MN2: that naming does not count here), a human ISA and a human platform superadmin",
       !!refusal && ["OWN", "BRK1", "ISA", "PLAT"].every((k) => verdicts[k] === null), refusal ? verdicts : absent("machineDeciderRefusal"))
     const denied = { data: null, error: { message: "permission denied", code: "42501" } }
     const failing = { from: (t: string) => (t === "users" || t === "brokerages" ? { select: () => ({ eq: () => ({ maybeSingle: async () => denied, limit: async () => denied }) }) } : Q.mem.from(t)) }
@@ -412,7 +415,7 @@ BLIND SPOTS
     broker seat; the app half refuses it anyway). The m1596 packet is proved on the LIVE database in one rolled-back block, not here.
   · Leads are not judged in search here: the lead desk keeps its own rule (lib/auth/lead-visibility.ts) and test:scoped-search drives it.
   · Exports judged: the commission and expense CSV doors. Besides the seat type they now read the exporting seat's own row and refuse
-    a machine (isMachineActorSeat, or a seat any tenant names as its AI ISA). The report-kernel CSV, the audit-trail export and the platform tenant export
+    a machine (isMachineActorSeat, or a seat its own tenant names as its AI ISA — lane MN2: through machineDeciderRefusal). The report-kernel CSV, the audit-trail export and the platform tenant export
     are not driven here.
   · The NEXT BEST ACTION and the decision card naming one manager (manager-registry labels) is driven by test:wave159-qu0 C4 and
     test:wave159-qa; the Command Center page itself is not rendered here — its wiring is read from comment-stripped source.

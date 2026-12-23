@@ -678,6 +678,7 @@ export async function requestCommissionTermChangeAction(input: import("@/lib/com
 
 /** A finance administrator approves or denies a requested change (approval moves the term and re-runs the waterfall). */
 export async function decideCommissionTermChangeAction(input: { adjustmentId: string; decision: "approved" | "denied"; note?: string | null }) {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false as const, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   if (!isValidUUID(String(input?.adjustmentId ?? ""))) return { success: false as const, error: "That change id is not valid." }
   const { resolveSessionActor } = await import("@/lib/agreements/session-actor")
   const s = await resolveSessionActor()

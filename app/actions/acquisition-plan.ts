@@ -247,6 +247,7 @@ export async function proposeAcquisitionPlan(input: { territoryId: string; budge
  * share. Commerce-admin seats only; ledgered; the update is tenant-pinned, status-pinned ('proposed') and COUNTED.
  */
 export async function approveAcquisitionPlan(input: { planId: string; sources: string[] }): Promise<{ success: true; approved: string[]; validUntil: string } | { success: false; error: string }> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   try {
     const ctx = await sessionGate()
     if (!UUID_RE.test(String(input?.planId ?? ""))) return { success: false, error: "Unknown plan" }

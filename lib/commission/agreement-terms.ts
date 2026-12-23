@@ -502,6 +502,22 @@ export async function loadTeamTermsAsOf(
 // (the waterfall's hold pattern — stage 03b) and a preview pays no team and says why.
 // Undated roster rows speak only of NOW (is_active), so they are not a record of the deal; on a deal whose team is RECORDED a
 // member split is paid only from that team's rows.
+//
+// WAVE 159 Dec 23 round B (lane MN2 — independent review A):
+//   · P0-1 A STALE OPEN ROW NEVER OUT-RANKS THE CURRENT TEAM SILENTLY. Before 43ec87b58 a team move wrote users/agents.team_id and
+//     left the old dated team_members row OPEN, so an open row on team A outlived the move to team B and (rung 2) paid A on every
+//     later deal. A dated row that is OPEN-ENDED (no effective_to), names a team other than the agent's team today, and is the only
+//     thing putting the agent on that team on the deal's date is a HOLD by name — unless another record settles it: the deal's
+//     first calculation names the same team, or the current team's own dated rows show the agent joined it after the deal date.
+//   · P1-1 EVERY HOLD NAMES ITS DOOR: a finance admin corrects a membership's start / end dates on Team Members & Splits
+//     (app/dashboard/team/members → app/actions/admin/team-members.ts correctTeamMembershipDates, ledgered), then recalculates.
+//   · P2-1 A RECORD WRITTEN ON NO TEAM READS AS "NO TEAM": lib/kernel/financial.ts createCommissionRecord stamps an explicit
+//     metadata.team_id = null when the precedence rule found no team (every read succeeding); an explicit null is the record's
+//     answer (source 'commission_record', no team paid) — the same rule the first calculation's explicit null already follows.
+//     A row with no team_id KEY (written before this) is still "no record".
+
+/** Where a person settles a team-of-record hold (P1-1): the page that lists a team's members, and its ledgered date door. */
+const TEAM_OF_RECORD_DOOR = "a finance admin of the team's office corrects the membership's start / end dates on Team Members & Splits (/dashboard/team/members), then recalculates"
 
 export type TeamOfRecordSource = NonNullable<WaterfallContext['teamOfRecord']>['source']
 export interface TeamOfRecordResolution {
@@ -537,17 +553,28 @@ export async function resolveTeamOfRecord(
   const pinned = (table: string, cols: string) => supabase.from(table).select(cols)
     .eq('brokerage_id', context.brokerageId).eq('transaction_id', context.transactionId).eq('agent_id', context.agentId)
 
-  // 1. The commission record's stamp. Read with its error: a refused read is "unknown", never "no team".
+  // 1. The commission record's stamp. Read with its error: a refused read is "unknown", never "no team". An explicit
+  // metadata.team_id = null is the record saying "no team" (P2-1); a row with no team_id key says nothing.
   const { data: splitRows, error: splitErr } = await pinned('commission_splits', 'metadata')
   if (splitErr) return hold(`the deal's commission record (commission_splits) could not be read, so its team of record is unknown: ${splitErr.message}`)
-  const stamped = distinctIds(((splitRows ?? []) as Array<{ metadata?: { team_id?: unknown } | null }>).map((r) => r?.metadata?.team_id))
-  if (stamped.length > 1) return hold(`the deal's commission records name ${stamped.length} different teams (${stamped.join(', ')}) — a person decides which team this deal belongs to`)
+  const stampValues: Array<string | null> = []
+  for (const r of (splitRows ?? []) as Array<{ metadata?: Record<string, unknown> | null }>) {
+    const md = r?.metadata
+    if (!md || typeof md !== 'object' || !Object.prototype.hasOwnProperty.call(md, 'team_id')) continue
+    const v = md.team_id
+    if (typeof v === 'string' && v.length > 0) stampValues.push(v)
+    else if (v === null) stampValues.push(null)
+  }
+  const stamps = Array.from(new Set(stampValues))
+  const named = (t: string | null) => (t ? `team ${t}` : 'no team')
+  if (stamps.length > 1) return hold(`the deal's commission records name ${stamps.length} different teams (${stamps.map(named).join(', ')}) — a person decides which team this deal belongs to`)
+  const stamped: { teamId: string | null } | null = stamps.length === 1 ? { teamId: stamps[0] } : null
 
   // 2. The agent's dated roster in force on the deal's date (handed over by applyTeamSplit, or read above — tenant-pinned).
   const dated = distinctIds(memberRows.filter((m) => isDatedMembership(m) && memberInEffectOn(m, asOf)).map((m) => m.team_id))
-  if (dated.length > 1) return hold(`the agent's dated team memberships put them on ${dated.length} teams on ${asOf} (${dated.join(', ')}) — a person decides which team this deal belongs to`)
-  if (stamped[0] && dated[0] && stamped[0] !== dated[0]) {
-    return hold(`the deal's commission record names team ${stamped[0]} but the agent's membership on ${asOf} names team ${dated[0]} — correct the membership dates or the record, then recalculate`)
+  if (dated.length > 1) return hold(`the agent's dated team memberships put them on ${dated.length} teams on ${asOf} (${dated.join(', ')}) — a person decides which team this deal belongs to: ${TEAM_OF_RECORD_DOOR}`)
+  if (stamped && dated[0] && stamped.teamId !== dated[0]) {
+    return hold(`the deal's commission record names ${named(stamped.teamId)} but the agent's membership on ${asOf} names team ${dated[0]} — ${TEAM_OF_RECORD_DOOR}`)
   }
 
   // 3. The deal's FIRST recorded calculation (earliest first): its team_of_record, else (a row written before it) team_agreement.
@@ -570,8 +597,28 @@ export async function resolveTeamOfRecord(
 
   let teamId: string | null
   let source: TeamOfRecordSource
-  if (stamped[0]) { teamId = stamped[0]; source = 'commission_record' }
-  else if (dated[0]) { teamId = dated[0]; source = 'membership_on_deal_date' }
+  if (stamped) { teamId = stamped.teamId; source = 'commission_record' }
+  else if (dated[0]) {
+    // P0-1 (lane MN2): the dated rows putting the agent on this team on the deal's date are ALL open-ended, and the team is not the
+    // agent's team today — the signature of a move that never ended the old row. Held by name unless another record settles it.
+    const inForce = memberRows.filter((m) => m.team_id === dated[0] && isDatedMembership(m) && memberInEffectOn(m, asOf))
+    const onlyOpen = inForce.length > 0 && inForce.every((m) => !ymdOrNull(m.effective_to))
+    if (onlyOpen && current !== dated[0]) {
+      const currentRows = current ? memberRows.filter((m) => m.team_id === current && isDatedMembership(m)) : []
+      const settledByCalc = !!firstCalc && firstCalc.teamId === dated[0]
+      // The current team's OWN dated rows exist and none covers the deal date: the agent joined it after this deal, so the open
+      // row is the only membership that day — the old team is the deal's team, and the record says why.
+      const settledByCurrentDates = currentRows.length > 0 && !currentRows.some((m) => memberInEffectOn(m, asOf))
+      if (!settledByCalc && !settledByCurrentDates) {
+        if (current === undefined) return hold(`the agent's open membership on team ${dated[0]} could not be checked against their team today (${agentErr?.message ?? 'refused'}) — nothing is paid to a team on a guess`)
+        return hold(`the agent's membership on team ${dated[0]} has no end date, but the agent is on ${named(current)} today — it may be a row a team move never ended; nothing is paid to either team until a person settles it: ${TEAM_OF_RECORD_DOOR}`)
+      }
+      findings.push(settledByCalc
+        ? `the agent's open membership on team ${dated[0]} is confirmed by the deal's first calculation`
+        : `the agent's open membership on team ${dated[0]} is the only one in force on ${asOf}: their current team's own dates begin after the deal`)
+    }
+    teamId = dated[0]; source = 'membership_on_deal_date'
+  }
   else if (firstCalc) { teamId = firstCalc.teamId; source = 'first_calculation' }
   else {
     if (current === undefined) return hold(`the deal has no team of record and the agent's current team could not be read (${agentErr?.message ?? 'refused'}) — nothing is paid to a team on a guess`)
@@ -588,7 +635,6 @@ export async function resolveTeamOfRecord(
     // No record: the roster reads exactly as before (member splits by their own rows) — only the lead's team is the fallback.
     return { teamId: current, source: current ? 'current_team' : 'none', findings, hold: null, restrictMembers: false }
   }
-  const named = (t: string | null) => (t ? `team ${t}` : 'no team')
   if (firstCalc && source !== 'first_calculation' && firstCalc.teamId !== teamId) {
     findings.push(`an earlier calculation of this deal priced it with ${named(firstCalc.teamId)}; this one follows the deal's ${source === 'commission_record' ? 'commission record' : `membership on ${asOf}`} (${named(teamId)})`)
   }
@@ -598,7 +644,10 @@ export async function resolveTeamOfRecord(
     const { data: teamRow, error: teamErr } = await supabase.from('teams').select('id, deleted_at').eq('id', teamId).eq('brokerage_id', context.brokerageId).maybeSingle()
     if (teamErr) return hold(`the deal's team of record ${teamId} could not be read: ${teamErr.message}`)
     if (!teamRow || (teamRow as { deleted_at?: string | null }).deleted_at) {
-      return hold(`the deal's team of record ${teamId} is not a team of this brokerage any more — a person decides who is paid the team's share`)
+      // P1-1 (lane MN2): WHO decides is named — the brokerage's finance admin (the books' keepers, BROKERAGE_FINANCE_ADMIN_USER_TYPES).
+      // A payment already recorded on the deal can still be reversed (settlement-ledger.ts reverseSettlementPayment follows the
+      // routing frozen at the first payment through this hold).
+      return hold(`the deal's team of record ${teamId} is not a team of this brokerage any more${teamRow ? ' (it was deleted)' : ''} — the brokerage's finance admin decides who is paid the team's share; until then no team is paid on this deal, and a payment already recorded on it can still be reversed`)
     }
   }
   return { teamId, source, findings, hold: null, restrictMembers: true }

@@ -2,7 +2,7 @@ import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { TeamMembersClient } from "./members-client"
-import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { isAdminOrBroker, isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 
 export const dynamic = "force-dynamic"
 
@@ -32,5 +32,7 @@ export default async function TeamMembersPage() {
     return { id: (a as { id: string }).id, name: [u?.first_name, u?.last_name].filter(Boolean).join(" ") || (a as { id: string }).id.slice(0, 8) }
   })
 
-  return <TeamMembersClient teams={(teams ?? []).map((t) => ({ id: t.id, name: t.name }))} agents={agentOptions} />
+  // The membership-date door (app/actions/admin/team-members.ts correctTeamMembershipDates) is the finance admin's; the action
+  // re-checks it from the session, so this only decides whether the control is shown.
+  return <TeamMembersClient teams={(teams ?? []).map((t) => ({ id: t.id, name: t.name }))} agents={agentOptions} canCorrectDates={isBrokerageFinanceAdmin({ user_type: u.user_type ?? "" })} />
 }

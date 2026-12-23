@@ -8,6 +8,7 @@ import { authTenantAdminBrokerage as authBrokerage } from "@/lib/auth/require-ca
 // BODY census round 3, 2026-09-09.
 
 export async function approveContentItemAction(id: string): Promise<{ ok: boolean; note?: string }> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, note: machine } } // lane MN2 (review A, P2-3): a machine never approves
   const ctx = await authBrokerage()
   if (!ctx) return { ok: false, note: "Not authorized." }
   // WAVE 155 (155R17): the receipt — the tenant-admin gate's SESSION user and tenant. The lib answers { ok, note }; the receipt

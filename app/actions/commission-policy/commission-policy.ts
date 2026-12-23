@@ -65,6 +65,7 @@ export async function decideAgentConcessionAction(input: {
   decision: "approved" | "denied"
   note?: string | null
 }): Promise<ActionResult<{ approvalStatus: string }>> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   if (!UUID.test(String(input?.concessionId ?? ""))) return { success: false, error: "invalid_concession" }
   const s = await sessionActor()
   if (!s.ok) return { success: false, error: s.error }

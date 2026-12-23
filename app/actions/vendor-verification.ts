@@ -64,6 +64,7 @@ async function transitionVendor(vendorId: string, to: VendorStatus, extra: Recor
 
 /** Admin approves a vendor → active (surfaceable). No vendor can self-activate; this is the only path. */
 export async function approveVendor(vendorId: string): Promise<{ ok: true }> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) throw new Error(machine) } // lane MN2 (review A, P2-3): a machine never approves
   const gate = await requireAdmin()
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: gate.brokerageId, action: "vendor.verification.approve", actor: { type: "user", userId: gate.userId }, subject: { type: "vendor", id: vendorId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true }> => {

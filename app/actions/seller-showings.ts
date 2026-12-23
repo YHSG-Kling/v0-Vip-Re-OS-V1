@@ -427,6 +427,7 @@ export async function approveShowingRequest(params: {
   agentUserId?: string  // ignored — derived from session
   contactId?: string
 }) {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 

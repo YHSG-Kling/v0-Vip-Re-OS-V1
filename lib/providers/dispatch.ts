@@ -515,12 +515,13 @@ async function autonomyGate(args: {
   // send that names the person initiating it (DispatchActorContext.userId, "the user initiating the dispatch").
   let machineSend: { toClient: boolean; standingGrant: boolean; grantNote: string | null } | null = null
   let coveringGrantId: string | null = null
+  let coveringGrantMax: number | null = null
   const machineOnItsOwnToClient = !!args.contactId && !args.leadId && !args.userId && args.channelPurpose !== "conversation"
   // QA-20 / QA-21 (round QZ, lane AU): asked WHATEVER posture is recorded — a posture informs and never authorises
   // (autonomyDecision), so a send under an 'autonomous' setting needs the grant too, and the receipt below counts it against the
   // grant's daily cap like every other machine send under that grant.
   if (!humanApproved && MACHINE_ACTOR_MANAGERS.has(managerKey) && machineOnItsOwnToClient) {
-    let covered = { covered: false, grantId: null as string | null, reason: "the standing grants could not be read" }
+    let covered: { covered: boolean; grantId: string | null; reason: string; maxPerDay?: number | null } = { covered: false, grantId: null, reason: "the standing grants could not be read" }
     try {
       const { machineGrantCoversSend } = await import("@/lib/kernel/approval-authority")
       // The client rides along so the grant's AUDIENCE is judged too (buyer / seller clients the signer named).
@@ -528,6 +529,7 @@ async function autonomyGate(args: {
     } catch { /* fail closed below */ }
     machineSend = { toClient: true, standingGrant: covered.covered, grantNote: covered.reason }
     coveringGrantId = covered.covered ? covered.grantId : null
+    coveringGrantMax = covered.covered ? (covered.maxPerDay ?? null) : null
   }
   const decision = autonomyDecision({ managerKey, effective, humanApproved, accuracyGate, authorityLevel, machineSend })
   // THE GRANT'S DAILY CAP COUNTS THIS SEND (wave 159 round QZ, integration — independent review A, P1-A). The cap is read off
@@ -536,26 +538,38 @@ async function autonomyGate(args: {
   // left none and the signed max_per_day never bound. The receipt is written BEFORE the send goes (a send that then fails is
   // still counted — the conservative side), and a receipt that cannot be written HOLDS the send: a cap that cannot be counted is
   // not a cap (fail closed, CLAUDE.md §4).
+  // AND THE CAP IS COUNTED AFTER THE RECEIPT IS CLAIMED (wave 159 Dec 23 round B, lane MN2 — independent review A, P2-4): the
+  // coverage read above saw today's EXECUTED releases, so N sends at once all saw room. Inside the claim (inserted 'proposed'
+  // first), machineGrantReleaseWithinCap counts executed + in-flight releases under the grant, this one included; over the cap the
+  // claim settles skipped and the send is held. Concurrent sends never exceed max_per_day.
   if (decision.allow && machineSend?.standingGrant && coveringGrantId) {
     let receipted = false
     let receiptError: string | null = null
+    let capHeld: string | null = null
     try {
-      const [{ withActionLedger }, { MACHINE_GRANT_ACTIONS }] = await Promise.all([import("@/lib/kernel/action-ledger"), import("@/lib/kernel/approval-authority")])
+      const [{ withActionLedger }, { MACHINE_GRANT_ACTIONS, machineGrantReleaseWithinCap }] = await Promise.all([import("@/lib/kernel/action-ledger"), import("@/lib/kernel/approval-authority")])
+      const grantId = coveringGrantId
+      const now = new Date()
       const r = await withActionLedger({
         brokerageId: args.brokerageId, action: MACHINE_GRANT_ACTIONS.release, actor: { type: "manager", managerKey: "ai_isa" },
         subject: { type: "contact", id: args.contactId ?? null }, channel: channel ?? "email", systemSource: args.systemSource ?? null,
         idempotencyKey: `authority:machine_release:dispatch:${coveringGrantId}:${globalThis.crypto.randomUUID()}`,
         reasonCode: "SERVICE_NOTICE", reasonDetail: `AI ISA send to a client under standing grant ${coveringGrantId}`,
-        detail: { grant_id: coveringGrantId, via: "dispatch", channel: channel ?? "email", purpose: "ai_isa", approved_by: null },
-      }, async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }), {
-        settle: () => ({ status: "executed", outcome: "released_under_standing_grant" }),
+        detail: { grant_id: coveringGrantId, via: "dispatch", channel: channel ?? "email", purpose: "ai_isa", approved_by: null, max_per_day: coveringGrantMax },
+      }, async (): Promise<{ ok: boolean; error?: string; capHeld?: boolean }> => {
+        const cap = await machineGrantReleaseWithinCap(undefined, { brokerageId: args.brokerageId, grantId, maxPerDay: coveringGrantMax, now })
+        return cap.ok ? { ok: true } : { ok: false, error: cap.reason, capHeld: true }
+      }, {
+        settle: (r) => (r.ok ? { status: "executed", outcome: "released_under_standing_grant" } : { status: "skipped", outcome: "daily_cap_reached" }),
         // The key is unique per send, so ANY non-acting claim means no receipt was written: a refusal says why; either way the
         // send is held, because a send the daily cap cannot count must not go.
         replay: (claim) => (claim.kind === "refused" ? { ok: false, error: claim.error } : { ok: false, error: "the receipt key was already taken" }),
       })
       receipted = r.ok
       if (!r.ok) receiptError = r.error ?? null
+      if (!r.ok && (r as { capHeld?: boolean }).capHeld) capHeld = r.error ?? "the standing grant's daily cap is reached"
     } catch (e) { receipted = false; receiptError = e instanceof Error ? e.message : String(e) }
+    if (capHeld) return { success: false, providerKey: "autonomy_gate", error: `Outbound held: ${capHeld} — the send waits for a person or for tomorrow` }
     if (!receipted) return { success: false, providerKey: "autonomy_gate", error: `Outbound held: the release receipt for the standing grant could not be written${receiptError ? ` (${receiptError})` : ""}, so its daily cap cannot be counted` }
     return null
   }

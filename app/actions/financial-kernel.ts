@@ -258,6 +258,7 @@ export async function voidCommissionDistributionAction(input: { distributionId: 
  * "Void entry" on the CDA Commission Breakdown (app/dashboard/transactions/[id]/cda/correct-entry-dialog.tsx).
  */
 export async function approveResidualEntryAction(input: { distributionId: string }) {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   try {
     if (!input || typeof input.distributionId !== "string" || !UUID_SHAPE.test(input.distributionId)) {
       return { success: false, error: "Invalid entry id" }
@@ -395,14 +396,16 @@ export async function recalculateCommissionStateAction(
 /**
  * Broker approval of a commission: pending → approved, the step the kernel REQUIRES
  * before markCommissionPaid will disburse (COMMISSION_STATUS_TRANSITIONS rejects
- * pending → paid outright). approvedBy defaults to the authenticated caller — the
+ * pending → paid outright). approvedBy IS the authenticated caller (lane MN2: a body value is ignored) — the
  * approver on a money record is who the session says it is, never a value the client
- * chose. It stays overridable so server-side callers can attribute an approval they
- * are performing on someone else's behalf.
+ * chose. (It was overridable from the body; that let a caller record another seat — a
+ * machine's included — as the approver, so the field is now accepted and ignored. A
+ * server-side caller that attributes an approval calls the kernel's markCommissionApproved.)
  */
 export async function markCommissionApprovedAction(
   input: Omit<MarkCommissionApprovedInput, "ctx" | "approvedBy"> & { approvedBy?: string }
 ) {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   try {
     const ctx = await getFinancialActorContext()
     // TENANT OVERRIDE REMOVED (same hole as resolveFinancialContext above, §4): a
@@ -411,7 +414,9 @@ export async function markCommissionApprovedAction(
     // filter, let any authenticated finance admin approve a commission belonging
     // to a brokerage they merely knew the id of. House pattern: accepted and
     // ignored — the session's brokerage is the only brokerage.
-    return await markCommissionApproved({ ...input, brokerageId: ctx.brokerageId, approvedBy: input.approvedBy ?? ctx.userId, ctx })
+    // The APPROVER is the session's seat, too (wave 159 Dec 23 round B, lane MN2 — P2-3): a body-supplied approvedBy recorded
+    // someone else — a machine seat included — as the person who approved, past the door check above. Accepted and ignored.
+    return await markCommissionApproved({ ...input, brokerageId: ctx.brokerageId, approvedBy: ctx.userId, ctx })
   } catch (error) {
     return { success: false, error: String(error) }
   }

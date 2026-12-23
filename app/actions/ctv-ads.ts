@@ -228,6 +228,7 @@ export async function forkCtvCampaignAction(input: {
  * user, never an input.
  */
 export async function approveCtvCampaignVersionAction(campaignId: string): Promise<{ success: boolean; error?: string }> {
+  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
   const { actor, error } = await requireActor()
   if (!actor) return { success: false, error }
   const supabase = await createClient()

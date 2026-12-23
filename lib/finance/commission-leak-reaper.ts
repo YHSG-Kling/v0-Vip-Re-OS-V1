@@ -205,7 +205,14 @@ async function readDealSettlementFacts(
   if (carrying.length === 0) return { edges: [], brokeragePaidOutCents }
   const { loadSettlementGraph } = await import("@/lib/commission/settlement-ledger")
   const g = await loadSettlementGraph(svc as never, { brokerageId, transactionId, today: ymd(now) })
-  if (!g.ok) { unreadable.push("the deal's settlement graph"); return null }
+  if (!g.ok) {
+    // A TEAM-OF-RECORD HOLD KEEPS ITS REASON (wave 159 Dec 23 round B, lane MN2 — independent review A, P2-6): the graph refuses by
+    // name (settlement-ledger.ts "team_of_record_hold: <which teams, which dates, who decides>"), and the exception used to read only
+    // "facts unreadable: the deal's settlement graph", so the person freezing the deal was not told why or where to fix it.
+    const held = /^team_of_record_hold:\s*/.exec(g.error)
+    unreadable.push(held ? `the deal's settlement graph — held on its team of record: ${g.error.slice(held[0].length)}` : "the deal's settlement graph")
+    return null
+  }
   const owed = new Map(g.graph.edges.filter((e) => e.leg !== "settlement_to_brokerage").map((e): [string, number] => [e.key, e.amountCents]))
   return { edges: carrying.map(([key, netCents]) => ({ key, netCents, owedCents: owed.has(key) ? (owed.get(key) as number) : null })), brokeragePaidOutCents }
 }
