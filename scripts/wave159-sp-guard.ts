@@ -898,6 +898,13 @@ async function main() {
     check("INACTIVE KEEPING AGENT → EXCEPTION: no contact, nobody reassigned (the partner keeps its agent), the signal names the partner",
       !jo.ok && jo.refused === "inactive_seat" && !contacts().some((c) => c.email === "jo@example.test") && partnerRow("rp-jo").agent_id === AGENT_AX && partnerRow("rp-jo").active === true
       && signals().some((s) => s.entity_type === "referral_partner" && s.entity_id === "rp-jo" && (s.payload as any)?.reason === "inactive_seat"), { jo })
+    // Lane FX-C (aligned with lane RF's direct-referral path): the exception is recorded AND the person lands as a BROKERAGE lead
+    // through the existing lead door — never dropped, never handed to anyone. Regression control: the old result had no lead.
+    const joLead = rows(svc, "leads").find((l) => l.id === jo.brokerageLeadId)
+    check("FX-C — …AND the person lands as a BROKERAGE lead (agent_id null, the Lead Desk's) through the existing lead door; the result names it",
+      !!jo.brokerageLeadId && (jo.how === "lead" || jo.how === "existing_lead") && !!joLead && joLead.email === "jo@example.test" && (joLead.agent_id ?? null) === null && joLead.brokerage_id === A
+      && /landed as a brokerage lead/.test(String(jo.reason)), { jo, joLead })
+
 
     const lou = await say("rp-lou", "buyer")
     check("AMBIGUOUS: when THE verdict cannot choose, nothing is merged on a guess — the result carries the identity_ambiguous exception for a person to resolve, and neither existing row is changed or transferred",
@@ -1028,7 +1035,9 @@ async function main() {
       read("lib/contact-types.ts").includes("SPHERE_PARTNER_AGREEMENT_TYPE") && !/\bSPHERE_PARTNER_AGREEMENT_TYPE\b/.test(code("lib/contact-types.ts")))
     check(`no product file reads agreement 'informal' as the sphere marker, and none names the deleted constant (of ${fx.length} lib/ + app/ files, comment-stripped)`, markerHits.length === 0, markerHits)
     const KIND_READERS: Array<[string, RegExp]> = [
-      ["lib/referrals/referral-record.ts", /\.eq\("partner_type", SPHERE_PARTNER_TYPE\)\.eq\("agent_id", opts\.sphereOf\)[\s\S]{0,40}\.neq\("partner_type", SPHERE_PARTNER_TYPE\)/],
+      // Pin MOVED (lane FX-C): the inbound recogniser's branch (opts.anySphere — the tenant's sphere partners, still THE kind) now
+      // sits between the per-agent read and the bench read; the rule is unchanged — every branch asks partner_type.
+      ["lib/referrals/referral-record.ts", /\.eq\("partner_type", SPHERE_PARTNER_TYPE\)\.eq\("agent_id", opts\.sphereOf\)\s*:\s*opts\.anySphere\s*\?\s*q\.eq\("partner_type", SPHERE_PARTNER_TYPE\)[\s\S]{0,80}?:\s*q\.neq\("partner_type", SPHERE_PARTNER_TYPE\)/],
       ["lib/referrals/referral-record.ts", /sphereOf: isSpherePartner\(\{ partner_type: p\.partnerType \}\)/],
       ["lib/referrals/referral-record.ts", /if \(!isSpherePartner\(partner\)\) \{\s*return \{ \.\.\.out, refused: "not_sphere"/],
       ["lib/sphere/next-best-actions.ts", /\.eq\("active", true\)\.eq\("partner_type", SPHERE_PARTNER_TYPE\)/],
@@ -1099,12 +1108,18 @@ async function main() {
       const led = rows(svc, "agent_action_ledger").filter((r) => r.action === "referral.sphere_intent.record")
       check("P2-2: FOUR attempts with the keeping agent's seat inactive are each the inactive_seat exception (never loop_stopped) — the ledger row settles 'skipped' (a business outcome, not a failure)",
         tries.every((t) => !t.ok && t.refused === "inactive_seat") && led.length === 1 && led[0].status === "skipped" && led[0].outcome !== "loop_stopped", { refused: tries.map((t) => t.refused), led: led.map((r) => [r.status, r.outcome, r.attempts]) })
+      // Lane FX-C: each of the four landed the person as a BROKERAGE lead — the SAME lead every time (THE verdict reuses it).
+      const orlaLeads = rows(svc, "leads").filter((l) => l.email === "orla@example.test")
+      check("FX-C — the four inactive-seat attempts land ONE brokerage lead (agent_id null), reused every time — no second lead for one person",
+        orlaLeads.length === 1 && (orlaLeads[0].agent_id ?? null) === null && tries.every((t) => t.brokerageLeadId === orlaLeads[0].id), { leads: orlaLeads, ids: tries.map((t) => t.brokerageLeadId) })
       const seat = rows(svc, "agents").find((a) => a.id === AGENT_AX)!
       seat.is_active = true; seat.status = "active"
       const after = await say()
       check("P2-2 POSITIVE: the SAME partner after the seat is reactivated SUCCEEDS — a contact of the keeping agent, the partner closed out, the ledger executed",
         after.ok && !!after.contactId && rows(svc, "contacts").find((c) => c.id === after.contactId)?.agent_id === AGENT_AX && rows(svc, "referral_partners").find((p) => p.id === PN.orphan)!.active === false
         && rows(svc, "agent_action_ledger").filter((r) => r.action === "referral.sphere_intent.record")[0]?.status === "executed", { after, led: rows(svc, "agent_action_ledger").filter((r) => r.action === "referral.sphere_intent.record") })
+      check("FX-C — …and the brokerage lead the inactive seat produced is promoted onto that contact exactly once (the open-lead close)",
+        after.leadsClosed.length === 1 && after.leadsClosed[0] === orlaLeads[0]?.id && rows(svc, "leads").find((l) => l.id === orlaLeads[0]?.id)?.contact_id === after.contactId, { closed: after.leadsClosed })
       check("P2-2 POSITIVE CONTROL: a real FAILURE still counts toward the cap — the ledger's own rule is unchanged (a 'failed' row at the cap is refused loop_stopped)",
         /LEDGER_FAILURE_LOOP_CAP = 3/.test(code("lib/kernel/action-ledger.ts")) && /entry\.status === "failed" && \(entry\.attempts \?\? 1\) >= LEDGER_FAILURE_LOOP_CAP/.test(code("lib/kernel/action-ledger.ts")))
     }
@@ -1263,6 +1278,160 @@ async function main() {
       conv.ok && !!cid && sphereLinked.length === 2 && sphereLinked.every((p) => p.active === false && String(p.notes ?? "").includes(`now contact ${cid}`)) && (contact?.tags as string[] ?? []).includes("sphere"), { e: conv.e?.message, conv: conv.v, sphereLinked: sphereLinked.map((p) => [p.active, p.notes]), tags: contact?.tags })
     check("…a PROFESSIONAL partner linked to the same lead stays linked and active; NO assist credit (no referrals row, no fee, no production)",
       (rows(svc, "referral_partners").find((p) => p.id === pro.id) as Row)?.active === true && rows(svc, "referrals").length === 0 && rows(svc, "referral_partners").every((p) => (p.referral_fee_flat ?? null) === null && (p.total_value_generated ?? 0) === 0))
+  }
+
+  console.log("\n[Q · lane FX-C — the queued SP2 follow-ups and legal items 4–6: referral thanks (RESPA), suggested links, the link offer, the inbound partner, the buyer agreement, consent]")
+  {
+    const rr = await import("../lib/referrals/referral-record")
+    const runner = await import("../lib/referrals/referral-reciprocity-runner")
+    const pure = await import("../lib/referrals/referral-reciprocity")
+    const inbound = await import("../lib/communications/inbound-record")
+    const consent = await import("../lib/kernel/compliance/require-contact-consent")
+    const VQ = { lend: "00000000-0000-4000-8000-0000000dq001", twinA: "00000000-0000-4000-8000-0000000dq002", twinB: "00000000-0000-4000-8000-0000000dq003", beta: "00000000-0000-4000-8000-0000000dq004", sphereNamed: "00000000-0000-4000-8000-0000000dq005" }
+    const PQ = (id: string, name: string, extra: Row = {}) => ({ id, brokerage_id: A, agent_id: AGENT_A, partner_name: name, company_name: null, partner_type: "mortgage_broker", agreement_type: null, referral_fee_flat: null, commission_split_percentage: null, email: `${id}@q.test`, phone: null, active: true, vendor_id: null, user_id: null, total_referrals_received: 0, notes: null, ...extra })
+    const qWorld = () => sp2World({
+      referral_partners: [
+        PQ("rq-lend", "Lake Lending", { total_referrals_received: 4, user_id: "u-partner-own-seat" }), // the partner's OWN seat — never the nudge's addressee
+        PQ("rq-twin", "Twin Title", { partner_type: "title_company" }),                                  // two vendors share the name → never suggested
+        PQ("rq-fee", "Fee Lender", { agreement_type: "one_way", referral_fee_flat: 250 }),             // carries a referral fee (legal 4)
+        PQ("rq-sph", "Sam Sphere", { partner_type: "sphere", agreement_type: "informal", total_referrals_received: 2, email: "sam@friend.test", phone: "5125550111" }),
+        PQ("rq-sph-x", "Xia Left", { partner_type: "sphere", agreement_type: "informal", agent_id: AGENT_AX, email: "xia@friend.test" }),
+        PQ("rq-buy", "Bo Buyer", { partner_type: "sphere", agreement_type: "informal", email: "bo@friend.test" }),
+        PQ("rq-sell", "Sy Seller", { partner_type: "sphere", agreement_type: "informal", email: "sy@friend.test" }),
+        PQ("rq-bba", "Ada Agreed", { partner_type: "sphere", agreement_type: "informal", email: "ada@friend.test" }),
+        { ...PQ("rq-beta", "Beta Friend", { partner_type: "sphere", agreement_type: "informal", email: "beta@friend.test" }), brokerage_id: B, agent_id: AGENT_B },
+      ],
+      vendors: [
+        { id: VQ.lend, brokerage_id: A, name: "Lake Lending", category: "lender", email: "desk@lake.test", status: "active" },
+        { id: VQ.twinA, brokerage_id: A, name: "Twin Title", category: "title", status: "active" },
+        { id: VQ.twinB, brokerage_id: A, name: "twin title", category: "title", status: "active" },
+        { id: VQ.beta, brokerage_id: B, name: "Fee Lender", category: "lender", status: "active" },
+        { id: VQ.sphereNamed, brokerage_id: A, name: "Sam Sphere", category: "inspector", status: "active" },
+      ],
+      vendor_bookings: [{ id: "vb-1", brokerage_id: A, vendor_id: VQ.lend, status: "completed" }, { id: "vb-2", brokerage_id: A, vendor_id: VQ.lend, status: "completed" }],
+      tasks: [], buyer_broker_agreements: [], messages: [], user_role_assignments: [],
+    })
+
+    // ── Q1 · REFERRAL THANKS (RESPA §8): inbound only, never tied to business sent back ──
+    const svc = qWorld()
+    G.__SP.svc = svc; G.__SP.staff = { ...STAFF_A, userType: "agent" }
+    const tablesRead: string[] = []
+    const spy = { from: (t: string) => { tablesRead.push(t); return (svc as any).from(t) } }
+    const run = await quiet(() => runner.runReferralReciprocity({ brokerageId: A }, spy as never))
+    const bells = (type: string) => rows(svc, "notifications").filter((n) => n.type === type)
+    const thanks = bells("referral_reciprocity")
+    check("DRIVEN: the runner NEVER READS our outbound business (vendor_bookings) — a referral is never measured against business sent back",
+      run.partnersScanned > 0 && tablesRead.length > 0 && !tablesRead.includes("vendor_bookings"), { tablesRead })
+    check("…a partner who referred clients gets ONE thank-you nudge, addressed to the KEEPING agent (u-a1) — never to referral_partners.user_id (the partner's own seat)",
+      thanks.some((n) => n.entity_id === "rq-lend" && n.user_id === "u-a1") && !rows(svc, "notifications").some((n) => n.user_id === "u-partner-own-seat"), thanks)
+    const lendNudge = thanks.find((n) => n.entity_id === "rq-lend")
+    check("…the nudge carries the RESPA line and NO reciprocity framing (no reciprocate / send business back / balance)",
+      String(lendNudge?.body ?? "").includes(pure.REFERRAL_THANKS_RESPA_LINE) && !/reciproc|send (them )?business back|you've sent|two-way|imbalance/i.test(`${lendNudge?.title} ${String(lendNudge?.body ?? "").replace(pure.REFERRAL_THANKS_RESPA_LINE, "")}`), lendNudge)
+    check("POSITIVE CONTROL: the framing finder catches the retired copy", /reciproc|send (them )?business back|you've sent|two-way|imbalance/i.test("Reciprocate a top referrer: you've sent them 0 bookings"))
+    check("PURE: the verdict reads inbound only — the input has no outbound field, and 4 received → thank_referrer; 1 → insufficient",
+      pure.classifyReciprocity({ partnerId: "x", partnerName: "X", partnerType: "mortgage_broker", received: 4 } as never).status === "thank_referrer"
+      && pure.classifyReciprocity({ partnerId: "y", partnerName: "Y", partnerType: "mortgage_broker", received: 1 } as never).status === "insufficient"
+      && !/\bsent\b|vendor_bookings/.test(blankStrings(code("lib/referrals/referral-reciprocity.ts"))))
+
+    // ── Q2 · the exact-name AUTO-LINK is a SUGGESTION staff confirm ──
+    const sugg = bells(runner.PARTNER_VENDOR_LINK_SUGGESTION_TYPE)
+    check("DRIVEN: an exact-name partner ↔ vendor match is SUGGESTED on the keeping agent's bell — and NOTHING is linked (referral_partners.vendor_id untouched for every partner)",
+      run.linkSuggested === 1 && sugg.length === 1 && sugg[0].entity_id === "rq-lend" && sugg[0].user_id === "u-a1" && rows(svc, "referral_partners").every((p) => p.vendor_id === null), { run: run.linkSuggested, sugg })
+    check("NEGATIVE: an ambiguous name (two vendors) and a SPHERE partner (a person, not a business) are never suggested",
+      !sugg.some((n) => n.entity_id === "rq-twin" || n.entity_id === "rq-sph"), sugg)
+    await quiet(() => runner.runReferralReciprocity({ brokerageId: A }, svc as never))
+    check("…once per (partner, vendor): a second run suggests nothing new and nudges nothing new", bells(runner.PARTNER_VENDOR_LINK_SUGGESTION_TYPE).length === 1 && bells("referral_reciprocity").length === thanks.length,
+      { sugg: bells(runner.PARTNER_VENDOR_LINK_SUGGESTION_TYPE).map((n) => n.body), thanks: bells("referral_reciprocity").map((n) => [n.entity_id, n.created_at]) })
+    const runnerSrc = code("lib/referrals/referral-reciprocity-runner.ts")
+    const AUTO_LINK = /from\(\s*["']referral_partners["']\s*\)\s*\.update\(|vendor_id\s*:\s*match/
+    check("CENSUS: the runner writes NO referral_partners row (no update, no `vendor_id: match`)", !AUTO_LINK.test(runnerSrc))
+    check("POSITIVE CONTROL: the auto-link finder catches the retired write", AUTO_LINK.test(`await svc.from("referral_partners").update({ vendor_id: match })`))
+
+    // ── Q3 · the LINK OFFER at promotion: a same-named vendor is offered, staff confirm (legal 4 on the link) ──
+    const nV = rows(svc, "vendors").length
+    const off = await quiet(() => actions.promotePartnerToVendor({ partnerId: "rq-lend", category: "lender" }))
+    check("DRIVEN: promoting a partner whose name is a vendor's is OFFERED the link — not refused, not created, not linked",
+      !off.success && off.linkOffer?.vendorId === VQ.lend && /link the partner/.test(String(off.error)) && rows(svc, "vendors").length === nV
+      && rows(svc, "referral_partners").find((p) => p.id === "rq-lend")!.vendor_id === null, off)
+    const conf = await quiet(() => actions.promotePartnerToVendor({ partnerId: "rq-lend", linkVendorId: VQ.lend }))
+    check("…staff CONFIRM → the partner is linked to that EXISTING vendor (vendor_id set, no second vendor), ledgered with the vendor named",
+      conf.success && conf.linkedExisting === true && rows(svc, "referral_partners").find((p) => p.id === "rq-lend")!.vendor_id === VQ.lend && rows(svc, "vendors").length === nV
+      && ledgerRows(svc, "referral.partner.promote_vendor").some((r) => JSON.stringify(r).includes(VQ.lend)), conf)
+    const again = await quiet(() => actions.promotePartnerToVendor({ partnerId: "rq-lend", linkVendorId: VQ.lend }))
+    check("…a second confirm links nothing more (already linked — said, the linked vendor named)", !again.success && again.alreadyLinked === true && again.vendorId === VQ.lend && rows(svc, "vendors").length === nV, again)
+    const cross = await quiet(() => actions.promotePartnerToVendor({ partnerId: "rq-fee", linkVendorId: VQ.beta }))
+    check("NEGATIVE: another tenant's vendor is refused in words — nothing linked", !cross.success && /not in your brokerage/.test(String(cross.error)) && rows(svc, "referral_partners").find((p) => p.id === "rq-fee")!.vendor_id === null, cross)
+    const feeLink = await quiet(() => actions.promotePartnerToVendor({ partnerId: "rq-fee", linkVendorId: VQ.lend }))
+    check("LEGAL 4 (driven): a partner CARRYING A REFERRAL FEE linked to a settlement-service vendor (lender) is REFUSED by the SAME vendor RESPA gate a new vendor passes — nothing linked",
+      !feeLink.success && /RESPA/.test(String(feeLink.error)) && rows(svc, "referral_partners").find((p) => p.id === "rq-fee")!.vendor_id === null, feeLink)
+    const promoteSrc = code("app/actions/referrals/referral-actions.ts")
+    check("LEGAL 4 (census): BOTH promotion paths — a new vendor and the confirmed link — pass partnerFeeRespaRefusal (the new-vendor path is P2-1 above)",
+      (promoteSrc.match(/partnerFeeRespaRefusal\(db, seat, partner, /g) ?? []).length >= 2 && /createVendorRecord\(/.test(promoteSrc) && /linkPartnerToVendor\(/.test(promoteSrc))
+    const plain = await quiet(async () => { const { createVendorRecord } = await import("../lib/kernel/vendors"); return createVendorRecord({ brokerageId: A, agentUserId: "u-a1", name: "Lake Lending", category: "lender", email: "x@x.test" } as never) })
+    check("CONTROL: a hand-added vendor with a duplicate name is still REFUSED (no offer — the offer is for a partner only)", !plain.success && !(plain.data as any)?.linkOffer && /already exists/.test(String(plain.error)), plain)
+
+    // ── Q4 · THE INBOUND PARTNER: recognised by THE verdict, proposed to the keeping agent, never acted on ──
+    const before = { contacts: rows(svc, "contacts").length, leads: rows(svc, "leads").length, consents: rows(svc, "contact_consent_events").length, messages: rows(svc, "messages").length }
+    const propose = (email: string, ref: string | null, brokerageId: string = A) => quiet(() => inbound.proposeSpherePartnerIntentOnInbound(svc as never, { brokerageId, sender: { email, name: null }, channel: "email", providerRef: ref, subject: "Hi", body: "We are thinking about selling the house this spring." }))
+    const sam = await propose("SAM@friend.test", "msg-1")
+    const samBell = bells(inbound.SPHERE_PARTNER_INBOUND_TYPE)
+    const samAct = rows(svc, "activities").filter((a) => a.entity_type === "referral_partner" && a.entity_id === "rq-sph")
+    check("DRIVEN: a sender who IS a known sphere partner (THE verdict, tenant-scoped) is recognised and PROPOSED to the keeping agent — the message kept on the partner's timeline",
+      sam.verdict === "match" && sam.recognized && sam.proposed && sam.partnerId === "rq-sph" && samBell.length === 1 && samBell[0].user_id === "u-a1" && samAct.length === 1 && /selling/.test(String(samAct[0].description)), { sam, samBell, samAct })
+    check("…it PROPOSES only: no contact, no lead, no consent, no message sent — the partner is still an active partner",
+      rows(svc, "contacts").length === before.contacts && rows(svc, "leads").length === before.leads && rows(svc, "contact_consent_events").length === before.consents && rows(svc, "messages").length === before.messages
+      && rows(svc, "referral_partners").find((p) => p.id === "rq-sph")!.active === true && /Nothing was recorded for them, answered or sent automatically/.test(String(samBell[0]?.body)))
+    const samAgain = await propose("sam@friend.test", "msg-1")
+    check("…a provider RETRY of the same message proposes once (duplicate, no second bell)", samAgain.proposed && samAgain.duplicate && bells(inbound.SPHERE_PARTNER_INBOUND_TYPE).length === 1, samAgain)
+    const stranger = await propose("nobody@else.test", "msg-2"), pro = await propose("rq-lend@q.test", "msg-3"), left = await propose("xia@friend.test", "msg-4"), foreign = await propose("beta@friend.test", "msg-5")
+    check("NEGATIVE: a stranger, a PROFESSIONAL partner, a sphere partner whose keeper has NO active seat, and ANOTHER tenant's sphere partner propose NOTHING (the door proceeds as before)",
+      !stranger.proposed && stranger.verdict === "new" && !pro.recognized && !pro.proposed && left.recognized && !left.proposed && /no active seat/.test(left.warnings.join(" ")) && !foreign.recognized && !foreign.proposed
+      && bells(inbound.SPHERE_PARTNER_INBOUND_TYPE).length === 1, { stranger, pro, left, foreign })
+    const refused = await quiet(() => inbound.proposeSpherePartnerIntentOnInbound({ from: () => { throw new Error("read refused") } } as never, { brokerageId: A, sender: { email: "sam@friend.test" }, channel: "email", providerRef: "msg-6", body: "x" }))
+    check("FAIL CLOSED: a refused partner read proposes nothing and says so", refused.verdict === "unread" && !refused.proposed && refused.warnings.length === 1, refused)
+    const mailDoor = code("app/api/webhooks/inbound-mail/route.ts"), routerDoor = code("app/api/providers/inbound/route.ts")
+    const PROPOSE_BEFORE_UNKNOWN = /proposeSpherePartnerIntentOnInbound\([\s\S]{0,900}?if \(partnerProposal\.proposed\)[\s\S]{0,400}?identifyAndRouteUnknownSender/
+    check("CENSUS: BOTH email doors ask THE verdict BEFORE the unknown-sender path, and a proposed partner is NOT landed as unknown (inbound-mail; providers/inbound)",
+      PROPOSE_BEFORE_UNKNOWN.test(mailDoor) && PROPOSE_BEFORE_UNKNOWN.test(routerDoor) && /email\.senderAuth !== "fail"/.test(mailDoor))
+    check("POSITIVE CONTROL: the finder rejects a door that lands the sender first", !PROPOSE_BEFORE_UNKNOWN.test(`identifyAndRouteUnknownSender({}); proposeSpherePartnerIntentOnInbound(svc, {}); if (partnerProposal.proposed) {}`))
+
+    // ── Q5 · LEGAL 5: a sphere partner landing as a BUYER contact gets the buyer-agreement task (the existing task system) ──
+    const say = (partnerId: string, intent: string) => quiet(() => rr.recordSpherePartnerIntent(svc as never, { brokerageId: A, partnerId, intent, enteredByUserId: "u-a1", inquiryChannel: null }, { captureEffects: { notify: (async () => {}) as never, enrich: async () => {} } } as never))
+    const bo = await say("rq-buy", "buyer")
+    const boTasks = rows(svc, "tasks").filter((t) => t.contact_id === bo.contactId)
+    check("DRIVEN: a sphere partner who wants to BUY → ONE task for the keeping agent, \"Get a signed buyer agreement before the first tour\" (tasks, pending, on the contact)",
+      bo.ok && !!bo.contactId && boTasks.length === 1 && boTasks[0].title === "Get a signed buyer agreement before the first tour" && boTasks[0].assigned_to_agent_id === AGENT_A
+      && boTasks[0].status === "pending" && boTasks[0].brokerage_id === A && bo.buyerAgreementTaskId === boTasks[0].id, { bo, boTasks })
+    const sy = await say("rq-sell", "seller")
+    check("NEGATIVE: a SELLER gets no buyer-agreement task", sy.ok && rows(svc, "tasks").filter((t) => t.contact_id === sy.contactId).length === 0 && !sy.buyerAgreementTaskId, sy)
+    // An ACTIVE, SIGNED agreement already on file with the keeping agent → no task (the gate already passes).
+    const adaPartner = rows(svc, "referral_partners").find((p) => p.id === "rq-bba")!
+    const preContact = { id: "00000000-0000-4000-8000-0000000dq0c1", contact_id: "00000000-0000-4000-8000-0000000dq0c2", brokerage_id: A, agent_id: AGENT_A, contact_type: null, lifecycle_state: "new", tags: [], deleted_at: null, first_name: "Ada", last_name: "Agreed", email: adaPartner.email, tcpa_consent: false }
+    ;(svc.tables.contacts as Row[]).push(preContact)
+    ;(svc.tables.buyer_broker_agreements as Row[]).push({ id: "bba-1", brokerage_id: A, buyer_contact_id: preContact.id, agent_id: AGENT_A, status: "active", signed_at: "2026-12-01T00:00:00Z", agreement_type: "exclusive", expiration_date: "2027-12-01" })
+    const ada = await say("rq-bba", "buyer")
+    check("CONTROL: a buyer who ALREADY has an active signed agreement with the keeping agent gets NO task", ada.ok && ada.contactId === preContact.id && rows(svc, "tasks").filter((t) => t.contact_id === preContact.id).length === 0, ada)
+    check("CENSUS: the tour itself stays refused without the agreement — the ONE gate (requireActiveBBA) is what the task's check reads, and no second gate was written",
+      /requireActiveBBA\(/.test(code("lib/referrals/referral-record.ts")) && /export async function requireActiveBBA/.test(code("lib/buyer-broker/gate.ts")) && !/from\(\s*["']buyer_broker_agreements["']\s*\)/.test(code("lib/referrals/referral-record.ts")))
+
+    // ── Q6 · LEGAL 6: a business card is never consent; automated SMS / calls only on the partner's own recorded consent ──
+    const boScope = await consent.consentScopeFor(svc as never, { brokerageId: A, contactId: String(bo.contactId) })
+    const ask = (channel: "sms" | "voice" | "email", purpose: string) => consent.answerConsentQuestion(boScope, { channel, purpose: purpose as never })
+    check("LEGAL 6 (driven, THE consent door): a sphere partner landed from an in-person mention has NO consent — an automated text or call is refused (no_record), for marketing and for service alike",
+      !ask("sms", "market_updates").allowed && !ask("voice", "real_estate_services").allowed && ask("sms", "market_updates").basis === "no_record" && rows(svc, "contact_consent_events").filter((e) => e.contact_id === bo.contactId).length === 0, { sms: ask("sms", "market_updates"), voice: ask("voice", "real_estate_services") })
+    const cardSrc = code("app/actions/business-card/business-card-actions.ts")
+    const CONSENT_WRITE = /persistContactConsent\(|captureConsentedContact\(|from\(\s*["']contact_consent_events["']\s*\)|tcpa_consent\s*:\s*true/
+    check("LEGAL 6 (census): the business-card door writes NO consent — no consent row, no tcpa_consent:true, no consented capture (a card is not consent)", !CONSENT_WRITE.test(cardSrc))
+    check("POSITIVE CONTROL: the consent-write finder catches a planted write", CONSENT_WRITE.test(`await svc.from("contact_consent_events").insert({})`) && CONSENT_WRITE.test("{ tcpa_consent: true }"))
+    const partnerReaders = [...walk("lib"), ...walk("app")].filter((f) => /from\(\s*["']referral_partners["']\s*\)/.test(code(f)))
+    const RAW_SEND = /\bsendSms\(|\bsendSMS\(|\btwilioClient\b|\.messages\.create\(|\bplaceCall\(|from ["']@\/lib\/messaging["']|\bresend\.emails\.send\(|\bsgMail\.send\(/
+    const rawSenders = partnerReaders.filter((f) => RAW_SEND.test(code(f)))
+    check(`LEGAL 6 (census): of the ${partnerReaders.length} files that read referral_partners, NONE sends around the governed dispatcher (no raw SMS / call / email provider) — partner email leaves only through lib/providers/dispatch.ts, whose marketing footer carries the unsubscribe (one-door-consent §E)`,
+      partnerReaders.length > 5 && rawSenders.length === 0, rawSenders)
+    check("POSITIVE CONTROL: the raw-sender finder catches a planted Twilio send and a raw messaging import", RAW_SEND.test(`await twilioClient.messages.create({ to })`) && RAW_SEND.test(`import { sendEmail } from "@/lib/messaging"`))
+    const { classifyEmailPrimaryPurpose } = await import("../lib/providers/campaign-purpose")
+    check("LEGAL 6 (pure): partner outreach with promotional content is COMMERCIAL to the one dispatcher — it must carry the full marketing footer (the unsubscribe) and honour every opt-out",
+      classifyEmailPrimaryPurpose({ systemSource: "referral_partner_outreach", promotionalContent: true }).commercial === true)
   }
 
   console.log("\n[E · CENSUS over comment-stripped lib/ + app/ — one partner insert, no partner-tag writer, one carry, every door routed]")

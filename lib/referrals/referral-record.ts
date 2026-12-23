@@ -1088,7 +1088,7 @@ async function findPartnerCandidates(
   db: CaptureClient,
   brokerageId: string,
   person: { email?: string | null; phone?: string | null; phone_secondary?: string | null },
-  opts: { sphereOf?: string | null } = {},
+  opts: { sphereOf?: string | null; anySphere?: boolean } = {},
 ): Promise<Array<Record<string, any>>> {
   const email = String(person.email ?? "").trim().toLowerCase()
   const tens = [...new Set([person.phone, person.phone_secondary].map(partnerTenDigits).filter((d): d is string => !!d))]
@@ -1097,7 +1097,9 @@ async function findPartnerCandidates(
     // partner_type is NOT NULL (live), so neq() splits the store into exactly the two kinds.
     return opts.sphereOf
       ? q.eq("partner_type", SPHERE_PARTNER_TYPE).eq("agent_id", opts.sphereOf)
-      : q.neq("partner_type", SPHERE_PARTNER_TYPE)
+      : opts.anySphere
+        ? q.eq("partner_type", SPHERE_PARTNER_TYPE) // lane FX-C: an INBOUND sender — whose sphere is not known yet (the tenant's sphere partners)
+        : q.neq("partner_type", SPHERE_PARTNER_TYPE)
   }
   const reads: Array<{ what: string; q: any; confirm?: (row: Record<string, any>) => boolean }> = []
   if (email) reads.push({ what: "email", q: base().ilike("email", email.replace(/[\\%_]/g, (c) => `\\${c}`)) })
@@ -1129,6 +1131,21 @@ export async function matchSpherePartner(
   const m = bestCaptureMatch(candidates, person)
   const hit = m.verdict === "match" && m.id ? candidates.find((c) => c.id === m.id) ?? null : null
   return { verdict: m.verdict, partnerId: hit?.id ?? null, notes: (hit?.notes as string | null | undefined) ?? null, candidateIds: m.candidateIds }
+}
+
+/** Lane FX-C — THE identity verdict over the TENANT's active SPHERE partners for an INBOUND sender (who keeps them is what the
+ *  match tells us). Tenant-scoped; a refused read THROWS (fail closed — the caller proposes nothing). Read only. */
+export async function matchSpherePartnerInTenant(
+  db: CaptureClient,
+  brokerageId: string,
+  person: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null },
+): Promise<{ verdict: IdentityVerdict; partner: { id: string; agent_id: string | null; partner_name: string | null } | null; candidateIds: string[] }> {
+  if (!brokerageId) throw new Error("no tenant — no partner matched")
+  const candidates = await findPartnerCandidates(db, brokerageId, { ...person, phone_secondary: null }, { anySphere: true })
+  if (candidates.length === 0) return { verdict: "new", partner: null, candidateIds: [] }
+  const m = bestCaptureMatch(candidates, person)
+  const hit = m.verdict === "match" && m.id ? candidates.find((c) => c.id === m.id) ?? null : null
+  return { verdict: m.verdict, partner: hit ? { id: String(hit.id), agent_id: (hit.agent_id as string | null) ?? null, partner_name: (hit.partner_name as string | null) ?? null } : null, candidateIds: m.candidateIds }
 }
 
 /**
@@ -1362,6 +1379,10 @@ export interface SphereIntentResult {
   enrichmentQueued: boolean | null
   /** The partner row closed out (inactive, the note naming the contact) and the 'sphere' tag carried onto the contact. */
   partnerRetired: boolean
+  /** Lane FX-C: the keeping agent's seat is inactive — the person landed as a BROKERAGE lead (lane RF's general branch), its id. */
+  brokerageLeadId?: string | null
+  /** Lane FX-C (legal 5): the "signed buyer agreement before the first tour" task for a buyer landing (tasks.id), when one is open. */
+  buyerAgreementTaskId?: string | null
   consentEventId: string | null
   replay?: boolean
   refused?: SphereIntentRefusal
@@ -1421,6 +1442,31 @@ export async function recordSpherePartnerIntent(svc: CaptureClient, input: Spher
   )
 }
 
+/** tasks.source of the buyer-agreement reminder a sphere partner's buyer landing opens (one spelling — the dedupe and the proof). */
+const SPHERE_BUYER_BBA_TASK_SOURCE = "sphere_partner_buyer_bba"
+
+async function ensureBuyerAgreementTask(
+  svc: CaptureClient, p: { brokerageId: string; contactId: string; agentId: string },
+): Promise<{ taskId: string | null; warning: string | null }> {
+  const { requireActiveBBA } = await import("@/lib/buyer-broker/gate")
+  const bba = await requireActiveBBA({ buyerContactId: p.contactId, agentId: p.agentId, brokerageId: p.brokerageId })
+  if (bba.allowed) return { taskId: null, warning: null }
+  const { data: open, error: openErr } = await svc.from("tasks").select("id").eq("brokerage_id", p.brokerageId).eq("contact_id", p.contactId)
+    .eq("source", SPHERE_BUYER_BBA_TASK_SOURCE).in("status", ["pending", "in_progress"]).limit(1)
+  if (openErr) return { taskId: null, warning: `the buyer-agreement task could not be checked (${openErr.message}) — not created; get a signed buyer agreement before the first tour` }
+  if ((open ?? []).length > 0) return { taskId: String((open as Array<{ id: string }>)[0].id), warning: null }
+  const nowIso = new Date().toISOString()
+  const { data: made, error } = await svc.from("tasks").insert({
+    brokerage_id: p.brokerageId, assigned_to_agent_id: p.agentId, contact_id: p.contactId,
+    title: "Get a signed buyer agreement before the first tour",
+    description: "Your sphere partner said they want to buy. A written buyer agreement must be signed before you tour any home with them (NAR 2024 settlement) — the tour scheduler refuses a tour without one.",
+    priority: "high", status: "pending", source: SPHERE_BUYER_BBA_TASK_SOURCE, auto_generated: true, tags: ["buyer_broker_agreement"],
+    created_at: nowIso, updated_at: nowIso,
+  }).select("id")
+  if (error || !Array.isArray(made) || made.length !== 1) return { taskId: null, warning: `the buyer-agreement task was not created (${error?.message ?? "no row came back"}) — get a signed buyer agreement before the first tour` }
+  return { taskId: String((made as Array<{ id: string }>)[0].id), warning: null }
+}
+
 async function runSpherePartnerIntent(svc: CaptureClient, input: SphereIntentInput, intent: ContactIntent, deps: RecordReferralDeps, base: SphereIntentResult): Promise<SphereIntentResult> {
   const out: SphereIntentResult = { ...base, exceptions: [], leadsClosed: [], warnings: [] }
   const tenant = input.brokerageId
@@ -1448,7 +1494,24 @@ async function runSpherePartnerIntent(svc: CaptureClient, input: SphereIntentInp
   if (!read.seat || read.seat.is_active !== true) {
     out.exceptions.push("inactive_seat")
     await raiseReferralException(svc, out, { brokerageId: tenant, reason: "inactive_seat", entityType: "referral_partner", entityId: partner.id, detail: { keeping_agent_id: partner.agent_id ?? null, intent }, path: "sphere_intent" })
-    return { ...out, refused: "inactive_seat", reason: "The agent who keeps this partner has no active seat — no contact was created and nobody was reassigned. It is on the Data Steward's desk for an authorized substitute." }
+    // LANE FX-C — ALIGNED WITH LANE RF's direct-referral path (runReferralIntake: an inactive book seat raises the exception and
+    // the person lands on the GENERAL branch, landReferredPerson). A person who said they want to buy or sell is not dropped
+    // because their agent left: they land as a BROKERAGE lead through the existing lead door (agent_id null — leads belong to
+    // the brokerage, §5; an existing contact / same-person open lead is reused by THE verdict, never duplicated). Nobody is
+    // reassigned, the partner keeps its agent and stays active, no consent is recorded. Still the inactive_seat exception.
+    const verb = intent === "both" ? "buy and sell" : intent === "seller" ? "sell" : "buy"
+    const landed = await landReferredPerson(svc, {
+      brokerageId: tenant, firstName: person.first_name, lastName: person.last_name, email: person.email, phone: person.phone,
+      channel: "staff_referral", note: `Sphere partner ${partner.id} said they want to ${verb}; the agent who keeps them has no active seat.`,
+    }, { createLead: deps.createLead, ingestRaw: deps.ingestRaw })
+    out.warnings.push(...landed.warnings)
+    out.how = landed.how
+    out.brokerageLeadId = landed.leadId
+    const where = landed.how === "lead" || landed.how === "existing_lead" ? `They were landed as a brokerage lead (${landed.leadId}) for the Lead Desk.`
+      : landed.how === "existing_contact" ? `They are already contact ${landed.contactId} here — nothing new was created.`
+      : landed.how === "raw" ? "They were recorded for the lead pipeline (not enough to be a lead yet)."
+      : `They could not be landed as a lead (${landed.warnings.join("; ") || "no reason given"}).`
+    return { ...out, refused: "inactive_seat", reason: `The agent who keeps this partner has no active seat — no contact was assigned and nobody was reassigned. ${where} It is on the Data Steward's desk for an authorized substitute.` }
   }
 
   // THE DIRECT-BOOK LANDING — the same steps as the direct book-of-business referral.
@@ -1477,6 +1540,16 @@ async function runSpherePartnerIntent(svc: CaptureClient, input: SphereIntentInp
     })
     out.partnerRetired = step.carried
     if (step.warning) out.warnings.push(step.warning)
+  }
+
+  // LEGAL 5 (lane FX-C — NAR 2024 settlement): a sphere partner who lands as a BUYER contact gets a task for the keeping agent —
+  // "Get a signed buyer agreement before the first tour" — through the existing task system (public.tasks). The tour itself is
+  // already refused without one (lib/buyer-broker/gate.ts requireActiveBBA); this is the reminder ahead of it. Once per
+  // contact (an open task of the same source is not duplicated); none when an active signed agreement already exists.
+  if (intent === "buyer" || intent === "both") {
+    const t = await ensureBuyerAgreementTask(svc, { brokerageId: tenant, contactId, agentId: read.seat.id })
+    if (t.warning) out.warnings.push(t.warning)
+    out.buyerAgreementTaskId = t.taskId
   }
 
   // PERMISSION — inquiry-scoped only (the direct-inquiry rule): tcpa_consent stays false; a scope is recorded only on the

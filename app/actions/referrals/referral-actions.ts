@@ -735,6 +735,11 @@ export type PartnerActionResult = {
   vendorId?: string | null
   /** promotePartnerToVendor: the partner was already linked to this vendor — no second vendor was created. */
   alreadyLinked?: boolean
+  /** promotePartnerToVendor (lane FX-C): a vendor with the partner's name already exists — OFFERED for staff to confirm the link
+   *  (call again with linkVendorId); nothing was created or linked. */
+  linkOffer?: { vendorId: string; vendorName: string }
+  /** promotePartnerToVendor (lane FX-C): staff confirmed — the partner was linked to that EXISTING vendor; no vendor was created. */
+  linkedExisting?: boolean
   /** promotePartnerToVendor: several vendor categories fit this partner type — staff choose one (nothing was created). */
   chooseCategory?: Array<{ value: string; label: string }>
   recruitId?: string | null
@@ -800,7 +805,7 @@ async function readTenantPartner(db: ReturnType<typeof createServiceClient>, bro
  * one (returning its vendor — no second vendor). Ledgered here (referral.partner.promote_vendor) beside the door's own
  * VENDOR_RECORD_CREATED event.
  */
-export async function promotePartnerToVendor(input: { partnerId: string; category?: string | null }): Promise<PartnerActionResult> {
+export async function promotePartnerToVendor(input: { partnerId: string; category?: string | null; linkVendorId?: string | null }): Promise<PartnerActionResult> {
   const seat = await partnerStaffSeat()
   if (!seat.ok) return { success: false, error: seat.error }
   const db = createServiceClient()
@@ -812,6 +817,26 @@ export async function promotePartnerToVendor(input: { partnerId: string; categor
   if (notAllowed) return { success: false, error: notAllowed }
   if (partner.vendor_id) return { success: false, alreadyLinked: true, vendorId: partner.vendor_id, error: "This partner is already a vendor — no second vendor was created." }
   if (isSpherePartner(partner)) return { success: false, error: "A sphere-of-influence partner (friend, family or neighbor) is not a business — there is no vendor to create. If they run one, add it as its own partner. No vendor was created." }
+  // LANE FX-C — STAFF CONFIRM THE OFFERED LINK to a same-named EXISTING vendor (the offer below; the referral runner's suggestion).
+  // The SAME vendor RESPA gate a new vendor passes judges the partner's stored fee against THAT vendor's category (legal 4), then
+  // the link is written through the vendor kernel (tenant-pinned both sides, counted). Ledgered like the promotion.
+  const linkTo = String(input?.linkVendorId ?? "").trim()
+  if (linkTo) {
+    const { data: vendor, error: vendorErr } = await db.from("vendors").select("id, name, category").eq("id", linkTo).eq("brokerage_id", seat.brokerageId).maybeSingle()
+    if (vendorErr) return { success: false, error: `The vendor could not be read (${vendorErr.message}) — nothing was linked.` }
+    if (!vendor) return { success: false, error: "That vendor is not in your brokerage — nothing was linked." }
+    const vendorCategory = String((vendor as { category?: string | null }).category ?? "").trim()
+    const respaLink = vendorCategory ? await partnerFeeRespaRefusal(db, seat, partner, vendorCategory) : null
+    if (respaLink) return { success: false, error: respaLink }
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const linkAct = async (): Promise<PartnerActionResult> => {
+      const { linkPartnerToVendor } = await import("@/lib/kernel/vendors")
+      const made = await linkPartnerToVendor({ brokerageId: seat.brokerageId, agentUserId: seat.userId, partnerId: partner.id, vendorId: linkTo })
+      return made.success ? { success: true, vendorId: linkTo, linkedExisting: true } : { success: false, error: made.error ?? "The partner was not linked." }
+    }
+    const linked = await ledgerSessionAction({ brokerageId: seat.brokerageId, action: "referral.partner.promote_vendor", actor: { type: "user", userId: seat.userId }, subject: { type: "referral_partner", id: partner.id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { link_existing_vendor_id: linkTo } }, linkAct)
+    return linked.success || linked.error ? linked : { success: false, error: "The link was not recorded — nothing was linked." }
+  }
   const candidates = vendorCategoriesForPartnerType(partner.partner_type)
   if (candidates.length === 0) {
     return {
@@ -842,7 +867,7 @@ export async function promotePartnerToVendor(input: { partnerId: string; categor
       notes: `Promoted from referral partner ${String(partner.partner_name ?? name).trim()} on ${new Date().toISOString().slice(0, 10)}.`,
       fromPartnerId: partner.id,
     })
-    if (!made.success) return { success: false, error: made.error ?? "The vendor was not created.", alreadyLinked: made.data?.alreadyLinked === true, vendorId: made.data?.vendorId ?? null }
+    if (!made.success) return { success: false, error: made.error ?? "The vendor was not created.", alreadyLinked: made.data?.alreadyLinked === true, vendorId: made.data?.vendorId ?? null, ...(made.data?.linkOffer ? { linkOffer: made.data.linkOffer } : {}) }
     return { success: true, vendorId: made.data?.vendorId ?? null, warning: made.warning ?? null }
   }
   const r = await ledgerSessionAction({ brokerageId: seat.brokerageId, action: "referral.partner.promote_vendor", actor: { type: "user", userId: seat.userId }, subject: { type: "referral_partner", id: partner.id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { category } }, act)

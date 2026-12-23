@@ -672,12 +672,18 @@ console.log("\n═══ 12. The last three sites — and the surface behind one
   // agent_id FKs agents(id), user_id FKs auth.users(id). The destination,
   // notifications.user_id, FKs public.users — whose id is set to the auth uid
   // on insert. So user_id is the usable one and the order was backwards.
+  // PIN MOVED (lane FX-C, wave 159): since lane SP, referral_partners.user_id is the PARTNER's OWN platform seat (the person the
+  // partner IS — lib/referrals/referral-record.ts fileRelationshipPartner `userId`), so "prefer user_id" addressed the internal
+  // nudge about a partner to that partner. The rule this check holds is unchanged — the nudge goes to a users.id, resolved
+  // through agents (never an agents.id into notifications.user_id) — and its subject is now the KEEPING agent only.
   const r = code(read("lib/referrals/referral-reciprocity-runner.ts"))
-  ok("the reciprocity nudge prefers referral_partners.user_id and resolves\n    agent_id through agents when it is absent — the order was reversed, so the\n    insert was rejected on exactly the partners that HAVE an assigned agent",
-    /notifyUserId: string \| null = \(p\.user_id as string \| null\) \?\? null/.test(r) &&
-    /resolveUserIdForAgentRecord\(svc as any, p\.agent_id as string\)/.test(r))
+  ok("the referral nudge is addressed to the KEEPING agent's users.id — referral_partners.agent_id resolved\n    through agents (never an agents.id, which notifications.user_id rejects), and never the partner's own\n    user_id seat",
+    /keeperUser\.set\(p\.id, p\.agent_id \? await resolveUserIdForAgentRecord\(svc as any, p\.agent_id as string\) : null\)/.test(r) &&
+    !/p\.user_id/.test(r))
   ok("...and the insert error is SURFACED, not swallowed by `.then(() => {}, () => {})`",
     !/\}\)\.then\(\(\) => \{\}, \(\) => \{\}\)/.test(r) && /if \(nudgeErr\) console\.error/.test(r))
+  ok("POSITIVE CONTROL (lane FX-C): the finder still sees the old partner-seat addressing it refuses",
+    /p\.user_id/.test("let notifyUserId: string | null = (p.user_id as string | null) ?? null"))
   ok("...and `escalated` reflects whether the nudge actually landed, not merely\n    whether an id existed to address it to",
     /escalated = sig\.ok \|\| nudged/.test(r) && !/escalated = sig\.ok \|\| !!args\./.test(r))
 

@@ -45,7 +45,7 @@ import { removeOrRecordOrphan } from "@/lib/storage/put-and-sign"
 import { resolveUserByInboundIdentifier } from "@/lib/inbound-mail/resolve-user-provider"
 import { fetchGmailMessagesSinceHistory, fetchOutlookMessage } from "@/lib/inbound-mail/oauth-fetchers"
 import { requireTenantedUnambiguousTenant } from "@/lib/kernel/unambiguous-tenant"
-import { processInboundCommunication, recordInboundCommunication } from "@/lib/communications/inbound-record"
+import { processInboundCommunication, proposeSpherePartnerIntentOnInbound, recordInboundCommunication } from "@/lib/communications/inbound-record"
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text()
@@ -446,6 +446,21 @@ export async function POST(request: NextRequest) {
     // webhook door is) — resolveInboundMailboxOwner reads resolvedCredential's
     // own scope (user → team → brokerage cascade, lib/inbound-mail/
     // resolve-user-provider.ts's existing mailbox/user binding table).
+    // LANE FX-C — A KNOWN SPHERE PARTNER IS NOT AN UNKNOWN SENDER: THE verdict over the tenant's sphere partners first; a match
+    // whose keeping agent is active is kept on the partner's timeline and PROPOSED to that agent (nothing recorded for them,
+    // nothing answered) — and is not landed as an unknown sender. Anything less proceeds exactly as before. A From that failed
+    // authentication is never believed to be a partner.
+    if (!contactId && brokerageId && email.fromEmail && resolvedCredential && email.senderAuth !== "fail") {
+      const partnerProposal = await proposeSpherePartnerIntentOnInbound(supabase, {
+        brokerageId, sender: { email: email.fromEmail, name: email.fromName ?? null }, channel: "email",
+        providerRef: email.messageId ?? null, subject: email.subject ?? null, body: email.bodyText ?? "",
+      })
+      for (const w of partnerProposal.warnings) console.warn(`[inbound-mail] sphere partner check: ${w}`)
+      if (partnerProposal.proposed) {
+        results.push({ email_from: email.fromEmail, uploads: 0 })
+        continue
+      }
+    }
     if (!contactId && brokerageId && email.fromEmail && resolvedCredential) {
       try {
         const { identifyAndRouteUnknownSender, resolveInboundMailboxOwner } =
