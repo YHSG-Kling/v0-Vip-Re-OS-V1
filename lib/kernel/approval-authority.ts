@@ -2420,7 +2420,7 @@ export function parseMachineGrants(settings: unknown): MachineGrant[] {
 
 /** PURE. This grant and every grant it replaced, newest first — the ids whose releases count against ITS daily cap (never a second
  *  cap on top). The `supersedes` link is part of the signed digest; a cycle stops at the first repeat. */
-export function supersededChainIds(grants: ReadonlyArray<Pick<MachineGrant, "id" | "supersedes">>, grantId: string): string[] {
+function supersededChainIds(grants: ReadonlyArray<Pick<MachineGrant, "id" | "supersedes">>, grantId: string): string[] {
   const chain: string[] = []
   for (let id: string | undefined = grantId; id && !chain.includes(id); id = grants.find((g) => g.id === id)?.supersedes) chain.push(id)
   return chain

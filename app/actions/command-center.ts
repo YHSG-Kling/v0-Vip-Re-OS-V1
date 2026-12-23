@@ -761,7 +761,7 @@ export async function recordMachineGrantAction(input: { purposes: string[]; chan
  * ADD VOICE DROPS TO THE STANDING POLICY (lane TR5) — one explicit action for a tenant whose routine grant was signed before voice
  * drops joined it; nothing widens silently. Same signer question as recording; it records a NEW grant (same clients, cap and end
  * date, plus voice drop, `supersedes` signed) and revokes the old one in ONE settings write, each with its receipt naming both ids.
- * Today's releases under the old grant count against the new one's cap (supersededChainIds).
+ * Today's releases under the old grant count against the new one's cap (the chain walk in lib/kernel/approval-authority.ts).
  */
 export async function addVoiceDropsToStandingPolicyAction(grantId: string): Promise<{ ok: true; grantId: string; supersededGrantId: string } | { ok: false; error: string }> {
   const actor = await requireSessionSeat()

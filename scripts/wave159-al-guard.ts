@@ -1335,7 +1335,16 @@ async function tr4(): Promise<void> {
   await extend(m, OWN)
   const fiftieth = await drop()
   check("TR5 POSITIVE · after the switch a voice drop is released (49 before it, this is the 50th)", released(fiftieth), J(fiftieth))
-  check("TR5 POSITIVE CONTROL · the chain walk follows every link and stops at a loop", J(AUTH.supersededChainIds([{ id: "c", supersedes: "b" }, { id: "b", supersedes: "a" }, { id: "a" }], "c")) === J(["c", "b", "a"]) && J(AUTH.supersededChainIds([{ id: "a", supersedes: "b" }, { id: "b", supersedes: "a" }], "a")) === J(["a", "b"]))
+  // Every link counts, and a looped pair of links ends: one release under each grant, asked of the newest.
+  const chainCount = async (links: Array<[string, string | null]>, ask: string): Promise<any> => {
+    m = await world()
+    ;(rows(m, "brokerage_settings")[0] as any).settings.publication_approval.machine_grants = links.map(([g, prev]) => ({ id: g, digest: "x", signed_by: OWN, machine_user_id: ISA, purposes: [], channels: [], audiences: [], effective_from: iso(-DAY), expires_at: iso(DAY), ...(prev ? { supersedes: prev } : {}) }))
+    links.forEach(([g], i) => m.tables.agent_action_ledger.push({ id: id("36", i + 1), brokerage_id: B, action: AUTH.MACHINE_GRANT_ACTIONS.release, status: "executed", detail: { grant_id: g }, created_at: iso(0), updated_at: iso(0) }))
+    return quiet(() => AUTH.machineGrantReleaseWithinCap(m, { brokerageId: B, grantId: ask, maxPerDay: 50 }))
+  }
+  const three = await chainCount([["ga", null], ["gb", "ga"], ["gc", "gb"]], "gc"), loop = await chainCount([["ga", "gb"], ["gb", "ga"]], "ga"), oldest = await chainCount([["ga", null], ["gb", "ga"]], "ga")
+  check("TR5 POSITIVE CONTROL · the count follows every link (three grants, three releases), ends on a loop, and never counts a successor against its predecessor",
+    three?.counted === 3 && loop?.counted === 2 && oldest?.counted === 1, J({ three, loop, oldest }))
 }
 
 async function main() {
