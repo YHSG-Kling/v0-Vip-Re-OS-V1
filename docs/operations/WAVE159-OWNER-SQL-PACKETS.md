@@ -3722,11 +3722,21 @@ File: `supabase/migrations/m1589-a-video-project-stays-in-the-tenant-of-the-seat
 
 File: `supabase/migrations/m1590-a-scanned-card-can-say-it-became-a-partner.sql`. Independent of every other packet.
 
-**Status: WRITTEN, NOT APPLIED — owner-held.** Until it runs, the code writes `routed_entity_type` 'none' and names the partner in `extracted_data` (`routed_to` 'referral_partner', `referral_partner_id`), and `getRecentScans` reads it back as the 'partner' entity. Nothing depends on it.
+**Status: OWNER SQL PACKET — NOT APPLIED — held deliberately.** The code works against the live CHECK without it: it writes `routed_entity_type` 'none' and names the partner inside the `extracted_data` jsonb (`routed_to` 'referral_partner', `referral_partner_id`), and `getRecentScans` reads that back as the 'partner' entity. Applying it changes nothing until a follow-up code change writes the typed column.
 
-**Why.** The owner ruled that a scanned card files a PARTNER unless the person is already a contact ("There are many partners including when a busienss card is scanned"). `business_card_scans.routed_entity_type`'s live CHECK admits only contact / vendor / recruit / none, so the typed column says "nothing" about a card that became a partner.
+**Who runs it:** the owner in the Supabase SQL editor of project hrvaqgvukzxfskkcrwbt as postgres, or the integrator through the Supabase MCP under the owner's authorization. One transaction.
 
-**The change:** adds 'partner' to the CHECK (every value kept) and a nullable `referral_partner_id` FK to `referral_partners(id)` ON DELETE SET NULL, backfilled from the jsonb. No RLS, grant or other column changes.
+**Why.** The owner ruled that a scanned card files a PARTNER unless the person is already a contact ("There are many partners including when a busienss card is scanned"). `business_card_scans.routed_entity_type`'s live CHECK admits only contact / vendor / recruit / none, so the typed column says "nothing" about a card that became a partner, and the partner link lives in jsonb with no foreign key.
+
+**BEFORE readback** (2026-12-22): the CHECK reads exactly `routed_entity_type IS NULL OR routed_entity_type = ANY (contact, vendor, recruit, none)` (Step 0 refuses any other text); `business_card_scans` has no `referral_partner_id` column; `referral_partners` holds 0 rows, so the backfill touches 0 rows today.
+
+**The change:** adds 'partner' to the CHECK (every value kept); adds a nullable `referral_partner_id` FK to `referral_partners(id)` ON DELETE SET NULL with a partial index; backfills it from the jsonb for rows already routed that way, same tenant only. No RLS, grant or other column changes.
+
+**AFTER readback (expected; to be run at apply):**
+- **Positive:** the CHECK admits 'partner' and still admits contact / vendor / recruit / none / null; the column and index exist; every row routed to a partner in the same tenant carries the typed link.
+- **Negative:** a value outside the six is still refused (23514); a backfill never links a partner of another tenant (0 cross-tenant links); a `referral_partner_id` naming no partner is refused (23503).
+
+**Rollback** (one transaction, only while no row reads 'partner'): `drop index if exists business_card_scans_referral_partner_id_idx; alter table public.business_card_scans drop column referral_partner_id;` then drop and re-add `business_card_scans_routed_entity_type_check` with the four original values.
 
 **Owner one-liner.** Once this runs, the scan history says in its own column that a card became a partner, and links to that partner.
 
@@ -3734,23 +3744,43 @@ File: `supabase/migrations/m1590-a-scanned-card-can-say-it-became-a-partner.sql`
 
 File: `supabase/migrations/m1591-sphere-is-its-own-partner-kind.sql`. Independent of every other packet.
 
-**Status: APPLIED 2026-12-22** by the integrator under the owner's ruling "Add sphere type" (ledger `20261222224615`). Before that it was proven inside one rolled-back transaction: a sphere partner with no money was accepted; a sphere partner on a 'paid' agreement, with a flat fee, or with a split was refused (23514); a licensed agent on a 'paid' agreement was accepted. AFTER readback: both constraints present; a sphere insert accepted and a sphere split refused (rolled back); 0 partner rows. The vocabulary cache was regenerated in the same commit.
+**Status: APPLIED 2026-12-22** by the integrator under the owner's ruling "Add sphere type", ledger `20261222224615` `m1591_sphere_is_its_own_partner_kind` (register row 70; round QZ evidence 15-m1591-m1595-applied.md). The vocabulary cache was regenerated in the same commit.
+
+**Who runs it:** the integrator through the Supabase MCP (project hrvaqgvukzxfskkcrwbt), or the owner in the SQL editor as postgres. One transaction.
 
 **Why.** 'informal' meant both "a sphere friend" and "a professional with no standing arrangement" (CLAUDE.md §6). The kind of partner is partner_type's job. A referral fee goes only to a licensee under a written agreement (state license law; RESPA §8 for settlement-service business), so a friend or family member never carries one.
 
-**The change:** partner_type's CHECK gains 'sphere'; a new CHECK `referral_partners_sphere_carries_no_money` refuses a paid agreement, a split or a fee on a sphere row.
+**BEFORE readback** (2026-12-22): `referral_partners_partner_type_check` admits nine values (attorney, contractor, home_inspector, insurance_agent, mortgage_broker, other, property_manager, real_estate_agent, title_company) — Step 0 pins that definition; no money constraint exists; 0 partner rows.
+
+**The change:** partner_type's CHECK gains 'sphere'; a new CHECK `referral_partners_sphere_carries_no_money` refuses a 'paid' agreement, a commission split or a flat fee on a sphere row.
+
+**AFTER readback** (live, 2026-12-22; probes rolled back):
+- **Positive:** both constraints present; a sphere partner with no money is accepted; a licensed agent on a 'paid' agreement is still accepted.
+- **Negative:** a sphere partner on a 'paid' agreement, with a flat fee, or with a split is refused (23514); 0 partner rows remain after the probes.
+
+**Rollback** (one transaction, only while no row reads 'sphere'): `alter table public.referral_partners drop constraint referral_partners_sphere_carries_no_money;` then drop and re-add `referral_partners_partner_type_check` with the nine values above.
 
 **Owner one-liner.** A friend, neighbor or family member is filed as sphere of influence, and the system can never record a referral fee for them.
 
-## Packet — m1595: a vendor's rating and reviews are written only by the server (Dec 22, integrator)
+## Packet — m1595: a vendor's rating and reviews are written only by the server (Dec 22–23, integrator)
 
-File: `supabase/migrations/m1595-a-vendor-rating-is-written-only-by-the-server.sql`. Independent of every other packet; it is applied after its code half (rateVendorBooking on the service client behind the staff-seat floor) is in the certified tree.
+File: `supabase/migrations/m1595-a-vendor-rating-is-written-only-by-the-server.sql`. Independent of every other packet; its code half (rateVendorBooking on the service client behind the staff-seat floor; both rollup writers never move another brokerage's row; one rating per rater per booking) is in the same tree.
 
-**Status: APPLIED 2026-12-23** by the integrator (ledger `20261223022050`) after the independent review (APPLY AFTER FIXES, no P1; the fixes are in the same commit: a rollup row held by another brokerage is never moved or overwritten, one rating per rater per booking, a stricter Step 0, rollback text). Dry run of the exact body and the AFTER probe were each rolled back with 0 rows left; AFTER readback: one SELECT policy per table, anon and authenticated hold SELECT only. Before that it was proven inside one rolled-back transaction on 2026-12-22. BEFORE: a vendor seat inserted an approved 5-star review of its own vendor and a rollup row (both accepted). AFTER: insert, update and delete refused (42501); the seat still reads its own brokerage's rows; a service-role write lands. 0 probe rows remained; live policies unchanged.
+**Status: APPLIED 2026-12-23** by the integrator, ledger `20261223022050` `m1595_a_vendor_rating_is_written_only_by_the_server` (register row 71; round QZ evidence 15-m1591-m1595-applied.md), after the independent review (APPLY AFTER FIXES, no P1; every fix made before apply).
+
+**Who runs it:** the integrator through the Supabase MCP (project hrvaqgvukzxfskkcrwbt), or the owner in the SQL editor as postgres. One transaction.
 
 **Why.** `vendor_ratings` and `vendor_reviews` each had one ALL policy on `current_user_brokerage_id()`, and anon and authenticated held write grants. Vendor seats and client seats carry their brokerage (4 + 4 live). Since round QZ's lane VR, `vendor_ratings.review_avg` is the one star a vendor shows and the floor auto-booking selects on, and rating governance benches vendors off the same rows.
 
-**The change:** each ALL policy becomes a SELECT-only policy with the same predicate; INSERT / UPDATE / DELETE / TRUNCATE / TRIGGER / REFERENCES are revoked from anon and authenticated. The server (service role) is the only writer; every seat keeps exactly the reads it had.
+**BEFORE readback** (2026-12-22/23): one policy per table, `vr_brokerage` / `vrev_brokerage`, ALL to {public}, `brokerage_id = current_user_brokerage_id()` in USING and WITH CHECK; RLS on; anon and authenticated hold SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRIGGER on both; 0 rows in each. A rolled-back probe as a vendor seat inserted an approved 5-star review of its own vendor and a rollup row (both accepted) — the defect.
+
+**The change:** each ALL policy becomes a SELECT-only policy to authenticated with the same predicate; INSERT / UPDATE / DELETE / TRUNCATE / TRIGGER / REFERENCES are revoked from anon and authenticated. The server (service role) is the only writer; every seat keeps exactly the reads it had.
+
+**AFTER readback** (live, 2026-12-23; probes rolled back, 0 probe rows remain):
+- **Positive:** `vr_brokerage_read` and `vrev_brokerage_read` are SELECT to {authenticated}; a service-role write lands; the vendor seat still reads its brokerage's 1 review and 1 rollup row.
+- **Negative:** the vendor seat's review insert, review delete and rollup update are refused (42501); anon and authenticated hold SELECT only on both tables; a seat of no brokerage reads 0 reviews.
+
+**Rollback** (exact, one transaction): drop `vr_brokerage_read` and `vrev_brokerage_read`; recreate `vr_brokerage` and `vrev_brokerage` FOR ALL TO public USING and WITH CHECK `brokerage_id = public.current_user_brokerage_id()`; grant insert, update, delete, references, trigger on both tables to anon, authenticated.
 
 **Owner one-liner.** Once this runs, no vendor, client or agent can change a star rating or a review from a browser; only the platform writes them, after its checks.
 

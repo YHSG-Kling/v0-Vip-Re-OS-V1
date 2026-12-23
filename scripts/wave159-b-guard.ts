@@ -251,6 +251,20 @@ function main() {
   ]
   check("POSITIVE CONTROL (b): the same column IS flagged in a read or write against the packet's table — select, filter, insert, embed and raw SQL",
     packetTable.every((s) => packetColumnUses(s, VT).uses.length >= 1), packetTable.map((s) => packetColumnUses(s, VT).uses.length))
+  // A key inside a jsonb VALUE (`extracted_data: { brokerage_id: … }`) is not a column of the table — Postgres columns are a row's
+  // top-level keys (wave 159 Dec 23, m1590's jsonb key in business-card-actions.ts). Only that shape is skipped; every other
+  // place a row's keys can sit is still a use.
+  check("NEGATIVE CONTROL: a packet column's name as a key INSIDE a jsonb value of the row is not a use of the column",
+    packetColumnUses(`await db.from("video_templates").update({ extracted_data: { ...x, brokerage_id: t }, status: "ok" }).eq("id", i)`, VT).uses.length === 0
+    && packetColumnUses(`await db.from("video_templates").insert({ meta: { "nested": { brokerage_id: t } } })`, VT).uses.length === 0)
+  check("POSITIVE CONTROL: the same name stays a use as a top-level key, in an array of rows, in a row a callback returns, in a ternary's row and in a spread",
+    [
+      `await db.from("video_templates").update({ extracted_data: {}, brokerage_id: t }).eq("id", i)`,
+      `await db.from("video_templates").insert([{ brokerage_id: t }])`,
+      `await db.from("video_templates").insert(rows.map((r) => { return { brokerage_id: r } }))`,
+      `await db.from("video_templates").update(flag ? base : { brokerage_id: t }).eq("id", i)`,
+      `await db.from("video_templates").update({ ...(flag ? { brokerage_id: t } : {}) }).eq("id", i)`,
+    ].every((src) => packetColumnUses(src, VT).uses.length === 1))
   check("POSITIVE CONTROL: a mention whose table cannot be resolved is COUNTED as unresolved, not judged either way",
     (() => { const r = packetColumnUses(`const row = { brokerage_id: t }\nawait db.from("video_templates").insert(row)`, VT); return r.uses.length === 0 && r.unresolved === 1 })())
   check("POSITIVE CONTROL: the extractor reads a column, a table, a function and a trigger out of packet SQL",

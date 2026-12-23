@@ -1,7 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-23 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's
--- wave 159 authorization for reviewed security packets, ledger 20261223022050, after the independent review (APPLY AFTER
--- FIXES, no P1; every fix made in this commit) and with its code half (rateVendorBooking on the service client) committed in
--- the same tree the guard chain certifies.
+-- OWNER APPROVED AND APPLIED 2026-12-23 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's wave 159 authorization for reviewed security packets, after the independent review (APPLY AFTER FIXES, no P1; every fix made before apply) and with its code half committed in the tree the guard chain certifies — ledger 20261223022050 m1595_a_vendor_rating_is_written_only_by_the_server; Step 0 and the body ran in one transaction; the dry run and AFTER probe are kept outside git (round QZ evidence 15-m1591-m1595-applied.md). — Wave 159
 -- BEFORE (rolled back, 2026-12-22): a vendor seat inserted an approved 5-star review of its own vendor and a rollup row.
 -- DRY RUN of this exact body (rolled back, 2026-12-23): server write ok; seat review insert / update, rollup insert / delete
 -- all refused 42501; seat reads its brokerage's 1 review and 1 rollup; policies vr_brokerage_read:SELECT,
