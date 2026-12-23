@@ -30,6 +30,7 @@ import { LandingVideo } from "@/app/components/public-site/LandingVideo"
 import { pickSiteHeroVideo } from "@/lib/video/public-video"
 import { tenantLandingPagePath, tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { resolveArchivedSiteSuccessor } from "@/lib/tenant-site/successor"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 300
@@ -132,12 +133,11 @@ async function loadSite(slug: string, officeCode: string | null = null) {
 export async function generateMetadata({ params, searchParams }: PageProps) {
   const { slug } = await params
   const data = await loadSite(slug, officeCodeFrom((await searchParams)?.office))
-  if (!data || "archived" in data || "officeMissing" in data) return { title: "Real Estate", robots: { index: false, follow: false } }
+  // The tenant's own tab (wave 159 round QZ, lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): never the platform's.
+  if (!data || "archived" in data || "officeMissing" in data) return { ...tenantPageMetadata(null, null), robots: { index: false, follow: false } }
   const desc = (data.b.about_text ?? data.b.bio_text ?? `${data.b.name} — real estate.`).slice(0, 160)
   return {
-    // Already the tenant's name, so the root's tenant template must not add it twice (wave 159 round QZ, lane SC1).
-    title: { absolute: data.office ? `${data.office.name} — ${data.b.name}` : data.b.name },
-    description: desc,
+    ...tenantPageMetadata(data.office?.name ?? null, data.b.name, desc),
     openGraph: { title: data.b.name, description: desc, type: "website" },
   }
 }

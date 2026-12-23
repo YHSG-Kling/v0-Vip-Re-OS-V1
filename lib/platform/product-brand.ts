@@ -7,8 +7,6 @@
 // /get-started) resolves through resolveProductBrand. CTA links carry UTM params so
 // the growth funnel can attribute which channel/angle produced each signup.
 
-import type { TenantPageHandle } from "@/app/constants/auth"
-
 /**
  * THE PLATFORM'S OWN LIVE AGENT (lane 77B, owner verbatim: "the platform should
  * also offer the same ai agents like the live agent using d-id because the
@@ -166,59 +164,34 @@ export async function loadProductBrand(svc: any): Promise<ProductBrand> {
   }
 }
 
-// ── THE TAB ON A TENANT'S PUBLIC PAGE (wave 159 round QZ, lane SC1) ─────────────────────────────────────────────────
-// The root title template (app/layout.tsx) appended the PLATFORM's name to every page, a brokerage's storefront, listing,
-// agent page, lead form and kiosk included. On a tenant public page (app/constants/auth.ts tenantPublicPage) the template
-// carries the TENANT's name instead. Two pieces, both here beside the platform's own brand:
+// ── THE TAB ON A TENANT'S PUBLIC PAGE (wave 159 round QZ, lane SC1d) ───────────────────────────────────────────────
+// The root layout's title template carries the PLATFORM's name ("%s · <platform>", app/layout.tsx) and its description is the
+// platform's pitch. A TENANT's public page — a brokerage's storefront, careers page, agent page, form, kiosk, open house, post,
+// video page — is the brokerage's, not ours (the review: a visitor read "… · <platform>" in the tab). Each such page returns
+// this from its OWN generateMetadata: an ABSOLUTE title (Next skips the parent template), its own description or none, and the
+// tenant's name as the home-screen title. The tenant's name comes from the page's existing public read under its public rule
+// (a draft, an inactive form or an unpublished post names nobody); with no tenant read the page's own words stand alone.
+// The root layout reads no request header for this — every app route keeps the platform's template and its rendering mode.
 
-/** The neutral word a tenant page's tab falls back to when it names no title of its own and no tenant could be read — the
- *  same word those pages already use when their tenant is not found ("Real Estate", "Real Estate Team", "Real Estate Careers"). */
+/** The neutral word a tenant page's tab falls back to — the word those pages already used when their tenant was not found. */
 const TENANT_PAGE_FALLBACK_TITLE = "Real Estate"
 
-/** PURE. The title metadata of a TENANT public page: "<page> · <tenant>", the tenant alone when the page names nothing.
- *  No tenant read → the page's own words and NO brand — never the platform's name on a tenant's page (and never a guess). */
-export function tenantTitle(tenantName: string | null | undefined): { default: string; template: string } {
-  const name = String(tenantName ?? "").replace(/\s+/g, " ").trim()
-  return name ? { default: name, template: `%s · ${name}` } : { default: TENANT_PAGE_FALLBACK_TITLE, template: "%s" }
-}
+const tabWords = (v: string | null | undefined): string => String(v ?? "").replace(/\s+/g, " ").trim()
 
-/**
- * The tenant's name for a public page's tab, read by the handle in its path — the BROKERAGE by name, the legal entity the
- * visitor is dealing with (the same first rule as resolveConsentBrand, lib/contact-pipeline/contact-capture.ts). Each read is
- * the page's own PUBLIC rule — a slug only while the row is not deleted, a listing only in a publicly visible status, a form
- * only while active, an open house only in the statuses its kiosk serves, a post only while published for hosting — so a
- * private row's id never makes its brokerage's name appear. A refused read or an unknown handle answers null (no brand).
- */
-export async function loadTenantPageName(svc: any, handle: TenantPageHandle | null): Promise<string | null> {
-  if (!handle || handle.kind === "none") return null
-  try {
-    const one = async (q: any): Promise<string | null> => {
-      const { data, error } = await q.maybeSingle()
-      if (error) { console.error(`[product-brand] tenant page name read refused (${handle.kind}): ${error.message}`); return null }
-      return ((data ?? null) as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
-    }
-    let brokerageId: string | null = null
-    switch (handle.kind) {
-      case "brokerage_slug": brokerageId = await one(svc.from("brokerages").select("brokerage_id:id").eq("slug", handle.value).is("deleted_at", null)); break
-      case "agent_slug": brokerageId = await one(svc.from("agents").select("brokerage_id").eq("public_slug", handle.value)); break
-      case "team_slug": brokerageId = await one(svc.from("teams").select("brokerage_id").eq("public_slug", handle.value).is("deleted_at", null)); break
-      case "listing_id": {
-        const { publiclyVisibleListingStatuses } = await import("@/lib/listings/listing-status-sync")
-        brokerageId = await one(svc.from("listings").select("brokerage_id").eq("id", handle.value).in("status", publiclyVisibleListingStatuses()).is("deleted_at", null))
-        break
-      }
-      case "form_slug": brokerageId = await one(svc.from("lead_capture_forms").select("brokerage_id").eq("slug", handle.value).eq("is_active", true)); break
-      case "open_house_id": brokerageId = await one(svc.from("open_house_events").select("brokerage_id").eq("id", handle.value).in("status", ["scheduled", "marketing", "active"])); break
-      case "blog_slug": brokerageId = await one(svc.from("blog_posts").select("brokerage_id").eq("slug", handle.value).in("publish_status", ["published", "approved"]).in("publish_target", ["hosted", "both"])); break
-    }
-    if (!brokerageId) return null
-    const { data: b, error } = await svc.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
-    if (error) { console.error(`[product-brand] tenant page brokerage read refused: ${error.message}`); return null }
-    const name = String((b as { name?: string | null } | null)?.name ?? "").trim()
-    return name || null
-  } catch (e) {
-    console.error(`[product-brand] tenant page name unavailable: ${e instanceof Error ? e.message : String(e)}`)
-    return null
+/** PURE. The metadata a TENANT public page owns: "<page words> · <tenant>" as an ABSOLUTE title (the tenant alone when the
+ *  page names nothing, the words alone when no tenant was read — never the platform's name), the page's own description or
+ *  NONE (null overrides the platform's pitch inherited from the root), and the tenant as the home-screen title. */
+export function tenantPageMetadata(words: string | null | undefined, tenantName: string | null | undefined, description: string | null = null): {
+  title: { absolute: string }
+  description: string | null
+  appleWebApp: { capable: true; statusBarStyle: "default"; title: string }
+} {
+  const w = tabWords(words), n = tabWords(tenantName)
+  const absolute = w && n ? (w === n || w.endsWith(` · ${n}`) ? w : `${w} · ${n}`) : w || n || TENANT_PAGE_FALLBACK_TITLE
+  return {
+    title: { absolute },
+    description: tabWords(description) || null,
+    appleWebApp: { capable: true, statusBarStyle: "default", title: n || w || TENANT_PAGE_FALLBACK_TITLE },
   }
 }
 

@@ -17,12 +17,13 @@
 import { acceptInvitation } from "@/app/actions/collaborative-search"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { FamilyOpinionForm } from "./family-opinion-form"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
+// A tenant's public page: an absolute title and no platform pitch (wave 159 round QZ, lane SC1d — tenantPageMetadata).
 export const metadata = {
-  title: "Homes shared with you",
-  description: "Give your opinion on the homes someone close to you is considering.",
+  ...tenantPageMetadata("Homes shared with you", null, "Give your opinion on the homes someone close to you is considering."),
   robots: { index: false, follow: false },
 }
 

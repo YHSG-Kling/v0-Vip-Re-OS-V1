@@ -64,25 +64,10 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { createServerClient } from "@supabase/ssr"
 import { createServiceClient } from "@/lib/supabase/service"
-import { PAGE_PATH_HEADER, PROTECTED_ROUTES, classifyProxyPath, tenantPublicPage } from "@/app/constants/auth"
+import { PROTECTED_ROUTES, classifyProxyPath } from "@/app/constants/auth"
 import { siteUrl } from "@/lib/platform/site-url"
 import { isPaywalledPath, resolveRequestAccess } from "@/lib/billing/billing-access"
 import { admitSsoSession, ssoIdentityOf } from "@/lib/platform/tenant-sso"
-
-/**
- * WHOSE NAME THE TAB CARRIES (wave 159 round QZ, lane SC1). A TENANT public page (app/constants/auth.ts tenantPublicPage) is
- * forwarded with its path — after any vanity-host rewrite, so a connected domain's "/" reads as its own /site/<slug> — in
- * PAGE_PATH_HEADER, and app/layout.tsx puts the tenant's name in the title template. Any other request is forwarded
- * unchanged (undefined → NextResponse's default), so every app route keeps the platform's template. A copy of the header a
- * client sends itself is overwritten here; on a route this does not forward, the layout re-classifies the path it names and
- * reads the name from the database, so a forged header can change only the forger's own tab.
- */
-function withTenantPagePath(request: NextRequest, path: string): { request: { headers: Headers } } | undefined {
-  if (!tenantPublicPage(path)) return undefined
-  const headers = new Headers(request.headers)
-  headers.set(PAGE_PATH_HEADER, path)
-  return { request: { headers } }
-}
 
 export default async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname
@@ -112,7 +97,7 @@ export default async function proxy(request: NextRequest) {
         // below still protects every protected route.
       }
       if (pathname === "/" || pathname === "/site" || pathname === "/site/") {
-        return NextResponse.rewrite(new URL(`/site/${slug}`, request.url), withTenantPagePath(request, `/site/${slug}`))
+        return NextResponse.rewrite(new URL(`/site/${slug}`, request.url))
       }
       // LANDING PAGES INSIDE THE TENANT WEBSITE (wave 143G): this domain's /lm/<formSlug> is served by the tenant-site
       // route (app/site/[slug]/lm/[formSlug]), which proves the form belongs to THIS domain's tenant. The bare
@@ -120,14 +105,14 @@ export default async function proxy(request: NextRequest) {
       // tenant's domain. The tenant is the host's mapped `slug`, never a value from the path.
       const landing = /^\/lm\/([^/]+)\/?$/.exec(pathname)
       if (landing) {
-        return NextResponse.rewrite(new URL(`/site/${slug}/lm/${landing[1]}${request.nextUrl.search}`, request.url), withTenantPagePath(request, `/site/${slug}/lm/${landing[1]}`))
+        return NextResponse.rewrite(new URL(`/site/${slug}/lm/${landing[1]}${request.nextUrl.search}`, request.url))
       }
       // EVENT REGISTRATION PAGES INSIDE THE TENANT WEBSITE (wave 149Z — lane 149F Outside-lane 1, C32): this domain's
       // /events/<uuid> is served by app/site/[slug]/events/[eventId], which proves the event belongs to THIS domain's tenant.
       // The tenant is the host's mapped `slug`, never a value from the path; only a uuid id is rewritten.
       const eventPage = /^\/events\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(pathname)
       if (eventPage) {
-        return NextResponse.rewrite(new URL(`/site/${slug}/events/${eventPage[1]}${request.nextUrl.search}`, request.url), withTenantPagePath(request, `/site/${slug}/events/${eventPage[1]}`))
+        return NextResponse.rewrite(new URL(`/site/${slug}/events/${eventPage[1]}${request.nextUrl.search}`, request.url))
       }
       if (pathname.startsWith("/site/")) {
         const requested = pathname.slice("/site/".length).split("/")[0]
@@ -135,7 +120,7 @@ export default async function proxy(request: NextRequest) {
           // NEVER serve another tenant's site under this vanity host.
           const canonical = siteUrl()
           if (canonical) return NextResponse.redirect(new URL(pathname, canonical))
-          return NextResponse.rewrite(new URL(`/site/${slug}`, request.url), withTenantPagePath(request, `/site/${slug}`))
+          return NextResponse.rewrite(new URL(`/site/${slug}`, request.url))
         }
       }
       // All other public paths (/blog, /listing, /p, /recruiting, /embed…)
@@ -149,7 +134,7 @@ export default async function proxy(request: NextRequest) {
   // users.personal_website_url. Public route; no auth check.
   if (pathname.startsWith("/embed/blog/")) {
     const slug = pathname.split("/").pop()
-    const res = NextResponse.next(withTenantPagePath(request, pathname))
+    const res = NextResponse.next()
     if (!slug) return res
 
     const origins = await resolveAllowedFrameOrigins(slug).catch(() => [])
@@ -180,9 +165,8 @@ export default async function proxy(request: NextRequest) {
   // /vendor/** and /video-assistant public by accident), and the sessionless
   // provider doors (Twilio, D-ID custom-LLM, the public form submit…) are
   // public by name so a provider is never answered with a 307 to /login.
-  // A tenant public page also carries its path to the render, so the tab names the tenant (withTenantPagePath, above).
   if (classifyProxyPath(pathname) === "public") {
-    return NextResponse.next(withTenantPagePath(request, pathname))
+    return NextResponse.next()
   }
 
   // ── 3) Static files + Next internals ───────────────────────────────────

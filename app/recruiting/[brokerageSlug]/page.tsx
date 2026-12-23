@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { RecruitingLandingClient } from "./recruiting-client"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 interface PageProps {
   params:       Promise<{ brokerageSlug: string }>
@@ -15,12 +16,9 @@ export async function generateMetadata({ params }: PageProps) {
     .select("name, recruiting_pitch")
     .eq("slug", brokerageSlug)
     .maybeSingle()
-  if (!brokerage) return { title: "Real Estate Careers" }
-  return {
-    // Names the tenant itself, so the root's tenant template must not add it twice (wave 159 round QZ, lane SC1).
-    title:       { absolute: `Join ${brokerage.name} · Careers` },
-    description: brokerage.recruiting_pitch ?? `See why agents are switching to ${brokerage.name}.`,
-  }
+  // The tenant's own tab (wave 159 round QZ, lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): never the platform's.
+  if (!brokerage) return tenantPageMetadata("Real Estate Careers", null)
+  return tenantPageMetadata("Careers", brokerage.name, brokerage.recruiting_pitch ?? `See why agents are switching to ${brokerage.name}.`)
 }
 
 /**

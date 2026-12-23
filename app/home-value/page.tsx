@@ -4,6 +4,7 @@ import { getAgentBySlug, getHomeValueConsentBrand, getPageConfigByAgentId, type 
 import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Home, Shield, TrendingUp, Clock } from "lucide-react"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
@@ -11,21 +12,18 @@ interface PageProps {
   searchParams: Promise<{ agent?: string; brokerage?: string; utm_source?: string }>
 }
 
+/** The tab names the agent and the brokerage this page's consent names (getHomeValueConsentBrand — the same read the page
+ *  makes), through the one tenant-page shape (wave 159 round QZ, lane SC1d — tenantPageMetadata): absolute, never the platform's. */
 export async function generateMetadata({ searchParams }: PageProps) {
   const params = await searchParams
-  if (params.agent) {
-    const agent = await getAgentBySlug(params.agent)
-    if (agent) {
-      return {
-        title: `What's Your Home Worth? | ${agent.first_name} ${agent.last_name}`,
-        description: `Get a free AI-powered home value estimate from ${agent.first_name} ${agent.last_name} in minutes.`,
-      }
-    }
+  const agent = params.agent ? await getAgentBySlug(params.agent) : null
+  const agentName = agent ? `${agent.first_name} ${agent.last_name}`.trim() : ""
+  const { brandName } = params.agent || params.brokerage ? await getHomeValueConsentBrand({ agentSlug: params.agent, brokerageId: params.brokerage }) : { brandName: "" }
+  const tenant = brandName && brandName !== "our brokerage" ? brandName : null
+  if (agentName) {
+    return tenantPageMetadata(`What's Your Home Worth? · ${agentName}`, tenant, `Get a free AI-powered home value estimate from ${agentName} in minutes.`)
   }
-  return {
-    title: "What's Your Home Worth? | Free Home Value Estimate",
-    description: "Get an AI-powered estimate of your home's value in minutes. Free, no obligation.",
-  }
+  return tenantPageMetadata(tenant ? "What's Your Home Worth?" : "What's Your Home Worth? · Free Home Value Estimate", tenant, "Get an AI-powered estimate of your home's value in minutes. Free, no obligation.")
 }
 
 export default async function HomeValuePage({ searchParams }: PageProps) {

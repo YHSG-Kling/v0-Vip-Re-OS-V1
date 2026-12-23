@@ -1395,7 +1395,7 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
         {/* Z03 (wave 159, lane MD): the market chart is a record-shaped field drawn ONLY from a dated, sourced series (the listing
             ZIP's stored readings), held to marketSeriesVerdict before a bar is drawn — it replaced the held card that stood here. */}
         <button type="button" onClick={() => addField("market.chart")} className="w-full rounded-lg border border-white/15 p-3 text-left hover:border-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-blue/60">
-          <span className="flex items-center gap-2 text-sm text-white/80"><ChartColumn className="h-4 w-4 text-white/50" aria-hidden />Market chart <span className="ml-auto rounded bg-vip-blue/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-200">Dated series</span></span>
+          <span className="flex items-center gap-2 text-sm text-white/80"><ChartColumn className="h-4 w-4 text-white/50" aria-hidden />Market chart <span className="ml-auto rounded bg-vip-blue/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white">Dated series</span></span>
           <span className="mt-1.5 block text-xs leading-relaxed text-white/60">One bar per stored reading for the listing&apos;s ZIP, each with its date and its source. A reading with no date or a future date, or readings from two sources with no labels, are refused before anything is drawn — the chart then prints its held line and the export says why.</span>
         </button>
       </PanelSection>

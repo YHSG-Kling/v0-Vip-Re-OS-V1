@@ -153,11 +153,11 @@ In-product (presence only, no value ever carried into the result): **Superadmin 
 
 | Name | Requirement | Scope | Tenancy (matrix) | Purpose | Repo reads | Documented |
 |---|---|---|---|---|---|---|
-| `DID_ALLOWED_ORIGINS` | OPTIONAL | server config | platform | Comma list of extra origins allowed to open a D-ID agent session (app/api/did/agents/session/route.ts:263). | 3 @ app/api/did/agents/session/route.ts:290 | .env.example |
+| `DID_ALLOWED_ORIGINS` | OPTIONAL | server config | platform | Comma list of extra origins allowed to open a D-ID agent session (app/api/did/agents/session/route.ts:263). | 3 @ app/api/did/agents/session/route.ts:292 | .env.example |
 | `DID_API_KEY` | DEGRADED | server secret | platform_metered | D-ID avatar video and live-agent API key (17 read sites). ONE spelling: the registry said D_ID_API_KEY until wave 143. | 17 @ app/actions/avatar-voice-catalog.ts:42 | .env.example |
 | `DID_CUSTOM_LLM_KEY` | DEGRADED | server secret | platform | Shared secret D-ID's live agent presents to /api/did/custom-llm (app/api/did/custom-llm/route.ts:97). | 4 @ app/api/did/custom-llm/route.ts:99 | .env.example |
 | `DID_WEBHOOK_SECRET` | OPTIONAL | server secret | platform | D-ID webhook signature secret (door /api/webhooks/did). | 2 @ app/api/webhooks/did/route.ts:50 | .env.example |
-| `ELEVENLABS_API_KEY` | DEGRADED | server secret | platform_metered | ElevenLabs voices, voice clones and TTS (29 read sites). | 30 @ app/actions/avatar-voice-catalog.ts:103 | .env.example |
+| `ELEVENLABS_API_KEY` | DEGRADED | server secret | platform_metered | ElevenLabs voices, voice clones and TTS (29 read sites). | 30 @ app/actions/avatar-voice-catalog.ts:109 | .env.example |
 | `PLATFORM_LIVE_AGENT_NAME` | CI/TOOLING | server config | platform | Seed-script input (as above). | none | .env.example |
 | `PLATFORM_LIVE_AGENT_PRESENTER_ID` | CI/TOOLING | server config | platform | Seed-script input for the platform's own live-agent presenter (scripts/seed-showcase-tenant.ts); never read by the deployed app. | none | .env.example |
 | `PLATFORM_LIVE_AGENT_VOICE_ID` | CI/TOOLING | server config | platform | Seed-script input (as above). | none | .env.example |
@@ -243,9 +243,9 @@ In-product (presence only, no value ever carried into the result): **Superadmin 
 | `LOB_RETURN_ADDRESS_ID` | OPTIONAL | server config | platform | The PLATFORM account's saved Lob return-address id. Since wave 151 (lane 151H) it is read ONLY so the sender gate can recognize and REFUSE it (lib/providers/dispatch.ts → lib/providers/mailing-cass-gate.ts decideSenderAddress): a tenant mailing always prints the tenant's own return address, never the platform's. | 7 @ app/actions/direct-mail-settings.ts:92 | .env.example |
 | `LOB_TEST_API_KEY` | OPTIONAL | server config | platform | Lob TEST key (test_…) for zero-spend proofs (lib/providers/lob/client.ts createLobProof refuses a live key). | 1 @ app/actions/direct-mail.ts:1142 | .env.example |
 | `LOB_WEBHOOK_SECRET` | OPTIONAL | server secret | platform | Lob webhook signature secret. | 2 @ app/actions/direct-mail.ts:559 | .env.example |
-| `VOICEDROP_API_KEY` | OPTIONAL | server secret | platform | Ringless-voicemail provider key (lib/voicedrop/orchestrate-voicedrop-send.ts). | 1 @ lib/voicedrop/orchestrate-voicedrop-send.ts:296 | .env.example |
-| `VOICEDROP_FROM_PHONE` | OPTIONAL | server config | platform | Caller id for ringless voicemail; falls back to the brand phone. | 1 @ lib/voicedrop/orchestrate-voicedrop-send.ts:297 | .env.example |
-| `VOICEDROP_PROVIDER` | OPTIONAL | server config | platform | Ringless provider key; code default 'slybroadcast' (lib/voicedrop/orchestrate-voicedrop-send.ts:273). | 1 @ lib/voicedrop/orchestrate-voicedrop-send.ts:295 | .env.example |
+| `VOICEDROP_API_KEY` | OPTIONAL | server secret | platform | Ringless-voicemail provider key (lib/voicedrop/orchestrate-voicedrop-send.ts). | 1 @ lib/voicedrop/orchestrate-voicedrop-send.ts:335 | .env.example |
+| `VOICEDROP_FROM_PHONE` | OPTIONAL | server config | platform | Caller id for ringless voicemail; falls back to the brand phone. | 1 @ lib/voicedrop/orchestrate-voicedrop-send.ts:336 | .env.example |
+| `VOICEDROP_PROVIDER` | OPTIONAL | server config | platform | Ringless provider key; code default 'slybroadcast' (lib/voicedrop/orchestrate-voicedrop-send.ts:273). | 1 @ lib/voicedrop/orchestrate-voicedrop-send.ts:334 | .env.example |
 
 ### Web push (VAPID)
 

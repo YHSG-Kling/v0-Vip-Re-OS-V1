@@ -17,7 +17,8 @@ import type { Metadata } from "next"
 import { createServiceClient } from "@/lib/supabase/service"
 import { siteUrl } from "@/lib/platform/site-url"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
-import { EventRegistrationView } from "@/app/open-house/[eventId]/register/registration-view"
+import { EventRegistrationView, loadRegistrationEvent } from "@/app/open-house/[eventId]/register/registration-view"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
@@ -35,9 +36,10 @@ async function loadSite(slug: string): Promise<{ id: string; slug: string; name:
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug, eventId } = await params
   const site = await loadSite(slug)
-  if (!site) return { title: "Not Found", robots: { index: false, follow: false } }
-  // Names the tenant itself, so the root's tenant template must not add it twice (wave 159 round QZ, lane SC1).
-  return { title: site.name ? { absolute: `Register — ${site.name}` } : "Register", alternates: { canonical: `${siteUrl()}${tenantWebsitePath(site.slug)}/events/${eventId}` } }
+  // The tenant's own tab (wave 159 round QZ, lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): never the platform's.
+  if (!site) return { ...tenantPageMetadata("Not found", null), robots: { index: false, follow: false } }
+  const loaded = await loadRegistrationEvent(eventId, site.id) // an event the page refuses is the same notFound() here
+  return { ...tenantPageMetadata(`Register for ${loaded.title}`, loaded.brand.displayName || site.name), alternates: { canonical: `${siteUrl()}${tenantWebsitePath(site.slug)}/events/${eventId}` } }
 }
 
 export default async function TenantEventRegistrationPage({ params }: PageProps) {

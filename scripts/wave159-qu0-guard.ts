@@ -26,6 +26,12 @@
  *      C8 blank areas: the top-bar title keeps its room, eight identical "not shown" sentences become one, the decision
  *         rail stays in view, the trust card sits in the gutter, the footer and the launcher clearance follow the page's
  *         real end (they sat at main's first-screen height, across a long page's cards).
+ *      C9 (lane SC1) one number for what needs YOU (an item someone else must decide is counted apart), the cards beside the
+ *         rail each in their own box, and the tools folded under the decisions;
+ *      C10 (lane SC1d) a tenant's public page names the TENANT in its tab, never the platform — each page returns an ABSOLUTE
+ *         title through tenantPageMetadata (Next's own nesting; the root layout reads no request header), the set of tenant
+ *         pages is derived from the tree, real pages' generateMetadata are driven against an in-memory database under their
+ *         public rules, and the root keeps the platform's template for every app route.
  *
  * Red at base:  W159QU0_ROOT=<the round-QZ base tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-qu0-guard.ts
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-qu0-guard.ts
@@ -33,7 +39,7 @@
  * Writes only under os.tmpdir() — never inside the repository.
  */
 import { registerHooks } from "node:module"
-import { readFileSync, existsSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { readFileSync, readdirSync, existsSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join, dirname } from "node:path"
 import { tmpdir } from "node:os"
@@ -54,7 +60,7 @@ const tokens = (f: string) => blankStrings(stripComments(raw(f)))
 
 // ── seams: the modules load from ROOT; Next-only specifiers and server actions are stubbed (nothing is called) ─────────────
 const G = globalThis as any
-G.__QU0 = { React: null as any }
+G.__QU0 = { React: null as any, svc: null as null | (() => unknown) }
 const S = "globalThis.__QU0"
 const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
@@ -67,6 +73,10 @@ const BY_SPEC: Record<string, string> = {
   // The Radix avatar primitive, as a plain stand-in: Radix renders its Image only after the browser has loaded the picture,
   // so under react-dom/server every avatar looks the same. With this stand-in the image is drawn whenever the SHARED wrapper
   // (app/components/ui/avatar.tsx) hands it one — which is exactly the decision C7 judges. Fallback is always drawn.
+  // C10 drives tenant pages' generateMetadata against an in-memory database: while a driven check holds globalThis.__QU0.svc the
+  // page's service / session client IS that database; otherwise the real module answers exactly as before.
+  "@/lib/supabase/service": `import * as real from ${JSON.stringify(realUrl("lib/supabase/service.ts"))}; export function createServiceClient() { const f = ${S}.svc; return f ? f() : real.createServiceClient() }`,
+  "@/lib/supabase/server": `import * as real from ${JSON.stringify(realUrl("lib/supabase/server.ts"))}; export async function createClient() { const f = ${S}.svc; return f ? f() : real.createClient() }; export { createClient as createServerClient }`,
   "@radix-ui/react-avatar": `const R = () => ${S}.React; export function Root(p) { const { asChild, ...rest } = p; return R().createElement('span', rest) }; export function Image(p) { return R().createElement('img', p) }; export function Fallback(p) { const { delayMs, asChild, ...rest } = p; return R().createElement('span', rest) }; export const Avatar = Root, AvatarImage = Image, AvatarFallback = Fallback`,
 }
 function actionStub(file: string | URL): string {
@@ -424,77 +434,129 @@ async function main() {
   check("QZ01 POSITIVE CONTROL (SC1) the rule refuses a disclosure that never opens, and one that left the missions out (specimens cut from the page itself)",
     !toolsRule(closedSpecimen).opens && !toolsRule(missionsOutSpecimen).inside && tr.opens && tr.inside)
 
-  section("C10 · QZ01 (lane SC1) the tab on a tenant's public page names the TENANT, never the platform; app routes keep the platform's")
+  section("C10 · QZ01 (lane SC1d) the tab on a tenant's public page names the TENANT, never the platform — by Next's own nesting; app routes keep the platform's template")
   {
-    const AUTH = await load("app/constants/auth.ts"), PB = await load("lib/platform/product-brand.ts")
+    const PB = await load("lib/platform/product-brand.ts")
     const { memSupabase } = await import("./in-memory-supabase")
-    if (fn(AUTH, "tenantPublicPage") && fn(PB, "tenantTitle") && fn(PB, "loadTenantPageName") && typeof AUTH.PAGE_PATH_HEADER === "string") {
-      const page = (path: string) => AUTH.tenantPublicPage(path) as { kind: string; value?: string } | null
-      const U = "6f1e0c2a-1b2c-4d3e-8f90-1a2b3c4d5e6f"
-      // The app's own routes and the platform's own public pages are NOT tenant pages — siblings that only share a spelling included.
-      const appRoutes = ["/", "/dashboard", "/dashboard/admin/command-center", "/login", "/signup", "/legal", "/pricing", "/trust", "/get-started", "/own-plan/tok", "/privacy/request", "/portal/login", "/listings", "/listings/new", `/listings/${U}/showings`, "/vendor/dashboard", "/video-assistant", "/sites", "/teams", "/blogs", ""]
-      const wrongly = appRoutes.filter((r) => page(r) !== null)
-      check("QZ01 NEGATIVE (SC1) no app route and no platform page is a tenant page — the platform's template stays on every one (siblings like /video-assistant, /teams and /sites included)",
-        wrongly.length === 0, JSON.stringify(wrongly))
-      const expect: Array<[string, string, string | null]> = [
-        ["/site/larkhaven-realty", "brokerage_slug", "larkhaven-realty"], ["/site/larkhaven-realty/events/" + U, "brokerage_slug", "larkhaven-realty"],
-        ["/recruiting/larkhaven-realty", "brokerage_slug", "larkhaven-realty"], ["/widget/larkhaven-realty", "brokerage_slug", "larkhaven-realty"],
-        ["/p/jordan-reyes", "agent_slug", "jordan-reyes"], ["/home-value/jordan-reyes", "agent_slug", "jordan-reyes"], ["/team/coastline", "team_slug", "coastline"],
-        [`/listings/${U}`, "listing_id", U], ["/forms/larkhaven-ask", "form_slug", "larkhaven-ask"], ["/lm/free-guide", "form_slug", "free-guide"],
-        [`/open-house/${U}/signin`, "open_house_id", U], ["/blog/spring-market", "blog_slug", "spring-market"],
-        // Tenant pages whose path names no handle the layout may read: no brand at all, never the platform's and never a guess.
-        ["/unsubscribe/tok123", "none", null], ["/home-value/result/" + U, "none", null], ["/open-house/feedback/" + U, "none", null], ["/listing/123-main", "none", null], ["/home-value", "none", null], ["/site/..%2fetc", "none", null],
-      ]
-      const off = expect.filter(([path, kind, value]) => { const r = page(path); return !r || r.kind !== kind || (value !== null && r.value !== value) }).map(([path]) => `${path} → ${JSON.stringify(page(path))}`)
-      check("QZ01 POSITIVE (SC1) every tenant public page is recognised, with the tenant's own handle its brand is read by (and handle-less tenant pages read as tenant pages with no handle)",
-        off.length === 0, off.join(" | "))
-      // THE TITLE. Next applies a parent's template to a page's string title; an absolute title skips it.
-      const T = PB.tenantTitle("Larkhaven Realty Group") as { default: string; template: string }, N = PB.tenantTitle(null) as { default: string; template: string }
-      const apply = (t: { template: string }, pageTitle: string) => t.template.replace("%s", pageTitle)
-      check("QZ01 POSITIVE (SC1) a tenant page's tab reads \"<page> · <tenant>\", the tenant alone when the page names nothing",
-        apply(T, "4127 Harbor Lane — Austin, TX") === "4127 Harbor Lane — Austin, TX · Larkhaven Realty Group" && T.default === "Larkhaven Realty Group", JSON.stringify(T))
-      check("QZ01 NEGATIVE (SC1) a tenant page whose tenant could not be read carries the page's own words and NO brand (\"%s\", default \"Real Estate\") — never the platform's name",
-        N.template === "%s" && apply(N, "Form not found") === "Form not found" && N.default === "Real Estate" && PB.tenantTitle("   ").template === "%s", JSON.stringify(N))
-      // THE NAME — read by the handle under the page's own PUBLIC rule. Driven against an in-memory database.
-      const B1 = "b1000000-0000-4000-8000-000000000001", B2 = "b2000000-0000-4000-8000-000000000002", L1 = "11111111-1111-4111-8111-111111111111", L2 = "22222222-2222-4222-8222-222222222222", E1 = "e1111111-1111-4111-8111-111111111111"
-      const seed = () => ({
-        brokerages: [{ id: B1, name: "Larkhaven Realty Group", slug: "larkhaven-realty", deleted_at: null }, { id: B2, name: "Gone Realty", slug: "gone-realty", deleted_at: "2026-01-01T00:00:00Z" }],
-        agents: [{ id: "a1", brokerage_id: B1, public_slug: "jordan-reyes" }],
-        teams: [{ id: "t1", brokerage_id: B1, public_slug: "coastline", deleted_at: null }],
-        listings: [{ id: L1, brokerage_id: B1, status: "active", deleted_at: null }, { id: L2, brokerage_id: B1, status: "draft", deleted_at: null }],
-        lead_capture_forms: [{ id: "f1", brokerage_id: B1, slug: "larkhaven-ask", is_active: true }, { id: "f2", brokerage_id: B1, slug: "retired-form", is_active: false }],
-        open_house_events: [{ id: E1, brokerage_id: B1, status: "scheduled" }],
-        blog_posts: [{ id: "p1", brokerage_id: B1, slug: "spring-market", publish_status: "published", publish_target: "hosted" }, { id: "p2", brokerage_id: B1, slug: "draft-post", publish_status: "draft", publish_target: "hosted" }],
-      })
-      const name = async (path: string, opts: Record<string, unknown> = {}) => (await PB.loadTenantPageName(memSupabase(seed(), opts as any), page(path))) as string | null
-      const shown = await Promise.all(["/site/larkhaven-realty", "/p/jordan-reyes", "/team/coastline", `/listings/${L1}`, "/forms/larkhaven-ask", `/open-house/${E1}/signin`, "/blog/spring-market"].map((x) => name(x)))
-      check("QZ01 POSITIVE (SC1) DRIVEN — each handle reads the brokerage by name: storefront, agent, team, public listing, active form, kiosk and published post",
-        shown.every((x) => x === "Larkhaven Realty Group"), JSON.stringify(shown))
-      const hidden = await Promise.all([`/listings/${L2}`, "/forms/retired-form", "/blog/draft-post", "/site/gone-realty", "/site/nobody-here", "/unsubscribe/tok123", "/dashboard"].map((x) => name(x)))
-      const refused = await name("/site/larkhaven-realty", { refuse: { brokerages: "permission denied" } })
-      check("QZ01 NEGATIVE (SC1) DRIVEN — a DRAFT listing's id, an inactive form, an unpublished post, a deleted or unknown storefront, a handle-less page and an app route name NO brokerage (a private row's id never shows its owner's name), and a refused read answers null, not a throw",
-        hidden.every((x) => x === null) && refused === null, JSON.stringify({ hidden, refused }))
-      // THE WIRING — the proxy forwards only a tenant page's path (after a vanity-host rewrite); the layout re-classifies it.
-      const proxySrc = code("proxy.ts"), layoutSrc = code("app/layout.tsx")
-      const forwards = (src: string) => /function withTenantPagePath\(request: NextRequest, path: string\)[\s\S]{0,200}if \(!tenantPublicPage\(path\)\) return undefined[\s\S]{0,160}headers\.set\(PAGE_PATH_HEADER, path\)/.test(src)
-        && /if \(classifyProxyPath\(pathname\) === "public"\) \{\s*return NextResponse\.next\(withTenantPagePath\(request, pathname\)\)/.test(src)
-        && (src.match(/NextResponse\.rewrite\(new URL\(`\/site\/\$\{slug\}[^`]*`, request\.url\)\)/g) ?? []).length === 0
-        && (src.match(/NextResponse\.rewrite\(new URL\(`\/site\/\$\{slug\}[^`]*`, request\.url\), withTenantPagePath\(request, `\/site\/\$\{slug\}/g) ?? []).length === 4
-      const reads = (src: string) => /tenantPublicPage\(\(await headers\(\)\)\.get\(PAGE_PATH_HEADER\)/.test(src) && /tenantTitle\(await loadTenantPageName\(createServiceClient\(\), tenantPage\)\)/.test(src)
-        && /const \{ description: _platformPitch, \.\.\.tenantSafe \} = baseMetadata/.test(src) && src.includes("template: `%s · ${brand.name}`")
-      check("QZ01 POSITIVE (SC1) the proxy forwards a tenant page's path on the public pass-through and on all four vanity-host rewrites, and the layout re-classifies it, reads the name by its handle, drops the platform's pitch, and keeps the platform's template for every other route",
-        forwards(proxySrc) && reads(layoutSrc) && proxySrc.indexOf("headers.set(PAGE_PATH_HEADER") > 0)
-      check("QZ01 POSITIVE CONTROL (SC1) the wiring finder refuses a pass-through that forwards nothing, a rewrite that drops the path, and a layout that trusts the header without re-classifying it",
-        !forwards(proxySrc.replace("return NextResponse.next(withTenantPagePath(request, pathname))", "return NextResponse.next()"))
-        && !forwards(proxySrc.replace(/, withTenantPagePath\(request, `\/site\/\$\{slug\}`\)\)/, ")"))
-        && !reads(layoutSrc.replace("tenantPublicPage((await headers()).get(PAGE_PATH_HEADER)", "((await headers()).get(PAGE_PATH_HEADER)")))
-      // Pages that already name the tenant are ABSOLUTE, so the tenant template never says it twice.
-      const SELF = ["app/site/[slug]/page.tsx", "app/site/[slug]/events/[eventId]/page.tsx", "app/recruiting/[brokerageSlug]/page.tsx"].map((f) => [f, code(f)] as const)
-      const ABSOLUTE = /title:\s*(?:[^{,]*\?\s*)?\{\s*absolute:/
-      const twice = SELF.filter(([, src]) => !ABSOLUTE.test(src)).map(([f]) => f)
-      check("QZ01 POSITIVE (SC1) the storefront, its event page and the careers page already name the tenant, so their titles are absolute (no \"Larkhaven · Larkhaven\") — POSITIVE CONTROL: the finder refuses the old relative titles",
-        twice.length === 0 && !ABSOLUTE.test("title: data.office ? `${data.office.name} — ${data.b.name}` : data.b.name,") && !ABSOLUTE.test("title:       `Join ${brokerage.name} · Careers`,"), twice.join(", "))
-    } else for (const x of ["app routes", "tenant pages", "title", "no tenant", "driven names", "driven refusals", "wiring", "control", "absolute"]) check(`QZ01 (SC1) tenant tab — ${x}`, false, absent(`${AUTH.__err ?? PB.__err ?? "tenantPublicPage / tenantTitle / loadTenantPageName"}`))
+    // THE ROOT LAYOUT READS NO REQUEST. headers() / cookies() in app/layout.tsx makes every route render per request — a
+    // platform-wide caching cost the owner refused for tab titles. Code tokens only: a comment or a string naming them is not a call.
+    const CALL = /\b(?:headers|cookies)\s*\(/, IMPORT = /\bfrom\s*["']next\/headers["']|\bimport\s*\(\s*["']next\/headers["']\s*\)/
+    const readsRequest = (src: string) => CALL.test(blankStrings(stripComments(src))) || IMPORT.test(stripComments(src))
+    const layoutRaw = raw("app/layout.tsx")
+    check("QZ01 NEGATIVE (SC1d) app/layout.tsx calls no headers() and no cookies() and imports nothing from next/headers (stripped source) — the root renders the same for every route",
+      layoutRaw.length > 0 && !readsRequest(layoutRaw), layoutRaw.length ? "" : "app/layout.tsx absent")
+    check("QZ01 POSITIVE CONTROL (SC1d) the finder catches the refused shapes (a dynamic import of next/headers, a static one, cookies()) and ignores a comment or a string that only names them",
+      readsRequest("const { headers } = await import('next/headers')\nconst p = (await headers()).get('x-vip-page-path')") && readsRequest("import { cookies } from \"next/headers\"\nconst c = await cookies()")
+      && readsRequest("const jar = cookies().get('a')") && !readsRequest("// never call headers() or cookies() here\nconst note = \"headers() is refused\""))
+    const proxySrc = code("proxy.ts")
+    check("QZ01 NEGATIVE (SC1d) the proxy forwards no page path for a title (the refused x-vip-page-path wiring is gone from proxy.ts and app/constants/auth.ts)",
+      proxySrc.length > 0 && !/withTenantPagePath|PAGE_PATH_HEADER|x-vip-page-path/.test(proxySrc + code("app/constants/auth.ts")))
+    // APP ROUTES KEEP THE PLATFORM'S TEMPLATE, unchanged.
+    const keepsTemplate = (src: string) => src.includes("title: { default: brand.name, template: `%s · ${brand.name}` }")
+    check("QZ01 POSITIVE (SC1d) the root keeps the platform's title template for every app route (\"%s · <platform>\", default the platform's name) — POSITIVE CONTROL: a root that dropped the template is refused",
+      keepsTemplate(code("app/layout.tsx")) && !keepsTemplate(code("app/layout.tsx").replace("template: `%s · ${brand.name}`", "template: '%s'")))
+
+    // THE ONE SHAPE every tenant page returns — driven through the real function.
+    const tpm = fn(PB, "tenantPageMetadata"), PLATFORM = String(PB.DEFAULT_PRODUCT_BRAND?.name ?? "")
+    const ROOT_PITCH = (/description:\s*'([^']+)'/.exec(code("app/layout.tsx")) ?? [])[1] ?? ""
+    // What the tab and the description read once Next nests the page under the root: a string title takes the root's template,
+    // no title takes the root's default, an absolute title stands; a page that sets no description inherits the root's.
+    const tab = (m: any): string => { const t = m?.title; return t && typeof t === "object" && typeof t.absolute === "string" ? t.absolute : typeof t === "string" ? `${t} · ${PLATFORM}` : PLATFORM }
+    const desc = (m: any): string => (m && "description" in m ? String(m.description ?? "") : ROOT_PITCH)
+    const leaks = (m: any) => tab(m).includes(PLATFORM) || (!!ROOT_PITCH && desc(m).includes(ROOT_PITCH))
+    check("QZ01 POSITIVE CONTROL (SC1d) the leak finder sees the defect the review named: a relative page title, a page with no title and a page with no description all show the platform",
+      !!PLATFORM && !!ROOT_PITCH && leaks({ title: "Careers" }) && leaks({}) && leaks({ title: { absolute: "Careers · Larkhaven" } }) && !leaks({ title: { absolute: "Careers · Larkhaven" }, description: null }),
+      JSON.stringify({ PLATFORM, ROOT_PITCH }))
+    if (tpm) {
+      const a = tpm("4127 Harbor Lane — Austin, TX", "Larkhaven Realty Group", "A quiet street."), alone = tpm(null, "Larkhaven Realty Group"), same = tpm("Larkhaven Realty Group", "Larkhaven Realty Group"), already = tpm("Careers · Larkhaven Realty Group", "Larkhaven Realty Group")
+      check("QZ01 POSITIVE (SC1d) a tenant page's tab reads \"<page words> · <tenant>\" as an ABSOLUTE title (the tenant alone when the page names nothing, never twice), its own description, and the tenant on the home screen",
+        a.title.absolute === "4127 Harbor Lane — Austin, TX · Larkhaven Realty Group" && a.description === "A quiet street." && a.appleWebApp.title === "Larkhaven Realty Group"
+        && alone.title.absolute === "Larkhaven Realty Group" && same.title.absolute === "Larkhaven Realty Group" && already.title.absolute === "Careers · Larkhaven Realty Group" && !leaks(a),
+        JSON.stringify({ a, alone, same, already }))
+      const none = tpm("Form not found", null), blank = tpm(null, "   ")
+      check("QZ01 NEGATIVE (SC1d) a page whose tenant was not read carries its own words and NO brand (\"Real Estate\" when it has none) — never the platform's — and a null description that REPLACES the root's pitch",
+        none.title.absolute === "Form not found" && blank.title.absolute === "Real Estate" && "description" in none && none.description === null && !leaks(none) && !leaks(blank), JSON.stringify({ none, blank }))
+    } else for (const x of ["shape", "no tenant"]) check(`QZ01 (SC1d) tenant tab — ${x}`, false, absent(`${PB.__err ?? "tenantPageMetadata"}`))
+
+    // EVERY TENANT PUBLIC PAGE goes through it — the set is DERIVED from the tree (every page.tsx under the tenant public
+    // prefixes), so a new tenant page that skips the shape turns this red; each exclusion names why.
+    const TENANT_ROOTS = ["app/site", "app/p", "app/team", "app/recruiting", "app/widget", "app/home-value", "app/forms", "app/lm", "app/open-house", "app/blog", "app/v", "app/qr", "app/embed", "app/showings/feedback", "app/buyer-intake", "app/search/join", "app/unsubscribe", "app/portal/listing-plan", "app/listing", "app/listings"]
+    const EXCLUDED: Record<string, string> = {
+      "app/listings/[listingId]/page.tsx": "lane SC3c owns this page's title (it is consolidating /listing/[slug] onto it)",
+      "app/listing/[slug]/page.tsx": "lane SC3c is folding this route into /listings/[listingId]",
+    }
+    const pagesUnder = (dir: string): string[] => {
+      const abs = join(ROOT, dir); if (!existsSync(abs)) return []
+      const out: string[] = []
+      const walk = (d: string) => { for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) { const rel = `${d}/${e.name}`; if (e.isDirectory()) walk(rel); else if (e.name === "page.tsx") out.push(rel) } }
+      walk(dir); return out
+    }
+    const isAppListing = (f: string) => f.startsWith("app/listings/") && f !== "app/listings/[listingId]/page.tsx" // the agent's own listing screens are app routes
+    const tenantPages = [...new Set(TENANT_ROOTS.flatMap(pagesUnder))].filter((f) => !isAppListing(f)).sort()
+    /** The page's metadata export, as code: the generateMetadata body or the `export const metadata` statement. */
+    const metadataOf = (src: string): string | null => {
+      const m = /export\s+(?:async\s+)?function\s+generateMetadata\b|export\s+const\s+metadata\b/.exec(src); if (!m) return null
+      const open = src.indexOf("{", src.indexOf(m[0].includes("const") ? "=" : ")", m.index)); if (open < 0) return null
+      let depth = 0; for (let i = open; i < src.length; i++) { if (src[i] === "{") depth++; else if (src[i] === "}" && --depth === 0) return src.slice(m.index, i + 1) }
+      return src.slice(m.index)
+    }
+    /** Social cards carry their own title (never templated by Next) — drop those blocks before looking for a page title key. */
+    const withoutCards = (t: string) => { let out = t; for (const key of ["openGraph", "twitter"]) { let at: number; while ((at = out.search(new RegExp(`\\b${key}\\s*:\\s*\\{`))) >= 0) { const o = out.indexOf("{", at); let d = 0, i = o; for (; i < out.length; i++) { if (out[i] === "{") d++; else if (out[i] === "}" && --d === 0) break } out = out.slice(0, at) + out.slice(i + 1) } } return out }
+    const throughShape = (src: string) => { const m = metadataOf(src); return !!m && /\btenantPageMetadata\s*\(/.test(m) && !/\btitle\s*:/.test(withoutCards(blankStrings(m))) }
+    const judged = tenantPages.filter((f) => !EXCLUDED[f]), offShape = judged.filter((f) => !throughShape(code(f)))
+    check(`QZ01 POSITIVE (SC1d) every tenant public page in the tree (${judged.length} of ${tenantPages.length} under ${TENANT_ROOTS.length} public prefixes; ${Object.keys(EXCLUDED).length} named exclusions) takes its tab from tenantPageMetadata — no relative title, no missing title`,
+      judged.length >= 25 && offShape.length === 0, offShape.join(", "))
+    check("QZ01 POSITIVE CONTROL (SC1d) the shape finder refuses the old relative title, SC3's hand-joined absolute title, a page with no metadata at all and a static relative title — and accepts a social card's own title beside the shape",
+      !throughShape("export async function generateMetadata() {\n  return { title: r.post.title, description: r.post.excerpt }\n}")
+      && !throughShape("export async function generateMetadata() {\n  return { title: { absolute: [form.name, brandName].filter(Boolean).join(' | ') } }\n}")
+      && !throughShape("export default async function Page() { return null }") && !throughShape("export const metadata = { title: \"Chat Widget\", robots: { index: false } }")
+      && throughShape("export async function generateMetadata() {\n  return { ...tenantPageMetadata(t, b, d), openGraph: { title: t, type: \"website\" }, twitter: { title: t } }\n}"))
+    const stale = Object.keys(EXCLUDED).filter((f) => !tenantPages.includes(f))
+    check("QZ01 NEGATIVE (SC1d) every named exclusion is a real page in the tree (an exclusion cannot outlive its page and read as enforced)", stale.length === 0, stale.join(", "))
+    // …and the shape stays OFF the app: no app route or platform page borrows a tenant's tab.
+    const appCallers: string[] = []
+    const walkApp = (d: string) => { for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) { const rel = `${d}/${e.name}`; if (e.isDirectory()) { if (e.name !== "node_modules") walkApp(rel) } else if (/\.tsx?$/.test(e.name) && /\btenantPageMetadata\s*\(/.test(blankStrings(stripComments(raw(rel))))) appCallers.push(rel) } }
+    walkApp("app")
+    const strays = appCallers.filter((f) => !tenantPages.includes(f))
+    check(`QZ01 NEGATIVE (SC1d) no app route calls it — its ${appCallers.length} callers under app/ are all tenant public pages (the platform's own /pricing, /trust, /legal, /own-plan, /privacy keep the template)`,
+      appCallers.length >= 25 && strays.length === 0, strays.join(", "))
+
+    // DRIVEN — real pages' generateMetadata against an in-memory database, under each page's own public rule.
+    const BK = "b1000000-0000-4000-8000-000000000001", AU = "c1000000-0000-4000-8000-000000000001"
+    const seed = () => ({
+      brokerages: [{ id: BK, name: "Larkhaven Realty Group", slug: "larkhaven-realty", recruiting_pitch: null, widget_enabled: true, primary_color: "#123456", deleted_at: null }, { id: "b-off", name: "Quiet Realty", slug: "quiet-realty", widget_enabled: false }],
+      agents: [{ id: "a1", user_id: AU, brokerage_id: BK, public_slug: "jordan-reyes", license_number: null, license_state: null, photo_url: null }],
+      users: [{ id: AU, first_name: "Jordan", last_name: "Reyes", email: "jordan@example.test", phone: null }],
+      blog_posts: [{ id: "p1", brokerage_id: BK, agent_user_id: null, title: "Spring market notes", slug: "spring-market", excerpt: "What moved this spring.", content: "", featured_image_url: null, publish_status: "published", publish_target: "hosted", published_at: null },
+        { id: "p2", brokerage_id: BK, agent_user_id: null, title: "Unpublished draft", slug: "draft-post", excerpt: null, content: "", featured_image_url: null, publish_status: "draft", publish_target: "hosted", published_at: null }],
+      buyer_intake_tokens: [{ id: "t1", token: "tok-live", brokerage_id: BK }],
+    })
+    const meta = async (file: string, params: Record<string, string>, opts: Record<string, unknown> = {}): Promise<any> => {
+      const m = await load(file); if (!fn(m, "generateMetadata")) return { __err: m.__err ?? `${file} has no generateMetadata` }
+      G.__QU0.svc = () => memSupabase(seed() as any, opts as any)
+      try { return await m.generateMetadata({ params: Promise.resolve(params), searchParams: Promise.resolve({}) }) } catch (e) { return { __err: String((e as Error)?.message ?? e).slice(0, 200) } } finally { G.__QU0.svc = null }
+    }
+    const shown: Array<[string, any, string]> = [
+      ["recruiting", await meta("app/recruiting/[brokerageSlug]/page.tsx", { brokerageSlug: "larkhaven-realty" }), "Careers · Larkhaven Realty Group"],
+      ["blog post", await meta("app/blog/[slug]/page.tsx", { slug: "spring-market" }), "Spring market notes · Larkhaven Realty Group"],
+      ["buyer intake", await meta("app/buyer-intake/[token]/page.tsx", { token: "tok-live" }), "Your buyer information · Larkhaven Realty Group"],
+      ["chat widget", await meta("app/widget/[brokerageSlug]/page.tsx", { brokerageSlug: "larkhaven-realty" }), "Chat · Larkhaven Realty Group"],
+      ["agent home value", await meta("app/home-value/[agentSlug]/page.tsx", { agentSlug: "jordan-reyes" }), "What's Your Home Worth? · Jordan Reyes · Larkhaven Realty Group"],
+    ]
+    const wrongShown = shown.filter(([, m, want]) => m?.__err || tab(m) !== want || leaks(m)).map(([n, m]) => `${n}: ${m?.__err ?? `${tab(m)} | ${desc(m)}`}`)
+    check("QZ01 POSITIVE (SC1d) DRIVEN — the careers page, a published post, a buyer's intake link, the chat widget and an agent's home-value page each return an absolute \"<words> · <tenant>\" tab with no platform name and no platform pitch",
+      wrongShown.length === 0, wrongShown.join(" | "))
+    const hidden: Array<[string, any, string]> = [
+      ["unknown storefront", await meta("app/recruiting/[brokerageSlug]/page.tsx", { brokerageSlug: "nobody-here" }), "Real Estate Careers"],
+      ["unpublished post", await meta("app/blog/[slug]/page.tsx", { slug: "draft-post" }), "Blog"],
+      ["unknown token", await meta("app/buyer-intake/[token]/page.tsx", { token: "tok-nope" }), "Link not found"],
+      ["refused brokerage read", await meta("app/buyer-intake/[token]/page.tsx", { token: "tok-live" }, { refuse: { brokerages: "permission denied" } }), "Your buyer information"],
+      ["widget turned off", await meta("app/widget/[brokerageSlug]/page.tsx", { brokerageSlug: "quiet-realty" }), "Chat"],
+      ["unknown agent", await meta("app/home-value/[agentSlug]/page.tsx", { agentSlug: "nobody" }), "Agent not found"],
+    ]
+    const wrongHidden = hidden.filter(([, m, want]) => m?.__err || tab(m) !== want || leaks(m) || /Larkhaven|Quiet Realty/.test(tab(m))).map(([n, m]) => `${n}: ${m?.__err ?? tab(m)}`)
+    check("QZ01 NEGATIVE (SC1d) DRIVEN — an unknown storefront, an unpublished post, an unknown or refused intake link, a widget turned off and an unknown agent name NO tenant (and never the platform): the page's own words stand alone",
+      wrongHidden.length === 0, wrongHidden.join(" | "))
   }
 
   console.log(`\n${passed} passed, ${failed} failed`)

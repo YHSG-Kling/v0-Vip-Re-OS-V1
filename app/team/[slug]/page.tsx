@@ -17,6 +17,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { siteUrl } from "@/lib/platform/site-url"
 import { serializeJsonLd } from "@/lib/geo/video-landing"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 300
@@ -52,9 +53,10 @@ async function loadTeamSite(slug: string) {
 export async function generateMetadata({ params }: PageProps) {
   const { slug } = await params
   const data = await loadTeamSite(slug)
-  if (!data) return { title: "Real Estate Team" }
+  // The team's own tab (wave 159 round QZ, lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): never the platform's.
+  if (!data) return tenantPageMetadata("Real Estate Team", null)
   const desc = (data.t.tagline ?? data.t.bio_text ?? `${data.t.name} — real estate team.`).slice(0, 160)
-  return { title: data.t.name, description: desc, openGraph: { title: data.t.name, description: desc, type: "website" } }
+  return { ...tenantPageMetadata(data.t.name, (data.b as { name?: string | null } | null)?.name ?? null, desc), openGraph: { title: data.t.name, description: desc, type: "website" } }
 }
 
 const money = (n: number | null) => (n ? `$${Number(n).toLocaleString("en-US")}` : "")
