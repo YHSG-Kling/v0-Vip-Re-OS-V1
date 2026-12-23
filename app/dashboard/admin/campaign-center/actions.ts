@@ -16,10 +16,11 @@ export async function approveCampaignItemAction(channel: CampaignChannel, id: st
   return r
 }
 
-export async function approveCampaignPlayAction(play: string): Promise<{ approved: number; needsAttention: number }> {
-  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { approved: 0, needsAttention: 0 } } // a machine never approves (MN2 P2-3)
+// MN2b (review B P2-3): a refusal comes back WITH its reason — never a silent "0 approved" that reads as "nothing to approve".
+export async function approveCampaignPlayAction(play: string): Promise<{ approved: number; needsAttention: number; refused?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { approved: 0, needsAttention: 0, refused: machine } } // a machine never approves (MN2 P2-3)
   const ctx = await authBrokerage()
-  if (!ctx) return { approved: 0, needsAttention: 0 }
+  if (!ctx) return { approved: 0, needsAttention: 0, refused: "Not authorized — nothing was approved." }
   const r = await approveCampaignPlay(ctx.brokerageId, play, ctx.userId)
   revalidatePath("/dashboard/admin/campaign-center")
   return r
