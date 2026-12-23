@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -387,6 +387,13 @@ export default function PersonaPropertiesDashboard({
   // Get persona-specific tabs
   const tabConfig = PERSONA_TAB_CONFIG[persona] || PERSONA_TAB_CONFIG.default
   const [activeTab, setActiveTab] = useState(tabConfig.tabs[0])
+  // The "N Saved" / "N Showings" counts open their own tab: the tab bar sits half way down the page, and a count that
+  // looked like a chip and did nothing read as a third, dead way to reach showings (wave 159 round QZ, lane SC3).
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const openTab = (tab: string) => {
+    setActiveTab(tab)
+    tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }
   
   // Search state
   const [naturalQuery, setNaturalQuery] = useState("")
@@ -1385,14 +1392,19 @@ export default function PersonaPropertiesDashboard({
           <p className="text-muted-foreground">{personaConfig.propertySearchDescription || "Your budget and areas, a search in your own words, and the homes scored against them."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Badge variant="outline" className="py-2 px-3">
-            <Heart className="w-4 h-4 mr-2 text-muted-foreground" />
-            {matchHomes.length} Saved
-          </Badge>
-          <Badge variant="outline" className="py-2 px-3">
-            <Calendar className="w-4 h-4 mr-2 text-muted-foreground" />
-            {showings.length} Showings
-          </Badge>
+          {([["saved", Heart, `${matchHomes.length} Saved`], ["showings", Calendar, `${showings.length} Showings`]] as const).map(([tab, Icon, label]) =>
+            tabConfig.tabs.includes(tab) ? (
+              <Button key={tab} type="button" variant="outline" size="sm" className="min-h-9" onClick={() => openTab(tab)} data-opens-tab={tab}>
+                <Icon className="w-4 h-4 mr-2 text-muted-foreground" aria-hidden="true" />
+                {label}
+              </Button>
+            ) : (
+              <Badge key={tab} variant="outline" className="py-2 px-3">
+                <Icon className="w-4 h-4 mr-2 text-muted-foreground" aria-hidden="true" />
+                {label}
+              </Badge>
+            ),
+          )}
           {persona === "investor" && (
             <Badge variant="outline" className="py-2 px-3">
               <Target className="w-4 h-4 mr-2 text-green-500" />
@@ -1645,7 +1657,7 @@ export default function PersonaPropertiesDashboard({
       )}
 
       {/* Main Tabs - Persona Specific */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+      <Tabs ref={tabsRef} value={activeTab} onValueChange={setActiveTab} className="space-y-4 scroll-mt-20">
         <TabsList className={`grid h-auto w-full gap-1 ${TAB_GRID[tabConfig.tabs.length] ?? "grid-cols-2 sm:grid-cols-4"}`}>
           {tabConfig.tabs.map((tab) => (
             <TabsTrigger key={tab} value={tab} className="min-h-8 whitespace-normal text-center leading-tight">
@@ -2012,7 +2024,7 @@ export default function PersonaPropertiesDashboard({
                       )}
                       {buyerInferredPrefs.inferred_max_price && (
                         <Badge variant="secondary" className="text-xs">
-                          Up to ${buyerInferredPrefs.inferred_max_price.toLocaleString()}
+                          Usually up to ${buyerInferredPrefs.inferred_max_price.toLocaleString()}
                         </Badge>
                       )}
                       {buyerInferredPrefs.inferred_beds_min && (
@@ -2028,7 +2040,8 @@ export default function PersonaPropertiesDashboard({
                       ))}
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Confidence: {Math.round((buyerInferredPrefs.confidence_score ?? 0) * 100)}% — based on your search and viewing history
+                      Confidence: {Math.round((buyerInferredPrefs.confidence_score ?? 0) * 100)}% — based on your search and viewing history.
+                      {buyerSmartSearches.some((s) => s.max_price) ? " Your saved searches, not these, set the budget shown on each home." : ""}
                     </p>
                   </div>
                 </div>

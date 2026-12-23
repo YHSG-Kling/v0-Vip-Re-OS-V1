@@ -179,8 +179,8 @@ export default function ShowingsClient({
       {mode.mode === "showingtime" ? (
         <ShowingTimeBanner />
       ) : (
-        <Card className="border-dashed border-muted-foreground/30 bg-muted/20">
-          <CardContent className="flex items-start gap-3 py-4">
+        <Card className="gap-0 py-0 border-dashed border-muted-foreground/30 bg-muted/20">
+          <CardContent className="flex items-start gap-3 py-3">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
               <p className="text-sm font-medium text-foreground">Manual mode</p>

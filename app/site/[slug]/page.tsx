@@ -285,19 +285,23 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
         <section className="bg-muted/40">
           <div className="container mx-auto px-6 py-16">
             <div className="grid gap-10 lg:grid-cols-2">
+              {/* Only with a valuation form to open (wave 159 round QZ, lane SC3): the button fell back to whatever form
+                  was first (or to "#contact", which this page does not have), so "Get my home evaluation" opened another form. */}
+              {valuationMagnet && (
               <div>
                 <h2 className="text-2xl font-bold">What's your home worth?</h2>
                 <p className="mt-2 text-muted-foreground">A real answer for your exact address — not a generic estimate.</p>
                 <a
-                  href={valuationMagnet ? tenantLandingPagePath(b.slug, valuationMagnet.slug) : (magnets[0] ? tenantLandingPagePath(b.slug, magnets[0].slug) : "#contact")}
+                  href={tenantLandingPagePath(b.slug, valuationMagnet.slug)}
                   className="mt-4 inline-flex rounded-md bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground"
                 >
                   Get my home evaluation
                 </a>
               </div>
+              )}
               {magnets.length > 0 && (
                 <div>
-                  <h3 className="text-lg font-semibold">Free guides</h3>
+                  <h2 className="text-lg font-semibold">Free guides</h2>
                   <ul className="mt-3 space-y-2">
                     {magnets.map((m: any) => (
                       <li key={m.slug}>

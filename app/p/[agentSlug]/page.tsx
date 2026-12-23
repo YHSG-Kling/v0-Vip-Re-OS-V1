@@ -169,6 +169,14 @@ function fmtPrice(n: number | null): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n)
 }
 
+/** The tab names the agent and their brokerage (wave 159 round QZ, lane SC3 — it carried the platform's default title). */
+export async function generateMetadata({ params }: { params: Promise<{ agentSlug: string }> }) {
+  const { agentSlug } = await params
+  const data = await loadProfile(agentSlug)
+  if (!data) return { title: "Agent not found", robots: { index: false, follow: false } }
+  return { title: { absolute: [data.profile.fullName, data.profile.brokerageName].filter(Boolean).join(" | ") } }
+}
+
 export default async function AgentPublicProfilePage({
   params,
 }: {
