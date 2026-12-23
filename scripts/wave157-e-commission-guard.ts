@@ -184,12 +184,22 @@ async function main() {
     view.r?.success === true && !!ob && ob.amountCents > 0 && ob.status !== "paid" && !/unknown/i.test(ob.payee) && ob.payee.trim().length > 0, view.r ?? view.threw)
   if (sc && newTenant) {
     // POSITIVE CONTROL — the hazard is real: had the agent row moved out of the brokerage (the pre-fix behaviour), the route rewrites.
+    // WAVE 159 (Dec 23, lane MN): an 'agent' line is now routed by the deal's TEAM OF RECORD (lib/commission/agreement-terms.ts
+    // resolveTeamOfRecord — the first calculation's team_of_record the real calculator's stage 11 stores, the commission record's
+    // stamp, the dated roster), so a moved row ALONE no longer re-routes a priced deal. The control reproduces the pre-fix world —
+    // the row moved AND no team of record on file (the deal's calculations and stamps set aside, then restored).
     const row = T("agents").find((a) => a.id === A_AG)!
     const saved = { brokerage_id: row.brokerage_id }
     row.brokerage_id = newTenant
+    const movedWithRecord = await drive(() => ledger!.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D1, today: TODAY }))
+    const setAside: Array<[string, Row[]]> = ["commission_calculations", "commission_splits"].map((t) => [t, T(t).slice()])
+    for (const [t] of setAside) { const rows = T(t); const keep = rows.filter((r) => r.transaction_id !== D1); rows.splice(0, rows.length, ...keep) }
     const moved = await drive(() => ledger!.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D1, today: TODAY }))
+    for (const [t, rows] of setAside) { const cur = T(t); cur.splice(0, cur.length, ...rows) }
     row.brokerage_id = saved.brokerage_id
-    check("W157-34 NEG · (a) POSITIVE CONTROL: with the agent row MOVED to the new tenant (round-2 behaviour) the same graph re-routes the agent's pay — payment custody would be rewritten by a plan change",
+    check("W157-34 POS · (a) even with the agent row MOVED to the new tenant, the deal's team of record on file keeps the agent's pay on the SAME route (wave 159 MN: the route reads the record, not the agents row)",
+      JSON.stringify(shape(movedWithRecord.r)) === JSON.stringify(shape(before.r)), { moved: shape(movedWithRecord.r), before: shape(before.r) })
+    check("W157-34 NEG · (a) POSITIVE CONTROL: with the agent row MOVED to the new tenant (round-2 behaviour) and no team of record on file, the same graph re-routes the agent's pay — payment custody would be rewritten by a plan change",
       JSON.stringify(shape(moved.r)) !== JSON.stringify(shape(before.r)), { moved: shape(moved.r), before: shape(before.r) })
   }
 

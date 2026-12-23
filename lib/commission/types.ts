@@ -234,6 +234,16 @@ export interface WaterfallContext {
     signedAgreement: { id: string; fullyExecutedAt: string; documentUrl: string | null } | null
   }
 
+  // THE DEAL'S TEAM OF RECORD (stage 08, wave 159 Dec 23 lane MN — QZ12 / QZ36): the team the agent was on FOR THIS DEAL, where
+  // that answer came from, and what was found on the way. OPTIONAL — only stage 08 sets it. Stage 11 stores it as
+  // commission_calculations.engine_inputs.team_of_record, so a recalculation after a team move reads the deal's team back
+  // instead of the agent's team today. 'current_team' is the fallback for a deal with NO record, and its finding says so.
+  teamOfRecord?: {
+    teamId: string | null
+    source: 'commission_record' | 'membership_on_deal_date' | 'first_calculation' | 'current_team' | 'none'
+    findings: string[]
+  }
+
   // Agent-to-agent referral payout (stage 09b, wave 143 lane 143C). OPTIONAL — only stage 09b sets them.
   // The fee is a CONSERVED distribution (deducted from the producing agent's running net, funded by the agent),
   // not a side row booked after the fact.

@@ -787,6 +787,9 @@ async function recordCalculationEvidence(
     // when no executed client agreement states one (lib/commission/waterfall/01-resolve-rate.ts)
     gross_rate: c.grossRateEvidence ?? null,
     team_agreement: c.teamAgreement ?? null,
+    // WAVE 159 Dec 23 (lane MN — QZ12): the team the deal belongs to and where that came from. A recalculation reads THIS back
+    // (lib/commission/waterfall/08-team-split.ts resolveTeamOfRecord) — an explicit null team_id means "no team on this deal".
+    team_of_record: c.teamOfRecord ? { team_id: c.teamOfRecord.teamId, source: c.teamOfRecord.source, findings: c.teamOfRecord.findings } : null,
     applied: { agent_split_percent: c.agentSplitPercent, gross_rate_decimal: c.grossRateDecimal, resolved_from: c.resolvedFrom },
     referral: { link: c.referralLink ?? null, deduction_cents: c.referralDeductionCents ?? 0, findings: c.referralFindings ?? [] },
     revenue_share_skipped: c.revenueShareSkipped ?? null,

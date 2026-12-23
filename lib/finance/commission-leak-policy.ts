@@ -373,6 +373,8 @@ type CommissionExceptionKind =
   | "referral_unrecorded"
   | "obligation_changed"
   | "receipt_overdue"
+  | "settlement_unmatched"
+  | "settlement_amount_conflict"
 
 /** Which findings FREEZE every payout on the deal until they are resolved. A late receipt does not: the payout release gate
  *  already refuses to pay out funds the brokerage has not received (lib/kernel/financial.ts payoutFundsGate). */
@@ -386,6 +388,8 @@ const COMMISSION_EXCEPTION_FREEZES: Readonly<Record<CommissionExceptionKind, boo
   referral_unrecorded: true,
   obligation_changed: true,
   receipt_overdue: false,
+  settlement_unmatched: true,
+  settlement_amount_conflict: true,
 })
 
 /** One earnings record (agent_commissions) on the deal, as the reconciler reads it. */
@@ -434,6 +438,22 @@ export interface ClosedDealCommissionFacts {
   /** The attestation could not be READ. An attestation can only EXCUSE a finding, so an unread one is treated as absent (never
    *  as an excuse) and is reported as unreadable only where it could have excused a finding that fired. */
   zeroFeeUnreadable?: boolean
+  /** WAVE 159 Dec 23 (lane MN — Z20 / RA12): the deal's ATTESTED SETTLEMENT PAYMENTS (commission_settlement_payments, written only
+   *  by lib/commission/settlement-ledger.ts), as the reader netted them against the deal's settlement graph. Integer CENTS. null /
+   *  absent = the ledger is not in this database (m1120) — a REFUSED read is never this: it is named in `unreadable`. */
+  settlement?: {
+    /** Each payment line (edge key) the payments name: net cents recorded on it (a reversal is its own negative row, so a fully
+     *  reversed payment nets to 0), and what the deal's CURRENT settlement graph says that line owes — null when no line of the
+     *  graph owes it (a payment that matches no record). */
+    edges: Array<{ key: string; netCents: number; owedCents: number | null }>
+    /** Net cents the BROKERAGE recorded paying out on this deal (brokerage → payee / team legs). */
+    brokeragePaidOutCents: number
+  } | null
+}
+
+/** PURE — the settlement payment lines that carry money (net of reversals). */
+function settlementLinesWithMoney(f: ClosedDealCommissionFacts): Array<{ key: string; netCents: number; owedCents: number | null }> {
+  return (f.settlement?.edges ?? []).filter((e) => Number.isFinite(e.netCents) && e.netCents !== 0)
 }
 
 /** The findings a standing zero-commission attestation excuses — and so the only ones an unread attestation can matter to. */
@@ -472,6 +492,8 @@ const SENTENCE: Record<CommissionExceptionKind, string> = {
   referral_unrecorded: "A referral fee is owed on this deal but no referral line is on its commission ledger.",
   obligation_changed: "The deal's payout obligations changed after the commission was approved.",
   receipt_overdue: "The commission has not been recorded as received from title or the closing attorney.",
+  settlement_unmatched: "Money is recorded as paid through settlement on this deal that no commission record or payout line accounts for.",
+  settlement_amount_conflict: "The settlement payments recorded on this deal disagree with its commission ledger by more than a dollar.",
 }
 
 /** PURE — the closed-deal commission verdict. Never derives, presumes or returns an amount. */
@@ -496,9 +518,20 @@ export function judgeClosedDealCommission(f: ClosedDealCommissionFacts): ClosedD
     ({ kind, freezes: COMMISSION_EXCEPTION_FREEZES[kind], sentence: extra ? `${SENTENCE[kind]} ${extra}` : SENTENCE[kind] })
 
   // A deal that cannot be read is never "not closed" by default — it fails closed.
-  if (!f.deal) return f.unreadable.length > 0 ? out("exception", [find("facts_unreadable", `(${f.unreadable.join(", ")})`)]) : out("not_closed", [])
+  if (!f.deal) {
+    if (f.unreadable.length > 0) return out("exception", [find("facts_unreadable", `(${f.unreadable.join(", ")})`)])
+    // WAVE 159 Dec 23 (lane MN — Z20): money recorded as paid against a deal this brokerage does not have matches no deal.
+    if (settlementLinesWithMoney(f).length > 0) return out("exception", [find("settlement_unmatched", "No deal of this brokerage carries it.")])
+    return out("not_closed", [])
+  }
   const closed = CLOSED_STATUSES.has((f.deal.status ?? "").toLowerCase()) || f.deal.stage === "CLOSED"
-  if (!closed) return out("not_closed", [])
+  // WAVE 159 Dec 23 (lane MN — Z20 / RA12): money recorded as paid on a deal that has NOT closed matches no closed deal — the one
+  // exception a not-closed deal can carry (an attested payment is recorded only after a closing; one standing on an open deal is
+  // a payment that matches no deal of record). A deal with no settlement money is "not closed", exactly as before.
+  if (!closed) {
+    if (settlementLinesWithMoney(f).length > 0) return out("exception", [find("settlement_unmatched", "The deal it is recorded against has not closed.")])
+    return out("not_closed", [])
+  }
 
   const findings: ClosedDealCommissionFinding[] = []
 
@@ -542,6 +575,28 @@ export function judgeClosedDealCommission(f: ClosedDealCommissionFacts): ClosedD
     const cdaChangedAfter = firstApproval !== null && (isoMs(f.cda?.changesRequestedAt ?? null) ?? -Infinity) > firstApproval
     const adjustedAfter = firstApproval !== null && f.approvedAdjustments.some((a) => (isoMs(a.decidedAt) ?? -Infinity) > firstApproval)
     if (anyApproved && (cdaReopened || cdaChangedAfter || adjustedAfter)) findings.push(find("obligation_changed"))
+  }
+
+  // WAVE 159 Dec 23 (lane MN — Z20 / RA12): THE SETTLEMENT LEDGER IS PART OF THE RECONCILIATION. A commission paid through
+  // settlement (lib/commission/settlement-ledger.ts recordSettlementPayment) used to be invisible here: the reconciler read the
+  // earnings record and never the attested payments. Two findings, both freezing, neither excused by a zero-fee attestation
+  // (money that moved is never "explained" as a zero) and neither ever deriving a figure:
+  //   · settlement_unmatched — money recorded on the deal with NO commission record, or on a payment line the deal's current
+  //     settlement graph does not owe (the waterfall was recalculated or corrected after the money moved);
+  //   · settlement_amount_conflict — a line paid more than it owes, or the brokerage recorded paying out more than the commission
+  //     ledger's gross, beyond the same one-dollar tolerance the CDA comparison uses. Compared in integer cents.
+  // A closed deal with NEITHER a commission record NOR a settlement payment is commission_missing above, unchanged.
+  const carrying = settlementLinesWithMoney(f)
+  if (carrying.length > 0) {
+    const toleranceCents = COMMISSION_AGREEMENT_TOLERANCE_DOLLARS * 100
+    const unmatched = carrying.filter((e) => e.owedCents === null)
+    if (f.payables.length === 0 || unmatched.length > 0) {
+      findings.push(find("settlement_unmatched", f.payables.length === 0 ? "No commission record exists for it." : `(${unmatched.length} payment line${unmatched.length === 1 ? "" : "s"} not owed on this deal.)`))
+    }
+    const overpaid = carrying.filter((e) => e.owedCents !== null && e.netCents - e.owedCents > toleranceCents)
+    const ledgerGrossCents = Math.round(f.payables.reduce((sum, p) => sum + (recordedCommission(p.gross) ?? 0), 0) * 100)
+    const paidOutBeyondGross = f.payables.length > 0 && (f.settlement?.brokeragePaidOutCents ?? 0) - ledgerGrossCents > toleranceCents
+    if (overpaid.length > 0 || paidOutBeyondGross) findings.push(find("settlement_amount_conflict"))
   }
 
   const feeOwed = f.referralObligations.filter((r) => recordedCommission(r.feePct) !== null || recordedCommission(r.amount) !== null)

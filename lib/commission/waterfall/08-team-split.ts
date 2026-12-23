@@ -13,7 +13,7 @@ import {
   type TeamCapLedgerRead,
   type TeamCapStatus,
 } from '../team-lead-split'
-import { loadTeamTermsAsOf, memberInEffectOn } from '../agreement-terms'
+import { loadTeamTermsAsOf, memberInEffectOn, resolveTeamOfRecord } from '../agreement-terms'
 
 /**
  * Read the team's cap ledger row for THIS agent — the row whose anniversary
@@ -64,33 +64,35 @@ async function readTeamCapLedger(
   })
 }
 
+// ══ THE DEAL'S TEAM OF RECORD (wave 159 Dec 23, lane MN — QZ12 / QZ36, a wrong-payout risk) ═══════════════════════════════════
+// TOMBSTONE: the resolver that was written here (resolveTeamOfRecord — the commission record's stamp, the dated roster on the deal's
+// date, the deal's first calculation, agents.team_id only for a deal with no record; a hold, never a guess) MOVED to
+// lib/commission/agreement-terms.ts:521 (it now also reads the roster for a caller that has none) so the settlement graph's payout route reads the SAME resolver without importing a
+// waterfall stage (test:wave157-f "ONE CALCULATOR": the settlement modules import no waterfall stage). The team step calls it below.
+
 /**
  * Resolve the closing agent's team-lead override agreement (owner rule: a team
  * lead's commission agreement applies to the team's agents). Returns null when the
  * agent has no team, no effective agreement, no positive split, or the lead cannot
  * be resolved to an AGENTS id — in every such case the override is inert.
  *
- * ID-SPACE: transactions.agent_id (context.agentId) is an agents.id; agents.team_id
- * → teams.id; teams.team_lead_id is a USERS id, so it is resolved to the lead's
+ * ID-SPACE: transactions.agent_id (context.agentId) is an agents.id; the team is the
+ * DEAL'S TEAM OF RECORD (agreement-terms.ts resolveTeamOfRecord — wave 159 Dec 23, lane MN; it used to be
+ * agents.team_id read at calculation time) → teams.id; teams.team_lead_id is a USERS id, so it is resolved to the lead's
  * agents.id (agents.user_id → agents.id) so the pure math + the distribution FK
  * (commission_distributions.agent_id → agents.id) stay in one id-space.
  */
 async function resolveTeamLeadAgreement(
   supabase: ReturnType<typeof createServiceClient>,
   context: WaterfallContext,
+  teamId: string | null,
 ): Promise<TeamLeadAgreement | null> {
   // Every read below destructures AND checks `error`: supabase-js resolves a
   // failed query, so an unchecked read makes a refusal look like "this agent has
   // no team". A throw here is caught by the caller's best-effort catch and
   // reported — the override is simply not applied, which never charges the agent
-  // for a cut we could not prove was owed.
-  const { data: agentRow, error: agentRowError } = await supabase
-    .from('agents')
-    .select('team_id')
-    .eq('id', context.agentId)
-    .maybeSingle()
-  if (agentRowError) throw new Error(`[team-split] agents lookup failed: ${agentRowError.message}`)
-  const teamId = (agentRow as any)?.team_id as string | null
+  // for a cut we could not prove was owed. (The TEAM itself is no longer read here: an unresolvable team of record holds the
+  // calculation before this runs — resolveTeamOfRecord.)
   if (!teamId) return null
 
   const { data: team, error: teamError } = await supabase
@@ -99,6 +101,7 @@ async function resolveTeamLeadAgreement(
     // note on TeamLeadAgreement.
     .select('id, team_lead_id, team_split_type, team_split_percent, team_split_value, terms_effective_date, cap_amount')
     .eq('id', teamId)
+    .eq('brokerage_id', context.brokerageId)
     .maybeSingle()
   if (teamError) throw new Error(`[team-split] teams lookup failed: ${teamError.message}`)
   if (!team || !(team as any).team_lead_id) return null
@@ -202,7 +205,8 @@ async function resolveTeamLeadAgreement(
  * its cut of a team agent's net, sourced from the agent, paid to the lead.
  */
 export async function applyTeamSplit(
-  context: WaterfallContext
+  context: WaterfallContext,
+  mode: 'preview' | 'final' = 'final',
 ): Promise<WaterfallContext> {
   const supabase = createServiceClient()
 
@@ -219,7 +223,34 @@ export async function applyTeamSplit(
     throw new Error(`[team-split] Failed to fetch team members: ${error.message}`)
   }
   const memberAsOf = context.agreement?.asOf ?? new Date().toISOString().slice(0, 10)
-  const teamMembers = (memberRows ?? []).filter((m: any) => memberInEffectOn(m, memberAsOf))
+
+  // THE DEAL'S TEAM OF RECORD (wave 159 Dec 23, lane MN — QZ12). Resolved BEFORE anything is paid, and OUTSIDE the override's
+  // best-effort catch below: a hold must reach the engine, never be swallowed into "the agent keeps their full net".
+  const ofRecord = await resolveTeamOfRecord(supabase, context, memberAsOf, (memberRows ?? []) as Array<Record<string, any>>)
+  for (const f of ofRecord.findings) console.warn(`[team-split] ${context.transactionId}: ${f}`)
+  if (ofRecord.hold) {
+    if (mode === 'final') throw new Error(`[commission-engine:team-of-record] ${ofRecord.hold}`)
+    // A PREVIEW pays no team and says why — the agent's net is shown untouched, never a guessed team's cut.
+    return {
+      ...context,
+      agentFinalNetCents: context.agentNetCents,
+      companyObligations: [...(context.companyObligations ?? [])],
+      teamDistributions: [],
+      teamCapStatus: 'n/a',
+      teamAmountTowardsCap: 0,
+      teamCapTeamId: null,
+      teamOfRecord: { teamId: null, source: 'none', findings: ofRecord.findings },
+    }
+  }
+  const teamMembers = (memberRows ?? []).filter((m: any) => {
+    if (!memberInEffectOn(m, memberAsOf)) return false
+    // On a deal whose team is RECORDED, a member split is paid only from THAT team's rows — never another team's.
+    if (ofRecord.restrictMembers && m.team_id !== ofRecord.teamId) {
+      ofRecord.findings.push(`a member split on team ${m.team_id ?? '(none)'} was not paid: this deal belongs to ${ofRecord.teamId ? `team ${ofRecord.teamId}` : 'no team'}`)
+      return false
+    }
+    return true
+  })
 
   const teamDistributions: DistributionRecord[] = []
   const companyObligations: CompanyObligationRecord[] = [...(context.companyObligations ?? [])]
@@ -355,7 +386,7 @@ export async function applyTeamSplit(
   let teamCapTeamId: string | null = null
   let teamAgreementEvidence: WaterfallContext['teamAgreement'] = context.teamAgreement
   try {
-    const agreement = await resolveTeamLeadAgreement(supabase, context)
+    const agreement = await resolveTeamLeadAgreement(supabase, context, ofRecord.teamId)
     // Net available to the lead's cut is what remains after member deductions.
     const netForLead = context.agentNetCents - totalTeamDeductionCents
     const { leadCents, distribution } = resolveTeamLeadOverride(netForLead, context.agentId, agreement)
@@ -440,5 +471,6 @@ export async function applyTeamSplit(
     teamAmountTowardsCap,
     teamCapTeamId,
     teamAgreement: teamAgreementEvidence,
+    teamOfRecord: { teamId: ofRecord.teamId, source: ofRecord.source, findings: ofRecord.findings },
   }
 }

@@ -108,10 +108,16 @@ async function loadClosedDealCommissionFacts(svc: Svc, brokerageId: string, tran
   const { data: dealData, error: dealErr } = await svc.from("transactions").select(DEAL_COLUMNS).eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle()
   if (dealErr) { unreadable.push("the deal"); return { facts: empty, deal: null, ledgerRows: [] } }
   const deal = (dealData ?? null) as DealRow | null
-  if (!deal) return { facts: empty, deal: null, ledgerRows: [] }
-
   const pin = (t: string, cols: string) => svc.from(t).select(cols).eq("brokerage_id", brokerageId).eq("transaction_id", transactionId)
-  const [ac, calc, cda, refs, refLines, adj, att] = await Promise.all([
+  const SETTLEMENT_COLS = "id, edge_key, leg, payer_type, amount_cents, entry_type"
+  if (!deal) {
+    // WAVE 159 Dec 23 (lane MN — Z20): no deal of this brokerage — but a settlement payment may still name it (a payment that
+    // matches no deal). Read it, tenant-pinned and error-read, so the judge can raise it rather than call the deal "not closed".
+    const settlement = await readDealSettlementFacts(svc, brokerageId, transactionId, now, await pin(SETTLEMENT_PAYMENTS_TABLE, SETTLEMENT_COLS), unreadable)
+    return { facts: { ...empty, settlement }, deal: null, ledgerRows: [] }
+  }
+
+  const [ac, calc, cda, refs, refLines, adj, att, settled] = await Promise.all([
     pin("agent_commissions", "id, agent_id, side, status, gross_commission, agent_commission, net_to_agent, approved_at, paid_at, deposit_received_at, payment_initiated_at, payment_received_at, reconciled_at"),
     pin("commission_calculations", "id, engine_inputs, calculated_at").order("calculated_at", { ascending: false }).limit(1),
     pin("closing_disclosure_agreement", "id, agent_id, status, gross_commission, broker_approved_at, changes_requested_at, updated_at").order("updated_at", { ascending: false }).limit(1),
@@ -120,6 +126,8 @@ async function loadClosedDealCommissionFacts(svc: Svc, brokerageId: string, tran
     pin("commission_adjustments", "id, approval_status, approval_decided_at, is_active").eq("approval_status", "approved"),
     svc.from("agent_action_ledger").select("id, actor_user_id, detail, created_at").eq("brokerage_id", brokerageId).eq("action", COMMISSION_ZERO_FEE_ATTEST_ACTION)
       .eq("subject_id", transactionId).eq("status", "executed").order("created_at", { ascending: false }).limit(1),
+    // WAVE 159 Dec 23 (lane MN — Z20 / RA12): the attested settlement payments (append-only; reversals are negative rows).
+    pin(SETTLEMENT_PAYMENTS_TABLE, SETTLEMENT_COLS),
   ])
   if (ac.error) unreadable.push("the commission ledger")
   if (calc.error) unreadable.push("the commission calculation")
@@ -141,6 +149,7 @@ async function loadClosedDealCommissionFacts(svc: Svc, brokerageId: string, tran
   const cdaRow = ((cda.data ?? []) as Array<Record<string, any>>)[0]
   const attRow = ((att.data ?? []) as Array<{ id: string; actor_user_id: string | null; detail: any }>)[0]
   const zeroFee = attRow ? await verifyZeroFeeAttestation(svc, brokerageId, deal, payables.map((p) => p.agentId), attRow) : null
+  const settlement = await readDealSettlementFacts(svc, brokerageId, transactionId, now, settled, unreadable)
 
   const facts: ClosedDealCommissionFacts = {
     now, unreadable,
@@ -153,8 +162,52 @@ async function loadClosedDealCommissionFacts(svc: Svc, brokerageId: string, tran
     approvedAdjustments: ((adj.data ?? []) as Array<Record<string, any>>).filter((r) => r.is_active !== false).map((r) => ({ id: String(r.id), decidedAt: r.approval_decided_at ?? null })),
     zeroFee,
     zeroFeeUnreadable,
+    settlement,
   }
   return { facts, deal, ledgerRows }
+}
+
+/** The settlement ledger's own table (m1120) — the name lib/commission/settlement-ledger.ts writes. */
+const SETTLEMENT_PAYMENTS_TABLE = "commission_settlement_payments"
+const settlementTableAbsent = (e: { code?: string; message?: string } | null) =>
+  !!e && (e.code === "42P01" || e.code === "PGRST205" || /relation .* does not exist|schema cache/i.test(e.message ?? ""))
+
+/**
+ * WAVE 159 Dec 23 (lane MN — Z20 / RA12): THE RECONCILER READS THE SETTLEMENT LEDGER. The deal's attested payments (read above,
+ * tenant- and deal-pinned, error READ) are netted per payment line — integer cents, a reversal is its own negative row — and,
+ * when any line carries money, paired with what the deal's settlement graph says that line owes, read through ITS one reader
+ * (lib/commission/settlement-ledger.ts loadSettlementGraph — the same lines the payment doors judge, never a second derivation).
+ * A READER only: whether a pairing disagrees, and by how much is tolerated, is the pure judge's (commission-leak-policy.ts).
+ * A refused read is named in `unreadable` (the verdict fails CLOSED); only a ledger that is not in this database (m1120 not
+ * applied) reads as "no settlement facts", the same reading settlement-ledger.ts gives it.
+ */
+async function readDealSettlementFacts(
+  svc: Svc, brokerageId: string, transactionId: string, now: Date,
+  read: { data: unknown; error: { code?: string; message?: string } | null },
+  unreadable: string[],
+): Promise<ClosedDealCommissionFacts["settlement"]> {
+  if (read.error) {
+    if (settlementTableAbsent(read.error)) return null
+    unreadable.push("the settlement payments")
+    return null
+  }
+  const rows = (Array.isArray(read.data) ? read.data : []) as Array<{ edge_key?: string | null; leg?: string | null; payer_type?: string | null; amount_cents?: unknown }>
+  const net = new Map<string, number>()
+  let brokeragePaidOutCents = 0
+  for (const r of rows) {
+    const cents = Math.round(Number(r.amount_cents ?? 0))
+    if (!Number.isFinite(cents)) { unreadable.push("a settlement payment's amount"); return null }
+    const key = String(r.edge_key ?? "")
+    net.set(key, (net.get(key) ?? 0) + cents)
+    if (r.payer_type === "brokerage" || r.leg === "brokerage_to_payee" || r.leg === "brokerage_to_team") brokeragePaidOutCents += cents
+  }
+  const carrying = [...net.entries()].filter(([, c]) => c !== 0)
+  if (carrying.length === 0) return { edges: [], brokeragePaidOutCents }
+  const { loadSettlementGraph } = await import("@/lib/commission/settlement-ledger")
+  const g = await loadSettlementGraph(svc as never, { brokerageId, transactionId, today: ymd(now) })
+  if (!g.ok) { unreadable.push("the deal's settlement graph"); return null }
+  const owed = new Map(g.graph.edges.filter((e) => e.leg !== "settlement_to_brokerage").map((e): [string, number] => [e.key, e.amountCents]))
+  return { edges: carrying.map(([key, netCents]) => ({ key, netCents, owedCents: owed.has(key) ? (owed.get(key) as number) : null })), brokeragePaidOutCents }
 }
 
 /** The agents rows (agents.id) a user holds in the tenant. agents.id and users.id are DISJOINT (CLAUDE.md §3). */
@@ -376,9 +429,20 @@ async function ensureExceptionTask(svc: Svc, brokerageId: string, deal: DealRow,
 
 export async function reconcileClosedDealCommission(svc: Svc, input: ReconcileClosedDealInput): Promise<ClosedDealReconciliation> {
   const now = input.now ?? new Date()
-  const { facts, deal, verdict, payableStates } = await readDealCommission(svc, input.brokerageId, input.transactionId, now)
+  const { facts, deal: dealOfTenant, verdict, payableStates } = await readDealCommission(svc, input.brokerageId, input.transactionId, now)
   const result: ClosedDealReconciliation = { verdict, payableStates, receiptId: null, exceptionId: null, resolvedId: null, taskId: null, notified: 0, escalated: false, problems: [] }
-  if (verdict.verdict === "not_closed" || !deal) return result
+  if (verdict.verdict === "not_closed") return result
+  // WAVE 159 Dec 23 (lane MN — Z20): a settlement payment recorded against a deal this brokerage does not have is RAISED like any
+  // other exception (the ledger record, the finance alert, the freeze) — without a task, which needs the tenant's own deal row.
+  const paymentWithoutDeal = !dealOfTenant && verdict.verdict === "exception" && verdict.findings.some((x) => x.kind === "settlement_unmatched")
+  if (!dealOfTenant && !paymentWithoutDeal) return result
+  const deal: DealRow = dealOfTenant ?? {
+    id: input.transactionId, status: null, stage: null, close_date: null, agent_id: null, buyer_agent_id: null, seller_agent_id: null,
+    commission_percentage: null, commission_final_source: null, listing_id: null, buyer_contact_id: null, property_address: null,
+  }
+  const exceptionTask = (t: { title: string; description: string; dueDate: string; assignee: string | null }) => dealOfTenant
+    ? ensureExceptionTask(svc, input.brokerageId, deal, t)
+    : Promise.resolve({ id: null, created: false, reopened: false, dueDate: null, problem: "no deal of this brokerage carries the payment, so no task could be attached — the exception and its alert stand" })
 
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   const history = await readExceptionHistory(svc, input.brokerageId, input.transactionId)
@@ -450,7 +514,7 @@ export async function reconcileClosedDealCommission(svc: Svc, input: ReconcileCl
         reasonDetail: `${COMMISSION_EXCEPTION_LABEL}: ${verdict.findings.map((x) => x.kind).join(", ")}`.slice(0, 500), idempotencyKey: key, riskClass: "FINANCIAL", systemSource: "commission_reconciler",
         detail: { state: verdict.state, label: verdict.label, signature: verdict.signature, kinds: verdict.findings.map((x) => x.kind), findings: sentences, freeze: verdict.freeze, trigger: input.trigger, deadline, supersedes: history.openRaise?.id ?? null, amounts_written: false } },
       async () => {
-        const task = await ensureExceptionTask(svc, input.brokerageId, deal, taskText)
+        const task = await exceptionTask(taskText)
         if (task.problem) result.problems.push(task.problem)
         const body = `${sentences.join(" ")}${frozenWords} Resolve by ${deadline}.`
         const people = [...recipients.finance, ...recipients.compliance, ...recipients.coordinators, ...recipients.agents]
@@ -478,7 +542,7 @@ export async function reconcileClosedDealCommission(svc: Svc, input: ReconcileCl
   }
 
   // ── RETRY: the exception still stands — the task is re-opened if someone closed it, and an overdue task escalates ONCE. ──
-  const task = await ensureExceptionTask(svc, input.brokerageId, deal, taskText)
+  const task = await exceptionTask(taskText)
   if (task.problem) result.problems.push(task.problem)
   result.taskId = task.id
   const raiseId = result.exceptionId
@@ -699,6 +763,28 @@ export async function reapCommissionLeaks(
     }
   }
   const rows = [...found.values()].sort((a, b) => String(b.close_date ?? "").localeCompare(String(a.close_date ?? "")) || a.id.localeCompare(b.id))
+
+  // WAVE 159 Dec 23 (lane MN — Z20 / RA12): a SETTLEMENT PAYMENT names its deal, and the closed-deal scan above does not reach a
+  // deal that has not closed (or closed before the lookback). Every deal the tenant's recent settlement payments name is
+  // reconciled too, so a payment that matches no closed deal is raised, never invisible. Tenant-pinned, error READ: a refused
+  // read is said (the closed deals above still reconcile — each reads its own payments); an absent ledger (m1120) has no payments.
+  const settledDeals: string[] = []
+  {
+    const { data: payDeals, error: payErr } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).select("transaction_id")
+      .eq("brokerage_id", brokerageId).gte("recorded_at", lookbackIso).order("recorded_at", { ascending: false }).limit(pageSize * maxPages)
+    if (payErr && !settlementTableAbsent(payErr)) console.error(`[commission-leak-reaper] settlement payments unreadable for ${brokerageId}: ${payErr.message} — deals named only by a payment were not reconciled this run`)
+    for (const p of (payErr ? [] : (payDeals ?? [])) as Array<{ transaction_id: string | null }>) {
+      if (p.transaction_id && !found.has(p.transaction_id) && !settledDeals.includes(p.transaction_id)) settledDeals.push(p.transaction_id)
+    }
+  }
+  for (const transactionId of settledDeals) {
+    result.scanned++
+    const r = await reconcileClosedDealCommission(svc, { brokerageId, transactionId, trigger: "reaper", now })
+    if (r.verdict.verdict === "exception" && (r.notified > 0 || r.escalated)) result.escalated++
+    if (r.verdict.verdict === "reconciled" || r.verdict.verdict === "zero_fee_attested") result.reconciled = (result.reconciled ?? 0) + 1
+    if (r.resolvedId) result.resolved = (result.resolved ?? 0) + 1
+    for (const p of r.problems) console.error(`[commission-leak-reaper] ${transactionId}: ${p}`)
+  }
 
   for (const row of rows) {
     result.scanned++
