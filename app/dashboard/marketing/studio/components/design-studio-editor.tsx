@@ -58,7 +58,7 @@ type Opened = {
   id: string; revision: number; savedAt: string | null; versions: VersionRow[]; exports: Array<{ format: string; revision: number; sha256: string; at: string; byteSize: number }>
   approval: string; brand: DesignBrand; media: MediaItem[]; listings: DesignListingFacts[]; issues: Array<{ id: string; label: string }>
   /** ZT2: the bound listing's market reading and recent sales as the export reads them (null = nothing bound reads them). */
-  preview: { listingId: string; market: DesignBoundFacts["market"]; cma: DesignBoundFacts["cma"] } | null
+  preview: { listingId: string; market: DesignBoundFacts["market"]; cma: DesignBoundFacts["cma"]; marketSeries?: DesignBoundFacts["marketSeries"] } | null
   restoredFrom: { n: number; name: string; revision: number; at: string; byYou: boolean } | null
   lastMerge: { mode: "merge" | "keep_mine"; revision: number; theirsRevision: number; conflicts: number; at: string; byYou: boolean } | null
 }
@@ -573,7 +573,7 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
   // listing at open (a piece re-bound to another listing previews them blank until it is reopened, as the export would re-read)
   const facts = useMemo<DesignBoundFacts>(() => {
     const pv = opened?.preview && listing && opened.preview.listingId === listing.id ? opened.preview : null
-    return { issue, ...(pv ? { market: pv.market, cma: pv.cma } : {}) }
+    return { issue, ...(pv ? { market: pv.market, cma: pv.cma, marketSeries: pv.marketSeries ?? null } : {}) }
   }, [issue, listing, opened?.preview])
   const qaHtml = useMemo(() => (doc && brand ? printQaPanelHtml(doc, brand, { pageIndex, listing, facts }) : ""), [doc, brand, pageIndex, listing, facts])
   // The export verdict and the print-check pill read ONE count (printQaBlockerCount): "Ready to export" never sits above "N to fix".
@@ -1392,10 +1392,12 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
         </div>
       </PanelSection>
       <PanelSection title="Data visual">
-        <div className="rounded-lg border border-dashed border-white/15 p-3">
-          <p className="flex items-center gap-2 text-sm text-white/80"><ChartColumn className="h-4 w-4 text-white/50" aria-hidden />Market chart <span className="ml-auto rounded bg-vip-caution/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-vip-champagne">Held</span></p>
-          <p className="mt-1.5 text-xs leading-relaxed text-white/60">Not offered: the market reading a design binds to carries four dated figures for one ZIP, not a series. A chart is drawn only from a dated, sourced series — none reaches the studio yet, so none is invented.</p>
-        </div>
+        {/* Z03 (wave 159, lane MD): the market chart is a record-shaped field drawn ONLY from a dated, sourced series (the listing
+            ZIP's stored readings), held to marketSeriesVerdict before a bar is drawn — it replaced the held card that stood here. */}
+        <button type="button" onClick={() => addField("market.chart")} className="w-full rounded-lg border border-white/15 p-3 text-left hover:border-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-blue/60">
+          <span className="flex items-center gap-2 text-sm text-white/80"><ChartColumn className="h-4 w-4 text-white/50" aria-hidden />Market chart <span className="ml-auto rounded bg-vip-blue/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-200">Dated series</span></span>
+          <span className="mt-1.5 block text-xs leading-relaxed text-white/60">One bar per stored reading for the listing&apos;s ZIP, each with its date and its source. A reading with no date or a future date, or readings from two sources with no labels, are refused before anything is drawn — the chart then prints its held line and the export says why.</span>
+        </button>
       </PanelSection>
     </div>
   )

@@ -203,6 +203,9 @@ export const DESIGN_FIELDS = {
   "market.active_listings": "Active listings", "market.new_listings_30d": "New listings (30 days)",
   "market.median_asking_price": "Median asking price (homes listed for sale)", "market.avg_days_on_market": "Average days on market (listings)",
   "market.source": "Market source and date",
+  // Wave 159 (lane MD, Z03): the MARKET CHART — a record-shaped field (COMPOSITE_FIELDS) drawn only from a dated, sourced series
+  // (DesignMarketSeries, held to marketSeriesVerdict below): one bar per reading, each dated, the source under it — or its held line.
+  "market.chart": "Market chart: a dated, sourced series",
   // Round Z (lane ZT2): the two paragraphs a piece used to ask the agent to type — the listing's public description (the
   // listing record's public remarks, the words already approved for the MLS) and the agent's own bio (the agents row). Each
   // prints a HELD line composed only from facts on file when the record is empty (DESIGN_HELD_FIELDS), never a placeholder.
@@ -225,7 +228,7 @@ export type DesignFieldKey = keyof typeof DESIGN_FIELDS
 const isDesignFieldKey = (v: unknown): v is DesignFieldKey => typeof v === "string" && Object.prototype.hasOwnProperty.call(DESIGN_FIELDS, v)
 /** Fields a SOURCED reading fills. With no source they print BLANK and the export goes on (a figure is never invented, and an
  *  empty market reading is not a reason to stop a newsletter); every other field with no value refuses the export. */
-export const DESIGN_SOURCED_FIELDS: ReadonlySet<DesignFieldKey> = new Set(["market.active_listings", "market.new_listings_30d", "market.median_asking_price", "market.avg_days_on_market", "market.source", "cma.addresses", "cma.sold_dates", "cma.sale_prices", "cma.rooms", "cma.sales", "issue.event", "issue.spotlight"])
+export const DESIGN_SOURCED_FIELDS: ReadonlySet<DesignFieldKey> = new Set(["market.active_listings", "market.new_listings_30d", "market.median_asking_price", "market.avg_days_on_market", "market.source", "market.chart", "cma.addresses", "cma.sold_dates", "cma.sale_prices", "cma.rooms", "cma.sales", "issue.event", "issue.spotlight"])
 /** Paragraph fields (round Z, lane ZT2). With no words on the record they print a HELD line built only from facts on file (the
  *  beds, baths and size; the agent's name, brand and telephone) — an empty description never stops a flyer, and nothing is
  *  invented. With words, the paragraph is cut to the whole sentences its box holds (it never runs past the box). */
@@ -243,6 +246,9 @@ export interface DesignMarketFacts {
 export interface DesignBoundFacts {
   issue?: { id: string; label: string } | null
   market?: DesignMarketFacts | null
+  /** Wave 159 (lane MD, Z03) — the dated series the market chart draws (the store reads the listing ZIP's stored readings,
+   *  lib/market-reports/market-twin.ts loadMarketSeries). Absent / null = not bound or not read: the chart prints its held line. */
+  marketSeries?: DesignMarketSeries | null
   cma?: DesignCmaFacts | null
   /** ROUND 2 (ZT2) — the bound issue's EDITORIAL RECORD as lane ZN's newsletter writer stored it on newsletter_campaigns.content
    *  (section-planner.ts editorialFromStoredIssue): the verified event and listing spotlight it planned, and each module it HELD
@@ -253,6 +259,82 @@ export interface DesignBoundFacts {
     held: Array<{ module: string; label: string; sentence: string }>
   } | null
 }
+// ─── Z03 (wave 159, lane MD) — THE MARKET CHART'S DATED-SERIES CONTRACT ─────────────────────────────────────────────────────────
+// WHY. The studio's market reading is four figures for ONE day, so a chart had nothing honest to draw and the editor HELD it. A chart
+// is a claim about change over time, so every bar must say WHEN it was read and WHERE it came from. The contract below is checked
+// BEFORE a single bar is composed (marketChartLayers runs it first): a series it refuses draws no bar — the chart prints its held
+// line and the export says why. The newsletter's chart follows the same rule for one window (lib/kernel/newsletter/assemble.ts
+// pulseChart: no sourced axis, no chart); this is the dated-series form of it.
+/** One reading of a market series: its value, the calendar day it is AS OF, where it came from, and — when the series mixes
+ *  sources — the short label a reader matches to the source line. */
+export interface DesignSeriesPoint { asOf: string; value: number; source: string; sourceLabel?: string | null }
+/** A dated, sourced series for ONE ZIP and ONE measure (the twin's own label, so a listing figure is never printed as a sale). */
+export interface DesignMarketSeries {
+  zip: string
+  label: string
+  unit: "count" | "usd" | "days"
+  /** The day the server read the series (YYYY-MM-DD). A reading dated after it cannot exist. */
+  readAt?: string | null
+  points: DesignSeriesPoint[]
+}
+export const MARKET_SERIES_LIMITS = { minPoints: 2, maxPoints: 24 } as const
+export type MarketSeriesVerdict =
+  | { ok: true; points: DesignSeriesPoint[]; sources: Array<{ source: string; label: string | null }>; attribution: string }
+  | { ok: false; refused: string[] }
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
+/** A real calendar day (2026-02-30 is not one), or null. */
+function calendarDay(v: unknown): string | null {
+  if (typeof v !== "string" || !ISO_DAY.test(v)) return null
+  const t = Date.parse(`${v}T00:00:00Z`)
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v ? v : null
+}
+/** PURE — THE CONTRACT. A series is drawn only when every point carries a real as-of day that is not after today (nor after the
+ *  day it was read), a value and a source; the days run forward, one reading per day; and a series that MIXES sources labels every
+ *  point, so a reader can tell them apart. Anything less is refused with every reason — never drawn, never repaired. */
+export function marketSeriesVerdict(series: DesignMarketSeries | null | undefined, now: Date = new Date()): MarketSeriesVerdict {
+  if (!series || !Array.isArray(series.points)) return { ok: false, refused: ["no dated series is on file"] }
+  const refused: string[] = []
+  const pts = series.points
+  if (typeof series.label !== "string" || !series.label.trim()) refused.push("the series names no measure")
+  if (!["count", "usd", "days"].includes(series.unit)) refused.push("the series names no unit")
+  if (pts.length < MARKET_SERIES_LIMITS.minPoints) refused.push(`a chart needs at least ${MARKET_SERIES_LIMITS.minPoints} dated readings (this series has ${pts.length})`)
+  if (pts.length > MARKET_SERIES_LIMITS.maxPoints) refused.push(`a chart draws at most ${MARKET_SERIES_LIMITS.maxPoints} readings (this series has ${pts.length})`)
+  const read = calendarDay(series.readAt)
+  const today = now.toISOString().slice(0, 10)
+  const ceiling = read && read < today ? read : today
+  let prev: string | null = null
+  pts.forEach((p, i) => {
+    const n = i + 1
+    const raw = p?.asOf
+    const day = calendarDay(raw)
+    if (raw == null || (typeof raw === "string" && !raw.trim())) refused.push(`reading ${n} has no as-of date`)
+    else if (!day) refused.push(`reading ${n}'s as-of date (${String(raw).slice(0, 24)}) is not a calendar day`)
+    else if (day > ceiling) refused.push(`reading ${n} is dated ${day}, after ${ceiling === read ? `the day the series was read (${read})` : `today (${today})`} — a reading cannot come from the future`)
+    else if (prev && day <= prev) refused.push(`reading ${n} (${day}) is not after the reading before it (${prev}) — a series runs forward, one reading per day`)
+    if (day) prev = day
+    if (typeof p?.value !== "number" || !Number.isFinite(p.value) || p.value < 0) refused.push(`reading ${n} has no value`)
+    if (typeof p?.source !== "string" || !p.source.trim()) refused.push(`reading ${n} names no source`)
+  })
+  const distinct = [...new Set(pts.map((p) => (typeof p?.source === "string" ? p.source.trim() : "")).filter(Boolean))]
+  if (distinct.length > 1) {
+    const unlabeled = pts.flatMap((p, i) => (typeof p?.sourceLabel === "string" && p.sourceLabel.trim() ? [] : [i + 1]))
+    if (unlabeled.length) refused.push(`the series mixes ${distinct.length} sources (${distinct.join("; ")}) and reading(s) ${unlabeled.join(", ")} carry no source label — a reader could not tell them apart`)
+    const labelsOf = new Map<string, Set<string>>()
+    for (const p of pts) if (typeof p?.sourceLabel === "string" && p.sourceLabel.trim() && typeof p.source === "string") (labelsOf.get(p.sourceLabel.trim()) ?? labelsOf.set(p.sourceLabel.trim(), new Set()).get(p.sourceLabel.trim())!).add(p.source.trim())
+    const shared = [...labelsOf].filter(([, srcs]) => srcs.size > 1).map(([lab]) => lab)
+    if (shared.length) refused.push(`the label(s) ${shared.join(", ")} name more than one source`)
+  }
+  if (refused.length) return { ok: false, refused }
+  const sources = distinct.map((source) => ({ source, label: distinct.length > 1 ? String(pts.find((p) => p.source.trim() === source)!.sourceLabel).trim() : null }))
+  const first = pts[0].asOf, last = pts[pts.length - 1].asOf
+  const attribution = distinct.length === 1
+    ? `Source: ${distinct[0]}, ZIP ${series.zip}, readings dated ${first} to ${last}.`
+    : `Sources: ${sources.map((x) => `${x.label} = ${x.source}`).join("; ")}. ZIP ${series.zip}, readings dated ${first} to ${last}.`
+  return { ok: true, points: pts.map((p) => ({ ...p, source: p.source.trim(), sourceLabel: distinct.length > 1 ? String(p.sourceLabel).trim() : null })), sources, attribution }
+}
+/** The line a reader sees where the chart is held (the reasons go to the person exporting, not onto the piece). */
+export const MARKET_CHART_HELD_LINE = "A market chart appears here once dated, sourced readings for this ZIP are on file."
+
 /** The bound listing's newest analysis, as its recent-sales table prints it (lane ZT2; read by the store at export): its date, the
  *  attribution line of every source represented, and at most five SOLD comparables — each with a sale price, a sale date and a
  *  recorded source, formatted. A comparable missing any of the three is not here. */
@@ -695,6 +777,7 @@ export function resolveField(field: DesignFieldKey, brand: DesignBrand, listing:
     case "market.avg_days_on_market": return v(m?.figures.avg_days_on_market)
     // The source line exists only when the reading carried at least one figure — a source under four blanks would vouch for nothing.
     case "market.source": return m && Object.values(m.figures).some((x) => v(x)) && v(m.source) && v(m.asOf) ? `Source: ${m.source}, ZIP ${m.zip}, as of ${m.asOf}.` : null
+    case "market.chart": { const vd = marketSeriesVerdict(facts?.marketSeries ?? null); return vd.ok ? `${facts!.marketSeries!.label}: ${vd.points.map((p) => `${p.asOf} ${seriesValue(p.value, facts!.marketSeries!.unit)}`).join(" · ")}. ${vd.attribution}` : null }
     case "cma.addresses": return cmaColumn(facts, (c) => c.address)
     case "cma.sold_dates": return cmaColumn(facts, (c) => c.sold)
     case "cma.sale_prices": return cmaColumn(facts, (c) => c.price)
@@ -804,7 +887,7 @@ export function fieldShown(l: Pick<FieldLayer, "field" | "prefix" | "fontSize" |
 // recorded price; the issue's verified event card or listing card — or ONE designed held state. expandDesignLayers is the one
 // expansion, read by pageSvg (the editor and the PNG), the store's PDF and the print check, so the three cannot disagree. Nothing is
 // computed beyond order and position: no median, no average, no estimate, and no figure for the seller's own home.
-const COMPOSITE_FIELDS: ReadonlySet<DesignFieldKey> = new Set(["cma.sales", "issue.event", "issue.spotlight"])
+const COMPOSITE_FIELDS: ReadonlySet<DesignFieldKey> = new Set(["cma.sales", "issue.event", "issue.spotlight", "market.chart"])
 const isComposite = (l: DesignLayer): l is FieldLayer => !!l && l.kind === "field" && COMPOSITE_FIELDS.has(l.field)
 
 /** PURE — a page's layers with every visible record-shaped field drawn as the plain layers it prints (their ids are `<layer
@@ -814,7 +897,7 @@ export function expandDesignLayers(layers: readonly DesignLayer[], brand: Design
   if (!layers.some((l) => isComposite(l) && !l.hidden)) return layers as DesignLayer[]
   // no part is set smaller than the print check allows on the piece (6 pt on paper, 14 px on a screen)
   const floor = print ? PRINT_TEXT_MIN_PT : SCREEN_TEXT_MIN_PX
-  return layers.flatMap((l) => (isComposite(l) && !l.hidden ? (l.field === "cma.sales" ? cmaSalesLayers(l, facts, floor) : l.field === "issue.event" ? issueEventLayers(l, facts, floor) : issueSpotlightLayers(l, brand, listing, facts, floor)) : [l]))
+  return layers.flatMap((l) => (isComposite(l) && !l.hidden ? (l.field === "cma.sales" ? cmaSalesLayers(l, facts, floor) : l.field === "market.chart" ? marketChartLayers(l, facts, floor) : l.field === "issue.event" ? issueEventLayers(l, facts, floor) : issueSpotlightLayers(l, brand, listing, facts, floor)) : [l]))
 }
 /** The plain parts of one record-shaped layer: a text part's height is the lines it takes in its width (it never overflows). */
 function partsOf(l: FieldLayer, floor: number) {
@@ -851,6 +934,43 @@ function heldNoteLayers(l: FieldLayer, sentence: string, floor: number): DesignL
   const body = t("held line", fitSentences(sentence, Math.max(floor, FS * 0.95), l.w, room, 1.35), l.x, 0, l.w, FS * 0.95, { color: "muted", lineHeight: 1.35 })
   const y0 = l.y + Math.max(0, (l.h - (tag.h + gap + body.h)) / 2)
   return [{ ...tag, y: y0 }, { ...body, y: y0 + tag.h + gap }]
+}
+/** A series value as the chart prints it (whole days, whole dollars, whole counts). */
+function seriesValue(v: number, unit: DesignMarketSeries["unit"]): string {
+  const r = Math.round(v).toLocaleString("en-US")
+  return unit === "usd" ? `$${r}` : unit === "days" ? `${r} days` : r
+}
+const SERIES_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+/** THE MARKET CHART (Z03) — the CONTRACT runs first (marketSeriesVerdict): a refused series composes NO bar and prints the held
+ *  line. A series it passes draws its measure, one bar per reading scaled to the largest, each bar's value above it and its as-of
+ *  day (and source label, when the series mixes sources) under it, and the source line at the foot. */
+function marketChartLayers(l: FieldLayer, facts: DesignBoundFacts | null, floor: number): DesignLayer[] {
+  const series = facts?.marketSeries ?? null
+  const vd = marketSeriesVerdict(series)
+  if (!vd.ok || !series) return heldNoteLayers(l, MARKET_CHART_HELD_LINE, floor)
+  const { t, s } = partsOf(l, floor)
+  const FS = l.fontSize, x = l.x, w = l.w, n = vd.points.length
+  const head = t("measure", oneLine(series.label, FS * 0.72, w), x, l.y, w, FS * 0.72, { bold: true, caps: true, color: "muted" })
+  const src = t("source", vd.attribution, x, 0, w, FS * 0.68, { color: "muted", lineHeight: 1.3 })
+  const monthsDistinct = new Set(vd.points.map((p) => p.asOf.slice(0, 7))).size === n
+  const dayLabel = (d: string) => (monthsDistinct ? `${SERIES_MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : `${SERIES_MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`)
+  const gap = Math.max(4, Math.min(FS * 0.8, w / (n * 5))), bw = (w - gap * (n - 1)) / n
+  const valFs = Math.max(floor, Math.min(FS * 0.8, bw / 4)), dayFs = Math.max(floor, Math.min(FS * 0.68, bw / 4.5))
+  const top = l.y + head.h + FS * 0.6 + valFs * 1.4
+  const foot = l.y + l.h - src.h - FS * 0.5 - dayFs * (series && vd.sources.length > 1 ? 2.6 : 1.4)
+  const barH = Math.max(FS, foot - top), max = Math.max(...vd.points.map((p) => p.value), 1)
+  const out: DesignLayer[] = [head, s("baseline", "rect", x, foot, w, 1.5, "muted", { opacity: 0.5 })]
+  vd.points.forEach((p, i) => {
+    const bx = x + i * (bw + gap), h = Math.max(2, (p.value / max) * barH), by = foot - h
+    out.push(
+      s(`bar ${i + 1}`, "rect", bx, by, bw, h, i === n - 1 ? "brand:primary" : "brand:accent", { radius: Math.min(6, bw / 6) }),
+      t(`value ${i + 1}`, oneLine(seriesValue(p.value, series.unit), valFs, bw), bx, by - valFs * 1.35, bw, valFs, { bold: true, align: "center" }),
+      t(`as of ${i + 1}`, oneLine(dayLabel(p.asOf), dayFs, bw), bx, foot + dayFs * 0.4, bw, dayFs, { color: "muted", align: "center" }),
+      ...(p.sourceLabel ? [t(`source label ${i + 1}`, oneLine(p.sourceLabel, dayFs, bw), bx, foot + dayFs * 1.6, bw, dayFs, { color: "muted", align: "center", bold: true })] : []),
+    )
+  })
+  out.push({ ...src, y: l.y + l.h - src.h })
+  return out
 }
 /** The sentence lane ZN's writer stored for a held module, else the studio's own held sentence for the section. */
 const heldFor = (facts: DesignBoundFacts | null, module: string, fallback: string) => {

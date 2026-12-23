@@ -952,3 +952,57 @@ export async function artifactChannelVariantsFor(
     }),
   }
 }
+
+// ─── THE SOCIAL VARIANT of one approved artifact (wave 159 Dec 23, lane MD — Z17 / QZ26, non-video) ──────────────────────────
+// The four variants above go to ONE recipient. A post goes to everyone, so it is planned on its own: only a released,
+// public-marketing file; its preview image (the PNG card pinned to these bytes) is the picture; its QR short link (the
+// qr_codes row, read here, active, on this origin) is the link where the full file lives — never the per-recipient door link;
+// and the caption carries the brokerage's name, its license line and the Equal Housing Opportunity line. The ONE rule is
+// lib/video/media-variant-contract.ts planNonVideoSocialVariant (the same rule an image or a carousel is planned by). It is an
+// EXPORT HANDOFF: the preview is handed to the person posting through the document door (a short-lived grant, never a raw
+// storage URL); nothing here posts. Tenant-pinned; every refused read is said; a PERSON asking needs the send authority first.
+export async function artifactSocialVariantFor(
+  svc: Db,
+  a: { brokerageId: string; documentId: string; origin: string; sealer: import("@/lib/storage/signed-doc-url").ShareGrantSealer | null; purpose?: "client_presentation" | "lead_magnet" | "market_report" | "book"; now?: Date; caption?: string | null; actor?: { userId: string; userType: string | null } | null; authorize?: ArtifactAuthorizer },
+): Promise<{ ok: true; variant: import("@/lib/video/media-variant-contract").NonVideoSocialVariant } | { ok: false; reason: string; refused: string[] }> {
+  const no = (reason: string, refused: string[] = [reason]) => ({ ok: false as const, reason, refused })
+  const { data: doc, error: dErr } = await svc.from("generated_documents").select("id, brokerage_id, contact_id, metadata").eq("id", a.documentId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (dErr) return no(`the document could not be read (${dErr.message})`)
+  const rec = ((doc as { metadata?: { artifact?: ArtifactRecord } } | null)?.metadata?.artifact ?? null) as ArtifactRecord | null
+  if (!doc || !rec) return no("no artifact with that id in this workspace")
+  if (a.actor) {
+    const who = await (a.authorize ?? authorizeArtifactActor)(svc, { brokerageId: a.brokerageId, actorUserId: a.actor.userId, actorUserType: a.actor.userType, principalUserId: rec.principal_user_id, contactId: null, purpose: "send", kind: ARTIFACT_GRANT_KIND[rec.kind] ?? "presentation", now: a.now })
+    if (!who.ok) return no(who.reason)
+  }
+  const st = artifactStateOf(rec)
+  const released = (st.state === "approved" || st.state === "delivered") && !st.superseded && !isPrivateMeetingCopy(rec)
+  const { data: b, error: bErr } = await svc.from("brokerages").select("name, license_number, license_state").eq("id", a.brokerageId).maybeSingle()
+  if (bErr || !b) return no(`the brokerage's legal lines could not be read (${bErr?.message ?? "no row"})`)
+  const brk = b as { name: string | null; license_number: string | null; license_state: string | null }
+  // THE SHORT LINK READ BACK — the record names a QR code; the row says whether it still resolves (tenant-pinned, read, never assumed).
+  let shortLink: import("@/lib/video/media-variant-contract").ShortLinkFacts | null = null
+  if (rec.qr?.qr_code_id) {
+    const { data: q, error: qErr } = await svc.from("qr_codes").select("id, slug, is_active, retired_at, target_url").eq("id", rec.qr.qr_code_id).eq("brokerage_id", a.brokerageId).maybeSingle()
+    if (qErr) return no(`the file's short link could not be read (${qErr.message})`)
+    const row = q as { slug?: string | null; is_active?: boolean | null; retired_at?: string | null; target_url?: string | null } | null
+    if (row?.slug) shortLink = { slug: row.slug, scanUrl: rec.qr.scan_url, targetUrl: row.target_url ?? null, active: row.is_active !== false && !row.retired_at && row.slug === rec.qr.slug }
+  }
+  // THE PREVIEW (the PNG card the producer wrote beside these bytes), handed to the person posting through the door.
+  const facts = (rec.detail?.thumbnail ?? null) as { ref?: unknown; of_sha256?: unknown; width?: unknown; height?: unknown } | null
+  const thumbRef = typeof rec.detail?.thumbnail_ref === "string" ? (rec.detail.thumbnail_ref as string) : null
+  let preview: import("@/lib/video/media-variant-contract").NonVideoArtifact["preview"] = null
+  if (thumbRef && a.sealer) {
+    const { mintDocumentShareGrant, documentShareUrl } = await import("@/lib/storage/signed-doc-url")
+    const g = mintDocumentShareGrant(a.sealer, { ref: thumbRef, purpose: a.purpose ?? (rec.kind === "book_edition" ? "book" : "market_report"), brokerageId: a.brokerageId, rowId: a.documentId, now: a.now })
+    const url = g.ok ? documentShareUrl(thumbRef, g.grant, a.origin) : null
+    if (url) preview = { url, mime: /\.png$/i.test(thumbRef) ? "image/png" : null, width: Number(facts?.width) || null, height: Number(facts?.height) || null, ofSha256: typeof facts?.of_sha256 === "string" ? facts.of_sha256 : null }
+  }
+  const { planNonVideoSocialVariant } = await import("@/lib/video/media-variant-contract")
+  const plan = planNonVideoSocialVariant({
+    artifact: { kind: "pdf", title: rec.title, privacyClass: rec.privacy_class, released, media: [{ url: String(rec.storage?.ref ?? ""), mime: "application/pdf" }], preview, sha256: rec.sha256 },
+    origin: a.origin, shortLink, caption: a.caption ?? null,
+    legal: { brokerageName: brk.name ?? null, licenseLine: brk.license_number ? `License #${brk.license_number}${brk.license_state ? ` (${brk.license_state})` : ""}` : null },
+  })
+  if (!plan.ok) return no(plan.refused.join("; "), released ? plan.refused : [`not released — ${st.reason}`, ...plan.refused.filter((r) => !/not released/.test(r))])
+  return { ok: true, variant: plan.variant }
+}

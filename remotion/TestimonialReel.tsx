@@ -47,6 +47,7 @@ import { CaptionLayer } from "./components/CaptionLayer"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaDisclosureStyle } from "../lib/video/cinema-finish"
 import { AdPlacementChrome, HookHeadline } from "./components/AdPlacementChrome"
+import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export interface TestimonialReelProps {
   /** The testimonial quote — 12-40 words. The composition truncates
@@ -99,6 +100,8 @@ export interface TestimonialReelProps {
   hook?:           string | null
   /** WAVE 159 (lane ZV) — an ad placement id (AD_PLACEMENTS). Present → re-framed + identity line. */
   placement?:      string | null
+  /** Who fronts the video and the line it must carry (lib/video/video-staging.ts) — BURNED into the frame (lane MD, Z17/QZ26). */
+  presenter?:     { mode?: string | null; disclosure?: string | null } | null
 }
 
 /** The cover chip's words: a rating claim only when the review carries that rating. */
@@ -137,7 +140,7 @@ const StarRow: React.FC<{ stars: number; accentColor: string }> = ({ stars, acce
 export const TestimonialReel: React.FC<TestimonialReelProps> = ({
   quote, clientName, clientRole, closingLabel, stars, ctaLabel,
   agentName, avatarVideoUrl, agentPhotoUrl, voiceoverUrl, contextCues, brand,
-  qrCodeDataUrl, qrCaption, mlsClean, captionsCues, captionScript, hook, placement,
+  qrCodeDataUrl, qrCaption, mlsClean, captionsCues, captionScript, hook, placement, presenter,
 }) => {
   const frame    = useCurrentFrame()
   const showEho  = brand.showEhoMark ?? true
@@ -316,9 +319,10 @@ export const TestimonialReel: React.FC<TestimonialReelProps> = ({
         <AbsoluteFill />
       </Sequence>
 
-      {/* THE AD IDENTITY LINE (lane ZV) — only when a placement is named; hidden on the end card. */}
+      {/* THE AD IDENTITY LINE (lane ZV) — only when a placement is named; hidden on the end card. THE PRESENTER'S DISCLOSURE
+          (lane MD) rides the same layer on every frame before the end card, placement or not. */}
       <AdPlacementChrome placement={placement} brokerageName={brand.brokerageName} showEhoMark={showEho}
-        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} />
+        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} presenterDisclosure={presenterDisclosureOf({ presenter })} />
 
       {/* NO CAPTION OVER BRANDING/CTA (wave 61, mirrors JustListedReel.tsx) —
           the COVER tile is a silent 2s brand intro; clip before the CTA tile

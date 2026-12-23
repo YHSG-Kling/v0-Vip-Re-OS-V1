@@ -28,7 +28,7 @@ import {
 import { loadDidSdk, loadedDidSdk, type DidPresenterType } from "@/lib/did/agent-presenter"
 // The marker builders sit beside the regexes the custom-LLM route parses with —
 // one grammar (lib/did/context-markers.ts), so the widget cannot drift from it.
-import { contactMarker, embedSessionMarker, platformLiveSessionMarker } from "@/lib/did/context-markers"
+import { contactMarker, embedSessionMarker, platformLiveSessionMarker, watchLiveSession, liveSessionEndedMessage } from "@/lib/did/context-markers"
 import { SimliFaceSession } from "@/app/components/features/ai-avatar-chat/SimliFaceSession"
 import { ProspectChat } from "@/app/get-started/prospect-chat"
 import { splitDemoClipToken, splitDemoStillToken } from "@/lib/platform/product-demo"
@@ -154,6 +154,8 @@ export function EmbedWidget(props: Props) {
   // `[]` deps, before boot() resolves — a ref reads fresh, state in that
   // closure would not).
   const simliSessionRef = useRef(false)
+  // Z16 (lane MD): the D-ID session's metering row, as state, so the status watch below starts once the boot knows it.
+  const [didLiveSessionId, setDidLiveSessionId] = useState<string | null>(null)
   const [messages, setMessages] = useState<DisplayMessage[]>(
     welcomeMessage ? [{ role: "agent", text: welcomeMessage }] : [],
   )
@@ -211,6 +213,7 @@ export function EmbedWidget(props: Props) {
         const { didAgentId, clientKey, sessionId, presenterType, liveSessionId } = data
         sessionIdRef.current = sessionId
         liveSessionIdRef.current = liveSessionId ?? null
+        if (!cancelled) setDidLiveSessionId(liveSessionId ?? null)
 
         // WHAT THIS VISITOR CAN ACTUALLY DO. The broker's enabled_modes says what
         // was turned on; the minted presenter family says what can run. A mode
@@ -348,6 +351,30 @@ export function EmbedWidget(props: Props) {
     }, 2 * 60 * 1000)
     return () => clearInterval(id)
   }, [])
+
+  // ── Z16 (wave 159 Dec 23, lane MD): THE SESSION WAS ENDED SERVER-SIDE — the person withdrew their face or voice
+  // (lib/did/live-session-metering.ts tearDownLikenessSessions). The D-ID stream runs browser ↔ D-ID, so the face leaves this
+  // public page only when the widget lets it go: the heartbeat door answers the ended signal to a status probe
+  // (lib/did/context-markers.ts watchLiveSession), and the widget disconnects NOW — the D-ID manager, the video, the microphone —
+  // and says why. The Simli leg runs its own watch (SimliFaceSession).
+  useEffect(() => {
+    if (!didLiveSessionId || simliSession) return
+    return watchLiveSession({
+      url: "/api/embed/session/heartbeat",
+      body: { liveSessionId: didLiveSessionId },
+      onEnded: (reason) => {
+        reportLiveUsage()
+        micStreamRef.current?.getTracks().forEach((t) => t.stop())
+        micStreamRef.current = null
+        managerRef.current?.disconnect().catch(() => {})
+        managerRef.current = null
+        if (videoRef.current) videoRef.current.srcObject = null
+        setMode("text")
+        setBootError(liveSessionEndedMessage(reason))
+      },
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [didLiveSessionId, simliSession])
 
   // ── Microphone ───────────────────────────────────────────────────────────
   // Released explicitly. A public widget that keeps a visitor's mic open after

@@ -395,6 +395,59 @@ async function main() {
     check(`Z15 POSITIVE · the live paths leave distinct receipts (${[...paths].join(", ")})`, paths.has("live_avatar_did_agent") && paths.has("live_avatar_simli"))
   }
 
+  // ═══ Z15 PLAN-EXACT (wave 159 Dec 23, lane MD) — each booking door books EXACTLY the receipts lib/did/speech-route.ts
+  // speechReceiptPlan names for its path and its own action (computed here independently of the door), and a refused door books
+  // none. The checks above prove the plan is STAMPED; these hold the booked rows to it. Evidence tier: code-simulated.
+  section("§D+ Z15 PLAN-EXACT · each avatar booking door books exactly its plan's receipts for its action; a refusal books none")
+  {
+    const sp = await load("lib/did/speech-route.ts")
+    const bookedSince = (db: MemClient, n0: number): string[] => (db.tables.vendor_usage_tracking ?? []).slice(n0).map((r) => `${r.request_metadata?.action}:${r.vendor_name}`).sort()
+    const planFor = (path: string, a: Record<string, unknown>, action: string): string[] =>
+      (sp.speechReceiptPlan(path, a).receipts as Array<{ action: string; vendor: string }>).filter((r) => r.action === action).map((r) => `${r.action}:${r.vendor}`).sort()
+    const same = (a: string[], b: string[]) => a.join("|") === b.join("|")
+    const rows = (db: MemClient) => (db.tables.vendor_usage_tracking ?? []).length
+    check("Z15 PLAN-EXACT POSITIVE CONTROL · the booked-set reader turns a vendor row into its action:vendor and the comparison tells two sets apart",
+      bookedSince({ tables: { vendor_usage_tracking: [{ vendor_name: "did", request_metadata: { action: "video.did.render" } }] } } as unknown as MemClient, 0).join() === "video.did.render:did" && !same(["a:x"], ["a:x", "a:y"]))
+    if (!fn(sp, "speechReceiptPlan") || !fn(did, "generateVideo") || !fn(live, "bookLiveAgentSpokenReply") || !fn(simli, "mintSimliSessionToken")) check("Z15 PLAN-EXACT the plan and the booking doors load", false)
+    else {
+      let db = reset(avatarWorld({ uses: both }, false, pvcVersion))
+      let n0 = rows(db)
+      const p = await gen({ idempotencyKey: "md:personal" })
+      const pBooked = bookedSince(db, n0), pPlan = planFor("did_personal_video", { ownVoice: true }, "video.did.render")
+      check("Z15 PLAN-EXACT POSITIVE · a PERSONAL video in the clone books exactly its plan (video.did.render on did AND on elevenlabs) — no more, no less",
+        !!p.r?.videoId && pPlan.length === 2 && same(pBooked, pPlan), { booked: pBooked, plan: pPlan, threw: p.threw })
+      n0 = rows(db)
+      const c = await gen({ idempotencyKey: "md:chapter", voiceUse: "presentation_clips" })
+      const cBooked = bookedSince(db, n0), cPlan = planFor("slide_narrated_chapter", { ownVoice: true, avatar: true }, "video.did.render")
+      check("Z15 PLAN-EXACT POSITIVE · a PRESENTATION CHAPTER with the avatar books exactly its plan (the avatar carries the voice: one render, one voice row)",
+        !!c.r?.videoId && cPlan.length === 2 && same(cBooked, cPlan), { booked: cBooked, plan: cPlan, threw: c.threw })
+      db = reset(avatarWorld({ uses: both }, false, pvcVersion)); n0 = rows(db)
+      const s = await gen({ idempotencyKey: "md:stock", voiceId: RACHEL, voiceUse: "presentation_clips" })
+      const sBooked = bookedSince(db, n0), sPlan = planFor("slide_narrated_chapter", { ownVoice: false, avatar: true }, "video.did.render")
+      check("Z15 PLAN-EXACT POSITIVE · a STOCK-voice chapter books exactly its plan — the render only, no voice row",
+        !!s.r?.videoId && same(sBooked, sPlan) && same(sPlan, ["video.did.render:did"]), { booked: sBooked, plan: sPlan })
+      db = reset(avatarWorld({ uses: both, revoked: true }, false, pvcVersion)); n0 = rows(db)
+      const rf = await gen({ idempotencyKey: "md:refused", voiceUse: "presentation_clips" })
+      check("Z15 PLAN-EXACT NEGATIVE · a REFUSED render (the face grant withdrawn) books NOTHING — not the render, not the voice",
+        rf.r?.status === "error" && bookedSince(db, n0).length === 0, { booked: bookedSince(db, n0), r: rf.r })
+      db = reset(avatarWorld({ uses: both }, false, pvcVersion)); n0 = rows(db)
+      const t = await drive(() => live.bookLiveAgentSpokenReply({ brokerageId: T1, text: "The market near you is steady this month.", voiceId: "clone-ada", idempotencyKey: "md:turn", surface: "tenant" }))
+      const tBooked = bookedSince(db, n0), tPlan = planFor("live_avatar_did_agent", { ownVoice: true }, "voice.live_agent.speak")
+      check("Z15 PLAN-EXACT POSITIVE · a live D-ID turn in the clone books exactly its plan (voice.live_agent.speak on elevenlabs, once)",
+        t.r?.booked === true && tPlan.length === 1 && same(tBooked, tPlan), { booked: tBooked, plan: tPlan })
+      n0 = rows(db)
+      const b = await drive(() => live.bookLiveAgentSpokenReply({ brokerageId: T1, text: "The market near you is steady this month.", voiceId: "clone-ada", idempotencyKey: "md:turn-backup", surface: "tenant", path: "live_avatar_simli" }))
+      const bPlan = planFor("live_avatar_simli", { ownVoice: true }, "voice.live_agent.speak")
+      check("Z15 PLAN-EXACT NEGATIVE · on the BACKUP FACE the live-agent door books exactly its plan for its action — nothing",
+        b.r?.booked === false && bPlan.length === 0 && bookedSince(db, n0).length === 0, { booked: bookedSince(db, n0), plan: bPlan })
+      n0 = rows(db)
+      const m = await drive(() => simli.mintSimliSessionToken({ faceId: "face-md", maxSessionLength: 1800, maxIdleTime: 180, brokerageId: T1 }))
+      const mBooked = bookedSince(db, n0), mPlan = planFor("live_avatar_simli", { ownVoice: true }, "video.simli_session.open")
+      check("Z15 PLAN-EXACT POSITIVE · the backup-face SESSION door books exactly its plan for its action (video.simli_session.open on simli) — the voice is left to the voice door",
+        m.r?.ok === true && mPlan.length === 1 && same(mBooked, mPlan), { booked: mBooked, plan: mPlan, r: m.r ?? m.threw })
+    }
+  }
+
   console.log(`\n${failed === 0 ? "WAVE159_QK_PASS" : "WAVE159_QK_FAIL"}`)
   if (failed) console.log(`failed: ${fails.join(" | ")}`)
   console.log(`${passed} passed, ${failed} failed`)

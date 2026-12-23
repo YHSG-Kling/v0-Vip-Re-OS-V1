@@ -316,6 +316,8 @@ export async function POST(request: NextRequest) {
     contactId,
     surface: "portal",
     didAgentId: ensured.didAgentId,
+    // Z16 (wave 159 Dec 23, lane MD): whose likeness this session shows — a withdrawal ends exactly these sessions.
+    likenessId: presenterId, twinId: twinId ?? null, voiceId,
   }).catch((e) => { console.warn("[did/agents/session] live_agent_sessions insert threw", e); return { ok: false as const, error: String(e) } })
 
   return NextResponse.json({

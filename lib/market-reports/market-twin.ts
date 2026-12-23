@@ -321,3 +321,38 @@ export async function loadMarketTwin(svc: Db, input: { brokerageId: string; zips
   }
   return twin
 }
+
+/**
+ * Wave 159 (lane MD, Z03) — THE DATED SERIES the Design Studio's market chart draws: this tenant's STORED readings for one ZIP
+ * (market_data, the same table and tenant pin the twin's stored reading uses), oldest first, at most `limit`, one measure. Every
+ * point carries the day its row is dated and the row's own source — nothing is interpolated, nothing is filled. A refused read
+ * returns `{ ok: false }` (the chart is then held and the export says why); it never throws and never reads a provider. The
+ * chart's contract (lib/design-studio/design-document.ts marketSeriesVerdict) decides whether the series is drawn.
+ */
+export const MARKET_SERIES_MEASURES = {
+  avg_days_on_market: { label: LABEL.avgDaysOnMarket, unit: "days" },
+  active_listings: { label: LABEL.activeListings, unit: "count" },
+  new_listings_30d: { label: LABEL.newListings30d, unit: "count" },
+} as const
+export type MarketSeriesMeasure = keyof typeof MARKET_SERIES_MEASURES
+const SERIES_SOURCE: Record<string, string> = { rentcast: "RentCast listing statistics (your stored readings)" }
+export async function loadMarketSeries(svc: Db, a: { brokerageId: string; zip: string; measure?: MarketSeriesMeasure; limit?: number; now?: Date }): Promise<
+  | { ok: true; series: { zip: string; label: string; unit: "count" | "usd" | "days"; readAt: string; points: Array<{ asOf: string; value: number; source: string }> } }
+  | { ok: false; error: string }> {
+  const measure: MarketSeriesMeasure = a.measure && a.measure in MARKET_SERIES_MEASURES ? a.measure : "avg_days_on_market"
+  if (!a.brokerageId || !/^\d{5}$/.test(String(a.zip ?? ""))) return { ok: false, error: "no tenant or no ZIP to read" }
+  const limit = Math.max(2, Math.min(24, Math.floor(a.limit ?? 12)))
+  const { data, error } = await svc.from("market_data").select(`id, data_date, source_type, ${measure}`)
+    .eq("brokerage_id", a.brokerageId).eq("zip_code", a.zip).order("data_date", { ascending: false }).limit(limit)
+  if (error) return { ok: false, error: `market_data ${a.zip} read refused: ${error.message ?? "unknown"}` }
+  const rows = ((data ?? []) as Array<Record<string, unknown>>).slice().reverse()
+  const m = MARKET_SERIES_MEASURES[measure]
+  return {
+    ok: true,
+    series: {
+      zip: a.zip, label: m.label, unit: m.unit, readAt: isoDay(a.now ?? new Date()),
+      // the row's own day and the row's own source; a row with no number keeps its place with no value, so the contract refuses it
+      points: rows.map((r) => ({ asOf: typeof r.data_date === "string" ? r.data_date.slice(0, 10) : "", value: r[measure] == null || r[measure] === "" ? Number.NaN : Number(r[measure]), source: SERIES_SOURCE[String(r.source_type ?? "")] ?? (r.source_type ? `market_data (${String(r.source_type)})` : "") })),
+    },
+  }
+}

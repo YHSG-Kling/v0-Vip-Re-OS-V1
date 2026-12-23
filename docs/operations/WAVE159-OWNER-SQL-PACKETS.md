@@ -3785,3 +3785,27 @@ File: `supabase/migrations/m1595-a-vendor-rating-is-written-only-by-the-server.s
 **Owner one-liner.** Once this runs, no vendor, client or agent can change a star rating or a review from a browser; only the platform writes them, after its checks.
 
 **Not closed here — owner item (independent review P2).** The live policy `vendor_bookings_vendor_update_own` lets a vendor seat set `agent_rating` / `client_rating` on its own bookings from a browser; the next server recompute copies those into `avg_agent_rating` and `five_star_count`, which procurement and rating governance read. `review_avg` (the star shown and the auto-book floor) is computed from `vendor_reviews` only and is not reached. A follow-up packet would limit that policy's writable columns.
+
+## Packet — m1596: no AI seat may approve a support grant (Dec 23, lane AU — gate N25)
+
+File: `supabase/migrations/m1596-no-ai-seat-may-approve-a-support-grant.sql`. Independent of every other packet (after m1401, applied 2026-12-16). It creates no table, column, policy or trigger, so nothing in code waits on it: the code half (`lib/kernel/approval-authority.ts` `machineDeciderRefusal`, asked by every tenant approval, signature and decision door; `requirePlatformCapability("impersonate")` already refuses `ai_isa_system` at the support-grant doors) is in the same tree.
+
+**Status: NOT APPLIED.** Written by lane AU; only the integrator or the owner applies it.
+
+**Who runs it:** the integrator through the Supabase MCP (project hrvaqgvukzxfskkcrwbt), or the owner in the SQL editor as postgres. One transaction.
+
+**Why.** Architectural law 4: an AI seat is a machine actor — it executes and never authorises. `public.support_grant_row_is_honest()` (m1401) admits the author of a support-grant approval, break-glass or review with `u.platform_role IS NOT NULL`. `ai_isa_system` is a platform role, so both live AI ISA seats (user_type `system`, platform_role `ai_isa_system`, each named by a tenant's `brokerages.ai_isa_system_user_id`) pass it. It is the only public function whose staff test is "any platform role"; `is_platform_staff()`, `is_platform_admin()` and `can_read_tenant_financials()` name human roles. Live today: 0 support-grant rows and 0 support sessions, so the defect has never been used.
+
+**BEFORE readback** (live, read-only, 2026-12-23): the md5 of `pg_get_functiondef` is `853f76c0c48ee235ea968784927c2aee`; SECURITY DEFINER; `search_path=public, pg_temp`. `support_grant_rows_are_append_only` (md5 `bdcc6b15…`) and `support_grant_rows_are_honest_history` (md5 `63e1101a…`) are both enabled. Users with a platform role: 1 human (`superadmin`) and 2 `ai_isa_system`, both named by a tenant. Step 0 refuses unless all of this still holds. In the rolled-back probe against the live function, a `support_grant.approve` and a `support_grant.break_glass` written as an AI ISA seat were both **ACCEPTED**. That is the defect.
+
+**The change:** one function body. (1) New: an author whose `platform_role = 'ai_isa_system'`, OR whose `user_type = 'system'`, OR who is named by any tenant's `ai_isa_system_user_id`, is refused: "An AI seat never approves: …". (2) Changed: the staff test names the human roles (`superadmin`, `admin`, `marketing`, `support`, the same as `PLATFORM_STAFF_ROLES` and `is_platform_staff()`). A non-human role added later is therefore refused by default. Unchanged: the history rule, the session check, the self-approval and break-glass author rules, every other audit row, both triggers.
+
+**AFTER readback.** Proved in one rolled-back live DO block (2026-12-23). It created two test sessions, ran the BEFORE probes, ran this packet's body, ran the AFTER probes, ran the ROLLBACK text, re-probed, and ended in `RAISE EXCEPTION 'rollback probe: …'`. Afterwards the function md5 was `853f76c0…`, there were 0 support-grant rows and 0 sessions, and the brokerage's AI ISA id was unchanged:
+- **Positive:** a human platform staff member's `support_grant.approve` of another person's session is ACCEPTED. `support_grant.write_refused` written as the AI ISA seat is still ACCEPTED (other audit rows pass). The new body's md5 is `7f29454376d2b6047c59a643261eba7c`.
+- **Negative:** the AI ISA seat's `support_grant.approve`, `support_grant.break_glass` (on its own session) and `support_grant.break_glass_review` are each refused with "An AI seat never approves". A human staff member is refused the same way while a tenant names them as its AI ISA, which proves the named-machine branch alone. The m1401 refusals still hold: a NULL author is "named platform staff member", and an UPDATE of a support-grant row is "never changed".
+
+**Rollback** (exact, one transaction): `CREATE OR REPLACE FUNCTION public.support_grant_row_is_honest()` with m1401's body byte for byte. The text is in the packet's ROLLBACK block; `test:wave159-au` holds it equal to the m1401 file's body. In the probe, the ROLLBACK text restored md5 `853f76c0c48ee235ea968784927c2aee`, and the machine's approval was ACCEPTED again: the defect came back, which proves the inverse.
+
+**Owner one-liner.** Once this runs, the database itself refuses a support-session approval, break-glass or review that names the AI ISA (or any machine seat) as its author, whatever path wrote it.
+
+**Not closed here.** This is the only database function found that judges an approval by platform role. The tenant decision doors are application code, and lane AU closed them in code (`machineDeciderRefusal`).

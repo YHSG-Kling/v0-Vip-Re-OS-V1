@@ -733,7 +733,9 @@ export async function withdrawMyVoiceConsent(params: { voiceId: string }): Promi
   // deletion call, the same seam agent deactivation hands the kernel (app/actions/agent-deactivation.ts likenessDeletionSeams).
   // No key → no deleter, and the kernel writes the human task instead of claiming a deletion.
   const { elevenLabsVoiceDeleter } = await import("@/lib/providers/elevenlabs/client")
-  const r = await revokeClonedVoiceEverywhere(createServiceClient(), { brokerageId: ctx.brokerageId, voiceId: params.voiceId.trim(), revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter() })
+  // Z16 (wave 159 Dec 23, lane MD): the open live sessions end NOW, through the face-render adapters' close seam.
+  const { providerSessionClosers } = await import("@/lib/live-agent/face-render")
+  const r = await revokeClonedVoiceEverywhere(createServiceClient(), { brokerageId: ctx.brokerageId, voiceId: params.voiceId.trim(), revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter(), closeProviderSession: providerSessionClosers() })
   if (!r.ok) return { ok: false, error: r.error }
   if (r.reach.consentRowsWithdrawn === 0) return { ok: false, error: "There was no active consent to withdraw." }
   revalidatePath("/dashboard/settings/twin-studio")
@@ -841,10 +843,13 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
   return ledgerSessionAction<Awaited<ReturnType<typeof withdrawMyTwinGrant>>>({ brokerageId: ctx.brokerageId, action: "avatar.twin_grant.withdraw", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "voice_clone", id: null, ref: params.twinId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
     const { revokeClonedVoiceEverywhere, revokeTwinLikenessEverywhere } = await import("@/lib/did/voice-consent")
     const { elevenLabsVoiceDeleter } = await import("@/lib/providers/elevenlabs/client")
+    // Z16 (wave 159 Dec 23, lane MD): every open live session of this twin ends NOW, through the face-render adapters' close seam.
+    const { providerSessionClosers } = await import("@/lib/live-agent/face-render")
+    const closeProviderSession = providerSessionClosers()
     const svc = createServiceClient()
     let withdrawn = 0
     if (voiceId) {
-      const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: ctx.brokerageId, voiceId, revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter() })
+      const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: ctx.brokerageId, voiceId, revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter(), closeProviderSession })
       if (!r.ok) return { ok: false, error: r.error }
       withdrawn += r.reach.consentRowsWithdrawn
     }
@@ -852,7 +857,7 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
     // whole answer a refusal that says what WAS withdrawn — never "withdrawn" while a face still holds a live grant.
     const faceFailures: string[] = []
     for (const likenessId of likenessIds) {
-      const r = await revokeTwinLikenessEverywhere(svc, { brokerageId: ctx.brokerageId, likenessId, revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter() })
+      const r = await revokeTwinLikenessEverywhere(svc, { brokerageId: ctx.brokerageId, likenessId, revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter(), closeProviderSession })
       if (r.ok) withdrawn += r.withdrawn
       else faceFailures.push(r.error)
     }

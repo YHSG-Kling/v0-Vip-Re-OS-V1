@@ -294,7 +294,7 @@ const CAPS: Cap[] = [
     src: SRC_146, keys: ["md:publication_approval_authority", "md:marketing_approver_authority", "acc:OC-C05", "acc:OC-C06"], covers: ["r146_creative_approval", "r155_qr_approvers"],
     chain: "artifact / ad / post → decideMarketingApproval / requirePublishApprover → approval queue → publish door → ledger",
     status: "COMPLETE WITH PROOF", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "—", owner: "none",
-    ev: [["lib/kernel/approval-authority.ts", 387, "decideMarketingApproval", "d"], ["lib/documents/artifact-producer.ts", 177, "decideMarketingApproval", "c"], ["lib/kernel/approval-authority.ts", 264, "requirePublishApprover", "d"], ["lib/ads/ctv-campaign.ts", 922, "requirePublishApprover", "c"]],
+    ev: [["lib/kernel/approval-authority.ts", 431, "decideMarketingApproval", "d"], ["lib/documents/artifact-producer.ts", 177, "decideMarketingApproval", "c"], ["lib/kernel/approval-authority.ts", 305, "requirePublishApprover", "d"], ["lib/ads/ctv-campaign.ts", 922, "requirePublishApprover", "c"]],
     note: "Authority is deterministic and complete at M2 (a privileged approval is not an intelligence deficit, §11.2)." },
   { id: "capability_audit", wave: 146, band: "146–149", req: "A capability audit: every capability has an owner, a door, a reader and recovery coverage (no ghost features).",
     src: SRC_146, keys: ["md:ui_capability_surface", "md:capability_closure", "md:reaper_net", "md:os_coverage_ledger"], covers: ["r146_capability_audit"],

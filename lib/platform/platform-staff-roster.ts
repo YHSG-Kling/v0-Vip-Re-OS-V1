@@ -199,6 +199,23 @@ export function isAiIsaSystemIdentity(
 }
 
 /**
+ * N25 (wave 159 round QZ, lane AU — architectural law 4, owner: "an AI seat is a MACHINE actor; it executes and never
+ * authorises"). Is this seat a MACHINE — one that may never approve, sign, decide or stand in as a person's backup?
+ * EITHER column is enough. That is deliberately wider than isAiIsaSystemIdentity above, which asks whether a row is the
+ * WELL-FORMED ISA actor: a row carrying a non-human platform_role but a person's user_type (or the service seat type
+ * 'system' with no platform_role) is malformed, and the fail-closed answer for an APPROVAL is that it is not a person.
+ * A human ISA (user_type 'isa', no platform_role) is a person and is NOT matched — they decide routine messages.
+ * The tenant's NAMED machine (brokerages.ai_isa_system_user_id) is a fact of another table; the door check
+ * lib/kernel/approval-authority.ts machineDeciderRefusal adds it.
+ */
+export function isMachineActorSeat(
+  userType: string | null | undefined,
+  platformRole: string | null | undefined,
+): boolean {
+  return isNonHumanPlatformRole(platformRole) || String(userType ?? "").trim().toLowerCase() === "system"
+}
+
+/**
  * THE ONE TEST for "this identity is the platform/OS user with total control".
  *
  * Takes BOTH identity columns because neither alone answers it (see above).

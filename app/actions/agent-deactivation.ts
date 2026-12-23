@@ -61,11 +61,13 @@ const OUT_OF_REACH = 'That agent is outside the offices or teams you oversee —
  * human task rather than claiming a deletion. Not exported: a 'use server' export is a public endpoint.
  */
 async function likenessDeletionSeams() {
-  const [{ elevenLabsVoiceDeleter }, { deleteSimliFace }] = await Promise.all([
+  const [{ elevenLabsVoiceDeleter }, { deleteSimliFace }, { providerSessionClosers }] = await Promise.all([
     import('@/lib/providers/elevenlabs/client'),
     import('@/lib/providers/simli/faces'),
+    // Z16 (wave 159 Dec 23, lane MD): the departed agent's open live sessions end through the face-render adapters' close seam.
+    import('@/lib/live-agent/face-render'),
   ])
-  return { deleteProviderVoice: elevenLabsVoiceDeleter(), deleteSimliFace }
+  return { deleteProviderVoice: elevenLabsVoiceDeleter(), deleteSimliFace, closeProviderSession: providerSessionClosers() }
 }
 
 /**
