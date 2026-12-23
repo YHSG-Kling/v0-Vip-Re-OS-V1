@@ -426,8 +426,12 @@ export async function resolveLeadVisibilityForSession(supabase: AnySupabase): Pr
  *
  * Every read's error is READ (§3): a refused roster read is `{ ok: false }`, never an empty
  * roster — for a widening gate, "empty" would mean "no restriction".
+ *
+ * EXPORTED (wave 159 Dec 23, lane MN3 — owner ruling 26, "team leads can export their teams' numbers only"): the commission
+ * export (app/actions/financials.ts exportCommissionsCSV → teamLeadCommissionRows) asks THIS roster which teams the session leads
+ * and who is on them now, rather than a fourth read of teams.team_lead_id. Pass a service client only after the session gate.
  */
-async function readLedTeamRoster(
+export async function readLedTeamRoster(
   supabase: AnySupabase,
   userId: string,
   brokerageId: string,

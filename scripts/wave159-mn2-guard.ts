@@ -40,6 +40,10 @@
  *         speaks for deals up to that day; both dates re-saved unchanged is an explicit confirmation of both;
  *   P2-8  the date door pages EVERY calculation row of the agent (agreement-terms.ts agentCalculatedDealIds), so it never answers
  *         "no deal changes team" over a deal it never read; a partial answer counts what it left out.
+ *   EXPORT (owner ruling 26, "team leads can export their teams' numbers only"): app/actions/financials.ts exportCommissionsCSV
+ *         admits a seat that leads a team (teams.team_lead_id) for the deals the payout's resolver (resolveTeamOfRecord) credits to
+ *         a team it leads — never by the agent's team today; a held deal is left out and counted; no brokerage column; every other
+ *         answer is the one "Forbidden" (another team's agent, another tenant, a colleague, a refused roster read).
  *
  * DRIVES THE REAL exported code over scripts/in-memory-supabase.ts, loaded from W159MN2_ROOT (default: this tree). SIMULATED: the
  * session (getAgentContext returns the fixture's seat), the Stripe signature check (returns the event), notifications and the
@@ -848,7 +852,7 @@ async function main() {
     const moveRec = (from: string | null, to: string | null, on: string): Row => ({ id: id(), brokerage_id: B1, action: "team.member.move", actor_type: "user", actor_user_id: U_OWN, subject_type: "user", subject_id: U_AG, status: "executed", attempts: 1, idempotency_key: null, detail: { via: "mn3_guard", from_team_id: from, to_team_id: to }, created_at: `${on}T15:00:00.000Z` })
     const typedB = (): Row => ({ ...dated(TB, TODAY, null), id: "tm-mn3-b" })
     const ok1 = await run08(world({ team_members: [legacy(), typedB()], agent_action_ledger: [moveRec(TA, TB, MOVED_ON)] }), id(), CLOSED_ON)
-    check("MN3 P1-2 POSITIVE (the regression control of both moved pins) the move off team A on record (A → B on the move day), the B row typed later: the deal before the move pays team A, and the record says it was the move off team A",
+    check("MN3 P1-2 POSITIVE (the regression control of both moved pins; RED AT BASE on its reason — the base paid it on the roster's dates, not the record) the move off team A on record (A → B on the move day), the B row typed later: the deal before the move pays team A, and the record says it was the move off team A",
       !ok1.threw && J(paidTo(ok1.r)) === J({ team: TA, dollars: 1000 }) && findingsOf(ok1.r).some((f) => /first recorded team move after the deal, off team/.test(f)), J({ threw: ok1.threw, paid: paidTo(ok1.r), f: findingsOf(ok1.r) }))
     const after1 = await run08(world({ team_members: [legacy(), typedB()], agent_action_ledger: [moveRec(TA, TB, MOVED_ON)] }), id(), AFTER_MOVE)
     check("MN3 P1-2 NEGATIVE (RED AT BASE) …and a deal AFTER that recorded move, still under the open A row: the last recorded move before the deal put the agent on team B — held, never paid to team A",
@@ -991,6 +995,73 @@ async function main() {
     } else check("[load] lib/agents/agent-client-messages.ts exports releaseClientMessageAsMachine and approval-authority loads", false)
   }
 
+  section("MN3 EXPORT — owner ruling 26: a team lead exports their teams' numbers only — the deals the payout credits to a team they lead")
+  {
+    const FIN = await load("app/actions/financials.ts")
+    if (typeof FIN.exportCommissionsCSV === "function") {
+      const YR = new Date().getFullYear()
+      const B2X = id(), U_A2 = id(), AG_A2 = id(), U_X = id(), AG_X = id()
+      const D_A = id(), D_B = id(), D_H = id(), D_O = id(), D_X = id()
+      const txn = (tid: string, b: string, agent: string, on: string): Row => ({ id: tid, brokerage_id: b, agent_id: agent, stage: "CLOSED", status: "closed", close_date: on, contract_date: on, property_address: `${tid.slice(0, 4)} Export Lane` })
+      const stamp = (tid: string, b: string, agent: string, team: string): Row => ({ id: id(), brokerage_id: b, transaction_id: tid, agent_id: agent, metadata: { team_id: team } })
+      const comm = (tid: string | null, b: string, agent: string, on: string, agentCents: number): Row => ({ id: id(), brokerage_id: b, agent_id: agent, transaction_id: tid, close_date: on, side: "listing", status: "paid", gross_commission: 10000, agent_split_percent: 70, agent_commission: agentCents, brokerage_commission: 9101 })
+      const exWorld = (refuse?: Record<string, string>) => {
+        const base = world({
+          users: [...users(), { id: U_A2, brokerage_id: B1, user_type: "agent", platform_role: null, first_name: "Ada", last_name: "OnA", location_id: null, team_id: TA }, { id: U_X, brokerage_id: B2X, user_type: "agent", platform_role: null, first_name: "Xan", last_name: "Other", location_id: null, team_id: null }],
+          organization_members: [{ id: id(), brokerage_id: B1, user_id: U_OWN, scope_kind: "tenant", location_id: null, team_id: null, role: null, access_level: "leadership", revoked_at: null, permissions: {} }],
+          user_role_assignments: [], locations: [],
+          transactions: [txn(D_A, B1, AG, `${YR}-03-10`), txn(D_B, B1, AG, `${YR}-09-10`), txn(D_H, B1, AG, `${YR}-10-01`), txn(D_O, B1, AG_A2, `${YR}-04-01`), txn(D_X, B2X, AG_X, `${YR}-04-02`)],
+          // Credited by the commission record's stamp — the resolver's first source: D_A to team A (before the move), D_B to team B;
+          // D_H's two records name two teams, so its team of record is HELD.
+          commission_splits: [stamp(D_A, B1, AG, TA), stamp(D_B, B1, AG, TB), stamp(D_H, B1, AG, TA), stamp(D_H, B1, AG, TB), stamp(D_O, B1, AG_A2, TA), stamp(D_X, B2X, AG_X, TA)],
+          agent_commissions: [comm(D_A, B1, AG, `${YR}-03-10`, 1111), comm(D_B, B1, AG, `${YR}-09-10`, 2222), comm(D_H, B1, AG, `${YR}-10-01`, 3333), comm(null, B1, AG, `${YR}-11-01`, 4444), comm(D_O, B1, AG_A2, `${YR}-04-01`, 5555), comm(D_X, B2X, AG_X, `${YR}-04-02`, 6666)],
+        })
+        base.brokerages = [...base.brokerages, { id: B2X, name: "Other Realty", plan_tier: "brokerage", ai_isa_system_user_id: null }]
+        base.agents = [...base.agents, { id: AG_A2, user_id: U_A2, brokerage_id: B1, team_id: TA }, { id: AG_X, user_id: U_X, brokerage_id: B2X, team_id: null }]
+        mk(base, refuse ? { refuse } : {})
+      }
+      const as = async (userId: string, b: string, userType: string, agentId: string | null, target: string, refuse?: Record<string, string>) => {
+        exWorld(refuse); seat(userId, b, userType); (G.__MN2.ctx as Record<string, unknown>).agentId = agentId
+        const x = await drive(() => FIN.exportCommissionsCSV(target))
+        return { r: x.r, threw: x.threw, csv: String(x.r?.csv ?? ""), ok: x.r?.success === true }
+      }
+      const has = (csv: string, cents: number) => csv.includes(`"${cents.toFixed(2)}"`)
+      const FORBIDDEN = J({ success: false, error: "Forbidden" })
+      const leadB = await as(UL_B, B1, "team_lead", AL_B, AG)
+      check("MN3 EXPORT POSITIVE (RED AT BASE) team B's lead exports the moved agent's commissions: the deal the payout credits to team B is in it, with its figures, and the answer says only their teams' deals are included",
+        leadB.ok && has(leadB.csv, 2222) && leadB.csv.includes(D_B) && /Only the deals credited to a team you lead/.test(String(leadB.r?.note)), J({ r: leadB.r ?? leadB.threw }))
+      check("MN3 EXPORT NEGATIVE (RED AT BASE on the positive's export) a deal credited to the agent's PREVIOUS team (team A, before the move) is not in team B's lead's export — never routed by the agent's team today",
+        leadB.ok && !has(leadB.csv, 1111) && !leadB.csv.includes(D_A), J({ csv: leadB.csv }))
+      check("MN3 EXPORT NEGATIVE (RED AT BASE on the positive's export) a HELD deal (two records name two teams) is in no team lead's export, and the answer counts it and says why; a record with no deal is left out and counted too",
+        leadB.ok && !has(leadB.csv, 3333) && !has(leadB.csv, 4444) && leadB.r?.omitted?.held === 1 && leadB.r?.omitted?.noDeal === 1 && /1 deal left out: the team of record is held/.test(String(leadB.r?.note)),
+        J({ omitted: leadB.r?.omitted, note: leadB.r?.note }))
+      check("MN3 EXPORT NEGATIVE (RED AT BASE on the positive's export) no brokerage net: the team lead's export carries no Brokerage Commission column and no brokerage figure",
+        leadB.ok && !/Brokerage Commission/.test(leadB.csv) && !has(leadB.csv, 9101), J({ head: leadB.csv.split("\n")[0] }))
+      const leadA = await as(UL_A, B1, "team_lead", AL_A, AG)
+      check("MN3 EXPORT POSITIVE (RED AT BASE) team A's lead exports the same moved agent: only the deal credited to team A — never the agent's team-B deal",
+        leadA.ok && has(leadA.csv, 1111) && !has(leadA.csv, 2222) && !has(leadA.csv, 3333), J({ r: leadA.r ?? leadA.threw }))
+      const otherTeam = await as(UL_B, B1, "team_lead", AL_B, AG_A2)
+      const ghost = await as(UL_B, B1, "team_lead", AL_B, id())
+      check("MN3 EXPORT NEGATIVE (both trees) team B's lead asking for an agent on team A (whose deals are team A's): 'Forbidden' — exactly the answer for an agent id that does not exist, so the export is no ID oracle",
+        J(otherTeam.r) === FORBIDDEN && J(ghost.r) === FORBIDDEN && !has(otherTeam.csv, 5555), J({ other: otherTeam.r, ghost: ghost.r }))
+      const tenant = await as(UL_B, B1, "team_lead", AL_B, AG_X)
+      check("MN3 EXPORT NEGATIVE (both trees) a team lead asking for another tenant's agent (whose deal is stamped with this tenant's team A id): 'Forbidden'",
+        J(tenant.r) === FORBIDDEN, J({ r: tenant.r }))
+      const colleague = await as(U_A2, B1, "agent", AG_A2, AG)
+      check("MN3 EXPORT NEGATIVE (both trees) an agent who leads no team asking for a colleague's commissions: 'Forbidden'",
+        J(colleague.r) === FORBIDDEN, J({ r: colleague.r }))
+      const blind = await as(UL_B, B1, "team_lead", AL_B, AG, { teams: "SIMULATED: the team roster could not be read" })
+      check("MN3 EXPORT NEGATIVE (fail closed) a team lead whose led-team roster cannot be read: 'Forbidden', nothing exported (POSITIVE CONTROL: the first check above, the same seat with the roster readable)",
+        J(blind.r) === FORBIDDEN, J({ r: blind.r ?? blind.threw }))
+      const own = await as(U_AG, B1, "agent", AG, AG)
+      check("MN3 EXPORT POSITIVE CONTROL (both trees) the agent's own export: every record of theirs this year, with the brokerage column — unchanged",
+        own.ok && [1111, 2222, 3333, 4444].every((c) => has(own.csv, c)) && /Brokerage Commission/.test(own.csv), J({ r: own.r ?? own.threw }))
+      const fin = await as(U_OWN, B1, "broker_owner", null, AG)
+      check("MN3 EXPORT POSITIVE CONTROL (both trees) a finance admin (the tenant owner) exports the agent: every record, with the brokerage column — unchanged",
+        fin.ok && [1111, 2222, 3333, 4444].every((c) => has(fin.csv, c)) && /Brokerage Commission/.test(fin.csv), J({ r: fin.r ?? fin.threw }))
+    } else check("[load] app/actions/financials.ts exports exportCommissionsCSV", false)
+  }
+
   console.log(`\nRESULT: ${passed} passed, ${failed} failed`)
   if (failed) { console.log("FAILED:"); for (const f of fails) console.log(`  - ${f}`) }
   console.log(`
@@ -1011,6 +1082,13 @@ BLIND SPOTS (published beside the numbers):
     no grant) stay as they are: a re-try after this change is a new claim under the grant that runs.
   · MN3 P2-8 pages the calculation rows 500 at a time up to readRosterPages' ceiling (100,000 rows), then refuses in words; the
     transactions read is chunked 200 ids a time. The answer names the 50 most recent deals in the dates and counts the rest.
+  · MN3 EXPORT credits deals by the commission record's stamp in the fixture (the resolver's first source); the roster / first
+    calculation / recorded-move sources are the ones P0-1 … MN3 P1-2 drive. A deal credited to another team or to none is left
+    out and NOT counted (that is another team's number); only held deals and records with no deal are counted. A team lead is
+    admitted for an agent on a led team NOW (the led-team roster's precedence rule) or credited to one on any deal this year;
+    an agent formerly on the lead's team whose deals are all held reads as outside it ("Forbidden"). The export covers the
+    current calendar year, as the agent's own export does. The UI's scoped button is on /dashboard/financials/team (read, not
+    rendered here).
   · P1-1's reversal bypass needs a payment row carrying the routing frozen at the first payment; a legacy payment with empty routing
     stays held (the hold still names the finance admin).
   · P2-5 applies restrictive events only when the profile's own stripe_customer_id or stripe_subscription_id equals the event's

@@ -523,7 +523,7 @@ const TEAM_OF_RECORD_DOOR = "a finance admin of the team's office corrects — o
 export type TeamOfRecordSource = NonNullable<WaterfallContext['teamOfRecord']>['source']
 export interface TeamOfRecordResolution {
   teamId: string | null; source: TeamOfRecordSource; findings: string[]; hold: string | null
-  /** true when a RECORD (or the current team's own dates) decided the team: member splits are then paid only from that team's rows. */
+  /** true when a RECORD decided the team (the roster's own dates decide nothing since lane MN3): member splits are then paid only from that team's rows. */
   restrictMembers: boolean
 }
 
