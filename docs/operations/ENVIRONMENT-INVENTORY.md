@@ -217,7 +217,7 @@ In-product (presence only, no value ever carried into the result): **Superadmin 
 | `POSTMARK_WEBHOOK_SECRET` | OPTIONAL | server secret | platform | Postmark event webhook secret (only if a tenant selects Postmark). | 1 @ lib/providers/inbound-router.ts:87 | .env.example |
 | `RESEND_WEBHOOK_SECRET` | OPTIONAL | server secret | platform | Resend webhook secret (only if a tenant selects Resend). | 1 @ lib/inbound-mail/providers.ts:251 | .env.example |
 | `SENDGRID_API_KEY` | REQUIRED | server secret | platform_metered + user_oauth | SendGrid Mail Send key — the platform email egress (7 read sites). | 8 @ app/actions/dispatch-showing.ts:182 | .env.example |
-| `SENDGRID_FROM_EMAIL` | REQUIRED | server config | platform_metered + user_oauth | Default from address. Must belong to a SendGrid-AUTHENTICATED domain/sender or deliverability suffers. | 8 @ app/actions/vendor-marketplace.ts:1414 | .env.example |
+| `SENDGRID_FROM_EMAIL` | REQUIRED | server config | platform_metered + user_oauth | Default from address. Must belong to a SendGrid-AUTHENTICATED domain/sender or deliverability suffers. | 8 @ app/actions/vendor-marketplace.ts:1432 | .env.example |
 | `SENDGRID_INBOUND_WEBHOOK_VERIFY_KEY` | OPTIONAL | server secret | platform | SendGrid Inbound Parse verification key (lib/inbound-mail/providers.ts:143). | 1 @ lib/inbound-mail/providers.ts:156 | .env.example |
 | `SENDGRID_WEBHOOK_SECRET` | DEGRADED | server secret | platform | SendGrid Event Webhook signature secret. | 2 @ app/api/webhooks/sendgrid-events/route.ts:60 | .env.example |
 
