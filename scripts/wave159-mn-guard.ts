@@ -7,7 +7,9 @@
  *
  * DRIVES THE REAL exported code over scripts/in-memory-supabase.ts, loaded from W159MN_ROOT (default: this tree), so the same file
  * run against the unfixed tree shows which cases were admitted there:
- *   · lib/commission/waterfall/08-team-split.ts applyTeamSplit (final and preview) — the stage the engine runs as step 8;
+ *   · lib/commission/waterfall/08-team-split.ts applyTeamSplit (final and preview) — the stage the engine runs as step 8 — and the
+ *     same resolver (lib/commission/agreement-terms.ts resolveTeamOfRecord) routing the payout: lib/commission/settlement-ledger.ts
+ *     loadSettlementGraph / brokeragePayoutRoute;
  *   · lib/finance/commission-leak-reaper.ts readClosedDealCommission / reconcileClosedDealCommission / commissionExceptionHold /
  *     reapCommissionLeaks, over lib/commission/settlement-ledger.ts loadSettlementGraph (the deal's payment lines) and the pure
  *     judge lib/finance/commission-leak-policy.ts judgeClosedDealCommission;
@@ -263,6 +265,85 @@ async function main() {
   check("QZ12 POSITIVE CONTROL the wiring finders see a planted call without the mode and a planted store without the record",
     !PASSES_MODE.test("context = await applyTeamSplit(context)") && !STORES_TOR.test("team_agreement: c.teamAgreement ?? null,") && PASSES_MODE.test("await applyTeamSplit(context, calculationMode)"))
 
+  // ════ QZ12 — THE PAYOUT HALF: the settlement graph routes the agent's own line by the deal's team of record ═════════════════
+  section("QZ12 (payout route) — the settlement graph routes the agent's own line (team-paid or direct) by the deal's TEAM OF RECORD, never by agents.team_id today")
+  const SLr = await load("lib/commission/settlement-ledger.ts")
+  check("[load] the settlement graph reader and the kernel's payout-route gate load", typeof SLr.loadSettlementGraph === "function" && typeof SLr.brokeragePayoutRoute === "function")
+  const D_OLD = id(), D_OLD_CALC = id(), D_NEW = id()
+  // The agent's executed team agreements — team A's (in force from 2026-01-01) and team B's (signed at the move): each says the TEAM
+  // pays the agent, so the route a line takes names the team it goes through.
+  const sig = (team: string, from: string) => ({ id: id(), agent_id: AG, team_id: team, brokerage_id: B1, contract_type: "team_agreement", esign_status: "fully_signed", fully_signed_at: `${from}T12:00:00.000Z`, effective_date: from, amends_contract_signature_id: null, field_values: { commission_paid_by: "team" } })
+  const txn = (tid: string, on: string) => ({ id: tid, brokerage_id: B1, agent_id: AG, stage: "CLOSED", status: "closed", close_date: on, contract_date: on, property_address: `${tid.slice(0, 4)} Harbor Way` })
+  const agentLine = (tid: string) => ({ id: id(), brokerage_id: B1, transaction_id: tid, distribution_type: "agent", agent_id: AG, team_id: null, referral_partner_id: null, calculated_amount: 8000, status: "pending", entry_type: null, adjusts_distribution_id: null, paid_at: null, team_line_role: null })
+  const routeWorld = (extra: Record<string, Row[]> = {}) => teamWorld({
+    transactions: [txn(D_OLD, CLOSED_ON), txn(D_OLD_CALC, CLOSED_ON), txn(D_NEW, AFTER_MOVE)],
+    commission_distributions: [agentLine(D_OLD), agentLine(D_OLD_CALC), agentLine(D_NEW)],
+    contract_signatures: [sig(TA, "2026-01-01"), sig(TB, MOVED_ON)],
+    commission_splits: [stamp(D_OLD, TA)],
+    commission_calculations: [{ id: id(), brokerage_id: B1, transaction_id: D_OLD_CALC, agent_id: AG, calculated_at: "2026-05-16T10:00:00.000Z", engine_inputs: { team_agreement: null, team_of_record: { team_id: TA, source: "current_team", findings: [] } } }],
+    brokerage_settings: [], transaction_title_escrow: [], commission_settlement_payments: [],
+    ...extra,
+  })
+  const graphOf = async (tid: string, extra: Record<string, Row[]> = {}, opts: Record<string, unknown> = {}) => {
+    mk(routeWorld(extra), opts)
+    return drive(() => SLr.loadSettlementGraph(G.__MN.mem, { brokerageId: B1, transactionId: tid, today: "2026-12-23" }))
+  }
+  const agentRoute = (g: any) => {
+    const o = ((g?.r?.graph?.obligations ?? []) as Row[]).find((x) => x.distributionType === "agent" && x.payee?.id === AG)
+    return o ? { route: o.route, team: o.routeTeamId ?? null, edges: ((g?.r?.graph?.edges ?? []) as Row[]).map((e) => String(e.key)).sort() } : null
+  }
+  const viaTeam = (team: string) => ({ route: "via_team", team, edges: [`b>team:${team}`, `team:${team}>agent:${AG}`].sort() })
+  const findingsOf = (g: any): string[] => (g?.r?.findings ?? []) as string[]
+
+  const gOld = await graphOf(D_OLD)
+  check("QZ12 NEGATIVE (RED AT BASE) PAYOUT ROUTE: the agent closed on team A (the commission record's stamp) and has moved to team B — the old deal's own line still routes THROUGH TEAM A (brokerage → team A → agent), never by agents.team_id today",
+    gOld.r?.ok === true && J(agentRoute(gOld)) === J(viaTeam(TA)), J({ ok: gOld.r?.ok, error: gOld.r?.error, route: agentRoute(gOld), threw: gOld.threw }))
+  check("QZ12 NEGATIVE (RED AT BASE) …and the graph SAYS it: a finding names the commission record's team A and the agent's current team B",
+    findingsOf(gOld).some((f) => /team of record/.test(f) && /commission record/.test(f) && f.includes(TA) && f.includes(TB)), J(findingsOf(gOld)))
+  const gCalc = await graphOf(D_OLD_CALC)
+  check("QZ36 NEGATIVE (RED AT BASE) PAYOUT ROUTE: with only the deal's FIRST calculation recording team A (the team_of_record stage 11 stores), the old deal routes through team A after the move",
+    gCalc.r?.ok === true && J(agentRoute(gCalc)) === J(viaTeam(TA)), J({ ok: gCalc.r?.ok, error: gCalc.r?.error, route: agentRoute(gCalc) }))
+  mk(routeWorld())
+  const gate = await drive(() => SLr.brokeragePayoutRoute(G.__MN.mem, { brokerageId: B1, transactionId: D_OLD, agentId: AG, today: "2026-12-23" }))
+  check("QZ12 NEGATIVE (RED AT BASE) the kernel's payout gate (brokeragePayoutRoute — markCommissionPaid / initiateCommissionPayout) reads the old deal as TEAM-PAID by team A, so the brokerage does not pay the agent's line itself",
+    J(gate.r) === J({ ok: true, teamPaid: true, teamId: TA }), J({ gate: gate.r, threw: gate.threw }))
+  const gNew = await graphOf(D_NEW)
+  check("QZ12 POSITIVE (both trees) a deal created after the move, with no record, routes through team B (the agent's team now, under team B's agreement)",
+    gNew.r?.ok === true && J(agentRoute(gNew)) === J(viaTeam(TB)), J({ ok: gNew.r?.ok, error: gNew.r?.error, route: agentRoute(gNew) }))
+  check("QZ12 POSITIVE (RED AT BASE) …and the graph's finding says the deal has no team of record and the current team (agents.team_id) was used — the fallback is named, never silent",
+    findingsOf(gNew).some((f) => /no team of record/.test(f) && /agents\.team_id/.test(f) && f.includes(TB)), J(findingsOf(gNew)))
+
+  const ROUTE_HOLD = /team_of_record_hold/
+  const gRef = await graphOf(D_OLD, {}, { refuse: { commission_splits: "SIMULATED refusal on commission_splits" } })
+  check("QZ12 NEGATIVE (RED AT BASE) FAIL CLOSED: the commission record cannot be read — the graph is refused BY NAME (team_of_record_hold), never routed by the agent's team today",
+    gRef.r?.ok === false && ROUTE_HOLD.test(String(gRef.r?.error)) && /could not be read/.test(String(gRef.r?.error)), J({ r: gRef.r, route: agentRoute(gRef), threw: gRef.threw }))
+  mk(routeWorld(), { refuse: { commission_splits: "SIMULATED refusal on commission_splits" } })
+  const gateRef = await drive(() => SLr.brokeragePayoutRoute(G.__MN.mem, { brokerageId: B1, transactionId: D_OLD, agentId: AG, today: "2026-12-23" }))
+  check("QZ12 NEGATIVE (RED AT BASE) FAIL CLOSED: the payout gate refuses that deal by name (payee_route_unreadable: team_of_record_hold) — the brokerage never pays a line whose team is unknown",
+    gateRef.r?.ok === false && /payee_route_unreadable/.test(String(gateRef.r?.error)) && ROUTE_HOLD.test(String(gateRef.r?.error)), J({ gate: gateRef.r, threw: gateRef.threw }))
+  const gRoster = await graphOf(D_NEW, {}, { refuse: { team_members: "SIMULATED refusal on team_members" } })
+  check("QZ12 NEGATIVE (RED AT BASE) FAIL CLOSED: the agent's roster (team_members) cannot be read — held by name, not routed by the current team",
+    gRoster.r?.ok === false && ROUTE_HOLD.test(String(gRoster.r?.error)) && /team_members/.test(String(gRoster.r?.error)), J({ r: gRoster.r, route: agentRoute(gRoster) }))
+  const gConflict = await graphOf(D_OLD, { team_members: [dated(TB, "2026-01-01", null)] })
+  check("QZ12 NEGATIVE (RED AT BASE) HOLD: the commission record (team A) and the agent's dated membership on the deal's date (team B) disagree — the graph is refused by name, both teams named",
+    gConflict.r?.ok === false && ROUTE_HOLD.test(String(gConflict.r?.error)) && String(gConflict.r?.error).includes(TA) && String(gConflict.r?.error).includes(TB), J({ r: gConflict.r, route: agentRoute(gConflict) }))
+  const gSeam = await graphOf(D_OLD, {}, { refuse: { agents: "SIMULATED refusal on agents" } })
+  check("QZ12 POSITIVE CONTROL (both trees) the refusal seam bites on the graph's path: a refused agents read refuses the graph in either tree (agents_read_refused), so a passing hold above is not a dead seam",
+    gSeam.r?.ok === false && /agents_read_refused/.test(String(gSeam.r?.error)), J(gSeam.r))
+  const ledgerSrc = stripComments(src("lib/commission/settlement-ledger.ts"))
+  const termsSrc = stripComments(src("lib/commission/agreement-terms.ts"))
+  const stageSrc = stripComments(src("lib/commission/waterfall/08-team-split.ts"))
+  const CALLS_ONE = /resolveTeamOfRecord\(\s*svc\b/
+  const DEFINES = /export async function resolveTeamOfRecord\(/
+  const OWN_READ = /from\(\s*["'](?:commission_splits|team_members|commission_calculations)["']\s*\)/
+  const STAGE_IMPORT = /from\s+["'][^"']*waterfall\/\d\d[^"']*["']|import\(\s*["'][^"']*waterfall\/\d\d/
+  check("QZ12 (RED AT BASE) ONE RESOLVER: agreement-terms.ts defines resolveTeamOfRecord, the team step and the settlement graph both call it, and the graph reads no team record of its own (no commission_splits / team_members / commission_calculations read in settlement-ledger.ts) nor imports a waterfall stage",
+    DEFINES.test(termsSrc) && !DEFINES.test(stageSrc) && /resolveTeamOfRecord\(\s*supabase\s*,\s*context\b/.test(stageSrc) && CALLS_ONE.test(ledgerSrc) && !OWN_READ.test(ledgerSrc) && !STAGE_IMPORT.test(ledgerSrc),
+    J({ defined: DEFINES.test(termsSrc), stageDefines: DEFINES.test(stageSrc), ledgerCalls: CALLS_ONE.test(ledgerSrc), ownRead: OWN_READ.test(ledgerSrc), stageImport: STAGE_IMPORT.test(ledgerSrc) }))
+  check("QZ12 POSITIVE CONTROL the one-resolver finders see a planted second resolver, a planted stage import and a planted call",
+    OWN_READ.test(`svc.from("commission_splits").select("metadata")`) && OWN_READ.test(`svc.from('team_members')`) && STAGE_IMPORT.test(`import { x } from "./waterfall/08-team-split"`)
+      && STAGE_IMPORT.test(`await import("./waterfall/08-team-split")`) && CALLS_ONE.test("await resolveTeamOfRecord(svc as never, ids, asOf, null)") && !CALLS_ONE.test("resolveTeamOfRecord(supabase, context)"))
+
   // ════ Z20 / RA12 / §15.4 2A ════════════════════════════════════════════════════════════════════════════════════════════════
   section("Z20 / RA12 — the closed-deal reconciler reads the settlement ledger; §15.4 2A — a closed deal without accounted-for commission is an exception")
   const R = await load("lib/finance/commission-leak-reaper.ts")
@@ -488,8 +569,10 @@ async function main() {
     pattern and is read from source here, not driven. A team move ON the deal's date leaves both dated rows in force that day (the
     mover ends the old row with effective_to = the move date) — that deal HOLDS for a person, by design.
   · QZ12 an undated roster row speaks only of NOW (is_active) and is never taken as the deal's record; with no record at all the
-    agent's current team is the fallback and the finding says so. The settlement graph (lib/commission/settlement-ledger.ts) still
-    reads agents.team_id for an UNTEAMED agent line's route — a display/route read, not a payout amount; not changed here.
+    agent's current team is the fallback and the finding says so.
+  · QZ12 payout route: the settlement graph routes an 'agent' line by the same resolver; a 'team_member' line names its own team
+    and is not re-resolved. A route FROZEN at the first payment still wins over the team of record (money already moved). A hold
+    refuses the whole graph, so the finance settlement view refuses the page that holds such a deal (its existing fail-closed rule).
   · QZ36 a calculation recorded before this lane carries team_agreement only when an override applied; one that priced no override
     says nothing about the team, and the recalculation falls back to the current team (said).
   · Z20 a payment is matched to the deal's CURRENT settlement graph; an under-payment is an open balance, not a conflict. Money

@@ -49,7 +49,7 @@ import {
   type TeamTopologyOverride,
   type Ymd,
 } from "./payout-topology"
-import { agreementAsOf } from "./agreement-terms"
+import { agreementAsOf, resolveTeamOfRecord } from "./agreement-terms"
 import { agreementInForce, type AgentAgreementRow } from "@/lib/agreements/agent-agreements"
 
 type Svc = SupabaseClient<any, any, any>
@@ -228,6 +228,19 @@ export async function loadSettlementGraph(
     if (error) return { ok: false, error: `agents_read_refused: ${error.message}` }
     for (const a of (ags ?? []) as Array<{ id: string; team_id: string | null }>) agentTeam[a.id] = a.team_id ?? null
   }
+  // THE DEAL'S TEAM OF RECORD ROUTES THE AGENT'S OWN LINE (wave 159 Dec 23, lane MN follow-up — QZ12's payout half). WAS: an
+  // 'agent' line was routed (team-paid or direct) by agents.team_id read NOW, so after a move an older deal's payout followed the
+  // agent's new team. It is routed by the ONE team-of-record resolver the team step uses (agreement-terms.ts resolveTeamOfRecord:
+  // the commission record's stamp, the dated roster on the deal's date, the deal's first calculation; agents.team_id only for a
+  // deal with no record, said in the findings). A HOLD there — a refused read, or two records naming different teams — refuses the
+  // graph by name: no door routes, records or pays a line whose team is unknown. (A 'team_member' line names its own team.)
+  const teamOfRecordFindings: string[] = []
+  for (const agentId of [...new Set(lines.filter((l) => l.distribution_type === "agent" && l.agent_id).map((l) => String(l.agent_id)))]) {
+    const tor = await resolveTeamOfRecord(svc as unknown as Parameters<typeof resolveTeamOfRecord>[0], { brokerageId, transactionId, agentId }, asOf, null)
+    if (tor.hold) return { ok: false, error: `team_of_record_hold: ${tor.hold}` }
+    agentTeam[agentId] = tor.teamId
+    for (const f of tor.findings) teamOfRecordFindings.push(`the line of agent ${agentId} is routed by the deal's team of record (${tor.source.replace(/_/g, " ")}): ${f}`)
+  }
   const teamIds = [...new Set([...Object.values(agentTeam), ...lines.map((l) => l.team_id)].filter((x): x is string => !!x))]
   const teamLeadAgent: Record<string, string | null> = {}
   const signedByTeam = new Map<string, AgentAgreementRow[]>()
@@ -279,7 +292,7 @@ export async function loadSettlementGraph(
     ok: true, transactionId, closingAgentId: t.agent_id ?? null, propertyAddress: t.property_address ?? null, transactionFound, asOf, graph, payments,
     edges: folded.edges, obligations: folded.obligations, paymentsLedgerAvailable,
     taxByTeam: Object.fromEntries(teamIds.map((tid) => [tid, taxResponsibilityFor(settingRes.setting, tid, asOf)])),
-    findings: [...settingRes.findings, ...graph.findings, ...(paymentsLedgerAvailable ? [] : ["the settlement payments ledger (m1120) has not reached this database — payments cannot be recorded here yet"])],
+    findings: [...settingRes.findings, ...teamOfRecordFindings, ...graph.findings, ...(paymentsLedgerAvailable ? [] : ["the settlement payments ledger (m1120) has not reached this database — payments cannot be recorded here yet"])],
   }
 }
 
