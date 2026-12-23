@@ -351,3 +351,73 @@ export async function stagedVoiceoverRefusal(
     return { terminal: false, reason: `The narration voice's permission could not be checked (${(e as Error).message}), so this video was held and will be tried again.` }
   }
 }
+
+// ── WAVE 159 Dec 23 round B (lane MD2, P0-1) — THE RENDER DOOR RE-ASKS THE FACE ─────────────────────────────────────────────
+// stagedVoiceoverRefusal above re-asks a staged narration's VOICE. Nothing re-asked the FACE: a render queued (or retried, or
+// queued later as a chapter's 9:16 child, or merged from a finished D-ID clip) after its owner withdrew the twin still put
+// that face in the frames. This asks it, at the moment of rendering, through the SAME survivors checkTwinGrant composes
+// (lib/did/speech-route.ts resolveLikenessOwnership for the face, gateClonedVoice for the avatar clip's voice) — never a second
+// consent system. Which face, and under which reach, is read off the props by the ONE reader
+// (lib/remotion/composition-geometry.ts stagedLikenessOf):
+//   · the avatar track (`likenessId`, `narrationVoiceId`, `likenessUse` — stamped by lib/video/avatar-render-orchestrator.ts from
+//     the D-ID project that rendered the clip) → the use the D-ID render was judged under (lib/did/index.ts: presentation_clips
+//     for a presentation chapter, else video_narration), no channel named — the same question lib/did/index.ts asked;
+//   · the Video Studio presenter (`presenter.faceId` / `presenter.voiceId`) → STUDIO_PRESENTER_GRANT_REACH (the studio's own reach);
+//   · a render that shows an avatar but names NO face (queued before the stamp) → the agent's presenter, read by the resolver the
+//     D-ID submit used (lib/video/presenter-media.ts). No face can be named → held, never rendered on a guess.
+// Verdicts as stagedVoiceoverRefusal: null = render; terminal = cancel; not terminal = a read could not run (or the face could
+// not be named) — the row fails and the bounded requeue asks again.
+// STATED BLIND SPOT: a render whose avatar clip was made from a face other than the agent's current presenter AND that carries
+// no `likenessId` (queued before this wave) is judged on the agent's current presenter; the withdrawal's render cancel
+// (lib/remotion/registry.ts cancelQueuedRendersForLikeness) still cancels it as the owner's unlabeled avatar render.
+
+export async function stagedLikenessRefusal(
+  svc: import("@supabase/supabase-js").SupabaseClient<any, any, any>,
+  row: { brokerage_id: string; agent_user_id: string | null; composition_id: string; input_props: Record<string, unknown> | null; used_did_avatar?: boolean | null },
+  now?: Date,
+): Promise<{ terminal: boolean; reason: string } | null> {
+  const held = (why: string) => ({ terminal: false, reason: `The face on this video could not be checked (${why}), so it was held and will be tried again. Nothing was rendered.` })
+  try {
+    const { stagedLikenessOf, STUDIO_PRESENTER_GRANT_REACH } = await import("@/lib/remotion/composition-geometry")
+    const s = stagedLikenessOf(row.input_props)
+    const showsAvatar = s.avatarTrack || row.used_did_avatar === true
+    if (!showsAvatar && s.faceIds.length === 0) return null
+    const { CLONED_VOICE_USES } = await import("@/lib/did/contract")
+    type Use = (typeof CLONED_VOICE_USES)[number]
+    const stampedUse = s.avatar.use && (CLONED_VOICE_USES as readonly string[]).includes(s.avatar.use) ? (s.avatar.use as Use) : null
+    const didReach = { use: (stampedUse ?? (PRESENTATION_NARRATED_COMPOSITIONS.has(row.composition_id) ? "presentation_clips" : "video_narration")) as Use, context: {} }
+    const studioReach = { use: STUDIO_PRESENTER_GRANT_REACH.use as Use, context: { channel: STUDIO_PRESENTER_GRANT_REACH.channel, recipientClass: STUDIO_PRESENTER_GRANT_REACH.recipientClass, scriptClass: STUDIO_PRESENTER_GRANT_REACH.scriptClass, phase: "render" as const } }
+    // Each face and voice with the reach its own writer judged it under.
+    const faces: Array<{ id: string; reach: typeof didReach | typeof studioReach }> = []
+    const voices: Array<{ id: string; reach: typeof didReach | typeof studioReach }> = []
+    if (s.avatar.faceId) faces.push({ id: s.avatar.faceId, reach: didReach })
+    if (s.presenter?.faceId) faces.push({ id: s.presenter.faceId, reach: studioReach })
+    // The avatar clip SPEAKS in its own voice — asked here unless the voice check above already asked it as the narration.
+    if (s.avatar.voiceId && s.avatar.voiceId !== s.narratedVoiceId && showsAvatar) voices.push({ id: s.avatar.voiceId, reach: didReach })
+    if (s.presenter?.voiceId && s.presenter.voiceId !== s.narratedVoiceId) voices.push({ id: s.presenter.voiceId, reach: studioReach })
+    if (showsAvatar && !s.avatar.faceId && !s.presenter?.faceId) {
+      if (!row.agent_user_id) return held("the video shows an avatar but names no face and no agent")
+      const { resolveAgentPresenterMedia } = await import("./presenter-media")
+      const media = await resolveAgentPresenterMedia({ agentUserId: row.agent_user_id, brokerageId: row.brokerage_id }, svc as never)
+      if (!media.actorId) return held("the video shows an avatar but no record names whose face it is")
+      faces.push({ id: media.actorId, reach: didReach })
+      if (media.voiceId && !s.avatar.voiceId && media.voiceId !== s.narratedVoiceId) voices.push({ id: media.voiceId, reach: didReach })
+    }
+    const { resolveLikenessOwnership, gateClonedVoice } = await import("@/lib/did/speech-route")
+    for (const f of faces) {
+      const face = await resolveLikenessOwnership(svc, { actorId: f.id, tenantId: row.brokerage_id, speakerUserId: row.agent_user_id, use: f.reach.use, context: f.reach.context, now })
+      if (face.ok) continue
+      if (face.unreadable) return held(face.tenantMessage)
+      return { terminal: true, reason: `The face on this video may no longer be used for this, so the video was not rendered. ${face.tenantMessage}` }
+    }
+    for (const v of voices) {
+      const verdict = await gateClonedVoice(svc, { voiceId: v.id, tenantId: row.brokerage_id, speakerUserId: row.agent_user_id, use: v.reach.use, now, context: v.reach.context })
+      if (verdict.allowed) continue
+      if (GATE_COULD_NOT_RUN.has(verdict.code)) return held(verdict.tenantMessage)
+      return { terminal: true, reason: `The avatar on this video speaks in a cloned voice that may no longer be used for this, so the video was not rendered. ${verdict.tenantMessage}` }
+    }
+    return null
+  } catch (e) {
+    return held((e as Error).message)
+  }
+}

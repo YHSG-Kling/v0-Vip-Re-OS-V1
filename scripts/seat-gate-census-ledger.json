@@ -678,11 +678,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
-  "app/actions/referrals/agent-referral-actions.ts::createAgentReferralAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
   "app/actions/seller-coaching.ts::dismissCoachingCard": {
    "status": "OPEN",
    "rank": "c",

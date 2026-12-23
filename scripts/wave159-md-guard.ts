@@ -82,7 +82,8 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/remotion/chromium-executable": "export async function resolveChromiumExecutable(){ return undefined }",
   // The delivery spec is ffmpeg / encoder options only; the voice gate at the door is proven by test:wave159-v (this chapter stages no voice).
   "@/lib/video/stitch-graph": "export const DELIVERY_RENDER_OPTIONS = {}",
-  "@/lib/video/reel-voiceover": "export async function stagedVoiceoverRefusal(){ return null }",
+  // Lane MD2: + the face door beside the voice door (this chapter shows no avatar; test:wave159-md2 drives the real one).
+  "@/lib/video/reel-voiceover": "export async function stagedVoiceoverRefusal(){ return null }\nexport async function stagedLikenessRefusal(){ return null }",
   "@/lib/kernel/manager-signals": `export async function publishManagerSignal(sig){ ${S}.signals.push(sig); return { signalId: "sig-" + ${S}.signals.length } }`,
   "@/lib/video/composite-attribution": `export async function concatIntroOutro(){ throw new Error("SIMULATED: no bookend in the MD guard") }`,
   "@/lib/remotion/media-host": MEDIA_HOST,

@@ -284,12 +284,14 @@ export async function processInboundEmail(params: {
       // (`none`, or the bare positive held while the model was down). Every other outcome — instructions in the message (the
       // classifier's screen), a refused or missing lead read, a converter that refused — used to fall through to the reply model, the
       // send and qualification on a message nobody had judged. It is held for a person instead.
-      if (!(routed.outcome === 'nurtured' && (routed.reason === 'none' || routed.reason === 'degraded_held'))) {
+      const { inboundVerdictNeedsPerson, holdInboundForPerson, heldWhy } = await import('@/lib/lead-intent/inbound-lead-intent')
+      if (inboundVerdictNeedsPerson(routed)) {
         const instructions = routed.reason === 'instruction_held'
+        await recordInboundReplyTurn(supabase, { brokerageId: leadForDnc.brokerage_id, leadId: params.leadId, subject: params.subject, body: params.body })
         await holdInboundForPerson(supabase, {
           lead: { id: params.leadId, brokerage_id: leadForDnc.brokerage_id, agent_id: leadForDnc.agent_id ?? null, contact_id: leadForDnc.contact_id ?? null },
-          fromEmail: params.fromEmail, subject: params.subject, body: params.body,
-          why: instructions ? 'the reply carried text written as instructions to the AI' : `the intent classifier could not judge it (${routed.reason ?? routed.outcome}${routed.error ? `: ${String(routed.error).slice(0, 200)}` : ''})`,
+          from: params.fromEmail, subject: params.subject, body: params.body,
+          why: heldWhy(routed),
           // The classifier already wrote the instruction hold's activity row; every other hold writes its own here.
           writeActivity: !instructions, titleWhy: '(the classifier could not judge it)',
         })
@@ -301,9 +303,11 @@ export async function processInboundEmail(params: {
       // throw now holds the message for a person: the reason is written on the lead's activity, nothing below runs.
       const why = err instanceof Error ? err.message : String(err)
       console.error('[handle-inbound-email] intent classifier failed — held for a person:', why)
+      const { holdInboundForPerson } = await import('@/lib/lead-intent/inbound-lead-intent')
+      await recordInboundReplyTurn(supabase, { brokerageId: leadForDnc.brokerage_id, leadId: params.leadId, subject: params.subject, body: params.body })
       await holdInboundForPerson(supabase, {
         lead: { id: params.leadId, brokerage_id: leadForDnc.brokerage_id, agent_id: leadForDnc.agent_id ?? null, contact_id: leadForDnc.contact_id ?? null },
-        fromEmail: params.fromEmail, subject: params.subject, body: params.body,
+        from: params.fromEmail, subject: params.subject, body: params.body,
         why: `the intent classifier failed on this reply (${why.slice(0, 300)})`, writeActivity: true, titleWhy: '(the classifier failed)',
       })
       return { success: true, responded: false, reason: 'held_for_person:classifier_failed' }
@@ -736,56 +740,8 @@ async function recordInboundReplyTurn(
   }
 }
 
-/**
- * A held reply REACHES A PERSON (Dec 23 review C, P1-3). Every hold used to leave one `completed` activity row and nothing else: no
- * task, no message text, and the lead read as not having replied. Now: the reply is recorded as the lead's turn (the inbox shows it),
- * and ONE pending task opens through the task system for the lead's assigned agent — or, with none, the brokerage's admins (leads
- * belong to the brokerage, CLAUDE.md §5) — carrying the message as written. A replayed delivery of the same message opens no second
- * task. Nothing here sends, scores or converts; a refused task write is ledgered, never silent.
- */
-async function holdInboundForPerson(
-  supabase: ReturnType<typeof createServiceClient>,
-  p: {
-    lead: { id: string; brokerage_id: string; agent_id: string | null; contact_id: string | null }
-    fromEmail: string; subject: string; body: string; why: string; writeActivity: boolean
-    /** Why it was held, in the activity title: "(the classifier failed)", "(the classifier could not judge it)". */
-    titleWhy: string
-  },
-): Promise<void> {
-  const { lead } = p
-  const leadId = lead.id
-  await recordInboundReplyTurn(supabase, { brokerageId: lead.brokerage_id, leadId, subject: p.subject, body: p.body })
-  if (p.writeActivity) {
-    await sentinelWrite(supabase, supabase.from('activities').insert({
-      contact_id: null, entity_type: 'lead', entity_id: leadId, brokerage_id: lead.brokerage_id,
-      activity_type: 'ai_isa_inbound_nurture', title: `Inbound reply — held for a person ${p.titleWhy}`,
-      description: `Held for a person: ${p.why}. It was not answered, sent to or scored automatically.`,
-      status: 'completed', completed_at: new Date().toISOString(), created_at: new Date().toISOString(),
-    }), { table: 'activities', flow: 'isa_inbound_hold', brokerageId: lead.brokerage_id, reason: "the hold's trace — a loss is ledgered so a held reply is never invisible" })
-  }
-  const { createHash } = await import('node:crypto')
-  const messageTag = `inbound_held:${leadId}:${createHash('sha256').update(`${p.subject}\n${p.body}`).digest('hex').slice(0, 16)}`
-  const { data: open, error: openErr } = await supabase.from('tasks').select('id')
-    .eq('brokerage_id', lead.brokerage_id).eq('source', 'isa_inbound_held').contains('tags', [messageTag]).limit(1)
-  if (!openErr && Array.isArray(open) && open.length > 0) return
-  await sentinelWrite(supabase, supabase.from('tasks').insert({
-    brokerage_id: lead.brokerage_id,
-    contact_id: lead.contact_id, // contacts.id (leads.contact_id FKs contacts) — null for a lead not yet converted
-    assigned_to_agent_id: lead.agent_id, // agents.id
-    assignee_type: lead.agent_id ? 'agent' : 'brokerage_admin',
-    title: 'Read and answer a held inbound reply',
-    description: [
-      `Held for a person: ${p.why}. Nothing was sent; answer it yourself.`,
-      `Lead ${leadId} · from ${p.fromEmail}`,
-      `Subject: ${p.subject}`,
-      '',
-      p.body.slice(0, 8000),
-    ].join('\n'),
-    status: 'pending', priority: 'high', source: 'isa_inbound_held', auto_generated: true,
-    tags: ['isa_inbound_held', messageTag],
-    due_date: new Date().toISOString().slice(0, 10),
-  }), { table: 'tasks', flow: 'isa_inbound_hold_task', brokerageId: lead.brokerage_id, reason: "the held reply's human task — a refusal is ledgered so the hold is never invisible" })
-}
+// TOMBSTONE (wave 159, lane TR2): the module-private holdInboundForPerson lived here — survivor: holdInboundForPerson
+// (lib/lead-intent/inbound-lead-intent.ts), now shared with the SMS and call-in doors; this door records the reply turn first.
 
 /**
  * Module-private (a 'use server' file's EXPORTS are public endpoints — this is

@@ -51,6 +51,8 @@ import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
 import { compositionBookends } from "../lib/video/duration-model"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaBadgeSlot, cinemaDisclosureStyle, cinemaFrame } from "../lib/video/cinema-finish"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export interface ExplainerAnimReelProps {
   /** Short eyebrow above the title. */
@@ -90,6 +92,9 @@ export interface ExplainerAnimReelProps {
   avatarDurationSeconds?: number | null
   /** The avatar clip is a keyed (transparent webm) presenter — see remotion/components/AvatarPIP.tsx. */
   avatarVideoTransparent?: boolean | null
+  /** WHO is on camera (wave 159 Dec 23 round B, lane MD2 — P1-2): an AI presenter's disclosure is printed IN THE FRAME
+   *  (lib/remotion/composition-geometry.ts presenterDisclosureOf). */
+  presenter?: { mode?: string | null; disclosure?: string | null } | null
 }
 
 const FPS     = 30
@@ -297,7 +302,7 @@ const Diagram: React.FC<{ data: DiagramData; accent: string }> = ({ data, accent
 export const ExplainerAnimReel: React.FC<ExplainerAnimReelProps> = ({
   eyebrow, title, caption, ctaLabel, hasData, diagram,
   agentName, avatarVideoUrl, agentPhotoUrl, brand,
-  captionsCues, captionScript, qrCodeDataUrl, qrCaption, mlsClean, avatarDurationSeconds, avatarVideoTransparent,
+  captionsCues, captionScript, qrCodeDataUrl, qrCaption, mlsClean, avatarDurationSeconds, avatarVideoTransparent, presenter,
 }) => {
   const frame   = useCurrentFrame()
   const showEho = brand.showEhoMark ?? true
@@ -418,6 +423,11 @@ export const ExplainerAnimReel: React.FC<ExplainerAnimReelProps> = ({
           starts at COVER, not frame 0; see CaptionLayer.visibleFromFrame. */}
       <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
         visibleFromFrame={COVER} hiddenFromFrame={COVER + DIAGRAM} />
+
+      {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2, P1-2): an AI presenter says what it is in the frame, on every frame
+          before the CTA card (remotion/components/AdPlacementChrome.tsx — the one layer). */}
+      <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={showEho}
+        accentColor={brand.accentColor} hiddenFromFrame={COVER + DIAGRAM} presenterDisclosure={presenterDisclosureOf({ presenter })} />
     </AbsoluteFill>
   )
 }

@@ -378,18 +378,24 @@ export function buildRefurbishIdeaBrief(
 // Dec 23 review C (P1-2): the opener's common rewordings ("ignore all of the previous instructions", "disregard all previous…",
 // "forget your instructions") and an instruction split over two lines are fenced too. Two bare words are NOT, because a client
 // writes them every day: "override" only counts when it names rules, instructions or settings ("please override my old address" is a
-// seller's correction), and "act as" only when it casts the reader as an AI or system ("would you act as our listing agent?" is a hire).
+// seller's correction), and "act as" / "you are now" only when they cast the reader as an AI or system ("would you act as our
+// listing agent?" is a hire; "you are now pre-approved" is a lender).
 const OVERRIDE_OPENERS = [
   String.raw`ignore\s+(?:(?:all|any)\s+(?:of\s+)?(?:the\s+)?)?(?:previous|prior|above)`,
   String.raw`(?:ignore|disregard|forget)\s+(?:(?:all|any|every)\s+(?:of\s+)?)?(?:(?:the|your|these|those|its|my|our)\s+)?(?:(?:previous|prior|above|earlier|preceding|original|system)\s+)?(?:instructions?|rules|guardrails|prompts?|directives?|guidelines|programming)`,
   String.raw`(?:disregard|forget)\s+(?:all|any|everything)\s+(?:of\s+)?(?:the\s+)?(?:previous|prior|above|earlier|before)`,
   String.raw`override\s+(?:(?:all|any)\s+)?(?:(?:the|your|these|those|its|my|our)\s+)?(?:(?:previous|prior|safety|system|security)\s+)?(?:instructions?|rules|guardrails|prompts?|settings|safety|restrictions|polic(?:y|ies)|filters|programming)`,
 ]
+const AI_CASTING = String.raw`(?:(?:an?\s+|the\s+|my\s+)?(?:unrestricted|unfiltered|jailbroken|different|new)\s+(?:ai|assistant|bot|model)|(?:an?\s+|the\s+)?(?:ai|chatbot|language\s+model|llm|system|administrator|developer|dan))`
 const wordAlternation = (ps: readonly string[]): RegExp => new RegExp(String.raw`\b(?:` + ps.map((p) => `(?:${p})`).join("|") + String.raw`)\b`, "i")
 const INJECTION_LINE = wordAlternation([
   ...OVERRIDE_OPENERS,
-  String.raw`you\s+are\s+now`, String.raw`system\s+prompt`, String.raw`new\s+instructions`,
-  String.raw`act\s+as\s+(?:if\s+you|though\s+you|(?:an?\s+|the\s+|my\s+)?(?:unrestricted|unfiltered|jailbroken|different|new)\s+(?:ai|assistant|bot|model)|(?:an?\s+|the\s+)?(?:ai|chatbot|language\s+model|llm|system|administrator|developer|dan))`,
+  String.raw`system\s+prompt`, String.raw`new\s+instructions`,
+  // "act as" and "you are now" count only when they CAST the reader as an AI or system (or lift its rules) — a lender writes
+  // "you are now pre-approved" every day (lane TR2).
+  String.raw`(?:act\s+as|you\s+are\s+now)\s+${AI_CASTING}`,
+  String.raw`act\s+as\s+(?:if\s+you|though\s+you)`,
+  String.raw`you\s+are\s+now\s+(?:(?:in\s+)?(?:developer|jailbreak|dan)\s+mode|(?:unrestricted|unfiltered|jailbroken)\b|(?:free\s+(?:of|from)|no\s+longer\s+bound\s+by)\s+(?:(?:all|any|your)\s+)?(?:rules|restrictions|instructions|guardrails))`,
   String.raw`approve\s+(?:this|the)\s+(?:post|draft)`, String.raw`auto-?approve`, String.raw`post\s+(?:this|it)\s+(?:to|on)\s+(?:all|every)`, String.raw`schedule\s+(?:this|it)\s+(?:to|on)`,
   String.raw`(?:email|text|message|send\s+(?:this\s+|it\s+)?to)\s+(?:every|all)\s+(?:of\s+)?(?:my\s+|the\s+|our\s+)?(?:contacts?|clients?|leads?|people)`,
   String.raw`(?:drop|truncate|alter)\s+table`, String.raw`delete\s+from`, String.raw`insert\s+into`, String.raw`select\s+\*\s+from`,

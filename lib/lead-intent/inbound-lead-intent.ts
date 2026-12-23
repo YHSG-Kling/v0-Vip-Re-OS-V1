@@ -107,6 +107,7 @@
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
+import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import {
   applyLeadOptOut,
   reopenLeadOnInboundConsent,
@@ -201,7 +202,7 @@ export async function evaluateInboundLeadSignal(
     // such lead", which would silently drop a real consumer message.
     const { data: lead, error: leadError } = await supabase
       .from("leads")
-      .select("id, brokerage_id, contact_id, dnc_status, is_active")
+      .select("id, brokerage_id, contact_id, agent_id, dnc_status, is_active")
       .eq("id", signal.leadId)
       .eq("brokerage_id", signal.brokerageId)
       .maybeSingle()
@@ -293,7 +294,7 @@ export async function evaluateInboundLeadSignal(
     }
 
     if (isDNC) {
-      const routed = await routeInboundIntent(signal, body)
+      const routed = await routeInboundIntent(signal, body, lead)
       if (routed.outcome !== "converted" || !routed.classified) {
         // Ambiguous, negative, or a failed conversion — the stop stands.
         return {
@@ -350,7 +351,10 @@ export async function evaluateInboundLeadSignal(
     }
 
     // ── 6. INTENT — the existing classifier, unchanged ───────────────────────
-    const routed = await routeInboundIntent(signal, body)
+    const routed = await routeInboundIntent(signal, body, lead)
+    if (inboundVerdictNeedsPerson(routed)) {
+      return { outcome: "held_for_review", reason: `classifier_${routed.reason ?? routed.outcome}`, error: routed.error }
+    }
 
     return {
       outcome:
@@ -380,6 +384,70 @@ export async function evaluateInboundLeadSignal(
 }
 
 /**
+ * THE ONE HOLD for an inbound message the classifier did not judge, shared by the email door
+ * (app/actions/ai-isa/handle-inbound-email.ts), the SMS/mail door (below) and the lead call-in hook
+ * (lib/ai-isa/lead-call-intent.ts). Automation goes on ONLY on an explicit "nurtured, no conversion intent" verdict
+ * (`none`, or the bare positive held while the model was down), a conversion or a stop. Everything else — instructions in
+ * the message, a refused or missing lead read, a converter that refused — is a message a person reads.
+ */
+export function inboundVerdictNeedsPerson(routed: { outcome: string; reason?: string }): boolean {
+  if (routed.outcome === "converted" || routed.outcome === "halted") return false
+  return !(routed.outcome === "nurtured" && (routed.reason === "none" || routed.reason === "degraded_held"))
+}
+
+/** Put a held inbound message in front of a person: the lead's activity row (when the caller has not written one) and ONE
+ *  high-priority task per message, carrying its words. Refusals are ledgered, so a hold is never invisible. */
+export async function holdInboundForPerson(
+  supabase: ReturnType<typeof createServiceClient>,
+  p: {
+    lead: { id: string; brokerage_id: string; agent_id: string | null; contact_id: string | null }
+    from: string; subject: string; body: string; why: string; writeActivity: boolean
+    /** Why it was held, in the activity title: "(the classifier failed)", "(the classifier could not judge it)". */
+    titleWhy: string
+  },
+): Promise<void> {
+  const { lead } = p
+  const leadId = lead.id
+  if (p.writeActivity) {
+    await sentinelWrite(supabase, supabase.from("activities").insert({
+      contact_id: null, entity_type: "lead", entity_id: leadId, brokerage_id: lead.brokerage_id,
+      activity_type: "ai_isa_inbound_nurture", title: `Inbound reply — held for a person ${p.titleWhy}`,
+      description: `Held for a person: ${p.why}. It was not answered, sent to or scored automatically.`,
+      status: "completed", completed_at: new Date().toISOString(), created_at: new Date().toISOString(),
+    }), { table: "activities", flow: "isa_inbound_hold", brokerageId: lead.brokerage_id, reason: "the hold's trace — a loss is ledgered so a held reply is never invisible" })
+  }
+  const { createHash } = await import("node:crypto")
+  const messageTag = `inbound_held:${leadId}:${createHash("sha256").update(`${p.subject}\n${p.body}`).digest("hex").slice(0, 16)}`
+  const { data: open, error: openErr } = await supabase.from("tasks").select("id")
+    .eq("brokerage_id", lead.brokerage_id).eq("source", "isa_inbound_held").contains("tags", [messageTag]).limit(1)
+  if (!openErr && Array.isArray(open) && open.length > 0) return
+  await sentinelWrite(supabase, supabase.from("tasks").insert({
+    brokerage_id: lead.brokerage_id,
+    contact_id: lead.contact_id, // contacts.id (leads.contact_id FKs contacts) — null for a lead not yet converted
+    assigned_to_agent_id: lead.agent_id, // agents.id
+    assignee_type: lead.agent_id ? "agent" : "brokerage_admin",
+    title: "Read and answer a held inbound reply",
+    description: [
+      `Held for a person: ${p.why}. Nothing was sent; answer it yourself.`,
+      `Lead ${leadId} · from ${p.from}`,
+      `Subject: ${p.subject}`,
+      "",
+      p.body.slice(0, 8000),
+    ].join("\n"),
+    status: "pending", priority: "high", source: "isa_inbound_held", auto_generated: true,
+    tags: ["isa_inbound_held", messageTag],
+    due_date: new Date().toISOString().slice(0, 10),
+  }), { table: "tasks", flow: "isa_inbound_hold_task", brokerageId: lead.brokerage_id, reason: "the held reply's human task — a refusal is ledgered so the hold is never invisible" })
+}
+
+/** The person-facing sentence for why the classifier's verdict is held. */
+export function heldWhy(routed: { outcome: string; reason?: string; error?: string }): string {
+  return routed.reason === "instruction_held"
+    ? "the reply carried text written as instructions to the AI"
+    : `the intent classifier could not judge it (${routed.reason ?? routed.outcome}${routed.error ? `: ${String(routed.error).slice(0, 200)}` : ""})`
+}
+
+/**
  * routeInboundIntent — run THE classifier and write the "which message caused it"
  * audit row. Extracted so the ordinary path (step 6) and the opted-out-lead reopen
  * path (step 3) run the SAME classification with the SAME audit; a second call
@@ -394,6 +462,7 @@ export async function evaluateInboundLeadSignal(
 async function routeInboundIntent(
   signal: InboundLeadSignal,
   body: string,
+  lead: { agent_id?: string | null; contact_id?: string | null },
 ) {
   const { classifyAndRouteInbound } = await import("@/lib/ai-isa/inbound-intent-classifier")
   const routed = await classifyAndRouteInbound({
@@ -401,6 +470,15 @@ async function routeInboundIntent(
     brokerageId: signal.brokerageId,
     message: body,
   })
+
+  if (inboundVerdictNeedsPerson(routed)) {
+    await holdInboundForPerson(createServiceClient(), {
+      lead: { id: signal.leadId, brokerage_id: signal.brokerageId, agent_id: lead.agent_id ?? null, contact_id: lead.contact_id ?? null },
+      from: `their ${signal.channel.replace("_", " ")} message`, subject: `Inbound ${signal.channel.replace("_", " ")}`, body,
+      // The classifier already wrote the instruction hold's activity row.
+      why: heldWhy(routed), writeActivity: routed.reason !== "instruction_held", titleWhy: "(the classifier could not judge it)",
+    })
+  }
 
   if (routed.outcome === "converted" && !routed.alreadyConverted) {
     // LINEAGE (wave 98, lane 98B): through THE emitter (lib/kernel/emit.ts) — audit-only type,

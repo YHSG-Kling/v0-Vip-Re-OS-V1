@@ -29,7 +29,7 @@ import { createClient } from "@/lib/supabase/server"
 import { ensureDIDAgent, issueClientKey } from "@/lib/did/agents"
 import { checkUsageCap } from "@/lib/usage/check-cap"
 import { logMediaUsage } from "@/lib/usage/log-media-usage"
-import { startLiveAgentSession, recordLiveAgentInitFailure } from "@/lib/did/live-session-metering"
+import { startLiveAgentSession, recordLiveAgentInitFailure, terminateLiveAgentSession } from "@/lib/did/live-session-metering"
 import { resolveFaceRenderProvider, simliFaceRenderAdapter } from "@/lib/live-agent/face-render"
 import { openSimliFailover } from "@/lib/live-agent/face-render"
 
@@ -183,13 +183,27 @@ export async function POST(request: NextRequest) {
   // A cloned voice needs its owner's recorded, un-withdrawn consent (and must be this tenant's) — the same rule as every
   // render (lib/did/speech-route.ts). Refused BEFORE the D-ID agent is created or a client key minted; every later turn is
   // re-checked by /api/did/custom-llm, so a withdrawal also silences a session already open.
+  const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  // The face the session will show is asked too (PR #52 review, 2026-12-12): a withdrawn or ended face grant refuses here,
+  // whichever voice the twin speaks in — in-app, a face with no grant rows keeps the pre-ledger rule (resolveLikenessOwnership).
+  // ONE question, asked twice (lane MD2, P0-2): here, before anything is paid for, and again once the session row exists.
+  const askGrant = () => decideLiveAgentSpeech(createServiceClient(), { agentId: agentRow.id, tenantId: contact.brokerage_id!, voiceId: voiceId ?? null, likenessId: presenterId })
   {
-    const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
-    const { createServiceClient } = await import("@/lib/supabase/service")
-    // The face the session will show is asked too (PR #52 review, 2026-12-12): a withdrawn or ended face grant refuses here,
-    // whichever voice the twin speaks in — in-app, a face with no grant rows keeps the pre-ledger rule (resolveLikenessOwnership).
-    const speech = await decideLiveAgentSpeech(createServiceClient(), { agentId: agentRow.id, tenantId: contact.brokerage_id!, voiceId: voiceId ?? null, likenessId: presenterId })
+    const speech = await askGrant()
     if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, refused: speech.code }, { status: 409 })
+  }
+  // WAVE 159 Dec 23 round B (lane MD2, P0-2) — A WITHDRAWAL DURING THE MINT. The withdrawal ends every open session it can see
+  // (lib/did/live-session-metering.ts tearDownLikenessSessions); a session still being minted had no row yet, so it was not
+  // seen, and its key went out showing a face its owner had just withdrawn. Once the row is written the grant is asked AGAIN:
+  // a refusal (or a check that could not run) ENDS that row with the reason, and no key leaves this door. Either the row
+  // exists when the withdrawal reads (it is ended there) or the withdrawal landed first (it is refused here).
+  const confirmAfterRow = async (liveSessionId: string): Promise<{ ok: true } | { ok: false; error: string; refused: string }> => {
+    const again = await askGrant().catch((e: unknown) => ({ ok: false as const, code: "voice_consent_unverifiable", tenantMessage: e instanceof Error ? e.message : String(e) }))
+    if (again.ok) return { ok: true }
+    const closed = await terminateLiveAgentSession(liveSessionId, { code: "grant_withdrawn_during_mint", detail: again.tenantMessage }).catch((e: unknown) => ({ ok: false as const, error: String(e) }))
+    if (!closed.ok) console.error(`[did/agents/session] live session ${liveSessionId} could not be ended after the grant refused:`, (closed as { error?: string }).error)
+    return { ok: false, error: again.tenantMessage, refused: again.code }
   }
 
   // ── Ensure D-ID Agent exists for this twin ───────────────────────────────
@@ -207,8 +221,10 @@ export async function POST(request: NextRequest) {
     const simliResult = await openSimliFailover(simliFaceRenderAdapter, {
       providerOrder, brokerageId: contact.brokerage_id!, agentId: agentRow.id, contactId, surface: "portal",
       twinId: twinId ?? null, agentName: agentDisplayName, didFailedAt, feature: "portal_widget",
-    }, { startLiveAgentSession: (p) => startLiveAgentSession(p), logMediaUsage })
+    }, { startLiveAgentSession: (p) => startLiveAgentSession(p), logMediaUsage, confirmAfterRow })
     if (!simliResult.ok) {
+      // A grant withdrawn while the backup was minted is a REFUSAL, never "fall back to text with the face": 409, no token.
+      if (simliResult.reason === "withdrawn_during_mint") return NextResponse.json({ error: simliResult.error, refused: "withdrawn_during_mint" }, { status: 409 })
       if (simliResult.reason !== "not_in_provider_order") console.warn("[did/agents/session] Simli fail-over also refused:", simliResult.error)
       return null
     }
@@ -307,9 +323,10 @@ export async function POST(request: NextRequest) {
     metadata: { init_success: true, init_latency_ms: Date.now() - initStartedAt },
   }).catch(() => {})
 
-  // THE METERING ROW (m624, WRITTEN NOT APPLIED) — opened here so the
-  // heartbeat/end/sweeper trio has something to close. A failure to open it
-  // must never break the live session itself (metering is observability).
+  // THE METERING ROW (m624) — opened here so the heartbeat/end/sweeper trio has
+  // something to close. SUPERSEDED (lane MD2, P0-2): "a failure to open it must
+  // never break the live session (metering is observability)" no longer holds —
+  // the row is also how a withdrawal finds and ends the session, so no row, no key.
   const liveSession = await startLiveAgentSession({
     brokerageId: contact.brokerage_id!,
     agentId: agentRow.id,
@@ -319,11 +336,18 @@ export async function POST(request: NextRequest) {
     // Z16 (wave 159 Dec 23, lane MD): whose likeness this session shows — a withdrawal ends exactly these sessions.
     likenessId: presenterId, twinId: twinId ?? null, voiceId,
   }).catch((e) => { console.warn("[did/agents/session] live_agent_sessions insert threw", e); return { ok: false as const, error: String(e) } })
+  // NO KEY WITHOUT A ROW (lane MD2, P0-2): a session with no row is one no withdrawal can find and end, so the key it would carry
+  // is withheld. The key was minted with the D-ID agent's origin lock and lapses unused.
+  if (!liveSession.ok) {
+    return NextResponse.json({ error: "The live session could not be recorded, so it was not started. Please try again in a moment.", refused: "live_session_row_refused" }, { status: 503 })
+  }
+  const confirmed = await confirmAfterRow(liveSession.id)
+  if (!confirmed.ok) return NextResponse.json({ error: confirmed.error, refused: confirmed.refused }, { status: 409 })
 
   return NextResponse.json({
     didAgentId: ensured.didAgentId,
     clientKey: keyResult.clientKey,
-    liveSessionId: liveSession.ok ? liveSession.id : null,
+    liveSessionId: liveSession.id,
     // The presenter FAMILY, so the browser knows what it may offer before it
     // connects. The live widget's microphone and sentiment are Expressive (V4)
     // only, and streamOptions are v2/v3 only — sending the client a capability

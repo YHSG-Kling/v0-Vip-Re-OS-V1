@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
       error: `claim_refused: ${claim.error.message}`,
     }, { status: 500 })
   }
-  const row = claim.data as (QueuedRenderRow & { id: string }) | null
+  const row = claim.data as (QueuedRenderRow & { id: string; used_did_avatar?: boolean | null; used_voiceover?: boolean | null }) | null
   if (!row) {
     return NextResponse.json({ skipped: "render row not in queued state or not found" }, { status: 200 })
   }
@@ -203,6 +203,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         skipped: voiceRefusal.terminal ? "voice_consent_refused" : "voice_consent_unchecked",
         render_id: row.id, detail: voiceRefusal.reason,
+      }, { status: 200 })
+    }
+
+    // 2e. THE FACE AT THE DOOR (wave 159 Dec 23 round B, lane MD2 — P0-1) — a render that shows a person's face (the D-ID
+    //     avatar track, the studio presenter) asks that face's grant NOW: a twin withdrawn after the render was queued, retried
+    //     or created as a chapter's 9:16 child does not reach the frames. lib/video/reel-voiceover.ts stagedLikenessRefusal is the
+    //     one rule (the face's own survivor, lib/did/speech-route.ts resolveLikenessOwnership, and the avatar clip's voice through
+    //     gateClonedVoice). Terminal → cancelled; a read that could not run → failed (the bounded requeue asks again).
+    const { stagedLikenessRefusal } = await import("@/lib/video/reel-voiceover")
+    const faceRefusal = await stagedLikenessRefusal(svc, row)
+    if (faceRefusal) {
+      await recordRenderCompleted({
+        renderId: row.id, compositionId: row.composition_id,
+        status: faceRefusal.terminal ? "cancelled" : "failed",
+        errorMessage: faceRefusal.reason,
+      })
+      return NextResponse.json({
+        skipped: faceRefusal.terminal ? "likeness_grant_refused" : "likeness_grant_unchecked",
+        render_id: row.id, detail: faceRefusal.reason,
       }, { status: 200 })
     }
 

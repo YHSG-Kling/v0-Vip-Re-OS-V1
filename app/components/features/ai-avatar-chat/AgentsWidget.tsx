@@ -66,7 +66,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { toast } from "sonner"
 import { SimliFaceSession } from "./SimliFaceSession"
-import { watchLiveSession, liveSessionEndedMessage } from "@/lib/did/context-markers"
+import { watchLiveSession, liveSessionEndedMessage, readLiveSessionEnded } from "@/lib/did/context-markers"
 
 interface AgentsWidgetProps {
   contactId: string
@@ -341,11 +341,13 @@ export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: Ag
     const id = setInterval(() => {
       const sid = liveSessionIdRef.current
       if (!sid) return
+      // A beat answered ENDED (lane MD2, P2-5 — lib/did/context-markers.ts readLiveSessionEnded, the one reader of that answer): the
+      // session was ended server-side, so this beacon stops; the status watcher below takes the face off the screen.
       void fetch("/api/did/agents/session/heartbeat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ contactId, liveSessionId: sid }),
-      }).catch(() => {})
+      }).then((r) => r.json()).then((j: unknown) => { if (readLiveSessionEnded(j)) clearInterval(id) }).catch(() => {})
     }, HEARTBEAT_MS)
     return () => clearInterval(id)
   }, [contactId, simliSession])

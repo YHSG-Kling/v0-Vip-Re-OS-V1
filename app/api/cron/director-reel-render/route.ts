@@ -89,7 +89,16 @@ export async function GET(request: Request) {
   const meta = (row.provider_metadata ?? {}) as Record<string, any>
   const vmeta = (row.video_metadata ?? {}) as Record<string, any>
   const compositionId: string = meta.composition_id
-  const inputProps: Record<string, unknown> = (meta.input_props ?? {}) as Record<string, unknown>
+  // WAVE 159 Dec 23 round B (lane MD2, P1-2) — THE PRESENTER RIDES INTO THE FRAMES. The commission stamps WHO is on camera on
+  // video_metadata.presenter (lib/video/video-director.ts stagedPresenterOf); the compositions print the AI-presenter line from
+  // the RENDER's props (lib/remotion/composition-geometry.ts presenterDisclosureOf → AdPlacementChrome). It stayed on the project
+  // row, so a described video fronted by an AI stock presenter rendered with no disclosure in any frame. Carried here, once, into
+  // the props both the avatar hand-off and the direct render use. A props-level presenter (already staged) wins.
+  const stagedPresenter = vmeta.presenter && typeof vmeta.presenter === "object" ? (vmeta.presenter as Record<string, unknown>) : null
+  const inputProps: Record<string, unknown> = {
+    ...(stagedPresenter && typeof stagedPresenter.mode === "string" ? { presenter: stagedPresenter } : {}),
+    ...((meta.input_props ?? {}) as Record<string, unknown>),
+  }
   const needsAvatar: boolean = !!vmeta.needs_avatar
   // ai_video_projects.agent_id is agents-class since m366, but everything below
   // this line — the presenter/voice lookup, the D-ID submit, notifications.user_id,
@@ -201,6 +210,10 @@ export async function GET(request: Request) {
           status: "generating",
           provider_job_id: r.videoId,
           provider_status: "processing",
+          // WHOSE face and voice the clip is (lane MD2, P0-1) — read by lib/video/avatar-render-orchestrator.ts, which asks that
+          // face's grant before the clip is queued into a render and stamps it on the render's props for the render door.
+          provider_avatar_id: presenter.actorId ?? null,
+          provider_voice_id: renderVoiceId ?? null,
           provider_metadata: {
             ...meta,
             provider: "did",

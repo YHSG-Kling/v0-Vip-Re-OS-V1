@@ -217,3 +217,54 @@ export function presenterDisclosureOf(props: Record<string, unknown> | null | un
   if (!mode || !AI_PRESENTER_MODES.has(mode)) return null
   return mode === "ai_stock" ? STUDIO_AI_PRESENTER_DISCLOSURE : PRESENTER_DISCLOSURE_WHEN_UNSTATED
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// § WHOSE FACE AND VOICE A STAGED RENDER CARRIES (wave 159 Dec 23 round B, lane MD2 — P0-1 / P2-1)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The reach a Video Studio presenter is judged under — what it is FOR (marketing reels), where (a social post), to whom (the
+ * public), and what it says (a script a person reviewed). MOVED HERE from lib/video/video-staging.ts (STUDIO_GRANT_REACH,
+ * which now imports it) so the render door asks the SAME question at render time that the studio asked when it queued the
+ * frames (lib/video/reel-voiceover.ts stagedLikenessRefusal). One reach, one copy (§6). PURE.
+ */
+export const STUDIO_PRESENTER_GRANT_REACH = { use: "marketing_reels" as const, channel: "social_post" as const, recipientClass: "public" as const, scriptClass: "reviewed_by_person" as const }
+
+interface StagedLikeness {
+  /** The D-ID avatar track's face and voice — `likenessId` / `narrationVoiceId`, stamped by the avatar orchestrator
+   *  (lib/video/avatar-render-orchestrator.ts) and, for the voice, the section narration write-back. */
+  avatar: { faceId: string | null; voiceId: string | null; use: string | null }
+  /** The Video Studio presenter — `presenter.faceId` / `presenter.voiceId` (lib/video/video-staging.ts). */
+  presenter: { faceId: string | null; voiceId: string | null } | null
+  /** Every face / voice the props name, whichever writer named it (the withdrawal's render cancel matches on these). */
+  faceIds: string[]
+  voiceIds: string[]
+  /** An avatar clip is muxed into the frames (`avatarVideoUrl`). */
+  avatarTrack: boolean
+  /** The narration voice the render door's VOICE check already asks (a staged `voiceoverUrl` with its `narrationVoiceId`). */
+  narratedVoiceId: string | null
+}
+
+/**
+ * PURE. The ONE reader of whose likeness a queued render's props carry, under the keys the producers actually write. The
+ * withdrawal's render cancel (lib/remotion/registry.ts cancelQueuedRendersForLikeness) and the render door's face check
+ * (lib/video/reel-voiceover.ts stagedLikenessRefusal) both read it, so the two can never disagree about what a render shows.
+ * TOMBSTONE (lane MD2): the cancel read `avatarId` / `presenterId` / a top-level `voiceId`, keys no producer writes — so a
+ * voice withdrawal matched nothing by name and fell back to cancelling every voiced render its owner had queued. Merged onto
+ * the keys below; the three dead keys are not read anywhere.
+ */
+export function stagedLikenessOf(props: unknown): StagedLikeness {
+  const p = (props && typeof props === "object" && !Array.isArray(props) ? props : {}) as Record<string, unknown>
+  const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
+  const pr = p.presenter && typeof p.presenter === "object" && !Array.isArray(p.presenter) ? (p.presenter as Record<string, unknown>) : null
+  const avatar = { faceId: str(p.likenessId), voiceId: str(p.narrationVoiceId), use: str(p.likenessUse) }
+  const presenter = pr ? { faceId: str(pr.faceId), voiceId: str(pr.voiceId) } : null
+  const uniq = (xs: Array<string | null>): string[] => [...new Set(xs.filter((x): x is string => !!x))]
+  return {
+    avatar, presenter,
+    faceIds: uniq([avatar.faceId, presenter?.faceId ?? null]),
+    voiceIds: uniq([avatar.voiceId, presenter?.voiceId ?? null]),
+    avatarTrack: !!str(p.avatarVideoUrl),
+    narratedVoiceId: str(p.voiceoverUrl) ? avatar.voiceId : null,
+  }
+}

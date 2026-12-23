@@ -28,7 +28,7 @@ import {
 import { loadDidSdk, loadedDidSdk, type DidPresenterType } from "@/lib/did/agent-presenter"
 // The marker builders sit beside the regexes the custom-LLM route parses with —
 // one grammar (lib/did/context-markers.ts), so the widget cannot drift from it.
-import { contactMarker, embedSessionMarker, platformLiveSessionMarker, watchLiveSession, liveSessionEndedMessage } from "@/lib/did/context-markers"
+import { contactMarker, embedSessionMarker, platformLiveSessionMarker, watchLiveSession, liveSessionEndedMessage, readLiveSessionEnded } from "@/lib/did/context-markers"
 import { SimliFaceSession } from "@/app/components/features/ai-avatar-chat/SimliFaceSession"
 import { ProspectChat } from "@/app/get-started/prospect-chat"
 import { splitDemoClipToken, splitDemoStillToken } from "@/lib/platform/product-demo"
@@ -344,10 +344,12 @@ export function EmbedWidget(props: Props) {
       // Simli path heartbeats itself (SimliFaceSession, same url/shape) —
       // skip here so one boot never double-beacons the same liveSessionId.
       if (!sid || simliSessionRef.current) return
+      // A beat answered ENDED (lane MD2, P2-5 — lib/did/context-markers.ts readLiveSessionEnded, the one reader of that answer): the
+      // session was ended server-side, so this beacon stops; the status watcher below takes the face off the screen.
       void fetch("/api/embed/session/heartbeat", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ liveSessionId: sid }),
-      }).catch(() => {})
+      }).then((r) => r.json()).then((j: unknown) => { if (readLiveSessionEnded(j)) clearInterval(id) }).catch(() => {})
     }, 2 * 60 * 1000)
     return () => clearInterval(id)
   }, [])

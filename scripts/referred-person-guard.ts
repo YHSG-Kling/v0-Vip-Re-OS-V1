@@ -587,7 +587,7 @@ async function main() {
     const db = partnerWorld(); const w = wdeps(db)
     const r = await recordReferral(db as never, byPartner("p-own", { firstName: "Pia", lastName: "Partnered", email: "pia@example.com", phone: "512-555-0181" }), w.deps)
     const pia = T(db, "contacts").find((c) => c.email === "pia@example.com")
-    check("ID-R1 POSITIVE (RULING FOR THE OWNER TO CONFIRM — the directive's text): a referral from the receiving agent's OWN active partner is that agent's DIRECT BOOK — a Contact assigned to them at once, no lead, no consent",
+    check("ID-R1 POSITIVE (OWNER RULING 2026-12-23, confirmed — the directive's text): a referral from the receiving agent's OWN active partner is that agent's DIRECT BOOK — a Contact assigned to them at once, no lead, no consent",
       r.ok && r.branch === "direct_book" && pia?.agent_id === AG2 && w.leadCalls.length === 0 && pia?.tcpa_consent === false && T(db, "contact_consent_events").length === 0
       && T(db, "referrals")[0]?.partner_id === "p-own" && T(db, "referrals")[0]?.agent_id === AG2, JSON.stringify({ r: { ...r, warnings: undefined }, pia: pia?.agent_id }))
     for (const [pid, why] of [["p-brk", "a brokerage-level partner (no agent)"], ["p-off", "an INACTIVE partner"], ["p-1", "REGRESSION CONTROL — the partner row the old read knew (no agent, no active flag)"]] as const) {

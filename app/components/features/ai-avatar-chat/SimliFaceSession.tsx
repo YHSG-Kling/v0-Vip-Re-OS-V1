@@ -47,7 +47,7 @@ import { Loader2, Mic, MicOff, Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { toast } from "sonner"
-import { watchLiveSession, liveSessionEndedMessage } from "@/lib/did/context-markers"
+import { watchLiveSession, liveSessionEndedMessage, readLiveSessionEnded } from "@/lib/did/context-markers"
 
 export interface SimliFaceSessionProps {
   sessionToken: string
@@ -233,10 +233,12 @@ export function SimliFaceSession({
     const id = setInterval(() => {
       // A face that has not shown its first frame is not live time — no heartbeat keeps its row open (startedAtRef).
       if (startedAtRef.current === null) return
+      // A beat answered ENDED (lane MD2, P2-5 — lib/did/context-markers.ts readLiveSessionEnded, the one reader of that answer): the
+      // session was ended server-side, so this beacon stops; the status watcher below takes the face off the screen.
       void fetch(heartbeatUrl, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ liveSessionId, contactId: contactId ?? undefined }),
-      }).catch(() => {})
+      }).then((r) => r.json()).then((j: unknown) => { if (readLiveSessionEnded(j)) clearInterval(id) }).catch(() => {})
     }, HEARTBEAT_MS)
     return () => clearInterval(id)
   }, [liveSessionId, heartbeatUrl, contactId])

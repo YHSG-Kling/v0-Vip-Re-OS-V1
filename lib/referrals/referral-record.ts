@@ -515,8 +515,8 @@ async function runReferralIntake(svc: CaptureClient, input: RecordReferralInput,
   }
   // WAVE 159 DEC 23 (lane ID, owner directive §5: "a direct book referral → a Contact assigned immediately"): a referral from an
   // agent's OWN partner — referral_partners.agent_id is that agent, in this tenant, and the partner is active — is that agent's
-  // book, exactly as a referral from their own contact is (RULING FOR THE OWNER TO CONFIRM: the directive's text, read onto the
-  // partner table). A brokerage-level partner (no agent), an inactive partner, or a partner of another agent asked to send to
+  // book, exactly as a referral from their own contact is (OWNER RULING 2026-12-23, confirmed: "Yes, agent's contact" — the directive's text, read onto
+  // the partner table). A brokerage-level partner (no agent), an inactive partner, or a partner of another agent asked to send to
   // someone else stays the GENERAL branch. What stood here read only `select("id")` — every partner referral went general.
   let partnerBookAgentId: string | null = null
   if (input.referrer.partnerId) {
