@@ -521,6 +521,7 @@ async function qz14(): Promise<void> {
     const PC = await load("lib/ai-isa/post-call-outcome.ts")
     const postCall = async (held: boolean) => {
       const m = world(); const CID = id("c", 29), VC = id("7", 30)
+      ;(m.tables.agents ??= []).push({ id: id("e", 29), brokerage_id: B, user_id: null, is_active: true }) // TR3: a preferred agent is now checked
       Object.assign(m.tables, {
         voice_calls: [{ id: VC, brokerage_id: B, contact_id: CID, lead_id: null, agent_id: null, direction: "inbound", transcription: "Caller: please call me back tomorrow about a showing.", duration_seconds: 90, status: "completed", phone_from: "+15125550123" }],
         call_analyses: [{ voice_call_id: VC, sentiment: "positive", urgency_score: 50, intent_primary: "schedule a showing", objections: [], summary: "wants a showing" }],
@@ -626,8 +627,8 @@ async function tr2c(): Promise<void> {
   const has = world(true), none = world(false)
   G.__AL.mem = has
   const a1: any = await quiet(() => N.taskAssignee(has, B, { title: "T", flow: "tr2c" }))
-  const a2: any = await quiet(() => N.taskAssignee(has, B, { preferred: id("e", 79), title: "T", flow: "tr2c" }))
-  check("TR2c POSITIVE · the broker's agents row holds it; an agent the caller already holds is used as given", a1.agentId === AG && a2.agentId === id("e", 79), J({ a1, a2 }))
+  const a2: any = await quiet(() => N.taskAssignee(has, B, { preferred: id("e", 78), title: "T", flow: "tr2c" }))
+  check("TR2c POSITIVE · the broker's agents row holds it; an agent the caller already holds is used as given", a1.agentId === AG && a2.agentId === id("e", 78), J({ a1, a2 }))
   G.__AL.mem = none
   const b1: any = await quiet(() => N.taskAssignee(none, B, { title: "T", flow: "tr2c" }))
   await quiet(() => N.taskAssignee(none, B, { title: "T", flow: "tr2c" }))
@@ -677,6 +678,113 @@ async function tr2c(): Promise<void> {
   const reached = await hold(true), unreached = await hold(false)
   check("TR2c POSITIVE CONTROL · with an admin the hold reaches them and ledgers no loss", reached.r?.reached === true && lost(reached.m).length === 0 && rows(reached.m, "notifications").length === 1, J(reached.r))
   check("TR2c NEGATIVE (RED AT BASE) · with nobody to notify the hold is ledgered and returns reached:false", unreached.r?.reached === false && lost(unreached.m).length === 1, J({ r: unreached.r, lost: lost(unreached.m) }))
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// TR3 — the review of TR2c (REVIEW-DEC23B-FIX2): P2-1, P2-2, P2-3, P2-5, P2-7 and the P2-c residual (P2-4 is test:wave159-tw).
+function nullAssigneeUpdates(src: string): number {
+  const code = blankComments(src), bare = blankStrings(code)
+  let n = 0
+  const re = /\.from\(\s*["'`]tasks["'`]\s*\)\s*\.\s*update\s*\(/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(code))) {
+    let i = m.index + m[0].length, d = 1
+    const st = i
+    while (i < bare.length && d) { const c = bare[i]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; i++ }
+    // A spread that omits the key is not a write of null.
+    const arg = bare.slice(st, i - 1).replace(/\.\.\.\([^()]*\)/g, "")
+    if (/\bassigned_to_agent_id\s*:[^,}\n]*\bnull\b/.test(arg)) n++
+  }
+  return n
+}
+
+async function tr3(): Promise<void> {
+  const walk = (d: string, out: string[] = []): string[] => { for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) { const p = `${d}/${e.name}`; if (e.isDirectory()) { if (e.name !== "node_modules") walk(p, out) } else if (/\.tsx?$/.test(e.name)) out.push(p) } return out }
+  const files = [...walk("app"), ...walk("lib"), ...walk("services")]
+  const src = (f: string) => readFileSync(join(ROOT, f), "utf8")
+
+  section("TR3 · P2-2 / P2-3 / P2-5 — source: null re-keys, session clients, the reply's words")
+  const nulls = files.filter((f) => nullAssigneeUpdates(src(f)) > 0)
+  check("TR3 NEGATIVE (RED AT BASE) · no tasks update writes a null assigned_to_agent_id", nulls.length === 0, J(nulls))
+  check("TR3 POSITIVE CONTROL · a planted `?? null` re-key is found", nullAssigneeUpdates(`svc.from("tasks").update({ assigned_to_agent_id: c.agentId ?? null }).eq("id", i)`) === 1)
+  check("TR3 POSITIVE · an omitted key and a commented specimen are not writes of null",
+    nullAssigneeUpdates(`svc.from("tasks").update({ ...(a ? { assigned_to_agent_id: a } : {}) })\n// svc.from("tasks").update({ assigned_to_agent_id: null })`) === 0)
+  const session = (s: string) => /@\/lib\/supabase\/server/.test(s) && /\btaskAssignee\(\s*(supabase|ctx\.db)\s*,/.test(blankComments(s))
+  const cookie = files.filter((f) => f.startsWith("app/") && session(src(f)))
+  check("TR3 NEGATIVE (RED AT BASE) · no app file hands taskAssignee the session (cookie) client, which cannot write self_heal_events", cookie.length === 0, J(cookie))
+  check("TR3 POSITIVE CONTROL · a planted cookie-client call is found", session(`import { createClient } from "@/lib/supabase/server"\nawait taskAssignee(supabase, b, {})`))
+  const chat = blankComments(src("app/api/internal/ai-chat/route.ts")), voice = blankComments(src("app/api/contacts/[contactId]/voice-note/route.ts"))
+  check("TR3 NEGATIVE (RED AT BASE) · the chat tool no longer promises to assign to the current agent", !/assign it to the current agent/.test(chat))
+  check("TR3 POSITIVE · chat and voice-note replies carry who holds a task that is not the asker's",
+    /holder\.agentId === mine \? null[^\n]*taskHeldByNote/.test(chat) && /message: note/.test(chat) && /holder\.agentId !== auth\.agentId \? \{ note: await admins\.taskHeldByNote/.test(voice)
+    && /t\.note/.test(src("app/crm/contacts/[contactId]/components/voice-note-card.tsx")))
+
+  section("TR3 · P2-7 / P2-5 — the preferred agent is checked; the holder is named")
+  const B = id("b", 88), B2 = id("b", 89), BOSS = id("a", 88), U1 = id("a", 87), AG = id("e", 88), ME = id("e", 87), GONE = id("e", 86), FOREIGN = id("e", 85)
+  const world = (o: { tier?: string; admin?: boolean; soloOwner?: boolean } = {}) => memSupabase({
+    users: [...(o.admin === false ? [] : [{ id: BOSS, brokerage_id: B, user_type: "broker_owner", first_name: "Bree", last_name: "Stone" }]), { id: U1, brokerage_id: B, user_type: "agent", first_name: "Ann", last_name: "Lee" }],
+    agents: [
+      ...(o.admin === false ? [] : [{ id: AG, brokerage_id: B, user_id: BOSS, is_active: true, created_at: "2026-01-02" }]),
+      ...(o.soloOwner === false ? [] : [{ id: ME, brokerage_id: B, user_id: U1, is_active: true, created_at: "2026-01-01" }]),
+      { id: GONE, brokerage_id: B, user_id: null, is_active: false, created_at: "2026-02-01" }, { id: FOREIGN, brokerage_id: B2, user_id: id("a", 85), is_active: true, created_at: "2026-02-01" },
+    ],
+    brokerages: [{ id: B, plan_tier: o.tier ?? "brokerage" }], locations: [], tasks: [], notifications: [], self_heal_events: [], agent_action_ledger: [], activities: [],
+  }, { uuidIds: true, stampCreatedAt: true })
+  const N = await load("lib/notifications/brokerage-admins.ts")
+  const pick = async (preferred: string, m = world()) => { G.__AL.mem = m; return (await quiet(() => N.taskAssignee(m, B, { preferred, title: "T", flow: "tr3" }))) as any }
+  const gone = await pick(GONE), foreign = await pick(FOREIGN), mine = await pick(ME)
+  check("TR3 NEGATIVE (RED AT BASE) · a deactivated or another brokerage's preferred agent is not used: the resolver picks", gone.agentId === AG && foreign.agentId === AG, J({ gone, foreign }))
+  check("TR3 POSITIVE CONTROL · an active agent of this brokerage is used as given", mine.agentId === ME, J(mine))
+  const refused = world(); const realFrom = refused.from.bind(refused)
+  ;(refused as any).from = (t: string) => { const q: any = realFrom(t); if (t !== "agents") return q; const stub: any = { select: () => stub, eq: () => stub, in: () => stub, maybeSingle: async () => ({ data: null, error: { message: "SIMULATED: refused" } }), then: (r: any) => r({ data: null, error: { message: "SIMULATED: refused" } }) }; return stub }
+  const unread = await pick(ME, refused)
+  check("TR3 POSITIVE · a refused check writes nothing and moves nobody's work: no assignee, the loss ledgered", unread.agentId === null && /could not be read/.test(unread.error) && rows(refused, "self_heal_events").length === 1, J(unread))
+  const named = fn(N, "taskHeldByNote") ? await quiet(() => N.taskHeldByNote(world(), B, AG)) : ""
+  check("TR3 NEGATIVE (RED AT BASE) · the note names the holder", named === "I put it on Bree Stone's list because you have no active agent seat.", J(named))
+
+  section("TR3 · P2-c residual — with no admin seat a solo tenant's owner is still told")
+  const IL = await load("lib/lead-intent/inbound-lead-intent.ts")
+  const hold = async (o: Parameters<typeof world>[0]) => {
+    const m = world(o); G.__AL.mem = m
+    const r: any = await quiet(() => IL.holdInboundForPerson(m, { lead: { id: id("4", 88), brokerage_id: B, agent_id: null, contact_id: null }, from: "x@example.test", subject: "s", body: "b", why: "w", writeActivity: true, titleWhy: "(t)" }))
+    return { r, told: rows(m, "notifications").map((n) => n.user_id) }
+  }
+  const solo = await hold({ admin: false, tier: "solo_agent" }), team = await hold({ admin: false }), withAdmin = await hold({})
+  check("TR3 NEGATIVE (RED AT BASE) · a solo tenant with no admin seat: the hold reaches the owner", solo.r?.reached === true && solo.told.length === 1 && solo.told[0] === U1, J(solo))
+  check("TR3 POSITIVE · a brokerage with no admin seat never tells a producing agent", team.r?.reached === false && team.told.length === 0, J(team))
+  check("TR3 POSITIVE CONTROL · with an admin, the admin and only the admin is told", withAdmin.told.length === 1 && withAdmin.told[0] === BOSS, J(withAdmin))
+
+  section("TR3 · P2-1 — another departed agent's pending task never suppresses this one's successor")
+  const SC = await load("lib/kernel/sponsor-conversion.ts")
+  const TASK = id("9", 88), TX = id("7", 88), MINE = id("e", 84), OTHER = id("e", 83)
+  const revoke = async (pendingFor: string) => {
+    const m = world()
+    m.tables.tasks = [
+      { id: TASK, brokerage_id: B, transaction_id: TX, status: "completed", source: "sponsor_conversion_deal_custody", tags: [`departed_user:${id("a", 84)}`, `departed_agent:${MINE}`, "decision:agent_of_record_retained"] },
+      { id: id("9", 87), brokerage_id: B, transaction_id: TX, status: "pending", source: "sponsor_conversion_deal_custody", tags: [`departed_agent:${pendingFor}`] },
+    ]
+    G.__AL.mem = m
+    const r: any = await quiet(() => SC.decideDepartedDealCustody(m, { taskId: TASK, actor: { userId: BOSS, brokerageId: B }, decision: "revoke_agent_of_record" }))
+    return { r, filed: rows(m, "tasks").length - 2 }
+  }
+  const other = await revoke(OTHER), own = await revoke(MINE)
+  check("TR3 NEGATIVE (RED AT BASE) · the other side's pending task: a successor task is still filed", other.r?.ok === true && other.filed === 1, J(other))
+  check("TR3 POSITIVE CONTROL · this agent's own pending task: no duplicate", own.r?.ok === true && own.filed === 0, J(own))
+
+  section("TR3 · P2-3 — the automation's task step proves the tenant from the session before the service client")
+  const MP = await load("app/actions/multi-persona.ts")
+  const run = async (claimed: string) => {
+    const m: any = world()
+    m.auth = { getUser: async () => ({ data: { user: { id: BOSS } }, error: null }) }
+    m.tables.workflow_automations = [{ id: id("6", 88), brokerage_id: B, is_active: true, execution_count: 0, actions: [{ type: "create_task", taskTitle: "T" }] }]
+    m.tables.automation_logs = []
+    G.__AL.mem = m
+    await quiet(() => MP.executeWorkflow(id("6", 88), { brokerageId: claimed }))
+    return rows(m, "tasks").length + rows(m, "notifications").length
+  }
+  const foreignRun = await run(B2), ownRun = await run(B)
+  check("TR3 NEGATIVE (RED AT BASE) · another brokerage's id in the payload writes nothing", foreignRun === 0, J(foreignRun))
+  check("TR3 POSITIVE CONTROL · the caller's own brokerage gets the task", ownRun === 1, J(ownRun))
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1068,9 +1176,104 @@ async function ra03(): Promise<void> {
   G.__AL.mem = mem
 }
 
+// ─── LANE TR4 — OWNER RULING 27: VOICE DROPS JOIN THE AI ISA'S ROUTINE GRANT, behind every per-recipient check ────────────
+async function tr4(): Promise<void> {
+  section("TR4 · ruling 27 — a voice drop under the routine AI ISA grant is released only past consent, quiet hours, suppression, seat, cap and spend")
+  const AUTH = await load("lib/kernel/approval-authority.ts")
+  const VD = await load("lib/voicedrop/orchestrate-voicedrop-send.ts")
+  const DSP = await load("lib/providers/dispatch.ts")
+  const routine = AUTH.ROUTINE_AI_ISA_GRANT as { purposes: readonly string[]; channels: readonly string[]; audiences: readonly string[]; maxPerDay: number; days: number }
+  check("TR4 NEGATIVE (RED AT BASE) · the routine grant names voice_drop (ruling 27) beside email, sms and portal", ["email", "sms", "portal", "voice_drop"].every((c) => routine.channels.includes(c)), J(routine.channels))
+  check("TR4 POSITIVE CONTROL · ai_call stays out of the routine grant, and every channel it names is the one grant vocabulary's", !routine.channels.includes("ai_call") && routine.channels.every((c) => (AUTH.MACHINE_GRANT_CHANNELS as readonly string[]).includes(c)), J(routine.channels))
+  delete process.env.VOICEDROP_API_KEY // a released drop stops at "voicedrop_provider_not_configured" — every gate passed, no provider call
+
+  const B = id("b4", 1), OWN = id("04", 1), ISA = id("04", 2), AG = id("a4", 1), AGU = id("04", 3), CT = id("c4", 1), PRESET = id("84", 1), PHONE = "+12125550123"
+  const DAY = 86_400_000, iso = (ms: number) => new Date(Date.now() + ms).toISOString()
+  // A zone where it is early afternoon now, and one where it is the small hours (Etc/GMT signs are inverted).
+  const zoneAt = (hour: number) => { let off = (hour - new Date().getUTCHours() + 36) % 24 - 12; return off === 0 ? "Etc/GMT" : `Etc/GMT${off > 0 ? "-" : "+"}${Math.abs(off)}` }
+  const DAYTIME = zoneAt(13), NIGHT = zoneAt(2)
+  const world = async (o: { channels?: readonly string[]; maxPerDay?: number; contact?: Row; consent?: string[]; suppressed?: boolean; agentStatus?: string; blocked?: boolean } = {}) => {
+    const grant: Row = { id: id("94", 1), revision: 1, machine: "ai_isa", machine_user_id: ISA, purposes: [...routine.purposes], channels: [...(o.channels ?? routine.channels)], audiences: [...routine.audiences],
+      max_per_day: o.maxPerDay ?? routine.maxPerDay, effective_from: iso(-DAY), expires_at: iso(routine.days * DAY), consent_rule: AUTH.MACHINE_GRANT_CONSENT_RULE, signed_by: OWN, signer_user_type: "broker_owner", signed_at: iso(-DAY) }
+    grant.digest = await AUTH.machineGrantDigest(grant)
+    const mem = memSupabase({
+      brokerages: [{ id: B, name: "Alpha Realty", state: "FL", plan_tier: "multi_location", status: o.blocked ? "suspended" : "active", trial_ends_at: null, ai_isa_system_user_id: ISA }],
+      subscriptions: [{ id: id("54", 1), brokerage_id: B, status: o.blocked ? "canceled" : "active", plan_tier: "multi_location", current_period_end: iso(30 * DAY), trial_end: null, created_at: iso(-30 * DAY) }],
+      brokerage_settings: [{ id: id("54", 2), brokerage_id: B, settings: { publication_approval: { machine_grants: [grant] } } }],
+      users: [{ id: OWN, brokerage_id: B, user_type: "broker_owner", status: "active", deleted_at: null }, { id: ISA, brokerage_id: B, user_type: "isa", status: "active", deleted_at: null },
+        { id: AGU, brokerage_id: B, user_type: "agent", status: o.agentStatus ?? "active", deleted_at: null }],
+      agents: [{ id: AG, user_id: AGU, brokerage_id: B }],
+      contacts: [{ id: CT, brokerage_id: B, agent_id: AG, type: "buyer", contact_type: "buyer", first_name: "Nora", last_name: "Q", phone: PHONE, email: "nora@example.test", status: "active", time_zone: DAYTIME,
+        tcpa_consent: true, tcpa_consent_date: iso(-30 * DAY), dnc_status: false, dnc_verified_at: iso(-DAY), tcpa_verified_at: iso(-DAY), phone_opt_out: false, sms_opt_out: false, call_stop_flag: false, ...(o.contact ?? {}) }],
+      contact_consent_events: [{ id: id("74", 1), brokerage_id: B, contact_id: CT, lead_id: null, consent_type: "tcpa", consented: true, consent_source: "qr_landing", channels: o.consent ?? ["voice", "sms"],
+        purposes: ["real_estate_services", "market_updates"], consent_text: "I agree to receive marketing calls and texts, including calls using an artificial or prerecorded voice.", evidence: { phone_covered: "2125550123" }, created_at: iso(-30 * DAY) }],
+      contact_suppression_list: o.suppressed ? [{ id: id("64", 1), brokerage_id: B, contact_id: null, phone: PHONE, email: null, channel: "phone", suppression_reason: "asked not to be called" }] : [],
+      platform_suppression_list: [], privacy_acceptances: [], leads: [], compliance_events: [], outbound_message_compliance_log: [], platform_contract_templates: [], notifications: [],
+      agent_action_ledger: [{ id: id("34", 1), brokerage_id: B, action: AUTH.MACHINE_GRANT_ACTIONS.record, status: "executed", detail: { grant_id: grant.id, digest: grant.digest }, created_at: iso(-DAY), updated_at: iso(-DAY) }],
+      voicedrop_presets: [{ id: PRESET, brokerage_id: B, name: "Check-in", tts_script: null, audio_url: "https://example.test/check-in.mp3", voice_id_override: null, is_active: true }],
+      agent_client_messages: [],
+    }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+    G.__AL.mem = mem
+    return mem
+  }
+  const drop = (extra: Record<string, unknown> = {}): Promise<any> => quiet(() => VD.orchestrateVoicedropSend({ brokerageId: B, presetId: PRESET, contactId: CT, toPhone: PHONE, recipientFirstName: "Nora", systemSource: "ai_isa_contact", ...extra }))
+  const receipts = (m: MemClient) => rows(m, "agent_action_ledger").filter((r) => r.action === AUTH.MACHINE_GRANT_ACTIONS.release && r.status === "executed" && r.detail?.channel === "voice_drop")
+  const released = (r: any) => r?.error === "voicedrop_provider_not_configured"
+
+  let m = await world()
+  const ok = await drop()
+  check("TR4 NEGATIVE (RED AT BASE) · under a routine grant recorded after ruling 27 the AI ISA's voice drop is released — past the grant, consent, quiet hours, suppression, seat and spend, to the provider step (no provider key: nothing is called)", released(ok) && receipts(m).length === 1, J({ ok, receipts: receipts(m).length }))
+  m = await world({ channels: ["email", "sms", "portal"] })
+  const old = await drop()
+  check("TR4 NEGATIVE · a grant recorded before ruling 27 (email, sms, portal by value) is not widened: the drop is held", old?.providerKey === "autonomy_gate" && receipts(m).length === 0, J(old))
+  await world({ consent: ["sms"] })
+  const noVoice = await drop()
+  check("TR4 NEGATIVE · a text consent is not a voice consent: no drop", /tcpa|TCPA|consent|artificial/.test(String(noVoice?.error)) && !released(noVoice), J(noVoice))
+  await world({ contact: { time_zone: NIGHT } })
+  const night = await drop()
+  check("TR4 NEGATIVE · inside the client's quiet hours (their recorded time zone, not the area code): no drop", /quiet/i.test(String(night?.error)), J({ NIGHT, night }))
+  await world({ suppressed: true })
+  const sup = await drop()
+  check("TR4 NEGATIVE (RED AT BASE) · a number on the brokerage's suppression list gets no drop", /suppressed/.test(String(sup?.error)), J(sup))
+  await world({ agentStatus: "inactive" })
+  const gone = await drop(), goneNamed = await drop({ agentUserId: AGU })
+  check("TR4 NEGATIVE (RED AT BASE) · an inactive seat's client gets no drop, whether or not the caller names the seat — never the brokerage line", /seat_inactive/.test(String(gone?.error)) && /seat_inactive/.test(String(goneNamed?.error)), J({ gone, goneNamed }))
+  await world({ blocked: true })
+  const lapsed = await drop()
+  check("TR4 NEGATIVE (RED AT BASE) · a lapsed subscription is refused before synthesis or the provider (the dispatchers' own spend pre-flight)", lapsed?.providerKey === "billing_gate", J(lapsed))
+  m = await world({ maxPerDay: 1 })
+  const mail: any = await quiet(() => DSP.autonomyHoldFor({ brokerageId: B, contactId: CT, leadId: null, systemSource: "ai_isa_contact", channelPurpose: "campaign" }, "email"))
+  const after = await drop()
+  check("TR4 POSITIVE CONTROL · email passes under the same grant", !mail, J(mail))
+  check("TR4 NEGATIVE · the daily cap counts voice drops with the grant's other channels: after that email, a cap of one holds the drop", after?.providerKey === "autonomy_gate" && receipts(m).length === 0, J(after))
+  await world()
+  const call: any = await quiet(() => DSP.autonomyHoldFor({ brokerageId: B, contactId: CT, leadId: null, systemSource: "ai_isa_contact", channelPurpose: "campaign" }, "ai_call"))
+  check("TR4 NEGATIVE · an AI call under the routine grant is still refused", call?.providerKey === "autonomy_gate", J(call ?? "not held"))
+
+  section("TR4 · the release door (a voice-drop draft the AI ISA releases) asks the same checks")
+  const draft = async (o: Parameters<typeof world>[0]) => {
+    const w = await world(o)
+    w.tables.agent_client_messages.push({ id: id("24", 1), brokerage_id: B, status: "proposed", channel: "voice_drop", subject: `preset:${PRESET}`, body: "Checking in on your home search.", audience: "buyer", agent_kind: "ai_isa", recipient_contact_id: CT, agent_id: AG, created_at: iso(-3600_000) })
+    const ACM = await load("lib/agents/agent-client-messages.ts")
+    const r: any = await quiet(() => ACM.releaseClientMessageAsMachine({ brokerageId: B, messageId: id("24", 1), actor: { kind: "ai_isa" } }, w))
+    return { r, status: rows(w, "agent_client_messages")[0]?.status }
+  }
+  // With a fake provider key and fetch refused, a draft that clears every check claims the drop on the ledger before the (refused)
+  // network call; one that any check stops never reaches that claim.
+  process.env.VOICEDROP_API_KEY = "fixture-not-a-key"
+  const placed = () => rows(G.__AL.mem, "agent_action_ledger").filter((r) => r.action === "comms.voice_drop.send").length
+  const good = await draft({})
+  check("TR4 NEGATIVE (RED AT BASE) · a released voice-drop draft that clears every check reaches the provider step (ledger claim; the network is refused)", placed() === 1, J({ good, placed: placed(), ledger: rows(G.__AL.mem, "agent_action_ledger").map((r) => [r.action, r.status, r.outcome, r.error]), msg: rows(G.__AL.mem, "agent_client_messages")[0] }))
+  for (const [label, o] of [["no voice consent", { consent: ["sms"] }], ["quiet hours", { contact: { time_zone: NIGHT } }], ["suppressed", { suppressed: true }], ["inactive seat", { agentStatus: "inactive" }]] as const) {
+    const d = await draft(o as Parameters<typeof world>[0])
+    check(`TR4 NEGATIVE · a released draft with ${label} never reaches the provider and is never marked sent`, placed() === 0 && d.status !== "sent" && d.r?.status !== "sent", J({ d, placed: placed() }))
+  }
+  delete process.env.VOICEDROP_API_KEY
+}
+
 async function main() {
   console.log(`wave159-al guard — root ${ROOT}`)
-  for (const [name, f] of [["RA10", ra10], ["QZ14", qz14], ["TR2c", tr2c], ["RA08", ra08], ["RA08-stated", statedChannel], ["RA10-external", externalMatches], ["RA11", ra11], ["OC-C17", occ17], ["RA03", ra03]] as Array<[string, () => Promise<void>]>) {
+  for (const [name, f] of [["RA10", ra10], ["QZ14", qz14], ["TR2c", tr2c], ["TR3", tr3], ["TR4", tr4], ["RA08", ra08], ["RA08-stated", statedChannel], ["RA10-external", externalMatches], ["RA11", ra11], ["OC-C17", occ17], ["RA03", ra03]] as Array<[string, () => Promise<void>]>) {
     try { await f() } catch (e) { check(`${name} · the section ran to the end`, false, e instanceof Error ? `${e.message}\n${e.stack?.split("\n").slice(1, 4).join("\n")}` : String(e)) }
   }
   console.log("\nBLIND SPOTS: code-simulated throughout (in-memory database, counted seams, a mock language model; fetch refused). The award's")

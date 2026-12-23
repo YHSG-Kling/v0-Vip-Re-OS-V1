@@ -649,7 +649,7 @@ export async function POST(req: NextRequest) {
 
   const agentTools = {
     create_task: tool({
-      description: "Create a task and assign it to the current agent. Use when staff asks to create or add a task.",
+      description: "Create a task. It goes on the staff member's own list when they hold an active agent seat; otherwise on a broker's, and the result's message says whose — repeat that message to them. Use when staff asks to create or add a task.",
       inputSchema: z.object({
         title: z.string().describe("Short task title"),
         description: z.string().nullable().describe("Optional longer description"),
@@ -681,7 +681,8 @@ export async function POST(req: NextRequest) {
           .maybeSingle()
 
         if (error || !data) return { success: false, error: error?.message ?? "Insert failed" }
-        return { success: true, task_id: data.id, title: data.title, due_date: data.due_date, priority: data.priority }
+        const note = holder.agentId === mine ? null : await (await import("@/lib/notifications/brokerage-admins")).taskHeldByNote(service, brokerageId, holder.agentId)
+        return { success: true, task_id: data.id, title: data.title, due_date: data.due_date, priority: data.priority, ...(note ? { message: note } : {}) }
       },
     }),
 

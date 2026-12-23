@@ -287,6 +287,9 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
     ]
   }, [shown, handedOff])
   const selected = rows.find((r) => r.key === selectedKey) ?? null
+  // wave 159 round QZ (lane SC2): with no decision waiting the card still says where to start — a draft on this list (reviewer S1:
+  // three drafts and two pieces awaiting approval, and nothing on the page ranked them)
+  const firstDraft = useMemo(() => shown.find((r) => r.lifecycle.stage === "draft" && !r.secured) ?? null, [shown])
   const stripStages = stages.filter((s) => MAIN_STAGES.includes(s.stage) || (stageCount.get(s.stage) ?? 0) > 0)
   // round QZ (lane FD): step 04's count IS the one the decisions card states (same rows, same filter) — read from `flow`
   const awaitingShown = flow.find((f) => f.n === "04")?.count ?? 0
@@ -461,7 +464,14 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
             <section aria-labelledby="ccc-decisions" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-start-2 lg:row-start-1">
               <h3 id="ccc-decisions" className="text-lg font-semibold text-foreground">Approval and next steps</h3>
               {decisions.length === 0 ? (
-                <p className="mt-3 text-sm text-muted-foreground">{decisionsEmptyLine(awaitingShown)}</p>
+                <>
+                  <p className="mt-3 text-sm text-muted-foreground">{decisionsEmptyLine(awaitingShown)}</p>
+                  {firstDraft ? (
+                    <button type="button" onClick={() => choose(firstDraft)} data-ccc-first-draft className={`mt-1 inline-flex min-h-touch items-center text-left text-sm font-medium text-primary underline underline-offset-2 ${focusRing}`}>
+                      Next: open the draft &ldquo;{firstDraft.title}&rdquo;
+                    </button>
+                  ) : null}
+                </>
               ) : (
                 // Two renderings of ONE list (wave 159, 159K2 follow-up 2): below md each decision is a card, from md up the
                 // same decisions sit in a table inside a horizontal scroll container. Both call the one `choose` handler

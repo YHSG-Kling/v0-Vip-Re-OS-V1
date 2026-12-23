@@ -172,7 +172,7 @@ const PERSONAS: Persona[] = [
     inspector: { domains: DOMAINS, chosen: "routine_message", general: { ...ROUTINE_INSPECTION, machineGrants: [] }, protectedAct: null, refusal: null, escalations: ESCALATIONS },
     controls: { me: { awayFrom: null, awayUntil: null, backupUserIds: [], competencies: [] }, backupChoices: BACKUPS, maySignGrants: true, purposeChoices: PURPOSES,
       grants: [{ id: "g-1", purposes: ["deal_coordinator"], channels: ["email", "portal"], audiences: ["buyer", "seller"], maxPerDay: 20, expiresAt: "2026-06-01T00:00:00Z", inForce: true, revoked: false }],
-      routineGrant: { purposes: ["ai_isa"], channels: ["email", "sms", "portal"], audiences: ["buyer", "seller"], maxPerDay: 50, days: 90 }, routineCovered: false }, widths: DESK },
+      routineGrant: { purposes: ["ai_isa"], channels: ["email", "sms", "portal", "voice_drop"], audiences: ["buyer", "seller"], maxPerDay: 50, days: 90 }, routineCovered: false }, widths: DESK },
   { key: "mobile-coordinator", title: "Coordinator — mobile approvals, only their assigned clients", kind: "mobile", userType: "tc", navRoles: ["tc"], shape: "", scopeLabel: "", actions: [], delegated: null, inspector: null, widths: PHONE,
     mobileItems: [
       { id: "m-1", managerLabel: "Deal Coordinator", audience: "seller", channel: "email", subject: "Your inspection response is due Friday (fake)", preview: "Hi Fake Seller, the buyer's inspection report arrived. Two items need your decision by Friday…", ageHours: 30, slaLevel: "breached",
