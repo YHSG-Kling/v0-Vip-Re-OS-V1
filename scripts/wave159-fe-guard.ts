@@ -18,6 +18,8 @@
  *                the feedback empty state does not ask for a completed showing · "Buyer's agent not recorded".
  *   E–H. SC3b    Schedule Showing picks from the agent's contacts (no UUID) · the kiosk names the brokerage and agent ·
  *                "Free guides" lists guides only · a refused public-listing read is "try again", not a 404.
+ *   I. SC3c      ONE public listing page: /listing/<key> redirects (query kept) to /listings/<id>, which carries the old
+ *                page's extras behind its own gate; nothing draft, archived or unapproved comes through.
  *
  * Red at base:  W159FE_ROOT=<the round-QZ base tree> NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fe-guard.ts
  * Run:          NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fe-guard.ts
@@ -44,7 +46,7 @@ const code = (f: string) => stripComments(raw(f))
 
 // ── the fake database (the action under test reads through it; nothing touches a real one) ──────────────────────────────
 type Row = Record<string, any>
-type Op = ["eq" | "gte" | "lte" | "in", string, unknown]
+type Op = ["eq" | "neq" | "is" | "gte" | "lte" | "in", string, unknown]
 function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new Set()) {
   const reads: Array<{ table: string; filters: Op[] }> = []
   const from = (table: string) => {
@@ -54,12 +56,14 @@ function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new
     const run = () => {
       if (refuse.has(table)) return { data: null, error: { message: `permission denied for table ${table}`, code: "42501" } }
       const rows = (tables[table] ?? []).filter((r) => filters.every(([op, col, v]) =>
-        op === "eq" ? r[col] === v : op === "gte" ? String(r[col]) >= String(v) : op === "lte" ? String(r[col]) <= String(v) : (v as unknown[]).includes(r[col])))
+        op === "eq" ? r[col] === v : op === "neq" ? r[col] !== v : op === "is" ? (r[col] ?? null) === v : op === "gte" ? String(r[col]) >= String(v) : op === "lte" ? String(r[col]) <= String(v) : (v as unknown[]).includes(r[col])))
       if (single !== "none") return { data: rows[0] ?? null, error: single === "one" && !rows[0] ? { message: "no rows", code: "PGRST116" } : null }
       return { data: rows, error: null }
     }
     const b: any = {
-      select: () => b, order: () => b, limit: () => b, or: () => b, not: () => b, neq: () => b, is: () => b, range: () => b, filter: () => b,
+      select: () => b, order: () => b, limit: () => b, or: () => b, not: () => b, range: () => b, filter: () => b,
+      neq: (c: string, v: unknown) => { filters.push(["neq", c, v]); return b },
+      is: (c: string, v: unknown) => { filters.push(["is", c, v]); return b },
       eq: (c: string, v: unknown) => { filters.push(["eq", c, v]); return b },
       gte: (c: string, v: unknown) => { filters.push(["gte", c, v]); return b },
       lte: (c: string, v: unknown) => { filters.push(["lte", c, v]); return b },
@@ -84,7 +88,8 @@ const BY_SPEC: Record<string, string> = {
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
   "next/link": `export default function Link(p) { const R = ${S}.React; const { href, children, prefetch, replace, scroll, shallow, passHref, legacyBehavior, ...rest } = p; return R.createElement('a', { ...rest, href: typeof href === 'string' ? href : String(href?.pathname ?? '#') }, children) }`,
-  "next/navigation": `export const usePathname = () => ${S}.pathname; export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {}, back() {} }); export const useSearchParams = () => new URLSearchParams(); export function redirect(){ throw new Error('redirect') }; export function notFound(){ throw new Error('notFound') }; export function permanentRedirect(){ throw new Error('redirect') }`,
+  "next/image": `export default function Image(p) { return ${S}.React.createElement('img', { src: p.src, alt: p.alt }) }`,
+  "next/navigation": `export const usePathname = () => ${S}.pathname; export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {}, back() {} }); export const useSearchParams = () => new URLSearchParams(); export function redirect(){ throw new Error('redirect') }; export function notFound(){ throw new Error('notFound') }; export function permanentRedirect(u){ throw new Error('redirect:' + u) }`,
   "@/lib/supabase/server": `export async function createClient(){ return ${S}.db }`,
   "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db }`,
   "@/lib/vendor-marketplace/resolve-contact-vendors": `export function buildVendorAudienceTags(){ return { audienceTags: [], stage: 'listing' } }; export async function resolveContactVendors(){ return ${S}.vendors }`,
@@ -118,8 +123,10 @@ registerHooks({
     const parent = String(ctx?.parentURL ?? "")
     if (parent.includes("ai-showing-management.ts?drive") && DRIVE[spec] !== undefined) return { url: dataUrl(DRIVE[spec]), shortCircuit: true }
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    // Sections I: the REAL public listing actions, with the two fire-and-forget writers recorded instead of run.
+    if (spec === "@/app/actions/listing-landing") return { url: dataUrl(`export * from "${realUrl("app/actions/listing-landing.ts")}?real"; export async function logLandingSession(p){ ${S}.sessions?.push(p) }; export async function incrementLandingPageViews(id){ ${S}.views?.push(id) }`), shortCircuit: true }
     const r = next(spec.startsWith("@/") ? alias(spec) : spec, ctx)
-    if (parent.startsWith("data:")) return r
+    if (parent.startsWith("data:") || String(r.url ?? "").includes("?real") || spec.includes("?real")) return r
     const url = String(r.url ?? "")
     const path = url.split("?")[0]
     if (path.startsWith(realUrl("app/actions/")) && /\.tsx?$/.test(path) && !url.includes("?drive")) return { url: dataUrl(actionStub(new URL(path))), shortCircuit: true }
@@ -485,6 +492,112 @@ async function main() {
       !!refused && refused.text.includes("This listing could not be loaded") && refused.text.includes("Try again") && !refused.text.includes("Marsh Hawk"), refused)
     const gone = PG.default ? await open([], "55555555-5555-4555-8555-555555555555") : null
     check("H3 a listing confirmed absent is still not found", gone?.threw === "notFound", gone)
+  }
+
+  section("I · one public listing page: /listing/<key> redirects to /listings/<id>, which carries what the old page had")
+  {
+    const PG = await load("app/listings/[listingId]/page.tsx")
+    const OLD = await load("app/listing/[slug]/page.tsx")
+    const LL = await load("app/actions/listing-landing.ts", "?real")
+    const uid = (n: number) => `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`
+    const ACT = uid(1), DRAFT = uid(2), ARCH = uid(3), SIM = uid(4), SIMDRAFT = uid(5), FOREIGN = uid(6), SOON = uid(7), LP = uid(8), ALONE = uid(9)
+    const listing = (id: string, more: Row = {}): Row => ({ id, brokerage_id: "b1", status: "active", deleted_at: null, address: "12 Marsh Hawk Lane", city: "Port Wren", state: "FL", zip: "32000", list_price: 389000, bedrooms: 3, bathrooms: 2, agent_id: null, mls_number: null, slug: null, go_live_date: null, ...more })
+    const media = (listing_id: string, file: string, ok: boolean): Row => ({ id: file, listing_id, brokerage_id: "b1", media_type: "photo", file_url: `https://cdn.example.test/${file}`, is_approved: ok, approval_required: true, sort_order: ok ? 2 : 1 })
+    const page = (id: string, listing_id: string | null, slug: string, headline: string): Row => ({ id, listing_id, slug, status: "published", brokerage_id: "b1", view_count: 0, content: { headline, body: "Walk to the dunes." } })
+    const tables = {
+      listings: [listing(ACT, { mls_number: "PW100", slug: "12-marsh-hawk-lane-11111111" }), listing(DRAFT, { status: "draft", slug: "draft-home", mls_number: "PW200", address: "9 Hidden Court" }),
+        listing(ARCH, { slug: "archived-home", deleted_at: "2026-01-01", address: "3 Gone Way" }), listing(SIM, { address: "40 Sandpiper Court", mls_number: "PW400" }),
+        listing(SIMDRAFT, { status: "draft", address: "77 Unlisted Loop" }), listing(FOREIGN, { brokerage_id: "b2", address: "5 Other Brokerage Road" }),
+        listing(SOON, { status: "coming_soon", zip: "99999", address: "1 Secret Street" })],
+      listing_media: [media(ACT, "approved.jpg", true), media(ACT, "unapproved.jpg", false), media(SIM, "sim-unapproved.jpg", false), media(SIM, "sim-approved.jpg", true)],
+      listing_landing_pages: [page(LP, ACT, "harbor-launch", "Sunrise on the water"), page(uid(8).replace(/^8/, "a"), DRAFT, "draft-launch", "Not yet public"), page(ALONE, null, "open-invite", "Come see what is next")],
+      brokerages: [{ id: "b1", name: "Larkhaven Realty" }],
+      lead_capture_forms: [{ slug: "ask", name: "Ask us", magnet_type: "generic_form", brokerage_id: "b1", is_active: true }, { slug: "buy", name: "First-home guide", magnet_type: "buyer_guide", brokerage_id: "b1", is_active: true }],
+    }
+    const quietly = async <T,>(f: () => Promise<T>): Promise<T> => { const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}; try { return await f() } finally { console.error = e; console.warn = w } }
+    const fresh = (refuse: string[] = []) => { G.__FE.db = fakeDb(tables, new Set(refuse)); G.__FE.sessions = []; G.__FE.views = [] }
+    /** follow /listing/<key>: the redirect target, or the refusal word */
+    const old = async (slug: string, query: Record<string, string> = {}, refuse: string[] = []) => quietly(async () => {
+      fresh(refuse)
+      try { const el = await OLD.default({ params: Promise.resolve({ slug }), searchParams: Promise.resolve(query) }); return `RENDERED ${visible(render(el)).slice(0, 80)}` } catch (e) { return String((e as Error)?.message ?? e) }
+    })
+    const open = async (id: string, query: Record<string, string> = {}) => quietly(async () => {
+      fresh()
+      try {
+        const props = { params: Promise.resolve({ listingId: id }), searchParams: Promise.resolve(query) }
+        const el = await PG.default(props), html = render(el)
+        return { html, text: visible(html), meta: await PG.generateMetadata(props), sessions: [...G.__FE.sessions], views: [...G.__FE.views], threw: "" }
+      } catch (e) { return { html: "", text: "", meta: null as any, sessions: [] as any[], views: [] as any[], threw: String((e as Error)?.message ?? e) } }
+    })
+    for (const [kind, key] of [["MLS number", "PW100"], ["listing slug", "12-marsh-hawk-lane-11111111"], ["listing id", ACT]] as const) {
+      const to = await old(key)
+      check(`I1 POSITIVE (red at base) — /listing/<${kind}> permanently redirects to /listings/<id>`, to === `redirect:/listings/${ACT}`, to)
+    }
+    const utm = await old("harbor-launch", { utm_source: "seller-share", utm_campaign: "spring", qr_source: "yard sign" })
+    check("I2 POSITIVE (red at base) — the landing-page slug redirects with utm_* and qr_source intact, plus the page to show",
+      utm === `redirect:/listings/${ACT}?utm_source=seller-share&utm_campaign=spring&qr_source=yard+sign&lp=harbor-launch`, utm)
+    const landed = await open(ACT, { utm_source: "seller-share", utm_campaign: "spring", qr_source: "yard sign", lp: "harbor-launch" })
+    check("I3 POSITIVE (red at base) — the survivor prints that page's landing content and counts its view",
+      landed.text.includes("Sunrise on the water") && landed.text.includes("Walk to the dunes.") && JSON.stringify(landed.views) === JSON.stringify([LP]), landed.threw || landed.text.slice(0, 200))
+    check("I3 POSITIVE (red at base) — the same analytics writer receives the UTM and QR values",
+      landed.sessions.length === 1 && landed.sessions[0].listingId === ACT && landed.sessions[0].utmSource === "seller-share" && landed.sessions[0].utmCampaign === "spring" && landed.sessions[0].qrSource === "yard sign", landed.sessions)
+    check("I4 POSITIVE (red at base) — JSON-LD, canonical, OpenGraph image and Twitter card, on the APPROVED photo",
+      /"@type":"RealEstateListing"/.test(landed.html.replace(/\s/g, "")) && /BreadcrumbList/.test(landed.html)
+        && String(landed.meta?.alternates?.canonical).endsWith(`/listings/${ACT}`) && landed.meta?.openGraph?.images?.[0]?.url?.endsWith("/approved.jpg") && landed.meta?.twitter?.card === "summary_large_image",
+      landed.meta)
+    check("I5 NEGATIVE — an unapproved photo appears nowhere: not in the page, its tags or its JSON-LD",
+      !!landed.html && !landed.html.includes("unapproved.jpg") && !JSON.stringify(landed.meta).includes("unapproved.jpg") && landed.html.includes("approved.jpg"))
+    check("I5 NEGATIVE (red at base) — similar listings are public, same-brokerage homes only, with approved photos only",
+      landed.text.includes("40 Sandpiper Court") && !landed.text.includes("77 Unlisted Loop") && !landed.text.includes("5 Other Brokerage Road") && !landed.html.includes("sim-unapproved") && landed.html.includes("sim-approved"), landed.text.match(/Similar.{0,200}/)?.[0])
+    fresh()
+    const sims = LL.getSimilarListings ? await quietly(() => LL.getSimilarListings(ACT)).catch(() => []) : []
+    check("I5 POSITIVE CONTROL — the similar-homes reader does find the public neighbour (the finder sees a row)", sims.length === 1 && sims[0].id === SIM, sims)
+    for (const key of ["draft-home", "PW200", DRAFT, "archived-home", "draft-launch", "no-such-home"]) {
+      const to = await old(key)
+      check(`I6 NEGATIVE — /listing/${key === DRAFT ? "<draft id>" : key} is not found (draft, archived or absent: no redirect, nothing printed)`, to === "notFound", to)
+    }
+    const direct = await open(DRAFT)
+    check("I6 NEGATIVE — the draft's id page is not found either", direct.threw === "notFound", direct.threw || direct.text.slice(0, 100))
+    const refusedOld = await old("PW100", {}, ["listings"])
+    check("I7 NEGATIVE (red at base) — a REFUSED lookup is an error, never \"not found\"", /lookup refused/.test(refusedOld), refusedOld)
+    const forged = await open(SIM, { lp: "harbor-launch" })
+    check("I8 NEGATIVE — ?lp= naming ANOTHER listing's page shows nothing of it", !!forged.text && !forged.text.includes("Sunrise on the water") && forged.views.length === 0, forged.threw)
+    const plain = await open(ACT)
+    check("I9 CONTROL — the id page of a public listing keeps its own content (street, price, both forms) and shows no landing block",
+      ["12 Marsh Hawk Lane", "$389,000", "Request More Information", "Schedule a Showing", "Property Details"].every((t) => plain.text.includes(t)) && !/data-landing-content/.test(plain.html), plain.threw || plain.text.slice(0, 200))
+    const soon = await open(SOON)
+    check("I10 a Coming Soon listing gets none of the merged extras (no payment card, no similar homes), and its JSON-LD names no withheld street",
+      !!soon.text && !/Similar Listings Nearby/.test(soon.text) && !/monthly payment/i.test(soon.text) && !soon.html.includes("1 Secret Street") && !JSON.stringify(soon.meta).includes("1 Secret Street"), soon.threw || soon.text.match(/.{0,40}Secret.{0,40}/)?.[0])
+    const aloneTo = await old("open-invite")
+    const alone = await open(ALONE)
+    check("I11 (red at base) — a published page with no listing redirects to its own id on the survivor and renders there",
+      aloneTo === `redirect:/listings/${ALONE}` && alone.text.includes("Come see what is next"), { aloneTo, threw: alone.threw })
+
+    const abs = "12 Marsh Hawk Lane, Port Wren, FL 32000 — $389,000 · Larkhaven Realty"
+    check("I16 (red at base) — the tab, OpenGraph and Twitter titles are \"<page words> · <tenant>\", absolute",
+      landed.meta?.title?.absolute === abs && landed.meta?.openGraph?.title === abs && landed.meta?.twitter?.title === abs && landed.meta?.openGraph?.siteName === "Larkhaven Realty", landed.meta?.title)
+    fresh()
+    const hidden = PG.generateMetadata ? await quietly(async () => PG.generateMetadata({ params: Promise.resolve({ listingId: DRAFT }) })) : null
+    check("I16 NEGATIVE (red at base) — a draft names no tenant and no street, and sets its own description", hidden?.title?.absolute === "Listing Not Found" && !!hidden.description && !/Larkhaven|Hidden Court/.test(JSON.stringify(hidden)), hidden)
+    check("I16 CONTROL — the public listing's tags do carry the tenant (the finder sees the name)", /Larkhaven/.test(JSON.stringify(landed.meta)))
+    check("I16 — no request header is read for it", !/next\/headers/.test(code("app/listings/[listingId]/page.tsx")))
+
+    const landingSrc = code("app/actions/listing-landing.ts")
+    const sessionReadOfListings = (t: string) => /export async function getListingBySlug/.test(t)
+    check("I12 NEGATIVE (red at base) — the session-client public reader is gone", !!landingSrc && !sessionReadOfListings(landingSrc))
+    check("I12 POSITIVE CONTROL — the finder sees it", sessionReadOfListings("export async function getListingBySlug(slug: string) {}"))
+    const door = landingSrc.slice(landingSrc.indexOf("export async function submitShowingRequest"))
+    check("I13 (red at base) — the public showing request is gated, runs on the service client and names its brokerage (NOT NULL live)",
+      /landingDoor\("listing-showing-request"/.test(door) && !/await createClient\(\)/.test(door) && /brokerage_id: listing\.brokerage_id,\s*contact_id: contactId/.test(door))
+    const links = ["app/sitemap.ts", "app/site/[slug]/page.tsx", "app/team/[slug]/page.tsx", "app/llms.txt/route.ts"]
+    const oldLink = /`(\$\{base\})?\/listing\/\$\{|href=\{o\.slug \? `\/listing\//
+    check("I14 NEGATIVE (red at base) — sitemap, tenant and team sites and llms.txt link to /listings/<id> directly", links.every((f) => code(f).includes("/listings/${") && !oldLink.test(code(f))), links.filter((f) => oldLink.test(code(f))))
+    check("I14 POSITIVE CONTROL — the finder sees an old link", oldLink.test("url: `${base}/listing/${l.id}`"))
+    const LLMS = await load("app/llms.txt/route.ts")
+    fresh()
+    const txt = LLMS.GET ? await quietly(async () => (await LLMS.GET()).text()) : ""
+    check("I15 (red at base) — llms.txt calls a contact form a contact form, and a guide a guide",
+      /Ask us\]\([^)]*\): Contact form from/.test(txt) && /First-home guide\]\([^)]*\): Free home-buying guide/.test(txt) && !/Free generic form/.test(txt), txt.match(/.*(Ask us|First-home).*/g))
   }
 
   console.log(`\n${passed} passed, ${failed} failed · ${failed === 0 ? "WAVE159_FE_PASS" : "WAVE159_FE_FAIL"}${AT_BASE ? ` (ROOT=${ROOT})` : ""}`)

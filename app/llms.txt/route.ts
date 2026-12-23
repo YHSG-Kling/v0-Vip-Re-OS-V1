@@ -16,6 +16,14 @@ export const revalidate = 3600
 import { siteUrl } from "@/lib/platform/site-url"
 import { tenantLandingPagePath } from "@/lib/kernel/tenant-creation"
 
+/** What a capture form IS, from its own magnet_type — never "a free resource" for a contact form (wave 159 QZ, lane SC3c). */
+const FORM_SUMMARIES: Record<string, string> = {
+  buyer_guide: "Free home-buying guide", seller_guide: "Free home-selling guide", market_report: "Free local market report",
+  home_valuation: "Home value request form", listing_alert: "New-listing alert sign-up", open_house: "Open house sign-up form",
+  generic_form: "Contact form", calculator: "Real-estate calculator",
+}
+const formSummary = (magnetType: string | null) => `${FORM_SUMMARIES[magnetType ?? ""] ?? "Inquiry form"} from a local real-estate professional.`
+
 export async function GET() {
   const base = siteUrl()
   let pages: LlmsTxtPage[] = []
@@ -93,7 +101,7 @@ export async function GET() {
     listingPages = ((listings ?? []) as Array<{ id: string; mls_number: string | null; address: string | null; city: string | null; state: string | null; list_price: number | null; bedrooms: number | null; bathrooms: number | null }>)
       .map((l) => ({
         title: l.address || "Listing",
-        url: `${base}/listing/${l.mls_number ?? l.id}`,
+        url: `${base}/listings/${l.id}`,
         summary: [
           [l.city, l.state].filter(Boolean).join(", ") || null,
           l.list_price ? `$${Number(l.list_price).toLocaleString("en-US")}` : null,
@@ -137,7 +145,7 @@ export async function GET() {
       .map((m) => ({
         title: m.name || "Resource",
         url: m.brokerage_id && siteSlugById.has(m.brokerage_id) ? `${base}${tenantLandingPagePath(siteSlugById.get(m.brokerage_id)!, m.slug)}` : `${base}/lm/${m.slug}`,
-        summary: m.magnet_type ? `Free ${m.magnet_type.replace(/_/g, " ")} from a local real-estate professional.` : "Free resource from a local real-estate professional.",
+        summary: formSummary(m.magnet_type),
       }))
     sitePages = ((sites ?? []) as Array<{ slug: string; name: string | null; city: string | null; state: string | null }>)
       .map((b) => ({
