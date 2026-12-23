@@ -415,8 +415,9 @@ export async function cancelQueuedRendersForLikeness(
     const showsFace = !!r.used_did_avatar || s.avatarTrack
     if (a.allOfOwners) return showsFace || !!r.used_voiceover
     if (s.faceIds.length > 0 || s.voiceIds.length > 0) return false
-    // An AI stock presenter is never the owner (lane MD2b, P2-1) — the render door does not judge it on their face either.
-    if (s.presenter?.mode === "ai_stock") return false
+    // An AI stock presenter's FACE is never the owner's (lane MD2b, P2-1) — the render door does not judge it on their face
+    // either. Its voiceover is still the narration the door's voice check asks, so a voice withdrawal still reaches it.
+    if (s.presenter?.mode === "ai_stock") return V.size > 0 && !!r.used_voiceover
     return (L.size > 0 && showsFace) || (V.size > 0 && (showsFace || !!r.used_voiceover))
   })
   if (!matched.length) return out

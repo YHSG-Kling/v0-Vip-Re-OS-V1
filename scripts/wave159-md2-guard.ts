@@ -730,6 +730,11 @@ async function main() {
       check("MD2b P2-1 POSITIVE (RED AT BASE) the cancel agrees with the door: the owner's face withdrawal cancels their unlabeled TWIN render and leaves their STOCK-presented one (never their face) — an agent leaving still takes both",
         rr(mS, "r-twin")?.render_status === "cancelled" && rr(mS, "r-stock")?.render_status === "queued" && rr(mA, "r-stock")?.render_status === "cancelled",
         { twin: rr(mS, "r-twin")?.render_status, stock: rr(mS, "r-stock")?.render_status, departed: rr(mA, "r-stock")?.render_status })
+      const mV = world({ renders: [r("r-stock-vo", AGENT_USER, { avatarVideoUrl: "https://media.example/s.mp4", presenter: { mode: "ai_stock" } }, { used_voiceover: true }), r("r-stock-silent", AGENT_USER, { avatarVideoUrl: "https://media.example/s2.mp4", presenter: { mode: "ai_stock" } })] })
+      await run(() => cancel(mV, { brokerageId: T1, ownerUserIds: [AGENT_USER], voiceIds: [CLONE], revokedByUserId: AGENT_USER, reason: "SIMULATED voice withdrawal" }))
+      check("MD2b P2-1 POSITIVE CONTROL the stock exemption is the FACE only: the owner's VOICE withdrawal still cancels their unlabeled stock-presented render that carries a voiceover (the door's voice check asks it) — and not one with no voiceover",
+        rr(mV, "r-stock-vo")?.render_status === "cancelled" && rr(mV, "r-stock-silent")?.render_status === "queued",
+        { vo: rr(mV, "r-stock-vo")?.render_status, silent: rr(mV, "r-stock-silent")?.render_status })
       const pad = (i: number) => String(i).padStart(5, "0")
       const failedFirst = [...Array.from({ length: 2100 }, (_, i) => r(`f-${pad(i)}`, AGENT2_USER, { title: "A plain reel" }, { render_status: "failed", used_did_avatar: false })), r("q-late", AGENT_USER, { avatarVideoUrl: "https://media.example/late.mp4", likenessId: FACE })]
       const mC = world({ renders: failedFirst })
@@ -757,12 +762,17 @@ async function main() {
       G.__MD2.write = { userId: AGENT_USER, actorUserId: AGENT_USER, agentId: AGENT, brokerageId: T1, userType: "agent", isImpersonating: false, impersonatorUserId: null, readOnly: false }
       const w1 = await run(() => withdrawAction({ twinId: TWIN }))
       check("MD2b P2-4 NEGATIVE (RED AT BASE) the first click withdraws the grant but its teardown is refused: the answer says the grant is withdrawn AND that ending what used it was refused — never 'withdrawn everywhere' with the session still on screen",
-        w1?.ok === false && w1?.withdrawn === 1 && /withdrawn/.test(String(w1?.error)) && /refused/.test(String(w1?.error)) && ls(m, LS)?.status === "active" && !!(m.tables.agent_voice_consents ?? []).find((x) => x.id === "fg-1")?.revoked_at, { w1, st: ls(m, LS)?.status })
+        w1?.ok === false && w1?.withdrawn === 1 && /withdrawn/.test(String(w1?.error)) && /refused/.test(String(w1?.error)) && /A task was written/.test(String(w1?.error)) && ls(m, LS)?.status === "active" && !!(m.tables.agent_voice_consents ?? []).find((x) => x.id === "fg-1")?.revoked_at, { w1, st: ls(m, LS)?.status })
       flags.down.clear()
       const w2 = await run(() => withdrawAction({ twinId: TWIN }))
       check("MD2b P2-4 POSITIVE (RED AT BASE) the second click re-runs the teardown and SAYS what it did — the session ended (1), already withdrawn — never 'There was no active grant to withdraw.'",
         w2?.ok === true && w2?.withdrawn === 0 && w2?.ended?.liveSessions === 1 && /already withdrawn/.test(String(w2?.message)) && /1 open session\(s\) ended/.test(String(w2?.message)) && ls(m, LS)?.status === "ended" && !/no active grant/.test(JSON.stringify(w2)),
         { w2, st: ls(m, LS)?.status })
+      const mT = world({ consents: [consent({ id: "fg-1", face: FACE })], sessions: [session(LS, AGENT, { likeness_id: FACE, twin_id: TWIN })] })
+      G.__MD2.mem = seam(mT, { down: new Set(["live_agent_sessions", "tasks"]) })
+      const w4 = await run(() => withdrawAction({ twinId: TWIN }))
+      check("MD2b P2-4 NEGATIVE (RED AT BASE) when the task asking a person to finish could not be written either, the answer says so — a refused insert is never claimed as a written task",
+        w4?.ok === false && /could not be written either/.test(String(w4?.error)) && !/A task was written/.test(String(w4?.error)), w4)
       const m2 = world({ consents: [consent({ id: "fg-1", face: FACE })] })
       G.__MD2.mem = m2
       const w3 = await run(() => withdrawAction({ twinId: TWIN_2 }))
