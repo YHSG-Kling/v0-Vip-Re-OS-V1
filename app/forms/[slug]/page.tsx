@@ -4,6 +4,7 @@
 import { createServiceClient } from '@/lib/supabase/service'
 import { notFound } from 'next/navigation'
 import FormRenderer from './FormRenderer'
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 interface PageProps {
   params: Promise<{ slug: string }>
@@ -19,10 +20,11 @@ export async function generateMetadata({ params }: PageProps) {
     .eq('slug', slug)
     .eq('is_active', true)
     .maybeSingle()
-  if (!form) return { title: 'Form not found' }
+  // The one tenant-page shape (wave 159 round QZ, lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): absolute.
+  if (!form) return tenantPageMetadata('Form not found', null)
   const { leadMagnetConsentBrand } = await import('@/lib/kernel/lead-magnets')
   const brandName = await leadMagnetConsentBrand(supabase, form.brokerage_id, (form as { agent_id?: string | null }).agent_id ?? null)
-  return { title: { absolute: [form.name, brandName === 'our brokerage' ? null : brandName].filter(Boolean).join(' | ') } }
+  return tenantPageMetadata(form.name, brandName === 'our brokerage' ? null : brandName)
 }
 
 export default async function FormPage({ params }: PageProps) {

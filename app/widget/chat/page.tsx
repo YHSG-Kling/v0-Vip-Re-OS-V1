@@ -15,9 +15,11 @@
 import { Suspense } from "react"
 import { createServiceClient } from "@/lib/supabase/service"
 import WidgetChatClient from "./widget-chat-client"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
+// Inside a tenant's own page: an absolute title and no platform pitch (wave 159 round QZ, lane SC1d — tenantPageMetadata).
 export const metadata = {
-  title: "Chat Widget",
+  ...tenantPageMetadata("Chat", null),
   robots: { index: false },
 }
 

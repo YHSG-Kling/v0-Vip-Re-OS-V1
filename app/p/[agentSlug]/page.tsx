@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 import { ProfileLeadCaptureForm } from "./profile-lead-capture-form"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 60
@@ -169,12 +170,13 @@ function fmtPrice(n: number | null): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n)
 }
 
-/** The tab names the agent and their brokerage (wave 159 round QZ, lane SC3 — it carried the platform's default title). */
+/** The tab names the agent and their brokerage (wave 159 round QZ, lane SC3 — it carried the platform's default title), through
+ *  the one tenant-page shape (lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): absolute, never the platform's. */
 export async function generateMetadata({ params }: { params: Promise<{ agentSlug: string }> }) {
   const { agentSlug } = await params
   const data = await loadProfile(agentSlug)
-  if (!data) return { title: "Agent not found", robots: { index: false, follow: false } }
-  return { title: { absolute: [data.profile.fullName, data.profile.brokerageName].filter(Boolean).join(" | ") } }
+  if (!data) return { ...tenantPageMetadata("Agent not found", null), robots: { index: false, follow: false } }
+  return tenantPageMetadata(data.profile.fullName, data.profile.brokerageName, data.profile.bio ? data.profile.bio.slice(0, 160) : null)
 }
 
 export default async function AgentPublicProfilePage({

@@ -128,6 +128,7 @@ import { PortalPersonaGuide } from "@/app/components/portal/milestone-education-
 // this page. The seller's figures now live in the agent's meeting copy of the deck (lib/documents/presentation-deck.ts
 // deckForAudience, audience agent_meeting) and in the staff-only appendix (readStaffMeetingAppendix → StaffAppendix below).
 import { SELLER_CMA_EXPLANATION, sellerNetSheetConcept, sellerCostCategoriesFor, readStaffMeetingAppendix, screenSellerPlanPieces, type StaffMeetingAppendix } from "@/lib/documents/presentation-deck"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
@@ -206,6 +207,10 @@ function Unavailable({ note }: { note: string }) {
 }
 
 const HOLD_COPY = "Your agent is still putting it together. You'll get an email the moment it's ready."
+
+// A tenant's public page: an absolute title and no platform pitch (wave 159 round QZ, lane SC1d — tenantPageMetadata). Words
+// only: whose plan it is is shown only past readSellerPacketAccess and the release stamp, which the tab does not re-run.
+export const metadata = tenantPageMetadata("Your listing plan", null)
 
 export default async function ListingPlanPage({ params, searchParams }: PageProps) {
   const { id } = await params

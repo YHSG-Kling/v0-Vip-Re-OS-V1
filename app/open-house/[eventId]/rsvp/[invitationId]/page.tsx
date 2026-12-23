@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { RsvpButtons } from "./rsvp-buttons"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 /**
  * The public RSVP landing page for an open-house invitation.
@@ -36,6 +37,9 @@ interface Props {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// A tenant's public page: an absolute title and no platform pitch (wave 159 round QZ, lane SC1d — tenantPageMetadata).
+export const metadata = tenantPageMetadata("Open house RSVP", null)
 
 export default async function OpenHouseRsvpPage({ params }: Props) {
   const { eventId, invitationId } = await params

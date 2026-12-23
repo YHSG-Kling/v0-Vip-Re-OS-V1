@@ -5,6 +5,8 @@ import { publiclyVisibleListingStatuses } from '@/lib/listings/listing-status-sy
 import { resolveQrScanDestination, qrContinueLabel, qrLifecycleState, qrUnavailableNotice, isAbsentColumnRefusal } from '@/lib/marketing/qr-contract'
 import { loadQrTenantHosts } from '@/lib/marketing/qr-governance'
 import QRLandingClient from './QRLandingClient'
+import type { Metadata } from 'next'
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 interface PageProps {
   params: Promise<{ slug: string }>
@@ -30,13 +32,10 @@ function QRRefusalNotice({ heading, detail, action }: { heading: string; detail:
 
 const LANDING_COLUMNS_LEGACY = 'id, slug, label, purpose, brokerage_id, agent_id, listing_id, target_url, destination_type, is_active, expires_at'
 
-export default async function QRLandingPage({ params }: PageProps) {
-  const { slug } = await params
-  const supabase = createServiceClient()
-
-  // `is_active` is NOT part of the lookup: a paused code and a slug that never
-  // existed are different facts and get different answers. WAVE 152: the m945
-  // retirement columns are read when present; before m945 the read degrades.
+/** THE page's one read of a code — the landing below and its tab both read it. `is_active` is NOT part of the lookup: a paused
+ *  code and a slug that never existed are different facts and get different answers. WAVE 152: the m945 retirement columns
+ *  are read when present; before m945 the read degrades. */
+async function readQrCode(supabase: ReturnType<typeof createServiceClient>, slug: string) {
   let { data: qr, error } = await supabase
     .from('qr_codes')
     .select(`${LANDING_COLUMNS_LEGACY}, retired_at, retired_reason`)
@@ -45,6 +44,25 @@ export default async function QRLandingPage({ params }: PageProps) {
   if (error && isAbsentColumnRefusal(error)) {
     ({ data: qr, error } = await supabase.from('qr_codes').select(LANDING_COLUMNS_LEGACY).eq('slug', slug).maybeSingle())
   }
+  return { qr, error }
+}
+
+/** The tab names the code's brand by THE one brand rule (resolveConsentBrand), only for a code the landing would show — the
+ *  one tenant-page shape (wave 159 round QZ, lane SC1d — tenantPageMetadata): absolute, never the platform's name or pitch. */
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const { slug } = await params
+  const supabase = createServiceClient()
+  const { qr, error } = await readQrCode(supabase, slug)
+  if (error || !qr || qrLifecycleState(qr as Parameters<typeof qrLifecycleState>[0]) !== 'active') return { ...tenantPageMetadata('Code unavailable', null), robots: { index: false, follow: false } }
+  const { resolveConsentBrand } = await import('@/lib/contact-pipeline/contact-capture')
+  const brand = await resolveConsentBrand(supabase, { agentId: qr.agent_id ?? null, brokerageId: qr.brokerage_id })
+  return tenantPageMetadata(qr.label || 'Welcome', brand === 'our brokerage' ? null : brand)
+}
+
+export default async function QRLandingPage({ params }: PageProps) {
+  const { slug } = await params
+  const supabase = createServiceClient()
+  const { qr, error } = await readQrCode(supabase, slug)
 
   if (error) {
     console.error('[qr landing] code lookup refused:', error.message)

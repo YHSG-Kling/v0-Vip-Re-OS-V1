@@ -26,6 +26,12 @@
  *      C8 blank areas: the top-bar title keeps its room, eight identical "not shown" sentences become one, the decision
  *         rail stays in view, the trust card sits in the gutter, the footer and the launcher clearance follow the page's
  *         real end (they sat at main's first-screen height, across a long page's cards).
+ *      C9 (lane SC1) one number for what needs YOU (an item someone else must decide is counted apart), the cards beside the
+ *         rail each in their own box, and the tools folded under the decisions;
+ *      C10 (lane SC1d) a tenant's public page names the TENANT in its tab, never the platform — each page returns an ABSOLUTE
+ *         title through tenantPageMetadata (Next's own nesting; the root layout reads no request header), the set of tenant
+ *         pages is derived from the tree, real pages' generateMetadata are driven against an in-memory database under their
+ *         public rules, and the root keeps the platform's template for every app route.
  *
  * Red at base:  W159QU0_ROOT=<the round-QZ base tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-qu0-guard.ts
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-qu0-guard.ts
@@ -33,7 +39,7 @@
  * Writes only under os.tmpdir() — never inside the repository.
  */
 import { registerHooks } from "node:module"
-import { readFileSync, existsSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { readFileSync, readdirSync, existsSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join, dirname } from "node:path"
 import { tmpdir } from "node:os"
@@ -54,7 +60,7 @@ const tokens = (f: string) => blankStrings(stripComments(raw(f)))
 
 // ── seams: the modules load from ROOT; Next-only specifiers and server actions are stubbed (nothing is called) ─────────────
 const G = globalThis as any
-G.__QU0 = { React: null as any }
+G.__QU0 = { React: null as any, svc: null as null | (() => unknown) }
 const S = "globalThis.__QU0"
 const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
@@ -67,6 +73,10 @@ const BY_SPEC: Record<string, string> = {
   // The Radix avatar primitive, as a plain stand-in: Radix renders its Image only after the browser has loaded the picture,
   // so under react-dom/server every avatar looks the same. With this stand-in the image is drawn whenever the SHARED wrapper
   // (app/components/ui/avatar.tsx) hands it one — which is exactly the decision C7 judges. Fallback is always drawn.
+  // C10 drives tenant pages' generateMetadata against an in-memory database: while a driven check holds globalThis.__QU0.svc the
+  // page's service / session client IS that database; otherwise the real module answers exactly as before.
+  "@/lib/supabase/service": `import * as real from ${JSON.stringify(realUrl("lib/supabase/service.ts"))}; export function createServiceClient() { const f = ${S}.svc; return f ? f() : real.createServiceClient() }`,
+  "@/lib/supabase/server": `import * as real from ${JSON.stringify(realUrl("lib/supabase/server.ts"))}; export async function createClient() { const f = ${S}.svc; return f ? f() : real.createClient() }; export { createClient as createServerClient }`,
   "@radix-ui/react-avatar": `const R = () => ${S}.React; export function Root(p) { const { asChild, ...rest } = p; return R().createElement('span', rest) }; export function Image(p) { return R().createElement('img', p) }; export function Fallback(p) { const { delayMs, asChild, ...rest } = p; return R().createElement('span', rest) }; export const Avatar = Root, AvatarImage = Image, AvatarFallback = Fallback`,
 }
 function actionStub(file: string | URL): string {
@@ -319,7 +329,26 @@ async function main() {
   // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane SH — SH3): the title + chip row still clips (overflow-hidden, the chip
   // never paints over the search); it now WRAPS, so at 768 the scope chip goes under the title instead of ending in "…".
   check("QZ01 POSITIVE from 1280px the top-bar title keeps at least 8rem (the round-Z \"Training & C…\" / no title at 1280) and has no floor below it (no sideways push on a phone); below 1280px the decisions link is icon + count and the primary action waits; the search narrows, the labelled Transactions shortcut waits for 2xl, the chip never paints over the search",
-    /<div className="order-last min-w-0 basis-full md:order-none md:flex-1 xl:min-w-\[8rem\]">/.test(hdr) && /hidden w-44 shrink md:block xl:w-56 2xl:w-72/.test(hdr) && /2xl:inline-flex"\s*>\s*<FileText/.test(hdr) && /<span className="sr-only xl:not-sr-only">\{page\.decisions\.label\}<\/span>/.test(hdr) && /data-header-primary\s+className="[^"]*\bxl:inline-flex"/.test(hdr) && /<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden">/.test(hdr) && !/<div className="min-w-0 flex-1">\s*\{page\.crumbs/.test(hdr))
+    /<div className="order-last min-w-0 basis-full md:order-none md:flex-1 xl:min-w-\[8rem\]">/.test(hdr) && /hidden w-44 shrink [\w[\].-]+:block xl:w-56 2xl:w-72/.test(hdr) && /2xl:inline-flex"\s*>\s*<FileText/.test(hdr) && /<span className="sr-only xl:not-sr-only">\{page\.decisions\.label\}<\/span>/.test(hdr) && /data-header-primary\s+className="[^"]*\bxl:inline-flex"/.test(hdr) && /<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden">/.test(hdr) && !/<div className="min-w-0 flex-1">\s*\{page\.crumbs/.test(hdr))
+  // PIN MOVED, RULE KEPT (wave 159 round QZ, lane SC1 — the review, owner at 768: "Below about 900 px, collapse the header search
+  // to an icon"): the search BOX now waits for 900px (it waited for 768px), and below that the search ICON opens the same palette.
+  // The rule: the box and the icon change places at ONE breakpoint — never both drawn, never neither — and that breakpoint is
+  // about 900px (from 56rem, at most lg). Derived from the classes, never a pinned spelling.
+  const searchSwap = (src: string): { box: string | null; icon: string | null; px: number | null } => {
+    const box = /<div className="hidden w-44 shrink ([\w[\].-]+):block xl:w-56 2xl:w-72">\s*<GlobalSearch \/>/.exec(src)?.[1] ?? null
+    const icon = /className=\{`\$\{ICON_BUTTON\} ml-auto ([\w[\].-]+):hidden`\}[^>]*aria-label="Search and jump to a page"/.exec(src)?.[1] ?? null
+    const named: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280 }
+    const arb = /^min-\[(\d+(?:\.\d+)?)(rem|px)\]$/.exec(box ?? "")
+    const px = box === null ? null : arb ? Number(arb[1]) * (arb[2] === "rem" ? 16 : 1) : named[box] ?? null
+    return { box, icon, px }
+  }
+  const swapOk = (src: string) => { const s = searchSwap(src); return s.box !== null && s.box === s.icon && s.px !== null && s.px >= 896 && s.px <= 1024 }
+  const shellSearch = (boxBp: string, iconBp: string) => `<div className="hidden w-44 shrink ${boxBp}:block xl:w-56 2xl:w-72">\n<GlobalSearch />\n</div>\n<Button variant="ghost" size="icon" className={\`\${ICON_BUTTON} ml-auto ${iconBp}:hidden\`} onClick={openCommandPalette} aria-label="Search and jump to a page">`
+  check("QZ01 POSITIVE the header search is the ICON below about 900px and the box from there — one breakpoint for both (the round-QZ 768 review)",
+    swapOk(hdr), JSON.stringify(searchSwap(hdr)))
+  check("QZ01 NEGATIVE the swap finder refuses the old 768px box (md) and a box and icon on different breakpoints (POSITIVE CONTROL: the finder accepts a well-formed 900px pair)",
+    !swapOk(shellSearch("md", "md")) && !swapOk(shellSearch("min-[56.25rem]", "lg")) && !swapOk(shellSearch("xl", "xl")) && swapOk(shellSearch("min-[56.25rem]", "min-[56.25rem]")) && swapOk(shellSearch("lg", "lg")),
+    JSON.stringify([searchSwap(shellSearch("md", "md")), searchSwap(shellSearch("min-[56.25rem]", "min-[56.25rem]"))]))
   if (fn(EF, "ExceptionsFirstPanel") && EXC.EXCEPTION_CATEGORIES) {
     const keys = Object.keys(EXC.EXCEPTION_CATEGORIES)
     const cat = (key: string, status: string) => ({ key, label: EXC.EXCEPTION_CATEGORIES[key].label, reader: EXC.EXCEPTION_CATEGORIES[key].reader ?? "", status, count: 0, reason: status === "withheld" ? "covers the whole brokerage" : null })
@@ -349,6 +378,186 @@ async function main() {
     !AFTER_PAGE.test('<div className="h-full">{children}</div>\n<footer className="x"><a href="/legal">n</a></footer>\n<div aria-hidden="true" data-launcher-clearance="" className="h-[calc(var(--launcher-base)_+_4rem)] lg:h-20" />\n</main>'))
   check("QZ01 POSITIVE the rights notice and the launcher clearance follow the page's real end (inside the h-full wrapper, after the page) — and main keeps the bottom-nav padding the mobile simulator holds",
     AFTER_PAGE.test(shell) && /<main id="main-content"[^>]*pb-20 lg:pb-0/.test(shell))
+
+  section("C9 · QZ01 (lane SC1) one number for what needs YOU, the cards beside the rail, and the tools folded under the decisions")
+  // The review, team lead: "1 item needs you" and NEEDS YOU 1 beside "Decisions for you 0" and a hero that said "Not yours to
+  // decide". The page now hands the panel the ranked items the rail says are NOT this seat's (nextActionVerdictFor → mayDecide
+  // false); they are counted as waiting on someone else, never as needing this seat.
+  if (fn(EXC, "humanInterventionItems") && fn(EF, "ExceptionsFirstPanel") && fn(EF, "decisionRailFor") && fn(EF, "nextActionVerdictFor") && MR.MANAGERS) {
+    const NOW = new Date("2026-03-04T12:00:00Z")
+    const act = (id: string) => ({ id, brokerageId: "b-fake", status: "proposed", queue: "social", actionType: "publish_social_post", managerKey: "campaign_orchestrator", managerLabel: MR.MANAGERS.campaign_orchestrator.label, proposedAt: "2026-03-02T12:00:00Z", ageHours: 48, slaLevel: "breached", rationale: "Fixture.", actionInput: { platform: "instagram", caption: "Fixture" }, compliance: { status: "clear", findings: [] }, managedAgentSessionId: null })
+    const acts = [act("s1"), act("s2")]
+    const item = (EXC.humanInterventionItems([], acts, NOW) as any[]).find((x) => x.key === "human_intervention:sla_breached")
+    const v = { headline: "", scope: "team", activity: { status: "counted", total: 3, windowStart: "2026-03-03T12:00:00Z", windowEnd: "2026-03-04T12:00:00Z", windowSource: "default_24h", denominator: "governed actions", buckets: [], unbucketed: 0, blindSpots: [] }, exceptions: item ? [{ ...item, rank: 1 }] : [], categories: [{ key: "human_intervention", label: EXC.EXCEPTION_CATEGORIES.human_intervention.label, reader: "", status: "published", count: Number(item?.count ?? 0), reason: null }], handledAutomatically: { total: 3, buckets: [], unbucketed: 0 } }
+    // The page's rule, over the SAME rail the cards come from: a team lead's rail hands them none of these drafts, an owner's all.
+    const notYoursFor = (userType: string) => { const rail = EF.decisionRailFor({ actions: acts, userType, isPlatform: false }); return v.exceptions.filter((x: any) => { const r = EF.nextActionVerdictFor({ item: x, rail }); return !!r && !r.mayDecide }).map((x: any) => x.key) }
+    const lead = notYoursFor("team_lead"), owner = notYoursFor("broker_owner")
+    const leadText = visible(render(h(EF.ExceptionsFirstPanel, { view: v, shape: "team", scopeLabel: "My team", now: NOW, notYours: lead })))
+    const ownerText = visible(render(h(EF.ExceptionsFirstPanel, { view: v, shape: "multi_office_owner", scopeLabel: "Brokerage — all locations", now: NOW, notYours: owner })))
+    const n = Number(item?.count ?? 0)
+    check(`QZ01 NEGATIVE (SC1) a team lead whose rail decides none of the ${n} overdue approvals reads "Nothing needs you" and "${n} items wait on someone else's decision" — Needs you 0, never "${n} items need you"`,
+      n === 2 && lead.length === 1 && /Nothing needs you\./.test(leadText) && /2 items wait on someone else's decision\./.test(leadText) && /Needs you\s+0\b/.test(leadText) && !/2 items need you/.test(leadText),
+      JSON.stringify({ n, lead, head: leadText.slice(0, 260) }))
+    check("QZ01 POSITIVE CONTROL (SC1) the owner, whose rail decides them, still reads \"2 items need you\" and Needs you 2 — the finder sees the count it judges",
+      owner.length === 0 && /2 items need you\./.test(ownerText) && /Needs you\s+2\b/.test(ownerText) && !/wait on someone else/.test(ownerText), ownerText.slice(0, 260))
+    check("QZ01 POSITIVE (SC1) the page computes notYours with the hero's verdict rule over the same rail and hands it to the panel",
+      /const notYours = inspector\s*\?\s*\(data\.exceptionsFirst\?\.exceptions \?\? \[\]\)\.filter\(\(x\) => \{ const v = nextActionVerdictFor\(\{ item: x, rail \}\); return !!v && !v\.mayDecide \}\)/.test(ccPageCode) && /<ExceptionsFirstPanel\b[^>]*notYours=\{notYours\}/.test(ccPageCode))
+    // The cards beside the rail (the review, owner at 1280 / 1440: ~700 px of empty left column beside "Decisions for you"): each
+    // card of the `after` slot is its OWN box in the work column, so each narrows beside the floated rail and the next takes the
+    // full width once the rail ends — one box for the group would stay narrow for its whole height.
+    const beside = (after: unknown) => { const html = render(h(EF.ExceptionsFirstPanel, { view: v, shape: "multi_office_owner", scopeLabel: "Brokerage — all locations", now: NOW, rail: h("aside", null, "RAIL"), after })); return { boxes: (html.match(/data-beside-rail=""/g) ?? []).length, inColumn: html.indexOf("data-beside-rail") > html.indexOf("data-work-column"), html } }
+    const two = beside(h(React.Fragment, null, h("section", null, "Card one"), null, false, h("section", null, "Card two")))
+    const solo = beside(h("section", null, "Solo card"))
+    check("QZ01 NEGATIVE (SC1) a fragment of two cards (and two empty slots) becomes TWO boxes in the work column, one card each — never one box for the group",
+      two.boxes === 2 && two.inColumn && /data-beside-rail="">\s*<section>Card one<\/section><\/div>/.test(two.html) && /data-beside-rail="">\s*<section>Card two<\/section><\/div>/.test(two.html), JSON.stringify({ boxes: two.boxes, inColumn: two.inColumn }))
+    check("QZ01 POSITIVE CONTROL (SC1) one card is one box, and React's own Children.toArray keeps a fragment WHOLE (the one-box shape the slot opens)",
+      solo.boxes === 1 && React.Children.toArray(h(React.Fragment, null, h("i", null), h("b", null))).length === 1, JSON.stringify({ solo: solo.boxes }))
+  } else for (const x of ["needs you", "control", "wiring", "boxes", "box control"]) check(`QZ01 (SC1) ${x}`, false, absent(`${EXC.__err ?? EF.__err ?? "decisionRailFor / nextActionVerdictFor"}`))
+  // MORE TOOLS (the review, owner: "about 15 more sections of forms"; its fix: one "More tools" disclosure). The rule: the tools
+  // fold under ONE disclosure below the decisions; the decisions, the people and the facts do not; and nothing that waits on a
+  // person is folded away — a mission that needs a decision, a refused mission read or an open allocation recommendation OPENS it.
+  const toolsRule = (src: string) => {
+    const at = src.indexOf('<details id="more-tools"'), end = at < 0 ? -1 : src.indexOf("</details>", at)
+    const det = at < 0 || end < 0 ? "" : src.slice(at, end)
+    const inside = ["<AuthorityControls", "<TeamAnnouncementComposer", "<AllocationCard board={data.allocationBoard}", "<MissionsCard", "<AiTeammatesPanel", "<ActingAsLog", "<CoverageCard"].every((t) => det.includes(t))
+    const outside = ["<ExceptionsFirstPanel", "<AuthorityInspectorPanel", "<TrustMeter", "<YourAgentsCard", "<QuarterlyReviewCard", "<PolicyDecisionsPanel", "<AutonomyHaltBanner", "<CommandCenterClient"].every((t) => src.includes(t) && !det.includes(t))
+    const opens = /<details id="more-tools" open=\{toolsAttention\.length > 0\}/.test(src) && /missions\?\.ok && missions\.data\.attention\.length > 0\) toolsAttention\.push\(/.test(src) && /if \(missions && !missions\.ok\) toolsAttention\.push\(/.test(src) && /missions\.data\.readRefused\) toolsAttention\.push\(/.test(src) && /if \(openRecommendations > 0\) toolsAttention\.push\(/.test(src) && /Opened because \{toolsAttention\.join\(/.test(src)
+    return { inside, outside, opens }
+  }
+  const tr = toolsRule(ccPageCode)
+  check("QZ01 POSITIVE (SC1) the Command Center's tools fold under ONE \"More tools\" disclosure below the decisions, and the decisions, the people, the facts, the halt banner and the board stay outside it",
+    tr.inside && tr.outside, JSON.stringify(tr))
+  check("QZ01 NEGATIVE (SC1) nothing that waits on a person is folded away: a mission needing a decision, a refused mission read or an open allocation recommendation OPENS the disclosure and its summary says why",
+    tr.opens, JSON.stringify(tr))
+  const closedSpecimen = ccPageCode.replace('<details id="more-tools" open={toolsAttention.length > 0}', '<details id="more-tools"')
+  const missionsOutSpecimen = ccPageCode.replace("<MissionsCard", "<Nothing").replace("</details>", "</details><MissionsCard")
+  check("QZ01 POSITIVE CONTROL (SC1) the rule refuses a disclosure that never opens, and one that left the missions out (specimens cut from the page itself)",
+    !toolsRule(closedSpecimen).opens && !toolsRule(missionsOutSpecimen).inside && tr.opens && tr.inside)
+
+  section("C10 · QZ01 (lane SC1d) the tab on a tenant's public page names the TENANT, never the platform — by Next's own nesting; app routes keep the platform's template")
+  {
+    const PB = await load("lib/platform/product-brand.ts")
+    const { memSupabase } = await import("./in-memory-supabase")
+    // THE ROOT LAYOUT READS NO REQUEST. headers() / cookies() in app/layout.tsx makes every route render per request — a
+    // platform-wide caching cost the owner refused for tab titles. Code tokens only: a comment or a string naming them is not a call.
+    const CALL = /\b(?:headers|cookies)\s*\(/, IMPORT = /\bfrom\s*["']next\/headers["']|\bimport\s*\(\s*["']next\/headers["']\s*\)/
+    const readsRequest = (src: string) => CALL.test(blankStrings(stripComments(src))) || IMPORT.test(stripComments(src))
+    const layoutRaw = raw("app/layout.tsx")
+    check("QZ01 NEGATIVE (SC1d) app/layout.tsx calls no headers() and no cookies() and imports nothing from next/headers (stripped source) — the root renders the same for every route",
+      layoutRaw.length > 0 && !readsRequest(layoutRaw), layoutRaw.length ? "" : "app/layout.tsx absent")
+    check("QZ01 POSITIVE CONTROL (SC1d) the finder catches the refused shapes (a dynamic import of next/headers, a static one, cookies()) and ignores a comment or a string that only names them",
+      readsRequest("const { headers } = await import('next/headers')\nconst p = (await headers()).get('x-vip-page-path')") && readsRequest("import { cookies } from \"next/headers\"\nconst c = await cookies()")
+      && readsRequest("const jar = cookies().get('a')") && !readsRequest("// never call headers() or cookies() here\nconst note = \"headers() is refused\""))
+    const proxySrc = code("proxy.ts")
+    check("QZ01 NEGATIVE (SC1d) the proxy forwards no page path for a title (the refused x-vip-page-path wiring is gone from proxy.ts and app/constants/auth.ts)",
+      proxySrc.length > 0 && !/withTenantPagePath|PAGE_PATH_HEADER|x-vip-page-path/.test(proxySrc + code("app/constants/auth.ts")))
+    // APP ROUTES KEEP THE PLATFORM'S TEMPLATE, unchanged.
+    const keepsTemplate = (src: string) => src.includes("title: { default: brand.name, template: `%s · ${brand.name}` }")
+    check("QZ01 POSITIVE (SC1d) the root keeps the platform's title template for every app route (\"%s · <platform>\", default the platform's name) — POSITIVE CONTROL: a root that dropped the template is refused",
+      keepsTemplate(code("app/layout.tsx")) && !keepsTemplate(code("app/layout.tsx").replace("template: `%s · ${brand.name}`", "template: '%s'")))
+
+    // THE ONE SHAPE every tenant page returns — driven through the real function.
+    const tpm = fn(PB, "tenantPageMetadata"), PLATFORM = String(PB.DEFAULT_PRODUCT_BRAND?.name ?? "")
+    const ROOT_PITCH = (/description:\s*'([^']+)'/.exec(code("app/layout.tsx")) ?? [])[1] ?? ""
+    // What the tab and the description read once Next nests the page under the root: a string title takes the root's template,
+    // no title takes the root's default, an absolute title stands; a page that sets no description inherits the root's.
+    const tab = (m: any): string => { const t = m?.title; return t && typeof t === "object" && typeof t.absolute === "string" ? t.absolute : typeof t === "string" ? `${t} · ${PLATFORM}` : PLATFORM }
+    const desc = (m: any): string => (m && "description" in m ? String(m.description ?? "") : ROOT_PITCH)
+    const leaks = (m: any) => tab(m).includes(PLATFORM) || (!!ROOT_PITCH && desc(m).includes(ROOT_PITCH))
+    check("QZ01 POSITIVE CONTROL (SC1d) the leak finder sees the defect the review named: a relative page title, a page with no title and a page with no description all show the platform",
+      !!PLATFORM && !!ROOT_PITCH && leaks({ title: "Careers" }) && leaks({}) && leaks({ title: { absolute: "Careers · Larkhaven" } }) && !leaks({ title: { absolute: "Careers · Larkhaven" }, description: null }),
+      JSON.stringify({ PLATFORM, ROOT_PITCH }))
+    if (tpm) {
+      const a = tpm("4127 Harbor Lane — Austin, TX", "Larkhaven Realty Group", "A quiet street."), alone = tpm(null, "Larkhaven Realty Group"), same = tpm("Larkhaven Realty Group", "Larkhaven Realty Group"), already = tpm("Careers · Larkhaven Realty Group", "Larkhaven Realty Group")
+      check("QZ01 POSITIVE (SC1d) a tenant page's tab reads \"<page words> · <tenant>\" as an ABSOLUTE title (the tenant alone when the page names nothing, never twice), its own description, and the tenant on the home screen",
+        a.title.absolute === "4127 Harbor Lane — Austin, TX · Larkhaven Realty Group" && a.description === "A quiet street." && a.appleWebApp.title === "Larkhaven Realty Group"
+        && alone.title.absolute === "Larkhaven Realty Group" && same.title.absolute === "Larkhaven Realty Group" && already.title.absolute === "Careers · Larkhaven Realty Group" && !leaks(a),
+        JSON.stringify({ a, alone, same, already }))
+      const none = tpm("Form not found", null), blank = tpm(null, "   ")
+      check("QZ01 NEGATIVE (SC1d) a page whose tenant was not read carries its own words and NO brand (\"Real Estate\" when it has none) — never the platform's — and a null description that REPLACES the root's pitch",
+        none.title.absolute === "Form not found" && blank.title.absolute === "Real Estate" && "description" in none && none.description === null && !leaks(none) && !leaks(blank), JSON.stringify({ none, blank }))
+    } else for (const x of ["shape", "no tenant"]) check(`QZ01 (SC1d) tenant tab — ${x}`, false, absent(`${PB.__err ?? "tenantPageMetadata"}`))
+
+    // EVERY TENANT PUBLIC PAGE goes through it — the set is DERIVED from the tree (every page.tsx under the tenant public
+    // prefixes), so a new tenant page that skips the shape turns this red; each exclusion names why.
+    const TENANT_ROOTS = ["app/site", "app/p", "app/team", "app/recruiting", "app/widget", "app/home-value", "app/forms", "app/lm", "app/open-house", "app/blog", "app/v", "app/qr", "app/embed", "app/showings/feedback", "app/buyer-intake", "app/search/join", "app/unsubscribe", "app/portal/listing-plan", "app/listing", "app/listings"]
+    const EXCLUDED: Record<string, string> = {
+      "app/listings/[listingId]/page.tsx": "lane SC3c owns this page's title (it is consolidating /listing/[slug] onto it)",
+      "app/listing/[slug]/page.tsx": "lane SC3c is folding this route into /listings/[listingId]",
+    }
+    const pagesUnder = (dir: string): string[] => {
+      const abs = join(ROOT, dir); if (!existsSync(abs)) return []
+      const out: string[] = []
+      const walk = (d: string) => { for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) { const rel = `${d}/${e.name}`; if (e.isDirectory()) walk(rel); else if (e.name === "page.tsx") out.push(rel) } }
+      walk(dir); return out
+    }
+    const isAppListing = (f: string) => f.startsWith("app/listings/") && f !== "app/listings/[listingId]/page.tsx" // the agent's own listing screens are app routes
+    const tenantPages = [...new Set(TENANT_ROOTS.flatMap(pagesUnder))].filter((f) => !isAppListing(f)).sort()
+    /** The page's metadata export, as code: the generateMetadata body or the `export const metadata` statement. */
+    const metadataOf = (src: string): string | null => {
+      const m = /export\s+(?:async\s+)?function\s+generateMetadata\b|export\s+const\s+metadata\b/.exec(src); if (!m) return null
+      const open = src.indexOf("{", src.indexOf(m[0].includes("const") ? "=" : ")", m.index)); if (open < 0) return null
+      let depth = 0; for (let i = open; i < src.length; i++) { if (src[i] === "{") depth++; else if (src[i] === "}" && --depth === 0) return src.slice(m.index, i + 1) }
+      return src.slice(m.index)
+    }
+    /** Social cards carry their own title (never templated by Next) — drop those blocks before looking for a page title key. */
+    const withoutCards = (t: string) => { let out = t; for (const key of ["openGraph", "twitter"]) { let at: number; while ((at = out.search(new RegExp(`\\b${key}\\s*:\\s*\\{`))) >= 0) { const o = out.indexOf("{", at); let d = 0, i = o; for (; i < out.length; i++) { if (out[i] === "{") d++; else if (out[i] === "}" && --d === 0) break } out = out.slice(0, at) + out.slice(i + 1) } } return out }
+    const throughShape = (src: string) => { const m = metadataOf(src); return !!m && /\btenantPageMetadata\s*\(/.test(m) && !/\btitle\s*:/.test(withoutCards(blankStrings(m))) }
+    const judged = tenantPages.filter((f) => !EXCLUDED[f]), offShape = judged.filter((f) => !throughShape(code(f)))
+    check(`QZ01 POSITIVE (SC1d) every tenant public page in the tree (${judged.length} of ${tenantPages.length} under ${TENANT_ROOTS.length} public prefixes; ${Object.keys(EXCLUDED).length} named exclusions) takes its tab from tenantPageMetadata — no relative title, no missing title`,
+      judged.length >= 25 && offShape.length === 0, offShape.join(", "))
+    check("QZ01 POSITIVE CONTROL (SC1d) the shape finder refuses the old relative title, SC3's hand-joined absolute title, a page with no metadata at all and a static relative title — and accepts a social card's own title beside the shape",
+      !throughShape("export async function generateMetadata() {\n  return { title: r.post.title, description: r.post.excerpt }\n}")
+      && !throughShape("export async function generateMetadata() {\n  return { title: { absolute: [form.name, brandName].filter(Boolean).join(' | ') } }\n}")
+      && !throughShape("export default async function Page() { return null }") && !throughShape("export const metadata = { title: \"Chat Widget\", robots: { index: false } }")
+      && throughShape("export async function generateMetadata() {\n  return { ...tenantPageMetadata(t, b, d), openGraph: { title: t, type: \"website\" }, twitter: { title: t } }\n}"))
+    const stale = Object.keys(EXCLUDED).filter((f) => !tenantPages.includes(f))
+    check("QZ01 NEGATIVE (SC1d) every named exclusion is a real page in the tree (an exclusion cannot outlive its page and read as enforced)", stale.length === 0, stale.join(", "))
+    // …and the shape stays OFF the app: no app route or platform page borrows a tenant's tab.
+    const appCallers: string[] = []
+    const walkApp = (d: string) => { for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) { const rel = `${d}/${e.name}`; if (e.isDirectory()) { if (e.name !== "node_modules") walkApp(rel) } else if (/\.tsx?$/.test(e.name) && /\btenantPageMetadata\s*\(/.test(blankStrings(stripComments(raw(rel))))) appCallers.push(rel) } }
+    walkApp("app")
+    const strays = appCallers.filter((f) => !tenantPages.includes(f))
+    check(`QZ01 NEGATIVE (SC1d) no app route calls it — its ${appCallers.length} callers under app/ are all tenant public pages (the platform's own /pricing, /trust, /legal, /own-plan, /privacy keep the template)`,
+      appCallers.length >= 25 && strays.length === 0, strays.join(", "))
+
+    // DRIVEN — real pages' generateMetadata against an in-memory database, under each page's own public rule.
+    const BK = "b1000000-0000-4000-8000-000000000001", AU = "c1000000-0000-4000-8000-000000000001"
+    const seed = () => ({
+      brokerages: [{ id: BK, name: "Larkhaven Realty Group", slug: "larkhaven-realty", recruiting_pitch: null, widget_enabled: true, primary_color: "#123456", deleted_at: null }, { id: "b-off", name: "Quiet Realty", slug: "quiet-realty", widget_enabled: false }],
+      agents: [{ id: "a1", user_id: AU, brokerage_id: BK, public_slug: "jordan-reyes", license_number: null, license_state: null, photo_url: null }],
+      users: [{ id: AU, first_name: "Jordan", last_name: "Reyes", email: "jordan@example.test", phone: null }],
+      blog_posts: [{ id: "p1", brokerage_id: BK, agent_user_id: null, title: "Spring market notes", slug: "spring-market", excerpt: "What moved this spring.", content: "", featured_image_url: null, publish_status: "published", publish_target: "hosted", published_at: null },
+        { id: "p2", brokerage_id: BK, agent_user_id: null, title: "Unpublished draft", slug: "draft-post", excerpt: null, content: "", featured_image_url: null, publish_status: "draft", publish_target: "hosted", published_at: null }],
+      buyer_intake_tokens: [{ id: "t1", token: "tok-live", brokerage_id: BK }],
+    })
+    const meta = async (file: string, params: Record<string, string>, opts: Record<string, unknown> = {}): Promise<any> => {
+      const m = await load(file); if (!fn(m, "generateMetadata")) return { __err: m.__err ?? `${file} has no generateMetadata` }
+      G.__QU0.svc = () => memSupabase(seed() as any, opts as any)
+      try { return await m.generateMetadata({ params: Promise.resolve(params), searchParams: Promise.resolve({}) }) } catch (e) { return { __err: String((e as Error)?.message ?? e).slice(0, 200) } } finally { G.__QU0.svc = null }
+    }
+    const shown: Array<[string, any, string]> = [
+      ["recruiting", await meta("app/recruiting/[brokerageSlug]/page.tsx", { brokerageSlug: "larkhaven-realty" }), "Careers · Larkhaven Realty Group"],
+      ["blog post", await meta("app/blog/[slug]/page.tsx", { slug: "spring-market" }), "Spring market notes · Larkhaven Realty Group"],
+      ["buyer intake", await meta("app/buyer-intake/[token]/page.tsx", { token: "tok-live" }), "Your buyer information · Larkhaven Realty Group"],
+      ["chat widget", await meta("app/widget/[brokerageSlug]/page.tsx", { brokerageSlug: "larkhaven-realty" }), "Chat · Larkhaven Realty Group"],
+      ["agent home value", await meta("app/home-value/[agentSlug]/page.tsx", { agentSlug: "jordan-reyes" }), "What's Your Home Worth? · Jordan Reyes · Larkhaven Realty Group"],
+    ]
+    const wrongShown = shown.filter(([, m, want]) => m?.__err || tab(m) !== want || leaks(m)).map(([n, m]) => `${n}: ${m?.__err ?? `${tab(m)} | ${desc(m)}`}`)
+    check("QZ01 POSITIVE (SC1d) DRIVEN — the careers page, a published post, a buyer's intake link, the chat widget and an agent's home-value page each return an absolute \"<words> · <tenant>\" tab with no platform name and no platform pitch",
+      wrongShown.length === 0, wrongShown.join(" | "))
+    const hidden: Array<[string, any, string]> = [
+      ["unknown storefront", await meta("app/recruiting/[brokerageSlug]/page.tsx", { brokerageSlug: "nobody-here" }), "Real Estate Careers"],
+      ["unpublished post", await meta("app/blog/[slug]/page.tsx", { slug: "draft-post" }), "Blog"],
+      ["unknown token", await meta("app/buyer-intake/[token]/page.tsx", { token: "tok-nope" }), "Link not found"],
+      ["refused brokerage read", await meta("app/buyer-intake/[token]/page.tsx", { token: "tok-live" }, { refuse: { brokerages: "permission denied" } }), "Your buyer information"],
+      ["widget turned off", await meta("app/widget/[brokerageSlug]/page.tsx", { brokerageSlug: "quiet-realty" }), "Chat"],
+      ["unknown agent", await meta("app/home-value/[agentSlug]/page.tsx", { agentSlug: "nobody" }), "Agent not found"],
+    ]
+    const wrongHidden = hidden.filter(([, m, want]) => m?.__err || tab(m) !== want || leaks(m) || /Larkhaven|Quiet Realty/.test(tab(m))).map(([n, m]) => `${n}: ${m?.__err ?? tab(m)}`)
+    check("QZ01 NEGATIVE (SC1d) DRIVEN — an unknown storefront, an unpublished post, an unknown or refused intake link, a widget turned off and an unknown agent name NO tenant (and never the platform): the page's own words stand alone",
+      wrongHidden.length === 0, wrongHidden.join(" | "))
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_QU0_PASS" : "WAVE159_QU0_FAIL")

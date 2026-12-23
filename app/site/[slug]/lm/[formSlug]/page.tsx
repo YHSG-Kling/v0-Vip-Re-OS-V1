@@ -23,6 +23,7 @@ import { siteUrl } from "@/lib/platform/site-url"
 import { tenantLandingPagePath, tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { resolveTenantLandingForm } from "@/lib/tenant-site/landing-page"
 import LeadMagnetLandingPage, { generateMetadata as leadMagnetMetadata } from "@/app/lm/[slug]/page"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 type SearchParams = Record<string, string | string[] | undefined>
 
@@ -34,7 +35,8 @@ interface PageProps {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug, formSlug } = await params
   const resolved = await resolveTenantLandingForm(createServiceClient(), slug, formSlug)
-  if (!resolved.ok) return { title: "Not Found", robots: { index: false, follow: false } }
+  // The tenant's own tab (wave 159 round QZ, lane SC1d): the landing page's own metadata already names the tenant (app/lm/[slug]).
+  if (!resolved.ok) return { ...tenantPageMetadata("Not found", null), robots: { index: false, follow: false } }
   const base = await leadMagnetMetadata({ params: Promise.resolve({ slug: formSlug }) })
   return { ...base, alternates: { canonical: `${siteUrl()}${tenantLandingPagePath(resolved.site.slug, formSlug)}` } }
 }

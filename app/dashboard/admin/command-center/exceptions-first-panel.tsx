@@ -23,7 +23,7 @@
 // platform redaction are decided HERE, server-side (decisionRailFor), so a seat that may not act is never handed a button
 // and platform staff are never handed a tenant's message.
 
-import type { ReactNode } from "react"
+import { Children, Fragment, isValidElement, type ReactNode } from "react"
 import { MANAGERS } from "@/lib/kernel/manager-registry"
 import { EXCEPTION_CATEGORIES, activityWindowWords, ranSentence, needsYouSentence, type ExceptionCategoryKey, type ExceptionSeverity, type ExceptionItem, type ExceptionsFirstView, type RankedException } from "@/lib/kernel/exceptions-first"
 import type { AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
@@ -377,6 +377,16 @@ export interface ExceptionsFirstPanelProps {
   /** One suggested next step for a hero with nothing ranked (wave 159 round QZ, lane FR-A — the review, team lead: "the hero
    *  offers no next step at all"): the agent of this seat's own scope who most needs a hand (the adoption pulse), as a link. */
   suggestion?: HeroSuggestion | null
+  /** The ranked items (their `key`) the rail says are NOT this viewer's to decide (nextActionVerdictFor → mayDecide false). They
+   *  are counted as WAITING ON SOMEONE ELSE, never as "needs you" (wave 159 round QZ, lane SC1 — the review, team lead: "1 item
+   *  needs you" and NEEDS YOU 1 beside "Decisions for you 0" and a hero that says "Not yours to decide"). Absent: every ranked
+   *  item counts as the viewer's, as before. */
+  notYours?: readonly string[] | null
+  /** Cards that read beside the decision rail (wave 159 round QZ, lane SC1 — the review, owner at 1280 / 1440: "below 'Handled
+   *  automatically' about 700 px of the left column is empty while 'Decisions for you' keeps running on the right"). Each is its
+   *  own formatting context, so it narrows beside the floated rail and runs the full width once the rail has ended; on a phone
+   *  they follow the work in reading order. */
+  after?: ReactNode
 }
 
 /** A suggested next step for an empty hero — words and a link, never a decision. */
@@ -420,10 +430,15 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, after = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
-  const needsYou = needsYouCount(exceptions)
+  // Needs YOU = what this viewer may act on; an item the rail hands to someone else waits on them (lane SC1). Both are counted
+  // the one way (needsYouCount — what each row stands for), so the two figures add up to the ranked work.
+  const others = new Set(notYours ?? [])
+  const needsYou = needsYouCount(exceptions.filter((x) => !others.has(x.key)))
+  const waitingOnOthers = needsYouCount(exceptions.filter((x) => others.has(x.key)))
+  const waitingSentence = waitingOnOthers === 0 ? "" : ` ${waitingOnOthers.toLocaleString("en-US")} ${waitingOnOthers === 1 ? "item waits" : "items wait"} on someone else's decision.`
   const top = exceptions[0] ?? null
   const money = exceptions.filter((x) => x.exposureCents !== null)
   const moneyCents = money.reduce((s, x) => s + (x.exposureCents ?? 0), 0)
@@ -466,11 +481,11 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
         ? `${activitySentence} No exception area could be checked in this view, so nothing here is counted as clear.`
         : setup && exceptions.length === 0
           ? `${activitySentence} Your setup is ${setup.done} of ${setup.total} done — finish it first.`
-          : `${activitySentence} ${needsYouSentence(needsYou)}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}${withheld.length ? ` ${withheld.length === 1 ? "One area was" : `${withheld.length} areas were`} not checked${forThisScope}.` : ""}`
+          : `${activitySentence} ${needsYouSentence(needsYou)}${waitingSentence}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}${withheld.length ? ` ${withheld.length === 1 ? "One area was" : `${withheld.length} areas were`} not checked${forThisScope}.` : ""}`
   const usablePages = (workspaces && !workspaces.platform ? workspaces.tiles : []).slice(0, 4)
 
   const stats: Array<{ label: string; value: string; hint: string }> = [
-    { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : needsYou.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : "Ranked by urgency" },
+    { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : needsYou.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : waitingOnOthers > 0 ? `Not counted: ${waitingOnOthers.toLocaleString("en-US")} waiting on someone else's decision` : "Ranked by urgency" },
     { label: "Money at risk", value: money.length ? usd(moneyCents) : "Not measured", hint: money.length ? `Across ${pluralize(money.length, "item")} that ${money.length === 1 ? "carries" : "carry"} a dollar figure` : "No item here carries a dollar figure" },
     { label: "Oldest waiting", value: waitingFor(oldest, now) ?? (exceptions.length ? "Unknown" : "Nothing waiting"), hint: oldest ? "Since it first needed a person" : "No waiting time recorded" },
     { label: "Handled automatically", value: handled === null ? "Unknown" : handled.toLocaleString("en-US"), hint: handled === null ? "The count is not available" : `Actions ${when}` },
@@ -783,6 +798,12 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             </details>
             </div>
           )}
+
+          {/* Beside the rail (lane SC1): each card is its own formatting context, so it narrows beside the floated rail and takes
+              the full width below it — the left column no longer ends hundreds of pixels above the rail. */}
+          {besideRail(after).map((card, i) => (
+            <div key={i} className="min-w-0 xl:flow-root" data-beside-rail="">{card}</div>
+          ))}
       </div>
     </section>
   )
@@ -865,24 +886,50 @@ function InspectorPeople({ people, lens }: { people: import("@/lib/kernel/approv
   if (lens?.kind === "withheld") return <p role="status" className="mt-2 text-sm text-muted-foreground">{lens.words.charAt(0).toUpperCase() + lens.words.slice(1)}.</p>
   const note = lens?.kind === "scoped" ? <p className="mt-1 text-sm text-muted-foreground" data-inspector-lens="scoped">Showing {lens.words}. People in other offices and teams are not listed.</p> : null
   if (people.length === 0) return <>{note}<p className="mt-2 text-sm text-muted-foreground">{lens?.kind === "scoped" ? "Nobody you can see holds a seat that decides this." : "Nobody in this brokerage holds a seat that decides this."}</p></>
+  const row = (p: (typeof people)[number], i: number) => (
+    <li key={`${p.name}-${i}`} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+      <div className="min-w-0">
+        <p className="font-medium text-foreground">{p.name} <span className="font-normal text-muted-foreground">· {p.seatWords}</span></p>
+        <p className="text-sm text-muted-foreground">{p.why.charAt(0).toUpperCase() + p.why.slice(1)}.</p>
+      </div>
+      <p className="text-sm sm:max-w-[16rem] sm:shrink-0 sm:text-right">
+        <span data-may={p.may ? "yes" : p.within ? "within" : "no"} className={p.may || p.within ? "inline-block rounded-full bg-vip-sand px-2.5 py-0.5 font-medium text-vip-ink" : "inline-block rounded-full border border-border px-2.5 py-0.5 text-muted-foreground"}>{mayBadge(p)}</span>
+      </p>
+    </li>
+  )
+  // The first few people are shown; the rest of a long roster folds under one "Show N more" (wave 159 round QZ, lane SC1 — the
+  // review: the owner's page ran 15,000 px at 390, and eleven seats here were most of a screen of the same "their own clients"
+  // line). Every person is still in the list — folded, never dropped — and a short roster is shown whole.
+  const shown = people.length > PEOPLE_SHOWN + 1 ? people.slice(0, PEOPLE_SHOWN) : people
+  const rest = people.slice(shown.length)
   return (
     <>{note}
     <ul className="mt-2 divide-y divide-border rounded-2xl border border-border">
-      {people.map((p, i) => (
-        <li key={`${p.name}-${i}`} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-          <div className="min-w-0">
-            <p className="font-medium text-foreground">{p.name} <span className="font-normal text-muted-foreground">· {p.seatWords}</span></p>
-            <p className="text-sm text-muted-foreground">{p.why.charAt(0).toUpperCase() + p.why.slice(1)}.</p>
-          </div>
-          <p className="text-sm sm:max-w-[16rem] sm:shrink-0 sm:text-right">
-            <span data-may={p.may ? "yes" : p.within ? "within" : "no"} className={p.may || p.within ? "inline-block rounded-full bg-vip-sand px-2.5 py-0.5 font-medium text-vip-ink" : "inline-block rounded-full border border-border px-2.5 py-0.5 text-muted-foreground"}>{mayBadge(p)}</span>
-          </p>
-        </li>
-      ))}
+      {shown.map((p, i) => row(p, i))}
     </ul>
+    {rest.length > 0 ? (
+      <details className="mt-2">
+        <summary className={`inline-flex min-h-touch cursor-pointer items-center rounded-md text-sm font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>
+          Show {rest.length} more {rest.length === 1 ? "person" : "people"}
+        </summary>
+        <ul className="mt-2 divide-y divide-border rounded-2xl border border-border">
+          {rest.map((p, i) => row(p, shown.length + i))}
+        </ul>
+      </details>
+    ) : null}
     </>
   )
 }
+/** The cards of the `after` slot, one per entry: a fragment is opened (Children.toArray keeps a fragment whole, which would make
+ *  the whole group ONE box — narrow beside the rail for its entire height), and what renders nothing is dropped. */
+function besideRail(after: ReactNode): ReactNode[] {
+  return isValidElement(after) && after.type === Fragment
+    ? Children.toArray((after.props as { children?: ReactNode }).children)
+    : Children.toArray(after)
+}
+
+/** How many people "Who may decide" lists before the rest fold under "Show N more". */
+const PEOPLE_SHOWN = 5
 
 const GRANT_CHANNEL_WORDS: Readonly<Record<string, string>> = { email: "email", sms: "text message", portal: "the client portal" }
 const GRANT_AUDIENCE_WORDS: Readonly<Record<string, string>> = { buyer: "buyer", seller: "seller" }
@@ -905,7 +952,7 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
       <nav aria-label="Kinds of decision" className="mt-3 flex flex-wrap gap-2">
         {view.domains.map((d) => (
           <a key={d.key} href={`?authority=${d.key}#authority-inspector`} aria-current={d.key === view.chosen ? "page" : undefined}
-            className={d.key === view.chosen ? "rounded-full bg-vip-ink px-3 py-1.5 text-sm font-medium text-white" : "rounded-full border border-border px-3 py-1.5 text-sm text-foreground hover:bg-vip-sand"}>{d.label}</a>
+            className={d.key === view.chosen ? "inline-flex min-h-touch items-center rounded-full bg-vip-ink px-3 py-1.5 text-sm font-medium text-white lg:min-h-9" : "inline-flex min-h-touch items-center rounded-full border border-border px-3 py-1.5 text-sm text-foreground hover:bg-vip-sand lg:min-h-9"}>{d.label}</a>
         ))}
       </nav>
       {view.refusal ? <p role="status" className="mt-4 text-sm text-destructive">{view.refusal}</p> : null}

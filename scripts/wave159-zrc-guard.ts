@@ -26,6 +26,13 @@
  *   C6  the coaching page COUNTS the buyer cards the coaching door refused and says "N buyers could not be read" — no name, no id —
  *       and never "No active buyers in pipeline" when buyers exist but could not be read. DRIVEN: the REAL page (CoachingPage) over
  *       the in-memory database with the coaching door answering per contact, its element tree read and rendered.
+ *   C9  (wave 159 round QZ, lane SC1 — the round-QZ capture: "/dashboard/coaching — every width shows an error page"; the cause was
+ *       getSellerCoaching → generateTextRouted throwing "AI_GATEWAY_API_KEY is not configured" out of the page, repaired by lane FR-C
+ *       with no regression check) coaching with NO AI provider makes no model call and does not throw. DRIVEN: the REAL seller and
+ *       buyer engines over the in-memory database with the counted model seam — a miss answers the static playbook (ai_generated
+ *       false), a stale row is served as it stands, model calls 0; the REAL page with the REAL seller engine renders its seller card
+ *       and its one AI-off line; a seller playbook that throws is counted, never the page. Positive control: with a provider set the
+ *       same misses DO reach the model seam, and the throwing fixture really throws.
  *
  * SEAMS, installed before any product module loads (the shape of scripts/wave159-zc-guard.ts): server-only, next/cache,
  * next/headers, next/link, next/navigation; lib/supabase/{server,service,client} → the in-memory client; lib/teams/team-scope; the
@@ -81,6 +88,7 @@ G.__ZRC = {
   acm: [] as unknown[][], rcm: [] as unknown[][], exec: [] as unknown[][],
   acmAnswer: { status: "sent", result: {} } as unknown, execAnswer: { status: "succeeded", result: {} } as unknown,
   ctx: { agentId: null as string | null, brokerageId: null as string | null }, buyer: (_i: unknown) => ({ success: false, error: "unset" }) as unknown,
+  seller: (..._a: unknown[]) => ({ coaching_headline: "Seller coaching", suggested_talking_points: [], common_objections: [], next_action_prompt: "", success_signals: [], risk_signals: [] }) as unknown,
 }
 const Z = G.__ZRC
 const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
@@ -103,7 +111,7 @@ const BY_URL: Record<string, string> = {
 const PAGE_SEAMS: Record<string, string> = {
   "@/lib/identity/get-agent-context": `export async function getAgentContext(){ return { ...${S}.ctx } }`,
   "@/lib/kernel/agent-coaching": `export async function getAgentWeeklyReport(){ return null }; export async function listMyCoachingMoments(){ return [] }; export async function listClientsSharedWithMe(){ return [] }; export async function listTeamCoachingMoments(){ return { ok: true, teams: 0, rows: [] } }`,
-  "@/lib/seller-coaching/coaching-generator": `export async function getSellerCoaching(){ return { coaching_headline: "Seller coaching", suggested_talking_points: [], common_objections: [], next_action_prompt: "", success_signals: [], risk_signals: [] } }`,
+  "@/lib/seller-coaching/coaching-generator": `export async function getSellerCoaching(...a){ return ${S}.seller(...a) }`,
   "@/app/actions/buyer-coaching": `export async function getBuyerCoaching(i){ return ${S}.buyer(i) }`,
   "@/app/actions/assistant": `export async function getCoachingTips(){ return { tips: [] } }`,
 }
@@ -484,7 +492,67 @@ async function main() {
     check("C6 NEGATIVE · DRIVEN — refused buyer cards are counted and said, never an empty pipeline", false, absent("the coaching page"))
   }
 
-  section("BLIND SPOTS (see the header): the conflict dialog is not rendered here (headless screenshots look at it); C3's social / content / held-send paths are judged on their answer shapes; C7 judges utilities, not inline styles; C6 runs no client effects")
+  // ═══ C9 — coaching with no AI provider (lane SC1) ════════════════════════════════════════════════════════════════════════
+  section("C9 · coaching with NO AI provider: no model call and no throw — a static or stale playbook, one AI-off line, and a failing seller card is counted, never the page")
+  const SELLER = await load("lib/seller-coaching/coaching-generator.ts")
+  const BUYER = await load("lib/intelligence/coaching-engine.ts")
+  const enginesLoaded = typeof SELLER?.getSellerCoaching === "function" && typeof BUYER?.getBuyerCoaching === "function"
+  check("C9 the REAL seller and buyer coaching engines load (their model is the counted seam, their database the in-memory one)", enginesLoaded, { seller: SELLER?.__err, buyer: BUYER?.__err })
+  if (enginesLoaded) {
+    const OLD = "2000-01-01T00:00:00.000Z" // past any 7-day freshness window
+    const drive = async (f: () => Promise<any>, seed: Record<string, Row[]>, key: boolean) => {
+      fresh(); for (const [t, rows] of Object.entries(seed)) (Z.mem as MemClient).tables[t] = rows.map((r) => ({ ...r }))
+      if (key) process.env.AI_GATEWAY_API_KEY = "fixture-not-a-key"; else delete process.env.AI_GATEWAY_API_KEY
+      try { const x = await quiet(f); return { r: x.r as any, threw: x.threw, model: Z.model as number } } finally { delete process.env.AI_GATEWAY_API_KEY }
+    }
+    const staleSeller: Row = { id: id("7", 1), listing_stage: "pre_listing", persona: null, brokerage_id: BA, coaching_headline: "Alder seller playbook", suggested_talking_points: ["Price to the last three solds."], avoid_pitfalls: [], seller_needs_now: "A pricing plan.", ai_generated: true, updated_at: OLD }
+    const staleBuyer: Row = { id: id("7", 2), buyer_stage: "touring", persona: null, brokerage_id: BA, is_active: true, coaching_headline: "Alder buyer playbook", suggested_talking_points: ["Ask what changed since the last tour."], ai_generated: true, updated_at: OLD }
+    const sMiss = await drive(() => SELLER.getSellerCoaching("pre_listing", null, BA), { seller_stage_coaching: [] }, false)
+    const bMiss = await drive(() => BUYER.getBuyerCoaching("touring", null, BA), { buyer_stage_coaching: [] }, false)
+    check("C9 NEGATIVE · DRIVEN — no provider and no cached playbook: both engines answer the STATIC playbook (ai_generated false), make NO model call and do not throw",
+      !sMiss.threw && sMiss.model === 0 && sMiss.r?.ai_generated === false && typeof sMiss.r?.coaching_headline === "string" && !bMiss.threw && bMiss.model === 0 && bMiss.r?.ai_generated === false && typeof bMiss.r?.coaching_headline === "string",
+      { seller: { threw: sMiss.threw, model: sMiss.model, ai: sMiss.r?.ai_generated }, buyer: { threw: bMiss.threw, model: bMiss.model, ai: bMiss.r?.ai_generated } })
+    const sStale = await drive(() => SELLER.getSellerCoaching("pre_listing", null, BA), { seller_stage_coaching: [staleSeller] }, false)
+    const bStale = await drive(() => BUYER.getBuyerCoaching("touring", null, BA), { buyer_stage_coaching: [staleBuyer] }, false)
+    check("C9 NEGATIVE · DRIVEN — no provider and a STALE cached playbook: the brokerage's own row is served as it stands, with NO model call and no throw",
+      !sStale.threw && sStale.model === 0 && sStale.r?.coaching_headline === "Alder seller playbook" && !bStale.threw && bStale.model === 0 && bStale.r?.coaching_headline === "Alder buyer playbook",
+      { seller: { threw: sStale.threw, model: sStale.model, headline: sStale.r?.coaching_headline }, buyer: { threw: bStale.threw, model: bStale.model, headline: bStale.r?.coaching_headline } })
+    const sKey = await drive(() => SELLER.getSellerCoaching("pre_listing", null, BA), { seller_stage_coaching: [] }, true)
+    const bKey = await drive(() => BUYER.getBuyerCoaching("touring", null, BA), { buyer_stage_coaching: [] }, true)
+    const sKeyStale = await drive(() => SELLER.getSellerCoaching("pre_listing", null, BA), { seller_stage_coaching: [staleSeller] }, true)
+    check("C9 POSITIVE CONTROL · with a provider configured the SAME misses and the same stale row DO reach the model seam in both engines — the counter sees a model call, so the zeros above are real",
+      sKey.model >= 1 && bKey.model >= 1 && sKeyStale.model >= 1, { seller: sKey.model, buyer: bKey.model, sellerStale: sKeyStale.model, threw: [sKey.threw, bKey.threw, sKeyStale.threw] })
+    if (Page) {
+      const LISTING: Row = { id: id("5", 1), brokerage_id: BA, agent_id: AGA1, status: "active", address: "12 Harbor Lane", lifecycle_stage: "pre_listing", seller_contact_id: null, created_at: T0, updated_at: T0 }
+      const pageRun = async (seller: (...a: unknown[]) => unknown) => {
+        fresh({ buyers: [] }); Z.seat = U_AGA1; Z.ctx = { agentId: AGA1, brokerageId: BA }
+        const t = (Z.mem as MemClient).tables; t.listings = [{ ...LISTING }]; t.seller_stage_coaching = []
+        let calls = 0
+        const before = Z.seller
+        Z.seller = (...a: unknown[]) => { calls++; return seller(...a) }
+        delete process.env.AI_GATEWAY_API_KEY
+        try {
+          const x = await quiet(async () => Page())
+          const kids = x.r ? React.Children.toArray((x.r as any)?.props?.children) : []
+          const client = kids.find((k: any) => k?.props && "sellerCoaching" in k.props) as any
+          return { threw: x.threw, props: client?.props ?? null, calls, model: Z.model as number }
+        } finally { Z.seller = before }
+      }
+      const real = await pageRun((...a: unknown[]) => SELLER.getSellerCoaching(...a))
+      check("C9 NEGATIVE · DRIVEN — the PAGE with the REAL seller engine and no provider renders (no error screen): the listing's card is the static playbook, nothing is counted unread, no model call, and the page carries its one AI-off line (an agent is pointed at their broker, no support link)",
+        real.threw === null && real.calls === 1 && real.props?.sellerCoaching?.length === 1 && real.props.sellerCoaching[0]?.coaching?.ai_generated === false && real.props.sellerCoachingUnread === 0 && real.model === 0 &&
+          typeof real.props.aiOff?.line === "string" && real.props.aiOff.line.trim().length > 0 && real.props.aiOff.supportHref === null,
+        { threw: real.threw, calls: real.calls, cards: real.props?.sellerCoaching?.length, unread: real.props?.sellerCoachingUnread, model: real.model, aiOff: real.props?.aiOff })
+      const thrower = () => { throw new Error("AI_GATEWAY_API_KEY is not configured") }
+      const failing = await pageRun(thrower)
+      const direct = await quiet(async () => thrower())
+      check("C9 NEGATIVE · DRIVEN — a seller playbook that THROWS (the capture's \"AI_GATEWAY_API_KEY is not configured\") is left off and COUNTED; the page still renders (POSITIVE CONTROL: the fixture really throws, and the page called it)",
+        failing.threw === null && failing.calls === 1 && failing.props?.sellerCoachingUnread === 1 && failing.props?.sellerCoaching?.length === 0 && /AI_GATEWAY_API_KEY is not configured/.test(direct.threw ?? ""),
+        { threw: failing.threw, calls: failing.calls, unread: failing.props?.sellerCoachingUnread, cards: failing.props?.sellerCoaching?.length, direct: direct.threw })
+    } else check("C9 NEGATIVE · the coaching page renders with no provider", false, absent("the coaching page"))
+  }
+
+  section("BLIND SPOTS (see the header): the conflict dialog is not rendered here (headless screenshots look at it); C3's social / content / held-send paths are judged on their answer shapes; C7 judges utilities, not inline styles; C6 and C9 run no client effects (the coaching client's own fetches are not driven)")
   console.log(`\n${passed} passed, ${failed} failed${fails.length ? `\n  failed: ${fails.join(" | ")}` : ""}`)
   console.log(failed === 0 ? "WAVE159_ZRC_PASS" : "WAVE159_ZRC_FAIL")
   process.exit(failed === 0 ? 0 : 1)

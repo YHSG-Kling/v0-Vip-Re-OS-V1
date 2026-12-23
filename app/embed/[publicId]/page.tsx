@@ -18,6 +18,7 @@ import { embedParentFromHeaders, signEmbedOriginTicket, EMBED_ORIGIN_TICKET_TTL_
 import { checkPublicRateLimit, callerIpFrom } from "@/lib/security/public-rate-limit"
 import { EmbedWidget } from "./embed-widget"
 import { normalizeEnabledModes } from "@/lib/embed/widget-modes"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
@@ -25,6 +26,9 @@ interface PageProps {
   params: Promise<{ publicId: string }>
   searchParams: Promise<{ v?: string; origin?: string; ref?: string; page?: string }>
 }
+
+// A tenant's public page: an absolute title and no platform pitch (wave 159 round QZ, lane SC1d — tenantPageMetadata).
+export const metadata = tenantPageMetadata("Chat", null)
 
 export default async function EmbedPage({ params, searchParams }: PageProps) {
   const { publicId } = await params

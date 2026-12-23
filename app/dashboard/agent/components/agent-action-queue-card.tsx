@@ -19,7 +19,6 @@
  */
 
 import { useEffect, useState, useTransition } from "react"
-import { plainLabel, PRIORITY_LABEL } from "@/app/components/layout/plain-label"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -178,7 +177,10 @@ export function AgentActionQueueCard() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-xs font-bold text-indigo-900 tabular-nums">
+                      {/* THE RANK is the priority a person reads (wave 159 round QZ, lane SC1 — the review: "Priority: 66" in
+                          10 px metadata). The composer's 0–100 score (lib/agent-action-queue/composer.ts computePriority) ranks
+                          the list; printed bare it was a number with no scale. It stays in the tooltip, with its scale. */}
+                      <span className="text-xs font-bold text-indigo-900 tabular-nums" title={`Ranked by impact, urgency, confidence and effort — score ${item.priority} of 100`}>
                         #{idx + 1}
                       </span>
                       <span className={cn("text-xs uppercase font-medium px-1.5 py-0.5 rounded-full flex items-center gap-0.5", meta.color)}>
@@ -197,9 +199,6 @@ export function AgentActionQueueCard() {
                           {item.impactNote}
                         </span>
                       )}
-                      <span className="text-xs text-muted-foreground">
-                        Priority: {plainLabel(PRIORITY_LABEL, item.priority == null ? null : String(item.priority))}
-                      </span>
                     </div>
                     <p className="text-sm font-medium leading-snug mt-1">{item.title}</p>
                     {item.contactName && (

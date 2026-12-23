@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation"
-import { getHomeValueResult } from "@/app/actions/home-value"
+import { cache } from "react"
+import { getHomeValueConsentBrand, getHomeValueResult } from "@/app/actions/home-value"
 import { ValuationResultCard } from "@/app/components/home-value/ValuationResultCard"
 import { CompsTable } from "@/app/components/home-value/CompsTable"
 import { EquityCalculator } from "@/app/components/home-value/EquityCalculator"
@@ -9,15 +10,22 @@ import { Button } from "@/components/ui/button"
 import { Phone, Mail, TrendingUp, TrendingDown, Minus } from "lucide-react"
 import Link from "next/link"
 import { ListingAppointmentCard } from "@/app/components/home-value/ListingAppointmentCard"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
+/** ONE read per request for the tab and the page (React cache) — the page's own public read, scoped by the request id. */
+const readHomeValueResult = cache(getHomeValueResult)
+
+/** The tab names whose estimate this is — the brokerage the consent names, else the agent (getHomeValueConsentBrand) — through the
+ *  one tenant-page shape (wave 159 round QZ, lane SC1d — tenantPageMetadata): absolute, never the platform's name. */
 export async function generateMetadata({ params }: { params: Promise<{ requestId: string }> }) {
   const { requestId } = await params
-  return {
-    title: "Your Home Value Estimate | Results",
-    description: `View your personalized home value estimate for request ${requestId}`,
-  }
+  const result = await readHomeValueResult(requestId)
+  if (!result.success || !result.estimate) return { ...tenantPageMetadata("Estimate not found", null), robots: { index: false, follow: false } }
+  const agentSlug = (result.estimate.propertyDetails as { ref_agent_slug?: string | null } | null)?.ref_agent_slug ?? null
+  const { brandName } = await getHomeValueConsentBrand({ agentSlug, brokerageId: result.brokerageId ?? null })
+  return tenantPageMetadata("Your Home Value Estimate", brandName === "our brokerage" ? null : brandName, "Your personalized home value estimate.")
 }
 
 interface PageProps {
@@ -32,7 +40,7 @@ export default async function HomeValueResultPage({ params, searchParams }: Page
   const rawIntake = (await searchParams)?.intake
   const intakeToken = typeof rawIntake === "string" && /^[A-Za-z0-9_-]{20,64}$/.test(rawIntake) ? rawIntake : null
 
-  const result = await getHomeValueResult(requestId)
+  const result = await readHomeValueResult(requestId)
 
   if (!result.success || !result.estimate) {
     notFound()

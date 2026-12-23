@@ -77,7 +77,7 @@ export function RevenueProtectionHero({ data, brokerageId, agentUserId }: Props)
               <ShieldCheck className="h-4 w-4 text-emerald-600" />
               Revenue Protection Score
             </CardTitle>
-            <Button size="sm" variant="outline" disabled={refreshing} onClick={handleRefresh} className="min-h-touch self-start text-xs gap-1.5 sm:min-h-0 sm:h-7">
+            <Button size="sm" variant="outline" disabled={refreshing} onClick={handleRefresh} className="min-h-touch self-start text-xs gap-1.5 lg:min-h-0 lg:h-7">
               {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
               Run first scan
             </Button>
@@ -107,7 +107,7 @@ export function RevenueProtectionHero({ data, brokerageId, agentUserId }: Props)
               {data.snapshotType}
             </span>
           </CardTitle>
-          <Button size="sm" variant="ghost" disabled={refreshing} onClick={handleRefresh} className="min-h-touch self-start text-xs gap-1.5 sm:min-h-0 sm:h-7">
+          <Button size="sm" variant="ghost" disabled={refreshing} onClick={handleRefresh} className="min-h-touch self-start text-xs gap-1.5 lg:min-h-0 lg:h-7">
             {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
             Refresh
           </Button>
