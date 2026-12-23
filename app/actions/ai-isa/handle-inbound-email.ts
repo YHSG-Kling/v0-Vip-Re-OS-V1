@@ -126,6 +126,12 @@ export async function processInboundEmail(params: {
   if (!leadForDnc) {
     return { success: false, responded: false, error: 'Lead not found' }
   }
+  // FAIL CLOSED (wave 159 Dec 23, after lane AL): a lead with no brokerage is no tenant's lead. The intent classifier, its
+  // instruction screen and the hold below all run only under a tenant, so a tenantless lead used to skip them and reach the reply
+  // model and the send. Leads belong to the brokerage (CLAUDE.md §5); nobody's lead is answered automatically.
+  if (!leadForDnc.brokerage_id) {
+    return { success: false, responded: false, error: 'This lead belongs to no brokerage, so nothing was sent. A person should read it.' }
+  }
   if (deskScope) {
     const { leadRowInScope } = await import('@/lib/auth/lead-visibility')
     if (!leadRowInScope(deskScope, leadForDnc as { brokerage_id: string | null; agent_id: string | null })) {
