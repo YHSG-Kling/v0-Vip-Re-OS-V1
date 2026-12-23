@@ -72,7 +72,7 @@
 //     has no other reader in the tree); building it a caller is another lane's
 //     item.
 //   · app/api/financial/expenses — DELETED 2026-09-01 (lane N3a, §1.1):
-//     survivor app/actions/financials.ts:751 logScopedExpense (identical
+//     survivor app/actions/financials.ts:746 logScopedExpense (identical
 //     validation clauses plus scope + finance-admin gate) for the POST half;
 //     app/dashboard/financials/expenses/page.tsx:27 reads the table directly
 //     for the GET half. Tombstone in scripts/opposite-missing-census.ts.
@@ -1279,7 +1279,7 @@ export const supabaseService = {
   // TOMBSTONE (§1.3, lane N3a 2026-09-01): `createBusinessExpense()` deleted.
   // Its ONLY caller was app/api/financial/expenses (POST), deleted the same day
   // as a strict subset of its survivor. SURVIVOR for the write:
-  // app/actions/financials.ts:751 `logScopedExpense` — identical validation
+  // app/actions/financials.ts:746 `logScopedExpense` — identical validation
   // clauses plus the personal/team/brokerage scope model and the finance-admin
   // gate; it inserts business_expenses itself on a gated service client.
 

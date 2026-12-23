@@ -48,21 +48,16 @@ async function agentBooksInReach(svc: ReturnType<typeof createServiceClient>, ct
   return r.ok
 }
 /** Lane AU follow-up (wave 159 Dec 23 — architectural law 4): an export is not an approval, but a MACHINE never pulls the tenant's
- *  books. The seat type alone admitted a machine row typed as a broker; the session's OWN row is read and asked the ONE machine
- *  predicate (lib/platform/platform-staff-roster.ts isMachineActorSeat — either identity column), and a seat any tenant names as its
- *  AI ISA is a machine too. A read that cannot run refuses (fail closed). True = refuse. */
+ *  books. The seat type alone admitted a machine row typed as a broker; the session's OWN row is asked the ONE machine rule.
+ *  TOMBSTONE (wave 159 Dec 23 round B, lane MN2 — review A, P2-2): this was an inline COPY of that rule, and it carried the same
+ *  defect — a naming by ANY tenant (brokerages.ai_isa_system_user_id) made the seat a machine, so another tenant's admin could
+ *  shut this tenant's broker out of their own books. Survivor: machineDeciderRefusal (lib/kernel/approval-authority.ts:274),
+ *  which honours a naming only from the seat's own brokerage. A read that cannot run refuses there (fail closed). True = refuse. */
 async function machineSeatRefused(svc: ReturnType<typeof createServiceClient>, userId: string): Promise<boolean> {
-  const { isMachineActorSeat } = await import("@/lib/platform/platform-staff-roster")
-  const [{ data: seat, error: seatErr }, { data: named, error: namedErr }] = await Promise.all([
-    svc.from("users").select("user_type, platform_role").eq("id", userId).maybeSingle(),
-    svc.from("brokerages").select("id").eq("ai_isa_system_user_id", userId).limit(1),
-  ])
-  if (seatErr || namedErr || !seat) {
-    console.error("[financials export] the exporting seat could not be read — refused:", seatErr?.message ?? namedErr?.message ?? "no seat row")
-    return true
-  }
-  const s = seat as { user_type?: string | null; platform_role?: string | null }
-  return isMachineActorSeat(s.user_type, s.platform_role) || ((named ?? []) as unknown[]).length > 0
+  const { machineDeciderRefusal } = await import("@/lib/kernel/approval-authority")
+  const refusal = await machineDeciderRefusal(svc as never, userId)
+  if (refusal) console.error("[financials export] refused:", refusal)
+  return refusal !== null
 }
 /** The WHOLE brokerage's books (its P&L): a tenant-wide books seat only — the office-billing rule asked of the tenant account. */
 async function tenantBooksInReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string | null; userType: string }): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -1323,6 +1318,7 @@ export async function approveReceiptExpense(input: {
   locationId?: string | null
   mainOffice?: boolean
 }) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, state: "held", message: { whatHappened: machine, whatItAffects: "Nothing was approved or recorded.", saved: "Nothing was saved.", whoActs: "A person on the account approves this receipt.", action: "Ask a person to approve" }, reasons: [machine] as string[], expenseId: null } } // a machine never approves (MN2 P2-3)
   const actor = await sessionReceiptActor()
   if (!actor) return { ok: false, state: "held", message: SIGN_IN_COPY, reasons: [] as string[], expenseId: null }
   const { approveReceipt } = await import("@/lib/documents/receipt-intake")

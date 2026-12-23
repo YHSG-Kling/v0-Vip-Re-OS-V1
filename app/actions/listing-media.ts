@@ -205,6 +205,7 @@ export async function uploadListingMedia(params: {
 }
 
 export async function approveListingMedia(mediaId: string) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false, error: "Not authenticated" }
@@ -409,6 +410,7 @@ export async function getSocialAccounts(brokerageId: string) {
 // create verb was examined for wave 56 Task C).
 
 export async function approveSocialPost(postId: string) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false, error: "Not authenticated" }

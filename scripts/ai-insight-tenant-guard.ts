@@ -3119,7 +3119,7 @@ function firstArgEnd(src: string, openParen: number): number {
  *   · `.upsert(rows, { onConflict: … })` — a SECOND ARGUMENT. `resolveRowObject`
  *     requires the WHOLE argument text to be one identifier, so every
  *     conflict-target upsert in the tree resolved to nothing.
- *     `app/actions/open-house.ts:482` and `app/actions/seller-open-house.ts:217`
+ *     `app/actions/open-house.ts:483` and `app/actions/seller-open-house.ts:217`
  *     are this: both map `brokerage_id` into every row, both were reported
  *     unstamped, and `open_house_invitations` is a table wave 24 specifically
  *     ruled on.

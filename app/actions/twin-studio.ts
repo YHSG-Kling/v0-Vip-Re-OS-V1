@@ -379,6 +379,7 @@ async function mayDecideTwin(svc: ReturnType<typeof createServiceClient>, ctx: {
 }
 
 export async function approveTwin(twinId: string): Promise<{ ok: boolean; error?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const ctx = await resolveWriteContextForTenant()
   if (!ctx.ok) return { ok: false, error: "Unauthorized" }
   if (!isAdminOrBroker({ user_type: ctx.userType })) {

@@ -8,6 +8,7 @@ import { authTenantAdminBrokerage as authBrokerage } from "@/lib/auth/require-ca
 // BODY census round 3, 2026-09-09.
 
 export async function approveCampaignItemAction(channel: CampaignChannel, id: string): Promise<{ ok: boolean; note?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, note: machine } } // a machine never approves (MN2 P2-3)
   const ctx = await authBrokerage()
   if (!ctx) return { ok: false, note: "Not authorized." }
   const r = await approveCampaignItem(ctx.brokerageId, channel, id, ctx.userId)
@@ -16,6 +17,7 @@ export async function approveCampaignItemAction(channel: CampaignChannel, id: st
 }
 
 export async function approveCampaignPlayAction(play: string): Promise<{ approved: number; needsAttention: number }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { approved: 0, needsAttention: 0 } } // a machine never approves (MN2 P2-3)
   const ctx = await authBrokerage()
   if (!ctx) return { approved: 0, needsAttention: 0 }
   const r = await approveCampaignPlay(ctx.brokerageId, play, ctx.userId)

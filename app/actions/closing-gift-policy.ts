@@ -200,6 +200,7 @@ export async function saveClosingGiftPolicyAction(input: SaveClosingGiftPolicyIn
 }
 
 export async function approveClosingGiftAction(input: { giftId: string }): Promise<{ ok: true; outcome: string; detail: string } | { ok: false; error: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const r = await seat("write")
   if (!r.ok) return r
   const svc = createServiceClient()

@@ -1727,6 +1727,7 @@ export async function approveMedia(params: {
   /** @deprecated ignored (wave 159, lane 159A0b) — authority is the SESSION seat's reach over the listing (listingAuthority). */
   role?: "agent" | "team_lead"
 }) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const supabase = await createClient()
   const { listingId } = params
 
@@ -2090,6 +2091,7 @@ export async function approveOpenHouseMarketing(params: {
   /** @deprecated ignored (wave 159, lane 159A0b) — authority is the SESSION seat's reach over the listing (listingAuthority). */
   role?: "agent" | "team_lead"
 }) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const supabase = await createClient()
   const { listingId } = params
 

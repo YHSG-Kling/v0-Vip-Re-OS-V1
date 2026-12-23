@@ -872,7 +872,7 @@ Commit hashes below are lane code commits. They are not release commits.
 
 | Conflict | Disposition | Anchor |
 |---|---|---|
-| C8 gift decline double receipts | One receipt per decline | `app/actions/closing-gift-policy.ts:261` |
+| C8 gift decline double receipts | One receipt per decline | `app/actions/closing-gift-policy.ts:262` |
 | C9 stale OWNER_HELD markers | Tombstone only; no code names the old event | `lib/kernel/approval-tiers.ts:93` |
 | C10 unlabeled sample net sheet | Labelled "Est. proceeds*"; mixed-basis chart refused | 158F `884706b15` |
 | C15 import ceiling crossing | Measured once on the tree; no budget raised | 158M report; 158P |

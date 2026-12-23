@@ -85,7 +85,9 @@ const OVERRIDE: Record<string, string> = {
   "lib/property/rentcast-eligibility.ts": `import * as __RE from ${JSON.stringify(realUrl("lib/property/rentcast-eligibility.ts"))}; export async function resolveRentcastEligibility(a){ const f = ${S}.rentEligibility; return f ? f : __RE.resolveRentcastEligibility(a) }`,
   // The SESSION seams: who is signed in (getAgentContext / getStaffAgentContext / resolveWriteContext) — the fixture's seat.
   "lib/auth/require-caller.ts": `export async function getStaffAgentContext(){ return ${S}.ctx }`,
-  "lib/identity/get-agent-context.ts": `export async function getAgentContext(){ return ${S}.ctx ?? { isAuthenticated: false } }`,
+  // One signed-in seat, whichever reader asks: with no ctx named, the write context's seat (an approve door also asks
+  // getAgentContext whether the seat is a machine — lib/kernel/approval-authority.ts machineDeciderRefusalForSession, lane MN2).
+  "lib/identity/get-agent-context.ts": `export async function getAgentContext(){ const w = ${S}.wc; return ${S}.ctx ?? (w && w.ok ? { isAuthenticated: true, userId: w.userId, brokerageId: w.brokerageId, userType: w.userType, agentId: w.agentId ?? null } : { isAuthenticated: false }) }`,
   "lib/platform/acting-context.ts": `export async function resolveWriteContext(){ return ${S}.wc ?? { ok: false, error: 'Unauthorized' } }`,
   // The ONE list scope: real, unless a fixture names the seat's scope (a leader's reach is a roster fact this proof does not seed).
   "lib/auth/agent-work-oversight.ts": `import * as __AW from ${JSON.stringify(realUrl("lib/auth/agent-work-oversight.ts"))}; export async function resolveAgentWorkListScope(...a){ const f = ${S}.scope; return f ? { ok: true, scope: f } : __AW.resolveAgentWorkListScope(...a) }`,

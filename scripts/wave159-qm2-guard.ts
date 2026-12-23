@@ -906,6 +906,29 @@ async function main() {
     check("QZ12 NEGATIVE after the move a new commission carries team 2, and the earlier one still says team 1 (a later move never re-attributes it)",
       c1.r?.success === true && stampOn(DX2).team_id === TA2 && stampOn(DX1).team_id === TA1, { meta1: stampOn(DX1), meta2: stampOn(DX2) })
 
+    // ── MN2 P2-1 (wave 159 Dec 23 round B, lane MN2 — independent review A): a commission filed while the agent is on NO team is
+    // stamped "no team" (metadata.team_id = null), so a later move cannot read it as unrecorded and pay the new team.
+    const DX3 = id("d", 84)
+    const noTeam = (t: Record<string, Row[]>) => {
+      withDeals(t)
+      t.transactions.push({ id: DX3, brokerage_id: BA, agent_id: AGA1, status: "closed", close_date: "2026-06-14", contract_date: "2026-05-07" })
+      const a = t.agents.find((x) => x.id === AGA1); if (a) a.team_id = null
+      const u = t.users.find((x) => x.id === U_AGA1); if (u) u.team_id = null
+      const tm = t.team_members.find((x) => x.id === TM_OLD); if (tm) { tm.is_active = false; tm.effective_to = "2026-05-31" }
+    }
+    const hasKey = (o: Row, k: string) => Object.prototype.hasOwnProperty.call(o, k)
+    const c2 = await drive(U_OWNA, file(DX3), { prep: noTeam })
+    const meta3 = stampOn(DX3)
+    check("MN2-P2-1 POSITIVE (RED AT BASE) a commission filed while the agent is on NO team carries an explicit no-team stamp: metadata.team_id = null, team_source 'none' (the base wrote no key, which reads as 'no record')",
+      c2.r?.success === true && hasKey(meta3, "team_id") && meta3.team_id === null && meta3.team_source === "none", { r: c2.r?.error ?? c2.r?.success, meta: meta3 })
+    const ROSTER_READ = "team_id, is_active, effective_from, effective_to"
+    const c3 = await drive(U_OWNA, file(DX3), { prep: noTeam, refuse: (t, k, a) => t === "team_members" && k === "select" && String(a?.[0]) === ROSTER_READ })
+    const meta4 = stampOn(DX3)
+    check("MN2-P2-1 NEGATIVE (fail closed) when the roster read behind the answer is REFUSED the commission is still filed but NOT stamped 'no team' — no team_id key at all: an unknown is never recorded as no team",
+      c3.r?.success === true && !hasKey(meta4, "team_id"), { r: c3.r?.error ?? c3.r?.success, meta: meta4 })
+    check("MN2-P2-1 POSITIVE CONTROL the refusal rule reaches the resolver's roster read (the refused run differs from the clean one only in the stamp)",
+      c2.r?.success === true && c3.r?.success === true && hasKey(meta3, "team_id") && !hasKey(meta4, "team_id"), { clean: meta3, refused: meta4 })
+
     const pnlWorld = (t: Record<string, Row[]>) => {
       withDeals(t)
       const a = t.agents.find((x) => x.id === AGA1); if (a) a.team_id = TA2
@@ -919,7 +942,10 @@ async function main() {
       t.commission_splits = [
         { id: id("d", 94), brokerage_id: BA, transaction_id: DX1, agent_id: AGA1, metadata: { team_id: TA1, team_source: "user" } },
         { id: id("d", 95), brokerage_id: BA, transaction_id: DX2, agent_id: AGA1, metadata: { team_id: TA2, team_source: "user" } },
+        // MN2 P2-1: a commission AGA2 (team 2's roster member) closed while on NO team, stamped so — team 2 is never credited it.
+        { id: id("d", 96), brokerage_id: BA, transaction_id: id("d", 85), agent_id: AGA2, metadata: { team_id: null, team_source: "none" } },
       ]
+      t.agent_commissions.push({ id: id("d", 97), brokerage_id: BA, agent_id: AGA2, transaction_id: id("d", 85), gross_commission: 5000, agent_commission: 4000, net_to_agent: 4000, close_date: "2026-06-06" })
       t.team_earnings = []; t.team_performance = []
     }
     const p = await drive(null, () => TPL.runTeamPnl(G.__QM2.base(), { brokerageId: BA, now: NOW }), { prep: pnlWorld })
@@ -928,6 +954,8 @@ async function main() {
       gross(TA1) === 10000, { team1: gross(TA1), r: p.r })
     check("QZ12 POSITIVE team 2 is credited the commission closed after the move (6,000) plus its roster member's unstamped one (3,000) — the roster still decides an unstamped commission",
       gross(TA2) === 9000, { team2: gross(TA2) })
+    check("MN2-P2-1 NEGATIVE (RED AT BASE) a commission its roster member closed while on NO team (stamped team_id null, 5,000) is credited to NO team — team 2's 9,000 is unchanged, and no team's P&L carries it",
+      gross(TA2) === 9000 && gross(TA1) === 10000 && !T("team_earnings").some((r) => r.gross_commission === 5000 || r.gross_commission === 14000), { team1: gross(TA1), team2: gross(TA2) })
     const refused = await drive(null, () => TPL.runTeamPnl(G.__QM2.base(), { brokerageId: BA, now: NOW }), { prep: pnlWorld, refuse: (t, k) => t === "commission_splits" && k === "select" })
     check("QZ12 NEGATIVE (fail closed) with the team stamps unreadable the P&L writes NOTHING (never a zero over a refusal)",
       T("team_earnings").length === 0 && wrote(refused, "team_earnings") === 0, { rows: T("team_earnings").length })

@@ -237,7 +237,7 @@ export async function inviteFarmContacts(params: {
 
   // THE TENANT IS THE EVENT'S, RESOLVED THROUGH THE RECORD — same rule as the
   // invitation rows above (and the worked rationale at
-  // app/actions/open-house.ts:481-498). A tracking row is filed against
+  // app/actions/open-house.ts:482-499). A tracking row is filed against
   // `event_id`, so it belongs to whichever brokerage owns that open house.
   // `evOwn.event.brokerage_id` is the event row's own value, read by
   // verifyEventOwnership() and already proven equal to auth.brokerageId by its

@@ -188,7 +188,8 @@ export interface LoadedSettlement {
 /** @proofSeam called by every door in this file (record / reverse / route / sweep exclusion / view); exported for scripts/wave157-f-guard.ts to read the whole graph. */
 export async function loadSettlementGraph(
   svc: Svc,
-  args: { brokerageId: string; transactionId: string; today: Ymd },
+  /** purpose "reverse": the reversal door (reverseSettlementPayment) — see the team-of-record hold below. */
+  args: { brokerageId: string; transactionId: string; today: Ymd; purpose?: "reverse" },
 ): Promise<LoadedSettlement | Fail> {
   const { brokerageId, transactionId } = args
   const { data: txn, error: txErr } = await svc.from("transactions")
@@ -234,10 +235,28 @@ export async function loadSettlementGraph(
   // the commission record's stamp, the dated roster on the deal's date, the deal's first calculation; agents.team_id only for a
   // deal with no record, said in the findings). A HOLD there — a refused read, or two records naming different teams — refuses the
   // graph by name: no door routes, records or pays a line whose team is unknown. (A 'team_member' line names its own team.)
+  // The recorded payments are read FIRST (wave 159 Dec 23 round B, lane MN2 — independent review A, P1-1): once money moved, its
+  // routing is frozen at the first payment, and a REVERSAL of a payment already recorded must not be blocked by a team-of-record
+  // hold (a soft-deleted team of record, or two records that disagree) — undoing money already moved decides nothing about which
+  // team the deal belongs to. Only the reversal door asks for that (purpose "reverse"); it follows the frozen routing and says so.
+  // Every other door — record, route, the payout gate, the view — is still refused by name.
+  const { data: payRows, error: pErr } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).select("*").eq("brokerage_id", brokerageId).eq("transaction_id", transactionId)
+  const paymentsLedgerAvailable = !pErr
+  if (pErr && !tableAbsent(pErr)) return { ok: false, error: `settlement_payments_read_refused: ${pErr.message}` }
+  const payments = ((payRows ?? []) as SettlementPaymentRow[]).slice().sort((a, b) => String(a.recorded_at ?? "").localeCompare(String(b.recorded_at ?? "")))
+  const frozen = payments.find((p) => p.entry_type === "payment" && p.routing && Object.keys(p.routing).length > 0)?.routing ?? null
+
   const teamOfRecordFindings: string[] = []
   for (const agentId of [...new Set(lines.filter((l) => l.distribution_type === "agent" && l.agent_id).map((l) => String(l.agent_id)))]) {
     const tor = await resolveTeamOfRecord(svc as unknown as Parameters<typeof resolveTeamOfRecord>[0], { brokerageId, transactionId, agentId }, asOf, null)
-    if (tor.hold) return { ok: false, error: `team_of_record_hold: ${tor.hold}` }
+    if (tor.hold) {
+      if (args.purpose === "reverse" && frozen) {
+        agentTeam[agentId] = null
+        teamOfRecordFindings.push(`the deal's team of record is held (${tor.hold}); this reversal follows the routing frozen at the first payment and decides nothing about the team`)
+        continue
+      }
+      return { ok: false, error: `team_of_record_hold: ${tor.hold}` }
+    }
     agentTeam[agentId] = tor.teamId
     for (const f of tor.findings) teamOfRecordFindings.push(`the line of agent ${agentId} is routed by the deal's team of record (${tor.source.replace(/_/g, " ")}): ${f}`)
   }
@@ -264,12 +283,6 @@ export async function loadSettlementGraph(
 
   const settingRes = await loadPaymentTopologySetting(svc, brokerageId)
   if (!settingRes.ok) return settingRes
-
-  const { data: payRows, error: pErr } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).select("*").eq("brokerage_id", brokerageId).eq("transaction_id", transactionId)
-  const paymentsLedgerAvailable = !pErr
-  if (pErr && !tableAbsent(pErr)) return { ok: false, error: `settlement_payments_read_refused: ${pErr.message}` }
-  const payments = ((payRows ?? []) as SettlementPaymentRow[]).slice().sort((a, b) => String(a.recorded_at ?? "").localeCompare(String(b.recorded_at ?? "")))
-  const frozen = payments.find((p) => p.entry_type === "payment" && p.routing && Object.keys(p.routing).length > 0)?.routing ?? null
 
   const { data: escrow } = await svc.from("transaction_title_escrow").select("settlement_agent_kind").eq("transaction_id", transactionId).eq("brokerage_id", brokerageId).maybeSingle()
 
@@ -516,12 +529,14 @@ export async function reverseSettlementPayment(
 ): Promise<{ ok: true; reversalId: string; findings: string[] } | Fail> {
   const reason = String(input.reason ?? "").trim()
   if (reason.length < 5) return { ok: false, error: "reason_required: say why the payment is reversed (returned ACH, voided check…)" }
-  const s = await loadSettlementGraph(svc, { brokerageId: actor.brokerageId, transactionId: input.transactionId, today: input.today })
+  const s = await loadSettlementGraph(svc, { brokerageId: actor.brokerageId, transactionId: input.transactionId, today: input.today, purpose: "reverse" })
   if (!s.ok) return s
   if (!s.paymentsLedgerAvailable) return { ok: false, error: "settlement_ledger_unavailable: the settlement payments ledger (m1120) has not reached this database — nothing was recorded" }
   const plan = planSettlementReversal({ payments: s.payments, paymentId: input.paymentId, graph: s.graph, actor })
   if (!plan.ok) return plan
   const original = s.payments.find((p) => p.id === input.paymentId) as SettlementPaymentRow & Record<string, unknown>
+  // Lane MN2 (review A, P1-1): a reversal made while the deal's team of record is held says so — on its receipt and in its result.
+  const heldTeamOfRecord = s.findings.filter((f) => f.startsWith("the deal's team of record is held"))
   // WAVE 157 (157J — LAW 5): the reversal DOOR (the canonical re-open below + the one reversal row) runs ONCE under one FINANCIAL ledger
   // receipt, keyed per reversed payment — who, why, which policy, what happened. It adds no second write of its own.
   const reopened: string[] = []
@@ -532,7 +547,7 @@ export async function reverseSettlementPayment(
       actor: { type: "user", userId: actor.userId, agentId: actor.agentId }, subject: { type: "transaction", id: input.transactionId },
       reasonCode: "HUMAN_REQUESTED", reasonDetail: `reversal of payment ${original.id}: ${reason}`.slice(0, 500),
       riskClass: "FINANCIAL", systemSource: "commission_settlement", idempotencyKey: `settle.reverse:${original.id}`, policyKey: COMMISSION_PAYMENT_TOPOLOGY_SETTINGS_KEY,
-      detail: { reverses_payment_id: original.id, edge_key: plan.reversal.edge_key, amount_cents: plan.reversal.amount_cents, origin: "external_attested", provider_call: false },
+      detail: { reverses_payment_id: original.id, edge_key: plan.reversal.edge_key, amount_cents: plan.reversal.amount_cents, origin: "external_attested", provider_call: false, ...(heldTeamOfRecord.length ? { team_of_record_held: heldTeamOfRecord } : {}) },
     },
     async () => {
       // THE CANONICAL STATE FIRST (ruling 5): every line this payment had completed and that is posted paid is re-opened through the
@@ -576,7 +591,7 @@ export async function reverseSettlementPayment(
   )
   if (!made.id) return { ok: false, error: made.error ?? "reversal_not_saved" }
   const id = made.id
-  const findings = reopened.map((d) => `commission line ${d} re-opened as owed (a posted reversal and an open adjustment on the waterfall ledger)`)
+  const findings = [...heldTeamOfRecord, ...reopened.map((d) => `commission line ${d} re-opened as owed (a posted reversal and an open adjustment on the waterfall ledger)`)]
   return { ok: true, reversalId: id, findings }
 }
 

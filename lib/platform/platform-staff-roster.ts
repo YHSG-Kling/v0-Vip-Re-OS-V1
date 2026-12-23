@@ -206,7 +206,8 @@ export function isAiIsaSystemIdentity(
  * 'system' with no platform_role) is malformed, and the fail-closed answer for an APPROVAL is that it is not a person.
  * A human ISA (user_type 'isa', no platform_role) is a person and is NOT matched — they decide routine messages.
  * The tenant's NAMED machine (brokerages.ai_isa_system_user_id) is a fact of another table; the door check
- * lib/kernel/approval-authority.ts machineDeciderRefusal adds it.
+ * lib/kernel/approval-authority.ts machineDeciderRefusal adds it — and honours a naming only from the seat's OWN brokerage
+ * (wave 159 Dec 23 round B, lane MN2: another tenant's admin cannot make this tenant's person a machine by naming them).
  */
 export function isMachineActorSeat(
   userType: string | null | undefined,

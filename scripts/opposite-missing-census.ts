@@ -3959,7 +3959,7 @@ const QUALIFIED_EXTERNAL_ROUTES = new Map<string, string>([
 //     upsert ran on the CALLER'S RLS client against the global feature_flags
 //     catalogue, so the write was refused live and masked as a generic 500 — a
 //     cockpit door that never opened, with no UI or script addressing it.
-//   · /api/financial/expenses → POST: app/actions/financials.ts:751
+//   · /api/financial/expenses → POST: app/actions/financials.ts:746
 //     logScopedExpense, a strict superset (identical validation clauses plus
 //     the agent/team/brokerage scope model and finance-admin gate); GET:
 //     app/dashboard/financials/expenses/page.tsx:27 reads business_expenses

@@ -63,6 +63,10 @@ export interface UserTeam {
   teamId: string | null
   /** Where the answer came from — for surfaces that explain a scope to a human. */
   source: UserTeamSource
+  /** The reads that were REFUSED on the way to a "no team" answer (wave 159 Dec 23 round B, lane MN2 — P2-1). Present only when
+   *  one was: a caller that RECORDS "no team" (lib/kernel/financial.ts createCommissionRecord's explicit null stamp) must not
+   *  record it on an answer a refusal produced. Absent on every answer that found a team. */
+  refused?: string[]
 }
 
 /**
@@ -225,6 +229,7 @@ export async function resolveUserTeam(
   // line already recorded the refusal.
   const ledOf = await resolveLedTeamId(client, userId)
   if (ledOf.ok && ledOf.teamId) return pickUserTeam(ledOf.teamId, null, null, null)
+  const refused: string[] = ledOf.ok ? [] : ["teams"]
 
   const { data: userRow, error: userErr } = await client
     .from("users")
@@ -234,6 +239,7 @@ export async function resolveUserTeam(
 
   if (userErr) {
     console.error(`[resolve-user-team] users read REFUSED for ${userId}: ${userErr.message}`)
+    refused.push("users")
   }
   const fromUser = (userRow as { team_id?: string | null } | null)?.team_id ?? null
   if (fromUser) return pickUserTeam(null, fromUser, null, null)
@@ -248,6 +254,7 @@ export async function resolveUserTeam(
 
   if (agentErr) {
     console.error(`[resolve-user-team] agents read REFUSED for ${userId}: ${agentErr.message}`)
+    refused.push("agents")
   }
   const resolvedAgentId = agentId ?? (agentRow as { id?: string } | null)?.id ?? null
   const fromAgent = (agentRow as { team_id?: string | null } | null)?.team_id ?? null
@@ -263,13 +270,15 @@ export async function resolveUserTeam(
 
     if (memberErr) {
       console.error(`[resolve-user-team] team_members read REFUSED for agent ${resolvedAgentId}: ${memberErr.message}`)
+      refused.push("team_members")
     }
     const current = ((memberRows ?? []) as Array<{ team_id: string; is_active: boolean; effective_to: string | null }>)
       .find(isCurrentMembership)
     fromMember = current?.team_id ?? null
   }
 
-  return pickUserTeam(null, null, fromMember, fromAgent)
+  const picked = pickUserTeam(null, null, fromMember, fromAgent)
+  return refused.length > 0 && !picked.teamId ? { ...picked, refused } : picked
 }
 
 /**

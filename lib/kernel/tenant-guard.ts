@@ -31,7 +31,7 @@
  *      caller can act on — which a throwing assertion could not have given
  *      them. Live examples: lib/transactions/offer-bridge.ts:130,
  *      lib/campaigns/enroll-in-sequence.ts:56, lib/marketing/qr-asset-linker.ts:90,
- *      lib/audiences/audience-sync.ts:153, lib/providers/dispatch.ts:773.
+ *      lib/audiences/audience-sync.ts:153, lib/providers/dispatch.ts:787.
  *      Those return `{ success:false, error:"tenant_mismatch" }` or `notFound()`;
  *      `assertSameBrokerage` threw, so adopting it would have meant a THIRD
  *      vocabulary over one rule — the thing the owner ruling in

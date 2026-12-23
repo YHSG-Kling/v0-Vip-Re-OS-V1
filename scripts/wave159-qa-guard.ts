@@ -439,6 +439,16 @@ async function main() {
     check("QZ03 POSITIVE the approval sweep (the executor, never the authority) lets the AI ISA release ONE covered message under the recorded grant (daily cap 1) and holds the rest for a person with the reason recorded; every other message is routed to a person",
       !!sweep && (g.r as any)?.ok === true && (s1.r as any)?.machineReleased === 1 && released.length === 1 && heldCap.length >= 1 && Q.sends.length === 1 && ledger("authority.decision.route").length >= 5,
       { sweep: s1.r ?? s1.threw, released: released.length, capHolds: heldCap.length, routes: ledger("authority.decision.route").length })
+    // MN2 P2-4: the same grant (daily cap 1), every held draft released by the machine AT ONCE — never more than one goes.
+    fresh()
+    const gc = await ownerGrants({ purposes: ["deal_coordinator"], channels: ["email"], audiences: ["seller"], maxPerDay: 1 })
+    const all = release ? (((await quiet(() => Promise.all(Object.values(M).map((mid) => Promise.resolve(release({ brokerageId: BA, messageId: mid, actor: { kind: "ai_isa" } }))
+      .then((r: unknown) => ({ r, threw: null as string | null }), (e: unknown) => ({ r: undefined as unknown, threw: String((e as Error)?.message ?? e) })))))).r ?? []) as Array<{ r: unknown; threw: string | null }>) : []
+    const relOk = all.filter((x: any) => (x?.r as any)?.ok === true && (x?.r as any)?.status === "sent").length
+    const relExec = ledger("authority.machine_release.approve").filter((r: Row) => r.status === "executed")
+    check("MN2-P2-4 NEGATIVE (RED AT BASE) every covered draft released by the AI ISA AT ONCE under a grant of one a day: at most ONE is sent and at most one release is executed; the rest stay waiting for a person",
+      !!release && (gc.r as any)?.ok === true && relOk <= 1 && relExec.length <= 1 && Q.sends.length <= 1 && all.length === Object.values(M).length,
+      { sent: relOk, executed: relExec.length, sends: Q.sends.length, reasons: all.map((x: any) => ((x?.r as any)?.reasons ?? [(x?.r as any)?.status ?? x?.threw]).join("|").slice(0, 50)) })
     fresh()
     const self = await as(U.MACH, () => recordGrant({ purposes: ["deal_coordinator"], channels: ["email"], audiences: ["seller"], maxPerDay: 5, ...grantWindow }))
     const tooLong = await as(U.OWN, () => recordGrant({ purposes: ["deal_coordinator"], channels: ["email"], audiences: ["seller"], maxPerDay: 5, effectiveFrom: iso(-DAY), expiresAt: iso(400 * DAY) }))
@@ -632,6 +642,25 @@ async function main() {
     check("QA-20 POSITIVE CONTROL a posture may still HOLD what a grant would let go: 'approval_required' with a routine grant in force holds the send, and no receipt is spent on it",
       stillHeld?.outcome === "held" && /approval_required/.test(String(stillHeld?.heldBecause ?? "")) && viaDispatch().length === 0, { outcome: stillHeld?.outcome, heldBecause: stillHeld?.heldBecause, receipts: viaDispatch().length })
     clearPosture()
+    // ── MN2 P2-4 (wave 159 Dec 23 round B, lane MN2 — independent review A): THE CAP HOLDS UNDER CONCURRENT SENDS. The coverage read
+    // counts executed releases, so N sends at once all saw room; the count now runs inside each send's claimed receipt and counts the
+    // in-flight claims too (lib/kernel/approval-authority.ts machineGrantReleaseWithinCap).
+    fresh()
+    const burstGrant = await routineGrant(U.OWN, { maxPerDay: 2 })
+    // One OUTER quiet around the burst: contactSend's own quiet saves and restores the console per call, and concurrent calls would
+    // otherwise restore each other's silenced console last.
+    const burst = ((await quiet(() => Promise.all([C.C1, C.C2, C.C1, C.C2, C.C1, C.C2].map((c) => contactSend(c))))).r ?? []) as any[]
+    const burstGone = burst.filter((x: any) => !!x && x.outcome !== "held").length
+    const burstExecuted = viaDispatch()
+    const burstSkipped = ledger("authority.machine_release.approve").filter((r: Row) => r.detail?.via === "dispatch" && r.status === "skipped" && r.outcome === "daily_cap_reached")
+    check("MN2-P2-4 NEGATIVE (RED AT BASE) SIX AI ISA sends to clients AT ONCE under a grant of two a day: never more than two go, never more than two executed release receipts — every other send is held with its receipt settled skipped (daily_cap_reached)",
+      (burstGrant.r as any)?.ok === true && burstGone <= 2 && burstExecuted.length <= 2 && burstExecuted.length === burstGone && burstExecuted.length + burstSkipped.length === 6,
+      { gone: burstGone, executed: burstExecuted.length, skipped: burstSkipped.length, outcomes: burst.map((x: any) => x?.outcome), held: burst.map((x: any) => String(x?.heldBecause ?? "").slice(0, 60)) })
+    const afterBurst = await contactSend(C.C1)
+    const executedAfter = viaDispatch().length
+    check("MN2-P2-4 POSITIVE a held claim stops counting: after the burst the next send goes while the day's executed releases are under two, and is held once they reach two — the cap is never exceeded",
+      burstExecuted.length < 2 ? (afterBurst?.outcome !== "held" && executedAfter === burstExecuted.length + 1) : (afterBurst?.outcome === "held" && executedAfter === 2),
+      { before: burstExecuted.length, after: executedAfter, outcome: afterBurst?.outcome, heldBecause: afterBurst?.heldBecause })
 
     // ── QA-19 (round QZ, lane AU): the AI ISA's VOICE DROP obeys the same grant and the same cap ──────────────────────────────────
     // lib/voicedrop/orchestrate-voicedrop-send.ts driven for real (engage-contact's own fields: systemSource 'ai_isa_contact', the
@@ -1153,8 +1182,10 @@ async function main() {
     autonomy gate the real send continues into the grant's other gates and the provider, where the network is blocked: "not held"
     is asserted as the dispatcher's own outcome, never a delivered message.
   · A grant's daily cap counts the AI ISA's RELEASES of drafted messages and its own sends through the dispatcher (one receipt each,
-    written before the send). Two sends that read the count in the same instant can both pass it: the receipt is a count, not a
-    claim — the cap can be exceeded by the number of sends in flight at once.
+    written before the send). Since round B (lane MN2, P2-4) the count runs INSIDE each claimed receipt and counts the in-flight
+    claims too, so concurrent sends never exceed the cap (MN2-P2-4, driven); at the edge, sends racing for the last slot can all be
+    held for that moment (under-filled, never over-filled). The in-memory client runs the burst in lockstep — real interleaving on
+    the live database is not driven.
   · Onboarding a second holder of a role (QZ31) is not driven — the fixture seats them; their decisions, cards and claims are driven.
   · The AI ISA's lead touches (lib/ai-isa/lead-action-plan.ts releaseDueLeadTouches) keep the tenant's require_broker_approval rule —
     a lead is the lead desk's, not a client message; not judged here.

@@ -418,6 +418,7 @@ function sessionApproverRoles(userType: string | null | undefined): ApproverRole
  * decided it first, said so).
  */
 export async function decideContentApproval(params: { activityId: string; decision: "approved" | "rejected" }): Promise<{ success: boolean; error?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   try {
     if (!isValidUUID(params.activityId)) return { success: false, error: "Invalid approval id" }
     if (params.decision !== "approved" && params.decision !== "rejected") return { success: false, error: "Invalid decision" }

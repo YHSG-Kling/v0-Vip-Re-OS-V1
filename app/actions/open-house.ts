@@ -313,6 +313,7 @@ async function hostEventOnZoom(
  * Approval publishes the registration page (is_published). Refused with a reason; ledgered once per approval.
  */
 export async function approveEventMarketing(eventId: string, edits?: Record<string, unknown>): Promise<{ success: boolean; error?: string; findings?: unknown[]; qr?: { scanUrl: string; targetUrl: string; imageUrl: string }; qrError?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   try {
     const ctx = await getAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { success: false, error: "Not authenticated" }

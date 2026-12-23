@@ -93,9 +93,17 @@ check("resolveLedTeamId asks teams.team_lead_id — the FACT, one query, same as
   /\.from\("teams"\)[\s\S]{0,200}?\.eq\("team_lead_id", userId\)/.test(RESOLVER))
 check("...and destructures the read error (a refusal is not 'you lead nothing')",
   /const \{ data, error \} = await client/.test(RESOLVER))
+// PIN MOVED (wave 159 Dec 23 round B, lane MN2): this pinned the literal ":139" — a WAYPOINT (CLAUDE.md §2), already a doc-comment
+// line inside the survivor at the base, and wrong the moment the survivor's file moved. The RULE: the line the tombstone cites
+// carries the survivor's export. Regression control: a citation of a line that does not (the old :139) fails it.
+const SURVIVOR_LINES = read("lib/kernel/resolve-user-team.ts").split("\n")
+const carriesSurvivor = (n: number) => /^export async function resolveLedTeamId\b/.test(SURVIVOR_LINES[n - 1] ?? "")
+const citedSurvivor = /lib\/kernel\/resolve-user-team\.ts:(\d+)/.exec(HELPER)
 check("team-scope.ts carries a TOMBSTONE naming the survivor, not a second copy",
-  /TOMBSTONE/.test(HELPER) && /lib\/kernel\/resolve-user-team\.ts:139/.test(HELPER) &&
+  /TOMBSTONE/.test(HELPER) && !!citedSurvivor && carriesSurvivor(Number(citedSurvivor[1])) &&
   codeHits(HELPER, "export async function resolveLedTeamId") === 0)
+check("...REGRESSION CONTROL: a tombstone citing a line that does not carry the survivor's export (the old :139) fails that rule",
+  !carriesSurvivor(139))
 check("membership is answered by the DATABASE's OWN resolver, not a re-implementation",
   codeHits(HELPER, 'rpc("agent_team_id"') === 1)
 check("...so the helper contains NO copy of the four-step resolution order",

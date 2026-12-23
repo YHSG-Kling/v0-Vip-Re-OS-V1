@@ -138,5 +138,5 @@ export async function createVendorBillingPortalSession(returnUrl?: string): Prom
 
 // TOMBSTONE (orphan doctrine §1, wave 155 lane 155R5): applyVendorSubscriptionEvent DELETED from this "use server" file —
 // as an export here it was a public HTTP endpoint that let any caller suspend or reinstate any vendor by profile id, with
-// no Stripe signature and no session (CLAUDE.md §4). SURVIVOR: app/api/webhooks/stripe/vendor/route.ts:181
+// no Stripe signature and no session (CLAUDE.md §4). SURVIVOR: app/api/webhooks/stripe/vendor/route.ts:182
 // applyVendorSubscriptionEvent (non-exported, behind verifyStripeWebhook + the platform-signer refusal, ledgered).

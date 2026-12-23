@@ -556,7 +556,14 @@ export async function releaseClientMessageAsMachine(input: {
     resource: { kind: "client_message", id: input.messageId, revision: decision.revision }, verdict: "approve", action: authority.MACHINE_GRANT_ACTIONS.release,
     detail: { grant_id: decision.grantId, grant_digest: decision.grantDigest, grant_revision: decision.grantRevision, machine_user_id: decision.machineUserId, purpose: gathered.message.agentKind, approved_by: null },
     now,
-  }, async () => {
+  }, async (): Promise<{ ok: boolean; status: ClientMessageResult["status"]; capHeld?: string }> => {
+    // THE DAILY CAP, COUNTED INSIDE THE CLAIM (wave 159 Dec 23 round B, lane MN2 — independent review A, P2-4): decideMachineRelease
+    // read today's executed releases; releases racing it all saw room. The claim above is this release's receipt, inserted first;
+    // counted with every other executed or in-flight release under the grant, over the cap it releases nothing and the message
+    // keeps waiting for a person (lib/kernel/approval-authority.ts machineGrantReleaseWithinCap).
+    const maxPerDay = gathered.facts.grants.find((x) => x.grant.id === decision.grantId)?.grant.max_per_day ?? null
+    const cap = await authority.machineGrantReleaseWithinCap(supabase, { brokerageId: input.brokerageId, grantId: decision.grantId, maxPerDay, now })
+    if (!cap.ok) return { ok: false, status: "skipped", capHeld: cap.reason }
     const res = await approveClientMessage(input.messageId, null, undefined, supabase, {
       reasonCode: REASON[String(gathered.message.agentKind ?? "")] ?? "SERVICE_NOTICE",
       reasonDetail: `AI ISA release under standing grant ${decision.grantId} (revision ${decision.grantRevision}) for message version ${decision.revision}`,
@@ -564,5 +571,6 @@ export async function releaseClientMessageAsMachine(input: {
     return { ok: res.status === "sent", status: res.status }
   })
   if (!claimed.ok) return { ok: false, reasons: [claimed.reason] }
+  if (claimed.result.capHeld) return { ok: false, reasons: [claimed.result.capHeld] }
   return { ok: true, status: claimed.result.status, grantId: decision.grantId, revision: decision.revision }
 }

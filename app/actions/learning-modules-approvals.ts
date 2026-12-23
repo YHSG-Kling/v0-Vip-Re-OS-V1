@@ -178,6 +178,7 @@ export async function listRecentModuleDecisionsAction(): Promise<
 export async function approveLearningModuleAction(
   moduleId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const auth = await requireAdmin()
   if (!auth.ok) return auth
 
