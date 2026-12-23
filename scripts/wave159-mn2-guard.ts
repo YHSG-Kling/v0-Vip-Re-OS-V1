@@ -15,6 +15,19 @@
  *         on the self-heal ledger; the permissive direction stays held;
  *   P2-6  the reconciler keeps a team-of-record hold's reason in its exception.
  * (P2-4, the grant's daily cap under concurrent sends, is driven through the real dispatcher in test:wave159-qa, MN2-P2-4.)
+ * LANE MN2b, on independent review B of lane MN2 (assertions prefixed "MN2b"; red at base = f6d8cc5a2, the integration head):
+ *   P0-1  an ENDED dated row naming a team the agent has left is held like an open one unless a record settles it — the stale row
+ *         the Remove button, moveSeatToTeam's next move or m1510 ends TODAY never pays the old team for a deal after the move
+ *         (driven through removeTeamMember and moveSeatToTeam); settled by the first recorded team move off that team or by a
+ *         person's dates (correctTeamMembershipDates' receipt);
+ *   P1-1  the current team's dates settle only when EVERY current-team row begins after the deal;
+ *   P1-2  the date door refuses an overlap of two of the agent's rows on one team and runs addTeamMember's cap on a re-activation;
+ *         two rows in force on one team hold the deal (a split is never paid twice);
+ *   P1-4 / P2-1  one ordering read for the vendor's Stripe events (receipts AND applied self-heal rows), both directions;
+ *   P2-2  a restrictive event for a superseded subscription is held by name;
+ *   P2-3  approveCampaignPlayAction returns the refusal's reason;
+ *   P2-4  the date door names the already-calculated deals the re-dating changes; a paid deal keeps its frozen routing.
+ * (P1-3, the machine release's own receipt key and the cap counted by claim / settle, is driven in test:wave159-qa, MN2b P1-3.)
  *
  * DRIVES THE REAL exported code over scripts/in-memory-supabase.ts, loaded from W159MN2_ROOT (default: this tree). SIMULATED: the
  * session (getAgentContext returns the fixture's seat), the Stripe signature check (returns the event), notifications and the
@@ -22,7 +35,7 @@
  *
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-mn2-guard.ts
  * Red at base:  restore the product files from 1737a8a5f (git show 1737a8a5f:<file> > <file>), run, restore. The census also
- *               measures the base tree itself from git (no checkout needed).
+ *               measures the base tree itself from git (no checkout needed). MN2b: the same, from f6d8cc5a2.
  */
 import { registerHooks } from "node:module"
 import { readFileSync, existsSync, statSync, readdirSync } from "node:fs"
@@ -195,9 +208,16 @@ async function main() {
     const s3 = await run08(world({ team_members: [openA] }, TA), id(), AFTER_MOVE)
     check("P0-1 POSITIVE CONTROL (both trees) an agent still ON team A with an open A row: no hold — team A is paid (only a row naming a team the agent LEFT is questioned)",
       !s3.threw && J(paidTo(s3.r)) === J({ team: TA, dollars: 1000 }), J({ threw: s3.threw, paid: paidTo(s3.r) }))
-    const s4 = await run08(world({ team_members: [dated(TA, "2026-01-01", "2026-06-30")] }), id(), CLOSED_ON)
-    check("P0-1 POSITIVE CONTROL (both trees) a CLOSED dated A row (ended at the move) still decides its deal: team A is paid",
-      !s4.threw && J(paidTo(s4.r)) === J({ team: TA, dollars: 1000 }), J({ threw: s4.threw, paid: paidTo(s4.r) }))
+    // PIN MOVED (lane MN2b — review B P0-1 supersedes it): "a CLOSED dated A row still decides its deal" was true of ANY end date,
+    // which is exactly the hole — the Remove button, moveSeatToTeam's next move and m1510 end a stale row TODAY. A closed row now
+    // decides its deal when a record says the end is the day the agent left: here, the move OFF team A recorded on the end date
+    // (lib/kernel/tenant-creation.ts moveSeatToTeam's team.member.move receipt). The REGRESSION CONTROL is the same row with no
+    // record — held — asserted as "MN2b P0-1 NEGATIVE … no record at all (the m1510 shape)" below.
+    const endedA = dated(TA, "2026-01-01", "2026-06-30")
+    const moveOffA = { id: id(), brokerage_id: B1, action: "team.member.move", actor_type: "user", actor_user_id: U_OWN, subject_type: "user", subject_id: U_AG, status: "executed", attempts: 1, idempotency_key: null, detail: { via: "mn2_guard", from_team_id: TA, to_team_id: TB, roster_rows_to_end: [endedA.id] }, created_at: "2026-06-30T15:00:00.000Z" }
+    const s4 = await run08(world({ team_members: [endedA], agent_action_ledger: [moveOffA] }), id(), CLOSED_ON)
+    check("P0-1 POSITIVE CONTROL (pin moved, MN2b) a CLOSED dated A row ended BY the recorded move off team A still decides its deal: team A is paid, and the record says why",
+      !s4.threw && J(paidTo(s4.r)) === J({ team: TA, dollars: 1000 }) && ((s4.r?.teamOfRecord?.findings ?? []) as string[]).some((f) => /first recorded team move after the deal, off team/.test(f)), J({ threw: s4.threw, paid: paidTo(s4.r), tor: s4.r?.teamOfRecord }))
     mk(world({ team_members: [openA], transactions: [{ id: D1, brokerage_id: B1, agent_id: AG, stage: "CLOSED", status: "closed", close_date: CLOSED_ON, contract_date: CLOSED_ON }], commission_distributions: [{ id: id(), brokerage_id: B1, transaction_id: D1, distribution_type: "agent", agent_id: AG, team_id: null, referral_partner_id: null, calculated_amount: 8000, status: "pending", entry_type: null, adjusts_distribution_id: null, paid_at: null, team_line_role: null }] }))
     const g = await drive(() => SL.loadSettlementGraph(G.__MN2.mem, { brokerageId: B1, transactionId: D1, today: "2026-12-23" }))
     check("P0-1 NEGATIVE (RED AT BASE) the PAYOUT ROUTE reads the same resolver: the settlement graph is refused by name (team_of_record_hold), never routed through team A",
@@ -263,9 +283,12 @@ async function main() {
         && (rc?.detail as Row)?.before && ((rc?.detail as Row).before as Row).effective_to === null && ((rc?.detail as Row).after as Row).effective_to === "2026-06-30" && /moved to team B/.test(String((rc?.detail as Row).reason)),
       J({ r: ok.r, row: row(), receipt: rc ? { status: rc.status, risk: rc.risk_class, detail: rc.detail } : null }))
     // After the correction the hold clears: the old deal pays A (closed row), the post-move deal pays B (no record → current team).
+    // The correction's receipt travels with the rows (MN2b): a person's dates are the record resolveTeamOfRecord reads for a row
+    // whose team the agent has since left — the world below is the same database, not a fresh one without its ledger.
     const t = (G.__MN2.mem as MemClient).tables
-    const after1 = await run08(world({ team_members: t.team_members.filter((r) => r.brokerage_id === B1) }), id(), CLOSED_ON)
-    const after2 = await run08(world({ team_members: t.team_members.filter((r) => r.brokerage_id === B1) }), id(), AFTER_MOVE)
+    const carried = () => ({ team_members: t.team_members.filter((r) => r.brokerage_id === B1), agent_action_ledger: t.agent_action_ledger.slice() })
+    const after1 = await run08(world(carried()), id(), CLOSED_ON)
+    const after2 = await run08(world(carried()), id(), AFTER_MOVE)
     check("P1-1 POSITIVE (RED AT BASE) after the correction the hold clears: the deal closed on team A pays team A, the deal after the move pays team B",
       !after1.threw && J(paidTo(after1.r)) === J({ team: TA, dollars: 1000 }) && !after2.threw && J(paidTo(after2.r)) === J({ team: TB, dollars: 2000 }), J({ a1: after1.threw ?? paidTo(after1.r), a2: after2.threw ?? paidTo(after2.r) }))
     // Compare-and-set: someone changed the row first → 0 rows → nothing saved.
@@ -517,6 +540,249 @@ async function main() {
     } else check("[load] lib/finance/commission-leak-reaper.ts exports readClosedDealCommission", false)
   }
 
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  // MN2b — independent review B of lane MN2 (wave 159 Dec 23 round B). Red at base = f6d8cc5a2 (the integration head MN2 merged into).
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  const TC3 = id(), UL_C = id()
+  const teamsABC = (): Row[] => [...teams(), { id: TC3, brokerage_id: B1, name: "Team C", team_lead_id: UL_C, team_split_type: "percent", team_split_percent: 30, team_split_value: null, terms_effective_date: "2025-01-01", cap_amount: null, deleted_at: null, location_id: null }]
+  const TODAY = new Date().toISOString().slice(0, 10)
+  const findingsOf = (r: any) => ((r?.teamOfRecord?.findings ?? []) as string[])
+
+  section("MN2b P0-1 — a stale row ENDED after the agent left (Remove, the next move, m1510) never pays the old team for a deal after the move")
+  {
+    // (a) THE REMOVE BUTTON — the reviewer's scenario, driven through the real door: the agent moved A → B before 43ec87b58 (the A
+    //     row was never ended); the finance admin clicks Remove on the A row, so effective_to = TODAY, long after the move.
+    const TMA2 = await load("app/actions/admin/team-members.ts")
+    const legacyA = (): Row => ({ ...dated(TA, "2026-01-01", null), id: "tm-legacy-a" })
+    mk(world({ team_members: [legacyA()] })); seat(U_OWN, B1, "broker_owner")
+    const removed = typeof TMA2.removeTeamMember === "function" ? await drive(() => TMA2.removeTeamMember("tm-legacy-a")) : { r: null, body: null, threw: "removeTeamMember absent" }
+    const afterRemove = (G.__MN2.mem as MemClient).tables
+    const rowA = afterRemove.team_members.find((r) => r.id === "tm-legacy-a")
+    check("MN2b P0-1 SETUP the Remove button ends the stale A row TODAY (is_active false, effective_to today) — the end date the review named",
+      removed.r?.ok === true && rowA?.is_active === false && rowA?.effective_to === TODAY, J({ removed: removed.r ?? removed.threw, row: rowA }))
+    const keep = () => ({ team_members: afterRemove.team_members.slice(), agent_action_ledger: afterRemove.agent_action_ledger.slice() })
+    const rm1 = await run08(world(keep()), id(), AFTER_MOVE)
+    check("MN2b P0-1 NEGATIVE (RED AT BASE) after Remove, a deal dated AFTER the move (no stamp): the FINAL is held by name — the A row 'ends on' today, the agent is on team B, nobody records them still on A — team A is never paid",
+      !!rm1.threw && HOLD.test(rm1.threw) && rm1.threw.includes(TA) && rm1.threw.includes(TB) && /ends on/.test(rm1.threw) && rm1.threw.includes(TODAY) && DOOR_RX.test(rm1.threw), J({ threw: rm1.threw, paid: paidTo(rm1.r) }))
+    mk(world({ ...keep(), transactions: [{ id: "deal-rm", brokerage_id: B1, agent_id: AG, stage: "CLOSED", status: "closed", close_date: AFTER_MOVE, contract_date: AFTER_MOVE }], commission_distributions: [{ id: id(), brokerage_id: B1, transaction_id: "deal-rm", distribution_type: "agent", agent_id: AG, team_id: null, referral_partner_id: null, calculated_amount: 8000, status: "pending", entry_type: null, adjusts_distribution_id: null, paid_at: null, team_line_role: null }] }))
+    const grm = await drive(() => SL.loadSettlementGraph(G.__MN2.mem, { brokerageId: B1, transactionId: "deal-rm", today: TODAY }))
+    check("MN2b P0-1 NEGATIVE (RED AT BASE) …and the PAYOUT route reads the same resolver: the settlement graph is refused by name (team_of_record_hold … ends on), never routed through team A",
+      grm.r?.ok === false && /team_of_record_hold/.test(String(grm.r?.error)) && /ends on/.test(String(grm.r?.error)), J({ ok: grm.r?.ok, error: grm.r?.error, threw: grm.threw }))
+    // (b) m1510's shape: the packet ends every stale row TODAY and writes no receipt — an ended row with no record at all.
+    const m1510 = await run08(world({ team_members: [{ ...dated(TA, "2026-01-01", TODAY), is_active: false }] }), id(), AFTER_MOVE)
+    check("MN2b P0-1 NEGATIVE (RED AT BASE; the regression control of the moved pin) the m1510 shape — the stale row ended today, no record at all: held by name, never paid to team A",
+      !!m1510.threw && HOLD.test(m1510.threw) && /ends on/.test(m1510.threw), J({ threw: m1510.threw, paid: paidTo(m1510.r) }))
+    // (c) THE NEXT MOVE — the form review A named: moveSeatToTeam B → C ends the stale A row TODAY, its receipt saying the agent
+    //     left team B (users.team_id as it read), not team A. Driven through the real one team-move writer.
+    const TCm = await load("lib/kernel/tenant-creation.ts")
+    if (typeof TCm.moveSeatToTeam === "function") {
+      mk({ ...world({ team_members: [legacyA()] }), teams: teamsABC(), organization_members: [] })
+      const mv = await drive(() => TCm.moveSeatToTeam(G.__MN2.mem, { brokerageId: B1, userId: U_AG, toTeamId: TC3, actorUserId: U_OWN, via: "mn2b_guard" }))
+      const mt = (G.__MN2.mem as MemClient).tables
+      const ended = mt.team_members.find((r) => r.id === "tm-legacy-a")
+      const receipt = mt.agent_action_ledger.find((r) => r.action === "team.member.move")
+      check("MN2b P0-1 SETUP moveSeatToTeam B → C ends the stale A row TODAY and records the move off team B (from_team_id = B)",
+        mv.r?.ok === true && ended?.is_active === false && ended?.effective_to === TODAY && (receipt?.detail as Row)?.from_team_id === TB && (receipt?.detail as Row)?.to_team_id === TC3, J({ mv: mv.r ?? mv.threw, ended, receipt: receipt?.detail }))
+      const mvRun = await run08({ ...world({ team_members: mt.team_members.slice(), agent_action_ledger: mt.agent_action_ledger.slice() }, TC3), teams: teamsABC() }, id(), AFTER_MOVE)
+      check("MN2b P0-1 NEGATIVE (RED AT BASE) after that next move, a deal dated after the agent left A: held by name — the hold says their first recorded move after the deal was off team B, not team A",
+        !!mvRun.threw && HOLD.test(mvRun.threw) && /ends on/.test(mvRun.threw) && /first recorded team move after the deal was off team/.test(mvRun.threw) && mvRun.threw.includes(TB), J({ threw: mvRun.threw, paid: paidTo(mvRun.r) }))
+      // THE LEGITIMATE MOVE — the positive: the agent is ON team A; moveSeatToTeam A → B ends the A row today, recording the move
+      // off team A. A deal from before that move still pays team A.
+      mk({ ...world({ team_members: [legacyA()] }, TA), users: users().map((u) => (u.id === U_AG ? { ...u, team_id: TA } : u)), organization_members: [] })
+      const legit = await drive(() => TCm.moveSeatToTeam(G.__MN2.mem, { brokerageId: B1, userId: U_AG, toTeamId: TB, actorUserId: U_OWN, via: "mn2b_guard" }))
+      const lt = (G.__MN2.mem as MemClient).tables
+      const lRun = await run08(world({ team_members: lt.team_members.slice(), agent_action_ledger: lt.agent_action_ledger.slice() }), id(), CLOSED_ON)
+      check("MN2b P0-1 POSITIVE the real move A → B (moveSeatToTeam, from_team_id = A) ends the A row today: a deal from before the move still pays team A, and the record says it was the move off team A",
+        legit.r?.ok === true && !lRun.threw && J(paidTo(lRun.r)) === J({ team: TA, dollars: 1000 }) && findingsOf(lRun.r).some((f) => /first recorded team move after the deal, off team/.test(f)), J({ legit: legit.r ?? legit.threw, threw: lRun.threw, paid: paidTo(lRun.r), f: findingsOf(lRun.r) }))
+    } else check("[load] lib/kernel/tenant-creation.ts exports moveSeatToTeam", false)
+    // (d) THE PERSON SETTLES IT — the door the hold names: the finance admin re-dates the A row to the real move (2026-06-30).
+    if (typeof TMA2.correctTeamMembershipDates === "function") {
+      mk(world(keep())); seat(U_OWN, B1, "broker_owner")
+      const fixed = await drive(() => TMA2.correctTeamMembershipDates({ memberId: "tm-legacy-a", effectiveFrom: "2026-01-01", effectiveTo: "2026-06-30", reason: "the agent moved to team B on July 1" }))
+      const ft = (G.__MN2.mem as MemClient).tables
+      const after = () => world({ team_members: ft.team_members.slice(), agent_action_ledger: ft.agent_action_ledger.slice() })
+      const before1 = await run08(after(), id(), CLOSED_ON)
+      const after1 = await run08(after(), id(), AFTER_MOVE)
+      check("MN2b P0-1 POSITIVE after the finance admin re-dates the row (one FINANCIAL receipt), the deal from team A's period pays team A — the dates a person set — and the deal after the move pays team B",
+        fixed.r?.ok === true && !before1.threw && J(paidTo(before1.r)) === J({ team: TA, dollars: 1000 }) && findingsOf(before1.r).some((f) => /dates a person set/.test(f)) && !after1.threw && J(paidTo(after1.r)) === J({ team: TB, dollars: 2000 }),
+        J({ fixed: fixed.r ?? fixed.threw, b: before1.threw ?? paidTo(before1.r), a: after1.threw ?? paidTo(after1.r) }))
+    }
+    const still = await run08(world({ team_members: [{ ...dated(TA, "2026-01-01", TODAY), is_active: false }] }, TA), id(), AFTER_MOVE)
+    check("MN2b P0-1 POSITIVE CONTROL (both trees) an ended A row for an agent STILL ON team A is not questioned — team A is paid (only a team the agent has LEFT is checked)",
+      !still.threw && J(paidTo(still.r)) === J({ team: TA, dollars: 1000 }), J({ threw: still.threw, paid: paidTo(still.r) }))
+    mk(world({ team_members: [{ ...dated(TA, "2026-01-01", TODAY), is_active: false }] }), { refuse: { agent_action_ledger: "SIMULATED: the ledger read is refused" } })
+    const refusedEv = await drive(() => S08.applyTeamSplit(ctx08(id(), AFTER_MOVE), "final"))
+    check("MN2b P0-1 NEGATIVE the evidence read fails CLOSED: a refused ledger read holds the deal by name ('could not be read'), never pays team A",
+      !!refusedEv.threw && HOLD.test(refusedEv.threw) && /could not be read/.test(refusedEv.threw), J({ threw: refusedEv.threw, paid: paidTo(refusedEv.r) }))
+  }
+
+  section("MN2b P1-1 — the current team's dates settle an old row only when EVERY current-team row begins after the deal")
+  {
+    const r = await run08(world({ team_members: [dated(TA, "2026-01-01", null), dated(TB, "2025-01-01", "2025-12-31")] }), id(), CLOSED_ON)
+    check("MN2b P1-1 NEGATIVE (RED AT BASE) the agent was on B (row ENDED before the deal), then A (open row), then moved back to B by an old writer: the ended B row settles nothing — held by name, team A is not paid on 'B's dates begin after the deal' (false)",
+      !!r.threw && HOLD.test(r.threw) && r.threw.includes(TA) && !findingsOf(r.r).some((f) => /begin after the deal/.test(f)), J({ threw: r.threw, paid: paidTo(r.r), f: findingsOf(r.r) }))
+    const p = await run08(world({ team_members: [dated(TA, "2026-01-01", null), dated(TB, MOVED_ON, null)] }), id(), CLOSED_ON)
+    check("MN2b P1-1 POSITIVE the current team's only row begins AFTER the deal: settled — team A is paid, and the finding says the current team's dates begin after the deal",
+      !p.threw && J(paidTo(p.r)) === J({ team: TA, dollars: 1000 }) && findingsOf(p.r).some((f) => /begin after the deal/.test(f)), J({ threw: p.threw, paid: paidTo(p.r) }))
+    const mixed = await run08(world({ team_members: [dated(TA, "2026-01-01", null), dated(TB, "2025-01-01", "2025-12-31"), dated(TB, MOVED_ON, null)] }), id(), CLOSED_ON)
+    check("MN2b P1-1 NEGATIVE (RED AT BASE) one current-team row after the deal and one ENDED before it: not EVERY row begins after — still held",
+      !!mixed.threw && HOLD.test(mixed.threw), J({ threw: mixed.threw, paid: paidTo(mixed.r) }))
+  }
+
+  section("MN2b P1-2 — the date door never makes two of the agent's rows on one team overlap, re-activation runs addTeamMember's cap, the split is never paid twice")
+  {
+    const TMA3 = await load("app/actions/admin/team-members.ts")
+    const rows2 = (): Row[] => [
+      { ...dated(TA, "2025-01-01", "2025-06-30"), id: "tm-r1", split_percent: 10, is_active: false },
+      { ...dated(TA, "2026-01-01", null), id: "tm-r2", split_percent: 10 },
+    ]
+    const tm = (rid: string) => T("team_members").find((r) => r.id === rid)
+    const exec = () => T("agent_action_ledger").filter((r) => r.action === "team.member.correct_dates" && r.status === "executed").length
+    if (typeof TMA3.correctTeamMembershipDates === "function") {
+      const corr = (memberId: string, from: string, to: string | null) => drive(() => TMA3.correctTeamMembershipDates({ memberId, effectiveFrom: from, effectiveTo: to, reason: "re-dating the agent's membership" }))
+      mk(world({ team_members: rows2() }, TA)); seat(U_OWN, B1, "broker_owner")
+      const reopen = await corr("tm-r1", "2025-01-01", null)
+      const backdate = await corr("tm-r2", "2025-03-01", null)
+      check("MN2b P1-2 NEGATIVE (RED AT BASE) clearing the OLD row's end date, or moving the NEW row's start back over it, would make two rows of the agent on team A overlap: both refused by name ('overlap … paid twice'), nothing saved, no executed receipt",
+        reopen.r?.ok === false && /overlap/.test(String(reopen.r?.error)) && /twice/.test(String(reopen.r?.error)) && backdate.r?.ok === false && /overlap/.test(String(backdate.r?.error))
+          && tm("tm-r1")?.effective_to === "2025-06-30" && tm("tm-r2")?.effective_from === "2026-01-01" && exec() === 0, J({ reopen: reopen.r, backdate: backdate.r, r1: tm("tm-r1"), r2: tm("tm-r2") }))
+      const fine = await corr("tm-r1", "2025-01-01", "2025-09-30")
+      check("MN2b P1-2 POSITIVE re-dating the old row inside its own period (ends 2025-09-30, before the new row starts) is saved, with its receipt",
+        fine.r?.ok === true && tm("tm-r1")?.effective_to === "2025-09-30" && exec() === 1, J({ fine: fine.r ?? fine.threw, r1: tm("tm-r1") }))
+      // Re-activation runs the same cap check addTeamMember runs (validateTeamMember over agentFundedTotal): another agent already
+      // takes 50% agent-funded on team A; re-opening a 60% row would total 110%.
+      const AG2 = id()
+      const capWorld = (pct: number) => mk({ ...world({ team_members: [{ ...dated(TA, "2025-01-01", "2025-06-30"), id: "tm-cap", split_percent: pct, is_active: false }, { id: id(), team_id: TA, agent_id: AG2, brokerage_id: B1, role: "member", split_percent: 50, source_of_funds: "agent", effective_from: "2025-01-01", effective_to: null, is_active: true }] }, TA), agents: [...world({}, TA).agents, { id: AG2, user_id: U_AGENT2, brokerage_id: B1, team_id: TA }] })
+      capWorld(60); seat(U_OWN, B1, "broker_owner")
+      const over = await corr("tm-cap", "2025-01-01", null)
+      check("MN2b P1-2 NEGATIVE (RED AT BASE) re-activating an ended 60% agent-funded row on a team whose other agent-funded splits are 50%: refused with addTeamMember's own words ('would total 110%'), nothing saved",
+        over.r?.ok === false && /110%/.test(String(over.r?.error)) && tm("tm-cap")?.is_active === false && tm("tm-cap")?.effective_to === "2025-06-30", J({ over: over.r, row: tm("tm-cap") }))
+      capWorld(30); seat(U_OWN, B1, "broker_owner")
+      const under = await corr("tm-cap", "2025-01-01", null)
+      check("MN2b P1-2 POSITIVE the same re-activation at 30% fits the cap: saved, the row is active again",
+        under.r?.ok === true && tm("tm-cap")?.is_active === true && tm("tm-cap")?.effective_to === null, J({ under: under.r ?? under.threw, row: tm("tm-cap") }))
+    } else check("[load] correctTeamMembershipDates loads", false)
+    // The engine's floor, should a pair exist anyway (a seed, an import): the split is never paid twice.
+    const memberLines = (r: any) => ((r?.teamDistributions ?? []) as Row[]).filter((d) => d.distribution_type === "team_member" && d.agent_id === AG && d.team_line_role === "member_split").length
+    const twice = await run08(world({ team_members: [{ ...dated(TA, "2025-01-01", null), split_percent: 10 }, { ...dated(TA, "2026-01-01", null), split_percent: 10 }] }, TA), id(), CLOSED_ON)
+    check("MN2b P1-2 NEGATIVE (RED AT BASE) two of the agent's rows on team A both in force on the deal's date: the FINAL is held by name ('2 memberships on team … never paid twice') — no member split is paid twice",
+      !!twice.threw && HOLD.test(twice.threw) && /2 memberships on team/.test(twice.threw) && /never paid twice/.test(twice.threw), J({ threw: twice.threw, lines: memberLines(twice.r) }))
+    const once = await run08(world({ team_members: [{ ...dated(TA, "2026-01-01", null), split_percent: 10 }] }, TA), id(), CLOSED_ON)
+    check("MN2b P1-2 POSITIVE CONTROL (both trees) one row: the member split is paid ONCE (one member_split line) — the counter sees a split when there is one",
+      !once.threw && memberLines(once.r) === 1, J({ threw: once.threw, lines: memberLines(once.r) }))
+  }
+
+  section("MN2b P2-4 — the date door names the already-calculated deals the re-dating changes; a deal with a payment keeps its frozen routing")
+  {
+    const TMA4 = await load("app/actions/admin/team-members.ts")
+    if (typeof TMA4.correctTeamMembershipDates === "function") {
+      const D_A = id(), D_P = id(), D_OUT = id(), D_IN = id(), LINE_P = id()
+      const txn = (tid: string, on: string, addr: string): Row => ({ id: tid, brokerage_id: B1, agent_id: AG, stage: "CLOSED", status: "closed", close_date: on, contract_date: on, property_address: addr })
+      const calc = (tid: string): Row => ({ id: id(), brokerage_id: B1, transaction_id: tid, agent_id: AG, calculated_at: "2026-12-01T00:00:00.000Z", engine_inputs: {} })
+      const payP: Row = { id: id(), brokerage_id: B1, transaction_id: D_P, edge_key: `brokerage>team:${TA}`, leg: "brokerage_to_team", payer_type: "brokerage", payer_id: B1, payee_type: "team", payee_id: TA, team_id: TA, method: "check", amount_cents: 800_000, paid_on: "2026-05-30", reference: "chk-p", proof_url: null, verification_status: "attested", entry_type: "payment", reverses_payment_id: null, origin: "external_attested", idempotency_key: `settle:${id()}`, routing: { [`dist:${LINE_P}`]: `via_team:${TA}` }, obligation_keys: [`dist:${LINE_P}`], note: null, recorded_by: U_OWN, recorded_at: "2026-05-30T12:00:00.000Z" }
+      const p4World = (opts: Record<string, unknown> = {}) => mk(world({
+        team_members: [{ ...dated(TA, "2026-01-01", null), id: "tm-p4" }],
+        transactions: [txn(D_A, CLOSED_ON, "10 Alder Lane"), txn(D_P, "2026-05-20", "20 Paid Street"), txn(D_OUT, "2025-06-01", "30 Old Road"), txn(D_IN, "2026-07-15", "40 Inside Court")],
+        commission_calculations: [calc(D_A), calc(D_P), calc(D_OUT), calc(D_IN)],
+        commission_distributions: [{ id: LINE_P, brokerage_id: B1, transaction_id: D_P, distribution_type: "agent", agent_id: AG, team_id: null, referral_partner_id: null, calculated_amount: 8000, status: "pending", entry_type: null, adjusts_distribution_id: null, paid_at: null, team_line_role: null }],
+        commission_settlement_payments: [payP],
+      }, TA), opts)
+      p4World(); seat(U_OWN, B1, "broker_owner")
+      const re = await drive(() => TMA4.correctTeamMembershipDates({ memberId: "tm-p4", effectiveFrom: "2026-06-01", effectiveTo: null, reason: "the agent joined team A on June 1" }))
+      const changed = ((re.r?.changedDeals ?? []) as Row[])
+      const byId = (tid: string) => changed.find((c) => c.transactionId === tid)
+      check("MN2b P2-4 NEGATIVE (RED AT BASE) moving the A row's start from Jan 1 to Jun 1 changes two already-calculated, unstamped deals: the answer NAMES both (Team A → no team), in words",
+        re.r?.ok === true && changed.length === 2 && byId(D_A)?.before === "team Team A" && byId(D_A)?.after === "no team" && !!byId(D_P) && /10 Alder Lane/.test(String(re.r?.note)) && /20 Paid Street/.test(String(re.r?.note)) && /recalculate it/.test(String(re.r?.note)),
+        J({ r: re.r ?? re.threw }))
+      check("MN2b P2-4 POSITIVE the deal with a recorded payment is marked as keeping the routing frozen at that payment; a deal outside both date ranges (2025) and one inside both (Jul 15) are not listed",
+        byId(D_P)?.paymentRecorded === true && /frozen at that first payment/.test(String(re.r?.note)) && !byId(D_OUT) && !byId(D_IN) && byId(D_A)?.paymentRecorded === false, J({ changed }))
+      const rc = T("agent_action_ledger").find((r) => r.action === "team.member.correct_dates")
+      check("MN2b P2-4 POSITIVE the receipt carries the deals in the dates' window as they read BEFORE the change (evidence for the person who reviews it)",
+        rc?.status === "executed" && Array.isArray((rc?.detail as Row)?.deals_in_window) && ((rc?.detail as Row).deals_in_window as Row[]).some((d) => d.transaction_id === D_P && d.payment_recorded === true), J({ detail: rc?.detail }))
+      const g = await drive(() => SL.loadSettlementGraph(G.__MN2.mem, { brokerageId: B1, transactionId: D_P, today: TODAY }))
+      const ob = ((g.r?.graph?.obligations ?? []) as Row[]).find((o) => o.key === `dist:${LINE_P}`)
+      check("MN2b P2-4 POSITIVE (proved, not claimed) the paid deal's payout after the re-dating still routes its line through team A — the routing frozen at the first payment (source frozen_at_first_payment), though its team of record is now 'no team'",
+        g.r?.ok === true && ob?.route === "via_team" && ob?.routeTeamId === TA && ob?.routeSource === "frozen_at_first_payment" && /was not on it for this deal/.test(J(g.r?.findings)), J({ ok: g.r?.ok, error: g.r?.error, ob, findings: g.r?.findings }))
+      p4World({ refuse: { commission_calculations: "SIMULATED: refused" } }); seat(U_OWN, B1, "broker_owner")
+      const blind = await drive(() => TMA4.correctTeamMembershipDates({ memberId: "tm-p4", effectiveFrom: "2026-06-01", effectiveTo: null, reason: "the agent joined team A on June 1" }))
+      check("MN2b P2-4 NEGATIVE the deals cannot be named (a refused read): nothing is saved — a re-dating never moves deals silently",
+        blind.r?.ok === false && /could not be read/.test(String(blind.r?.error)) && T("team_members").find((r) => r.id === "tm-p4")?.effective_from === "2026-01-01", J({ blind: blind.r }))
+    } else check("[load] correctTeamMembershipDates loads", false)
+  }
+
+  section("MN2b P1-4 / P2-1 / P2-2 — one ordering read for the vendor's Stripe events; a superseded subscription never suspends")
+  if (typeof sv.POST === "function") {
+    const PROFILE = id(), SEAT = id(), E = `evt_mn2b_${id().slice(0, 8)}`
+    const vm = (seatTenant: string | null, prof: Row = {}) => mk({
+      vendor_marketplace_profiles: [{ id: PROFILE, user_id: SEAT, status: "approved", subscription_status: "active", stripe_customer_id: "cus_mn2", stripe_subscription_id: "sub_mn2", subscription_tier: "pro", ...prof }],
+      users: [{ id: SEAT, brokerage_id: seatTenant, user_type: "vendor" }], vendor_payouts: [],
+    })
+    const post = () => new Request(`${APP_URL}/api/webhooks/stripe/vendor`, { method: "POST", headers: { "stripe-signature": "SIMULATED" }, body: "{}" }) as any
+    const T0 = Math.floor(Date.now() / 1000)
+    const ev = (eid: string, type: string, status: string | null, created: number, obj: Row = {}) => ({ id: eid, type, created, data: { object: { id: "sub_mn2", customer: "cus_mn2", status, metadata: { vendor_profile_id: PROFILE }, ...obj } } })
+    const prof = () => T("vendor_marketplace_profiles").find((r) => r.id === PROFILE)
+    const seatRow = () => T("users").find((r) => r.id === SEAT) as Row
+    const send = async (e: Row) => { G.__MN2.stripeEvent = e; return drive(() => sv.POST(post())) }
+
+    // P1-4: tenantless cancellation at T0 applied; the seat gets its brokerage; an OLDER 'active' (T0 − 1h) is redelivered.
+    vm(null)
+    const c1 = await send(ev(`${E}_del`, "customer.subscription.deleted", "canceled", T0))
+    seatRow().brokerage_id = B1
+    const c2 = await send(ev(`${E}_oldup`, "customer.subscription.updated", "active", T0 - 3600))
+    check("MN2b P1-4 NEGATIVE (RED AT BASE) a cancellation applied WITHOUT a tenant (self-heal record), then the seat gets its brokerage and an OLDER 'active' is redelivered: stale — 200, the vendor stays canceled + suspended, the receipt settles skipped (stale_out_of_order)",
+      c1.r?.status === 200 && c2.r?.status === 200 && c2.body?.stale === true && prof()?.subscription_status === "canceled" && prof()?.status === "suspended"
+        && T("agent_action_ledger").some((r) => r.idempotency_key === `stripe_vendor:${E}_oldup` && r.status === "skipped" && r.outcome === "stale_out_of_order"),
+      J({ c1: c1.r?.status, c2: c2.r?.status, body: c2.body, profile: prof(), ledger: T("agent_action_ledger").map((r) => [r.idempotency_key, r.status, r.outcome]) }))
+    const c3 = await send(ev(`${E}_newup`, "customer.subscription.updated", "active", T0 + 3600))
+    check("MN2b P1-4 POSITIVE CONTROL (both trees) a NEWER 'active' after that cancellation is not stale: applied through its receipt — the vendor is reinstated (approved, active)",
+      c3.r?.status === 200 && !c3.body?.stale && prof()?.subscription_status === "active" && prof()?.status === "approved", J({ c3: c3.r?.status, body: c3.body, profile: prof() }))
+    // P2-1: an 'active' at T0 applied WITH a receipt; the seat loses its tenant; an OLDER failed payment (T0 − 1h) is retried.
+    vm(B1, { subscription_status: "past_due" })
+    const a1 = await send(ev(`${E}_act`, "customer.subscription.updated", "active", T0))
+    seatRow().brokerage_id = null
+    const a2 = await send(ev(`${E}_oldfail`, "invoice.payment_failed", null, T0 - 3600, { id: "in_old", subscription: "sub_mn2" }))
+    check("MN2b P2-1 NEGATIVE (RED AT BASE) an 'active' applied WITH a receipt, then the seat loses its tenant and an OLDER failed payment is retried: the tenantless branch reads the receipts too — stale, 200, the vendor stays active, no self-heal application",
+      a1.r?.status === 200 && prof()?.subscription_status === "active" && a2.r?.status === 200 && a2.body?.stale === true && !T("self_heal_events").some((h) => h.detail?.applied === true),
+      J({ a1: a1.r?.status, a2: a2.r?.status, body: a2.body, profile: prof(), heals: T("self_heal_events").map((h) => h.detail) }))
+    const a3 = await send(ev(`${E}_newfail`, "invoice.payment_failed", null, T0 + 3600, { id: "in_new", subscription: "sub_mn2" }))
+    check("MN2b P2-1 POSITIVE CONTROL (both trees) a NEWER failed payment for that tenantless seat still applies (restrictive, recorded applied: true): past_due",
+      a3.r?.status === 200 && prof()?.subscription_status === "past_due" && T("self_heal_events").some((h) => h.subject === `stripe_vendor:${E}_newfail` && h.detail?.applied === true), J({ a3: a3.r?.status, body: a3.body, profile: prof() }))
+    // P2-2: the profile records sub_new; a cancellation for the superseded sub_mn2 (same customer) arrives without a tenant.
+    vm(null, { stripe_subscription_id: "sub_new" })
+    const s1 = await send(ev(`${E}_super`, "customer.subscription.deleted", "canceled", T0))
+    check("MN2b P2-2 NEGATIVE (RED AT BASE) a cancellation for a SUPERSEDED subscription (same customer, the profile records another): held by name (500, 'superseded subscription', both ids named), nothing written",
+      s1.r?.status === 500 && prof()?.subscription_status === "active" && prof()?.status === "approved" && /superseded subscription/.test(String(s1.body?.error)) && /sub_new/.test(String(s1.body?.error)) && /sub_mn2/.test(String(s1.body?.error)),
+      J({ s1: s1.r?.status, body: s1.body, profile: prof() }))
+    const s2 = await send(ev(`${E}_cur`, "customer.subscription.deleted", "canceled", T0 + 60, { id: "sub_new" }))
+    const tie = T("self_heal_events").find((h) => h.subject === `stripe_vendor:${E}_cur`)
+    check("MN2b P2-2 POSITIVE the cancellation of the RECORDED subscription applies, tied by the subscription id",
+      s2.r?.status === 200 && prof()?.subscription_status === "canceled" && tie?.detail?.tied_by === "stripe_subscription_id", J({ s2: s2.r?.status, body: s2.body, tie: tie?.detail }))
+    vm(null, { stripe_subscription_id: "sub_new" })
+    const s3 = await send(ev(`${E}_inv`, "invoice.payment_failed", null, T0, { id: "in_oneoff", subscription: undefined }))
+    const tie3 = T("self_heal_events").find((h) => h.subject === `stripe_vendor:${E}_inv`)
+    check("MN2b P2-2 POSITIVE CONTROL (both trees) a failed payment that names NO subscription still ties by the customer id and applies",
+      s3.r?.status === 200 && prof()?.subscription_status === "past_due" && tie3?.detail?.tied_by === "stripe_customer_id", J({ s3: s3.r?.status, body: s3.body, tie: tie3?.detail }))
+  } else check("[load] the vendor webhook route exports POST", false)
+
+  section("MN2b P2-3 — approveCampaignPlayAction returns the refusal's reason, never a silent '0 approved'")
+  {
+    const CC = await load("app/dashboard/admin/campaign-center/actions.ts")
+    if (typeof CC.approveCampaignPlayAction === "function") {
+      const ccWorld = () => mk({ brokerages: [{ id: B1, name: "One", ai_isa_system_user_id: null }], users: [{ id: U_MBRK, brokerage_id: B1, user_type: "broker", platform_role: "ai_isa_system" }, { id: U_OWN, brokerage_id: B1, user_type: "broker_owner", platform_role: null }] })
+      ccWorld(); seat(U_MBRK, B1, "broker")
+      const mach = await drive(() => CC.approveCampaignPlayAction("spring_listings"))
+      ccWorld(); G.__MN2.ctx = null
+      const anon = await drive(() => CC.approveCampaignPlayAction("spring_listings"))
+      check("MN2b P2-3 NEGATIVE (RED AT BASE) a MACHINE session and a signed-out call each come back with the refusal's reason (AI seat / not authorized) beside 0 approved — not a silent '0 approved'",
+        mach.r?.approved === 0 && /AI seat/.test(String(mach.r?.refused)) && anon.r?.approved === 0 && /Not authorized/.test(String(anon.r?.refused)), J({ mach: mach.r ?? mach.threw, anon: anon.r ?? anon.threw }))
+      ccWorld(); seat(U_OWN, B1, "broker_owner")
+      const person = await drive(() => CC.approveCampaignPlayAction("spring_listings"))
+      check("MN2b P2-3 POSITIVE CONTROL a person's call carries no refusal (whatever the play holds, it is counted, not refused)", !person.threw && person.r && person.r.refused === undefined && typeof person.r.approved === "number", J({ person: person.r ?? person.threw }))
+      const btn = stripComments(src("app/dashboard/admin/campaign-center/approve-buttons.tsx"))
+      check("MN2b P2-3 POSITIVE the play button shows the refusal's words", /result\?\.refused\s*&&/.test(btn) && /\{result\.refused\}/.test(btn), "")
+    } else check("[load] app/dashboard/admin/campaign-center/actions.ts exports approveCampaignPlayAction", false)
+  }
+
   console.log(`\nRESULT: ${passed} passed, ${failed} failed`)
   if (failed) { console.log("FAILED:"); for (const f of fails) console.log(`  - ${f}`) }
   console.log(`
@@ -525,12 +791,17 @@ BLIND SPOTS (published beside the numbers):
     doors, re-exports (\`export { x as approveY }\`) and non-"use server" approval paths (cron, webhooks) are not in it. A door counts as
     wired when its body — comments stripped — calls the check or a same-file function that does; WHERE in the body is not judged
     (the wiring here puts it first). Four doors are driven; the rest are read.
-  · P0-1 settles an open row only by the first calculation or the current team's own dates; any other evidence (an HR record, a
-    signed agreement's dates) is not read — such a deal is held for a person.
+  · P0-1 settles a row naming a team the agent has left (open OR ended, MN2b) only by the first calculation, the current team's
+    own dates (every row after the deal), the agent's first recorded team move after the deal (team.member.move) naming that team
+    as the one left, or a person's dates on the row (team.member.correct_dates); any other evidence (an HR record, a signed
+    agreement's dates) is not read — such a deal is held for a person. A move recorded only by a writer older than moveSeatToTeam
+    leaves no receipt: two legacy moves (A → B → A) and then a recorded move off A read as "moved off A after the deal".
   · P1-1's reversal bypass needs a payment row carrying the routing frozen at the first payment; a legacy payment with empty routing
     stays held (the hold still names the finance admin).
-  · P2-5 applies restrictive events only when the profile's own stripe_customer_id or stripe_subscription_id equals the event's;
-    a profile that records neither is held as before. Its ordering is read from the self-heal ledger's applied rows only.
+  · P2-5 applies restrictive events only when the profile's own stripe_customer_id or stripe_subscription_id equals the event's
+    (MN2b P2-2: the subscription first — a recorded subscription that differs holds); a profile that records neither is held as
+    before. Ordering (MN2b): the executed provider-event receipts AND the applied self-heal rows, on both paths. The ledgered
+    (tenanted) path does not compare subscription ids.
   · The live database is not driven here (code-simulated tier).`)
   console.log(failed ? "WAVE159_MN2_FAIL" : "WAVE159_MN2_PASS")
   process.exit(failed ? 1 : 0)

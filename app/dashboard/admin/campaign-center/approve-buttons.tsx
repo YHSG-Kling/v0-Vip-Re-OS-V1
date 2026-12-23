@@ -22,11 +22,14 @@ export function ApproveItemButton({ channel, id }: { channel: CampaignChannel; i
 
 export function ApprovePlayButton({ play }: { play: string }) {
   const [pending, start] = useTransition()
-  const [result, setResult] = useState<{ approved: number; needsAttention: number } | null>(null)
+  const [result, setResult] = useState<{ approved: number; needsAttention: number; refused?: string } | null>(null)
   return (
-    <Button size="sm" variant="default" disabled={pending}
-      onClick={() => start(async () => setResult(await approveCampaignPlayAction(play)))}>
-      {pending ? "Approving…" : result ? `Approved ${result.approved}${result.needsAttention ? ` · ${result.needsAttention} need a step` : ""}` : `Approve all · ${play}`}
-    </Button>
+    <div className="flex items-center gap-2">
+      {result?.refused && <span className="text-xs text-amber-700 max-w-[16rem] text-right">{result.refused}</span>}
+      <Button size="sm" variant="default" disabled={pending}
+        onClick={() => start(async () => setResult(await approveCampaignPlayAction(play)))}>
+        {pending ? "Approving…" : result && !result.refused ? `Approved ${result.approved}${result.needsAttention ? ` · ${result.needsAttention} need a step` : ""}` : `Approve all · ${play}`}
+      </Button>
+    </div>
   )
 }

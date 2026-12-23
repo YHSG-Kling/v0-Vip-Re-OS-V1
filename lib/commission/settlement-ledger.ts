@@ -49,7 +49,7 @@ import {
   type TeamTopologyOverride,
   type Ymd,
 } from "./payout-topology"
-import { agreementAsOf, resolveTeamOfRecord } from "./agreement-terms"
+import { agentCalculatedDealIds, agreementAsOf, resolveTeamOfRecord } from "./agreement-terms"
 import { agreementInForce, type AgentAgreementRow } from "@/lib/agreements/agent-agreements"
 
 type Svc = SupabaseClient<any, any, any>
@@ -519,6 +519,51 @@ async function postCompletedLines(svc: Svc, actor: SettlementWriteActor, input: 
     }
   }
   return posted
+}
+
+/** One already-calculated deal of an agent and its team of record as the roster reads NOW (agentDealsTeamOfRecord). */
+export interface DealTeamOfRecord { transactionId: string; asOf: Ymd; propertyAddress: string | null; teamId: string | null; hold: string | null; paymentRecorded: boolean }
+
+/**
+ * THE TEAM OF RECORD OF AN AGENT'S ALREADY-CALCULATED DEALS whose date falls in `window` (wave 159 Dec 23 round B, lane MN2b —
+ * review B P2-4). The date door (app/actions/admin/team-members.ts correctTeamMembershipDates) reads this BEFORE and AFTER it
+ * re-dates a membership and names every deal whose team changed: a dated membership out-ranks the deal's first calculation, so a
+ * re-dating silently moved unstamped deals from one team to another. Read through the ONE resolver (resolveTeamOfRecord), so the
+ * answer is exactly what the team step and the payout route will see. `paymentRecorded`: money already moved on the deal — its
+ * payout keeps the routing frozen at the first payment (loadSettlementGraph → payout-topology.ts buildSettlementGraph
+ * frozenRouting), whatever the re-dating says. Tenant-pinned throughout; a refused read refuses (the door then saves nothing).
+ */
+export async function agentDealsTeamOfRecord(
+  svc: Svc,
+  input: { brokerageId: string; agentId: string; window: Array<{ from: Ymd | null; to: Ymd | null }>; today: Ymd; limit?: number },
+): Promise<{ ok: true; deals: DealTeamOfRecord[]; more: number } | Fail> {
+  // The calculated deals are listed beside the one resolver (agreement-terms.ts agentCalculatedDealIds): this module reads no team
+  // record of its own (test:wave159-mn QZ12).
+  const calculated = await agentCalculatedDealIds(svc as unknown as Parameters<typeof agentCalculatedDealIds>[0], { brokerageId: input.brokerageId, agentId: input.agentId })
+  if (!calculated.ok) return { ok: false, error: calculated.error }
+  const ids = calculated.ids
+  if (!ids.length) return { ok: true, deals: [], more: 0 }
+  const { data: txns, error: tErr } = await svc.from("transactions").select("id, close_date, estimated_close_date, contract_date, property_address")
+    .eq("brokerage_id", input.brokerageId).in("id", ids)
+  if (tErr) return { ok: false, error: `transactions_read_refused: ${tErr.message}` }
+  const inWindow = (d: Ymd) => input.window.some((w) => (!w.from || w.from <= d) && (!w.to || d <= w.to))
+  const candidates = ((txns ?? []) as Array<{ id: string; close_date?: string | null; estimated_close_date?: string | null; contract_date?: string | null; property_address?: string | null }>)
+    .map((t) => ({ id: t.id, asOf: agreementAsOf(t, input.today).date, propertyAddress: t.property_address ?? null }))
+    .filter((c) => inWindow(c.asOf)).sort((a, b) => b.asOf.localeCompare(a.asOf) || a.id.localeCompare(b.id))
+  const pick = candidates.slice(0, Math.max(1, input.limit ?? 50))
+  const paid = new Set<string>()
+  if (pick.length) {
+    const { data: pays, error: pErr } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).select("transaction_id, entry_type")
+      .eq("brokerage_id", input.brokerageId).in("transaction_id", pick.map((c) => c.id))
+    if (pErr && !tableAbsent(pErr)) return { ok: false, error: `settlement_payments_read_refused: ${pErr.message}` }
+    for (const p of (pays ?? []) as Array<{ transaction_id?: string | null; entry_type?: string | null }>) if (p.transaction_id && p.entry_type === "payment") paid.add(p.transaction_id)
+  }
+  const deals: DealTeamOfRecord[] = []
+  for (const c of pick) {
+    const tor = await resolveTeamOfRecord(svc as unknown as Parameters<typeof resolveTeamOfRecord>[0], { brokerageId: input.brokerageId, transactionId: c.id, agentId: input.agentId }, c.asOf, null)
+    deals.push({ transactionId: c.id, asOf: c.asOf, propertyAddress: c.propertyAddress, teamId: tor.hold ? null : tor.teamId, hold: tor.hold, paymentRecorded: paid.has(c.id) })
+  }
+  return { ok: true, deals, more: candidates.length - pick.length }
 }
 
 /** Reverse one recorded payment: a NEW row (entry_type 'reversal', negative amount, reverses_payment_id), once. */

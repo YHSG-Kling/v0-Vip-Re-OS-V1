@@ -520,8 +520,9 @@ export async function rejectClientMessage(
  * RELEASE of a routine client message, as a MACHINE actor. The kernel gathers every fact live and decides
  * (lib/kernel/approval-authority.ts gatherMachineReleaseFacts → decideMachineRelease); this sender then releases through
  * approveClientMessage with approved_by EMPTY — the machine never stamps a person's approval — and the grant, its digest and
- * revision, the message version, the purpose and the machine identity on the ledger receipt. The release takes the SAME claim
- * key a person's decision card takes (decideWithClaim), so a person and the machine deciding at once produce one decision. A
+ * revision, the message version, the purpose and the machine identity on the ledger receipt (its own key — MN2b, below). The
+ * DECISION inside it takes the SAME claim key a person's decision card takes (decideWithClaim), so a person and the machine
+ * deciding at once produce one decision. A
  * held release is ledgered with every reason and the message stays waiting for a person. `actor.kind` other than "ai_isa" (a
  * scheduler, a cron, a person) is refused: a scheduler is never an approver.
  */
@@ -551,26 +552,54 @@ export async function releaseClientMessageAsMachine(input: {
     return { ok: false, reasons: decision.reasons }
   }
   const REASON: Record<string, import("@/lib/kernel/action-ledger").ActionReasonCode> = { deal_coordinator: "TRANSACTION_MILESTONE", listing_concierge: "SERVICE_NOTICE", shopping_agent: "BUYER_PROPERTY_MATCH" }
-  const claimed = await authority.decideWithClaim(supabase, {
-    brokerageId: input.brokerageId, actor: { type: "manager", managerKey: "ai_isa" },
-    resource: { kind: "client_message", id: input.messageId, revision: decision.revision }, verdict: "approve", action: authority.MACHINE_GRANT_ACTIONS.release,
-    detail: { grant_id: decision.grantId, grant_digest: decision.grantDigest, grant_revision: decision.grantRevision, machine_user_id: decision.machineUserId, purpose: gathered.message.agentKind, approved_by: null },
-    now,
-  }, async (): Promise<{ ok: boolean; status: ClientMessageResult["status"]; capHeld?: string }> => {
-    // THE DAILY CAP, COUNTED INSIDE THE CLAIM (wave 159 Dec 23 round B, lane MN2 — independent review A, P2-4): decideMachineRelease
-    // read today's executed releases; releases racing it all saw room. The claim above is this release's receipt, inserted first;
-    // counted with every other executed or in-flight release under the grant, over the cap it releases nothing and the message
-    // keeps waiting for a person (lib/kernel/approval-authority.ts machineGrantReleaseWithinCap).
+  // THE RELEASE HAS ITS OWN RECEIPT (wave 159 Dec 23 round B, lane MN2b — review B P1-3). The grant's release receipt (action
+  // authority.machine_release.approve, the grant id on it — what the daily cap counts) is claimed on the MACHINE's own key, never
+  // the decision key a person's card takes: a cap hold there settles `skipped` and leaves the person's key untouched, so the
+  // person who later approves is recorded as themselves, never as the AI ISA and never against the grant, and the machine's held
+  // or failed attempts never count toward the ledger's loop stop on the person's key. Inside it the decision is still claimed on
+  // that shared key (decideWithClaim — a person and the machine deciding at once produce ONE decision), which the machine takes
+  // only when no person has acted on the message.
+  const held: { cap: string | null; decision: string | null } = { cap: null, decision: null }
+  const releaseKey = `authority:machine_release:${input.messageId}:${decision.revision}`
+  const released = await withActionLedger<{ ok: boolean; ran: boolean; status: ClientMessageResult["status"] | null }>({
+    brokerageId: input.brokerageId, action: authority.MACHINE_GRANT_ACTIONS.release, actor: { type: "manager", managerKey: "ai_isa" },
+    subject: { type: "agent_client_message", id: input.messageId }, idempotencyKey: releaseKey, riskClass: "COMMUNICATION",
+    detail: { verdict: "approve", revision: decision.revision, grant_id: decision.grantId, grant_digest: decision.grantDigest, grant_revision: decision.grantRevision, machine_user_id: decision.machineUserId, purpose: gathered.message.agentKind, approved_by: null },
+  }, async () => {
+    // THE DAILY CAP, COUNTED INSIDE THE CLAIM (lane MN2 — review A P2-4): this release's receipt is inserted first; counted with
+    // every other executed or in-flight release under the grant (by when each was claimed or settled), over the cap it releases
+    // nothing and the message keeps waiting for a person (lib/kernel/approval-authority.ts machineGrantReleaseWithinCap).
     const maxPerDay = gathered.facts.grants.find((x) => x.grant.id === decision.grantId)?.grant.max_per_day ?? null
     const cap = await authority.machineGrantReleaseWithinCap(supabase, { brokerageId: input.brokerageId, grantId: decision.grantId, maxPerDay, now })
-    if (!cap.ok) return { ok: false, status: "skipped", capHeld: cap.reason }
-    const res = await approveClientMessage(input.messageId, null, undefined, supabase, {
-      reasonCode: REASON[String(gathered.message.agentKind ?? "")] ?? "SERVICE_NOTICE",
-      reasonDetail: `AI ISA release under standing grant ${decision.grantId} (revision ${decision.grantRevision}) for message version ${decision.revision}`,
-    }, { brokerageId: input.brokerageId })
-    return { ok: res.status === "sent", status: res.status }
-  })
-  if (!claimed.ok) return { ok: false, reasons: [claimed.reason] }
-  if (claimed.result.capHeld) return { ok: false, reasons: [claimed.result.capHeld] }
-  return { ok: true, status: claimed.result.status, grantId: decision.grantId, revision: decision.revision }
+    if (!cap.ok) { held.cap = cap.reason; return { ok: false, ran: false, status: null } }
+    const claimed = await authority.decideWithClaim(supabase, {
+      brokerageId: input.brokerageId, actor: { type: "manager", managerKey: "ai_isa" },
+      resource: { kind: "client_message", id: input.messageId, revision: decision.revision }, verdict: "approve",
+      detail: { released_under: releaseKey, approved_by: null }, now,
+    }, async (): Promise<{ ok: boolean; status: ClientMessageResult["status"] }> => {
+      const res = await approveClientMessage(input.messageId, null, undefined, supabase, {
+        reasonCode: REASON[String(gathered.message.agentKind ?? "")] ?? "SERVICE_NOTICE",
+        reasonDetail: `AI ISA release under standing grant ${decision.grantId} (revision ${decision.grantRevision}) for message version ${decision.revision}`,
+      }, { brokerageId: input.brokerageId })
+      return { ok: res.status === "sent", status: res.status }
+    })
+    if (!claimed.ok) { held.decision = claimed.reason; return { ok: false, ran: false, status: null } }
+    return { ok: claimed.result.ok, ran: true, status: claimed.result.status }
+  }, {
+    settle: (r) => r.ok ? { status: "executed", outcome: "released" }
+      : held.cap ? { status: "skipped", outcome: "daily_cap_reached", error: held.cap }
+      : held.decision ? { status: "skipped", outcome: "decision_held", error: held.decision }
+      : { status: "failed", outcome: "release_failed", error: `the release did not send (${r.status ?? "no status"})` },
+    replay: (claim) => {
+      held.decision = claim.kind === "replay" ? "The AI ISA already released this message."
+        : claim.kind === "in_flight" ? "The AI ISA is already releasing this message."
+        : claim.kind === "unknown" ? "An earlier release of this message is still settling — nothing more was done."
+        : `Nothing was released — ${claim.kind === "refused" ? claim.error : "the release could not be claimed"}`
+      return { ok: false, ran: false, status: null }
+    },
+  }, { client: supabase, now })
+  if (held.cap) return { ok: false, reasons: [held.cap] }
+  if (held.decision) return { ok: false, reasons: [held.decision] }
+  if (!released.ran || !released.status) return { ok: false, reasons: ["the release did not run"] }
+  return { ok: true, status: released.status, grantId: decision.grantId, revision: decision.revision }
 }

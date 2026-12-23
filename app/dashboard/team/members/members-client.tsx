@@ -45,7 +45,7 @@ export function TeamMembersClient({ teams, agents, canCorrectDates = false }: { 
     const e = editing
     startTransition(async () => {
       const r = await correctTeamMembershipDates({ memberId: e.id, effectiveFrom: e.from, effectiveTo: e.to.trim() ? e.to : null, reason: e.reason })
-      if (r.ok) { toast({ title: "Membership dates corrected", description: "Recalculate the affected deals so their team of record follows the new dates." }); setEditing(null); refresh(teamId) }
+      if (r.ok) { toast({ title: "Membership dates corrected", description: r.note }); setEditing(null); refresh(teamId) }
       else toast({ title: "Couldn't correct the dates", description: r.error, variant: "destructive" })
     })
   }

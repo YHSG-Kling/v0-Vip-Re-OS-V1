@@ -13,6 +13,9 @@ import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 import { resolveLedTeamId } from "@/lib/kernel/resolve-user-team"
 
 
+/** A deal whose team of record a membership re-dating changed (correctTeamMembershipDates, MN2b P2-4). */
+export interface ChangedDeal { transactionId: string; asOf: string; propertyAddress: string | null; before: string; after: string; paymentRecorded: boolean }
+
 export interface TeamMemberRow {
   id: string
   agent_id: string
@@ -233,13 +236,18 @@ export async function removeTeamMember(memberId: string): Promise<{ ok: true } |
  * removeTeamMember already keeps together. The write is a compare-and-set on the dates as read, scoped to the row's id, tenant
  * and team, and COUNTED (0 rows = someone changed it first — nothing saved). One FINANCIAL receipt on the action ledger
  * (ledgerSessionAction → withActionLedger) carries who, why, and the dates before and after. Recalculate the deal afterwards.
+ * MN2b (review B): a correction that would make two of the agent's rows on this team overlap is refused (P1-2 — the split would be
+ * paid twice); re-activating an ended row runs addTeamMember's cap check (validateTeamMember); and the answer NAMES every
+ * already-calculated deal whose team of record the re-dating changed (P2-4), a deal with a recorded payment marked as keeping the
+ * routing frozen at that payment. A finance admin re-saving the dates as they stand CONFIRMS them: resolveTeamOfRecord reads the
+ * receipt as a person's decision on a row whose team the agent has since left.
  */
 export async function correctTeamMembershipDates(input: {
   memberId: string
   effectiveFrom: string
   effectiveTo: string | null
   reason: string
-}): Promise<{ ok: true; isActive: boolean } | { ok: false; error: string }> {
+}): Promise<{ ok: true; isActive: boolean; changedDeals: ChangedDeal[]; note: string } | { ok: false; error: string }> {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { ok: false, error: "Unauthorized" }
   if (!isBrokerageFinanceAdmin({ user_type: ctx.userType })) {
@@ -256,10 +264,10 @@ export async function correctTeamMembershipDates(input: {
 
   const svc = createServiceClient()
   const { data: row, error: readErr } = await svc.from("team_members")
-    .select("id, team_id, agent_id, effective_from, effective_to, is_active").eq("id", input.memberId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    .select("id, team_id, agent_id, effective_from, effective_to, is_active, split_percent, source_of_funds").eq("id", input.memberId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
   if (readErr) return { ok: false, error: "The membership could not be read — nothing was saved." }
   if (!row) return { ok: false, error: "Member not found in your brokerage" }
-  const before = row as { id: string; team_id: string; agent_id: string; effective_from: string | null; effective_to: string | null; is_active: boolean | null }
+  const before = row as { id: string; team_id: string; agent_id: string; effective_from: string | null; effective_to: string | null; is_active: boolean | null; split_percent: number | null; source_of_funds: string | null }
   const reach = await teamInReach(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, before.team_id, "write")
   if (!reach.ok) return reach
   if (!reach.agentInReach(before.agent_id)) return { ok: false, error: "That agent is outside your oversight — the tenant owner corrects this membership" }
@@ -267,6 +275,39 @@ export async function correctTeamMembershipDates(input: {
   const today = new Date().toISOString().slice(0, 10)
   const isActive = !(to !== null && to <= today)
   const asRead = (v: string | null) => (typeof v === "string" && v.length >= 10 ? v.slice(0, 10) : null)
+
+  // MN2b (review B P1-2): ONE membership of an agent on a team per day. Two rows of the same agent on the same team in force on
+  // one deal date pay the member split twice (lib/commission/waterfall/08-team-split.ts pays each row; agreement-terms.ts
+  // resolveTeamOfRecord now holds such a pair by name) — so a correction that makes this row overlap another of the agent's rows
+  // on this team is refused. (Live, team_members_unique (agent_id, team_id) allows one row per pair; this holds without it.)
+  const { data: siblings, error: sibErr } = await svc.from("team_members").select("id, effective_from, effective_to")
+    .eq("brokerage_id", ctx.brokerageId).eq("agent_id", before.agent_id).eq("team_id", before.team_id).neq("id", before.id)
+  if (sibErr) return { ok: false, error: "The agent's other memberships on this team could not be read — nothing was saved." }
+  const overlap = ((siblings ?? []) as Array<{ id: string; effective_from: string | null; effective_to: string | null }>).find((o) => {
+    const of = asRead(o.effective_from), ot = asRead(o.effective_to)
+    return (ot === null || from <= ot) && (to === null || (of ?? "0000-00-00") <= to)
+  })
+  if (overlap) return { ok: false, error: `These dates overlap the agent's other membership on this team (${asRead(overlap.effective_from) ?? "no start"} to ${asRead(overlap.effective_to) ?? "open"}) — two memberships on one day would pay the member's split twice. End or re-date that one first. Nothing was saved.` }
+  // MN2b (review B P1-2): RE-ACTIVATING a row (clearing or moving its end date past today) seats the agent's split again, so it
+  // runs the same cap check addTeamMember runs (lib/teams/membership.ts validateTeamMember over agentFundedTotal) — one rule.
+  if (before.is_active === false && isActive) {
+    const { data: active, error: actErr } = await svc.from("team_members").select("split_percent, source_of_funds, is_active, agent_id")
+      .eq("brokerage_id", ctx.brokerageId).eq("team_id", before.team_id).eq("is_active", true)
+    if (actErr) return { ok: false, error: "The team's current splits could not be read — nothing was saved." }
+    const existingFunded = agentFundedTotal(((active ?? []) as Array<{ split_percent: number; source_of_funds: string; is_active: boolean; agent_id: string }>).filter((m) => m.agent_id !== before.agent_id))
+    if (!isSourceOfFunds(before.source_of_funds)) return { ok: false, error: "This membership's source of funds is not one the team can pay — nothing was saved." }
+    const v = validateTeamMember({ splitPercent: Number(before.split_percent ?? 0), sourceOfFunds: before.source_of_funds, existingAgentFundedPct: existingFunded })
+    if (!v.ok) return { ok: false, error: `Re-activating this membership would break the team's split cap: ${v.error ?? "invalid split"}. Nothing was saved.` }
+  }
+
+  // MN2b (review B P2-4): the deals this re-dating changes are NAMED. A dated membership out-ranks a deal's first calculation, so
+  // the team of record of every already-calculated deal dated inside the old or the new dates is read BEFORE the write and again
+  // AFTER it, through the one resolver (lib/commission/settlement-ledger.ts agentDealsTeamOfRecord). A refused read saves nothing.
+  const { agentDealsTeamOfRecord } = await import("@/lib/commission/settlement-ledger")
+  const dateWindow = [{ from: asRead(before.effective_from), to: asRead(before.effective_to) }, { from, to }]
+  const dealsBefore = await agentDealsTeamOfRecord(svc, { brokerageId: ctx.brokerageId, agentId: before.agent_id, window: dateWindow, today })
+  if (!dealsBefore.ok) return { ok: false, error: `The agent's calculated deals could not be read, so the deals this change would move cannot be named (${dealsBefore.error}) — nothing was saved.` }
+
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const lr = await ledgerSessionAction<{ ok: true; isActive: boolean } | { ok: false; error: string }>({
     brokerageId: ctx.brokerageId, action: "team.member.correct_dates", actor: { type: "user", userId: ctx.impersonatorUserId ?? ctx.userId },
@@ -275,6 +316,7 @@ export async function correctTeamMembershipDates(input: {
       team_id: before.team_id, agent_id: before.agent_id, reason,
       before: { effective_from: asRead(before.effective_from), effective_to: asRead(before.effective_to), is_active: before.is_active !== false },
       after: { effective_from: from, effective_to: to, is_active: isActive },
+      deals_in_window: dealsBefore.deals.map((d) => ({ transaction_id: d.transactionId, as_of: d.asOf, team_id: d.teamId, held: !!d.hold, payment_recorded: d.paymentRecorded })),
     },
   }, async () => {
     let q = svc.from("team_members").update({ effective_from: from, effective_to: to, is_active: isActive })
@@ -288,5 +330,25 @@ export async function correctTeamMembershipDates(input: {
     revalidatePath("/dashboard/team")
     return { ok: true, isActive }
   })
-  return "ok" in lr ? lr : { ok: false, error: lr.error ?? "This change was not recorded — nothing was saved" }
+  if (!("ok" in lr)) return { ok: false, error: lr.error ?? "This change was not recorded — nothing was saved" }
+  if (!lr.ok) return lr
+  const dealsAfter = await agentDealsTeamOfRecord(svc, { brokerageId: ctx.brokerageId, agentId: before.agent_id, window: dateWindow, today })
+  if (!dealsAfter.ok) return { ok: true, isActive: lr.isActive, changedDeals: [], note: `The dates were saved, but the deals they move could not be listed (${dealsAfter.error}). Recalculate and review this agent's deals dated ${from} to ${to ?? "today"}.` }
+  const teamIds = [...new Set([...dealsBefore.deals, ...dealsAfter.deals].map((d) => d.teamId).filter((x): x is string => !!x))]
+  // Names only make the answer readable: a refused read names each team by its id instead (the change itself is already saved).
+  const { data: teamRows, error: namesErr } = teamIds.length ? await svc.from("teams").select("id, name").eq("brokerage_id", ctx.brokerageId).in("id", teamIds) : { data: [], error: null }
+  const teamName = new Map((namesErr ? [] : ((teamRows ?? []) as Array<{ id: string; name: string | null }>)).map((t) => [t.id, t.name ?? t.id]))
+  const said = (d: { teamId: string | null; hold: string | null }) => (d.hold ? "held for a person" : d.teamId ? `team ${teamName.get(d.teamId) ?? d.teamId}` : "no team")
+  const was = new Map(dealsBefore.deals.map((d) => [d.transactionId, d]))
+  const changedDeals: ChangedDeal[] = []
+  for (const d of dealsAfter.deals) {
+    const b = was.get(d.transactionId)
+    if (!b || (b.teamId === d.teamId && !!b.hold === !!d.hold)) continue
+    changedDeals.push({ transactionId: d.transactionId, asOf: d.asOf, propertyAddress: d.propertyAddress, before: said(b), after: said(d), paymentRecorded: d.paymentRecorded })
+  }
+  const more = Math.max(dealsBefore.more, dealsAfter.more)
+  const note = changedDeals.length === 0
+    ? `No already-calculated deal changes team${more ? ` among the ${dealsAfter.deals.length} most recent in these dates (${more} older not checked)` : ""}.`
+    : `${changedDeals.length} already-calculated deal${changedDeals.length === 1 ? "" : "s"} change team: ${changedDeals.map((c) => `${c.propertyAddress ?? c.transactionId} (${c.asOf}): ${c.before} → ${c.after}${c.paymentRecorded ? " — a payment is already recorded, so its payout keeps the routing frozen at that first payment" : " — recalculate it"}`).join("; ")}${more ? ` (${more} older deals in these dates not checked)` : ""}.`
+  return { ok: true, isActive: lr.isActive, changedDeals, note }
 }
