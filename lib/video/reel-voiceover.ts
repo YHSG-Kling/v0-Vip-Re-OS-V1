@@ -371,9 +371,10 @@ export async function stagedVoiceoverRefusal(
 //     staged as `ai_stock` (never the agent) is not judged on the agent's face (lane MD2b, P2-1).
 // Verdicts as stagedVoiceoverRefusal: null = render; terminal = cancel; not terminal = a read could not run — the row fails and
 // the bounded requeue asks again.
-// STATED GAP (lane MD2b, reported to the owner): agent_did_consents records no withdrawal (its CHECK holds failed / pending /
-// verified only), so a photo presenter's own on-camera consent cannot be withdrawn — only the agent leaving, or the photo twin's
-// voice consent being withdrawn, ends it.
+// WITHDRAWN ON-CAMERA CONSENT (lane MD2c — owner ruling 2026-12-23, closing the gap MD2b reported): an agent withdraws their
+// photo-presenter consent from Twin Studio (app/actions/twin-studio.ts withdrawMyOnCameraConsent), stamped on agent_did_consents
+// as revoked_at / revoked_by_user_id (m1597, the vocabulary of agent_voice_consents); the gate reads it as no consent and this
+// door ends the render. Until m1597 is applied the read is refused and the door HOLDS (never "consented").
 // WHICH PHOTO (lane MD2c, P2-d): a photo clip has no D-ID face id, so the submit records the photo it was made from
 // (`provider_metadata.presenter_source`, lib/video/avatar-track-submit.ts and app/api/cron/director-reel-render) and the avatar
 // orchestrator stamps it as `likenessSource`; the door judges THAT photo — its on-camera consent, its twin's grant, and that it is
@@ -453,9 +454,14 @@ export async function stagedLikenessRefusal(
         const { requireConsentForVideoAvatarSource } = await import("@/lib/did/avatar-consent-gate")
         const gate = await requireConsentForVideoAvatarSource(svc as never, agent.id, url, { agentsOwnFace: true })
         if (!gate.ok) {
-          // That gate reads its row best-effort (a refused read is "no consent"), so a refusal is confirmed readable first.
-          const probe = await svc.from("agent_did_consents").select("id").eq("agent_id", agent.id).eq("status", "verified").limit(1)
-          if (probe.error) return held(`the agent's on-camera consent could not be read: ${probe.error.message}`)
+          // That gate reads its row fail-closed (a refused read is "no consent"), so WHY it refused is asked through the same one
+          // read (lib/did/consent.ts readOnCameraConsent): a read that could not run — the withdrawal columns not applied yet among
+          // them — HOLDS; a consent withdrawn by its owner (lane MD2c) or never recorded ends it. Only a definite answer is final.
+          const { readOnCameraConsent } = await import("@/lib/did/consent")
+          const why = await readOnCameraConsent(svc as never, agent.id)
+          if (why.state === "unreadable") return held(`the agent's on-camera consent could not be read: ${why.detail}`)
+          if (why.state === "verified") return held("the agent's on-camera consent changed while it was being checked")
+          if (why.state === "withdrawn") return ended("its face is the agent's own photo or video, and the agent withdrew their on-camera consent, so it can't be used. Record a new consent in Settings → Twin Studio, then re-create the video.")
           return ended(`its face is the agent's own photo or video. ${gate.refusal.message}`)
         }
         // THE TWIN IS ONE TWIN (resolveLikenessOwnership's rule, keyed here by the twin's source rather than a D-ID id): a photo

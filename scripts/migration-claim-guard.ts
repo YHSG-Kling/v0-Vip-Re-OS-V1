@@ -456,7 +456,12 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // APPLIED, proven only inside one rolled-back transaction on the live database (BEFORE: a machine's approval is ACCEPTED; AFTER:
 // refused for every machine shape, a human approval still accepted; the rollback text restores m1401's md5). Lanes write, the
 // integrator applies; applying it brings this back to 5. Every file named: m795, m1353, m1500, m1510, m1590, m1596.
-const NOT_APPLIED_BASELINE = 6 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 6 → 7 (wave 159 Dec 23, lane MD2c — owner ruling 2026-12-23, an agent can withdraw their own on-camera consent):
+// m1597-photo-presenter-consent-can-be-withdrawn.sql, an owner SQL packet, NOT APPLIED — two nullable columns mirroring
+// agent_voice_consents' revoked_at / revoked_by_user_id, a shape CHECK and the one-live-verified index; proven only inside one
+// rolled-back live transaction (docs/operations/WAVE159-OWNER-SQL-PACKETS.md, "Packet — m1597"). The coordinator applies it;
+// applying it brings this back to 6. Every file named: m795, m1353, m1500, m1510, m1590, m1596, m1597.
+const NOT_APPLIED_BASELINE = 7 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

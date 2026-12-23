@@ -234,14 +234,12 @@ export async function submitAvatarTrack(
     const { consentRequiredFor } = await import("@/lib/did/contract")
     const sourceType: "photo" | "video" = asset.source_type === "video" ? "video" : "photo"
     if (consentRequiredFor(sourceType)) {
-      const { data: consent, error: consentErr } = await supabase
-        .from("agent_did_consents")
-        .select("id")
-        .eq("agent_id", args.agentRecordId)
-        .eq("status", "verified")
-        .maybeSingle()
-      if (consentErr) return { submitted: false, reason: `agent_did_consents unreadable: ${consentErr.message}` }
-      if (!consent) return { submitted: false, reason: `the agent's avatar (${sourceType}-sourced) has no VERIFIED D-ID consent on file` }
+      // THE ONE READ (lib/did/consent.ts readOnCameraConsent, lane MD2c): a consent its owner withdrew is no consent here either.
+      const { readOnCameraConsent } = await import("@/lib/did/consent")
+      const consent = await readOnCameraConsent(supabase as never, args.agentRecordId)
+      if (consent.state === "unreadable") return { submitted: false, reason: `agent_did_consents unreadable: ${consent.detail}` }
+      if (consent.state === "withdrawn") return { submitted: false, reason: `the agent withdrew their on-camera consent (${consent.revokedAt}), so their ${sourceType}-sourced avatar is not submitted` }
+      if (consent.state !== "verified") return { submitted: false, reason: `the agent's avatar (${sourceType}-sourced) has no VERIFIED D-ID consent on file` }
     }
 
     // ── PRECONDITION 3: something to render WITH ────────────────────────────

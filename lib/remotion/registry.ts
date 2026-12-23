@@ -381,11 +381,15 @@ export async function recordRenderCompleted(args: {
  */
 export async function cancelQueuedRendersForLikeness(
   svc: ReturnType<typeof createServiceClient>,
-  a: { brokerageId: string; ownerUserIds: readonly string[]; likenessIds?: readonly string[]; voiceIds?: readonly string[]; allOfOwners?: boolean; revokedByUserId: string | null; reason: string },
+  // photoSources (lane MD2c): the PHOTOS a withdrawn on-camera consent covered — a render naming the photo its clip was made from
+  // (`likenessSource`, the P2-d record) is matched by it, compared bare (no signed token).
+  a: { brokerageId: string; ownerUserIds: readonly string[]; likenessIds?: readonly string[]; voiceIds?: readonly string[]; photoSources?: readonly string[]; allOfOwners?: boolean; revokedByUserId: string | null; reason: string },
 ): Promise<{ cancelled: string[]; errors: string[] }> {
   const out = { cancelled: [] as string[], errors: [] as string[] }
   const L = new Set((a.likenessIds ?? []).filter(Boolean)), V = new Set((a.voiceIds ?? []).filter(Boolean)), owners = new Set(a.ownerUserIds.filter(Boolean))
-  if (!L.size && !V.size && !owners.size) return out
+  const { stagedLikenessOf, bareMediaUrl } = await import("@/lib/remotion/composition-geometry")
+  const P = new Set((a.photoSources ?? []).map((u) => bareMediaUrl(u)).filter((x): x is string => !!x))
+  if (!L.size && !V.size && !P.size && !owners.size) return out
   // EACH STATE READ ON ITS OWN, EVERY PAGE OF IT (lane MD2b, P2-3). One read of both states capped at 2,000 let a tenant's
   // failed rows fill the cap and hide the queued renders that were about to play the withdrawn face. Keyset pages (by id) of
   // CANCEL_READ_PAGE until a short page; a tenant past CANCEL_READ_MAX_PAGES pages of one state is reported, never read as done.
@@ -407,10 +411,10 @@ export async function cancelQueuedRendersForLikeness(
       after = got[got.length - 1].id
     }
   }
-  const { stagedLikenessOf } = await import("@/lib/remotion/composition-geometry")
   const matched = rows.filter((r) => {
     const s = stagedLikenessOf(r.input_props)
     if (s.faceIds.some((f) => L.has(f)) || s.voiceIds.some((v) => V.has(v))) return true
+    if (P.size && s.photoSource && P.has(bareMediaUrl(s.photoSource) ?? "")) return true
     if (!r.agent_user_id || !owners.has(r.agent_user_id)) return false
     const showsFace = !!r.used_did_avatar || s.avatarTrack
     if (a.allOfOwners) return showsFace || !!r.used_voiceover
@@ -418,7 +422,7 @@ export async function cancelQueuedRendersForLikeness(
     // An AI stock presenter's FACE is never the owner's (lane MD2b, P2-1) — the render door does not judge it on their face
     // either. Its voiceover is still the narration the door's voice check asks, so a voice withdrawal still reaches it.
     if (s.presenter?.mode === "ai_stock") return V.size > 0 && !!r.used_voiceover
-    return (L.size > 0 && showsFace) || (V.size > 0 && (showsFace || !!r.used_voiceover))
+    return ((L.size > 0 || P.size > 0) && showsFace) || (V.size > 0 && (showsFace || !!r.used_voiceover))
   })
   if (!matched.length) return out
   const when = new Date().toISOString()

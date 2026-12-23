@@ -156,6 +156,17 @@ console.log("\n═══ 8. The live constraints, exercised against the real tab
     !/create unique index[^;]*agent_did_consents_one_verified\s*\n?\s*on agent_did_consents\(agent_id\);/.test(mig))
   ok("did_consent_id is unique platform-wide, so two agents cannot claim the\n    same D-ID consent", /create unique index[^;]*agent_did_consents_did_id_key on agent_did_consents\(did_consent_id\)/.test(mig))
   ok("the resolver reads with maybeSingle, which is only safe BECAUSE of that\n    partial index", code("lib/did/consent.ts").includes(".maybeSingle()"))
+  // ONCE A CONSENT CAN BE WITHDRAWN (wave 159 Dec 23, lane MD2c — owner ruling 2026-12-23). A withdrawn consent keeps status
+  // 'verified' (it is the evidence) and carries revoked_at, so "one verified per agent" would lock out an agent who withdrew and
+  // records again. m1597 moves the guarantee to the consents that still STAND, and the maybeSingle read names that same
+  // predicate. Text checks: m1597 is an owner packet until it is applied (test:wave159-md2 proves the behaviour).
+  const m1597 = src("supabase/migrations/m1597-photo-presenter-consent-can-be-withdrawn.sql")
+  const liveIndex = (sql: string) => /CREATE UNIQUE INDEX IF NOT EXISTS agent_did_consents_one_live_verified\s+ON public\.agent_did_consents \(agent_id\) WHERE status = 'verified' AND revoked_at IS NULL;/.test(sql)
+  ok("...and once a consent can be withdrawn (m1597) the one-per-agent index is over the consents that STAND (verified AND not\n    withdrawn), created before m322's index is dropped",
+    liveIndex(m1597) && m1597.indexOf("agent_did_consents_one_live_verified\n") < m1597.indexOf("DROP INDEX IF EXISTS public.agent_did_consents_one_verified;"))
+  ok("...[positive control] that finder does not take m322's index (verified only) for it", !liveIndex(mig))
+  ok("...and the maybeSingle read is on that same predicate, so it stays safe beside a withdrawn consent",
+    code("lib/did/consent.ts").includes('.eq("status", "verified").is("revoked_at", null)'))
 }
 
 console.log("\n═══ 9. The capture surface records — and offers no way around it ═══")
