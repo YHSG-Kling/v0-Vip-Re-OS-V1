@@ -188,6 +188,12 @@ export async function deleteSimliFace(faceId: string): Promise<{ httpStatus: num
 export async function ensureSimliFaceForAgent(
   agentId: string,
   svc: Svc = createServiceClient(),
+  /**
+   * WAVE 159 Dec 23 round B (lane MD2, P1-1): THE TWIN WHOSE GRANT WAS CHECKED. A session door that pinned a twin (the website
+   * widget's own twin) asked THAT twin's grant; the Simli backup then minted and showed the agent's DEFAULT twin — a face
+   * nobody asked about. Given, the face is that twin's (still the agent's own: pinned to agent_id too); absent, the default.
+   */
+  twinId?: string | null,
 ): Promise<EnsureSimliFaceResult | EnsureSimliFaceRefusal> {
   const key = (process.env.SIMLI_API_KEY ?? "").trim()
   if (!key) return { ok: false, kind: "NotConfigured", error: "SIMLI_API_KEY not configured" }
@@ -204,12 +210,11 @@ export async function ensureSimliFaceForAgent(
     }
   }
 
-  const { data: twin } = await svc
+  const twinQuery = svc
     .from("agent_avatar_assets")
     .select("id, simli_face_id, avatar_url, thumbnail_url, source_url, source_type")
     .eq("agent_id", agentId)
-    .eq("is_default", true)
-    .maybeSingle()
+  const { data: twin } = await (twinId ? twinQuery.eq("id", twinId) : twinQuery.eq("is_default", true)).maybeSingle()
 
   // The agent's tenant, read once (agents.id → brokerage_id) — the scope of the paid door below and of the token minted on
   // this face. A refused read leaves it null: the door then books platform spend rather than skipping the receipt.

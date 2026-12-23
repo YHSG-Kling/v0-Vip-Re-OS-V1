@@ -226,7 +226,8 @@ export const simliFaceRenderAdapter: FaceRenderAdapter = {
   isConfigured: simliConfigured,
   estimateUsdPerMinute: () => SIMLI_USD_PER_STREAMING_MINUTE,
   async startSession(params): Promise<FaceRenderSessionResult> {
-    const face = await ensureSimliFaceForAgent(params.agentId)
+    // P1-1 (lane MD2): the face of the twin whose grant the door checked — never the agent's default in its place.
+    const face = await ensureSimliFaceForAgent(params.agentId, undefined, params.twinId ?? null)
     if (!face.ok) return { ok: false, provider: "simli", error: face.error }
     // A face enqueued on THIS call is still generating on Simli's side (async,
     // "can take a couple of hours" per docs.simli.com) — minting a session
@@ -293,11 +294,19 @@ export interface SimliFailoverInput {
 export interface SimliFailoverDeps {
   startLiveAgentSession: (p: StartLiveAgentSessionParams) => Promise<{ ok: true; id: string } | { ok: false; error: string }>
   logMediaUsage: (p: LogMediaUsageParams) => Promise<void>
+  /**
+   * WAVE 159 Dec 23 round B (lane MD2, P0-2) — THE GRANT, ASKED AGAIN ONCE THE ROW EXISTS. A withdrawal that landed while the
+   * session was being minted ended every session it could SEE — and this one had no row yet, so its face stayed on screen. The
+   * door re-asks the grant after the row is written; a refusal (or a check that could not run) must END that row (the door's
+   * closure does, through lib/did/live-session-metering.ts terminateLiveAgentSession) and no token is handed out. Optional so a
+   * caller that cannot re-ask still gets the old behavior; both session doors pass it.
+   */
+  confirmAfterRow?: (liveSessionId: string) => Promise<{ ok: true } | { ok: false; error: string }>
 }
 
 export type SimliFailoverResult =
   | { ok: true; sessionToken: string; faceId: string; liveSessionId: string }
-  | { ok: false; reason: "not_in_provider_order" | "not_configured" | "refused" | "metering_row_refused"; error: string }
+  | { ok: false; reason: "not_in_provider_order" | "not_configured" | "refused" | "metering_row_refused" | "withdrawn_during_mint"; error: string }
 
 export async function openSimliFailover(
   adapter: FaceRenderAdapter,
@@ -317,6 +326,10 @@ export async function openSimliFailover(
     likenessId: faceId, twinId: input.twinId ?? null,
   }).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
   if (!row.ok) return { ok: false, reason: "metering_row_refused", error: `the live session row was not opened (${row.error}) — a face with no session row cannot answer` }
+  if (deps.confirmAfterRow) {
+    const confirmed = await deps.confirmAfterRow(row.id).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
+    if (!confirmed.ok) return { ok: false, reason: "withdrawn_during_mint", error: confirmed.error }
+  }
   await deps.logMediaUsage({
     brokerageId: input.brokerageId, metric: "live_avatar_sessions", quantity: 1, agentId: input.agentId,
     contactId: input.contactId, sessionRef: row.id, feature: input.feature,

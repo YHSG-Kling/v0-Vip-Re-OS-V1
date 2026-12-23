@@ -27,7 +27,7 @@ import { logMediaUsage } from "@/lib/usage/log-media-usage"
 import { startLiveAgentSession, recordLiveAgentInitFailure, type LiveAgentSurface } from "@/lib/did/live-session-metering"
 import { resolveFaceRenderProvider, simliFaceRenderAdapter } from "@/lib/live-agent/face-render"
 import { openSimliFailover } from "@/lib/live-agent/face-render"
-import { endLiveAgentSession } from "@/lib/did/live-session-metering"
+import { endLiveAgentSession, terminateLiveAgentSession } from "@/lib/did/live-session-metering"
 import { checkPublicRateLimit, callerIpFrom } from "@/lib/security/public-rate-limit"
 import { decideEmbedLiveOrigin, embedTenantOpen, verifyEmbedOriginTicket, widgetCallOriginAllowed, type EmbedDomainRow } from "@/lib/widget/resolve-widget-tenant"
 import { embedOriginHost } from "@/lib/platform/custom-domains"
@@ -292,17 +292,20 @@ export async function POST(request: NextRequest) {
   // expired grant still put the person's face on a public website in a paid session that then could not speak. Asked here,
   // with the website named (a grant covers the sites it names, for the public), before the ticket is claimed and before any
   // paid call. A refusal keeps the text chat (the same fail-over handle every refusal below carries).
+  let grantDomain: string | null = originVerdict.proof === "own_site" ? null : originVerdict.proof.host
+  if (!grantDomain && judgedOrigin) { try { grantDomain = new URL(judgedOrigin).hostname } catch { grantDomain = null } }
+  const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
+  // The FACE is asked too (PR #52 review, 2026-12-12): a stock voice needs no clone consent, but the twin's face is still a
+  // person's likeness on a public website — a withdrawn or ended face grant refuses here, before any paid call.
+  // ONE question, asked twice (lane MD2, P0-2): here, before the ticket is claimed and any paid call, and again once the
+  // session row exists (confirmAfterRow below).
+  const askGrant = () => decideLiveAgentSpeech(supabase, {
+    agentId: twin.agent_id ?? null, tenantId: widget.brokerage_id, voiceId: twin.voice_id ?? null,
+    context: { channel: "website_embed", domain: grantDomain, recipientClass: "public" },
+    likenessId: twin.did_avatar_id,
+  })
   {
-    let grantDomain: string | null = originVerdict.proof === "own_site" ? null : originVerdict.proof.host
-    if (!grantDomain && judgedOrigin) { try { grantDomain = new URL(judgedOrigin).hostname } catch { grantDomain = null } }
-    const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
-    // The FACE is asked too (PR #52 review, 2026-12-12): a stock voice needs no clone consent, but the twin's face is still a
-    // person's likeness on a public website — a withdrawn or ended face grant refuses here, before any paid call.
-    const speech = await decideLiveAgentSpeech(supabase, {
-      agentId: twin.agent_id ?? null, tenantId: widget.brokerage_id, voiceId: twin.voice_id ?? null,
-      context: { channel: "website_embed", domain: grantDomain, recipientClass: "public" },
-      likenessId: twin.did_avatar_id,
-    })
+    const speech = await askGrant()
     if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, code: speech.code, fallback }, { status: 409 })
   }
 
@@ -375,6 +378,19 @@ export async function POST(request: NextRequest) {
     }
     return true
   }
+  // WAVE 159 Dec 23 round B (lane MD2, P0-2) — A WITHDRAWAL DURING THE MINT. The withdrawal ends every open session it can see
+  // (lib/did/live-session-metering.ts tearDownLikenessSessions); a session still being minted had no row yet, so its face went
+  // out on a public website after its owner withdrew it. Once the live-session row is written the grant is asked AGAIN: a
+  // refusal (or a check that could not run) ENDS that row with the reason, closes the website session, and no key or token
+  // leaves this door (the visitor keeps the text chat).
+  const confirmAfterRow = async (liveSessionId: string): Promise<{ ok: true } | { ok: false; error: string; code: string }> => {
+    const again = await askGrant().catch((e: unknown) => ({ ok: false as const, code: "voice_consent_unverifiable", tenantMessage: e instanceof Error ? e.message : String(e) }))
+    if (again.ok) return { ok: true }
+    const closed = await terminateLiveAgentSession(liveSessionId, { code: "grant_withdrawn_during_mint", detail: again.tenantMessage }, supabase).catch((e: unknown) => ({ ok: false as const, error: String(e) }))
+    if (!closed.ok) console.error(`[embed/session] live session ${liveSessionId} could not be ended after the grant refused:`, (closed as { error?: string }).error)
+    await failClaim(`grant refused during mint: ${again.code}`)
+    return { ok: false, error: again.tenantMessage, code: again.code }
+  }
 
   // ── Ensure D-ID Agent + issue client key ────────────────────────────────
   // WALL-CLOCK + OUTCOME (wave 60 §3.2) — same instrumentation as the portal
@@ -386,8 +402,10 @@ export async function POST(request: NextRequest) {
     const simliResult = await openSimliFailover(simliFaceRenderAdapter, {
       providerOrder, brokerageId: widget.brokerage_id, agentId: twin.agent_id, contactId: null, surface,
       twinId, agentName: twin.label ?? "Agent", didFailedAt, feature: "embed_widget",
-    }, { startLiveAgentSession: (p) => startLiveAgentSession(p, supabase), logMediaUsage })
+    }, { startLiveAgentSession: (p) => startLiveAgentSession(p, supabase), logMediaUsage, confirmAfterRow })
     if (!simliResult.ok) {
+      // A grant withdrawn while the backup was minted is a REFUSAL (confirmAfterRow already ended the rows): 409, no token.
+      if (simliResult.reason === "withdrawn_during_mint") return NextResponse.json({ error: simliResult.error, code: "withdrawn_during_mint", fallback }, { status: 409 })
       if (simliResult.reason !== "not_in_provider_order") console.warn("[embed/session] Simli fail-over also refused:", simliResult.error)
       return null
     }
@@ -497,7 +515,15 @@ export async function POST(request: NextRequest) {
     // Z16 (wave 159 Dec 23, lane MD): whose likeness this session shows — a withdrawal ends exactly these sessions.
     likenessId: twin.did_avatar_id, twinId, voiceId: twin.voice_id ?? null,
   }, supabase).catch((e) => { console.warn("[embed/session] live_agent_sessions insert threw", e); return { ok: false as const, error: String(e) } })
-  await bindClaim(ensured.didAgentId, liveSession.ok ? { live_session_id: liveSession.id } : {})
+  // NO KEY WITHOUT A ROW (lane MD2, P0-2): a session with no live-session row is one no withdrawal can find and end — the key
+  // is withheld, the website session closed, and the visitor keeps the text chat.
+  if (!liveSession.ok) {
+    await failClaim("live session row refused")
+    return NextResponse.json({ error: "The live session could not be recorded, so it was not started.", code: "live_session_row_refused", fallback }, { status: 503 })
+  }
+  const confirmed = await confirmAfterRow(liveSession.id)
+  if (!confirmed.ok) return NextResponse.json({ error: confirmed.error, code: confirmed.code, fallback }, { status: 409 })
+  await bindClaim(ensured.didAgentId, { live_session_id: liveSession.id })
 
   return NextResponse.json({
     didAgentId: ensured.didAgentId,
@@ -508,7 +534,7 @@ export async function POST(request: NextRequest) {
     // it cannot use is how a dead button gets shipped.
     presenterType: ensured.presenterType,
     sessionId: claimId,
-    liveSessionId: liveSession.ok ? liveSession.id : null,
+    liveSessionId: liveSession.id,
     // Text-failover handle — present on SUCCESS too, so a later mid-session
     // drop (onConnectionStateChange Fail/Closed, onError) can still fall back
     // without a second round-trip.
