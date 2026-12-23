@@ -386,33 +386,60 @@ export async function cancelQueuedRendersForLikeness(
   const out = { cancelled: [] as string[], errors: [] as string[] }
   const L = new Set((a.likenessIds ?? []).filter(Boolean)), V = new Set((a.voiceIds ?? []).filter(Boolean)), owners = new Set(a.ownerUserIds.filter(Boolean))
   if (!L.size && !V.size && !owners.size) return out
-  const { data, error } = await svc.from("remotion_composition_renders")
-    .select("id, agent_user_id, render_status, used_did_avatar, used_voiceover, input_props").eq("brokerage_id", a.brokerageId).in("render_status", ["queued", "failed"]).limit(2000)
-  if (error) { out.errors.push(`the queued renders could not be read: ${error.message}`); return out }
+  // EACH STATE READ ON ITS OWN, EVERY PAGE OF IT (lane MD2b, P2-3). One read of both states capped at 2,000 let a tenant's
+  // failed rows fill the cap and hide the queued renders that were about to play the withdrawn face. Keyset pages (by id) of
+  // CANCEL_READ_PAGE until a short page; a tenant past CANCEL_READ_MAX_PAGES pages of one state is reported, never read as done.
+  type Candidate = { id: string; agent_user_id: string | null; render_status: string; used_did_avatar: boolean | null; used_voiceover: boolean | null; input_props: unknown }
+  const CANCEL_READ_PAGE = 1000, CANCEL_READ_MAX_PAGES = 50
+  const rows: Candidate[] = []
+  for (const state of ["queued", "failed"] as const) {
+    let after: string | null = null
+    for (let page = 0; ; page++) {
+      if (page === CANCEL_READ_MAX_PAGES) { out.errors.push(`more than ${CANCEL_READ_PAGE * CANCEL_READ_MAX_PAGES} ${state} renders in this account — the rest were not read here (the render door still re-asks the face and the voice of each)`); break }
+      let q = svc.from("remotion_composition_renders")
+        .select("id, agent_user_id, render_status, used_did_avatar, used_voiceover, input_props").eq("brokerage_id", a.brokerageId).eq("render_status", state)
+      if (after) q = q.gt("id", after)
+      const { data, error } = await q.order("id", { ascending: true }).limit(CANCEL_READ_PAGE)
+      if (error) { out.errors.push(`the ${state} renders could not be read: ${error.message}`); return out }
+      const got = (data ?? []) as Candidate[]
+      rows.push(...got)
+      if (got.length < CANCEL_READ_PAGE) break
+      after = got[got.length - 1].id
+    }
+  }
   const { stagedLikenessOf } = await import("@/lib/remotion/composition-geometry")
-  const matched = ((data ?? []) as Array<{ id: string; agent_user_id: string | null; render_status: string; used_did_avatar: boolean | null; used_voiceover: boolean | null; input_props: unknown }>).filter((r) => {
+  const matched = rows.filter((r) => {
     const s = stagedLikenessOf(r.input_props)
     if (s.faceIds.some((f) => L.has(f)) || s.voiceIds.some((v) => V.has(v))) return true
     if (!r.agent_user_id || !owners.has(r.agent_user_id)) return false
     const showsFace = !!r.used_did_avatar || s.avatarTrack
     if (a.allOfOwners) return showsFace || !!r.used_voiceover
     if (s.faceIds.length > 0 || s.voiceIds.length > 0) return false
+    // An AI stock presenter's FACE is never the owner's (lane MD2b, P2-1) — the render door does not judge it on their face
+    // either. Its voiceover is still the narration the door's voice check asks, so a voice withdrawal still reaches it.
+    if (s.presenter?.mode === "ai_stock") return V.size > 0 && !!r.used_voiceover
     return (L.size > 0 && showsFace) || (V.size > 0 && (showsFace || !!r.used_voiceover))
   })
   if (!matched.length) return out
   const when = new Date().toISOString()
   const who = a.revokedByUserId ? `withdrawn by user ${a.revokedByUserId}` : "withdrawn"
-  // One counted write per state read, each pinned to that state — a row claimed or requeued in between matches nothing.
+  // One counted write per state read (in chunks of CANCEL_WRITE_CHUNK ids, so the filter stays a URL PostgREST accepts), each
+  // pinned to that state — a row claimed or requeued in between matches nothing.
+  const CANCEL_WRITE_CHUNK = 200
   for (const state of ["queued", "failed"] as const) {
     const ids = matched.filter((r) => r.render_status === state).map((r) => r.id)
     if (!ids.length) continue
-    const { data: moved, error: moveErr } = await svc.from("remotion_composition_renders")
-      .update({ render_status: "cancelled", error_message: `likeness_withdrawn: ${a.reason} (${who}, at ${when})`.slice(0, 500), completed_at: when })
-      .in("id", ids).eq("brokerage_id", a.brokerageId).eq("render_status", state).select("id")
-    if (moveErr) { out.errors.push(`the ${state} renders were not cancelled: ${moveErr.message}`); continue }
-    const got = ((moved ?? []) as Array<{ id: string }>).map((r) => r.id)
-    out.cancelled.push(...got)
-    if (got.length !== ids.length) out.errors.push(`${ids.length} ${state} renders matched, ${got.length} cancelled (the rest moved in between — the render door re-asks the face and the voice)`)
+    let got = 0
+    for (let i = 0; i < ids.length; i += CANCEL_WRITE_CHUNK) {
+      const { data: moved, error: moveErr } = await svc.from("remotion_composition_renders")
+        .update({ render_status: "cancelled", error_message: `likeness_withdrawn: ${a.reason} (${who}, at ${when})`.slice(0, 500), completed_at: when })
+        .in("id", ids.slice(i, i + CANCEL_WRITE_CHUNK)).eq("brokerage_id", a.brokerageId).eq("render_status", state).select("id")
+      if (moveErr) { out.errors.push(`the ${state} renders were not cancelled: ${moveErr.message}`); continue }
+      const done = ((moved ?? []) as Array<{ id: string }>).map((r) => r.id)
+      out.cancelled.push(...done)
+      got += done.length
+    }
+    if (got !== ids.length) out.errors.push(`${ids.length} ${state} renders matched, ${got} cancelled (the rest moved in between, or their write was refused — the render door re-asks the face and the voice)`)
   }
   return out
 }

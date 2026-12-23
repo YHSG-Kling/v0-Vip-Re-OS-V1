@@ -151,7 +151,7 @@ export function TwinGrantPanel({ twin, vocabulary: v }: { twin: Twin; vocabulary
   function withdraw() {
     startTransition(async () => {
       const res = await withdrawMyTwinGrant({ twinId: twin.id })
-      if (res.ok) { toast.success("Your twin grant is withdrawn everywhere"); router.refresh() }
+      if (res.ok) { toast.success(res.message ?? "Your twin grant is withdrawn everywhere"); router.refresh() }
       else toast.error(res.error ?? "Not withdrawn")
     })
   }
