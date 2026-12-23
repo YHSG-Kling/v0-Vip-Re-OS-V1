@@ -67,7 +67,7 @@ async function readTeamCapLedger(
 // ══ THE DEAL'S TEAM OF RECORD (wave 159 Dec 23, lane MN — QZ12 / QZ36, a wrong-payout risk) ═══════════════════════════════════
 // TOMBSTONE: the resolver that was written here (resolveTeamOfRecord — the commission record's stamp, the dated roster on the deal's
 // date, the deal's first calculation, agents.team_id only for a deal with no record; a hold, never a guess) MOVED to
-// lib/commission/agreement-terms.ts:521 (it now also reads the roster for a caller that has none) so the settlement graph's payout route reads the SAME resolver without importing a
+// lib/commission/agreement-terms.ts:537 (it now also reads the roster for a caller that has none) so the settlement graph's payout route reads the SAME resolver without importing a
 // waterfall stage (test:wave157-f "ONE CALCULATOR": the settlement modules import no waterfall stage). The team step calls it below.
 
 /**

@@ -53,13 +53,13 @@ const S = "globalThis.__MN2"
 const UNAUTH = "{ userId: '', agentId: null, brokerageId: null, teamId: null, userType: '', role: '', isAuthenticated: false, isImpersonating: false, impersonatorUserId: null, impersonationMode: null }"
 const REPLACE: Record<string, string> = {
   "lib/supabase/service.ts": `export function createServiceClient(){ return ${S}.mem }`,
-  "lib/supabase/server.ts": `export async function createClient(){ const m = ${S}.mem; const c = ${S}.ctx; return new Proxy(m, { get(t, k){ if (k === 'auth') return { getUser: async () => ({ data: { user: c && c.isAuthenticated ? { id: c.userId, user_metadata: {} } : null }, error: null }) }; const v = t[k]; return typeof v === 'function' ? v.bind(t) : v } }) }; export { createClient as createServerClient }`,
+  "lib/supabase/server.ts": `export async function createClient(){ const m = ${S}.mem ?? {}; const c = ${S}.ctx; if (c === 'THROW') throw new Error('SIMULATED: the sign-in could not be read'); return new Proxy(m, { get(t, k){ if (k === 'auth') return { getUser: async () => ({ data: { user: c && c.isAuthenticated ? { id: c.userId, user_metadata: {} } : null }, error: null }) }; const v = t[k]; return typeof v === 'function' ? v.bind(t) : v } }) }; export { createClient as createServerClient }`,
   "lib/errors/collect-error.ts": "export async function collectError(){ return null }; export function collectErrorSync(){ return null }",
   "lib/notifications/platform-staff.ts": "export async function notifyPlatformStaff(){ return { ok: true } }",
   "lib/kernel/emit.ts": "export const emitKernelEvent = async () => ({ inserted: true }); export const asWriteResult = () => ({ error: null })",
 }
 const OVERRIDE: Record<string, string> = {
-  "lib/identity/get-agent-context.ts": `export async function getAgentContext(){ return ${S}.ctx ?? ${UNAUTH} }`,
+  "lib/identity/get-agent-context.ts": `export async function getAgentContext(){ if (${S}.ctx === 'THROW') throw new Error('SIMULATED: the session could not be read'); return ${S}.ctx ?? ${UNAUTH} }`,
   "lib/billing/stripe-webhook-secrets.ts": `export async function verifyStripeWebhook(){ const e = ${S}.stripeEvent; return e ? { status: 'verified', event: e, ownerType: 'platform', ownerId: 'platform' } : { status: 'unverified', message: 'SIMULATED' } }`,
 }
 const BY_SPEC: Record<string, string> = {
@@ -416,6 +416,25 @@ async function main() {
     check("P2-3 NEGATIVE (RED AT BASE) a MACHINE session (a broker seat carrying the AI ISA's platform role) is refused as an AI seat at approveDialBatchAction, decideContentApproval, markCommissionApprovedAction and approveTwin — before any write",
       machinesRefused, J(rows))
     check("P2-3 POSITIVE the same four doors let a person (the owner) past the machine check — whatever the door's own checks then answer, it is not the AI-seat refusal", peoplePass, J(rows))
+    // The session form of the check fails CLOSED: an unreadable session refuses; a seat that cannot be checked refuses; only a
+    // session that cleanly reads as signed out answers null (the door's own sign-in gate then refuses in its own words).
+    if (typeof AUTH.machineDeciderRefusalForSession === "function") {
+      mk({ users: [{ id: U_OWN, brokerage_id: B1, user_type: "broker_owner", platform_role: null }], brokerages: [{ id: B1, ai_isa_system_user_id: null }] })
+      G.__MN2.ctx = "THROW"
+      const unreadable = await quiet(() => AUTH.machineDeciderRefusalForSession())
+      G.__MN2.ctx = null
+      const signedOut = await quiet(() => AUTH.machineDeciderRefusalForSession())
+      seat(U_OWN, B1, "broker_owner")
+      const person = await quiet(() => AUTH.machineDeciderRefusalForSession())
+      const m = G.__MN2.mem as any
+      const keep = m.from
+      m.from = () => { throw new Error("SIMULATED: the users read is refused") }
+      const unchecked = await quiet(() => AUTH.machineDeciderRefusalForSession())
+      m.from = keep
+      check("P2-3 NEGATIVE the session form fails CLOSED: a session no reader can read refuses ('could not be read'); a seat whose check cannot run refuses ('could not be checked') — never 'no session'",
+        /could not be read/.test(String(unreadable)) && /could not be checked/.test(String(unchecked)), J({ unreadable, unchecked }))
+      check("P2-3 POSITIVE a person's session answers null, and a cleanly signed-out session answers null (the door's own gate refuses it)", person === null && signedOut === null, J({ person, signedOut }))
+    }
     const fk = stripComments(src("app/actions/financial-kernel.ts"))
     check("P2-3 (RED AT BASE) the commission approval records the SESSION's seat as approver — a body-supplied approvedBy is ignored (it could have named a machine past the check)",
       /approvedBy:\s*ctx\.userId,\s*ctx\s*\}/.test(fk) && !/input\.approvedBy\s*\?\?/.test(fk), "")

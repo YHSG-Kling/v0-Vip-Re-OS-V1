@@ -151,7 +151,7 @@ export async function getPayerSponsorConversionViewAction(): Promise<PayerSponso
 /** The controller decides a departed agent's open deal: name a successor, or RECORD that the departing agent stays agent of record
  *  while the brokerage's own staff work it (no sign-in access is granted), or withdraw that record. */
 export async function decideDepartedDealCustodyAction(input: { taskId: string; decision: "successor" | "retain_agent_of_record" | "revoke_agent_of_record"; successorAgentId?: string | null }): Promise<{ ok: boolean; error?: string }> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const s = await session()
   if (!s) return { ok: false, error: "Unauthenticated" }
   if (!["successor", "retain_agent_of_record", "revoke_agent_of_record"].includes(String(input?.decision))) return { ok: false, error: "Choose a decision." }

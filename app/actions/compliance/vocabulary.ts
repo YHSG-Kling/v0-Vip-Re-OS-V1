@@ -56,7 +56,7 @@ export async function reportVocabularyGapAction(input: VocabularyReport): Promis
 }
 
 export async function approveVocabularyProposalAction(proposalId: string): Promise<ApproveVocabularyResult> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const caller = await requireCallerTenant()
   if (!caller.ok) return { ok: false, error: caller.error }
   if (!isTenantAdminGrantRole(caller.userType)) return { ok: false, error: "Only a broker, owner, admin, team lead or compliance officer approves a vocabulary change." }

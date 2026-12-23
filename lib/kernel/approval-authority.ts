@@ -300,17 +300,42 @@ export async function machineDeciderRefusal(client: Db | undefined, userId: stri
  * session that cannot be read at all refuses. scripts/wave159-mn2-guard.ts holds every approve / decide door to calling it.
  */
 export async function machineDeciderRefusalForSession(client?: Db): Promise<string | null> {
-  try {
-    const { getAgentContext } = await import("@/lib/identity/get-agent-context")
-    const ctx = await getAgentContext()
-    if (ctx?.isAuthenticated && ctx.userId) return await machineDeciderRefusal(client, ctx.userId)
-    const { createClient } = await import("@/lib/supabase/server")
-    const auth = await (await createClient()).auth.getUser()
-    const userId = auth?.data?.user?.id ?? null
-    return userId ? await machineDeciderRefusal(client, userId) : null
-  } catch (e) {
-    return `who is approving could not be read (${e instanceof Error ? e.message : String(e)}) — nothing is approved`
+  // The SAME session reader the doors import: lib/identity/get-agent-context.ts, which the "@/lib/identity" barrel re-exports — one
+  // function in a running app. Both import paths are asked (a door may import either); the first that names a signed-in seat is
+  // the seat checked; then the sign-in itself (supabase auth). When none names a seat: if NOTHING answered (every read threw), the
+  // session is unreadable and the door refuses; if a reader cleanly answered "signed out", null (the door's own gate refuses).
+  type ReadSession = () => Promise<{ isAuthenticated?: boolean; userId?: string | null } | null>
+  const readers: ReadSession[] = []
+  const failures: string[] = []
+  let answered = 0
+  const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+  for (const load of [() => import("@/lib/identity"), () => import("@/lib/identity/get-agent-context")]) {
+    try {
+      const fn = ((await load()) as { getAgentContext?: ReadSession }).getAgentContext
+      if (typeof fn === "function" && !readers.includes(fn)) readers.push(fn)
+    } catch (e) { failures.push(why(e)) }
   }
+  let seatId: string | null = null
+  for (const read of readers) {
+    try {
+      const ctx = await read()
+      answered++
+      if (ctx?.isAuthenticated && ctx.userId) { seatId = ctx.userId; break }
+    } catch (e) { failures.push(why(e)) }
+  }
+  if (!seatId) {
+    try {
+      const { createClient } = await import("@/lib/supabase/server")
+      const auth = await (await createClient()).auth.getUser()
+      answered++
+      seatId = auth?.data?.user?.id ?? null
+    } catch (e) { failures.push(why(e)) }
+  }
+  // The seat's own check is outside the readers' catch: a check that cannot run refuses — it never falls through to "no session".
+  if (seatId) {
+    try { return await machineDeciderRefusal(client, seatId) } catch (e) { return `who is approving could not be checked (${why(e)}) — nothing is approved` }
+  }
+  return answered === 0 ? `who is approving could not be read (${failures[0] ?? "no session reader answered"}) — nothing is approved` : null
 }
 
 /** N25 (lane AU): which of these seats THEIR OWN brokerage names as its AI ISA (brokerages.ai_isa_system_user_id) — the roster-wide

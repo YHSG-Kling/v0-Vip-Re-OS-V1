@@ -258,7 +258,7 @@ export async function voidCommissionDistributionAction(input: { distributionId: 
  * "Void entry" on the CDA Commission Breakdown (app/dashboard/transactions/[id]/cda/correct-entry-dialog.tsx).
  */
 export async function approveResidualEntryAction(input: { distributionId: string }) {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   try {
     if (!input || typeof input.distributionId !== "string" || !UUID_SHAPE.test(input.distributionId)) {
       return { success: false, error: "Invalid entry id" }
@@ -405,7 +405,7 @@ export async function recalculateCommissionStateAction(
 export async function markCommissionApprovedAction(
   input: Omit<MarkCommissionApprovedInput, "ctx" | "approvedBy"> & { approvedBy?: string }
 ) {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   try {
     const ctx = await getFinancialActorContext()
     // TENANT OVERRIDE REMOVED (same hole as resolveFinancialContext above, §4): a

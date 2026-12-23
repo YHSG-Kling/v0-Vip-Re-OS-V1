@@ -210,7 +210,7 @@ export async function POST(req: NextRequest) {
     //
     // brokerage_id from the EVENT record — the same source the contact insert
     // and the attendee insert above already use, and the record-resolved tenant
-    // the worked example at app/actions/open-house.ts:481-498 argues for. There
+    // the worked example at app/actions/open-house.ts:482-499 argues for. There
     // is no caller identity to fall back on here anyway: this is a public,
     // unauthenticated sign-in route on the service client, so the event row is
     // the ONLY thing that knows which brokerage the walk-in belongs to.

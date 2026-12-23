@@ -69,7 +69,7 @@ export async function submitTenantSkill(declaration: ExtensionDeclaration, kind?
 /** A tenant admin moves ITS OWN tenant's extension through the lifecycle (approve / enable / suspend / resume /
  *  deprecate / disable). */
 export async function decideTenantSkill(listingId: string, decision: SkillDecision, reason?: string): Promise<ListingResult> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, reason: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, reason: machine } } // a machine never approves (MN2 P2-3)
   const gate = await tenantGate()
   if (!gate.ok) return { ok: false, reason: gate.error }
   if (gate.impersonating) return { ok: false, reason: "impersonation_never_decides" }
@@ -106,7 +106,7 @@ export async function getPlatformTenantExtensions(): Promise<{ ok: boolean; erro
 
 /** Platform staff move a third-party or platform listing through the lifecycle (and hold the kill switch). */
 export async function decidePlatformSkill(listingId: string, decision: SkillDecision, reason?: string): Promise<ListingResult> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, reason: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, reason: machine } } // a machine never approves (MN2 P2-3)
   const staff = await requirePlatformStaff()
   if (!staff.ok) return { ok: false, reason: staff.error }
   return decideSkillListing({ listingId, decision, reason: reason ?? null, actor: { isPlatformStaff: true, isTenantAdmin: false, brokerageId: null, userId: staff.userId } }, createServiceClient())

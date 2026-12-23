@@ -103,7 +103,7 @@ export async function approveQuote(params: {
   //   inspector  → transaction_inspections.inspector_{company,email,phone}
   //                (app/actions/transaction-inspections.ts:64 writes them)
   //   insurance  → transaction_vendor_services.vendor_{email,phone}
-  //                (app/actions/transaction-inspections.ts:322 writes them)
+  //                (app/actions/transaction-inspections.ts:323 writes them)
   //
   // requestQuoteApproval stamped that source row's id into the activity as
   // metadata.quote_document_id, so the approval can find it. This read happens

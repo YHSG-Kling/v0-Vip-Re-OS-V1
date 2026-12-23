@@ -56,7 +56,7 @@ export async function listMissionsAction(input?: { mine?: boolean }): Promise<Do
  * service is the only writer; the state machine's refusal reads back verbatim.
  */
 export async function decideDelegationAction(input: { delegationId: string; decision: "accept" | "reject" | "dissent" | "escalate" | "cancel"; reason: string }): Promise<Door<DelegationRow>> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const g = await gate()
   if (!g.ok) return g
   if (!g.admin) return { ok: false, error: "Only a brokerage admin can decide a manager delegation." }
@@ -141,7 +141,7 @@ export async function submitBrokerObjectiveAction(input: { text: string }): Prom
 /** A human decides: approve / resume (→ ACTIVE), plan (→ PLANNING), cancel, or fail. Admins decide
  *  any mission of the tenant; an agent only the missions they created. */
 export async function decideMissionAction(input: { missionId: string; decision: "approve" | "plan" | "cancel" | "fail"; reason: string }): Promise<Door<MissionRow & { cascade?: ApprovalCascadeReport }>> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const g = await gate()
   if (!g.ok) return g
   const to = input?.decision === "approve" ? "ACTIVE" : input?.decision === "plan" ? "PLANNING" : input?.decision === "cancel" ? "CANCELLED" : input?.decision === "fail" ? "FAILED" : null

@@ -581,7 +581,7 @@ export async function checkSsoStatusAction(): Promise<ConnectionResult> {
 // ── SUBDOMAINS (a proven parent approves each one by name) ──────────────────
 
 export async function approveSsoSubdomainAction(rawSubdomain: string): Promise<ConnectionResult> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const gate = await requireBrokerageAdmin()
   if (!gate.ok) return gate
   if (!tierAllowsSso(gate.tier)) return { ok: false, error: TIER_GATE_ERROR }

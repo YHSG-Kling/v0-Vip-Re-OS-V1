@@ -266,11 +266,11 @@
   },
   "app/actions/command-center.ts::recordMachineGrantAction": {
    "status": "ADJUDICATED",
-   "evidence": "callee is the seat gate, one hop into a module outside the derived set: standingPolicySignerPermitted (lib/kernel/approval-authority.ts:1072) admits only the tenant's ORG_STAFF_ROLES seats and role-assignment grants (brokerageApprovers, :105) and runs before the service write (app/actions/command-center.ts:712-713); tenant and person from the session (requireSessionSeat, :65); the AI ISA's own seat is refused (:718); driven by test:wave159-qa QZ03 NEGATIVE (an agent and the AI ISA's seat are refused, nothing written)"
+   "evidence": "callee is the seat gate, one hop into a module outside the derived set: standingPolicySignerPermitted (lib/kernel/approval-authority.ts:1127) admits only the tenant's ORG_STAFF_ROLES seats and role-assignment grants (brokerageApprovers, :105) and runs before the service write (app/actions/command-center.ts:712-713); tenant and person from the session (requireSessionSeat, :65); the AI ISA's own seat is refused (:718); driven by test:wave159-qa QZ03 NEGATIVE (an agent and the AI ISA's seat are refused, nothing written)"
   },
   "app/actions/command-center.ts::revokeMachineGrantAction": {
    "status": "ADJUDICATED",
-   "evidence": "callee is the seat gate, one hop into a module outside the derived set: standingPolicySignerPermitted (lib/kernel/approval-authority.ts:1072) runs before the service write (app/actions/command-center.ts:756-757); a reason is required (:751); tenant and person from the session (requireSessionSeat, :65); driven by test:wave159-qa QZ03 NEGATIVE (a revocation by an agent, or with no reason, is refused and the grant still covers)"
+   "evidence": "callee is the seat gate, one hop into a module outside the derived set: standingPolicySignerPermitted (lib/kernel/approval-authority.ts:1127) runs before the service write (app/actions/command-center.ts:756-757); a reason is required (:751); tenant and person from the session (requireSessionSeat, :65); driven by test:wave159-qa QZ03 NEGATIVE (a revocation by an agent, or with no reason, is refused and the grant still covers)"
   },
   "app/actions/commission-policy/commission-policy.ts::requestAgentConcessionAction": {
    "status": "ADJUDICATED",
@@ -818,11 +818,11 @@
   },
   "app/actions/twin-studio.ts::withdrawMyTwinGrant": {
    "status": "ADJUDICATED",
-   "evidence": "own-row: ownTwinForGrant - app/actions/twin-studio.ts:759 pins the twin to the SESSION agent and brokerage (.eq agent_id/brokerage_id :767), refuses a stand-in (actorUserId !== userId :764) and proves the voice is the session user own through ownVoiceForConsent :774; called :824 - a person withdrawing their own twin grant"
+   "evidence": "own-row: ownTwinForGrant - app/actions/twin-studio.ts:760 pins the twin to the SESSION agent and brokerage (.eq agent_id/brokerage_id :768), refuses a stand-in (actorUserId !== userId :765) and proves the voice is the session user own through ownVoiceForConsent :775; called :825 - a person withdrawing their own twin grant"
   },
   "app/actions/twin-studio.ts::withdrawMyVoiceConsent": {
    "status": "ADJUDICATED",
-   "evidence": "own-row: ownVoiceForConsent - app/actions/twin-studio.ts:667, called :713; a person withdrawing their own voice consent"
+   "evidence": "own-row: ownVoiceForConsent - app/actions/twin-studio.ts:668, called :714; a person withdrawing their own voice consent"
   },
   "app/actions/vendor-billing.ts::createVendorSubscriptionCheckout": {
    "status": "OPEN",

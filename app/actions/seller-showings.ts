@@ -194,7 +194,7 @@ export async function syncShowingTimeShowings(params: {
     // can adjudicate.
     //
     // The value is the LISTING's own brokerage_id, resolved through the record
-    // (app/actions/open-house.ts:481-498) — a showing is filed against
+    // (app/actions/open-house.ts:482-499) — a showing is filed against
     // `listing_id`, so it belongs to whoever owns that home. It is provably
     // equal to auth.brokerageId here because the check at line 74 returns
     // Forbidden otherwise; taking it from the record keeps the write correct if
@@ -427,7 +427,7 @@ export async function approveShowingRequest(params: {
   agentUserId?: string  // ignored — derived from session
   contactId?: string
 }) {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
@@ -509,7 +509,7 @@ export async function approveShowingRequest(params: {
   // brokerage_id from the LISTING record, resolved above at line 364 and proven
   // to equal auth.brokerageId by the Forbidden guard at line 369. The showing is
   // filed against `listing_id`, so the listing's tenant is the row's tenant —
-  // the record-resolved answer argued at app/actions/open-house.ts:481-498. This
+  // the record-resolved answer argued at app/actions/open-house.ts:482-499. This
   // insert stamped nothing, while the sibling writers of this same table
   // (tour-planner.ts:376, ai-showing-management.ts:346) both stamp it; the rows
   // it produced were the ones no .eq("brokerage_id", …) reader could ever see.

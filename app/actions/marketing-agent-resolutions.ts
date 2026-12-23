@@ -53,7 +53,7 @@ export async function getPendingMarketingActions(): Promise<{
 export async function approveMarketingAction(actionId: string): Promise<{
   success: boolean; error?: string; status?: string; result?: Record<string, unknown>
 }> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }

@@ -115,7 +115,7 @@ export async function approveProposalAction(params: {
   proposalId: string
   notes?:     string
 }): Promise<{ success: boolean; error?: string }> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const gate = await assertProvidersCapability({ requireWrite: true })
   if (!gate.ok) return { success: false, error: gate.error }
   const svc = createServiceClient()

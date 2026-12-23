@@ -109,7 +109,7 @@ export async function resolveDeadlineConflictAction(input: {
 export async function approveStageAdvanceAction(input: {
   signalId: string
 }): Promise<{ ok: boolean; message?: string; blockers?: string[]; error?: string }> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const actor = await loadActor(REVIEW_ROLES)
   if (!actor.ok) return { ok: false, error: actor.error }
   const reach = await deskForSignal(actor, input.signalId)

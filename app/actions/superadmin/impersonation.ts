@@ -217,7 +217,7 @@ export async function decideSupportGrantAction(params: {
   reason: string
   audience?: string | null
 }): Promise<{ ok: boolean; error?: string }> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
   const auth = await requirePlatformCapability("impersonate")
   if (!auth.ok) return { ok: false, error: "Only platform staff who may act in a tenant approve or review a support session." }
   const reason = String(params.reason ?? "").trim()

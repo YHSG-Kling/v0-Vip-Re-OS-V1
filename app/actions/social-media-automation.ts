@@ -408,7 +408,7 @@ export async function scheduleSocialPost(params: {
  * Approve a social post
  */
 export async function approveSocialPost(postId: string, _approverUserId?: string) {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   // The result family is restored at the export's boundary (lib/kernel/action-ledger.ts resultFamily): this export's refusals come
   // from two scopes, so its callers could no longer read the fields of its result. The body below is unchanged.
   const { resultFamily: familyOf } = await import("@/lib/kernel/action-ledger")

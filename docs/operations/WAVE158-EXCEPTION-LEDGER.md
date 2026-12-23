@@ -412,7 +412,7 @@ Lane 158M's code SHAs:
 - **Root cause:** Lanes disagreed in their reports.
 - **User consequence:** Double receipts, stale approval rows, an unlabeled sample, and an import ceiling that went unmeasured.
 - **C8, gift decline double receipts:** one receipt per decline.
-  - `app/actions/closing-gift-policy.ts:261` writes `closing-gift-decline:<tenant>:<gift>` for a review item.
+  - `app/actions/closing-gift-policy.ts:262` writes `closing-gift-decline:<tenant>:<gift>` for a review item.
   - The attested-purchase branch writes only `closing-gift-purchase-declined:`.
   - Guard: declining twice gives ONE decline row; the attested decline gives ONE decision row and no review-decline row.
   - SHA `a4b627428` (the guard at `58a4d8133`).

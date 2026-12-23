@@ -100,16 +100,16 @@ export async function run() {
   c.step("source rule: no `...row` spread into an insert/upsert on the inbound lane (external shapes never write canonical fields directly)", spreads.length === 0 && lanes.every((f) => strippedRepo(f) !== null), spreads.map((x) => `${x.f}×${x.n}`).join(",") || "0")
   c.step("POSITIVE CONTROL: the finder catches `.insert({ ...row, brokerage_id })` and ignores a literal insert", spreadIntoWrite(`svc.from("contacts").insert({ ...row, brokerage_id: b })`) === 1 && spreadIntoWrite(`svc.from("contacts").insert({ first_name: r.firstName, brokerage_id: b })`) === 0)
   // THE ROLE-SAFETY CONTRACT (141B), asserted on the resolver itself — never relaxed. At 81fcd1f14 it FAILS:
-  // lib/platform/platform-staff-roster.ts:242 still answers "superadmin" for users.user_type='superadmin' with no
+  // lib/platform/platform-staff-roster.ts:243 still answers "superadmin" for users.user_type='superadmin' with no
   // platform_role (lane 141B left it as "proof-pinned elsewhere"; CLAUDE.md §4 and the wave-141 ruling say platform
   // staff live in platform_role and an unknown type is never elevated). INTEGRATOR FINDING (lane141K-notes). The
   // inbound doors are safe regardless — lane 141D's inboundImportGate refuses a null platform_role (asserted below).
-  c.step("141B CONTRACT: resolvePlatformRoleIdentity('superadmin', null) is NOT platform staff — no authority resolver falls an unknown user_type back to superadmin", !can("superadmin", null), `lib/platform/platform-staff-roster.ts:242 → ${String(resolvePlatformRoleIdentity("superadmin", null))} (platform staff live in platform_role; the inbound doors refuse it through inboundImportGate)`)
+  c.step("141B CONTRACT: resolvePlatformRoleIdentity('superadmin', null) is NOT platform staff — no authority resolver falls an unknown user_type back to superadmin", !can("superadmin", null), `lib/platform/platform-staff-roster.ts:243 → ${String(resolvePlatformRoleIdentity("superadmin", null))} (platform staff live in platform_role; the inbound doors refuse it through inboundImportGate)`)
   // WAVE141 HOOKS (integrator): 141D — the registry + preview + controlled commit (wired 141K); 141B — the superadmin
   // user_type fallback (pending while the resolver keeps it; the contract step above fails loudly).
   for (const h of hooksFor("crm-inbound")) {
     const at = h.probe()
-    if (!at) { c.hook(h.lane, h.contract, h.lane === "141B" ? `lib/platform/platform-staff-roster.ts:242 resolvePlatformRoleIdentity('superadmin', null) → ${String(resolvePlatformRoleIdentity("superadmin", null))} — the contract step above fails loudly` : "at HEAD the mapping is the parser's header aliases; no preview step"); continue }
+    if (!at) { c.hook(h.lane, h.contract, h.lane === "141B" ? `lib/platform/platform-staff-roster.ts:243 resolvePlatformRoleIdentity('superadmin', null) → ${String(resolvePlatformRoleIdentity("superadmin", null))} — the contract step above fails loudly` : "at HEAD the mapping is the parser's header aliases; no preview step"); continue }
     if (h.lane === "141B") { c.step(`${h.lane} landed (${at}): a users.user_type of 'superadmin' with NO platform_role is NOT platform staff (refused, never elevated)`, !can("superadmin", null), String(resolvePlatformRoleIdentity("superadmin", null))); continue }
     const { CRM_CONTACT_INGRESS_CONTRACT, CRM_CONTACT_INGRESS_IDENTITY_ANY_OF } = await import("../../lib/kernel/schema-adaptation")
     const { fubToRow, loftyToRow, crmImportPreviewToken } = await import("../../lib/crm/import-pull")

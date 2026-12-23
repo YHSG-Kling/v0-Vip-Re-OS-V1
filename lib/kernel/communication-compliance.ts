@@ -166,7 +166,7 @@ export async function evaluateOutboundCompliance(
 
     // ─── RULE 4b: Direct Mail Opt-Out (HARD BLOCK for direct_mail) ─────────
     // Added 2026-09-01. This gate had NO mail arm, so `direct_mail_opt_out` —
-    // the flag the live mail senders all gate on (lib/providers/dispatch.ts:848,
+    // the flag the live mail senders all gate on (lib/providers/dispatch.ts:862,
     // lib/farm-mail/dispatch-farm-mail.ts:171, the direct-mail reactors) and
     // which lib/kernel/compliance.ts:180 blocks on — was invisible here. Numbered
     // 4b rather than renumbering RULES 5-8: the codes below are referenced by

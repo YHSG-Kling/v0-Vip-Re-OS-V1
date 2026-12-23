@@ -671,7 +671,7 @@ export async function buildKdpPackageAction(magnetId: string) {
 
 /** The human's approval of the package: every attestation, by id. The session user is recorded as the approver. */
 export async function approveKdpPackageAction(magnetId: string, attested: string[]) {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false as const, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false as const, error: machine } } // a machine never approves (MN2 P2-3)
   try {
     if (!Array.isArray(attested)) return { success: false as const, error: "Attestations required" }
     // 159F5 (R2D-07): the attester is recorded as the package's approver — only someone with reach over the book's agent may be.

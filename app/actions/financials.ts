@@ -1318,7 +1318,7 @@ export async function approveReceiptExpense(input: {
   locationId?: string | null
   mainOffice?: boolean
 }) {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { ok: false, state: "held", message: { whatHappened: machine, whatItAffects: "Nothing was approved or recorded.", saved: "Nothing was saved.", whoActs: "A person on the account approves this receipt.", action: "Ask a person to approve" }, reasons: [machine] as string[], expenseId: null } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, state: "held", message: { whatHappened: machine, whatItAffects: "Nothing was approved or recorded.", saved: "Nothing was saved.", whoActs: "A person on the account approves this receipt.", action: "Ask a person to approve" }, reasons: [machine] as string[], expenseId: null } } // a machine never approves (MN2 P2-3)
   const actor = await sessionReceiptActor()
   if (!actor) return { ok: false, state: "held", message: SIGN_IN_COPY, reasons: [] as string[], expenseId: null }
   const { approveReceipt } = await import("@/lib/documents/receipt-intake")

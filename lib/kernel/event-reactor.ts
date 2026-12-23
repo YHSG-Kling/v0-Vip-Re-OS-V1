@@ -2049,7 +2049,7 @@ export async function dispatchKernelEvent(params: DispatchKernelEventParams): Pr
       } catch { /* best-effort */ }
     }
 
-    // 5 — earnest money milestone completed (app/actions/transaction-inspections.ts:602).
+    // 5 — earnest money milestone completed (app/actions/transaction-inspections.ts:604).
     // HANDLED — Finance Manager proposes a gated buyer confirmation message ("your earnest
     // money was received and processed") — a real money moment the buyer should hear about.
     if (params.event === KernelEvent.EARNEST_MONEY_MILESTONE_COMPLETED) {

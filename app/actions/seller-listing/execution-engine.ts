@@ -1727,7 +1727,7 @@ export async function approveMedia(params: {
   /** @deprecated ignored (wave 159, lane 159A0b) — authority is the SESSION seat's reach over the listing (listingAuthority). */
   role?: "agent" | "team_lead"
 }) {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const supabase = await createClient()
   const { listingId } = params
 
@@ -2091,7 +2091,7 @@ export async function approveOpenHouseMarketing(params: {
   /** @deprecated ignored (wave 159, lane 159A0b) — authority is the SESSION seat's reach over the listing (listingAuthority). */
   role?: "agent" | "team_lead"
 }) {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const supabase = await createClient()
   const { listingId } = params
 

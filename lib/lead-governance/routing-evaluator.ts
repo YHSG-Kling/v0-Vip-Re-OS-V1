@@ -55,7 +55,7 @@ const POLICY_SETTINGS_KEY = 'lead_routing_policy'
  *
  * WHY brokerage_settings.settings AND NOT A NEW TABLE: it is the live per-tenant
  * settings bag this repo already overrides policy in — same shape as the SURVIVOR
- * pattern at app/actions/vendor-verification.ts:238 (vendor_tier_pricing) and
+ * pattern at app/actions/vendor-verification.ts:239 (vendor_tier_pricing) and
  * app/actions/a2p-registration.ts:42. Nothing to migrate; an absent key simply means
  * "this brokerage has not overridden anything".
  *

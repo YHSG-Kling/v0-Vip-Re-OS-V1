@@ -94,7 +94,7 @@ export async function stageVideoAction(videoId: string) {
 
 /** The ASSIGNED approver approves — the session user must be one the authority hierarchy assigned. */
 export async function approveStagedVideoAction(videoId: string) {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false as const, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false as const, error: machine } } // a machine never approves (MN2 P2-3)
   try {
     const ctx = await getStaffAgentContext()
     if (!ctx.brokerageId || !ctx.userId) return { success: false as const, error: "Not authenticated" }

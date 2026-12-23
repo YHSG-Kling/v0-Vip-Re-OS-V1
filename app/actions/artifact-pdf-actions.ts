@@ -120,7 +120,7 @@ async function agentIdsOf(svc: any, brokerageId: string, userIds: string[]): Pro
 
 /** Approve ONE chapter's current text for the printed edition. */
 export async function approveBookChapterAction(bookId: string, chapter: number): Promise<{ success: boolean; error?: string; version?: number }> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const w = await writer()
   if (!("ok" in w)) return w
   if (!UUID.test(String(bookId ?? ""))) return { success: false, error: "Choose a book first." }
@@ -194,7 +194,7 @@ export async function createBuyerConsultationPackAction(input: { presentationId:
 
 /** Approve the file you previewed (bound to its checksum). */
 export async function approveArtifactAction(input: { documentId: string; sha256: string }): Promise<{ success: boolean; error?: string; held?: boolean; promoted?: string | null }> {
-  { const { machineDeciderRefusalForSession } = await import("@/lib/kernel/approval-authority"); const machine = await machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // lane MN2 (review A, P2-3): a machine never approves
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const w = await writer()
   if (!("ok" in w)) return w
   if (!UUID.test(String(input?.documentId ?? ""))) return { success: false, error: "Choose a file first." }
