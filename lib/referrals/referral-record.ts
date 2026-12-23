@@ -752,6 +752,8 @@ async function readBookSeat(svc: CaptureClient, tenant: string, agentId: string)
 type DirectBookOut = {
   how: string; exceptions: ReferralException[]; warnings: string[]; leadsClosed: string[]
   referredContactId: string | null; referredLeadId: string | null; enrichmentQueued: boolean | null
+  /** The AMBIGUOUS verdict's candidates (lane ID) — the once-key reads them to credit one referral across a variant spelling. */
+  identityCandidateIds?: string[]
 }
 
 /**

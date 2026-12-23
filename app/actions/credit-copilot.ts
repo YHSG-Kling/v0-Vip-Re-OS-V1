@@ -395,12 +395,12 @@ export async function advanceCreditFlow(accountId: string, toStage: string, note
   if (error) throw error
 
   // Trigger stage-specific actions
-  await triggerCreditFlowActions(accountId, toStage, currentAccount)
+  await triggerCreditFlowActions(accountId, toStage, currentAccount, seat.userId)
 
   return { success: true, account: data }
 }
 
-async function triggerCreditFlowActions(accountId: string, stage: string, account: any) {
+async function triggerCreditFlowActions(accountId: string, stage: string, account: any, pressedByUserId: string) {
   const supabase = await createServerClient()
 
   // Resolve the brokerage so every client SMS routes through the consent/quiet-hours/de-confliction
@@ -449,7 +449,7 @@ async function triggerCreditFlowActions(accountId: string, stage: string, accoun
       if (account.contact.phone) {
         await dispatchSms({
           brokerageId,
-          userId: seat.userId, // the presser's own line (TR2b)
+          userId: pressedByUserId, // the presser's own line (TR2b) — the staff seat that advanced the flow
           to: account.contact.phone,
           contactId: account.contact_id,
           systemSource: "credit_copilot",
@@ -493,7 +493,7 @@ async function triggerCreditFlowActions(accountId: string, stage: string, accoun
       if (account.contact.phone) {
         await dispatchSms({
           brokerageId,
-          userId: seat.userId, // the presser's own line (TR2b)
+          userId: pressedByUserId, // the presser's own line (TR2b) — the staff seat that advanced the flow
           to: account.contact.phone,
           contactId: account.contact_id,
           systemSource: "credit_copilot",

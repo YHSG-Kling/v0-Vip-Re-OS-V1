@@ -43,11 +43,11 @@ export const loadRegistrationEvent = cache(async (eventId: string, siteBrokerage
   if (assets.status !== "approved") notFound()
   const copy = (assets.approved ?? {}) as Record<string, unknown>
   const brand = await resolveEventBrand(svc, { id: ev.id, brokerage_id: ev.brokerage_id, agent_id: ev.agent_id, created_by: ev.created_by })
-  return { ev, spec, copy, brand, title: eventDisplayTitle(ev) }
+  return { ev, kind: ev.event_type, spec, copy, brand, title: eventDisplayTitle(ev) } // `kind` keeps the narrowed event kind past the return
 })
 
 export async function EventRegistrationView({ eventId, siteBrokerageId }: { eventId: string; siteBrokerageId?: string | null }) {
-  const { ev, spec, copy, brand, title } = await loadRegistrationEvent(eventId, siteBrokerageId)
+  const { ev, kind, spec, copy, brand, title } = await loadRegistrationEvent(eventId, siteBrokerageId)
   const online = isOnlineEvent(ev.event_type, ev.virtual_provider)
 
   return (
@@ -68,7 +68,7 @@ export async function EventRegistrationView({ eventId, siteBrokerageId }: { even
       }}
       brand={{ name: brand.displayName, logoUrl: brand.logoUrl, primaryColor: brand.primaryColor, website: brand.website, fairHousingLine: brand.fairHousingLine }}
       consentBrandName={brand.brokerageName}
-      questions={REGISTRATION_QUESTIONS[ev.event_type].map((q) => ({ key: q.key, prompt: q.prompt, kind: q.kind, options: q.options.map((o) => ({ value: o.value, label: o.label })) }))}
+      questions={REGISTRATION_QUESTIONS[kind].map((q) => ({ key: q.key, prompt: q.prompt, kind: q.kind, options: q.options.map((o) => ({ value: o.value, label: o.label })) }))}
     />
   )
 }

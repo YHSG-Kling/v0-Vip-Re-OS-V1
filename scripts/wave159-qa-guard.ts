@@ -688,7 +688,7 @@ async function main() {
     const drop = fn(VD, "orchestrateVoicedropSend")
     const PRESET = id("8", 1)
     const seedPreset = () => { Q.mem.tables.voicedrop_presets = [{ id: PRESET, brokerage_id: BA, name: "Check-in", tts_script: null, audio_url: "https://example.test/check-in.mp3", voice_id_override: null, is_active: true }] }
-    const dropTo = (cid: string, systemSource = "ai_isa_contact") => drop ? quiet(() => drop({ brokerageId: BA, presetId: PRESET, contactId: cid, toPhone: "+12125550123", recipientFirstName: "Nora", systemSource })) : Promise.resolve({ r: undefined, threw: "absent" })
+    const dropTo = (cid: string, systemSource = "ai_isa_contact"): Promise<any> => drop ? quiet(() => drop({ brokerageId: BA, presetId: PRESET, contactId: cid, toPhone: "+12125550123", recipientFirstName: "Nora", systemSource })) : Promise.resolve({ r: undefined, threw: "absent" })
     const gateHeld = (x: { r: any; threw: string | null }) => x.r?.success === false && x.r?.providerKey === "autonomy_gate"
     const voiceReceipts = () => viaDispatch().filter((r: Row) => r.detail?.channel === "voice_drop")
     fresh(); clearPosture(); seedPreset()
@@ -719,7 +719,7 @@ async function main() {
     // it the later gates run over the in-memory tables with the network blocked — nothing dials (no Twilio, no tenant number).
     const CG = await load("lib/voice/outbound-call-gates.ts")
     const callGates = fn(CG, "runOutboundCallGates")
-    const callTo = (cid: string, over: Record<string, unknown> = {}) => callGates
+    const callTo = (cid: string, over: Record<string, unknown> = {}): Promise<any> => callGates
       ? quiet(() => callGates({ brokerageId: BA, toNumber: "+12125550123", contactId: cid, leadId: null, initiatedBy: null, transactional: false, systemSource: "ai_isa", ...over }))
       : Promise.resolve({ r: undefined, threw: "absent" })
     const callHeld = (x: { r: any; threw: string | null }) => !x.threw && x.r?.ok === false && x.r?.blockReason === "autonomy_held"

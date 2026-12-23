@@ -400,7 +400,7 @@ async function intakeOutsideAgentOffer(svc: Svc, ctx: InboundOfferContext): Prom
     .eq("link_role", OUTSIDE_AGENT_BUYER_LINK_ROLE)
     .limit(1)
   if (linkReadErr) return { handled: false, errors: [`buyer link lookup refused: ${linkReadErr.message}`] }
-  let buyerContactId = ((links ?? []) as Array<{ contact_id: string }>)[0]?.contact_id ?? null
+  let buyerContactId: string | null = ((links ?? []) as Array<{ contact_id: string }>)[0]?.contact_id ?? null
   const named = splitPersonName(parseBuyerNameFromEmail(input.bodyText))
   // WAVE 159 DEC 23 (lane ID, owner: "correct the remaining household identity-matching defect"; §6). TOMBSTONE — what stood here
   // filed a buyer contact with NO identity decision, and reused this agent's earlier buyer on this listing by the link alone (an

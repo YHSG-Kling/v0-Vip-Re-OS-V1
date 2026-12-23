@@ -120,7 +120,7 @@ registerHooks({
   },
 })
 const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))) throw new Error(`${p} does not exist in ${ROOT}`); return import(pathToFileURL(join(ROOT, p)).href) }
-const quiet = async <T,>(f: () => Promise<T>): Promise<T> => { const s = [console.warn, console.error, console.log]; console.warn = () => {}; console.error = () => {}; console.log = () => {}; try { return await f() } finally { [console.warn, console.error, console.log] = s } }
+const quiet = async (f: () => any): Promise<any> => { const s = [console.warn, console.error, console.log]; console.warn = () => {}; console.error = () => {}; console.log = () => {}; try { return await f() } finally { [console.warn, console.error, console.log] = s } }
 const fn = (m: any, k: string) => typeof m?.[k] === "function"
 const id = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000159a1a`
 const rows = (m: MemClient, t: string): Row[] => (m.tables[t] ?? []) as Row[]

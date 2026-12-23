@@ -861,7 +861,7 @@ export async function readCallStopOrigin(
       .eq("brokerage_id", p.brokerageId)
       .eq("contact_id", p.id)
     if (supError) return unreadable("suppression list")
-    if (((sup ?? []) as Array<{ channel?: string | null }>).some((s) => PHONE_STOP_CHANNELS.has(String(s.channel ?? "").toLowerCase()))) {
+    if (((sup ?? []) as Array<{ channel?: string | null }>).some((s) => optOutListStops([s.channel ?? ""], "phone"))) {
       return { ok: true, stopped: true, origin: "person" }
     }
   }
