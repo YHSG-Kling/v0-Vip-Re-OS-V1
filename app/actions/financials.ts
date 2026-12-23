@@ -428,10 +428,8 @@ export async function exportCommissionsCSV(agentId: string) {
   // ONE refusal string for every failure — not-an-admin, no-such-agent,
   // agent-in-another-tenant. Distinct messages would make this an ID ORACLE: a
   // caller could enumerate which agent uuids exist without ever reading a row.
+  let teamLead: TeamLeadCommissionRows | null = null
   if (agentId !== ctx.agentId) {
-    if (!isFinanceAdmin(ctx.userType)) {
-      return { success: false, error: "Forbidden" }
-    }
     // MERGED ONTO THE SURVIVOR (CLAUDE.md §1, 2026-08-21). This gate is the shape
     // exportExpensesCSV was rebuilt onto, but it was missing the one thing that
     // shape needs most: supabase-js RESOLVES refusals, so `const { data }` alone
@@ -440,6 +438,7 @@ export async function exportCommissionsCSV(agentId: string) {
     // entirely the day this lookup is refused for an agent who does exist. The
     // error is now read and the gate FAILS CLOSED on it (§4). A malformed uuid
     // lands here too (22P02) rather than reaching the ledger read.
+    // (Lane MN3: the tenant check runs for every non-self caller, before the roster question below — the same one answer.)
     const { data: targetAgent, error: targetError } = await svc
       .from("agents").select("brokerage_id").eq("id", agentId).maybeSingle()
     if (targetError) {
@@ -449,14 +448,49 @@ export async function exportCommissionsCSV(agentId: string) {
     if (!targetAgent || targetAgent.brokerage_id !== ctx.brokerageId) {
       return { success: false, error: "Forbidden" }
     }
-    // WAVE 159 (lane 159F1, R2A-09 — "owners tenant wide, brokers per location"): the roster and the tenant are not a reach. An
-    // office broker exported another office's agent's commissions. The ONE rule (assertOverseesAgentWork) asks the agent's office.
-    if (!(await agentBooksInReach(svc, ctx, agentId))) {
+    if (!isFinanceAdmin(ctx.userType)) {
+      // OWNER RULING 26 (2026-12-23, verbatim): "team leads can export their teams' numbers only". A seat that LEADS a team
+      // (teams.team_lead_id — the fact, not the label, CLAUDE.md §4) and is not a books seat exports another agent's commissions
+      // ONLY for the deals credited to a team it leads, by the payout's own team-of-record resolver (teamLeadCommissionRows,
+      // below). Any other seat — an agent asking for a colleague, a lead asking for another team's agent — is refused here, with
+      // the same "Forbidden", so the answer never says whether the agent exists.
+      teamLead = await teamLeadCommissionRows(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId }, agentId, `${new Date().getFullYear()}-01-01`)
+      if (!teamLead) {
+        return { success: false, error: "Forbidden" }
+      }
+    } else if (!(await agentBooksInReach(svc, ctx, agentId))) {
+      // WAVE 159 (lane 159F1, R2A-09 — "owners tenant wide, brokers per location"): the roster and the tenant are not a reach. An
+      // office broker exported another office's agent's commissions. The ONE rule (assertOverseesAgentWork) asks the agent's office.
       return { success: false, error: "Forbidden" }
     }
   }
 
   const currentYear = new Date().getFullYear()
+
+  // The team lead's export: their teams' deals only, and never the brokerage's figure on them (§5 — no brokerage net).
+  if (teamLead) {
+    const headers = ["Transaction ID", "Close Date", "Side", "Gross Commission", "Agent Split %", "Agent Commission", "Status", "Team ID"]
+    const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0) || 0).toFixed(2)
+    const rows = teamLead.rows.map((c) => [
+      c.transaction_id ?? "", c.close_date ?? "", c.side ?? "", num(c.gross_commission), num(c.agent_split_percent), num(c.agent_commission), c.status ?? "", c.team_id,
+    ])
+    const csv = [headers, ...rows]
+      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
+      .join("\n")
+    const left = [
+      teamLead.held ? `${teamLead.held} deal${teamLead.held === 1 ? "" : "s"} left out: the team of record is held (unsettled) — a finance admin settles it at the team-membership dates first` : "",
+      teamLead.noDeal ? `${teamLead.noDeal} commission record${teamLead.noDeal === 1 ? "" : "s"} left out: no deal of this brokerage to credit to a team` : "",
+    ].filter(Boolean)
+    return {
+      success: true,
+      csv,
+      filename: `team-commissions-${currentYear}.csv`,
+      rowCount: rows.length,
+      scope: "team" as const,
+      omitted: { held: teamLead.held, noDeal: teamLead.noDeal },
+      note: `Only the deals credited to a team you lead are included.${left.length ? ` ${left.join("; ")}.` : ""}`,
+    }
+  }
 
   try {
     // Use agent_commissions which has all needed columns
@@ -508,6 +542,67 @@ export async function exportCommissionsCSV(agentId: string) {
   } catch (err: any) {
     return { success: false, error: err.message ?? "Export failed" }
   }
+}
+
+/** The team lead's half of exportCommissionsCSV (owner ruling 26). Module-private: a "use server" file's exports are endpoints. */
+type TeamLeadCommissionRows = {
+  rows: Array<{ transaction_id: string; close_date?: string | null; side?: string | null; gross_commission?: number | null; agent_split_percent?: number | null; agent_commission?: number | null; status?: string | null; team_id: string }>
+  held: number
+  noDeal: number
+}
+/**
+ * THE DEALS A TEAM LEAD MAY EXPORT (wave 159 Dec 23, lane MN3 — owner ruling 26). Asked only AFTER the session's tenant holds the
+ * agent. The teams the session leads come from the ONE led-team roster (lib/auth/lead-visibility.ts readLedTeamRoster:
+ * teams.team_lead_id = the session user, this tenant, not deleted). Each commission row's deal is credited by the payout's own
+ * resolver — lib/commission/agreement-terms.ts resolveTeamOfRecord on agreementAsOf(deal), exactly as
+ * lib/commission/settlement-ledger.ts loadSettlementGraph routes the agent's line — never by the agent's team today: an agent who
+ * moved from team A to team B shows team B's lead only the B deals. A HELD deal is left out and counted; a deal credited to
+ * another team, or to none, is left out and NOT counted (that is another team's number). Null = refuse: no team led, an agent
+ * neither on a led team now nor credited to one on any deal, or any read refused (fail closed).
+ */
+async function teamLeadCommissionRows(
+  svc: ReturnType<typeof createServiceClient>,
+  ctx: { userId: string; brokerageId: string },
+  agentId: string,
+  since: string,
+): Promise<TeamLeadCommissionRows | null> {
+  const { readLedTeamRoster } = await import("@/lib/auth/lead-visibility")
+  const roster = await readLedTeamRoster(svc as never, ctx.userId, ctx.brokerageId)
+  if (!roster.ok) { console.error("[exportCommissionsCSV] led-team roster refused:", roster.reason); return null }
+  if (roster.teamIds.length === 0) return null
+  const led = new Set(roster.teamIds)
+  const { data, error } = await svc.from("agent_commissions")
+    .select("id, close_date, gross_commission, agent_split_percent, agent_commission, side, status, transaction_id")
+    .eq("agent_id", agentId).eq("brokerage_id", ctx.brokerageId).gte("close_date", since).order("close_date", { ascending: false })
+  if (error) { console.error("[exportCommissionsCSV] team lead's commission read refused:", error.message); return null }
+  const all = (data ?? []) as Array<Omit<TeamLeadCommissionRows["rows"][number], "team_id" | "transaction_id"> & { transaction_id?: string | null }>
+  const dealIds = [...new Set(all.map((r) => r.transaction_id).filter((x): x is string => typeof x === "string" && x.length > 0))]
+  const deals = new Map<string, { close_date?: string | null; estimated_close_date?: string | null; contract_date?: string | null }>()
+  for (let i = 0; i < dealIds.length; i += 200) {
+    const { data: t, error: tErr } = await svc.from("transactions").select("id, close_date, estimated_close_date, contract_date")
+      .eq("brokerage_id", ctx.brokerageId).in("id", dealIds.slice(i, i + 200))
+    if (tErr) { console.error("[exportCommissionsCSV] team lead's deal read refused:", tErr.message); return null }
+    for (const d of (t ?? []) as Array<{ id: string; close_date?: string | null; estimated_close_date?: string | null; contract_date?: string | null }>) deals.set(d.id, d)
+  }
+  const { resolveTeamOfRecord, agreementAsOf } = await import("@/lib/commission/agreement-terms")
+  const today = new Date().toISOString().slice(0, 10)
+  const credited = new Map<string, { teamId: string | null; held: boolean }>()
+  for (const id of dealIds) {
+    const d = deals.get(id)
+    if (!d) continue
+    const tor = await resolveTeamOfRecord(svc as never, { brokerageId: ctx.brokerageId, transactionId: id, agentId }, agreementAsOf(d, today).date, null)
+    credited.set(id, { teamId: tor.hold ? null : tor.teamId, held: !!tor.hold })
+  }
+  const rows: TeamLeadCommissionRows["rows"] = []
+  let held = 0, noDeal = 0
+  for (const r of all) {
+    const c = r.transaction_id ? credited.get(r.transaction_id) : undefined
+    if (!r.transaction_id || !c) { noDeal++; continue }
+    if (c.held) { held++; continue }
+    if (c.teamId && led.has(c.teamId)) rows.push({ ...r, transaction_id: r.transaction_id, team_id: c.teamId })
+  }
+  if (!roster.agentIds.includes(agentId) && rows.length === 0) return null
+  return { rows, held, noDeal }
 }
 
 // ─── EXPORT EXPENSES AS CSV ───────────────────────────────────────────────────

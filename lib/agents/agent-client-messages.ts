@@ -559,8 +559,14 @@ export async function releaseClientMessageAsMachine(input: {
   // or failed attempts never count toward the ledger's loop stop on the person's key. Inside it the decision is still claimed on
   // that shared key (decideWithClaim — a person and the machine deciding at once produce ONE decision), which the machine takes
   // only when no person has acted on the message.
+  // THE GRANT IS PART OF THE KEY (lane MN3 — review FIX2 P1-1). A re-claim (lib/kernel/action-ledger.ts rereadWinner) rewrites
+  // status and attempts, never detail: keyed on the message alone, a release held under grant A and re-claimed after A was replaced
+  // by grant B still said grant A — so B's daily cap (machineGrantReleaseWithinCap, readMachineGrantFacts releasedToday, both
+  // filtered on detail.grant_id) never counted it, a whole backlog went out under B, and the receipts named the revoked grant. A
+  // grant is never edited in place (app/actions/command-center.ts recordMachineGrantAction mints a new id for every signing), so
+  // one key per message version per grant means the row in flight always names the grant that is actually running.
   const held: { cap: string | null; decision: string | null } = { cap: null, decision: null }
-  const releaseKey = `authority:machine_release:${input.messageId}:${decision.revision}`
+  const releaseKey = `authority:machine_release:${input.messageId}:${decision.revision}:${decision.grantId}`
   const released = await withActionLedger<{ ok: boolean; ran: boolean; status: ClientMessageResult["status"] | null }>({
     brokerageId: input.brokerageId, action: authority.MACHINE_GRANT_ACTIONS.release, actor: { type: "manager", managerKey: "ai_isa" },
     subject: { type: "agent_client_message", id: input.messageId }, idempotencyKey: releaseKey, riskClass: "COMMUNICATION",

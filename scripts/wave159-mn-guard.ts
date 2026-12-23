@@ -170,9 +170,18 @@ async function main() {
     ((a1.r?.teamOfRecord?.findings ?? []) as string[]).some((f) => f.includes(TB) && f.includes(TA)), J(a1.r?.teamOfRecord))
   // A2 — the agent's DATED roster rows: on A until the move, on B from it.
   const D2 = id()
+  // PIN MOVED (wave 159 Dec 23, lane MN3 — independent review FIX2 P1-2): the dated A row (ended at the move) beside a B row from the
+  // move day used to settle on the roster's dates alone ("the current team's rows all begin after the deal"). A roster row's start
+  // is the day it was TYPED (addTeamMember stamps today), not the day the agent joined, so the roster's dates settle nothing now:
+  // with no record the deal is held by name. The regression control below: the SAME rows with the move ON RECORD (moveSeatToTeam's
+  // team.member.move receipt, off team A on the move day) — the dated membership decides again and team A is paid.
   const a2 = await run08(teamWorld({ team_members: [dated(TA, "2026-01-01", "2026-06-30"), dated(TB, MOVED_ON, null)] }), D2, CLOSED_ON, "final")
-  check("QZ12 NEGATIVE (RED AT BASE) with no stamp, the agent's DATED membership in force on the deal's date (team A, ended at the move) decides — team A is paid, not team B",
-    !a2.threw && J(paidTo(a2.r)) === J({ team: TA, lead: AL_A, dollars: 1000 }) && a2.r?.teamOfRecord?.source === "membership_on_deal_date", J({ paid: paidTo(a2.r), tor: a2.r?.teamOfRecord, threw: a2.threw }))
+  check("QZ12 NEGATIVE (pin moved, MN3) with no stamp and NO record of the move, the roster's dates alone (team A ended at the move, team B from it) settle nothing — held by name (a row's start is the day it was typed), team B is not paid either",
+    !!a2.threw && /\[commission-engine:team-of-record\]/.test(a2.threw) && /the day it was typed/.test(a2.threw) && paidTo(a2.r) === null, J({ paid: paidTo(a2.r), threw: a2.threw }))
+  const moved: Row = { id: id(), brokerage_id: B1, action: "team.member.move", actor_type: "user", actor_user_id: UL_A, subject_type: "user", subject_id: U_AG, status: "executed", attempts: 1, idempotency_key: null, detail: { via: "qz12_guard", from_team_id: TA, to_team_id: TB }, created_at: `${MOVED_ON}T15:00:00.000Z` }
+  const a2r = await run08(teamWorld({ team_members: [dated(TA, "2026-01-01", "2026-06-30"), dated(TB, MOVED_ON, null)], agent_action_ledger: [moved] }), D2, CLOSED_ON, "final")
+  check("QZ12 NEGATIVE (the moved pin's regression control; RED AT the MN base, green on 761ff4040 and after) with no stamp, the agent's DATED membership in force on the deal's date (team A) and the move off team A ON RECORD after the deal decide — team A is paid, not team B",
+    !a2r.threw && J(paidTo(a2r.r)) === J({ team: TA, lead: AL_A, dollars: 1000 }) && a2r.r?.teamOfRecord?.source === "membership_on_deal_date", J({ paid: paidTo(a2r.r), tor: a2r.r?.teamOfRecord, threw: a2r.threw }))
   // A3 — an older calculation row (written before team_of_record existed) recorded the team-lead agreement it priced with.
   const D3 = id()
   const legacyCalc = { id: id(), brokerage_id: B1, transaction_id: D3, agent_id: AG, calculated_at: "2026-05-16T10:00:00.000Z", engine_inputs: { team_agreement: { teamId: TA, source: "live_team", asOf: CLOSED_ON } } }

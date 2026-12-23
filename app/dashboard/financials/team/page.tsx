@@ -24,6 +24,9 @@ import { ProviderConnectionCard } from "@/app/settings/accounting/provider-conne
 import { QbReconciliationCard } from "@/app/settings/accounting/qb-reconciliation-card"
 import { QbScopedExportButton } from "../components/qb-scoped-export-button"
 import { pushTeamPnlToQuickBooksAction } from "@/app/actions/accounting-sync"
+// Owner ruling 26 (2026-12-23): "team leads can export their teams' numbers only" — the server scopes each export to the deals
+// credited to a team the viewer leads (app/actions/financials.ts exportCommissionsCSV); the button only asks.
+import { ExportCSVButton } from "@/app/components/features/financial/ExportCSVButton"
 
 export const dynamic = "force-dynamic"
 
@@ -587,6 +590,7 @@ export default async function TeamFinancialsPage() {
                   <th className="text-right py-3 px-2 font-medium">Transactions YTD</th>
                   <th className="text-center py-3 px-2 font-medium">Cap Status</th>
                   <th className="text-right py-3 px-2 font-medium">Points</th>
+                  {(ledTeamId || isBrokerageBooksAdmin) && <th className="text-right py-3 px-2 font-medium">Commissions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -631,6 +635,9 @@ export default async function TeamFinancialsPage() {
                         </Badge>
                       </td>
                       <td className="py-3 px-2 text-right">{agent.gamification_points || 0}</td>
+                      {(ledTeamId || isBrokerageBooksAdmin) && (
+                        <td className="py-3 px-2 text-right"><ExportCSVButton agentId={agent.id} type="commissions" variant="ghost" /></td>
+                      )}
                     </tr>
                   )
                 })}
