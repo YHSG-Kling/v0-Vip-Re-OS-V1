@@ -129,6 +129,12 @@ export function sortBriefIntoOutcomes(brief: Pick<UserTypeBrief, "priorities" | 
   }))
 }
 
+/** PURE — the words beside a metric's figure: its `labelOne` beside exactly 1 ("1 Deal at risk", never "1 Deals at risk" — wave
+ *  159 round QZ pass 6, lane TA), else its label. */
+export function metricLabel(m: Pick<BriefMetric, "label" | "labelOne" | "value">): string {
+  return m.value === 1 && m.labelOne ? m.labelOne : m.label
+}
+
 export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
   const [isPending, startTransition] = useTransition()
   const busy = refreshing || isPending
@@ -185,6 +191,33 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
   const top = brief.priorities[0] ?? null
   const outcomes = sortBriefIntoOutcomes(brief)
   const topCtas = (top?.ctas ?? []).filter((c) => !!c.href)
+  // The next best action answers "What matters today" when that is its question: it is drawn INSIDE that section, once, instead
+  // of above the five questions with a dashed "— your next best action, above." row repeating it under the first one (wave 159
+  // round QZ pass 6, lane TA — the review, agent home: the appraisal read as the next best action, then again under "What
+  // matters today"). The five questions all stay; under any other question the top item is still named, not repeated.
+  const topInToday = !!top && (outcomes.find((s) => s.lens === "today")?.priorities.includes(top) ?? false)
+  const hero = top ? (
+    <article aria-labelledby="focus-next-best-action" data-next-best-action className={`rounded-panel border border-border border-l-4 ${SEVERITY_CONFIG[top.severity].edge} bg-card p-4`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">Next best action</span>
+        <span className={`text-xs font-semibold ${SEVERITY_CONFIG[top.severity].color}`}>{SEVERITY_CONFIG[top.severity].label}</span>
+      </div>
+      <h3 id="focus-next-best-action" className="mt-2 text-base font-semibold text-foreground">{top.title}</h3>
+      {top.body && <p className="mt-1 text-sm text-muted-foreground">{top.body}</p>}
+      {managerName(top.manager) && (
+        <p className="mt-2 text-xs text-muted-foreground">Assigned manager: <span className="font-medium text-foreground">{managerName(top.manager)}</span></p>
+      )}
+      {topCtas.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {topCtas.map((cta, i) => (
+            <Button key={i} asChild size="sm" variant={i === 0 ? "default" : "outline"} className="min-h-touch">
+              <Link href={cta.href!}>{cta.label}</Link>
+            </Button>
+          ))}
+        </div>
+      )}
+    </article>
+  ) : null
 
   return (
     <Card className="rounded-panel border-border bg-card shadow-panel">
@@ -251,29 +284,9 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
         )}
       </CardHeader>
       <CardContent className="space-y-4">
-        {/* NEXT BEST ACTION — the brief's first priority: what, why, who owns it, how urgent, and the one-click path. */}
-        {top && (
-          <article aria-labelledby="focus-next-best-action" data-next-best-action className={`rounded-panel border border-border border-l-4 ${SEVERITY_CONFIG[top.severity].edge} bg-card p-4`}>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">Next best action</span>
-              <span className={`text-xs font-semibold ${SEVERITY_CONFIG[top.severity].color}`}>{SEVERITY_CONFIG[top.severity].label}</span>
-            </div>
-            <h3 id="focus-next-best-action" className="mt-2 text-base font-semibold text-foreground">{top.title}</h3>
-            {top.body && <p className="mt-1 text-sm text-muted-foreground">{top.body}</p>}
-            {managerName(top.manager) && (
-              <p className="mt-2 text-xs text-muted-foreground">Assigned manager: <span className="font-medium text-foreground">{managerName(top.manager)}</span></p>
-            )}
-            {topCtas.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {topCtas.map((cta, i) => (
-                  <Button key={i} asChild size="sm" variant={i === 0 ? "default" : "outline"} className="min-h-touch">
-                    <Link href={cta.href!}>{cta.label}</Link>
-                  </Button>
-                ))}
-              </div>
-            )}
-          </article>
-        )}
+        {/* NEXT BEST ACTION — the brief's first priority: what, why, who owns it, how urgent, and the one-click path. Above the
+            questions unless it answers "What matters today", where it is drawn instead (topInToday). */}
+        {!topInToday && hero}
 
         {/* The five outcome questions — every one answered, in the same order on every home dashboard; a brief with nothing
             under any of them says so once instead of five times (OUTCOME_LENSES_QUIET). */}
@@ -292,15 +305,17 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
                   {section.metrics.map((m) => (
                     <li key={m.label} className="text-sm">
                       {m.href ? <Link href={m.href} className="inline-flex min-h-touch items-center font-semibold text-foreground underline-offset-2 hover:underline">{m.value}</Link> : <span className="font-semibold text-foreground">{m.value}</span>}{" "}
-                      <span className="text-muted-foreground">{m.label}</span>
+                      <span className="text-muted-foreground">{metricLabel(m)}</span>
                     </li>
                   ))}
                 </ul>
               )}
               {section.priorities.map((p) => {
                 const cfg = SEVERITY_CONFIG[p.severity]
-                // The next best action is already shown in full above — here it is named, not repeated.
+                // The next best action: drawn here in full when this is its question; under any other it is shown in full above,
+                // and here it is named, not repeated.
                 if (p === top) {
+                  if (topInToday) return <div key={p.id}>{hero}</div>
                   return (
                     <p key={p.id} className="rounded-xl border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
                       <span className="font-medium text-foreground">{p.title}</span> — your next best action, above.
@@ -339,12 +354,14 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
                           if (linkCtas.length === 0) return null
                           return (
                             <div className="flex flex-wrap gap-1.5 mt-2">
+                              {/* Every CTA under a question is secondary: the card has ONE primary, the next best action's own
+                                  ("Complete task" and "Review them" had the same weight — wave 159 round QZ pass 6, lane TA). */}
                               {linkCtas.map((cta, ctaIdx) => (
                                 <Button
                                   key={ctaIdx}
                                   asChild
                                   size="sm"
-                                  variant={ctaIdx === 0 ? "default" : "outline"}
+                                  variant="outline"
                                   className="min-h-touch text-xs"
                                 >
                                   <Link href={cta.href!}>{cta.label}</Link>
@@ -371,7 +388,7 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
                 const inner = (
                   <div className="text-center">
                     <div className="text-lg font-semibold tabular-nums text-foreground">{m.value}</div>
-                    <div className="text-xs text-muted-foreground">{m.label}</div>
+                    <div className="text-xs text-muted-foreground">{metricLabel(m)}</div>
                   </div>
                 )
                 return m.href ? (

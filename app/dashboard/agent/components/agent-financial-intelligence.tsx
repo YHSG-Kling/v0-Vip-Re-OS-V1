@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { DollarSign, TrendingUp, TrendingDown } from "lucide-react"
 import { usd } from "@/lib/format/money"
+import { formatCalendarMonthDay, calendarDaysUntil } from "@/lib/format/dates"
 
 /** One of the agent's own commission records awaiting payout (the kernel commission queue, own reach only). */
 interface AwaitingPayout {
@@ -78,7 +79,9 @@ export function AgentFinancialIntelligence({
   const payoutRows = awaitingPayout.filter((c) => c.status === "pending" || c.status === "approved")
   const payoutTotal = payoutRows.reduce((s, c) => s + (Number(c.agentCommission) || 0), 0)
 
-  const getDaysUntil = (dateStr: string) => Math.ceil((new Date(dateStr).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+  // A close date is a CALENDAR date (transactions.estimated_close_date): it is printed and counted as the date it is, never as
+  // UTC midnight in the browser's zone ("Jan 6" here beside the brief's "set to close Jan 7" — wave 159 round QZ pass 6, lane TA).
+  const soonestDays = soonestClose?.closeDate ? calendarDaysUntil(soonestClose.closeDate) : null
 
   if (loading) {
     return (
@@ -161,7 +164,7 @@ export function AgentFinancialIntelligence({
                 <div className="min-w-0 flex-1 truncate">{deal.address || "Deal"}</div>
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="text-xs text-muted-foreground">
-                    {deal.closeDate ? new Date(deal.closeDate).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "—"}
+                    {formatCalendarMonthDay(deal.closeDate) ?? "—"}
                   </span>
                   <span className="font-medium">{deal.figure ? usd(deal.figure.amount) : "—"}</span>
                   {deal.id && (
@@ -195,10 +198,10 @@ export function AgentFinancialIntelligence({
           </div>
         )}
 
-        {soonestClose && soonestClose.closeDate && (
+        {soonestClose && soonestDays !== null && (
           <div className="p-3 bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900 rounded-lg">
             <p className="text-sm text-blue-800 dark:text-blue-200">
-              Soonest expected closing: {soonestClose.address ?? "a deal in escrow"} · {Math.max(0, getDaysUntil(soonestClose.closeDate))} days
+              Soonest expected closing: {soonestClose.address ?? "a deal in escrow"} · {formatCalendarMonthDay(soonestClose.closeDate)} · {soonestDays === 0 ? "today" : soonestDays < 0 ? `${-soonestDays} ${soonestDays === -1 ? "day" : "days"} past that date` : `${soonestDays} ${soonestDays === 1 ? "day" : "days"}`}
               {soonestClose.figure ? ` · est. ${usd(soonestClose.figure.amount)}` : ""}
             </p>
           </div>

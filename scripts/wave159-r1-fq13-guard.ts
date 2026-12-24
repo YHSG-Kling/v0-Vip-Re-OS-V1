@@ -366,10 +366,12 @@ async function main() {
     const metric = (b: any, label: string) => (b?.metrics ?? []).find((m: any) => m.label === label)?.value
     check("R10 POSITIVE CONTROL with nothing overdue and a healthy deal, the stuck question says nothing is stuck (the finder sees the sentence)",
       /Nothing in today's brief is reported as stuck or overdue/.test(goodStuck), goodStuck)
-    check("R10 NEGATIVE with 1 task overdue the stuck question shows \"1 Tasks overdue\" — never \"Nothing … stuck or overdue\" beside it",
-      /1 Tasks overdue/.test(badStuck) && !/Nothing in today's brief is reported as stuck or overdue/.test(badStuck), { stuck: badStuck, metrics: bad?.metrics })
-    check("R10 NEGATIVE a deal in escrow at health 67 is counted: \"Deals at risk\" is 1 (the ring's \"At Risk\" band) — never 0 from the AI briefing's own list",
-      metric(bad, "Deals at risk") === 1 && /1 Deals at risk/.test(badStuck) && metric(good, "Deals at risk") === 0, { bad: metric(bad, "Deals at risk"), good: metric(good, "Deals at risk") })
+    // PIN MOVED (wave 159 round QZ pass 6, lane TA): a count of 1 takes the singular ("1 Task overdue", "1 Deal at risk" — it read
+    // "1 Deals at risk"). Same rule: the count is shown beside the stuck question, never "nothing stuck" next to it.
+    check("R10 NEGATIVE with 1 task overdue the stuck question shows \"1 Task overdue\" — never \"Nothing … stuck or overdue\" beside it",
+      /1 Task overdue/.test(badStuck) && !/Nothing in today's brief is reported as stuck or overdue/.test(badStuck), { stuck: badStuck, metrics: bad?.metrics })
+    check("R10 NEGATIVE a deal in escrow at health 67 is counted: \"Deals at risk\" is 1 (the ring's \"At Risk\" band, shown \"1 Deal at risk\") — never 0 from the AI briefing's own list",
+      metric(bad, "Deals at risk") === 1 && /1 Deal at risk/.test(badStuck) && metric(good, "Deals at risk") === 0, { bad: metric(bad, "Deals at risk"), good: metric(good, "Deals at risk") })
     const BAND = await load("lib/transactions/transaction-status.ts") // the band was folded here from lib/transactions/deal-health-band.ts (wave 159 round QZ)
     check("R10 POSITIVE the one band: 67 at risk, 45 critical, 85 healthy, no score unknown (never counted)",
       fn(BAND, "dealHealthBand") ? BAND.dealHealthBand(67) === "at_risk" && BAND.dealHealthBand(45) === "critical" && BAND.dealHealthBand(85) === "healthy" && BAND.dealHealthBand(null) === "unknown" && BAND.dealNeedsAttention(null) === false : false, absent("dealHealthBand"))

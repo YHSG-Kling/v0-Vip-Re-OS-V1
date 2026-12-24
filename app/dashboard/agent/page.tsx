@@ -832,6 +832,15 @@ export default function AgentDashboard() {
                 <div className="h-16 flex items-center justify-center text-sm text-muted-foreground">
                   Building your daily action plan…
                 </div>
+              ) : gameplan && !(gameplan.people_to_call?.length > 0) && !(gameplan.deals_to_protect?.length > 0) && !(gameplan.content_to_post?.length > 0) && !gameplan.ai_summary && nextActions.length === 0 ? (
+                // AN EMPTY GAMEPLAN SAYS SO, with the first step (wave 159 round QZ pass 6, lane TA — the review, empty agent home: a
+                // blank card holding only the footnote "The lists here are read directly from your deals and contacts").
+                <div className="space-y-2" data-gameplan-empty="">
+                  <p className="text-sm text-foreground">Nothing on today&apos;s gameplan yet. Add a contact or a deal and it appears here.</p>
+                  <Button asChild size="sm" variant="outline" className="min-h-touch">
+                    <Link href="/crm/contacts/new">Add a contact</Link>
+                  </Button>
+                </div>
               ) : gameplan && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {gameplan.people_to_call?.length > 0 && (
@@ -937,7 +946,9 @@ export default function AgentDashboard() {
                   )}
                   {gameplan.content_to_post?.length > 0 && (
                     <div>
-                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Post Today</p>
+                      {/* What these ARE (approved video scripts — app/actions/copilot.ts content_to_post), not only when: "Post Today: Meet
+                          Jordan Reyes, Coastline Collective" did not say it was a script (wave 159 round QZ pass 6, lane TA). */}
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">{gameplan.content_to_post.length === 1 ? "Script ready to post" : "Scripts ready to post"}</p>
                       <ul className="space-y-1">
                         {gameplan.content_to_post.slice(0, 3).map((c: any, i: number) => (
                           <li key={i} className="text-sm text-foreground flex items-center gap-1.5">
@@ -1113,8 +1124,12 @@ export default function AgentDashboard() {
             app/actions/ai-predictions.ts. Hidden when empty. */}
         {aiInsights.length > 0 && <AiInsightsFeedCard insights={aiInsights} />}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-6 min-w-0">
+        {/* ONE balanced flow of cards (wave 159 round QZ pass 6, lane TA — the review at 1280/1440: the narrow right column ended
+            far above the wide left one and left a large blank area; three earlier passes moved single cards between the two
+            columns, and the balance broke again with the next fixture). The cards now fill two columns from lg, the browser
+            balancing their heights (the compliance page's pattern, app/dashboard/compliance/page.tsx); one column below lg, in
+            this order. A card that has nothing to show renders nothing, so it leaves no gap. */}
+        <div className="columns-1 gap-6 lg:columns-2 [&>*]:mb-6 [&>*]:break-inside-avoid [&>*]:min-w-0" data-agent-home-flow="">
             <AgentNextBestActions
               briefingActions={briefing?.top_priority_actions || []}
               dealsAtRisk={briefing?.deals_at_risk || []}
@@ -1148,8 +1163,6 @@ export default function AgentDashboard() {
             {/* In the wide column (wave 159 round QZ, fix lane FQ1): beside the deals it left 250–350px of blank left column at
                 1280/1440 while the narrow column ran long, and in the narrow column its rows wrapped onto three lines. */}
             <AgentSystemReadiness />
-          </div>
-          <div className="space-y-6 min-w-0">
             <AgentSuperpowersPanel
               agentId={agentId}
               brokerageId={brokerageId}
@@ -1223,8 +1236,6 @@ export default function AgentDashboard() {
                 </Link>
               </CardContent>
             </Card>
-
-          </div>
         </div>
 
         {/* Tenant→platform NPS — renders only when the quarter-eligibility rule says so (app/actions/nps.ts); dismiss hides

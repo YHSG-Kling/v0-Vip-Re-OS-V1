@@ -257,6 +257,25 @@ export function formatCalendarDateLong(dateOnly: string): string {
   return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12)).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })
 }
 
+/** `"YYYY-MM-DD"` (a date column — a deal's `estimated_close_date`) → `"Jan 7"`, the calendar date it is in every zone (anchored
+ *  at UTC noon, as formatCalendarDateLong). The agent home printed `new Date("2027-01-07").toLocaleDateString(...)` — UTC
+ *  midnight, so "Jan 6" in every US zone — under "Deals in escrow", while the brief beside it said "set to close Jan 7" (wave 159
+ *  round QZ pass 6, lane TA). Null when the value is not a calendar date. */
+export function formatCalendarMonthDay(dateOnly: string | null | undefined): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateOnly ?? ""))
+  if (!m) return null
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+}
+
+/** Whole CALENDAR days from `now`'s local date to a `"YYYY-MM-DD"` date (negative once it has passed); null when the value is not
+ *  a calendar date. It counts dates, not 24-hour spans from UTC midnight, so the count and formatCalendarMonthDay name the same
+ *  day ("Jan 7 · 14 days" seen on Dec 24 at any hour). */
+export function calendarDaysUntil(dateOnly: string | null | undefined, now: Date = new Date()): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateOnly ?? ""))
+  if (!m) return null
+  return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86_400_000)
+}
+
 /** The zone's short name for a US reader ("EST", "PDT") on that calendar day, or null for a missing / unreadable zone. */
 function zoneShortName(timeZone: string | null | undefined, dateOnly: string): string | null {
   if (!timeZone) return null

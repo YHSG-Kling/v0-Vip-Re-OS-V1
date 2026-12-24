@@ -495,15 +495,21 @@ async function main() {
     const two = nba({ briefingActions: [{ priority: "high", action: TASK, entity_id: T(3) }, { priority: "high", action: TASK, entity_id: T(1) }] })
     check("I1 POSITIVE CONTROL: the same task on two DIFFERENT deals stays twice", occurrences(two, TASK) === 2, two.slice(0, 300))
     const stated = nba({ briefingActions: [{ priority: "high", action: TASK, entity_id: T(3) }], actionPlans: [{ id: "p1", title: TASK, contact_id: null }], excludeTitles: [TASK] })
-    check("I1 what Today's focus already states is left out here, and the card points up to it", occurrences(stated, TASK) === 0 && /Today's focus above/.test(stated), stated.slice(0, 300))
+    // PIN MOVED (wave 159 round QZ pass 6, lane TA): with everything it held already stated in Today's focus the card is not
+    // drawn at all (owner: "if there is nothing new, then dont show those sections"), so it no longer points up. Same rule: what
+    // Today's focus states is never said here again.
+    check("I1 what Today's focus already states is left out here — and with nothing left the card is not drawn", occurrences(stated, TASK) === 0 && stated === "", stated.slice(0, 300))
     const newBook = nba({ bookSize: { contacts: 0, activeDeals: 0 } })
     check("I2 an account with no contacts: \"No contacts yet.\" and \"Add your first contact\" — never \"Great work today\"",
       /No contacts yet\./.test(newBook) && /Add your first contact/.test(newBook) && !/Great work/i.test(newBook), newBook)
     const clear = nba({ bookSize: { contacts: 4, activeDeals: 1 } })
-    check("I2 a real book with nothing waiting says so plainly (not \"No contacts yet\", not a celebration)",
+    check("I2 a real book with nothing waiting draws no card (not \"No contacts yet\", not a celebration)",
       // Sentence updated by wave 159 round QZ fix lane FQ1 (same assertion): the card reads only today's brief, so it says nothing
       // from the BRIEF is waiting — it said "Nothing is waiting on you" above a full Action Queue.
-      /Nothing from today's brief is waiting on you right now/.test(clear) && !/No contacts yet/.test(clear) && !/Great work/i.test(clear), clear)
+      // PIN MOVED (wave 159 round QZ pass 6, lane TA): an empty "Next Best Actions" card under Today's focus and the Action Queue
+      // said there was nothing more — it is no longer drawn. The rule (never a celebration, never "No contacts yet" for a real
+      // book) holds on what is left: nothing.
+      clear === "" && !/No contacts yet/.test(clear) && !/Great work/i.test(clear), clear)
   } else check("I1 Next Best Actions renders", false, NBA.__err)
   const nbaTag = /<AgentNextBestActions[\s\S]*?\/>/.exec(PAGE)?.[0] ?? ""
   check("I3 the page hands Next Best Actions the brief's titles (excludeTitles) and the book size (bookSize)", /excludeTitles=/.test(nbaTag) && /bookSize=/.test(nbaTag), nbaTag.slice(0, 200))
@@ -539,7 +545,9 @@ async function main() {
   const SUPER = code("app/dashboard/agent/components/agent-superpowers-panel.tsx")
   check("J2 the Superpowers campaign buttons wrap and go full width on a phone; no Button nested inside a Link", /<Button asChild variant="outline" size="sm" className="w-full sm:w-auto">/.test(SUPER) && !/<Link[^>]*>\s*<Button/.test(SUPER))
   check("J3 the income forecast header wraps (flex-wrap) and its three columns stack below 400 px", /flex flex-wrap items-center justify-between gap-2/.test(INC) && /grid-cols-1[^"]*min-\[400px\]:grid-cols-3/.test(INC))
-  check("J4 the agent page's two columns can shrink (min-w-0) so the left column is not squeezed", /lg:col-span-2 space-y-6 min-w-0/.test(PAGE) && /<div className="space-y-6 min-w-0">/.test(PAGE))
+  // PIN MOVED (wave 159 round QZ pass 6, lane TA): the two fixed columns became ONE balanced two-column flow (the right column
+  // ended far above the left one at 1280/1440). Same rule: every card in it can shrink (min-w-0), so none is squeezed.
+  check("J4 the agent page's cards can shrink (min-w-0) so none is squeezed", /data-agent-home-flow/.test(PAGE) && /lg:columns-2[^"]*\[&>\*\]:min-w-0/.test(PAGE))
   const COACH = code("app/dashboard/coaching/coaching-dashboard-client.tsx")
   // PIN MOVED (wave 159 round QZ, lane FQ6): the lg-only 600/300 px boxes clipped the third suggestion, a "Mark done" and the second
   // buyer playbook at 1280/1440 (reviewer S1), so they are gone at every width. The rule is the same and now holds everywhere: no

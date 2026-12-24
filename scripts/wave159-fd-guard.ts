@@ -202,7 +202,7 @@ async function main() {
   })
   await t("A2 POSITIVE · the card's number IS step 04's: the Command Center feeds decisionsEmptyLine from flow step '04' (the same filter the stage chip counts), and the old fixed sentence is gone (stripped source)", () => {
     const c = code(CCC)
-    return [/const awaitingShown = flow\.find\(\(f\) => f\.n === "04"\)\?\.count \?\? 0/.test(c) && /\{decisionsEmptyLine\(awaitingShown\)\}/.test(c) && /n: "04"[^\n]*lifecycle\.stage === "awaiting_approval"/.test(c) && !/Nothing here is waiting on a decision/.test(c), "wiring"]
+    return [/const awaitingShown = flow\.find\(\(f\) => f\.n === "04"\)\?\.count \?\? 0/.test(c) && /\{decisionsEmptyLine\(awaitingShown(?:\)|, )/.test(c) /* PIN MOVED (wave 159 round QZ pass 6, lane TA): the card also hands in how many of those pieces are the viewer's own (its approval queue) — the count is still step 04's */ && /n: "04"[^\n]*lifecycle\.stage === "awaiting_approval"/.test(c) && !/Nothing here is waiting on a decision/.test(c), "wiring"]
   })
   check("[control] the legacy-counter finder sees the old tiles in a specimen (Pending Approval, Total Assets, the second source's fields, the launch block)",
     legacyCounters(`const p = dashboard.assetsByApproval.pending; const t = dashboard.totalAssets; <p className="text-sm text-muted-foreground">Pending Approval</p><h3>Your studio is ready for launch</h3>`).length >= 4
