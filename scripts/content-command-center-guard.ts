@@ -548,7 +548,11 @@ function uiSection() {
   const comp = stripComments(src("app/dashboard/marketing/studio/components/content-command-center.tsx"))
   const compCode = blankStrings(comp)
   check("the workspace reads through getContentCommandCenter and acts through the ONE door route", /getContentCommandCenter\(\{/.test(comp) && /const CONTENT_COMMAND_DOOR = "\/api\/marketing\/content-command"/.test(comp) && /fetch\(CONTENT_COMMAND_DOOR, \{[\s\S]{0,160}JSON\.stringify\(\{ sourceType: row\.sourceType, sourceId: row\.sourceId, action: kind/.test(comp))
-  check("the component writes nothing itself (no .from(, one fetch — to the door — and no other server action)", !/\.from\(/.test(compCode) && (compCode.match(/fetch\(/g) ?? []).length === 1 && (comp.match(/from "@\/(app\/actions|lib)\/[^"]+"/g) ?? []).every((m) => /campaign-registry|content-catalog/.test(m)))
+  // PIN MOVED (wave 159 round QZ pass 6, lane TA): the card also READS the viewer's own approval queue — one bare GET of
+  // /api/approvals/pending (no init: no method, no body), the read behind every "waiting for your approval". Same rule: the only
+  // fetch that can write is the one to the door; any other fetch, or a second read, fails.
+  const queueReads = (comp.match(/fetch\("\/api\/approvals\/pending"\)/g) ?? []).length
+  check("the component writes nothing itself (no .from(, one writing fetch — to the door — at most one bare read of the approval queue, and no other server action)", !/\.from\(/.test(compCode) && (compCode.match(/fetch\(/g) ?? []).length - queueReads === 1 && queueReads <= 1 && (comp.match(/from "@\/(app\/actions|lib)\/[^"]+"/g) ?? []).every((m) => /campaign-registry|content-catalog/.test(m)))
   check("its only content-catalog import is type-only (no server module in the client bundle)", /import type \{[^}]*\} from "@\/lib\/marketing\/content-catalog"/.test(comp) && !/^import \{[^}]*\} from "@\/lib\/marketing\/content-catalog"/m.test(comp))
   const decorative = (code: string) => (code.match(/<Button[^>]*onClick=\{\(\) => \{?\s*\}?\}/g) ?? []).length + (code.match(/<Button(?![^>]*onClick)[^>]*>/g) ?? []).length
   check("no decorative button: every Button has a handler that does work", decorative(comp) === 0, String(decorative(comp)))

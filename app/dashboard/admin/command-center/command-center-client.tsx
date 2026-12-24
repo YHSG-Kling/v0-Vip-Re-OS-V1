@@ -135,6 +135,13 @@ export function CommandCenterClient({
   // through DecisionQueueContext, so its "Pending approvals" count falls the moment the rail resolves an item.
   const queue = useContext(DecisionQueueContext)
   const summary = queue?.live ? { ...data.summary, pendingApprovals: queue.actions.length } : data.summary
+  // WHOSE approvals these are (wave 159 round QZ pass 6, lane TA — the review, team lead: "the approvals waiting on you" above
+  // "1 Pending approvals" on a screen that also said "Waiting on you: 0" and "Not yours to decide"). A rail that is not this
+  // seat's to decide (queue.live false: a review seat, or platform staff) counts what waits on someone else, in the rail's own
+  // words ("Waiting on someone else", "Waiting in tenants"); with no rail mounted the header is unchanged.
+  const othersDecide = !!queue && !queue.live
+  const pendingLabel = othersDecide ? (scope === "platform" ? "Waiting in tenants" : "Waiting on someone else") : "Pending approvals"
+  const approvalsWhose = othersDecide ? (scope === "platform" ? "the approvals waiting in tenants" : "the approvals waiting on someone else") : "the approvals waiting on you"
   const onDuty = managersOnDuty({ breakdown: data.managerBreakdown, sessions: data.sessions })
   // The ledger's own per-manager count for the SAME window (lib/kernel/exceptions-first.ts handledAutomatically.buckets) — what
   // each standup card says it did; only when the count itself is known.
@@ -161,7 +168,7 @@ export function CommandCenterClient({
           {/* WAVE 159 (159K1): the page's one h1 is the "What needs you right now" heading above (exceptions-first-panel). */}
           <h2 className={CC_H2}>Managers and approvals</h2>
           <p className="text-sm text-muted-foreground">
-            {`${scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — the AI managers' live work and the approvals waiting on you`}
+            {`${scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — the AI managers' live work and ${approvalsWhose}`}
           </p>
           <a href="/dashboard/admin/compliance-ledger" className="mt-1 inline-flex min-h-touch items-center text-sm text-primary underline underline-offset-2">
             Compliance ledger: every message that went out, and why
@@ -173,11 +180,13 @@ export function CommandCenterClient({
       </header>
 
       {/* Summary — the tiles count the ONE roster the "Managers on duty" section lists (managersOnDuty, lane FA). */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      {/* Five tiles: at two to a row the fifth spans the row instead of sitting alone beside a blank cell (wave 159 round QZ pass
+          6, lane TA — the review at 390: "SLA breached" orphaned on its own row). */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 [&>*:last-child:nth-child(odd)]:col-span-2 md:[&>*:last-child:nth-child(odd)]:col-span-1">
         <Stat label={onDuty.length === 1 ? "Manager on duty" : "Managers on duty"} value={onDuty.length} accent="text-vip-ink" hint="With work waiting or a live session" />
         <Stat label="Running now" value={summary.activeSessions} accent="text-green-700" hint={`${pluralize(summary.idleSessions, "idle session")}`} />
         <Stat label="Errored" value={summary.erroredSessions} accent="text-red-700" hint="Sessions that stopped on an error" />
-        <Stat label="Pending approvals" value={summary.pendingApprovals} accent="text-blue-700" />
+        <Stat label={pendingLabel} value={summary.pendingApprovals} accent="text-blue-700" />
         <Stat label="SLA breached" value={summary.breachedApprovals} accent={summary.breachedApprovals > 0 ? "text-red-700" : "text-slate-500"} />
       </div>
 
@@ -1564,7 +1573,7 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
                   <li key={m.label} className="flex items-center justify-between gap-3 py-2"><span className="text-foreground">{m.label}</span><span className="tabular-nums text-foreground">{m.count}</span></li>
                 ))}
               </ul>
-              {!platform ? <p className="mt-4 text-sm leading-relaxed text-muted-foreground">The drafts stay with the people who decide them, so none is sent to your screen. Each one opens from its own page, with its reason, for a broker or the brokerage owner.</p> : null}
+              {!platform ? <p className="mt-4 text-sm leading-relaxed text-muted-foreground">A broker or the brokerage owner reviews and decides these, so their drafts are not sent to your screen.</p> : null}
             </>
           ) : platform ? <p className="mt-4 text-sm text-muted-foreground">No tenant has a decision waiting.</p> : (
             <div className="rounded-2xl border border-dashed border-border bg-background px-5 py-6">

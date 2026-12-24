@@ -48,6 +48,9 @@ export interface BriefMetric {
   /** "value" = a measured outcome the work produced (shown under "What value it generated"); otherwise a plain KPI. */
   lens?: OutcomeLens
   label: string
+  /** The label beside a count of exactly 1 ("1 Deal at risk", never "1 Deals at risk" — wave 159 round QZ pass 6, lane TA).
+   *  `label` stays the metric's name (callers find a metric by it); only the words printed beside the figure change. */
+  labelOne?: string
   value: string | number
   trend?: "up" | "down" | "flat"
   /** Optional click-through to drilldown */

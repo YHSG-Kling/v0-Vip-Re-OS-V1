@@ -306,6 +306,10 @@ export interface UnifiedApprovalItem {
     /** A plain-text review note that is not the guardian's JSON. */
     note: string | null
   }
+  /** A legacy approval_items row: the id of the record it stands for (approval_items.item_id — a video script, a post), so a
+   *  surface that lists that record can find it in this queue (the studio's "waiting for your approval", wave 159 round QZ
+   *  pass 6, lane TA). A prefixed id already carries its record's id after the colon. Unset on every other source. */
+  linkedId?: string | null
   /** Offer-decision metadata (section='deals' only) — powers the /approvals
    *  counter dialog prefill. */
   deal?: {
@@ -743,6 +747,7 @@ export async function aggregatePendingApprovals(
     const flagged = review.violations.length > 0
     items.push({
       id: String(row.id), // bare uuid — no prefix
+      linkedId: row.item_id ? String(row.item_id) : null,
       type: "legacy",
       agent_id: (row.agent_id as string | null) ?? null,
       status: String(row.status ?? "pending"),

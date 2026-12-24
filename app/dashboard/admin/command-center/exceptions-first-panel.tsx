@@ -399,7 +399,12 @@ export interface ExceptionsFirstPanelProps {
 }
 
 /** A suggested next step for an empty hero — words and a link, never a decision. */
-export interface HeroSuggestion { title: string; why: string; href: string; label: string }
+export interface HeroSuggestion {
+  title: string; why: string; href: string; label: string
+  /** The step itself, when this seat has the page for it ("Plan a coaching session" — the seat's own coaching link). Drawn as the
+   *  hero's primary when nothing ranked is this seat's to decide; `href` / `label` then follow as the secondary link. */
+  action?: { href: string; label: string } | null
+}
 
 /** PURE — an area's label inside a sentence: the first letter lowered unless the word is an acronym ("OS health incidents",
  *  never "oS health incidents" — wave 159 round QZ, lane FR-A). */
@@ -449,6 +454,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
   const waitingOnOthers = needsYouCount(exceptions.filter((x) => others.has(x.key)))
   const waitingSentence = waitingOnOthers === 0 ? "" : ` ${waitingOnOthers.toLocaleString("en-US")} ${waitingOnOthers === 1 ? "item waits" : "items wait"} on someone else's decision.`
   const top = exceptions[0] ?? null
+  // Every ranked item waits on someone else's decision (the rail's verdict, handed in as notYours) — none is this seat's.
+  const onlyOthersDecide = !!view && exceptions.length > 0 && needsYou === 0 && waitingOnOthers > 0
   const money = exceptions.filter((x) => x.exposureCents !== null)
   const moneyCents = money.reduce((s, x) => s + (x.exposureCents ?? 0), 0)
   const oldest = exceptions.map((x) => x.oldestAt).filter((x): x is string => !!x).sort()[0] ?? null
@@ -543,8 +550,30 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           your decisions, then the numbers. Every card is its own formatting context (flow-root, a container, or overflow
           hidden) so it narrows beside the rail rather than running under it. */}
       <div className={rail ? "flex flex-col gap-6 xl:flow-root xl:space-y-6" : "flex flex-col gap-6"} data-work-column="">
-          {/* Next best action — the one thing to do first, on the page's one dark surface. */}
-          {top ? (
+          {/* NOTHING RANKED IS THIS SEAT'S TO DECIDE (wave 159 round QZ pass 6, lane TA — the review, team lead: the page's largest
+              block was an item the lead cannot act on, "Waiting on someone else", and "Your agents" / "Plan a coaching session" sat
+              several screens down). The hero leads with what IS theirs — the agent who most needs a hand, from the same suggestion
+              an empty hero offers — and the item waiting on someone else is named in one line that points to its row in
+              "Everything that needs a person". Only when the rail's verdict was given (notYours) and there is a suggestion; every
+              other case is unchanged. */}
+          {onlyOthersDecide && top && suggestion ? (
+            <article aria-labelledby="next-best-action" className="relative isolate overflow-hidden rounded-panel border border-vip-champagne/60 bg-card p-6 shadow-panel sm:p-8" data-hero="others-decide">
+              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">Nothing here is yours to decide</p>
+              <h2 id="next-best-action" className="mt-3 font-display text-heading font-normal text-vip-ink">{suggestion.title.charAt(0).toUpperCase() + suggestion.title.slice(1)}</h2>
+              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{suggestion.why}</p>
+              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
+                <a href={suggestion.action?.href ?? suggestion.href} className={`inline-flex min-h-touch items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground ${FOCUS_RING}`}>{suggestion.action?.label ?? suggestion.label}<span aria-hidden="true">→</span></a>
+                {suggestion.action ? (
+                  <a href={suggestion.href} className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{suggestion.label}</a>
+                ) : null}
+              </div>
+              <p className="mt-5 max-w-2xl border-t border-border pt-4 text-sm text-muted-foreground" data-waiting-on-others="">
+                <span className="font-medium text-foreground">Waiting on someone else:</span> {plainOr(top.title, EXCEPTION_CATEGORIES[top.category].label)}
+                {waitingOnOthers > Math.max(1, top.count) ? ` and ${pluralize(waitingOnOthers - Math.max(1, top.count), "more item")}` : ""}.{" "}
+                <a href="#decisions-heading" className={`font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Follow it below</a>
+              </p>
+            </article>
+          ) : top ? (
             <article aria-labelledby="next-best-action" className="@container relative isolate overflow-hidden rounded-panel bg-vip-midnight text-vip-porcelain shadow-lift">
               <div aria-hidden="true" className="absolute inset-0 -z-20 bg-[radial-gradient(130%_120%_at_100%_0%,var(--vip-marine)_0%,var(--vip-midnight)_58%)]" />
               <FocusRings />
