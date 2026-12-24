@@ -17,6 +17,11 @@ import {
   AlertTriangle,
   Sparkles,
 } from "lucide-react"
+import type { QuietRow } from "@/app/components/shared/role-gate-notice"
+
+const QUIET_KEY = "conversions"
+/** None this week: the agent home's strip row (wave 159 round QZ pass 7, lane UA — a whole card held an empty person icon). */
+const QUIET_ROW: QuietRow = { title: "Newly converted contacts", line: "None in the last 7 days — AI ISA handoffs appear here." }
 
 interface ConvertedContact {
   id: string
@@ -38,11 +43,17 @@ interface ConvertedContact {
 interface NewlyConvertedContactsPanelProps {
   agentId: string
   brokerageId: string
+  /** The agent home's "Nothing to show yet" strip (app/components/shared/role-gate-notice.tsx NothingToShowYetStrip). Given,
+   *  "none in the last 7 days" is its row there, not a card here. A refused read is never quiet. */
+  onQuiet?: (key: string, row: QuietRow | null) => void
 }
 
-export function NewlyConvertedContactsPanel({ agentId, brokerageId }: NewlyConvertedContactsPanelProps) {
+export function NewlyConvertedContactsPanel({ agentId, brokerageId, onQuiet }: NewlyConvertedContactsPanelProps) {
   const [contacts, setContacts] = useState<ConvertedContact[]>([])
   const [loading, setLoading] = useState(true)
+  // A refused read used to fall through to "No new conversions in the last 7 days" — "nobody checked" read as "none" (wave 159
+  // round QZ pass 7, lane UA). It is said as what it is now, and it is never the strip's quiet row.
+  const [readFailed, setReadFailed] = useState(false)
   const [isPending, startTransition] = useTransition()
 
   useEffect(() => {
@@ -78,9 +89,11 @@ export function NewlyConvertedContactsPanel({ agentId, brokerageId }: NewlyConve
 
       if (error) {
         console.error("[v0] Error loading converted contacts:", error)
+        setReadFailed(true)
         setLoading(false)
         return
       }
+      setReadFailed(false)
 
       // Agents work CONTACTS — the leads table is the broker/AI-ISA desk and RLS
       // denies agent reads, so the old per-row leads lookup always returned null
@@ -143,6 +156,13 @@ export function NewlyConvertedContactsPanel({ agentId, brokerageId }: NewlyConve
     return "Just now"
   }
 
+  const quiet = !loading && !readFailed && contacts.length === 0
+  useEffect(() => {
+    onQuiet?.(QUIET_KEY, quiet ? QUIET_ROW : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reported when the state changes, not when the callback's identity does
+  }, [quiet])
+  if (onQuiet && (loading || quiet)) return null
+
   if (loading) {
     return (
       <Card>
@@ -172,9 +192,9 @@ export function NewlyConvertedContactsPanel({ agentId, brokerageId }: NewlyConve
           <CardDescription>Qualified handoffs from AI ISA</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="text-center py-8 text-muted-foreground">
+          <div className="text-center py-8 text-muted-foreground" role={readFailed ? "status" : undefined}>
             <UserCheck className="h-8 w-8 mx-auto mb-2 opacity-50" />
-            <p className="text-sm">No new conversions in the last 7 days</p>
+            <p className="text-sm">{readFailed ? "Your converted contacts could not be read just now. Reload the page to check again." : "No new conversions in the last 7 days"}</p>
             <p className="text-xs mt-1">AI ISA handoffs will appear here</p>
           </div>
         </CardContent>

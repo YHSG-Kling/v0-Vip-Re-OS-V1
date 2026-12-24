@@ -224,8 +224,12 @@ async function main() {
     check("A6 NEGATIVE (red at base) — one flow, two columns from lg, every card kept whole (lg:columns-2 · break-inside-avoid), and the old narrow right column is gone",
       /\blg:columns-2\b/.test(flowTag) && /\[&>\*\]:break-inside-avoid/.test(flowTag) && !/lg:col-span-2 space-y-6 min-w-0/.test(PAGE), flowTag)
     check("A6 NEGATIVE (red at base) — every card that sat in either column is in the one flow, in the old reading order",
-      ["<AgentNextBestActions", "<AgentDealIntelligence", "<AgentFinancialIntelligence", "<AgentSystemReadiness", "<AgentSuperpowersPanel", "<MarketInsightWidget", "My Source Performance"].every(inside)
-      && PAGE.indexOf("<AgentSystemReadiness", flowAt) < PAGE.indexOf("<AgentSuperpowersPanel", flowAt))
+      ["<AgentNextBestActions", "<AgentDealIntelligence", "<AgentFinancialIntelligence", "<AgentSuperpowersPanel", "<MarketInsightWidget", "My Source Performance"].every(inside)
+      && PAGE.indexOf("<AgentFinancialIntelligence", flowAt) < PAGE.indexOf("<AgentSuperpowersPanel", flowAt)
+      // PIN MOVED (wave 159 round QZ pass 7, lane UA): System Readiness is no longer a card in this flow — it is the last line of
+      // "Complete your setup" (the setup card's `footer`), read from that checklist's live detections. The rule held is the same:
+      // the card is still on the page, once, and not as a second card beside the checklist it repeated.
+      && /footer=\{\(readiness\) => <AgentSystemReadiness readiness=\{readiness\} \/>\}/.test(PAGE) && !inside("<AgentSystemReadiness"))
   }
 
   // ═══ B. THE TEAM LEAD'S COMMAND CENTER ═════════════════════════════════════════════════════════════════════════════════

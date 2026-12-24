@@ -31,11 +31,18 @@ import {
   rescanLifetimeNpvForecastAction,
   type AgentIncomeForecast,
 } from "@/app/actions/lifetime-npv"
+import { NotRunningRow } from "@/app/components/shared/role-gate-notice"
 
 interface Props {
   data:        AgentIncomeForecast | null
   brokerageId: string
   agentUserId: string
+  /** The agent home's "Nothing to show yet" strip: with no forecast, the card is ONE row there — its name, one line, and the
+   *  same "Run first forecast" button (wave 159 round QZ pass 7, lane UA — a whole card held only that button). With a
+   *  forecast the page draws the card itself, never the row. */
+  asRow?:      boolean
+  /** The forecast read was REFUSED — the row says it could not be read, never "not run yet". */
+  refused?:    boolean
 }
 
 function formatUsd(n: number | null | undefined): string {
@@ -43,7 +50,7 @@ function formatUsd(n: number | null | undefined): string {
   return `$${Math.round(n).toLocaleString()}`
 }
 
-export function IncomeForecastCard({ data, brokerageId, agentUserId }: Props) {
+export function IncomeForecastCard({ data, brokerageId, agentUserId, asRow, refused }: Props) {
   const router = useRouter()
   const [refreshing, setRefreshing] = useState(false)
 
@@ -63,6 +70,24 @@ export function IncomeForecastCard({ data, brokerageId, agentUserId }: Props) {
     } finally {
       setRefreshing(false)
     }
+  }
+
+  if (asRow) {
+    if (data) return null
+    return (
+      <NotRunningRow
+        title="Income forecast (30 / 60 / 90)"
+        line={refused
+          ? "The latest forecast could not be read just now — run it again to rebuild it."
+          : "Not run yet — it updates tonight, or run it now to see what you can expect to close in the next 30, 60 and 90 days."}
+        actionNode={
+          <Button size="sm" variant="outline" disabled={refreshing} onClick={handleRefresh} className="min-h-touch gap-1.5 text-xs lg:h-8 lg:min-h-0">
+            {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+            {refused ? "Run the forecast" : "Run first forecast"}
+          </Button>
+        }
+      />
+    )
   }
 
   if (!data) {
