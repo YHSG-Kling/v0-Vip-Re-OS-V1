@@ -369,8 +369,12 @@ async function main() {
   const lines = [...handledLines(heroHtml), ...handledLines(board)]
   check("FA3 POSITIVE CONTROL the finder reads a disagreeing pair as two counts (\"7 actions …\" vs \"4 manager actions in 24h …\")",
     new Set([...handledLines("<summary>Handled automatically — 7 actions in the last 24 hours</summary>"), ...handledLines("<summary>Handled automatically — 4 manager actions in 24h across 1 manager</summary>")]).size === 2)
-  check("FA3 NEGATIVE the hero's \"Handled automatically\" and the standup's print the SAME count for the same window — \"7 actions in the last 24 hours\" — never the standup's own 4",
-    lines.length >= 2 && new Set(lines).size === 1 && lines[0] === "7 actions in the last 24 hours" && !/4 manager actions/.test(plainText(board)), { lines })
+  // PIN MOVED (wave 159 round QZ pass 7, lane UH): the standup's summary no longer restates "Handled automatically — …" (the
+  // review counted the phrase three times on one screen); the board states the count ONCE, in the standup's own line. The rule is
+  // unchanged — every count of the window on the page is the SAME count — so the hero's summary must read 7 and the board's line
+  // must read 7, never the standup's own 4.
+  check("FA3 NEGATIVE the hero's \"Handled automatically\" and the standup's line print the SAME count for the same window — \"7 actions in the last 24 hours\" / \"7 actions recorded in the last 24 hours\" — never the standup's own 4",
+    lines.length >= 1 && new Set(lines).size === 1 && lines[0] === "7 actions in the last 24 hours" && /\b7 actions recorded in the last 24 hours\b/.test(plainText(board)) && !/4 manager actions/.test(plainText(board)), { lines })
   const feed = feedText(board)
   check("FA3 NEGATIVE the empty \"What the managers did\" feed says what the one count says — never \"No manager actions recorded yet\" beside 7 counted actions",
     /7 actions ran in the last 24 hours/.test(feed) && !/No manager actions recorded yet/.test(feed), feed)
@@ -391,8 +395,11 @@ async function main() {
   check("FA4 POSITIVE the one roster lists the manager with pending work AND a live session once (2 pending · 1 running), a live session of no registered manager under \"Other AI sessions\", and not an ended session",
     dutyCards.length === 2 && dutyCards.some((c) => c.key === "campaign_orchestrator" && /\b2 pending\b/.test(c.text) && /1 running/.test(c.text)) && dutyCards.some((c) => c.key === "other" && /Other AI sessions/.test(c.text) && /1 idle/.test(c.text)) && !dutyCards.some((c) => c.key === "lead_manager"),
     dutyCards)
-  check("FA4 NEGATIVE the \"Managers on duty\" tile counts exactly the managers the \"Managers on duty\" section lists (2), from the same sessions the Running tile counts (1)",
-    tile("Managers on duty") === 2 && sectionCount === 2 && tile("Running now") === 1, { tile: tile("Managers on duty"), listed: sectionCount, running: tile("Running now") })
+  // PIN MOVED (wave 159 round QZ pass 7, lane UH): the five summary tiles were deleted (they restated the roster and the
+  // approvals — tombstone in command-center-client.tsx). The rule — the roster is counted ONCE, from the sessions — now reads: the
+  // section lists the 2, NO tile restates it, and the 1 running session is stated on the section's own card.
+  check("FA4 NEGATIVE the \"Managers on duty\" section is the one roster (2 listed); no \"Managers on duty\" or \"Running now\" tile restates it, and the running session is on the section's card (1 running)",
+    tile("Managers on duty") === null && sectionCount === 2 && tile("Running now") === null && dutyCards.some((c) => c.key === "campaign_orchestrator" && /1 running/.test(c.text)), { tile: tile("Managers on duty"), listed: sectionCount, running: tile("Running now") })
   check("FA4 positive control: the tile finder reads a number beside its label in a specimen", (() => { const t = plainText("<div>3</div><div>Managers on duty</div>"); return /(\d+) Managers on duty/.test(t) })())
 
   // ═══ FA5 — the grant form starts at the offer's numbers ═════════════════════════════════════════════════════════════════

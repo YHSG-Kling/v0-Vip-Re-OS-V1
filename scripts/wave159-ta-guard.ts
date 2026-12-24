@@ -236,14 +236,25 @@ async function main() {
   section("B · team lead: whose approvals; a hero the lead can act on; the rail's sentence; the fifth tile")
   {
     const CL = code("app/dashboard/admin/command-center/command-center-client.tsx")
-    check("B1 NEGATIVE (red at base) — when the rail is not this seat's to decide (queue.live false) the header says \"the approvals waiting on someone else\" and the tile \"Waiting on someone else\"; \"waiting on you\" only when it is",
+    // PIN MOVED (wave 159 round QZ pass 7, lane UH): the board's summary tiles were deleted — the pending tile restated the rail's
+    // own figure (tombstone in command-center-client.tsx names the survivors). The rule is unchanged: when the rail is not this
+    // seat's to decide, every place that names the waiting work says "someone else" — the header, and now the rail's own chip
+    // (with no tile left to say "Waiting on you"), and the status chip on each card.
+    check("B1 NEGATIVE (red at base) — when the rail is not this seat's to decide (queue.live false) the header says \"the approvals waiting on someone else\" and the rail's chip \"Waiting on someone else: N\"; \"waiting on you\" only when it is",
       /const othersDecide = !!queue && !queue\.live/.test(CL) && /"the approvals waiting on someone else"/.test(CL) && /"the approvals waiting on you"/.test(CL)
-      && /live work and \$\{approvalsWhose\}/.test(CL) && /<Stat label=\{pendingLabel\}/.test(CL) && /"Waiting on someone else"/.test(CL) && !/approvals waiting on you`\}/.test(CL))
+      && /live work and \$\{approvalsWhose\}/.test(CL) && !/<Stat\b/.test(CL) && />Waiting on someone else: \{waiting\}/.test(CL) && /canDecide \? "Waiting on you" : "Waiting on someone else"/.test(CL) && !/approvals waiting on you`\}/.test(CL))
+    // PIN MOVED (wave 159 round QZ pass 7, lane UH — the review's "Unresolved" note): the sentence now names the Command Center
+    // door's whole roster (AGENT_ACTION_APPROVER_USER_TYPES admits the admin too, which the old sentence left out) and says
+    // where. Still one plain sentence; the old "Each one opens from its own page" line is still gone.
     check("B3 NEGATIVE (red at base) — the review rail says who decides in one plain sentence; \"Each one opens from its own page, with its reason, for …\" is gone",
-      /A broker or the brokerage owner reviews and decides these, so their drafts are not sent to your screen\./.test(CL) && !/Each one opens from its own page/.test(CL))
-    const tiles = /<div className="(grid grid-cols-2 md:grid-cols-5[^"]*)">/.exec(CL)?.[1] ?? ""
-    check("B4 NEGATIVE (red at base) — at two to a row the fifth tile spans its row (last odd child col-span-2), and back to one cell from md",
-      /\[&>\*:last-child:nth-child\(odd\)\]:col-span-2/.test(tiles) && /md:\[&>\*:last-child:nth-child\(odd\)\]:col-span-1/.test(tiles), tiles)
+      /In the Command Center a broker, the brokerage owner or an admin decides these, so their drafts are not sent to your screen\./.test(CL) && !/Each one opens from its own page/.test(CL))
+    // PIN MOVED (wave 159 round QZ pass 7, lane UH): the board's five-tile row was deleted (it restated the roster and the
+    // approvals). The rule — no odd tile leaves a blank cell at two to a row — now rides on the screen's one surviving tile grid,
+    // the panel's "At a glance" row (three or four tiles: the last odd one spans its row, back to one cell from @2xl).
+    const EFP = code("app/dashboard/admin/command-center/exceptions-first-panel.tsx")
+    const tiles = /aria-label="At a glance"[^>]*className=\{`([^`]*)`\}/.exec(EFP)?.[1] ?? /className=\{`([^`]*)`\}[^>]*aria-label="At a glance"/.exec(EFP)?.[1] ?? ""
+    check("B4 NEGATIVE (red at base) — at two to a row the odd last tile spans its row (last odd child col-span-2), and back to one cell from @2xl; the board keeps no summary-tile row of its own",
+      /\[&>\*:last-child:nth-child\(odd\)\]:col-span-2/.test(tiles) && /@2xl:\[&>\*:last-child:nth-child\(odd\)\]:col-span-1/.test(tiles) && !/<Stat\b/.test(CL) && !/md:grid-cols-5 gap-4 \[&>\*:last-child/.test(CL), tiles)
     const CCP = code("app/dashboard/admin/command-center/page.tsx")
     check("B2 NEGATIVE (red at base) — the page hands the hero suggestion the lead's own step: \"Plan a coaching session\" to the seat's coaching link",
       /action: coachHref \? \{ href: coachHref, label: "Plan a coaching session" \} : null/.test(CCP))

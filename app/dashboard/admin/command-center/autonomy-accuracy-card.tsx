@@ -13,7 +13,18 @@ import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts
  * "2 supervised" beside a "Managers on duty" list and took the two for one roster. Each count now names what it counts.
  */
 export function AutonomyAccuracyCard({ summary }: { summary: AutonomyAccuracySummary }) {
-  const { earned, supervised, gathering, held, holdWindowDays, hasSignal } = summary
+  const { earned, supervised, gathering, held, heldCounted, holdWindowDays, hasSignal } = summary
+  // WHAT `held` COUNTS (wave 159 round QZ, lane UH). It read "0 sends held for review in the last 30 days" beside two drafts
+  // held for review right now — two true numbers under one name. `held` is the accuracy gate's ledger
+  // (lib/managers/accuracy-gate.ts recordAccuracyGateHold → self_heal_events, flow accuracy_gate_hold): an AUTOMATIC send — an
+  // explicitly autonomous posture, no person's approval — that the accuracy check stopped and handed to a person. The words now
+  // say that; the drafts waiting for a decision stay counted once, on the decision rail. An unreadable ledger says so (fail
+  // closed) instead of printing the summarizer's 0.
+  const lastDays = pluralize(holdWindowDays, "day")
+  /** The words after the count (counted), or the whole sentence (not counted). */
+  const heldWords = `${held === 1 ? "automatic send" : "automatic sends"} held back by the accuracy check in the last ${lastDays}`
+  const heldUnavailable = `Automatic sends held back by the accuracy check in the last ${lastDays} could not be counted`
+  const heldMark = heldCounted ? String(held) : "unavailable"
 
   return (
     <div className="rounded-lg border bg-card p-4">
@@ -45,16 +56,16 @@ export function AutonomyAccuracyCard({ summary }: { summary: AutonomyAccuracySum
               <span>still being measured</span>
             </span>
           )}
-          <span className="inline-flex items-center gap-1.5">
-            <PauseCircle className={`h-4 w-4 ${held > 0 ? "text-red-600" : "text-muted-foreground"}`} />
-            <span className="font-semibold">{held}</span>
-            <span className="text-muted-foreground">{`${held === 1 ? "send" : "sends"} held for review in the last ${pluralize(holdWindowDays, "day")}`}</span>
+          <span className="inline-flex items-center gap-1.5" data-accuracy-held={heldMark}>
+            <PauseCircle className={`h-4 w-4 ${heldCounted && held > 0 ? "text-red-600" : "text-muted-foreground"}`} />
+            {heldCounted ? <span className="font-semibold">{held}</span> : null}
+            <span className="text-muted-foreground">{heldCounted ? heldWords : heldUnavailable}</span>
           </span>
         </div>
       ) : (
-        <p className="mt-3 text-sm text-muted-foreground">
+        <p className="mt-3 text-sm text-muted-foreground" data-accuracy-held={heldMark}>
           Still learning — no domain has enough prediction history yet to earn autonomous action.
-          {held > 0 && ` ${pluralize(held, "send")} held for review in the last ${pluralize(holdWindowDays, "day")}.`}
+          {heldCounted ? (held > 0 ? ` ${held} ${heldWords}.` : "") : ` ${heldUnavailable}.`}
         </p>
       )}
     </div>
