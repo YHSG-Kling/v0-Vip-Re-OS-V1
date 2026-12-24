@@ -121,7 +121,6 @@ export default async function HomeValuePage({ searchParams }: PageProps) {
             <AddressSearchForm
               consentBrandName={consentBrand.brandName}
               agentSlug={agentSlug}
-              brokerageId={brokerageId ?? agent?.brokerage_id ?? undefined}
               utmSource={utmSource}
               activeQuestions={activeQuestions}
               questionLabels={questionLabels}
