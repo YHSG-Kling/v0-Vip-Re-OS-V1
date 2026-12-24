@@ -96,14 +96,16 @@ export function YourAgentsCard({ pulse, refused, unit, coachHref, teamHref }: {
   teamHref: string | null
 }) {
   const link = "inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+  // "on your team", "in your office" (wave 159 round QZ, lane SA — the review, office broker at 390: "Who on your office").
+  const where = unit === "team" ? "on your team" : "in your office"
   return (
     <section id="your-agents" aria-labelledby="your-agents-heading" className="rounded-3xl border border-border bg-card p-5 shadow-panel">
       <h2 id="your-agents-heading" className="font-display text-feature font-normal text-vip-ink">Your agents</h2>
-      <p className="mt-1 text-sm text-muted-foreground">Who on your {unit} may need a hand this week, and why — from their tasks, contacts, logged activity and morning briefing.</p>
+      <p className="mt-1 text-sm text-muted-foreground">Who {where} may need a hand this week, and why — from their tasks, contacts, logged activity and morning briefing.</p>
       {refused ? (
         <p role="status" className="mt-3 text-sm text-destructive">Your agents&apos; activity could not be read right now, so no one is shown as fine.</p>
       ) : pulse.length === 0 ? (
-        <p className="mt-3 text-sm text-muted-foreground">No one on your {unit} shows a stall this week.</p>
+        <p className="mt-3 text-sm text-muted-foreground">No one {where} shows a stall this week.</p>
       ) : (
         <AgentPulseLines pulse={pulse} className="mt-3 space-y-2 text-sm text-foreground" />
       )}

@@ -10,6 +10,9 @@ interface AgentCommandStripProps {
   } | null
   onRefreshBriefing: () => void
   refreshing: boolean
+  /** The agent's book (the same figures Next Best Actions reads), once known. With no contacts and no deals the strip does not
+   *  say the briefing "has your contacts and deals" (wave 159 round QZ, lane SA — the review, empty agent home). */
+  bookSize?: { contacts: number; activeDeals: number }
 }
 
 /**
@@ -20,7 +23,8 @@ interface AgentCommandStripProps {
  * ("1 contacts showing strong intent", "All active deals are healthy" — even with no deals at all — and "1 overdue actions"),
  * and the same priorities again as chips. Today's focus (TodaysFocusCard, from the same briefing) is where those live now.
  */
-export function AgentCommandStrip({ briefing, onRefreshBriefing, refreshing }: AgentCommandStripProps) {
+export function AgentCommandStrip({ briefing, onRefreshBriefing, refreshing, bookSize }: AgentCommandStripProps) {
+  const emptyBook = !!bookSize && bookSize.contacts === 0 && bookSize.activeDeals === 0
   if (!briefing) {
     return (
       <div className="flex flex-col gap-3 rounded-2xl bg-muted/60 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -38,7 +42,9 @@ export function AgentCommandStrip({ briefing, onRefreshBriefing, refreshing }: A
       <p className="min-w-0 text-sm text-blue-100">
         {briefing.market_pulse
           ? <><span className="font-semibold text-white">Market pulse: </span>{briefing.market_pulse.slice(0, 140)}{briefing.market_pulse.length > 140 ? "…" : ""}</>
-          : "Today's briefing has your contacts and deals in one place."}
+          : emptyBook
+            ? "Your briefing fills in once you add your first contact."
+            : "Today's briefing has your contacts and deals in one place."}
       </p>
       <div className="flex shrink-0 items-center gap-2">
         <Link href="/dashboard/briefing" className="text-sm text-white underline hover:text-blue-200">

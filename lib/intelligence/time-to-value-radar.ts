@@ -69,10 +69,22 @@ export function computeTimeToValue(counts: TimeSavedCounts, windowDays = RADAR_W
   }
 }
 
-/** PURE: the one agent-facing line (charter tone — substance, encouraging, never scary). */
-export function composeTimeToValueLine(r: TimeToValueRead): string {
+/** PURE: the one agent-facing line (charter tone — substance, encouraging, never scary).
+ *
+ *  `draftsWaiting` is how many drafted messages wait for this agent's approval right now (countDraftsWaiting): a number when it
+ *  was read, null when the read failed or was not made. The zero-hours line used to say "the fastest win is approving a few of
+ *  its drafted messages from the queue" to an agent with NOTHING drafted (wave 159 round QZ, lane SA — the review, empty agent
+ *  home). It now names the drafts only when they exist, says plainly when there are none, and claims neither when unread. */
+export function composeTimeToValueLine(r: TimeToValueRead, opts: { draftsWaiting?: number | null } = {}): string {
   if (r.hoursSaved <= 0) {
-    return `Your AI team hasn't saved you measurable time yet this month — the fastest win is approving a few of its drafted messages from the queue; each one it sends is time back in your day.`
+    const waiting = opts.draftsWaiting
+    if (typeof waiting === "number" && waiting > 0) {
+      return `Your AI team hasn't saved you measurable time yet this month — the fastest win is approving the ${waiting === 1 ? "drafted message" : `${waiting.toLocaleString("en-US")} drafted messages`} waiting in your queue; each one it sends is time back in your day.`
+    }
+    if (waiting === 0) {
+      return `Your AI team hasn't saved you measurable time yet this month, and nothing is drafted for you yet. It drafts follow-ups for your contacts as they come in; approving those is the fastest win.`
+    }
+    return `Your AI team hasn't saved you measurable time yet this month. Approving the messages it drafts for you is the fastest win; each one it sends is time back in your day.`
   }
   const vs = r.standing === "ahead"
     ? `That's ahead of the typical ${r.benchmarkHours} hours — you're working the AI team hard.`
@@ -80,6 +92,18 @@ export function composeTimeToValueLine(r: TimeToValueRead): string {
     ? `Right around the typical ${r.benchmarkHours} hours other agents are saving.`
     : `Below the ${r.benchmarkHours} hours most agents save — there's more the AI team can take off your plate; approving more from the queue is the fastest lever.`
   return `Your AI team saved you about ${r.hoursSaved} hours in the last ${r.windowDays} days. ${vs}`
+}
+
+/** How many drafted messages wait for this agent's approval now (ai_message_drafts, status 'pending', keyed on users.id like
+ *  the sent-drafts count below). Null when the read is refused — never a zero nobody counted (CLAUDE.md §3: read the error). */
+export async function countDraftsWaiting(svc: Svc, brokerageId: string, agentUserId: string): Promise<number | null> {
+  const { count, error } = await svc.from("ai_message_drafts").select("id", { count: "exact", head: true })
+    .eq("brokerage_id", brokerageId).eq("agent_user_id", agentUserId).eq("status", "pending")
+  if (error) {
+    console.error(`[time-to-value] waiting drafts read refused: ${error.message}`)
+    return null
+  }
+  return count ?? 0
 }
 
 /** Load one agent's time-saved counts from the live ledgers. */

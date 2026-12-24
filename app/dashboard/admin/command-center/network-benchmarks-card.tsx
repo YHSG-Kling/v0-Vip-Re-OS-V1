@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { getNetworkBenchmarksBeside, setNetworkBenchmarksOptIn } from "@/app/actions/network-intelligence"
 import { plainLabel, CHANNEL_LABEL } from "@/app/components/layout/plain-label"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
 // WAVE 159 (159K1, COPY-AUDIT): the benchmark metrics (lib/intelligence/network-benchmarks.ts NETWORK_BENCHMARK_METRICS) in words,
 // and the market band (a two-letter state code, or the unknown band — marketBandForState) as a person would say it.
@@ -27,17 +28,42 @@ const pct = (r: number | null | undefined) => (r === null || r === undefined ? "
 export function NetworkBenchmarksCard() {
   const [view, setView] = useState<View | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // A CALL THAT NEVER REACHED THE SERVER (wave 159 round QZ, lane SA). The load ran on mount inside a transition with no catch,
+  // so one dropped connection ("Failed to fetch") rejected the transition and React threw it to the error boundary: the whole
+  // Command Center became "Something went wrong" for a side card. A transport failure is now this card's own state, with a
+  // retry, and the rest of the page stays usable. A refusal the server ANSWERED is unchanged (the card stays out of the way).
+  const [unreachable, setUnreachable] = useState(false)
   const [pending, start] = useTransition()
   const load = () => start(async () => {
-    const r = await getNetworkBenchmarksBeside()
-    if (r.ok) { setView(r); setError(null) } else setError(r.error)
+    try {
+      const r = await getNetworkBenchmarksBeside()
+      setUnreachable(false)
+      if (r.ok) { setView(r); setError(null) } else setError(r.error)
+    } catch {
+      setUnreachable(true)
+    }
   })
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const toggle = () => start(async () => {
-    const r = await setNetworkBenchmarksOptIn({ optIn: !view?.optedIn })
-    if (!r.ok) setError(r.error)
-    else load()
+    try {
+      const r = await setNetworkBenchmarksOptIn({ optIn: !view?.optedIn })
+      if (!r.ok) setError(r.error)
+      else load()
+    } catch {
+      setError(SERVER_UNREACHABLE_LINE)
+    }
   })
+  if (unreachable && !view) {
+    return (
+      <section className="space-y-2" data-card-unreachable="network-benchmarks">
+        <h2 className="text-sm font-semibold">Network benchmarks — you vs. the network</h2>
+        <Card className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
+          <span role="status" className="min-w-0">The benchmarks could not be loaded just now. The rest of this page is unaffected.</span>
+          <Button size="sm" variant="outline" className="min-h-touch" disabled={pending} onClick={load}>{pending ? "Trying…" : "Try again"}</Button>
+        </Card>
+      </section>
+    )
+  }
   if (error && !view) return null
   return (
     <section className="space-y-2">

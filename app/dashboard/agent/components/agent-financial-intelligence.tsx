@@ -71,7 +71,9 @@ export function AgentFinancialIntelligence({
 
   const datedDeals = pendingDeals.filter((d) => d.closeDate)
   const soonestClose = datedDeals[0]
-  const pipelineHealth = pendingGCI != null && pendingGCI > 0 ? (pendingGCI / Math.max(pendingGCI + monthExpenseTotal, 1)) * 100 : null
+  // Pending commission against expenses means nothing with no expenses this month: it read "100%" over $0 (wave 159 round QZ,
+  // lane SA — the review, agent home). The bar shows only when there is an expense to set the commission against.
+  const pipelineHealth = pendingGCI != null && pendingGCI > 0 && monthExpenseTotal > 0 ? (pendingGCI / (pendingGCI + monthExpenseTotal)) * 100 : null
 
   const payoutRows = awaitingPayout.filter((c) => c.status === "pending" || c.status === "approved")
   const payoutTotal = payoutRows.reduce((s, c) => s + (Number(c.agentCommission) || 0), 0)

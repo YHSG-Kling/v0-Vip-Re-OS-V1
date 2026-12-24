@@ -663,6 +663,12 @@ export interface WeeklyCoachingReport {
   /** Phase 2: when last cycle's focus did not move — how the next approach was picked (from the agent's own record, or the labeled
    *  standard step when there is none) and the record behind it. null when the focus did not stall. */
   next_plan?: { basis: NextCoachingPlan["basis"]; label: string; evidence: string[] } | null
+  /** WAVE 159 round QZ (lane SA): the top recommendation IS one of the things to fix. The headline counts every leak ("2 things
+   *  to fix this week") while `gaps` leaves the focused one out (it is said once, as the focus), so the card titles the focus
+   *  "Fix first" and the rest "Also to fix" — the two add up to the headline's count. False / absent: the focus is not a leak. */
+  focus_is_fix?: boolean
+  /** Where the focus is learned, when it is a course: the Academy, where the assigned module waits. Null for a routine. */
+  focus_door?: { label: string; href: string } | null
 }
 
 /** PURE + deterministic. A 0-100 coaching score from the brief — never a fabricated number: each real leak costs LEAK_PENALTY
@@ -675,8 +681,10 @@ export function coachingScore(brief: CoachingBrief): number | null {
   return Math.max(SCORE_FLOOR, base - brief.leaks.length * LEAK_PENALTY)
 }
 
-/** PURE. Map a composed brief into the dashboard's WeeklyCoachingReport shape. */
-function briefToWeeklyReport(stats: AgentCoachingStats, brief: CoachingBrief): WeeklyCoachingReport {
+/** PURE. Map a composed brief into the dashboard's WeeklyCoachingReport shape.
+ *  @proofSeam scripts/wave159-sa-guard.ts asserts that the headline's count equals the focus plus "Also to fix" and that a course
+ *  focus carries its Academy door — on this pure mapping, which the two loaders below spread into their reports. */
+export function briefToWeeklyReport(stats: AgentCoachingStats, brief: CoachingBrief): WeeklyCoachingReport {
   if (brief.notEnoughData) {
     return {
       overall_score: coachingScore(brief),
@@ -693,6 +701,13 @@ function briefToWeeklyReport(stats: AgentCoachingStats, brief: CoachingBrief): W
   // recommended_actions = the single focus first, then up to two OTHER leaks (the focused leak is said once, as the focus).
   const others = brief.leaks.filter((l) => l !== brief.ranked?.[0]?.text)
   const actions = [brief.focusThisWeek, ...others.slice(0, 2)].filter((a, i, arr) => a && arr.indexOf(a) === i)
+  const focusKey = brief.ranked?.[0]?.key ?? null
+  const focusIsFix = others.length < brief.leaks.length
+  // A course focus ("Finish your assigned training", "the Academy module assigned for it") names a module the agent opens in the
+  // Academy — the card links there instead of naming it with no way to reach it (the review, coaching: "no link or button").
+  const focusDoor = focusIsFix && (focusKey === "education" || focusKey === "competency_gap")
+    ? { label: "Open your training in the Academy", href: "/academy" }
+    : null
   return {
     overall_score: coachingScore(brief), score_basis: SCORE_BASIS,
     headline,
@@ -705,6 +720,8 @@ function briefToWeeklyReport(stats: AgentCoachingStats, brief: CoachingBrief): W
     why_this_focus: brief.whyThisFocus ?? null,
     focus_evidence: brief.ranked?.[0]?.evidence ?? [],
     next_plan: brief.nextPlan ? { basis: brief.nextPlan.basis, label: brief.nextPlan.label, evidence: brief.nextPlan.evidence } : null,
+    focus_is_fix: focusIsFix,
+    focus_door: focusDoor,
   }
 }
 

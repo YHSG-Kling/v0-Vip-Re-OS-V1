@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Umbrella, Loader2, Check } from "lucide-react"
 import { setCoverageAction } from "@/app/actions/coverage-mode"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
 export interface CoverageAgentOption { agentId: string; name: string }
 export interface ActiveCoverage { awayName: string; coveringName: string; until: string; awayAgentId: string }
@@ -26,15 +27,23 @@ export function CoverageCard({ agents, active }: { agents: CoverageAgentOption[]
   const save = () => {
     setNote(null)
     startTransition(async () => {
-      const r = await setCoverageAction({ awayAgentId: away, coveringAgentId: covering, until: until ? new Date(until).toISOString() : null })
-      setNote(r.ok ? "Coverage set — new leads redirect until it expires." : r.error)
+      try {
+        const r = await setCoverageAction({ awayAgentId: away, coveringAgentId: covering, until: until ? new Date(until).toISOString() : null })
+        setNote(r.ok ? "Coverage set — new leads redirect until it expires." : r.error)
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
 
   const clear = (awayAgentId: string) => {
     startTransition(async () => {
-      const r = await setCoverageAction({ awayAgentId, coveringAgentId: null })
-      setNote(r.ok ? "Coverage cleared — they're back." : r.error)
+      try {
+        const r = await setCoverageAction({ awayAgentId, coveringAgentId: null })
+        setNote(r.ok ? "Coverage cleared — they're back." : r.error)
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
 

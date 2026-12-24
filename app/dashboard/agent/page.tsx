@@ -784,6 +784,7 @@ export default function AgentDashboard() {
           briefing={briefing}
           onRefreshBriefing={handleRefreshBriefing}
           refreshing={refreshing}
+          bookSize={bookKnown ? { contacts: stats.contactCount, activeDeals: stats.activeTransactions } : undefined}
         />
 
         <AgentOperatingRadar stats={stats} loading={loading} />

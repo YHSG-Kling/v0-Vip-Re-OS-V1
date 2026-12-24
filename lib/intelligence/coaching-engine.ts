@@ -122,15 +122,81 @@ function aiProviderConfigured(): boolean {
  * names `brokerage_id`, so writing the wrong scope silently created a SECOND row
  * instead of replacing the stale one.
  */
-/** The static playbook (no model) — the parse fallback, and what a refused cache read serves. */
-function staticBuyerCoaching(buyerStage: string, persona: BuyerPersona): BuyerCoachingContent {
+/** The static playbook's stage-specific half: one per GROUP of buyer stages (lib/contacts/buyer-stage.ts BUYER_STAGES). It was one
+ *  list for every stage — only the headline changed — so with no AI provider a buyer about to write an offer and a buyer still
+ *  searching got the same talking points, signals and next step (wave 159 round QZ, lane SA — the review, coaching). */
+type StagePlay = Pick<BuyerCoachingContent, "coaching_headline" | "coaching_body" | "suggested_talking_points" | "next_action_prompt" | "success_signals" | "risk_signals" | "buyer_needs_now">
+const STAGE_PLAYS: ReadonlyArray<{ stages: readonly string[]; play: StagePlay }> = [
+  { stages: ["BUYER_CONTACT_CREATED", "BUYER_FINANCIALLY_VERIFIED"], play: {
+    coaching_headline: "Get the buying plan on paper",
+    coaching_body: "Agree on the budget, the lender and the timeline before the first search goes out.",
+    suggested_talking_points: ["What monthly payment feels comfortable, not just possible?", "Who is your lender, and when does the pre-approval expire?", "What has to happen in your life before you move?"],
+    next_action_prompt: "Send a short recap of the budget and timeline you agreed, and ask for the pre-approval letter.",
+    success_signals: ["They share the pre-approval without being chased"], risk_signals: ["No lender named after the first meeting"],
+    buyer_needs_now: "A clear budget and a lender they trust." } },
+  { stages: ["BUYER_SEARCH_CONFIGURED", "BUYER_SEARCHING"], play: {
+    coaching_headline: "Narrow the search to what they will actually buy",
+    coaching_body: "Trim the saved search to the homes they would tour this week, and name the one thing they will not compromise on.",
+    suggested_talking_points: ["Which of the homes you saved would you tour this weekend?", "What is the one thing a home must have?", "Which area would you give up first if prices run high?"],
+    next_action_prompt: "Send three homes that fit the must-have and ask which two they want to see.",
+    success_signals: ["They reply to listings with reasons, not just likes"], risk_signals: ["Saving homes above the pre-approval"],
+    buyer_needs_now: "A short, realistic list." } },
+  { stages: ["BUYER_TOUR_ELIGIBLE", "BUYER_TOURING"], play: {
+    coaching_headline: "Turn showings into a short list",
+    coaching_body: "After each tour, rank what they saw and agree on one deal-breaker before the next one.",
+    suggested_talking_points: ["Of the homes we saw, which would you have offered on, and why?", "What would make you walk away from a home you otherwise love?", "How soon after a great showing are you ready to write?"],
+    next_action_prompt: "Send a two-line recap of the last showing with one question about the deal-breaker.",
+    success_signals: ["They compare homes against each other, not against the listing photos"], risk_signals: ["Touring more than six homes without ranking any"],
+    buyer_needs_now: "A ranked short list and a clear deal-breaker." } },
+  { stages: ["BUYER_OFFER_ELIGIBLE"], play: {
+    coaching_headline: "Prepare the offer before the house appears",
+    coaching_body: "Settle the price ceiling, the deposit and the contingencies now, so the offer goes in the same day the right home does.",
+    suggested_talking_points: ["What is the most you would pay for the right home, all in?", "Which contingencies matter to you, and which could you waive?", "Is your pre-approval letter current for that price?"],
+    next_action_prompt: "Confirm the price ceiling and deposit in writing, and ask the lender to refresh the pre-approval letter.",
+    success_signals: ["Price ceiling and deposit agreed before the next showing"], risk_signals: ["The pre-approval letter is older than 60 days"],
+    buyer_needs_now: "Terms decided before the pressure of a listing." } },
+  { stages: ["BUYER_OFFER_SUBMITTED"], play: {
+    coaching_headline: "Keep the offer alive while the seller decides",
+    coaching_body: "Set expectations for a counter, and agree in advance how far they will move.",
+    suggested_talking_points: ["If the seller counters, how far would you move on price?", "Which terms would you trade before raising the price?", "If we lose this one, what did we learn for the next?"],
+    next_action_prompt: "Tell the buyer when you expect an answer and what you will do if the seller counters.",
+    success_signals: ["A counter limit agreed before the seller answers"], risk_signals: ["No answer from the listing agent past the response deadline"],
+    buyer_needs_now: "Calm, and a plan for a counter." } },
+  { stages: ["BUYER_UNDER_CONTRACT"], play: {
+    coaching_headline: "Hold every deadline to closing",
+    coaching_body: "Walk the buyer through the inspection, appraisal and financing dates, and who acts on each.",
+    suggested_talking_points: ["Have you booked the inspection inside the window?", "Has the lender ordered the appraisal?", "What documents is the lender still waiting for?"],
+    next_action_prompt: "Send the contract dates as a short list, with who acts on each and by when.",
+    success_signals: ["Inspection and appraisal booked in the first week"], risk_signals: ["The appraisal is not ordered a week into the contract"],
+    buyer_needs_now: "Dates they can see and trust." } },
+  { stages: ["BUYER_ON_HOLD", "BUYER_DISENGAGED"], play: {
+    coaching_headline: "Find out what changed, and when to check back",
+    coaching_body: "Ask once, kindly, what paused the search, and agree when you will be back in touch.",
+    suggested_talking_points: ["What changed since we last spoke?", "Is it timing, money, or the homes we have seen?", "When would be a good time for me to check back in?"],
+    next_action_prompt: "Send one personal note asking what changed, with no listings attached.",
+    success_signals: ["They name a date to pick the search back up"], risk_signals: ["No reply to two messages in a row"],
+    buyer_needs_now: "Room, and a reason to come back." } },
+  { stages: ["BUYER_CLOSED", "BUYER_LIFETIME"], play: {
+    coaching_headline: "Stay their agent after the keys",
+    coaching_body: "Check in after the move, and be the first call for their next question about the home.",
+    suggested_talking_points: ["How is the move going, and is anything not working in the house?", "Would a list of local vendors help?", "Who else do you know who is thinking about moving?"],
+    next_action_prompt: "Send a move-in check-in with your vendor list, and ask how the first weeks went.",
+    success_signals: ["They ask you for a vendor or a referral"], risk_signals: ["No contact in the 90 days after closing"],
+    buyer_needs_now: "A trusted person to ask about the home." } },
+]
+
+/** The static playbook (no model) — the parse fallback, and what a refused cache read serves. Stage-specific (STAGE_PLAYS); an
+ *  unknown stage keeps the general one, its headline naming the stage.
+ *  @proofSeam scripts/wave159-sa-guard.ts calls it for each buyer stage to assert that different stages get different playbooks. */
+export function staticBuyerCoaching(buyerStage: string, persona: BuyerPersona): BuyerCoachingContent {
   const stageLabel = buyerStage.replace(/_/g, " ").toLowerCase()
+  const play = STAGE_PLAYS.find((p) => p.stages.includes(buyerStage))?.play ?? null
   return {
     buyer_stage: buyerStage,
     persona: persona ?? null,
-    coaching_headline: `Coaching for ${stageLabel}`,
-    coaching_body: "Guide your buyer through this stage with clear communication and consistent follow-up.",
-    suggested_talking_points: [
+    coaching_headline: play?.coaching_headline ?? `Coaching for ${stageLabel}`,
+    coaching_body: play?.coaching_body ?? "Guide your buyer through this stage with clear communication and consistent follow-up.",
+    suggested_talking_points: play ? [...play.suggested_talking_points] : [
       "Confirm buyer's must-haves and deal-breakers",
       "Review recent market activity in their target areas",
       "Set expectations for the next step in their journey",
@@ -139,12 +205,12 @@ function staticBuyerCoaching(buyerStage: string, persona: BuyerPersona): BuyerCo
       "Overwhelming buyers with too many options too soon",
       "Skipping the financing conversation early in the process",
     ],
-    buyer_needs_now: "Your buyer needs reassurance that you understand their priorities and timeline.",
+    buyer_needs_now: play?.buyer_needs_now ?? "Your buyer needs reassurance that you understand their priorities and timeline.",
     common_objections: [],
-    next_action_prompt: "Schedule a follow-up with your buyer within 24 hours.",
+    next_action_prompt: play?.next_action_prompt ?? "Schedule a follow-up with your buyer within 24 hours.",
     estimated_stage_duration: null,
-    success_signals: ["Engaged in conversation", "Actively reviewing properties"],
-    risk_signals: ["Unresponsive for 3+ days"],
+    success_signals: play ? [...play.success_signals] : ["Engaged in conversation", "Actively reviewing properties"],
+    risk_signals: play ? [...play.risk_signals] : ["Unresponsive for 3+ days"],
     ai_generated: false,
   }
 }

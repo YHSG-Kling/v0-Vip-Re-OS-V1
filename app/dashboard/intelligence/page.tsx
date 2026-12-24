@@ -165,6 +165,7 @@ export default async function IntelligencePage() {
     status: p.status,
     recommendedAction: p.recommended_action,
     predictedEvent: p.predicted_event,
+    predictionLabel: p.prediction_label ?? null,
     predictedWithinDays: p.predicted_within_days,
     probability: p.probability,
   }))
