@@ -53,7 +53,7 @@ import {
   recordVideoEngagementEvent,
 } from "@/app/actions/video-generation"
 import { VideoGenerationButtons } from "@/app/components/video/VideoGenerationButtons"
-import { VideosDashboard, VideoLibraryHeader, VideoLibraryEmptyState } from "@/app/components/features/video/VideosDashboard"
+import { VideosDashboard, VideoLibraryHeader, VideoLibraryEmptyState, FILM_SCRIPT_LABEL } from "@/app/components/features/video/VideosDashboard"
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 //
@@ -71,6 +71,7 @@ import { VideosDashboard, VideoLibraryHeader, VideoLibraryEmptyState } from "@/a
 // this page is typed without a second import. Naming it as well would be a dead
 // import, which is the census category this edit came out of.
 import type { VideoScript } from "@/app/types/video-generation"
+import type { YouTubeQueueStatus } from "@/app/actions/youtube-backfill"
 import { scriptCardExcerpt } from "@/lib/video/script-structure"
 
 // ─── CONSTANTS ───────────────────────────────────────────────────────────────
@@ -163,7 +164,21 @@ function VideoLibraryContent() {
 
   useEffect(() => {
     loadScripts()
+    void loadYouTubeQueueStatus()
   }, [brokerage?.id])
+
+  // The YouTube queue's own answer (wave 159 round QZ, lane TC): may this viewer send, and is there a FINISHED video to send.
+  // The header's button read the approved-SCRIPT count and stood enabled beside "No AI video made yet".
+  const [youtubeQueueStatus, setYouTubeQueueStatus] = useState<YouTubeQueueStatus | undefined>(undefined)
+  async function loadYouTubeQueueStatus() {
+    if (!brokerage?.id) return
+    try {
+      const { youtubeQueueStatusAction } = await import("@/app/actions/youtube-backfill")
+      setYouTubeQueueStatus(await youtubeQueueStatusAction())
+    } catch (e) {
+      setYouTubeQueueStatus({ success: false, error: (e as Error)?.message ?? "unreadable" })
+    }
+  }
 
   async function loadScripts() {
     if (!brokerage?.id) return
@@ -208,13 +223,15 @@ function VideoLibraryContent() {
 
   // ─── Open Script Detail ────────────────────────────────────────────────────
 
-  async function openScriptDetail(script: VideoScript) {
+  async function openScriptDetail(script: VideoScript, opts: { toFilm?: boolean } = {}) {
     // Full details including variations, brokerage-scoped from the session.
     const full = await getVideoScriptById(script.id)
 
     if (full) {
       setSelectedScript(full)
       setDrawerOpen(true)
+      // "Film this script" lands on the drawer's "Generate video" section, not on the script text above it (lane TC).
+      if (opts.toFilm) setTimeout(() => document.getElementById("script-generate-video")?.scrollIntoView({ block: "start", behavior: "smooth" }), 200)
     } else {
       const { toast } = await import("sonner")
       toast.error("Could not load this script.")
@@ -474,6 +491,7 @@ function VideoLibraryContent() {
       toast.error(r.error)
       return
     }
+    void loadYouTubeQueueStatus()
     if (r.note) toast.warning(r.note)
     else if (r.queued > 0) toast.success(`${r.queued} approved video${r.queued === 1 ? "" : "s"} queued for YouTube${r.alreadyQueued ? ` (${r.alreadyQueued} already queued)` : ""}.`)
     else toast.message(r.skipped.length ? `Nothing queued — ${r.skipped.map((s) => s.reason).slice(0, 2).join("; ")}` : "Nothing new to queue: every approved marketing video is already queued or on the channel.")
@@ -507,10 +525,12 @@ function VideoLibraryContent() {
   return (
     <div className="min-h-screen bg-background">
       <div className="container mx-auto py-8 px-4">
-        {/* Header — wraps below sm, "Create video" first; the YouTube queue is disabled until a video is approved
-            (VideoLibraryHeader in app/components/features/video/VideosDashboard.tsx, wave 159 QZ lane FG). */}
+        {/* Header — wraps below sm, "Create video" first; the YouTube queue is offered to a viewer it serves and is disabled until
+            a video is approved AND filmed (VideoLibraryHeader in app/components/features/video/VideosDashboard.tsx, wave 159 QZ
+            lanes FG and TC). */}
         <VideoLibraryHeader
-          approvedCount={stats.approved}
+          approvedScripts={stats.approved}
+          queueStatus={youtubeQueueStatus}
           onCreate={() => router.push("/dashboard/videos/create")}
           onQueueYouTube={() => { void handleQueueYouTube() }}
         />
@@ -552,7 +572,7 @@ function VideoLibraryContent() {
                   <FileText className="h-5 w-5 text-blue-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-muted-foreground">Total Scripts</p>
+                  <p className="text-sm text-muted-foreground">All scripts</p>
                   <p className="text-2xl font-bold">{stats.total}</p>
                 </div>
               </div>
@@ -565,7 +585,7 @@ function VideoLibraryContent() {
                   <CheckCircle2 className="h-5 w-5 text-green-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-muted-foreground">Approved</p>
+                  <p className="text-sm text-muted-foreground">Approved scripts</p>
                   <p className="text-2xl font-bold">{stats.approved}</p>
                 </div>
               </div>
@@ -578,7 +598,7 @@ function VideoLibraryContent() {
                   <Clock className="h-5 w-5 text-amber-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-muted-foreground">Pending Review</p>
+                  <p className="text-sm text-muted-foreground">Scripts pending review</p>
                   <p className="text-2xl font-bold">{stats.pending}</p>
                 </div>
               </div>
@@ -591,7 +611,7 @@ function VideoLibraryContent() {
                   <FileText className="h-5 w-5 text-slate-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-muted-foreground">Drafts</p>
+                  <p className="text-sm text-muted-foreground">Draft scripts</p>
                   <p className="text-2xl font-bold">{stats.draft}</p>
                 </div>
               </div>
@@ -804,6 +824,19 @@ function VideoLibraryContent() {
                         </span>
                       </div>
                     </div>
+                    {/* The step between "Approved scripts" and a video (wave 159 round QZ, lane TC): an approved script said
+                        nothing about filming it, so the library read "2 approved" beside "No AI video made yet" with no path
+                        between them. The button opens the script, where "Generate video" films it. */}
+                    {script.approval_status === "approved" && (
+                      <Button
+                        size="sm"
+                        className="mt-3 w-full"
+                        data-film-script
+                        onClick={(e) => { e.stopPropagation(); void openScriptDetail(script, { toFilm: true }) }}
+                      >
+                        {FILM_SCRIPT_LABEL}
+                      </Button>
+                    )}
                   </CardContent>
                 </Card>
               )
@@ -857,6 +890,17 @@ function VideoLibraryContent() {
                     <span className="text-sm text-muted-foreground shrink-0">
                       {new Date(script.created_at).toLocaleDateString()}
                     </span>
+                    {script.approval_status === "approved" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        data-film-script
+                        onClick={(e) => { e.stopPropagation(); void openScriptDetail(script, { toFilm: true }) }}
+                      >
+                        {FILM_SCRIPT_LABEL}
+                      </Button>
+                    )}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
                         <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label="Script actions">
@@ -980,7 +1024,7 @@ function VideoLibraryContent() {
                     Gated on `approved` for the same reason the approval control
                     below exists — an unapproved script must not reach a paid
                     provider render. */}
-                <div className="space-y-2 pt-4 border-t">
+                <div id="script-generate-video" className="scroll-mt-4 space-y-2 pt-4 border-t">
                   <Label>Generate video</Label>
                   {selectedScript.approval_status === "approved" ? (
                     <VideoGenerationButtons

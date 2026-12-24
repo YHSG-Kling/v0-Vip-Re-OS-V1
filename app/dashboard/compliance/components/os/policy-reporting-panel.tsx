@@ -153,7 +153,7 @@ export function PolicyReportingPanel({
       <CardContent className="space-y-4">
         {!measured && (
           <p id="policy-export-none" className="text-sm text-muted-foreground" data-testid="policy-nothing-to-report">
-            Nothing to export yet — no communication was reviewed and no violation was logged in the last 30 days.
+            Nothing to export yet — the report starts with the first review.
           </p>
         )}
         {/* Quick Stats */}

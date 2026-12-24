@@ -25,8 +25,10 @@ interface MarketIntelligencePanelProps {
  *  nothing, which reads as "no signals" rather than "it did not run". */
 export const MARKET_RUN_FAILED = "This didn't run just now — the AI service or your listing feed may be unavailable. Try again in a moment."
 // Wave 159 round QZ (lane FR-C): "no AI provider is configured" was implementation wording addressed to an agent, with no next
-// step. The line is now the ONE AI-off notice (lib/ai/ai-error.ts aiOffNotice), which says who can turn it on.
-export const MARKET_AI_UNAVAILABLE = aiOffNotice("AI market prediction")
+// step. The line is now the ONE AI-off notice (lib/ai/ai-error.ts aiOffNotice), which says who can turn it on. Lane TC: it names
+// BOTH tools the card offers — it explained "market prediction" and was silent on "Find underpriced homes".
+export const MARKET_TOOLS = "Market predictions and underpriced-home scans"
+export const MARKET_AI_UNAVAILABLE = aiOffNotice(MARKET_TOOLS, { plural: true })
 
 export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = true, aiOffLine }: MarketIntelligencePanelProps) {
   const [shiftData, setShiftData] = useState<any>(null)
@@ -82,6 +84,14 @@ export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = t
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* With AI off the card is ONE sentence that names both tools and who can turn them on — not two buttons that can never
+            be pressed above a note that explained only one of them (wave 159 round QZ, lane TC). */}
+        {!aiConfigured ? (
+          <p role="status" className="text-sm text-muted-foreground" data-market-ai-unavailable>
+            {aiOffLine ?? MARKET_AI_UNAVAILABLE}
+          </p>
+        ) : (
+        <>
         {/* Action buttons — they WRAP: side by side they made the page 401px wide at 390 (wave 159 round QZ, lane FQ4). */}
         <div className="flex flex-wrap gap-2">
           <Button
@@ -89,7 +99,7 @@ export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = t
             variant="outline"
             className="text-xs gap-1.5"
             onClick={runMarketShift}
-            disabled={loadingShift || !aiConfigured}
+            disabled={loadingShift}
           >
             {loadingShift ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -103,7 +113,7 @@ export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = t
             variant="outline"
             className="text-xs gap-1.5"
             onClick={runArbitrage}
-            disabled={loadingArbitrage || !aiConfigured}
+            disabled={loadingArbitrage}
           >
             {loadingArbitrage ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -113,12 +123,7 @@ export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = t
             Find underpriced homes
           </Button>
         </div>
-        {!aiConfigured && (
-          <p role="status" className="text-xs text-muted-foreground" data-market-ai-unavailable>
-            {aiOffLine ?? MARKET_AI_UNAVAILABLE}
-          </p>
-        )}
-        {aiConfigured && runFailed && !loadingShift && !loadingArbitrage && (
+        {runFailed && !loadingShift && !loadingArbitrage && (
           <p role="status" className="text-xs text-muted-foreground" data-market-run-failed>
             {MARKET_RUN_FAILED}
           </p>
@@ -186,10 +191,12 @@ export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = t
         )}
 
         {/* Empty state */}
-        {aiConfigured && !runFailed && !shiftData && !arbitrageData && !loadingShift && !loadingArbitrage && (
+        {!runFailed && !shiftData && !arbitrageData && !loadingShift && !loadingArbitrage && (
           <p className="text-xs text-muted-foreground">
             Run predictions to surface market shift signals and underpriced property opportunities in {city}.
           </p>
+        )}
+        </>
         )}
       </CardContent>
     </Card>

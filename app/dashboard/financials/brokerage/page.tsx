@@ -10,6 +10,10 @@ import {
   sixMonthForecast,
   expenseCell,
   marginTrendPoints,
+  marginTrendSentence,
+  marginLeftLabel,
+  noCapsSetLine,
+  booksActionsLayout,
   monthWord,
   monthTick,
   type LedgerOfficeRow,
@@ -57,6 +61,15 @@ import { ScopedExpenseEntry } from "./scoped-expense-entry"
 import { OfficeExpenseRollupSection } from "./office-expense-rollup"
 
 export const dynamic = "force-dynamic"
+
+/** The five headings the books are grouped under, in page order (wave 159 round QZ, lane TC). */
+const BOOKS_GROUPS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "books-month", label: "This month" },
+  { id: "books-year", label: "This year" },
+  { id: "books-offices", label: "Offices" },
+  { id: "books-expenses", label: "Expenses" },
+  { id: "books-ledger", label: "Ledger checks" },
+]
 
 // ─── BROKERAGE P&L DASHBOARD ─────────────────────────────────────────────────
 // ROLE GATE: broker + admin + superadmin only
@@ -450,7 +463,9 @@ export default async function BrokeragePLPage() {
     capExposure: capSummary.atCap > capSummary.totalAgents * 0.3 ? { atCap: capSummary.atCap } : null,
     expensesLoggedThisMonth,
   })
-  const brokerPriority: FinancialPriority | null = bannerFromActions(brokerActions)
+  // One action → the banner says it and links straight to it; the list is drawn only for two or more (lane TC).
+  const booksLayout = booksActionsLayout(brokerActions)
+  const brokerPriority: FinancialPriority | null = bannerFromActions(brokerActions, booksLayout.anchor)
 
   // The nightly summary is a PROJECTION of the ledger. It is not a second source for these figures; where it
   // disagrees with the ledger, the page says so plainly (the itemized drifts are in the ledger card).
@@ -540,9 +555,25 @@ export default async function BrokeragePLPage() {
           ytdRevenue: figures.companyDollarYtd,
           pendingCommissions: figures.owedToAgents,
           expensesMTD: expensesLoggedThisMonth ?? undefined,
+          // The figure is the company dollar (GCI less agent payouts), and says so — "MTD Revenue" read as gross (lane TC).
+          mtdLabel: "Company dollar MTD",
+          pendingLabel: "Owed to agents",
         }}
         role="broker"
       />
+      {booksLayout.showList && (
+        <div id="financial-actions" className="scroll-mt-24">
+          <FinancialActionStack actions={brokerActions} />
+        </div>
+      )}
+
+      {/* The page is long (about 5,000px at 1440): its cards sit under five headings, and this row jumps to each (lane TC). */}
+      <nav aria-label="On this page" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm" data-books-jump>
+        <span className="text-muted-foreground">On this page:</span>
+        {BOOKS_GROUPS.map((g) => (
+          <a key={g.id} href={`#${g.id}`} className="font-medium text-primary underline-offset-4 hover:underline">{g.label}</a>
+        ))}
+      </nav>
 
       {/* ─── SECTION 1: BROKERAGE KPI ROW — the ledger ─────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
@@ -612,424 +643,462 @@ export default async function BrokeragePLPage() {
         </Card>
       </div>
 
-      {/* ─── SECTION 2: THIS MONTH — EXPENSE BREAKDOWN + P&L LINE ITEMS ─────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+      {/* ─── GROUP: THIS MONTH (wave 159 round QZ, lane TC) ─── */}
+      <section aria-labelledby="books-month-heading" className="scroll-mt-24 space-y-6" id="books-month">
+        <div className="border-b pb-2">
+          <h2 id="books-month-heading" className="text-lg font-semibold">This month</h2>
+          <p className="text-sm text-muted-foreground">{`${month}: where the GCI went, the P&L lines, and each team's own book`}</p>
+        </div>
+        {/* ─── SECTION 2: THIS MONTH — EXPENSE BREAKDOWN + P&L LINE ITEMS ─────────── */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <PieChart className="h-5 w-5" />
+                Where {month}&apos;s money went
+              </CardTitle>
+              <CardDescription>{`${month}'s GCI from the commission ledger: what went to agents, to logged expenses, and what the brokerage kept`}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {/* The ring starts from the month's GCI (lane TC): drawn from payouts and expenses alone it read "Agent Splits
+                  100%" on a month the brokerage kept a company dollar. */}
+              {figures.gciMtd + figures.agentPayoutsMtd + (expensesLoggedThisMonth ?? 0) > 0 ? (
+                <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+                  <PLExpenseChart gci={figures.gciMtd} agentPayouts={figures.agentPayoutsMtd} expenses={expenseBuckets} />
+                </Suspense>
+              ) : (
+                <p className="text-sm text-muted-foreground" data-testid="month-breakdown-empty">
+                  {`Nothing to break down for ${month} yet — no commission came in this month and no expenses are logged. `}
+                  <a href="#log-expense" className="font-medium text-primary underline-offset-4 hover:underline">Log an expense</a>
+                  {" and it appears here after tonight's update."}
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>P&amp;L line items — {month}</CardTitle>
+              <CardDescription>Revenue from the commission ledger; expenses as logged for {month}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3" data-testid="pl-line-items">
+                <div className="flex justify-between items-center gap-3 py-2 border-b">
+                  <span className="font-medium">Gross commission income</span>
+                  <span className="font-bold tabular-nums">{usdFormat(figures.gciMtd)}</span>
+                </div>
+                <div className="flex justify-between items-center gap-3 py-2 border-b text-muted-foreground">
+                  <span>Agent payouts</span>
+                  <span className={`tabular-nums ${figures.agentPayoutsMtd > 0 ? "text-red-600" : ""}`}>{expenseCell(figures.agentPayoutsMtd).text}</span>
+                </div>
+                {expenseBuckets.map((e) => {
+                  const cell = expenseCell(e.value)
+                  return (
+                    <div key={e.label} className="flex justify-between items-center gap-3 py-2 border-b text-muted-foreground">
+                      <span>{e.label}</span>
+                      <span className={`tabular-nums ${cell.negative ? "text-red-600" : cell.logged ? "" : "text-xs italic"}`}>{cell.text}</span>
+                    </div>
+                  )
+                })}
+                <div className="flex justify-between items-center gap-3 py-3 bg-muted/50 rounded-lg px-3 mt-2">
+                  <span className="font-bold">Net profit</span>
+                  <div className="text-right">
+                    {expensesLoggedThisMonth != null ? (
+                      <>
+                        <span className={`font-bold text-lg tabular-nums ${figures.companyDollarMtd - expensesLoggedThisMonth >= 0 ? "text-green-700" : "text-red-600"}`}>
+                          {usdFormat(figures.companyDollarMtd - expensesLoggedThisMonth)}
+                        </span>
+                        {figures.gciMtd > 0 && (
+                          <p className="text-xs text-muted-foreground">
+                            {`${formatPercent(((figures.companyDollarMtd - expensesLoggedThisMonth) / figures.gciMtd) * 100)} of GCI`}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">{`Appears once ${month}'s expenses are logged`}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* ─── SECTION 3: PER-TEAM REVENUE TABLE ──────────────────────────────────
+            The team's own book (owner ruling: team financials do NOT roll up to the brokerage), from the nightly team
+            summary — a different book from the company figures above, so it is labelled as such. */}
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <PieChart className="h-5 w-5" />
-              Where {month}&apos;s money went
+              <Users className="h-5 w-5" />
+              Team Revenue (MTD)
             </CardTitle>
-            <CardDescription>Agent payouts from the commission ledger; expenses as logged</CardDescription>
+            <CardDescription>
+              Each team&apos;s own book, from last night&apos;s team summary
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            {figures.agentPayoutsMtd + (expensesLoggedThisMonth ?? 0) > 0 ? (
-              <Suspense fallback={<Skeleton className="h-64 w-full" />}>
-                <PLExpenseChart
-                  agentSplits={figures.agentPayoutsMtd}
-                  techExpenses={Number(plThisMonth?.tech_expenses ?? 0)}
-                  marketingExpenses={Number(plThisMonth?.marketing_expenses ?? 0)}
-                  officeExpenses={Number(plThisMonth?.office_expenses ?? 0)}
-                  operatingExpenses={Number(plThisMonth?.operating_expenses ?? 0)}
+            {teamEarnings.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="border-b text-left text-sm text-muted-foreground">
+                      <th className="pb-3 pr-4">Team Name</th>
+                      <th className="pb-3 pr-4 text-right">Gross Commission</th>
+                      <th className="pb-3 pr-4 text-right">Team Net</th>
+                      <th className="pb-3 pr-4 text-right">Agents</th>
+                      <th className="pb-3 text-right">Transactions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {teamEarnings.map((team: any) => (
+                      <tr key={team.id} className="border-b hover:bg-muted/50">
+                        <td className="py-3 pr-4 font-medium">
+                          {team.teams?.name || "Unnamed Team"}
+                        </td>
+                        <td className="py-3 pr-4 text-right">
+                          {formatCurrency(team.gross_commission)}
+                        </td>
+                        <td className="py-3 pr-4 text-right text-green-700">
+                          {formatCurrency(team.team_net)}
+                        </td>
+                        <td className="py-3 pr-4 text-right">
+                          {team.agent_count || 0}
+                        </td>
+                        <td className="py-3 text-right">
+                          {team.transaction_count || 0}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="py-4 text-sm text-muted-foreground">
+                {`No team summary for ${month} yet — each team's revenue appears here after tonight's update.`}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      </section>
+
+      {/* ─── GROUP: THIS YEAR (wave 159 round QZ, lane TC) ─── */}
+      <section aria-labelledby="books-year-heading" className="scroll-mt-24 space-y-6" id="books-year">
+        <div className="border-b pb-2">
+          <h2 id="books-year-heading" className="text-lg font-semibold">This year</h2>
+          <p className="text-sm text-muted-foreground">Month by month, margin, caps, the six-month forecast and recruiting economics</p>
+        </div>
+        {/* ─── SECTION 5: THIS YEAR BY MONTH — the ledger's months, zero-filled ──── */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <BarChart3 className="h-5 w-5" />
+              GCI by month this year
+            </CardTitle>
+            <CardDescription>
+              GCI, agent payouts and company dollar by month, from the commission ledger
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {figures.monthsWithClosings >= 2 ? (
+              <Suspense fallback={<Skeleton className="h-80 w-full" />}>
+                <PLTrendChart
+                  data={figures.months.map((m) => ({
+                    period_label: monthTick(m.period),
+                    gross_commission_income: m.gci,
+                    brokerage_net: m.companyDollar,
+                    agent_splits_paid: m.agentPayouts,
+                  }))}
                 />
               </Suspense>
             ) : (
-              <p className="text-sm text-muted-foreground" data-testid="month-breakdown-empty">
-                {`Nothing to break down for ${month} yet — no agent payouts this month and no expenses logged. `}
-                <a href="#log-expense" className="font-medium text-primary underline-offset-4 hover:underline">Log an expense</a>
-                {" and it appears here after tonight's update."}
+              <p className="text-sm text-muted-foreground" data-testid="trend-not-enough">
+                {(() => {
+                  const only = figures.months.find((m) => m.closings > 0)
+                  return only
+                    ? `Only ${monthWord(only.period)} has closings so far this year (${usdFormat(only.gci)} GCI from ${only.closings} closing${only.closings === 1 ? "" : "s"}). The chart appears once a second month has a closing.`
+                    : "No closings this year yet. The chart appears once two months have closings."
+                })()}
               </p>
             )}
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>P&amp;L line items — {month}</CardTitle>
-            <CardDescription>Revenue from the commission ledger; expenses as logged for {month}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-3" data-testid="pl-line-items">
-              <div className="flex justify-between items-center gap-3 py-2 border-b">
-                <span className="font-medium">Gross commission income</span>
-                <span className="font-bold tabular-nums">{usdFormat(figures.gciMtd)}</span>
-              </div>
-              <div className="flex justify-between items-center gap-3 py-2 border-b text-muted-foreground">
-                <span>Agent payouts</span>
-                <span className={`tabular-nums ${figures.agentPayoutsMtd > 0 ? "text-red-600" : ""}`}>{expenseCell(figures.agentPayoutsMtd).text}</span>
-              </div>
-              {expenseBuckets.map((e) => {
-                const cell = expenseCell(e.value)
-                return (
-                  <div key={e.label} className="flex justify-between items-center gap-3 py-2 border-b text-muted-foreground">
-                    <span>{e.label}</span>
-                    <span className={`tabular-nums ${cell.negative ? "text-red-600" : cell.logged ? "" : "text-xs italic"}`}>{cell.text}</span>
+        {/* ─── SECTION 7: MARGIN BREAKDOWN beside AGENT CAPS (lane TC: the action list moved up under the banner it serves) ─── */}
+        <div className="grid gap-6 lg:grid-cols-2 items-start">
+          {/* TOMBSTONE (§1.3, wave 159 QZ, lane FQ5): MarginBreakdownSection streamed this panel from generateBrokeragePnl
+              (commission_splits) and the nightly P&L row — "Margin by Source $156,837 at 0.0%". The panel now reads the
+              ledger folds above: marginDeductions, marginTrendPoints and officeProduction. */}
+          {figures.gciYtd > 0 ? (
+            <MarginBreakdownPanel
+              grossIncome={figures.gciYtd}
+              breakdown={marginDeductions}
+              netMargin={marginLeftPct}
+              netMarginTrendNote={marginTrendSentence(marginTrendPoints(figures.months))}
+              netLabel={marginLeftLabel({ otherShares: figures.otherSharesYtd > 0, ledgerCosts: ledgerCosts > 0 })}
+              description="Year to date, from GCI to what is left before operating expenses"
+              bySource={(officeProduction ?? []).map((o) => ({
+                source: o.name,
+                revenue: o.gci,
+                margin: o.gci > 0 ? (o.companyDollar / o.gci) * 100 : 0,
+              }))}
+            />
+          ) : (
+            <Card>
+              <CardContent className="text-sm text-muted-foreground">
+                No closing has posted to the commission ledger this year, so there is no margin to break down yet.
+              </CardContent>
+            </Card>
+          )}
+
+          {/* ─── SECTION 4: AGENT CAPS SUMMARY ───────────────────────────────────── */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Target className="h-5 w-5" />
+                Agent Caps Summary
+              </CardTitle>
+              <CardDescription>
+                {capSummary.capLedgerUnavailable
+                  ? "The cap records couldn't be read — the figures below are not a statement that nobody is capped."
+                  : "Where each agent stands against their cap this year — the same cap records the payout uses."}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {/* No cap on file for anyone: one line and the place caps are set, not "$0 of $0 potential" and a 0% bar (lane TC). */}
+              {noCapsSetLine(capSummary) ? (
+                <p className="text-sm text-muted-foreground" data-testid="no-caps-set">
+                  {noCapsSetLine(capSummary)}{" "}
+                  <a href="/dashboard/settings#commission-caps" className="font-medium text-primary underline-offset-4 hover:underline">Set caps</a>
+                </p>
+              ) : (
+              <>
+              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-2 gap-4 mb-6">
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    <span className="text-sm text-amber-800">Below Cap</span>
                   </div>
-                )
-              })}
-              <div className="flex justify-between items-center gap-3 py-3 bg-muted/50 rounded-lg px-3 mt-2">
-                <span className="font-bold">Net profit</span>
-                <div className="text-right">
-                  {expensesLoggedThisMonth != null ? (
-                    <>
-                      <span className={`font-bold text-lg tabular-nums ${figures.companyDollarMtd - expensesLoggedThisMonth >= 0 ? "text-green-700" : "text-red-600"}`}>
-                        {usdFormat(figures.companyDollarMtd - expensesLoggedThisMonth)}
-                      </span>
-                      {figures.gciMtd > 0 && (
-                        <p className="text-xs text-muted-foreground">
-                          {`${formatPercent(((figures.companyDollarMtd - expensesLoggedThisMonth) / figures.gciMtd) * 100)} of GCI`}
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">{`Appears once ${month}'s expenses are logged`}</p>
-                  )}
+                  <p className="text-2xl font-bold mt-1">{capSummary.belowCap}</p>
+                </div>
+                <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-blue-600" />
+                    <span className="text-sm text-blue-800">At Cap</span>
+                  </div>
+                  <p className="text-2xl font-bold mt-1">{capSummary.atCap}</p>
+                </div>
+                {/*
+                  Was "Post-Cap", counting cap_progress >= 101 — impossible, because
+                  the writer clamped that value to 100. It read 0 for every brokerage
+                  for its whole life. The genuinely distinct third state, which
+                  nothing surfaced before, is an agent with NO cap configured: they
+                  never stop earning the brokerage its full split, and equally the
+                  brokerage has never agreed a ceiling with them.
+                */}
+                <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
+                  <div className="flex items-center gap-2">
+                    <Award className="h-4 w-4 text-green-600" />
+                    <span className="text-sm text-green-800">No Cap Set</span>
+                  </div>
+                  <p className="text-2xl font-bold mt-1">{capSummary.uncapped}</p>
+                </div>
+                <div className="p-4 bg-muted rounded-lg">
+                  <div className="flex items-center gap-2">
+                    <DollarSign className="h-4 w-4 text-muted-foreground" />
+                    <span className="text-sm text-muted-foreground">Cap Revenue</span>
+                  </div>
+                  <p className="text-2xl font-bold mt-1">
+                    {formatCurrency(capSummary.totalCapRevenue)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    of {formatCurrency(capSummary.totalCapPotential)} potential
+                  </p>
                 </div>
               </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
 
-      {/* ─── SECTION 3: PER-TEAM REVENUE TABLE ──────────────────────────────────
-          The team's own book (owner ruling: team financials do NOT roll up to the brokerage), from the nightly team
-          summary — a different book from the company figures above, so it is labelled as such. */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Users className="h-5 w-5" />
-            Team Revenue (MTD)
-          </CardTitle>
-          <CardDescription>
-            Each team&apos;s own book, from last night&apos;s team summary
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {teamEarnings.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b text-left text-sm text-muted-foreground">
-                    <th className="pb-3 pr-4">Team Name</th>
-                    <th className="pb-3 pr-4 text-right">Gross Commission</th>
-                    <th className="pb-3 pr-4 text-right">Team Net</th>
-                    <th className="pb-3 pr-4 text-right">Agents</th>
-                    <th className="pb-3 text-right">Transactions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {teamEarnings.map((team: any) => (
-                    <tr key={team.id} className="border-b hover:bg-muted/50">
-                      <td className="py-3 pr-4 font-medium">
-                        {team.teams?.name || "Unnamed Team"}
-                      </td>
-                      <td className="py-3 pr-4 text-right">
-                        {formatCurrency(team.gross_commission)}
-                      </td>
-                      <td className="py-3 pr-4 text-right text-green-700">
-                        {formatCurrency(team.team_net)}
-                      </td>
-                      <td className="py-3 pr-4 text-right">
-                        {team.agent_count || 0}
-                      </td>
-                      <td className="py-3 text-right">
-                        {team.transaction_count || 0}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="py-4 text-sm text-muted-foreground">
-              {`No team summary for ${month} yet — each team's revenue appears here after tonight's update.`}
-            </p>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ─── SECTION 4: AGENT CAPS SUMMARY ───────────────────────────────────── */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Target className="h-5 w-5" />
-            Agent Caps Summary
-          </CardTitle>
-          <CardDescription>
-            {capSummary.capLedgerUnavailable
-              ? "The cap records couldn't be read — the figures below are not a statement that nobody is capped."
-              : "Where each agent stands against their cap this year — the same cap records the payout uses."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-            <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-amber-600" />
-                <span className="text-sm text-amber-800">Below Cap</span>
+              {/* Cap Progress Bar */}
+              <div className="space-y-2">
+                <div className="flex justify-between text-sm">
+                  <span>Brokerage Cap Revenue Progress</span>
+                  <span className="font-medium">
+                    {capSummary.totalCapPotential > 0
+                      ? ((capSummary.totalCapRevenue / capSummary.totalCapPotential) * 100).toFixed(1)
+                      : 0}%
+                  </span>
+                </div>
+                <Progress
+                  value={
+                    capSummary.totalCapPotential > 0
+                      ? (capSummary.totalCapRevenue / capSummary.totalCapPotential) * 100
+                      : 0
+                  }
+                  className="h-3"
+                />
               </div>
-              <p className="text-2xl font-bold mt-1">{capSummary.belowCap}</p>
-            </div>
-            <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-blue-600" />
-                <span className="text-sm text-blue-800">At Cap</span>
-              </div>
-              <p className="text-2xl font-bold mt-1">{capSummary.atCap}</p>
-            </div>
-            {/*
-              Was "Post-Cap", counting cap_progress >= 101 — impossible, because
-              the writer clamped that value to 100. It read 0 for every brokerage
-              for its whole life. The genuinely distinct third state, which
-              nothing surfaced before, is an agent with NO cap configured: they
-              never stop earning the brokerage its full split, and equally the
-              brokerage has never agreed a ceiling with them.
-            */}
-            <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
-              <div className="flex items-center gap-2">
-                <Award className="h-4 w-4 text-green-600" />
-                <span className="text-sm text-green-800">No Cap Set</span>
-              </div>
-              <p className="text-2xl font-bold mt-1">{capSummary.uncapped}</p>
-            </div>
-            <div className="p-4 bg-muted rounded-lg">
-              <div className="flex items-center gap-2">
-                <DollarSign className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">Cap Revenue</span>
-              </div>
-              <p className="text-2xl font-bold mt-1">
-                {formatCurrency(capSummary.totalCapRevenue)}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                of {formatCurrency(capSummary.totalCapPotential)} potential
-              </p>
-            </div>
-          </div>
+              </>
+              )}
 
-          {/* Cap Progress Bar */}
-          <div className="space-y-2">
-            <div className="flex justify-between text-sm">
-              <span>Brokerage Cap Revenue Progress</span>
-              <span className="font-medium">
-                {capSummary.totalCapPotential > 0
-                  ? ((capSummary.totalCapRevenue / capSummary.totalCapPotential) * 100).toFixed(1)
-                  : 0}%
-              </span>
-            </div>
-            <Progress
-              value={
-                capSummary.totalCapPotential > 0
-                  ? (capSummary.totalCapRevenue / capSummary.totalCapPotential) * 100
-                  : 0
-              }
-              className="h-3"
-            />
-          </div>
-
-          {/* Recently Capped Agents — by NAME (agents.user_id → users), never an id fragment. */}
-          {capSummary.recentlyCapped.length > 0 && (
-            <div className="mt-6">
-              <h4 className="text-sm font-medium mb-3">Agents Who Hit Cap This Year</h4>
-              <div className="flex flex-wrap gap-2">
-                {capSummary.recentlyCapped.slice(0, 10).map((agent: any) => (
-                  <Badge key={agent.id} variant="secondary" className="flex items-center gap-1">
-                    <Award className="h-3 w-3 text-green-600" />
-                    {agentName(agent)}
-                  </Badge>
-                ))}
-                {capSummary.recentlyCapped.length > 10 && (
-                  <Badge variant="outline">+{capSummary.recentlyCapped.length - 10} more</Badge>
-                )}
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ─── SECTION 5: THIS YEAR BY MONTH — the ledger's months, zero-filled ──── */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <BarChart3 className="h-5 w-5" />
-            GCI by month this year
-          </CardTitle>
-          <CardDescription>
-            GCI, agent payouts and company dollar by month, from the commission ledger
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {figures.monthsWithClosings >= 2 ? (
-            <Suspense fallback={<Skeleton className="h-80 w-full" />}>
-              <PLTrendChart
-                data={figures.months.map((m) => ({
-                  period_label: monthTick(m.period),
-                  gross_commission_income: m.gci,
-                  brokerage_net: m.companyDollar,
-                  agent_splits_paid: m.agentPayouts,
-                }))}
-              />
-            </Suspense>
-          ) : (
-            <p className="text-sm text-muted-foreground" data-testid="trend-not-enough">
-              {(() => {
-                const only = figures.months.find((m) => m.closings > 0)
-                return only
-                  ? `Only ${monthWord(only.period)} has closings so far this year (${usdFormat(only.gci)} GCI from ${only.closings} closing${only.closings === 1 ? "" : "s"}). The chart appears once a second month has a closing.`
-                  : "No closings this year yet. The chart appears once two months have closings."
-              })()}
-            </p>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ─── SECTION 6: 6-MONTH FORECAST — closed (ledger) + projected (weighted pipeline) ─── */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <TrendingUp className="h-5 w-5" />
-            6-Month Forecast
-          </CardTitle>
-          <CardDescription>
-            Open deals weighted by their chance of closing, by expected close month
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {!forecast ? (
-            <p className="text-sm text-muted-foreground">The open deals couldn&apos;t be read, so there is no forecast right now. Reload in a moment.</p>
-          ) : forecast.monthsWithValue >= 2 ? (
-            <Suspense fallback={<Skeleton className="h-64 w-full" />}>
-              <ForecastChart data={forecast.months} />
-            </Suspense>
-          ) : (
-            <p className="text-sm text-muted-foreground" data-testid="forecast-not-enough">
-              {forecast.weightedTotal > 0
-                ? `Not enough to chart yet — the open deals are worth ${usdFormat(forecast.weightedTotal)} weighted by their chance of closing${forecast.undatedDeals > 0 ? `, and ${forecast.undatedDeals} of them (${usdFormat(forecast.undatedWeighted)}) have no expected close date in the next six months` : ""}. The chart appears once two months have expected closings.`
-                : "No open deal has an expected commission yet, so there is nothing to forecast. Open deals with a price and commission appear here by their expected close month."}
-            </p>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ─── SECTION 7: MARGIN BREAKDOWN & ACTION STACK ────────────────────────── */}
-      <div className="grid gap-6 lg:grid-cols-2 items-start">
-        {/* TOMBSTONE (§1.3, wave 159 QZ, lane FQ5): MarginBreakdownSection streamed this panel from generateBrokeragePnl
-            (commission_splits) and the nightly P&L row — "Margin by Source $156,837 at 0.0%". The panel now reads the
-            ledger folds above: marginDeductions, marginTrendPoints and officeProduction. */}
-        {figures.gciYtd > 0 ? (
-          <MarginBreakdownPanel
-            grossIncome={figures.gciYtd}
-            breakdown={marginDeductions}
-            netMargin={marginLeftPct}
-            netMarginTrend={marginTrendPoints(figures.months)}
-            netLabel="Left after payouts and costs"
-            bySource={(officeProduction ?? []).map((o) => ({
-              source: o.name,
-              revenue: o.gci,
-              margin: o.gci > 0 ? (o.companyDollar / o.gci) * 100 : 0,
-            }))}
-          />
-        ) : (
-          <Card>
-            <CardContent className="text-sm text-muted-foreground">
-              No closing has posted to the commission ledger this year, so there is no margin to break down yet.
+              {/* Recently Capped Agents — by NAME (agents.user_id → users), never an id fragment. */}
+              {capSummary.recentlyCapped.length > 0 && (
+                <div className="mt-6">
+                  <h4 className="text-sm font-medium mb-3">Agents Who Hit Cap This Year</h4>
+                  <div className="flex flex-wrap gap-2">
+                    {capSummary.recentlyCapped.slice(0, 10).map((agent: any) => (
+                      <Badge key={agent.id} variant="secondary" className="flex items-center gap-1">
+                        <Award className="h-3 w-3 text-green-600" />
+                        {agentName(agent)}
+                      </Badge>
+                    ))}
+                    {capSummary.recentlyCapped.length > 10 && (
+                      <Badge variant="outline">+{capSummary.recentlyCapped.length - 10} more</Badge>
+                    )}
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
-        )}
-
-        <div id="financial-actions" className="scroll-mt-24">
-          <FinancialActionStack actions={brokerActions} />
         </div>
-      </div>
 
-      {/* ─── SECTION 7.5: SCOPED EXPENSE ENTRY (brokerage / team / agent) ─────── */}
-      <div className="grid gap-6 lg:grid-cols-2 items-start">
-        <ScopedExpenseEntry
-          teams={(teamOptions ?? []).map((t) => ({ id: t.id as string, name: (t.name as string) ?? "Team" }))}
-          canLogAgentScope={Boolean(brokerAgentId)}
-          offices={officeChoices}
-        />
+        {/* ─── SECTION 6: 6-MONTH FORECAST — closed (ledger) + projected (weighted pipeline) ─── */}
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <PieChart className="w-5 h-5 text-orange-600" />
-              Recent Operating Expenses
+              <TrendingUp className="h-5 w-5" />
+              6-Month Forecast
             </CardTitle>
-            <CardDescription>Brokerage + team scoped (agent expenses live on each agent&apos;s book)</CardDescription>
+            <CardDescription>
+              Open deals weighted by their chance of closing, by expected close month
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            {(recentOpExpenses ?? []).length === 0 ? (
-              <p className="text-sm text-muted-foreground">No brokerage or team expenses logged yet — the P&amp;L expense lines read &ldquo;Not logged&rdquo; until the first entry.</p>
+            {!forecast ? (
+              <p className="text-sm text-muted-foreground">The open deals couldn&apos;t be read, so there is no forecast right now. Reload in a moment.</p>
+            ) : forecast.monthsWithValue >= 2 ? (
+              <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+                <ForecastChart data={forecast.months} />
+              </Suspense>
             ) : (
-              <div className="space-y-2">
-                {(recentOpExpenses ?? []).map((e: any) => (
-                  <div key={e.id} className="flex items-center justify-between border-b last:border-0 pb-2 last:pb-0">
-                    <div className="min-w-0">
-                      <p className="text-sm truncate">{e.description || "Expense"}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {new Date(e.expense_date).toLocaleDateString()} · <Badge variant="outline" className="text-[10px]">{formatFieldName(e.category || "other")}</Badge> · {e.location_id ? officeName.get(e.location_id) ?? "Office" : e.team_id ? "Team" : "Main office"}
-                      </p>
-                    </div>
-                    <p className="text-sm font-semibold text-orange-700 shrink-0 ml-3">{formatCurrency(e.amount)}</p>
-                  </div>
-                ))}
-              </div>
+              <p className="text-sm text-muted-foreground" data-testid="forecast-not-enough">
+                {forecast.weightedTotal > 0
+                  ? `Not enough to chart yet — the open deals are worth ${usdFormat(forecast.weightedTotal)} weighted by their chance of closing${forecast.undatedDeals > 0 ? `, and ${forecast.undatedDeals} of them (${usdFormat(forecast.undatedWeighted)}) have no expected close date in the next six months` : ""}. The chart appears once two months have expected closings.`
+                  : "No open deal has an expected commission yet, so there is nothing to forecast. Open deals with a price and commission appear here by their expected close month."}
+              </p>
             )}
           </CardContent>
         </Card>
-      </div>
 
-      {/* ─── SECTION 7.6: EXPENSES BY OFFICE (wave 153, lane 153A) — renders only on a multi-location tenant ─── */}
-      <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-        <OfficeExpenseRollupSection userId={user.id} brokerageId={profile.brokerage_id} userType={(profile.user_type as string | null) ?? null} />
-      </Suspense>
+        {/* ─── SECTION 8: RECRUITING & REFERRAL ECONOMICS ────────────────────────
+            KEEP-ONE. /dashboard/admin/brokerage-pnl rendered a second "Brokerage P&L"
+            — same nav label, same owner audience, a fraction of the depth (134 lines
+            against this page's 1,421). It was removed, but NOT before porting the two
+            things it had that this page did not: recruiting ROI and referral value.
+            A grep for recruit|referral across this directory previously returned
+            nothing, so deleting the smaller page without this section would have lost
+            the owner's whole recruiting-economics view. Same generateBrokeragePnl
+            source, so the numbers agree with what that page showed. */}
+        <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+          <RecruitingAndReferralEconomics brokerageId={profile.brokerage_id} />
+        </Suspense>
+      </section>
 
-      {/* ─── SECTION 8: P&L REPORT GENERATOR ──────────────────────────────────── */}
-      {/* pass 12: the panel's report reads business_expenses.agent_id and inserts
-          financial_reports.agent_id — both agents.id FKs. profile.id is users.id,
-          which read empty and FK-failed the insert. Resolve the broker's agents
-          row; brokers without one get the brokerage-wide truth section below. */}
-      {brokerAgentId && <ProfitLossReportPanel agentId={brokerAgentId} />}
+      {/* ─── GROUP: OFFICES (wave 159 round QZ, lane TC) ─── */}
+      <section aria-labelledby="books-offices-heading" className="scroll-mt-24 space-y-6" id="books-offices">
+        <div className="border-b pb-2">
+          <h2 id="books-offices-heading" className="text-lg font-semibold">Offices</h2>
+          <p className="text-sm text-muted-foreground">Production and expenses by office of record</p>
+        </div>
+        {/* ─── PRODUCTION BY OFFICE — the ledger's closings, by office of record (wave 159 QZ, lane FQ5) ─── */}
+        <ProductionByOffice rows={officeProduction} />
 
-      {/* ─── PRODUCTION BY OFFICE — the ledger's closings, by office of record (wave 159 QZ, lane FQ5) ─── */}
-      <ProductionByOffice rows={officeProduction} />
+        {/* ─── SECTION 7.6: EXPENSES BY OFFICE (wave 153, lane 153A) — renders only on a multi-location tenant ─── */}
+        <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+          <OfficeExpenseRollupSection userId={user.id} brokerageId={profile.brokerage_id} userType={(profile.user_type as string | null) ?? null} />
+        </Suspense>
+      </section>
 
-      {/* ─── SECTION 8: RECRUITING & REFERRAL ECONOMICS ────────────────────────
-          KEEP-ONE. /dashboard/admin/brokerage-pnl rendered a second "Brokerage P&L"
-          — same nav label, same owner audience, a fraction of the depth (134 lines
-          against this page's 1,421). It was removed, but NOT before porting the two
-          things it had that this page did not: recruiting ROI and referral value.
-          A grep for recruit|referral across this directory previously returned
-          nothing, so deleting the smaller page without this section would have lost
-          the owner's whole recruiting-economics view. Same generateBrokeragePnl
-          source, so the numbers agree with what that page showed. */}
-      <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-        <RecruitingAndReferralEconomics brokerageId={profile.brokerage_id} />
-      </Suspense>
+      {/* ─── GROUP: EXPENSES (wave 159 round QZ, lane TC) ─── */}
+      <section aria-labelledby="books-expenses-heading" className="scroll-mt-24 space-y-6" id="books-expenses">
+        <div className="border-b pb-2">
+          <h2 id="books-expenses-heading" className="text-lg font-semibold">Expenses</h2>
+          <p className="text-sm text-muted-foreground">Log an expense, see the recent ones, and build a P&L report</p>
+        </div>
+        {/* ─── SECTION 7.5: SCOPED EXPENSE ENTRY (brokerage / team / agent) ─────── */}
+        <div className="grid gap-6 lg:grid-cols-2 items-start">
+          <ScopedExpenseEntry
+            teams={(teamOptions ?? []).map((t) => ({ id: t.id as string, name: (t.name as string) ?? "Team" }))}
+            canLogAgentScope={Boolean(brokerAgentId)}
+            offices={officeChoices}
+          />
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <PieChart className="w-5 h-5 text-orange-600" />
+                Recent Operating Expenses
+              </CardTitle>
+              <CardDescription>Brokerage + team scoped (agent expenses live on each agent&apos;s book)</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {(recentOpExpenses ?? []).length === 0 ? (
+                <p className="text-sm text-muted-foreground">No brokerage or team expenses logged yet — the P&amp;L expense lines read &ldquo;Not logged&rdquo; until the first entry.</p>
+              ) : (
+                <div className="space-y-2">
+                  {(recentOpExpenses ?? []).map((e: any) => (
+                    <div key={e.id} className="flex items-center justify-between border-b last:border-0 pb-2 last:pb-0">
+                      <div className="min-w-0">
+                        <p className="text-sm truncate">{e.description || "Expense"}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {new Date(e.expense_date).toLocaleDateString()} · <Badge variant="outline" className="text-[10px]">{formatFieldName(e.category || "other")}</Badge> · {e.location_id ? officeName.get(e.location_id) ?? "Office" : e.team_id ? "Team" : "Main office"}
+                        </p>
+                      </div>
+                      <p className="text-sm font-semibold text-orange-700 shrink-0 ml-3">{formatCurrency(e.amount)}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
 
-      {/* ─── SECTION 9: COMPANY-BOOKS OBLIGATIONS (m577) ──────────────────────
-          The READ half of the post-cap company-books ledger. Waterfall stage 11
-          writes an obligation here when a brokerage-funded share (revenue share,
-          team split) lands on a deal whose company dollar cannot fund it — post-
-          cap the brokerage's in-deal final is $0 (owner ruling 2026-08-28: the
-          cap ends the brokerage TAKING, not the brokerage PAYING). These are
-          payables from the company's own books, deliberately OUTSIDE the deal's
-          distribution set, so the deal's disbursement sweeps never mark them
-          paid — which is exactly why they need their own surface: an unread
-          payables ledger is a bill nobody knows they owe. */}
-      <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-        <CompanyBooksObligations brokerageId={profile.brokerage_id} />
-      </Suspense>
+        {/* ─── SECTION 8: P&L REPORT GENERATOR ──────────────────────────────────── */}
+        {/* pass 12: the panel's report reads business_expenses.agent_id and inserts
+            financial_reports.agent_id — both agents.id FKs. profile.id is users.id,
+            which read empty and FK-failed the insert. Resolve the broker's agents
+            row; brokers without one get the brokerage-wide truth section below. */}
+        {brokerAgentId && <ProfitLossReportPanel agentId={brokerAgentId} />}
+      </section>
 
-      {/* ─── SECTION 10: LEDGER TRUTH — THE ECONOMIC GRAPH (wave 104, lane 104A) ──
-          The SAME graph every figure above folds (loaded once, above), with the
-          reconciliation of the nightly summaries back to it: a drift is a finding
-          routed to finance, never a silent rewrite. Finance-admin gate above;
-          agents never reach this page (CLAUDE.md §5). */}
-      <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-        <LedgerTruthSection brokerageId={profile.brokerage_id} graph={ledger} />
-      </Suspense>
+      {/* ─── GROUP: LEDGER CHECKS (wave 159 round QZ, lane TC) ─── */}
+      <section aria-labelledby="books-ledger-heading" className="scroll-mt-24 space-y-6" id="books-ledger">
+        <div className="border-b pb-2">
+          <h2 id="books-ledger-heading" className="text-lg font-semibold">Ledger checks</h2>
+          <p className="text-sm text-muted-foreground">Company-books obligations and the reconciliation of every figure above to the commission ledger</p>
+        </div>
+        {/* ─── SECTION 9: COMPANY-BOOKS OBLIGATIONS (m577) ──────────────────────
+            The READ half of the post-cap company-books ledger. Waterfall stage 11
+            writes an obligation here when a brokerage-funded share (revenue share,
+            team split) lands on a deal whose company dollar cannot fund it — post-
+            cap the brokerage's in-deal final is $0 (owner ruling 2026-08-28: the
+            cap ends the brokerage TAKING, not the brokerage PAYING). These are
+            payables from the company's own books, deliberately OUTSIDE the deal's
+            distribution set, so the deal's disbursement sweeps never mark them
+            paid — which is exactly why they need their own surface: an unread
+            payables ledger is a bill nobody knows they owe. */}
+        <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+          <CompanyBooksObligations brokerageId={profile.brokerage_id} />
+        </Suspense>
 
-      <AgentPLTruthSection brokerageId={profile.brokerage_id} />
+        {/* ─── SECTION 10: LEDGER TRUTH — THE ECONOMIC GRAPH (wave 104, lane 104A) ──
+            The SAME graph every figure above folds (loaded once, above), with the
+            reconciliation of the nightly summaries back to it: a drift is a finding
+            routed to finance, never a silent rewrite. Finance-admin gate above;
+            agents never reach this page (CLAUDE.md §5). */}
+        <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+          <LedgerTruthSection brokerageId={profile.brokerage_id} graph={ledger} />
+        </Suspense>
+
+        <AgentPLTruthSection brokerageId={profile.brokerage_id} />
+      </section>
     </div>
   )
 }

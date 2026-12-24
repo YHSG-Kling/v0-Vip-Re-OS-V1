@@ -103,10 +103,12 @@ export async function generateComplianceBrief(params: {
     })
   }
 
+  // Plain words (wave 159 round QZ, lane TC): "Open total" and "Flags 7d" were shorthand. The first two are compliance CHECKS
+  // (status pending; pending + needs_review), the third the gate refusals of the last seven days.
   const metrics: BriefMetric[] = [
-    { label: "Pending review", value: pendingCount, href: "/dashboard/compliance" },
-    { label: "Open total", value: openCount },
-    { label: "Flags 7d", value: violations.length },
+    { label: "Checks awaiting review", value: pendingCount, href: "/dashboard/compliance" },
+    { label: "Open checks", value: openCount },
+    { label: "Flags, last 7 days", value: violations.length },
   ]
 
   const summary = await synthesize("compliance officer", priorities, metrics, { brokerageId: params.brokerageId, userId: params.userId })
@@ -551,7 +553,8 @@ async function persistBrief(
     ), { table: "ai_daily_briefings", flow: "ai_daily_briefings_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
 }
 
-/** The empty-brief headline per role (keyed by the label each brief passes to synthesize). */
+/** The empty-brief headline per role (keyed by the label each brief passes to synthesize). Each starts with QUIET_DAY_PREFIX
+ *  (./types.ts), which the focus card reads so it does not say "nothing new" a second time under it. */
 const QUIET_DAY_LINE: Readonly<Record<string, string>> = {
   "compliance officer": "Quiet day — nothing is waiting on a compliance decision. Good time to review policies or upcoming certification renewals.",
   "transaction coordinator": "Quiet day — no deadline or document needs you right now. Good time to get ahead on next week's closings.",
