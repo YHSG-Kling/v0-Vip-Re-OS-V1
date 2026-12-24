@@ -309,6 +309,31 @@ async function main() {
       /href="#your-articles"/.test(htmlOff) && /\bid="your-articles"/.test(arts), { link: /href="#your-articles"/.test(htmlOff), id: /\bid="your-articles"/.test(arts), arts: arts.slice(0, 120) || EX.__err })
   }
 
+  // ═══ F. THE AGENT'S OWN DEALS (integrator, from lane UB's unresolved note) ═════════════════════════════════════════════
+  section("F · Interventions are the agent's own deals, and a refused read says so")
+  {
+    // proactive_interventions' one live policy (brok_proactive_interventions) admits the whole brokerage, so the page must
+    // narrow to transactions.agent_id = agents.id itself — the way lib/agent-action-queue/composer.ts already does.
+    const narrows = (src: string) => {
+      const at = src.indexOf('.from("proactive_interventions")')
+      if (at < 0) return false
+      const after = src.slice(at)
+      return /\.from\("transactions"\)\s*\.select\("id"\)\s*\.in\("id",\s*txnIds\)\s*\.eq\("agent_id",\s*agentId\)/.test(after) &&
+        /\.filter\([\s\S]{0,200}?own\.has\(/.test(after) && /interventionsUnread\s*=\s*true/.test(after)
+    }
+    const page = code("app/dashboard/coaching/page.tsx")
+    check("F0 POSITIVE CONTROL — the narrowing finder rejects the brokerage-wide read (a bare .from(\"proactive_interventions\") with no deal filter)",
+      !narrows('supabase.from("proactive_interventions").select("*").eq("brokerage_id", brokerageId).limit(10)'))
+    check("F1 NEGATIVE (red before: the read stopped at brokerage_id) — the page keeps only interventions on deals whose agent_id is this agent, and marks a refused read",
+      narrows(page) && /interventionsUnread=\{interventionsUnread\}/.test(page))
+    const htmlUnread = Client ? render(h(Client, { ...full, interventions: [], interventionsUnread: true, aiOff: null })) : ""
+    const htmlEmpty = Client ? render(h(Client, { ...full, interventions: [], aiOff: null })) : ""
+    check("F2 NEGATIVE (red before: an unread list rendered \"No deal needs you to step in\") — a refused read says it could not be read; a read empty list still says nothing needs you",
+      /data-interventions-unread=""/.test(htmlUnread) && !/No deal needs you to step in/.test(visible(htmlUnread)) &&
+        /No deal needs you to step in/.test(visible(htmlEmpty)) && !/data-interventions-unread/.test(htmlEmpty),
+      { unread: visible(htmlUnread).slice(0, 200), empty: /No deal needs you/.test(visible(htmlEmpty)) })
+  }
+
   console.log(`\n${passed} passed, ${failed} failed${fails.length ? `\n  failed: ${fails.join(" | ")}` : ""}`)
   console.log(failed === 0 ? "WAVE159_UB_PASS" : "WAVE159_UB_FAIL")
   console.log("BLIND SPOTS: no browser (layout judged on class tokens and render order); client effects and inactive tab panels judged on stripped source; the page's banner judged on its stripped source plus the real aiOffNotice (test:wave159-zrc C9 renders the page with no provider).")

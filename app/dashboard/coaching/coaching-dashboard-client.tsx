@@ -145,6 +145,8 @@ interface CoachingDashboardClientProps {
   buyerCoaching: BuyerCoachingItem[]
   sellerCoaching: SellerCoachingItem[]
   interventions: Intervention[]
+  /** The interventions read (or the read of their deals) was refused: the card says so instead of "No deal needs you". */
+  interventionsUnread?: boolean
   suggestions: Suggestion[]
   callCoachingTips: CallCoachingTip[]
   /** Teachable moments for this agent (wave 159 Y4) — the plan shape lib/kernel/agent-coaching.ts returns. */
@@ -399,6 +401,7 @@ export function CoachingDashboardClient({
   buyerCoaching,
   sellerCoaching,
   interventions,
+  interventionsUnread = false,
   suggestions,
   callCoachingTips,
   moments, buyerCoachingUnread = 0, buyerListUnread = false, teamMoments = null, sellerCoachingUnread = 0, aiOff = null,
@@ -804,7 +807,12 @@ export function CoachingDashboardClient({
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              {localInterventions.length === 0 ? (
+              {localInterventions.length === 0 && interventionsUnread ? (
+                <p className="text-sm text-muted-foreground" data-interventions-unread="">
+                  Your deals&apos; health checks could not be read just now, so this card cannot say whether any deal needs you.{" "}
+                  <Link href="/dashboard/transactions" className="font-medium text-foreground underline underline-offset-2">See your deals</Link>
+                </p>
+              ) : localInterventions.length === 0 ? (
                 <p className="text-sm text-muted-foreground" data-empty-next-step="">
                   No deal needs you to step in. A deal shows here when its health check finds it at risk.{" "}
                   <Link href="/dashboard/transactions" className="font-medium text-foreground underline underline-offset-2">See your deals</Link>
