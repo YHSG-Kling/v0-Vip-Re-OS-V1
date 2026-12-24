@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -51,6 +51,18 @@ interface CurrentPlanCardProps {
   /** The plan from the survivor reader; null when it could not be read (see planError). */
   plan?: PlanFacts | null
   planError?: string | null
+  /** The payment-portal button (ManageBillingButton), rendered by the card only where the portal can open (portalCanOpen). */
+  manageBilling?: ReactNode
+  /** The page drew no usage card (it would only repeat the seat sentence): the card carries the "every metric" link. */
+  usageLink?: boolean
+}
+
+/** PURE — may the card offer the payment portal? (wave 159 round QZ, lane TD) Only where it can open: online payment is switched on
+ *  (the publishable key, ONLINE_PAYMENT_READY) AND the subscription is Stripe-linked (createBrokerageBillingPortalAction opens the
+ *  portal for the subscription's stripe_customer_id). "Manage billing" sat in the header directly above "Online payment isn't
+ *  switched on for your account yet" — a door the screen itself said was shut. */
+export function portalCanOpen(onlinePaymentReady: boolean, subscription: { stripe_customer_id?: string | null } | null | undefined): boolean {
+  return onlinePaymentReady && Boolean(String(subscription?.stripe_customer_id ?? "").trim())
 }
 
 const longDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
@@ -58,7 +70,7 @@ const longDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { mo
 const fmtCents = (c: number) =>
   `$${(c / 100).toLocaleString("en-US", { maximumFractionDigits: c % 100 === 0 ? 0 : 2 })}`
 
-export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan = null, planError = null }: CurrentPlanCardProps) {
+export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan = null, planError = null, manageBilling = null, usageLink = false }: CurrentPlanCardProps) {
   const [isAnnual, setIsAnnual] = useState(false)
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false)
   const { toast } = useToast()
@@ -237,7 +249,9 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg bg-muted p-4">
+              {/* Below 640px the price sits under the plan name, left-aligned (wave 159 round QZ, lane TD): right-aligned in the wrap
+                  it broke into a ragged two-line block at 360/390. */}
+              <div className="flex flex-col gap-3 rounded-lg bg-muted p-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
                   {/* Unlimited is spelled NULL in subscription_tiers.max_agents (what
                       the live multi_location row holds) and -1 in the older
@@ -252,13 +266,17 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
                       longer borrow the unlimited label (§4 — fail closed). */}
                   <p className="text-2xl font-bold">{plan?.label ?? "Plan not set"}</p>
                   <p className="text-sm text-muted-foreground">{seatWords}</p>
+                  {usageLink && (
+                    <Link href="/dashboard/settings/usage" className="mt-1 inline-block text-sm underline underline-offset-2" data-testid="plan-usage-link">
+                      See every metric
+                    </Link>
+                  )}
                 </div>
-                <div className="text-right">
+                <div className="sm:text-right">
+                  {/* Plain words, not a second door (wave 159 round QZ, lane TD): "Contact us to change your plan" below is the one
+                      action; a "contact support" link here was a competing one. */}
                   {priceMissing ? (
-                    <p className="text-sm font-medium">
-                      {NO_PRICE_ON_RECORD} —{" "}
-                      <Link href="/support" className="underline underline-offset-2">contact support</Link>
-                    </p>
+                    <p className="text-sm font-medium">{NO_PRICE_ON_RECORD} — contact support</p>
                   ) : (
                     <p className="text-xl font-semibold">{shownPrice}</p>
                   )}
@@ -325,6 +343,7 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
                   subscription that exists and is not already ending. */}
               <div className="flex flex-wrap gap-3 pt-2">
                 {choosePlanButton("Change plan")}
+                {portalCanOpen(ONLINE_PAYMENT_READY, subscription) ? manageBilling : null}
               </div>
               {paymentNote}
               {/* Cancel is the quiet way out, not a second main action beside Change plan (wave 159 round QZ, lane FQ7): a text

@@ -301,6 +301,15 @@ export function safeBrandColor(color: unknown): string {
   return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(s) ? s : DEFAULT_MARK_COLOR
 }
 
+/** PURE — the color the tenant's public website paints its header in, from the stored brokerages.primary_color, by the website's
+ *  own rule (app/site/[slug]/page.tsx: a #rrggbb value, else the neutral navy). `isSet` says whether the tenant chose it. Wave 159
+ *  round QZ, lane TD: the branding settings showed "#3B82F6" and "#10B981" — form defaults no record held — beside "The branding
+ *  you save here updates it", while the live website was the tenant's dark teal. The settings now show what the website shows. */
+export function siteBrandColor(stored: unknown): { color: string; isSet: boolean } {
+  const s = typeof stored === "string" ? stored.trim() : ""
+  return /^#[0-9a-f]{6}$/i.test(s) ? { color: s, isSet: true } : { color: DEFAULT_MARK_COLOR, isSet: false }
+}
+
 /** The text color that reads on `hex` (WCAG relative luminance): white on a dark brand color, near-black on a light one. */
 export function readableTextOn(hex: string): "#FFFFFF" | "#0F172A" {
   const c = safeBrandColor(hex).slice(1)

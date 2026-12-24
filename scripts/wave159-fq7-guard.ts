@@ -290,8 +290,14 @@ async function main() {
     const unpriced = visible(unpricedHtml)
     check("G1 NEGATIVE (red at base: \"2 active subscriptions have no price on record — check plan pricing\" with no control to do it) — a \"Set plan prices\" door to the plan catalogue, and one per unpriced row",
       /<a[^>]*href="\/dashboard\/superadmin\/plans"[^>]*>Set plan prices<\/a>/.test(unpricedHtml) && (unpricedHtml.match(/>Set price<\/a>/g) ?? []).length >= 2, unpriced.slice(0, 500))
-    check("G2 NEGATIVE (red at base: no scope chip; its sibling All brokerages shows one) — the console says whose view it is, in the shared words",
-      /Platform staff · all tenants/.test(unpriced), unpriced.slice(0, 200))
+    // Pin updated (wave 159 round QZ, lane TD): the scope is said ONCE — by the shell's header chip, navScopeChip
+    // (app/config/navigation-config.ts, PLATFORM_SCOPE_WORDS for platform staff), drawn on every platform page. The page's own copy
+    // of the words sat directly under it (the reviewer: "the pill appears twice"). Same rule — the console says whose view it is,
+    // in the shared words — held where the words are drawn, and the page no longer says them a second time.
+    const NAVC = await load("app/config/navigation-config.ts")
+    const chip = typeof NAVC.navScopeChip === "function" ? NAVC.navScopeChip({ kind: "platform" }, []) : null
+    check("G2 NEGATIVE (red at base: no scope chip; its sibling All brokerages shows one) — the console says whose view it is, in the shared words (the header chip), once",
+      chip?.label === "Platform staff · all tenants" && chip?.label === NAVC.PLATFORM_SCOPE_WORDS?.label && !/Platform staff · all tenants/.test(unpriced), { chip, page: unpriced.slice(0, 200) })
     check("G3 NEGATIVE (red at base: six flat $0 bars labelled 07–12, no year) — no chart of nothing: the months are named and the reason is said",
       /No revenue was collected in the last \d+ months \([A-Z][a-z]{2} \d{4} to [A-Z][a-z]{2} \d{4}\)/.test(unpriced) && !/bg-emerald-500\/70/.test(unpricedHtml), unpriced.slice(unpriced.indexOf("Revenue trend"), unpriced.indexOf("Revenue trend") + 300))
     check("G4 NEGATIVE (red at base: seven tiles, six reading 0) — states with subscriptions get a tile; the empty ones are named on one line",

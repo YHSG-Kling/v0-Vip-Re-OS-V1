@@ -126,9 +126,9 @@ export function YourWebsiteCard() {
         <Globe className="h-4 w-4 text-indigo-600" />
         <h2 className="text-sm font-semibold text-gray-900">Your live website</h2>
       </div>
-      <p className="text-xs text-gray-600">
-        Already live — served by the platform, no hosting or domain setup. The branding you save
-        here updates it.
+      <p className="text-sm text-gray-600">
+        Already live — served by the platform, no hosting or domain setup. The brand color and logo you save
+        below are what it shows.
       </p>
       <ul className="space-y-2">
         {entries.map((e) => (
@@ -166,14 +166,16 @@ export function YourWebsiteCard() {
               </p>
 
               {/* The server's note speaks of "the DNS records below" — true only once a domain row (and its records) exists.
-                  With no domain yet it said that over an empty form (wave 159, lane R4), so the card says what will happen. */}
+                  With no domain yet it said that over an empty form (wave 159, lane R4), so the card says what will happen.
+                  Warnings and helper lines are text-sm, the DNS steps and record table text-xs (wave 159 round QZ, lane TD): at 11px
+                  the one line that says the domain will not route yet was the smallest text on the page. */}
               {!panel.routingAvailable && panel.routingNote && panel.domains.length > 0 && (
-                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
                   {panel.routingNote}
                 </p>
               )}
               {!panel.routingAvailable && panel.routingNoteBeforeDomain && panel.domains.length === 0 && (
-                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
                   {panel.routingNoteBeforeDomain}
                 </p>
               )}
@@ -195,7 +197,7 @@ export function YourWebsiteCard() {
                           <button
                             onClick={() => onCheck(d.id)}
                             disabled={busy !== null}
-                            className="inline-flex items-center gap-1 text-[11px] text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
                           >
                             <RefreshCw className={`h-3 w-3 ${busy === d.id ? "animate-spin" : ""}`} />
                             Check now
@@ -214,19 +216,19 @@ export function YourWebsiteCard() {
 
                     {/* The one tenant-safe sentence for this row's state. */}
                     {d.status !== "active" && (
-                      <p className={`text-[11px] ${d.status === "error" ? "text-red-700" : "text-gray-600"}`}>{d.tenantMessage}</p>
+                      <p className={`text-sm ${d.status === "error" ? "text-red-700" : "text-gray-600"}`}>{d.tenantMessage}</p>
                     )}
 
                     {/* IMMEDIATE DNS feedback from the last connect / check. */}
                     {d.dns && d.status !== "active" && (
-                      <p className={`text-[11px] ${d.dns.matches ? "text-emerald-700" : d.dns.checked ? "text-amber-700" : "text-gray-500"}`}>
+                      <p className={`text-sm ${d.dns.matches ? "text-emerald-700" : d.dns.checked ? "text-amber-700" : "text-gray-500"}`}>
                         {d.dns.matches ? "DNS record found — " : d.dns.checked ? "DNS not ready — " : "DNS not checked — "}
                         {d.dns.reason}
                       </p>
                     )}
 
                     {d.addedBy && (
-                      <p className="text-[11px] text-gray-500">
+                      <p className="text-sm text-gray-500">
                         Added by {d.addedByName ?? "a team member"}
                         {d.createdAt ? ` · ${new Date(d.createdAt).toLocaleDateString()}` : ""}
                       </p>
@@ -235,12 +237,12 @@ export function YourWebsiteCard() {
                     {d.status !== "active" && (
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-2">
-                          <label htmlFor={`dns-provider-${d.id}`} className="text-[11px] text-gray-600">Where is your domain&apos;s DNS?</label>
+                          <label htmlFor={`dns-provider-${d.id}`} className="text-xs text-gray-600">Where is your domain&apos;s DNS?</label>
                           <select
                             id={`dns-provider-${d.id}`}
                             value={providerKey}
                             onChange={(e) => setProviderByDomain((m) => ({ ...m, [d.id]: e.target.value }))}
-                            className="rounded border border-gray-300 px-1.5 py-1 text-[11px] text-gray-900"
+                            className="rounded border border-gray-300 px-1.5 py-1 text-xs text-gray-900"
                           >
                             {d.providerGuides.map((g) => (
                               <option key={g.provider} value={g.provider}>{g.label}</option>
@@ -250,14 +252,14 @@ export function YourWebsiteCard() {
 
                         {guide && (
                           <>
-                            <p className="text-[11px] text-gray-600">{guide.consolePath}</p>
-                            <ol className="list-decimal pl-4 space-y-0.5 text-[11px] text-gray-700">
+                            <p className="text-xs text-gray-600">{guide.consolePath}</p>
+                            <ol className="list-decimal pl-4 space-y-0.5 text-xs text-gray-700">
                               {guide.steps.map((s, i) => <li key={i}>{s}</li>)}
                             </ol>
                           </>
                         )}
 
-                        <div className="overflow-x-auto"><table className="w-full text-[11px] text-left">
+                        <div className="overflow-x-auto"><table className="w-full text-xs text-left">
                           <thead>
                             <tr className="text-gray-500">
                               <th className="font-medium pr-2">Type</th>
@@ -282,11 +284,11 @@ export function YourWebsiteCard() {
                         </table></div>
 
                         {guide && guide.cautions.length > 0 && (
-                          <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-800">
+                          <ul className="list-disc pl-4 space-y-0.5 text-xs text-amber-800">
                             {guide.cautions.map((c, i) => <li key={i}>{c}</li>)}
                           </ul>
                         )}
-                        <p className="text-[11px] text-gray-500">
+                        <p className="text-sm text-gray-500">
                           Save the record, then click Check now. DNS changes usually show within minutes; the
                           secure certificate is issued automatically once the domain verifies.
                         </p>
@@ -294,7 +296,7 @@ export function YourWebsiteCard() {
                     )}
 
                     {d.status === "active" && (
-                      <p className="text-[11px] text-emerald-700">
+                      <p className="text-sm text-emerald-700">
                         {d.tenantMessage}{d.verifiedAt ? ` Verified ${new Date(d.verifiedAt).toLocaleDateString()}.` : ""}
                       </p>
                     )}
@@ -325,18 +327,18 @@ export function YourWebsiteCard() {
               {/* Why the button waits, in words (wave 159 round QZ, lane SD): the disabled button was pale white-on-lavender with no
                   reason given; it now reads as an outlined, legible control with this line under it. */}
               {panel.canManage && panel.domains.length < panel.cap && !domainInput.trim() && busy === null && (
-                <p className="text-[11px] text-gray-600">Enter a domain to connect.</p>
+                <p className="text-sm text-gray-600">Enter a domain to connect.</p>
               )}
 
               {panel.canManage && panel.domains.length === 0 && (
-                <p className="text-[11px] text-gray-500">No custom domain connected yet — your website is live on the platform address either way.</p>
+                <p className="text-sm text-gray-500">No custom domain connected yet — your website is live on the platform address either way.</p>
               )}
 
               {!panel.canManage && (
-                <p className="text-[11px] text-gray-500">Only brokerage admins can add or remove domains.</p>
+                <p className="text-sm text-gray-500">Only brokerage admins can add or remove domains.</p>
               )}
 
-              {domainError && <p className="text-[11px] text-red-700">{domainError}</p>}
+              {domainError && <p className="text-sm text-red-700">{domainError}</p>}
             </>
           )}
         </div>

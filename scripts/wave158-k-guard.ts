@@ -489,7 +489,10 @@ async function main() {
   {
     const card = stripped("app/settings/users/brokerage-adoption-card.tsx")
     const page = stripped("app/settings/users/page.tsx")
-    check("§H the deal-mobility UI sits on the EXISTING brokerage-transfer settings page (no new page) and uses 158A's four actions", /export function DealMobilityCard\(/.test(card) && /<DealMobilityCard\s*\/>/.test(page) && ["listDealMobilityCasesAction", "openDealMobilityCaseAction", "attestDealMobilityAction", "recordDealMobilityClientAuthorizationAction"].every((a) => card.includes(a)) && !existsSync(join(ROOT, "app/settings/deal-mobility")))
+    // Pin updated (wave 159 round QZ, lane TD): the card is now handed its pickers' data by the page (<DealMobilityCard
+    // choices={…} />, read through listDealMobilityChoicesAction) — it no longer asks for typed ids. Same rule: the UI is mounted on
+    // the existing settings page, no new page, and uses 158A's four actions.
+    check("§H the deal-mobility UI sits on the EXISTING brokerage-transfer settings page (no new page) and uses 158A's four actions", /export function DealMobilityCard\(/.test(card) && /<DealMobilityCard\b[^>]*\/>/.test(page) && ["listDealMobilityCasesAction", "openDealMobilityCaseAction", "attestDealMobilityAction", "recordDealMobilityClientAuthorizationAction"].every((a) => card.includes(a)) && !existsSync(join(ROOT, "app/settings/deal-mobility")))
   }
 
   // ════════════════════════════════════════════════════════════════════════════════════════════════════════════════
