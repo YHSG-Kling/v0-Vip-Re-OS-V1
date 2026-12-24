@@ -22,6 +22,7 @@
 
 import { computeDaysOnMarketForListing, resolveMlsLiveDates, type MlsLiveDateColumns, type MlsLiveBasis } from "@/lib/listings/compute-dom"
 import { VENDOR_CATEGORY_GROUPS } from "@/lib/kernel/vendor-categories"
+import { scanFairHousing } from "@/lib/buyer-search/fair-housing"
 
 // ─── beds and baths ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -122,6 +123,53 @@ export function buyerCriteria(input: BuyerSearchFactInputs): BuyerCriteria {
         }))
       : [],
   }
+}
+
+// ─── the search box's "Try:" chips ────────────────────────────────────────────────────────────────────────────────────
+
+/** A saved search as the chips read it (the property_alerts columns the properties page already selects). */
+export interface SuggestionSearch { is_active?: boolean | null; bedrooms_min?: number | null; min_price?: number | null; max_price?: number | null; cities?: string[] | null }
+
+const shortUsd = (n: number): string => n >= 1_000_000 ? `$${(Math.round(n / 10_000) / 100).toString()}M` : `$${Math.round(n / 1000)}k`
+
+/** Every persona's examples carry NO price of their own (a figure the buyer never gave is the budget mismatch the reviewer read:
+ *  "under $400k" beside a $380k–$640k budget) and no steering (a school's quality and "family-friendly" are familial-status
+ *  signals; a factual "near" survives — lib/buyer-search/fair-housing.ts). The buyer's own figures come from their searches. */
+const PERSONA_EXAMPLES: Readonly<Record<string, readonly string[]>> = {
+  investor: ["Multi-family with positive cash flow", "Fixer-upper in appreciating area", "Properties with motivated sellers"],
+  military_buyer: ["VA-approved homes near base", "3+ bedroom under BAH amount", "Move-in ready with quick close", "Homes with fenced yard for pets"],
+  luxury_buyer: ["Waterfront estate with privacy", "Modern architecture with views", "Gated community with amenities", "Historic property with character"],
+  relocating_buyer: ["Near corporate headquarters", "Easy commute to downtown", "Quiet street near a park"],
+  default: ["Modern condo with parking downtown", "Single family with large backyard", "Move-in ready starter home"],
+}
+
+/**
+ * PURE. The "Try:" chips under the search box (round QZ pass 6, lane TB). The first chips are the BUYER'S OWN searches, worded
+ * as a query ("3 bedroom in Port Wren under $560k" — their beds, their town, their ceiling), so an example can never mismatch the
+ * budget card beside it; then the persona's price-free examples. Every chip passes the one fair-housing scanner and a flagged
+ * chip is DROPPED, never shown cleaned (an example is copy we author — "3 bedroom near good schools" was one). At most four.
+ */
+export function buyerSearchSuggestions(i: { persona?: string | null; searches?: ReadonlyArray<SuggestionSearch> | null; targetCapRate?: number | null }): string[] {
+  const own = (i.searches ?? []).filter((s) => s && s.is_active !== false).slice(0, 2).map((s) => {
+    const beds = positive(s.bedrooms_min)
+    const city = (s.cities ?? []).map((c) => String(c).trim()).find(Boolean) ?? null
+    const max = positive(s.max_price)
+    const head = beds !== null ? `${Math.round(beds)} bedroom` : city || max !== null ? "Homes" : null
+    if (!head) return null
+    return [head, city ? `in ${city}` : null, max !== null ? `under ${shortUsd(max)}` : null].filter(Boolean).join(" ")
+  }).filter((q): q is string => !!q && q !== "Homes")
+  const persona = i.persona && PERSONA_EXAMPLES[i.persona] ? i.persona : "default"
+  const cap = persona === "investor"
+    ? [typeof i.targetCapRate === "number" && Number.isFinite(i.targetCapRate) && i.targetCapRate > 0 ? `Investment property with ${i.targetCapRate}% cap rate` : "Investment property with positive cash flow"]
+    : []
+  const out: string[] = []
+  for (const q of [...own, ...cap, ...PERSONA_EXAMPLES[persona]]) {
+    if (out.length >= 4) break
+    if (out.some((o) => o.toLowerCase() === q.toLowerCase())) continue
+    if (scanFairHousing(q).flagged.length > 0) continue
+    out.push(q)
+  }
+  return out
 }
 
 /** PURE. The criteria above, worded for the persona widgets' dataKeys (`budget_display`, `preferred_areas`). */

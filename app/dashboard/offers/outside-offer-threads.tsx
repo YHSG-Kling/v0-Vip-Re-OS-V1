@@ -157,6 +157,9 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
 
   const headSent = thread.messages.some((m) => m.direction === "outbound" && m.status === "sent" && m.headOfferId === thread.headOfferId)
   const sellerSideHead = thread.headIssuedBy === "seller_side"
+  // Round QZ pass 6 (lane TB): the buyer is NAMED on the card, in its sentence and on its three answers — "Buyer accepts" over
+  // "your buyer offered" left an agent with several buyers not knowing whom to call. No name on record → the words as before.
+  const buyerFirst = thread.buyer?.firstName ?? null
   const awaiting = thread.messages.filter((m) => m.direction === "inbound" && m.status === "awaiting_agent")
 
   function run(fn: () => Promise<void>) {
@@ -199,7 +202,7 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
     run(async () => {
       const res = await respondToOutsideCounter({ counterOfferId: thread.headOfferId, response })
       if (!res.success) { onError(res.error ?? "The response could not be recorded."); return }
-      onNotice(response === "accept" ? "Counter accepted on your buyer's behalf — it still goes through compliance before any transaction exists." : "Counter declined.")
+      onNotice(response === "accept" ? `Counter accepted on ${buyerFirst ? `${buyerFirst}'s` : "your buyer's"} behalf — it still goes through compliance before any transaction exists.` : "Counter declined.")
       await onChanged()
     })
   }
@@ -227,12 +230,20 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="min-w-0">
           <p className="text-sm font-medium break-words">{thread.propertyAddress ?? "Outside listing"}</p>
+          <p className="text-xs text-foreground break-words" data-offer-buyer="">
+            {offerBuyerLabel(thread.buyer)}
+            {thread.buyer?.contactId ? (
+              <Link href={`/crm/contacts/${thread.buyer.contactId}`} className="font-medium text-primary underline-offset-2 hover:underline">
+                {thread.buyer.name ?? "Open the buyer's contact"}
+              </Link>
+            ) : null}
+          </p>
           <p className="text-xs text-muted-foreground">
             Round {thread.headRound} · {thread.headIssuedBy === "buyer" ? "your counter" : thread.headIssuedBy === "seller_side" ? "seller's counter" : "original offer"}
             {/* the stored code is never printed: a seller counter reading "submitted" said nothing about whose move it is (lane SC2) */}
-            {thread.headStatus ? ` · ${sellerSideHead && thread.headStatus === "submitted" ? "waiting for your buyer's answer" : thread.headStatus.replace(/_/g, " ")}` : ""}
+            {thread.headStatus ? ` · ${sellerSideHead && thread.headStatus === "submitted" ? `waiting for ${buyerFirst ? `${buyerFirst}'s` : "your buyer's"} answer` : thread.headStatus.replace(/_/g, " ")}` : ""}
           </p>
-          {sellerSideHead && <p className="mt-1 text-sm font-medium break-words" data-counter-terms="">{sellerCounterLine(thread.headTerms)}</p>}
+          {sellerSideHead && <p className="mt-1 text-sm font-medium break-words" data-counter-terms="">{sellerCounterLine(thread.headTerms, buyerFirst)}</p>}
           <p className="text-xs text-muted-foreground break-words">
             {thread.recipientEmail
               ? <>Listing agent: {thread.recipientEmail}{thread.verifiedBy ? ` (${VERIFIED_LABEL[thread.verifiedBy] ?? thread.verifiedBy})` : " (not yet verified)"}</>
@@ -275,11 +286,11 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
         {sellerSideHead && (
           <>
             <button className={btn} onClick={() => doRespond("accept")} disabled={isPending}>
-              {isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />} Buyer accepts
+              {isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />} {buyerFirst ?? "Buyer"} accepts
             </button>
-            <button className={btn} onClick={() => setOpen(open === "counter" ? null : "counter")} disabled={isPending}>Buyer counters</button>
+            <button className={btn} onClick={() => setOpen(open === "counter" ? null : "counter")} disabled={isPending}>{buyerFirst ?? "Buyer"} counters</button>
             <button className={btn} onClick={() => doRespond("reject")} disabled={isPending}>
-              <X className="h-3 w-3" /> Buyer declines
+              <X className="h-3 w-3" /> {buyerFirst ?? "Buyer"} declines
             </button>
           </>
         )}
@@ -366,21 +377,30 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
 
 /** PURE — what the seller countered, on the card face (round QZ, lane SB: "Buyer accepts / counters / declines" stood over no
  *  price and no term). Every figure is the offer row's own; with no price on the record it says where the terms are. */
-function sellerCounterLine(t: OutsideOfferThread["headTerms"] | null | undefined): string {
+function sellerCounterLine(t: OutsideOfferThread["headTerms"] | null | undefined, buyerFirstName?: string | null): string {
   if (!t || t.price === null) return "Seller countered — open History for terms"
+  const who = buyerFirstName?.trim() || "your buyer"
   const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })
   const day = (v: string) => { const d = new Date(v); return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) }
   const head = t.priorPrice === null ? `Seller countered ${usd(t.price)}`
     : t.price === t.priorPrice ? `Seller countered · price unchanged at ${usd(t.price)}`
-    : `Seller countered ${usd(t.price)} (your buyer offered ${usd(t.priorPrice)})`
+    : `Seller countered ${usd(t.price)} (${who} offered ${usd(t.priorPrice)})`
   const earnest = t.earnest !== null && t.priorEarnest !== null && t.earnest !== t.priorEarnest ? `earnest money ${usd(t.earnest)} (was ${usd(t.priorEarnest)})` : null
   const closes = t.closingDate ? day(t.closingDate) : null
   const respond = t.respondBy ? day(t.respondBy) : null
   return [head, earnest, closes ? `closes ${closes}` : null, respond ? `respond by ${respond}` : null].filter(Boolean).join(" · ")
 }
 
-/** @proofSeam scripts/wave159-sb-guard.ts runs the sentence; its production caller is the thread card above. */
-export const outsideOfferProofSeam = { sellerCounterLine }
+/** PURE — the lead of the card's "Buyer:" line (lane TB). With a readable name the name itself is the link that follows; with
+ *  an id but an unreadable name the line says so (never a stand-in name); with no buyer on the offer, it says that. */
+function offerBuyerLabel(b: OutsideOfferThread["buyer"] | null | undefined): string {
+  if (!b?.contactId) return "Buyer: not linked to this offer"
+  if (!b.name && b.nameError) return `Buyer: ${b.nameError} — `
+  return "Buyer: "
+}
+
+/** @proofSeam scripts/wave159-sb-guard.ts and scripts/wave159-tb-guard.ts run the sentences; their production caller is the thread card above. */
+export const outsideOfferProofSeam = { sellerCounterLine, offerBuyerLabel }
 
 /**
  * An addendum / amendment signed AFTER the contract (a repair credit, a closing-date extension). Upload the signed document, say

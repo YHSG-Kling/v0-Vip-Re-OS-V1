@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation"
 import Link from "next/link"
 import { cn } from "@/lib/utils"
-import { TabStripCues, useActiveTabStrip } from "@/app/components/ui/tabs"
+import { TabStripMore, useTabStripFit } from "@/app/components/ui/tabs"
 import {
   BarChart3, BookOpen, Briefcase, Building2, Calendar, Clock, DollarSign, Eye, FileText, GraduationCap,
   HelpCircle, Home, MessageCircle, MessageSquare, Plug, Route, Search, Share2, TrendingUp, Users,
@@ -77,9 +77,10 @@ export function activePortalNavHref(items: ReadonlyArray<Pick<NavItem, "href">>,
 export default function PortalNav({ items }: PortalNavProps) {
   const pathname = usePathname()
   const activeHref = activePortalNavHref(items, pathname)
-  // Round QZ (lanes FE, FQ3, SB): the active tab is brought into view and a cut edge is cued — the one behaviour, in
-  // app/components/ui/tabs.tsx useActiveTabStrip. Until measured, more tabs are assumed to the right.
-  const { ref: scroller, edges, nudge } = useActiveTabStrip({ active: '[aria-current="page"]', activeKey: activeHref, moreAtStart: items.length > 3 })
+  // Round QZ pass 6 (lane TB): ONE row at every width — the tabs that fit are shown whole, the active one always, the rest in
+  // "More" (app/components/ui/tabs.tsx useTabStripFit). At 360/390 the sideways strip cut "Documents" and "Smart Search" under
+  // its chevrons, and from md the fifteen tabs wrapped into two or three rows (reviewer S2).
+  const fit = useTabStripFit({ active: '[aria-current="page"]', activeKey: `${activeHref}|${items.length}` })
 
   // Lane 90D (test:rendered-empty-states): an empty nav rendered a bare border
   // line. buildPortalNav never returns [] for a resolved view, so this only
@@ -88,10 +89,11 @@ export default function PortalNav({ items }: PortalNavProps) {
 
   return (
     <nav aria-label="Portal" className="border-b bg-background">
-      <div className="container relative mx-auto px-4">
-        {/* Below md the strip scrolls sideways with a visible cue at each cut edge; from md up it WRAPS (at 1440 the last
-            tab was cut to "A…" with no affordance). */}
-        <div ref={scroller} className="flex items-center overflow-x-auto scroll-smooth md:flex-wrap md:overflow-visible [scrollbar-width:thin]" data-portal-nav-strip="">
+      <div ref={fit.ref} className="container mx-auto flex items-stretch px-4">
+        {/* ONE row. Until it is measured (the server render, the first paint) it scrolls sideways; then every tab that fits is
+            shown whole and the rest sit under "More" — never a cut label, never a second row (what is shown fits, so nothing
+            is left to scroll). */}
+        <div className="flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:thin]" data-portal-nav-strip="">
           {items.map((item) => {
             const Icon = item.icon ? PORTAL_NAV_ICONS[item.icon] : undefined
             const isActive = item.href === activeHref
@@ -101,6 +103,7 @@ export default function PortalNav({ items }: PortalNavProps) {
                 key={item.href}
                 href={item.href}
                 aria-current={isActive ? "page" : undefined}
+                data-strip-item=""
                 className={cn(
                   "flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors",
                   isActive
@@ -114,7 +117,14 @@ export default function PortalNav({ items }: PortalNavProps) {
             )
           })}
         </div>
-        <TabStripCues edges={edges} nudge={nudge} attr="data-portal-nav-cue" />
+        <TabStripMore
+          className="border-b-2 border-transparent px-4 py-3"
+          items={fit.hidden.map(({ index }) => {
+            const item = items[index]
+            const Icon = item?.icon ? PORTAL_NAV_ICONS[item.icon] : undefined
+            return { key: item?.href ?? String(index), href: item?.href, label: item?.label ?? "", icon: Icon ? <Icon className="h-4 w-4" aria-hidden="true" /> : null }
+          })}
+        />
       </div>
     </nav>
   )

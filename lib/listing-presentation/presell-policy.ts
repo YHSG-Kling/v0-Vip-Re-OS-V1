@@ -661,3 +661,89 @@ export function prelistingMailArtifact(a: { piece: string; mailed: { kind: "rend
     delivery: { provider: a.providerKey, order_id: a.orderId, status: a.success ? "accepted_by_provider" : "refused", delivered: false, estimated_arrival: a.estimatedArrival, note: "an accepted order is not a delivery; delivery is only a carrier scan" },
   }
 }
+
+// ── Round QZ pass 6 (lane TB): WHICH LISTING A PRESENTATION IS ABOUT, AND WHO ITS SELLER IS ────────────────────────────────────────
+// A presentation built in the studio carries an address and no seller (listing_presentations has no listing_id). Its header said
+// "No seller is linked … Book the listing appointment" for 120 Marsh Hawk Lane — a home already ACTIVE, with its seller (Helen
+// Castillo) on the listing. The next step was wrong for a listed home. The listing the address names is found here, in the tenant,
+// by its street line (never a guess: two candidates the city cannot split are no match), and its seller and its published photo
+// are what the screen offers. One reader for the page and the linking door (app/actions/presentations-list.ts).
+
+export interface PresentationListingRow {
+  id: string
+  address: string | null
+  city: string | null
+  status?: string | null
+  seller_contact_id?: string | null
+  primary_photo_url?: string | null
+  photos?: unknown
+}
+
+const STREET_SUFFIX: Readonly<Record<string, string>> = {
+  street: "st", avenue: "ave", lane: "ln", drive: "dr", road: "rd", court: "ct", place: "pl", boulevard: "blvd", circle: "cir",
+  terrace: "ter", parkway: "pkwy", highway: "hwy", trail: "trl", square: "sq",
+}
+/** PURE. A street line in one spelling: lower case, punctuation dropped, spaces collapsed, the common suffixes abbreviated. */
+export function presentationStreetKey(line: string | null | undefined): string | null {
+  const words = String(line ?? "").toLowerCase().replace(/[.,#]/g, " ").split(/\s+/).filter(Boolean).map((w) => STREET_SUFFIX[w] ?? w)
+  return words.length >= 2 && /^\d/.test(words[0]) ? words.join(" ") : null
+}
+
+/** PURE. The ONE listing a presentation's address names: its first comma segment is the street line; when two listings share it,
+ *  the second segment (the city) decides; anything but exactly one is null. */
+export function matchPresentationListing<T extends PresentationListingRow>(rows: readonly T[], propertyAddress: string | null | undefined): T | null {
+  const [street, city] = String(propertyAddress ?? "").split(",").map((s) => s.trim())
+  const key = presentationStreetKey(street)
+  if (!key) return null
+  const same = rows.filter((r) => presentationStreetKey(r.address) === key)
+  if (same.length === 1) return same[0]
+  const inCity = city ? same.filter((r) => (r.city ?? "").trim().toLowerCase() === city.toLowerCase()) : []
+  return inCity.length === 1 ? inCity[0] : null
+}
+
+/** PURE. The photo the listing already publishes (its primary, else its first), https or a same-origin path only. */
+export function listingCoverPhoto(row: Pick<PresentationListingRow, "primary_photo_url" | "photos"> | null | undefined): string | null {
+  const ok = (v: unknown): v is string => typeof v === "string" && (/^https:\/\//.test(v) || /^\/(?!\/)/.test(v)) && !v.startsWith("/placeholder")
+  if (ok(row?.primary_photo_url)) return row!.primary_photo_url!
+  const first = Array.isArray(row?.photos) ? (row!.photos as unknown[]).map((p) => (typeof p === "string" ? p : (p as { url?: unknown } | null)?.url)).find(ok) : null
+  return first ?? null
+}
+
+export type PresentationSellerNext = { kind: "link_seller"; label: string } | { kind: "href"; label: string; href: string }
+
+/** PURE. What the header says, and the ONE next step, when a seller presentation has no seller on it. A listing with its seller on
+ *  record → link that seller (never "book the appointment" for a home already listed); a listing with no seller → add them on the
+ *  listing; no listing → the listing appointment, which makes the presentation FOR its seller. */
+export function presentationSellerLinkState(i: {
+  listing: { id: string } | null
+  seller: { id: string; name: string | null } | null
+}): { note: string; next: PresentationSellerNext } {
+  if (i.listing && i.seller) {
+    const who = i.seller.name?.trim() || "the listing's seller"
+    return { note: `This presentation isn't linked to ${who}, the seller on this listing, so no private link can be sent yet.`, next: { kind: "link_seller", label: `Link ${i.seller.name?.trim() || "the seller"}` } }
+  }
+  if (i.listing) return { note: "No seller is on record for this listing, so no private link can be sent.", next: { kind: "href", label: "Add the seller on the listing", href: `/dashboard/listings/${i.listing.id}` } }
+  return { note: "No seller is linked to this presentation, so no private link can be sent. A seller's private link comes with the presentation made for their listing appointment.", next: { kind: "href", label: "Book the listing appointment", href: "/dashboard/calendar" } }
+}
+
+/** The listing a presentation is about, and its seller's name — read on the caller's client, pinned to the presentation's tenant.
+ *  A refused read is said (`ok: false`), never "no listing". The seller's NAME may be unreadable on a session client (contact
+ *  reach): then `seller.name` is null and the screen names the seller's role instead. */
+export async function loadPresentationListing(
+  db: { from: (t: string) => any },
+  pres: { brokerage_id: string | null; property_address: string | null },
+): Promise<{ ok: true; listing: PresentationListingRow | null; seller: { id: string; name: string | null } | null } | { ok: false; reason: string }> {
+  const brokerageId = pres.brokerage_id
+  const number = /^\s*(\d+)\b/.exec(String(pres.property_address ?? ""))?.[1]
+  if (!brokerageId || !number) return { ok: true, listing: null, seller: null }
+  const { data, error } = await db.from("listings")
+    .select("id, address, city, status, seller_contact_id, primary_photo_url, photos")
+    .eq("brokerage_id", brokerageId).is("deleted_at", null).ilike("address", `${number} %`).limit(25)
+  if (error) return { ok: false, reason: `the listing could not be read (${error.message})` }
+  const listing = matchPresentationListing((data ?? []) as PresentationListingRow[], pres.property_address)
+  const sellerId = listing?.seller_contact_id ?? null
+  if (!listing || !sellerId) return { ok: true, listing, seller: null }
+  const { data: c } = await db.from("contacts").select("id, first_name, last_name").eq("id", sellerId).eq("brokerage_id", brokerageId).maybeSingle()
+  const name = c ? [c.first_name, c.last_name].map((v: unknown) => (typeof v === "string" ? v.trim() : "")).filter(Boolean).join(" ") || null : null
+  return { ok: true, listing, seller: { id: sellerId, name } }
+}

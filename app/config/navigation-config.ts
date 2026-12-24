@@ -1613,6 +1613,9 @@ function menuTrailFor(pathname: string, items: readonly NavItem[]): NavItem[] | 
  *  menu names is named by the menu unless the page sits deeper than every menu item that holds it. */
 const PAGES_WITHIN_THE_MENU: ReadonlyArray<{ href: string; label: string }> = [
   { href: '/dashboard/listings/presentations', label: 'Listing presentations' },
+  // A `*` segment is ONE record id (round QZ pass 6, lane TB: a listing's Showings page was titled "My Listings" in the top bar).
+  // The record's own name is the page's in-page trail (showings-client.tsx); the shell names the page, never the record.
+  { href: '/dashboard/listings/*/showings', label: 'Showings' },
   { href: '/dashboard/intelligence', label: 'Intelligence' },
   { href: '/dashboard/onboarding', label: 'Onboarding' },
   { href: '/dashboard/onboarding/admin', label: 'Agent onboarding progress' },
@@ -1624,6 +1627,14 @@ const PAGES_WITHIN_THE_MENU: ReadonlyArray<{ href: string; label: string }> = [
   { href: '/mobile/activity', label: 'Activity' },
 ]
 
+/** True when `p` is `here` or an ancestor of it. A `*` segment in `p` stands for exactly one segment of `here` (page-within
+ *  entries only — a menu href never holds one). */
+function pathCovers(p: string, here: string): boolean {
+  if (!p.includes('*')) return here === p || (p !== '/' && here.startsWith(p + '/'))
+  const want = p.split('/'), have = here.split('/')
+  return have.length >= want.length && want.every((seg, i) => seg === '*' ? have[i] !== '' : seg === have[i])
+}
+
 /** The deepest entry whose path is the current path or an ancestor of it (the same rule menuTrailFor applies). */
 function deepestPathMatch<T extends { href?: string }>(here: string, entries: Iterable<T>): T | null {
   let best: T | null = null
@@ -1631,7 +1642,8 @@ function deepestPathMatch<T extends { href?: string }>(here: string, entries: It
   for (const e of entries) {
     if (!e.href) continue
     const p = pathOf(e.href)
-    if ((here === p || (p !== '/' && here.startsWith(p + '/'))) && p.length > bestLen) { best = e; bestLen = p.length }
+    const depth = p.split('/').length * 1000 + p.length // deeper first; a `*` segment is as deep as the id it stands for
+    if (pathCovers(p, here) && depth > bestLen) { best = e; bestLen = depth }
   }
   return best
 }

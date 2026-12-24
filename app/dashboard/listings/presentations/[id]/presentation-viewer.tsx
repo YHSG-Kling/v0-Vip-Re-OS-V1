@@ -13,11 +13,13 @@
 import { useEffect, useState, useTransition } from "react"
 // WAVE 159 (159K3 — the 159D handoff): the buyer pack's button (shopping_agent's producer) is a server action door.
 import { createBuyerConsultationPackAction } from "@/app/actions/artifact-pdf-actions"
+// Round QZ pass 6 (lane TB): the seller-link door (the listing's own seller, never the caller's choice).
+import { linkPresentationToListingSeller } from "@/app/actions/presentations-list"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, FileText, Home, BarChart, Megaphone, Calendar, ListChecks } from "lucide-react"
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2, FileText, Home, BarChart, Megaphone, Calendar, ListChecks, ImagePlus, Link2 } from "lucide-react"
 // round QZ pass 2 (lane FQ2): the TITLED cover reads the two rules that already exist — the masthead's palette (the tenant's primary
 // with whichever ink reads better on it, else the neutral) and the tenant's initials when no logo is on file — never a third copy
 import { mastheadPalette } from "@/lib/kernel/newsletter/section-types"
@@ -80,6 +82,12 @@ export interface Presentation {
   /** round QZ pass 2 (lane FQ2): the brokerage's own color and https logo for the TITLED cover; null = not on file */
   brandColor?: string | null
   brandLogoUrl?: string | null
+  /** round QZ pass 6 (lane TB): the listing the address names in this tenant (presell-policy.ts loadPresentationListing), null = none */
+  listingId?: string | null
+  /** round QZ pass 6 (lane TB): the photo that listing already publishes — the cover's photo; null = none on file */
+  coverPhotoUrl?: string | null
+  /** round QZ pass 6 (lane TB): "Link Helen Castillo" — the listing's seller can be linked here (no private link until then) */
+  sellerLinkLabel?: string | null
 }
 
 
@@ -102,9 +110,22 @@ function PresentationActions({ presentation }: { presentation: Presentation }) {
     )
   }
   if (!presentation.sellerShareUrl) return presentation.sellerShareNote ? (
-    <span className="text-xs text-muted-foreground">
+    <span className="text-xs text-muted-foreground" data-seller-share-note="">
       {presentation.sellerShareNote}
-      {presentation.sellerShareNext ? <> <Link href={presentation.sellerShareNext.href} className="font-medium text-primary underline underline-offset-2">{presentation.sellerShareNext.label}</Link></> : null}
+      {presentation.sellerLinkLabel ? (
+        <>
+          {" "}
+          <Button size="sm" variant="link" className="h-auto gap-1 p-0 text-xs font-medium" disabled={pending} data-link-seller="" onClick={() => start(async () => {
+            const r = await linkPresentationToListingSeller(presentation.id).catch(() => ({ success: false as const, error: "Could not reach the server — nothing was changed." }))
+            if (!r.success) { setNote(r.error); return }
+            // the door revalidates this page, so the private link replaces this line on the refreshed render
+            setNote(`Linked${r.sellerName ? ` to ${r.sellerName}` : ""}.`)
+          })}>
+            <Link2 className="h-3 w-3" aria-hidden="true" />{pending ? "Linking…" : presentation.sellerLinkLabel}
+          </Button>
+        </>
+      ) : presentation.sellerShareNext ? <> <Link href={presentation.sellerShareNext.href} className="font-medium text-primary underline underline-offset-2">{presentation.sellerShareNext.label}</Link></> : null}
+      {note && <span role="status" className="ml-2">{note}</span>}
     </span>
   ) : null
   return (
@@ -184,11 +205,12 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
                 </p>
               </div>
             </div>
+            {/* Round QZ pass 6 (lane TB): Present is THE action (the filled primary); the private-link note moved under the deck as
+                one line, where it no longer competes with the deck above it. */}
             <div className="flex flex-wrap items-center gap-2 sm:gap-x-4" data-presentation-actions>
-              <div className="min-w-0 basis-full sm:basis-0 sm:flex-1"><PresentationActions presentation={presentation} /></div>
               <div className="ml-auto flex shrink-0 items-center gap-2">
                 <Badge variant="outline">{slideIdx + 1} / {total}</Badge>
-                <Button size="sm" variant="outline" onClick={() => setPresentMode(true)} className="gap-1">
+                <Button size="sm" onClick={() => setPresentMode(true)} className="gap-1" data-present="">
                   <Maximize2 className="h-3.5 w-3.5" /> Present
                 </Button>
               </div>
@@ -208,7 +230,7 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
         {/* Round QZ (lane FR-B): the slide FILLS its card — the shared Card's own py-6 / gap-6 drew a white band above and below the
             16:9 frame (reviewer S3). Slides are made for a video (owner ruling), so the frame stays 16:9. */}
         <Card className={`gap-0 overflow-hidden py-0 ${presentMode ? "border-slate-700 bg-slate-800 text-white" : ""}`}>
-          <CardContent className={`flex aspect-video flex-col ${presentMode ? "p-8 sm:p-12" : "p-5 sm:p-12"}`} data-slide-card
+          <CardContent className={`relative flex aspect-video flex-col ${presentMode ? "p-8 sm:p-12" : "p-5 sm:p-12"}`} data-slide-card
             style={slide.layout === "title" ? { background: mastheadPalette(presentation.brandColor).bg, color: mastheadPalette(presentation.brandColor).ink } : undefined}>
             {slide.layout === "title" ? <TitleCover slide={slide} presentation={presentation} /> : (
               <>
@@ -235,7 +257,7 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
             </Button>
           )}
           {slideIdx < total - 1 ? (
-            <Button onClick={() => setSlideIdx(i => i + 1)}>
+            <Button variant="outline" onClick={() => setSlideIdx(i => i + 1)}>
               Next <ChevronRight className="h-4 w-4 ml-1" />
             </Button>
           ) : presentation.packetDocumentId ? (
@@ -251,6 +273,41 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
             <span className="text-sm text-muted-foreground px-3">End of deck</span>
           )}
         </div>
+
+        {!presentMode && (
+          <>
+            {/* Round QZ pass 6 (lane TB): the seller's private-link line, ONE line under the deck (it sat above it in three). */}
+            <div className="mt-3" data-presentation-note>
+              <PresentationActions presentation={presentation} />
+            </div>
+            {/* The cover has no photo yet and the listing is known: say where one comes from (the listing's photos). */}
+            {slide.layout === "title" && !presentation.coverPhotoUrl && presentation.listingId && (
+              <p className="mt-2 text-xs text-muted-foreground" data-cover-photo-next>
+                <Link href={`/dashboard/listings/${presentation.listingId}/media`} className="inline-flex items-center gap-1 font-medium text-primary underline-offset-2 hover:underline">
+                  <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />Add a cover photo
+                </Link>{" "}
+                — the listing&apos;s first photo becomes the cover.
+              </p>
+            )}
+            {/* Every slide at a glance — jump to any of them (the space under Back / Next was blank at 390 and at 1440). */}
+            <ol aria-label="Slides" className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" data-slide-strip>
+              {presentation.slideDeck.map((s, i) => {
+                const SIcon = layoutIcons[s.layout] ?? FileText
+                const on = i === slideIdx
+                return (
+                  <li key={`${i}-${s.title}`}>
+                    <button type="button" onClick={() => setSlideIdx(i)} aria-current={on ? "step" : undefined}
+                      className={`flex h-full w-full items-start gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${on ? "border-primary bg-primary/5 text-foreground" : "border-border bg-white text-muted-foreground hover:bg-muted/50 dark:bg-slate-950"}`}>
+                      <span className="font-semibold tabular-nums">{i + 1}</span>
+                      <SIcon className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 break-words font-medium leading-snug">{s.title}</span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ol>
+          </>
+        )}
       </div>
     </div>
   )
@@ -258,16 +315,31 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
 
 // ─── The cover ─────────────────────────────────────────────────────────────
 /** The TITLED cover (round QZ pass 2, lane FQ2): it fills the 16:9 frame in the brokerage's color — the brokerage's logo or its
- *  initials, the deck's title, the address, the subtitle, who prepared it. Nothing on it is invented: no photo is drawn (the
- *  presentation row carries no photo with a recorded right to use it), and a brokerage with no logo shows its initials. */
+ *  initials, the deck's title, the address, the subtitle, who prepared it. Nothing on it is invented: the only photo drawn is the one
+ *  the presentation's own listing already publishes (round QZ pass 6, lane TB — the presentation row carries none of its own), and
+ *  a brokerage with no logo shows its initials. */
 function TitleCover({ slide, presentation }: { slide: Presentation["slideDeck"][number]; presentation: Presentation }) {
   const c = (slide.content ?? {}) as { propertyAddress?: string; subtitle?: string }
-  const { ink } = mastheadPalette(presentation.brandColor)
+  const { ink, bg } = mastheadPalette(presentation.brandColor)
   // the tenant's initials — none at all (never the product's letter, never the agent's) when no brokerage name was read
   const initials = presentation.brokerageName ? brandTileInitials(presentation.brokerageName, DEFAULT_PRODUCT_BRAND.name) : null
   const address = c.propertyAddress ?? presentation.propertyAddress ?? ""
+  // Round QZ pass 6 (lane TB): the cover carries THE LISTING'S OWN PHOTO when it publishes one (presell-policy.ts listingCoverPhoto —
+  // the photo this brokerage already shows for this home on its listing page, so the right to use it is the listing's), on the right
+  // from sm and under a brand-color veil on a phone. A photo that fails to load leaves the titled cover as it was.
+  const [photoOk, setPhotoOk] = useState(true)
+  const photo = presentation.coverPhotoUrl && photoOk ? presentation.coverPhotoUrl : null
   return (
-    <div className="flex flex-1 flex-col justify-between gap-6" data-title-cover>
+    <>
+    {photo && (
+      <div aria-hidden="true" className="absolute inset-0 sm:left-auto sm:w-[46%]" data-cover-photo>
+        {/* eslint-disable-next-line @next/next/no-img-element -- the listing's own photo (https or same-origin) */}
+        <img src={photo} alt="" className="h-full w-full object-cover" onError={() => setPhotoOk(false)} />
+        <div className="absolute inset-0 opacity-80 sm:opacity-100" style={{ background: `linear-gradient(to right, ${bg} 0%, ${bg} 2%, transparent 38%)` }} />
+        <div className="absolute inset-0 sm:hidden" style={{ background: bg, opacity: 0.72 }} />
+      </div>
+    )}
+    <div className={`relative flex flex-1 flex-col justify-between gap-6 ${photo ? "sm:max-w-[58%]" : ""}`} data-title-cover>
       <div className="flex items-center gap-3">
         {presentation.brandLogoUrl ? (
           <img src={presentation.brandLogoUrl} alt={`${presentation.brokerageName ?? "Brokerage"} logo`} className="h-10 w-auto max-w-[45%] rounded bg-white/95 object-contain p-1.5 sm:h-14" />
@@ -283,6 +355,7 @@ function TitleCover({ slide, presentation }: { slide: Presentation["slideDeck"][
       </div>
       <p className="text-sm opacity-90">Prepared by {presentation.agentName ?? "your agent"}{presentation.brokerageName ? ` · ${presentation.brokerageName}` : ""}</p>
     </div>
+    </>
   )
 }
 

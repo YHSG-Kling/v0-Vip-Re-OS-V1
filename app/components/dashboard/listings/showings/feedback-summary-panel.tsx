@@ -69,9 +69,9 @@ export default function FeedbackSummaryPanel({ analytics, feedbackCards, complet
   const [expandedCard, setExpandedCard] = useState<string | null>(null)
 
   if (!analytics) {
-    return (
-      <Card className="h-fit">
-        <CardHeader className="pb-3">
+    return ( // gap-0 (round QZ pass 6, lane TB): the primitive's gap-6 left a blank band under the title; pb-2 is the gap
+      <Card className="h-fit gap-0" data-feedback-summary="empty">
+        <CardHeader className="pb-2">
           <CardTitle className="text-base">Feedback Summary</CardTitle>
         </CardHeader>
         <CardContent>

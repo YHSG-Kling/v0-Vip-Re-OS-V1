@@ -387,13 +387,21 @@ export interface OutsideOfferThread {
   governing: { source: string; versionNo: number; values: Record<string, unknown>; supersededCount: number; pendingCount: number } | null
   governingError: string | null
   needsAgent: boolean
+  /**
+   * WHOSE offer this is (round QZ pass 6, lane TB: "88 Saltmeadow Lane" asked the agent to press "Buyer accepts / counters /
+   * declines" and never named the buyer — an agent with several buyers could not tell whom to call). offers.contact_id is the
+   * buyer's contacts.id (the same column the new-offer page and the signing-order gate read), read inside the session tenant.
+   * contactId null = no buyer on the offer; name null with an id = the name could not be read (nameError says why) — never a
+   * stand-in name.
+   */
+  buyer: { contactId: string | null; name: string | null; firstName: string | null; nameError: string | null }
 }
 
 export async function listOutsideOffers(): Promise<{ success: boolean; error?: string; threads: OutsideOfferThread[] }> {
   const caller = await requireCaller()
   if (!caller.ok) return { success: false, error: caller.error, threads: [] }
   const svc = createServiceClient()
-  let q = svc.from("offers").select("id, agent_id, property_address, metadata, created_at").eq("brokerage_id", caller.brokerageId).is("listing_id", null).is("parent_offer_id", null)
+  let q = svc.from("offers").select("id, agent_id, contact_id, property_address, metadata, created_at").eq("brokerage_id", caller.brokerageId).is("listing_id", null).is("parent_offer_id", null)
   if (!TENANT_ADMIN_USER_TYPES.has(String(caller.userType ?? "").toLowerCase())) {
     const agentId = await resolveAgentIdInBrokerage(svc as any, caller.userId, caller.brokerageId)
     if (!agentId) return { success: true, threads: [] }
@@ -410,6 +418,18 @@ export async function listOutsideOffers(): Promise<{ success: boolean; error?: s
   if (rootIds.length === 0) return { success: true, threads: [] }
   const { data: msgs, error: mErr } = await svc.from("outside_offer_messages").select("*").eq("brokerage_id", caller.brokerageId).in("offer_id", rootIds).order("created_at", { ascending: false }).limit(300)
   if (mErr) return { success: false, error: `Could not read the replies: ${mErr.message}`, threads: [] }
+  // The buyers, by name (lane TB): one read, pinned to the session tenant. A refused read keeps every card and says so on it.
+  const buyerIds = [...new Set(((roots ?? []) as any[]).map((r) => r.contact_id).filter((v): v is string => typeof v === "string" && v.length > 0))]
+  const buyers = new Map<string, { name: string | null; firstName: string | null }>()
+  let buyerReadError: string | null = null
+  if (buyerIds.length) {
+    const { data: people, error: pErr } = await svc.from("contacts").select("id, first_name, last_name").eq("brokerage_id", caller.brokerageId).in("id", buyerIds)
+    if (pErr) buyerReadError = `the buyer's name could not be read (${pErr.message})`
+    for (const p of (people ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
+      const first = p.first_name?.trim() || null
+      buyers.set(p.id, { name: [first, p.last_name?.trim()].filter(Boolean).join(" ") || null, firstName: first })
+    }
+  }
   const threads: OutsideOfferThread[] = []
   for (const r of (roots ?? []) as any[]) {
     const loaded = await loadOutsideChain(svc as any, caller.brokerageId, r.id)
@@ -448,6 +468,10 @@ export async function listOutsideOffers(): Promise<{ success: boolean; error?: s
         : null,
       governingError: gov.ok ? null : gov.reason,
       needsAgent: mine.some((x: any) => x.direction === "inbound" && x.status === "awaiting_agent"),
+      buyer: r.contact_id
+        ? { contactId: r.contact_id, name: buyers.get(r.contact_id)?.name ?? null, firstName: buyers.get(r.contact_id)?.firstName ?? null,
+            nameError: buyers.has(r.contact_id) ? null : (buyerReadError ?? "the buyer is not among your brokerage's contacts") }
+        : { contactId: null, name: null, firstName: null, nameError: null },
     })
   }
   return { success: true, threads }
