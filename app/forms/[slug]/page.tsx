@@ -42,13 +42,36 @@ export default async function FormPage({ params }: PageProps) {
   // C15 (wave 148, lane 148B): the consent names the form's agent / brokerage — THE one rule the kernel re-renders it with.
   const { leadMagnetConsentBrand } = await import('@/lib/kernel/lead-magnets')
   const consentBrandName = await leadMagnetConsentBrand(supabase, form.brokerage_id, (form as { agent_id?: string | null }).agent_id ?? null)
+  // WHO REPLIES, AND HOW TO REACH THEM NOW (wave 159 round QZ, lane SE): the page was a bare form. It names who answers (the
+  // same name the consent carries) and the brokerage's own phone and email when the tenant entered them — read by the FORM's
+  // brokerage, never a parameter. No reply-time promise: nothing configured backs one.
+  const { data: office, error: officeError } = await supabase
+    .from('brokerages')
+    .select('name, phone, email')
+    .eq('id', form.brokerage_id)
+    .maybeSingle()
+  if (officeError) console.warn('[forms] brokerage contact not read — the contact line is hidden:', officeError.message)
+  const officeRow = (officeError ? null : office) as { name: string | null; phone: string | null; email: string | null } | null
+  const replier = consentBrandName !== 'our brokerage' ? consentBrandName : officeRow?.name ?? null
 
   return (
     <main className="min-h-screen bg-background flex items-center justify-center p-6">
       <div className="w-full max-w-lg">
         {/* Whose form this is — the same name the consent words carry. */}
         {consentBrandName !== 'our brokerage' && <p className="mb-1 text-sm font-semibold text-muted-foreground" data-form-brand>{consentBrandName}</p>}
-        <h1 className="text-2xl font-semibold text-foreground mb-6 text-balance">{form.name}</h1>
+        <h1 className="text-2xl font-semibold text-foreground mb-2 text-balance">{form.name}</h1>
+        <div className="mb-6 space-y-1 text-sm text-muted-foreground" data-form-reply-line>
+          <p>{replier ? `${replier} will reply to you by email or phone.` : 'We will reply to you by email or phone.'}</p>
+          {(officeRow?.phone || officeRow?.email) && (
+            <p>
+              Prefer to talk now?{' '}
+              {officeRow?.phone && <>Call{officeRow.name && officeRow.name !== replier ? ` ${officeRow.name} at` : ''} <a href={`tel:${officeRow.phone}`} className="font-medium text-foreground underline underline-offset-2">{officeRow.phone}</a></>}
+              {officeRow?.phone && officeRow?.email ? ' or ' : ''}
+              {officeRow?.email && <>{officeRow?.phone ? 'email' : 'Email'} <a href={`mailto:${officeRow.email}`} className="font-medium text-foreground underline underline-offset-2">{officeRow.email}</a></>}
+              .
+            </p>
+          )}
+        </div>
         <FormRenderer form={form} consentBrandName={consentBrandName} />
       </div>
     </main>

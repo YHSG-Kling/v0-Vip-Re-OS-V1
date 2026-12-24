@@ -25,8 +25,14 @@ import { Label } from "@/components/ui/label"
 interface PublicOpenHouseEvent {
   eventId: string
   eventDate: string
-  startTime: string | null
-  endTime: string | null
+  /** Formatted on the SERVER by the one formatter, in the event's own zone (wave 159 round QZ, lane SE): this component never
+   *  formats a date or a time, so the tablet's browser cannot print another day than the server did. */
+  dateLabel: string
+  timeLabel: string | null
+  /** The open house is over: no more sign-ins; a private showing is offered instead. */
+  ended: boolean
+  /** The listing's public showing request, when the listing is publicly visible (getOpenHouseEventPublic decides). */
+  privateShowingHref: string | null
   listing: { address: string; city: string | null; state: string | null } | null
   brokerageName: string | null
   branding: { appName: string | null; logoUrl: string | null; primaryColor: string | null } | null
@@ -71,9 +77,6 @@ export function SignInKiosk({ event }: Props) {
   const consentPartyName = event.brokerageName ?? branding?.appName ?? "our brokerage"
   // C15 (wave 148, lane 148B): the ONE consent component — the kiosk no longer renders its own consent checkbox.
   const kioskConsent = useConsentBoxes("open_house_kiosk", consentPartyName)
-
-  const fmtDate = (d: string) =>
-    new Date(d).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
 
   const resetForm = () => {
     setStep("form")
@@ -157,8 +160,8 @@ export function SignInKiosk({ event }: Props) {
               </p>
             )}
             <p className="text-sm font-medium mt-1 opacity-90">
-              {fmtDate(event.eventDate)}
-              {event.startTime && event.endTime && ` · ${event.startTime} – ${event.endTime}`}
+              <time dateTime={event.eventDate}>{event.dateLabel}</time>
+              {event.timeLabel && ` · ${event.timeLabel}`}
             </p>
           </div>
         )}
@@ -178,7 +181,9 @@ export function SignInKiosk({ event }: Props) {
 
       {/* Main content */}
       <main className="flex-1 flex flex-col items-center justify-start px-4 py-8 max-w-xl mx-auto w-full">
-        {step === "success" ? (
+        {event.ended ? (
+          <OpenHouseEnded event={event} agentName={agent?.displayName ?? null} hostName={consentPartyName} color={primaryColor} />
+        ) : step === "success" ? (
           <div className="flex flex-col items-center gap-6">
             <SuccessScreen agentName={agentName} />
             <Button
@@ -320,6 +325,37 @@ export function SignInKiosk({ event }: Props) {
         )}
       </main>
     </div>
+  )
+}
+
+/**
+ * WAVE 159 ROUND QZ (lane SE): AN OPEN HOUSE THAT IS OVER. The kiosk kept inviting sign-ins for an event days in the past (the
+ * row was still `scheduled`: nobody marked it completed). Past its end time it takes no sign-in — a name collected here would be
+ * filed against a visit that never happened — and points the visitor to the listing's own showing request instead, the existing
+ * lead path with its own consent. With no public listing to point to, it says the event is over and who hosted it.
+ */
+function OpenHouseEnded({ event, agentName, hostName, color }: { event: PublicOpenHouseEvent; agentName: string | null; hostName: string; color: string }) {
+  const home = event.listing?.address ?? "this home"
+  return (
+    <section className="w-full flex flex-col items-center gap-5 py-10 text-center" aria-labelledby="open-house-ended" data-open-house-ended="">
+      {event.listing ? (
+        <h2 id="open-house-ended" className="text-2xl font-bold text-foreground">This open house has ended</h2>
+      ) : (
+        <h1 id="open-house-ended" className="text-2xl font-bold text-foreground">This open house has ended</h1>
+      )}
+      <p className="max-w-md text-base text-muted-foreground leading-relaxed">
+        Thank you for your interest in {home}. The open house was on {event.dateLabel}
+        {event.timeLabel ? `, ${event.timeLabel}` : ""}.
+        {event.privateShowingHref
+          ? ` You can still see it in person: ask for a private showing at a time that suits you${agentName ? `, and ${agentName} or the team will confirm it with you` : ", and we'll confirm it with you"}.`
+          : ` For questions about ${home}, please contact ${hostName}.`}
+      </p>
+      {event.privateShowingHref ? (
+        <Button asChild size="lg" className="h-14 w-full max-w-xs rounded-xl text-base font-semibold" style={{ backgroundColor: color, color: "#fff" }}>
+          <a href={event.privateShowingHref}>Request a private showing</a>
+        </Button>
+      ) : null}
+    </section>
   )
 }
 

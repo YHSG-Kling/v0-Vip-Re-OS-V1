@@ -60,7 +60,7 @@ export function PublicInfoForm({ listingId }: Props) {
         <CheckCircle className="h-10 w-10 text-green-600 mx-auto mb-3" />
         <p className="font-semibold text-gray-900 text-sm">Message Received!</p>
         <p className="text-xs text-gray-600 mt-1">
-          We'll get back to you within one business day.
+          Your question is on its way. The listing agent will reply by email or phone.
         </p>
       </div>
     )
@@ -145,8 +145,9 @@ export function PublicInfoForm({ listingId }: Props) {
           "Send Message"
         )}
       </Button>
-      {/* WAVE 158 (158J): the notice at collection, beside the one consent component above. */}
-      <p className="text-xs text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="listing_info_request">Privacy notice and requests</a></p>
+      {/* TOMBSTONE (wave 159 round QZ, lane SE): a second "Privacy notice and requests" link stood here (158J). The notice at
+          collection is the one the consent component above renders (ConsentBoxes: "Privacy Notice and requests", beside
+          "Terms") — the same /privacy/request#notice — so the form printed the same link twice. */}
     </form>
   )
 }

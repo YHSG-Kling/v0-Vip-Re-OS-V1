@@ -18,7 +18,20 @@
  * /widget/[brokerageSlug] door exactly as before — no capability lost, no
  * live avatar promised where nothing is configured for it.
  */
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
+
+/** The page-level request to open THIS launcher (wave 159 round QZ, lane SE): an empty storefront's "Tell us what you're
+ *  looking for" opens the tenant's assistant — the one door it has — instead of a second chat. */
+const OPEN_EVENT = "site-chat:open"
+
+/** A button anywhere on the page that opens the site's chat launcher (it renders only where the page mounts the launcher). */
+export function OpenSiteChatButton({ children, className, accentColor }: { children: ReactNode; className?: string; accentColor?: string }) {
+  return (
+    <button type="button" className={className} style={accentColor ? { backgroundColor: accentColor } : undefined} onClick={() => window.dispatchEvent(new Event(OPEN_EVENT))}>
+      {children}
+    </button>
+  )
+}
 
 /*
  * WAVE 159 ROUND Y (lane Y9, addendum §4 / gate N24): THE BUBBLE NEVER COVERS A CONSENT BOX. The owner's screenshot showed this
@@ -84,6 +97,11 @@ export function SiteChatLauncher({
   livePublicId?: string | null
 }) {
   const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const onOpen = () => setOpen(true)
+    window.addEventListener(OPEN_EVENT, onOpen)
+    return () => window.removeEventListener(OPEN_EVENT, onOpen)
+  }, [])
   const buttonRef = useRef<HTMLButtonElement>(null)
   const yieldsToConsent = useYieldsToConsent(buttonRef)
   const stepAside = yieldsToConsent && !open
@@ -129,6 +147,12 @@ export function SiteChatLauncher({
         )}
         <span>{open ? "Close" : `Ask ${assistantLabel ?? "us"} anything`}</span>
       </button>
+      {/* WAVE 159 ROUND QZ (lane SE): THE END OF THE PAGE CLEARS THE BUBBLE. The button floats 1.25rem above the bottom edge and
+          is ~3.25rem tall, so the last lines of every page that mounts it — the site's "Privacy request" and "Site software" links,
+          the agent page's Equal Housing line — sat under it at 360 / 390 with nowhere left to scroll. Every host mounts this
+          launcher as the LAST thing on the page, so this in-flow block is the page's own bottom margin: one launcher tall plus
+          the gap, on every host at once, and never on a page that has no launcher. */}
+      <div aria-hidden="true" data-launcher-clearance="" className="h-24" />
     </>
   )
 }

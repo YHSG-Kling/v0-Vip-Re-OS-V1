@@ -1209,9 +1209,20 @@ export async function generateOpenHouseAISummary(params: { eventId: string }) {
  */
 export async function getOpenHouseEventPublic(eventId: string): Promise<{
   eventId: string
+  /** The event's calendar date, `YYYY-MM-DD` — machine-readable (the kiosk's `<time dateTime>`); never formatted in a browser. */
   eventDate: string
-  startTime: string | null
-  endTime: string | null
+  /** WAVE 159 ROUND QZ (lane SE): the date and times as a US visitor reads them, formatted HERE, once, by the one formatter
+   *  (lib/format/dates.ts) in the event's own zone — the kiosk formatted `eventDate` in the tablet's browser, which printed the
+   *  day before in a US zone (and a hydration mismatch), and printed its times 24-hour. */
+  dateLabel: string
+  timeLabel: string | null
+  /** The event is over (its date and end time have passed on its own zone's clock) — the kiosk stops taking sign-ins and offers
+   *  a private showing instead. A `scheduled` row whose date has passed is a real state (nobody marked it completed). */
+  ended: boolean
+  /** Where a visitor asks for a private showing of this home: the listing's PUBLIC page and its showing request (the existing
+   *  lead path, app/listings/[listingId]/public-showing-form.tsx) — only while that listing is publicly visible, so this names
+   *  no listing the public site would not already show. Null otherwise. */
+  privateShowingHref: string | null
   listing: { address: string; city: string | null; state: string | null } | null
   brokerageName: string | null
   branding: { appName: string | null; logoUrl: string | null; primaryColor: string | null } | null
@@ -1221,6 +1232,8 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
   brokerOpen: boolean
 } | null> {
   if (!isValidUUID(eventId)) return null
+  // Loaded here, not at the top: an import there would move every line below it, and other files' tombstones name lines of this one.
+  const [{ eventHasEnded, formatCalendarDateLong, formatTimeRange12 }, { isListingPubliclyVisible }] = await Promise.all([import("@/lib/format/dates"), import("@/lib/listings/listing-status-sync")])
 
   const serviceClient = createServiceClient()
 
@@ -1229,7 +1242,7 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
   const { data: event, error: eventErr } = await serviceClient
     .from("open_house_events")
     .select(
-      "id, event_date, start_time, end_time, status, brokerage_id, agent_id, event_type, listings:listing_id (address, city, state, brokerages:brokerage_id (name))"
+      "id, event_date, start_time, end_time, timezone, status, brokerage_id, agent_id, event_type, listings:listing_id (id, address, city, state, status, deleted_at, brokerages:brokerage_id (name))"
     )
     .eq("id", eventId)
     .in("status", ["scheduled", "marketing", "active"])
@@ -1238,8 +1251,11 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
   if (eventErr || !event) return null
 
   const listingRow = (event.listings ?? null) as unknown as
-    | { address: string | null; city: string | null; state: string | null; brokerages?: { name: string | null } | null }
+    | { id?: string | null; address: string | null; city: string | null; state: string | null; status?: string | null; deleted_at?: string | null; brokerages?: { name: string | null } | null }
     | null
+  const eventRow = event as unknown as { event_date: string; start_time: string | null; end_time: string | null; timezone?: string | null }
+  // The one row predicate (lib/listings/listing-status-sync.ts isListingPubliclyVisible): a public status AND not archived.
+  const showingHref = listingRow?.id && isListingPubliclyVisible(listingRow) ? `/listings/${encodeURIComponent(String(listingRow.id))}#schedule` : null
 
   // Agent display identity: agents.id -> agents.user_id -> users. Name and photo
   // only; the ids and the email stay on the server.
@@ -1286,8 +1302,10 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
   return {
     eventId: event.id,
     eventDate: event.event_date,
-    startTime: event.start_time ?? null,
-    endTime: event.end_time ?? null,
+    dateLabel: formatCalendarDateLong(eventRow.event_date),
+    timeLabel: formatTimeRange12(eventRow.start_time, eventRow.end_time, { timeZone: eventRow.timezone ?? null, dateOnly: eventRow.event_date }),
+    ended: eventHasEnded({ date: eventRow.event_date, endTime: eventRow.end_time, timeZone: eventRow.timezone ?? null }),
+    privateShowingHref: showingHref,
     listing: listingRow?.address
       ? { address: listingRow.address, city: listingRow.city ?? null, state: listingRow.state ?? null }
       : null,

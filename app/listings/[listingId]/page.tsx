@@ -5,9 +5,8 @@ import type { Metadata } from "next"
 import Image from "next/image"
 import { Card, CardContent } from "@/components/ui/card"
 import { Bed, Bath, Square, Calendar, MapPin, Phone, Mail } from "lucide-react"
-import { PublicShowingForm, ScheduleShowingAnchor } from "./public-showing-form"
+import { ListingContactCard, ScheduleShowingAnchor } from "./public-showing-form"
 import { OutsideAgentShowingForm } from "./outside-agent-showing-form"
-import { PublicInfoForm } from "./public-info-form"
 import { LandingVideo } from "@/app/components/public-site/LandingVideo"
 import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 // MERGED FROM the retired /listing/[slug] page (wave 159 round QZ, lane SC3c).
@@ -18,7 +17,8 @@ import { PropertyPaymentCard } from "@/app/components/listing-landing/PropertyPa
 import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
 import { buildRealEstateListingJsonLd, buildBreadcrumbJsonLd, serializeJsonLd } from "@/lib/geo/video-landing"
 import { siteUrl } from "@/lib/platform/site-url"
-import { loadProductBrand, tenantPageMetadata } from "@/lib/platform/product-brand"
+import { loadProductBrand, readableTextOn, safeBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
+import { HomeCover, TenantMarkBadge } from "@/app/components/portal/HomeCover"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -275,7 +275,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
     })(),
 
     listing.brokerage_id
-      ? service.from("brokerages").select("name").eq("id", listing.brokerage_id).maybeSingle()
+      ? service.from("brokerages").select("name, logo_url, primary_color").eq("id", listing.brokerage_id).maybeSingle()
       : Promise.resolve({ data: null }),
   ])
 
@@ -301,6 +301,11 @@ export default async function PublicListingPage({ params, searchParams }: Listin
     agentInfo?.agentRow?.profile_image_url ?? null
 
   const brokerageName: string | null = (brokerageResult as any)?.data?.name ?? null
+  // The tenant's mark and color for a home with no photo yet (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
+  const brokerageRow = (brokerageResult as { data?: { logo_url?: string | null; primary_color?: string | null } | null })?.data ?? null
+  const mark = tenantMarkFrom(brokerageName ? { displayName: brokerageName, visual: { logoUrl: brokerageRow?.logo_url ?? null, primaryColor: brokerageRow?.primary_color ?? null } } : null)
+  const coverColor = safeBrandColor(brokerageRow?.primary_color)
+  const hasHeroPhoto = !!(heroPhoto?.file_url || heroPhoto?.thumbnail_url)
 
   const price = listing.list_price
     ? `$${Number(listing.list_price).toLocaleString()}`
@@ -367,11 +372,13 @@ export default async function PublicListingPage({ params, searchParams }: Listin
         </div>
       </header>
 
-      {/* Hero — full-width photo */}
-      <div className="relative w-full bg-gray-900" style={{ height: "min(60vh, 540px)" }}>
-        {heroPhoto?.file_url || heroPhoto?.thumbnail_url ? (
+      {/* Hero — full-width photo. With no approved photo yet (wave 159 round QZ, lane SE) it is a SHORTER titled cover in the
+          brokerage's color with its mark, saying photos are coming and offering the tour — not 540 px of an empty-square icon
+          over "No photos available". */}
+      <div className="relative w-full bg-gray-900" style={{ height: hasHeroPhoto ? "min(60vh, 540px)" : "min(44vh, 340px)" }}>
+        {hasHeroPhoto ? (
           <Image
-            src={heroPhoto.file_url || heroPhoto.thumbnail_url}
+            src={heroPhoto!.file_url || heroPhoto!.thumbnail_url}
             alt={`${shown.heading} — hero photo`}
             fill
             className="object-cover"
@@ -379,16 +386,21 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             sizes="100vw"
           />
         ) : (
-          <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-blue-900 to-slate-800">
-            <div className="text-center text-white opacity-60">
-              <Square className="h-16 w-16 mx-auto mb-2" />
-              <p className="text-sm">No photos available</p>
+          <div
+            className="absolute inset-0"
+            style={{ backgroundColor: coverColor, backgroundImage: "linear-gradient(135deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0) 55%, rgba(0,0,0,0.18) 100%)", color: readableTextOn(coverColor) }}
+            data-listing-hero="titled"
+          >
+            <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-8 pt-5 text-sm font-medium">
+              {mark ? <TenantMarkBadge brand={mark} /> : null}
+              <span className="uppercase tracking-wide text-xs font-semibold opacity-90">Photos coming soon</span>
+              <a href="#schedule" className="underline underline-offset-2 opacity-95 hover:opacity-100">Request a showing to see it in person</a>
             </div>
           </div>
         )}
 
         {/* Gradient overlay + price badge */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
         <div className="absolute bottom-0 left-0 right-0 px-4 sm:px-8 pb-6 pt-12">
           <div className="max-w-6xl mx-auto">
             <div className="flex items-end justify-between gap-4 flex-wrap">
@@ -406,7 +418,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
                   {shown.locationLine}
                 </p>
               </div>
-              <div className="text-right shrink-0">
+              <div className="text-left sm:text-right shrink-0">
                 <p className="text-3xl sm:text-5xl font-extrabold text-white drop-shadow-md">
                   {price}
                 </p>
@@ -592,9 +604,13 @@ export default async function PublicListingPage({ params, searchParams }: Listin
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {similarListings.map((similar) => (
                   <Link key={similar.id} href={`/listings/${similar.id}`} className="block rounded-lg border border-gray-200 overflow-hidden hover:shadow-md transition-shadow">
-                    <div className="relative aspect-[4/3] bg-gray-100">
-                      {similar.photo_url && <Image src={similar.photo_url} alt={similar.address ?? "Listing"} fill className="object-cover" sizes="(min-width: 640px) 200px, 100vw" />}
-                    </div>
+                    {similar.photo_url ? (
+                      <div className="relative aspect-[4/3] bg-gray-100">
+                        <Image src={similar.photo_url} alt={similar.address ?? "Listing"} fill className="object-cover" sizes="(min-width: 640px) 200px, 100vw" />
+                      </div>
+                    ) : (
+                      <HomeCover title={similar.address ?? "Home for sale"} subtitle={[similar.city, similar.state].filter(Boolean).join(", ") || null} brand={mark} note="Photos coming soon" className="aspect-[4/3]" />
+                    )}
                     <div className="p-3">
                       <p className="font-semibold text-gray-900">{similar.list_price ? `$${Number(similar.list_price).toLocaleString()}` : "Price on Request"}</p>
                       <p className="text-sm text-gray-500 truncate">{similar.address}</p>
@@ -605,15 +621,10 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             </section>
           )}
 
-          {/* Request More Info form */}
-          <section id="info">
-            <h2 className="text-lg font-semibold text-gray-900 mb-3">Request More Information</h2>
-            <Card className="border border-gray-200">
-              <CardContent className="pt-5">
-                <PublicInfoForm listingId={listingId} />
-              </CardContent>
-            </Card>
-          </section>
+          {/* TOMBSTONE (wave 159 round QZ, lane SE): the "Request More Information" section that stood here is gone — its form
+              (app/listings/[listingId]/public-info-form.tsx, the listing_inquiry door, unchanged) is now one of the two requests
+              of the ONE contact card in the right column (ListingContactCard, ./public-showing-form.tsx), so the page shows ONE
+              consent block, not two full walls of it. */}
         </div>
 
         {/* RIGHT — Agent card + Schedule CTA */}
@@ -633,9 +644,9 @@ export default async function PublicListingPage({ params, searchParams }: Listin
                     />
                   </div>
                 ) : (
-                  <div className="h-16 w-16 rounded-full bg-blue-100 flex items-center justify-center shrink-0">
-                    <span className="text-2xl font-bold text-blue-600">
-                      {agentName ? agentName[0].toUpperCase() : "A"}
+                  <div className="h-16 w-16 rounded-full bg-blue-100 flex items-center justify-center shrink-0" aria-hidden="true">
+                    <span className="text-xl font-bold text-blue-600">
+                      {agentName ? tenantInitials(agentName) || agentName[0].toUpperCase() : "A"}
                     </span>
                   </div>
                 )}
@@ -670,14 +681,11 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             </CardContent>
           </Card>
 
-          {/* Schedule a Showing CTA */}
-          <Card className="border border-blue-200 bg-blue-50 overflow-hidden" id="schedule">
+          {/* THE contact card: request a showing OR ask a question — one form at a time, one consent block (wave 159 round
+              QZ, lane SE). Each request keeps its own door and its own consent wording (showing_request / listing_inquiry). */}
+          <Card className="border border-blue-200 bg-blue-50 overflow-hidden scroll-mt-20" id="schedule">
             <CardContent className="p-5">
-              <h3 className="font-semibold text-blue-900 mb-1">Schedule a Showing</h3>
-              <p className="text-xs text-blue-700 mb-4">
-                Request a private tour of this property.
-              </p>
-              <PublicShowingForm listingId={listingId} sessionToken={sessionToken} />
+              <ListingContactCard listingId={listingId} sessionToken={sessionToken} agentName={agentName} />
             </CardContent>
           </Card>
 
