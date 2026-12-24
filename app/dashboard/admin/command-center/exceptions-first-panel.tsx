@@ -500,12 +500,35 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           : `${activitySentence} ${needsYouSentence(needsYou)}${waitingSentence}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}${withheld.length ? ` ${withheld.length === 1 ? "One area was" : `${withheld.length} areas were`} not checked${forThisScope}.` : ""}`
   const usablePages = (workspaces && !workspaces.platform ? workspaces.tiles : []).slice(0, 4)
 
+  // MONEY AT RISK IS A FIGURE OR IT IS NOT A TILE (wave 159 round QZ pass 7, lane UH — the review, owner and team lead: "Money at
+  // risk — Not measured" filled a quarter of the glance on a screen where no item carries a dollar figure). The tile is drawn
+  // when a ranked item carries one ($), and when the view itself could not say (no ranking: "Unknown"; nothing read: "Not
+  // checked" — fail closed, never a quiet absence). Otherwise it is not drawn, and its sentence stays as a footnote under the
+  // glance whenever something is ranked — "not measured" is still SAID, once, in words.
+  const moneyStat: { label: string; value: string; hint: string } | null = money.length
+    ? { label: "Money at risk", value: usd(moneyCents), hint: `Across ${pluralize(money.length, "item")} that ${money.length === 1 ? "carries" : "carry"} a dollar figure` }
+    : !view
+      ? { label: "Money at risk", value: "Unknown", hint: "The ranking could not be built" }
+      : nothingChecked
+        ? { label: "Money at risk", value: "Not checked", hint: "No area in this view could be read" }
+        : null
+  const moneyNote = !moneyStat && exceptions.length > 0
+    ? `Money at risk is not shown: no ranked item carries a dollar figure${unchecked.length ? `, and the ${pluralize(unchecked.length, "area")} not checked ${unchecked.length === 1 ? "is" : "are"} not counted` : ""}.`
+    : null
   const stats: Array<{ label: string; value: string; hint: string }> = [
     { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : needsYou.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : waitingOnOthers > 0 ? `Not counted: ${waitingOnOthers.toLocaleString("en-US")} waiting on someone else's decision` : "Ranked by urgency" },
-    { label: "Money at risk", value: money.length ? usd(moneyCents) : "Not measured", hint: money.length ? `Across ${pluralize(money.length, "item")} that ${money.length === 1 ? "carries" : "carry"} a dollar figure` : "No item here carries a dollar figure" },
+    ...(moneyStat ? [moneyStat] : []),
     { label: "Oldest waiting", value: waitingFor(oldest, now) ?? (exceptions.length ? "Unknown" : "Nothing waiting"), hint: oldest ? "Since it first needed a person" : "No waiting time recorded" },
     { label: "Handled automatically", value: handled === null ? "Unknown" : handled.toLocaleString("en-US"), hint: handled === null ? "The count is not available" : `Actions ${when}` },
   ]
+  // "Ranked by urgency, every area" — only when every area WAS checked (wave 159 round QZ pass 7, lane UH — the review, team
+  // lead: the subtitle said "every area" above a list that names three areas nobody checked for the team). Otherwise it says
+  // how many were checked and points to the list of the rest.
+  const rankedOver = unchecked.length === 0
+    ? "Ranked by urgency, every area"
+    : published.length === 0
+      ? "Ranked by urgency — no area in this view could be checked"
+      : `Ranked by urgency across the ${pluralize(published.length, "area")} checked${forThisScope} — ${unchecked.length} not checked, listed below`
   const handledLine = handledAutomaticallyLine(view)
 
   return (
@@ -515,10 +538,13 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
         <div className="min-w-0 max-w-3xl">
           {/* Wraps on a phone (the round-QZ review: at 360 / 390 "Command Center" and the brokerage's name were squeezed into two
               narrow columns of wrapped words beside each other). */}
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption font-semibold uppercase tracking-[0.18em] text-brand-cyan">
+          {/* Below sm the tenant takes its own line and the separator is not drawn (wave 159 round QZ pass 7, lane UH — the review at
+              360 / 390: "COMMAND CENTER ·" wrapped with the dot left dangling at the end of line 1 and the tenant orphaned on line 2).
+              From sm up it is one line, joined by the dot. */}
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption font-semibold uppercase tracking-[0.18em] text-brand-cyan" data-eyebrow="">
             <span aria-hidden="true" className="h-px w-8 bg-vip-champagne" />
-            Command Center
-            {tenantName ? <><span aria-hidden="true">·</span><span className="normal-case tracking-normal" data-tenant-name>{tenantName}</span></> : null}
+            <span className="whitespace-nowrap">Command Center</span>
+            {tenantName ? <><span aria-hidden="true" className="hidden sm:inline" data-eyebrow-separator="">·</span><span className="basis-full normal-case tracking-normal sm:basis-auto" data-tenant-name>{tenantName}</span></> : null}
           </p>
           <h1 id="command-center-heading" className="mt-3 font-display text-hero font-normal tracking-[-0.015em] text-vip-ink">
             What needs you <em className="font-normal italic text-vip-marine">right now</em>
@@ -557,7 +583,12 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               "Everything that needs a person". Only when the rail's verdict was given (notYours) and there is a suggestion; every
               other case is unchanged. */}
           {onlyOthersDecide && top && suggestion ? (
-            <article aria-labelledby="next-best-action" className="relative isolate overflow-hidden rounded-panel border border-vip-champagne/60 bg-card p-6 shadow-panel sm:p-8" data-hero="others-decide">
+            // TWO COLUMNS WHERE THE CARD IS WIDE (wave 159 round QZ pass 7, lane UH — the review, team lead at 1440: the hero's text
+            // filled ~60% of its card and left the rest blank). From @3xl the step leads on the left and the item waiting on
+            // someone else stands beside it on the right; on a phone they stack in the same reading order.
+            <article aria-labelledby="next-best-action" className="@container relative isolate overflow-hidden rounded-panel border border-vip-champagne/60 bg-card p-6 shadow-panel sm:p-8" data-hero="others-decide">
+              <div className="grid gap-5 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] @3xl:items-center @3xl:gap-8">
+              <div className="min-w-0">
               <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">Nothing here is yours to decide</p>
               <h2 id="next-best-action" className="mt-3 font-display text-heading font-normal text-vip-ink">{suggestion.title.charAt(0).toUpperCase() + suggestion.title.slice(1)}</h2>
               <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{suggestion.why}</p>
@@ -567,11 +598,13 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                   <a href={suggestion.href} className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{suggestion.label}</a>
                 ) : null}
               </div>
-              <p className="mt-5 max-w-2xl border-t border-border pt-4 text-sm text-muted-foreground" data-waiting-on-others="">
+              </div>
+              <p className="border-t border-border pt-4 text-sm text-muted-foreground @3xl:border-l @3xl:border-t-0 @3xl:pl-8 @3xl:pt-0" data-waiting-on-others="">
                 <span className="font-medium text-foreground">Waiting on someone else:</span> {plainOr(top.title, EXCEPTION_CATEGORIES[top.category].label)}
                 {waitingOnOthers > Math.max(1, top.count) ? ` and ${pluralize(waitingOnOthers - Math.max(1, top.count), "more item")}` : ""}.{" "}
                 <a href="#decisions-heading" className={`font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Follow it below</a>
               </p>
+              </div>
             </article>
           ) : top ? (
             <article aria-labelledby="next-best-action" className="@container relative isolate overflow-hidden rounded-panel bg-vip-midnight text-vip-porcelain shadow-lift">
@@ -587,11 +620,13 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 </div>
                 <h2 id="next-best-action" className="mt-5 max-w-2xl font-display text-feature font-normal tracking-[-0.01em]">{plainOr(top.title, EXCEPTION_CATEGORIES[top.category].label)}</h2>
                 <p className="mt-3 max-w-2xl text-body leading-relaxed text-vip-porcelain/85">{plainOr(top.why, CATEGORY_WORDS[top.category].why)}</p>
-                <dl className="mt-7 grid grid-cols-2 gap-x-6 gap-y-5 border-t border-vip-porcelain/15 pt-6 @2xl:grid-cols-4">
+                {/* "Money at risk" only when this item carries a dollar figure (pass 7, lane UH — "Not measured" filled the fourth
+                    cell of every hero without one; the glance's footnote says it once). Three facts span the row from @2xl. */}
+                <dl className={`mt-7 grid grid-cols-2 gap-x-6 gap-y-5 border-t border-vip-porcelain/15 pt-6 [&>*:last-child:nth-child(odd)]:col-span-2 @2xl:[&>*:last-child:nth-child(odd)]:col-span-1 ${top.exposureCents !== null ? "@2xl:grid-cols-4" : "@2xl:grid-cols-3"}`}>
                   <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Assigned manager</dt><dd className="mt-1 font-medium">{managerOf(top)}</dd></div>
                   <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Source</dt><dd className="mt-1 font-medium">{CATEGORY_WORDS[top.category].source}</dd></div>
                   <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Waiting</dt><dd className="mt-1 font-medium">{waitingFor(top.oldestAt, now) ?? "Not recorded"}</dd></div>
-                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Money at risk</dt><dd className="mt-1 font-display text-title tabular-nums">{top.exposureCents !== null ? usd(top.exposureCents) : "Not measured"}</dd></div>
+                  {top.exposureCents !== null ? <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Money at risk</dt><dd className="mt-1 font-display text-title tabular-nums">{usd(top.exposureCents)}</dd></div> : null}
                 </dl>
                 <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
                   {/* The verdict is the rail's (nextActionVerdictFor): "Decide now" only when the rail holds this viewer's card for it. */}
@@ -612,13 +647,16 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           ) : view && setup ? (
             // UNFINISHED SETUP LEADS (wave 159 round QZ, fix lane FQ1): with nothing ranked, the owner's first job is the setup step
             // that stops the business working — never "All clear" above a checklist at 3 of 15 with new leads blocked.
-            <article className="relative isolate overflow-hidden rounded-panel border border-vip-champagne/60 bg-card p-6 shadow-panel sm:p-8" data-hero="setup">
+            // The empty tenant's hero (pass 7, lane UH — checked in code for the owner's lost --empty / 768 / 1280 shots): the same
+            // two columns as the others-decide hero where the card is wide, so the step does not sit in 60% of a blank card.
+            <article className="@container relative isolate overflow-hidden rounded-panel border border-vip-champagne/60 bg-card p-6 shadow-panel sm:p-8" data-hero="setup">
+              <div className="grid gap-4 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] @3xl:items-center @3xl:gap-8">
+              <div className="min-w-0">
               <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">Setup not finished</p>
               <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">Finish setup — {setup.done} of {setup.total} done</h2>
               {setup.next ? (
                 <p className="mt-2 max-w-2xl text-sm text-muted-foreground"><span className="font-medium text-foreground">Next: {setup.next.title}.</span> {setup.next.why}</p>
               ) : null}
-              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{checkedLine}</p>
               <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
                 {setup.next ? (
                   <a href={setup.next.href} className={`inline-flex min-h-touch items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground ${FOCUS_RING}`}>{setup.next.label}<span aria-hidden="true">→</span></a>
@@ -626,6 +664,9 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 {queueWaiting !== null && queueWaiting > 0 && (
                   <a href="#approval-queue" className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open the approval queue ({pluralize(queueWaiting, "decision")} waiting)</a>
                 )}
+              </div>
+              </div>
+              <p className="border-t border-border pt-4 text-sm text-muted-foreground @3xl:border-l @3xl:border-t-0 @3xl:pl-8 @3xl:pt-0" data-setup-checked="">{checkedLine}</p>
               </div>
             </article>
           ) : (
@@ -683,7 +724,9 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               column is narrower than a phone in landscape, and four figures there would clip. */}
           {!scopeUnchecked && (
           <div className="@container xl:flow-root">
-          <ul className="grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border shadow-panel @2xl:grid-cols-4" aria-label="At a glance">
+          {/* Four tiles, or three when money at risk is not drawn: at two to a row the odd last one spans its row, and from @2xl
+              one row of all of them — never a blank cell. */}
+          <ul className={`grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border shadow-panel [&>*:last-child:nth-child(odd)]:col-span-2 @2xl:[&>*:last-child:nth-child(odd)]:col-span-1 ${stats.length === 4 ? "@2xl:grid-cols-4" : "@2xl:grid-cols-3"}`} aria-label="At a glance" data-glance-tiles={stats.length}>
             {stats.map((s) => {
               const figure = /^[$\d]/.test(s.value)
               return (
@@ -695,6 +738,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               )
             })}
           </ul>
+          {moneyNote ? <p className="mt-2 text-caption text-muted-foreground" data-money-note="">{moneyNote}</p> : null}
           </div>
           )}
 
@@ -735,7 +779,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             <section aria-labelledby="decisions-heading" className="@container overflow-hidden rounded-panel border border-border bg-card shadow-panel">
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-5 py-4">
                 <h2 id="decisions-heading" className="font-display text-title font-normal text-vip-ink">Everything that needs a person</h2>
-                <p className="text-caption text-muted-foreground">Ranked by urgency, every area</p>
+                <p className="text-caption text-muted-foreground" data-ranked-over="">{rankedOver}</p>
               </div>
               <div className="hidden overflow-x-auto @2xl:block">
               <table className="w-full text-left text-sm">
