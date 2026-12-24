@@ -345,7 +345,7 @@ async function main() {
       const leaked = DRAFTS.filter((d) => v.html.includes(d))
       check(`Z02 NEGATIVE a ${label}'s rail is handed NO decision it may not act on — no card, no draft, recipient or reason, no Approve / Edit / Reject — only how many wait on someone else, how many are late and which managers drafted them`,
         v.rail.authority.mode === "review" && v.rail.actions.length === 0 && leaked.length === 0 && !/<article aria-labelledby="decision-/.test(v.html) &&
-          !/>(?:Approve &amp; send|Approve|Edit|Reject|Dismiss|Resolve|Re-draft)</.test(v.html) && /Waiting on someone else: 4/.test(v.text) && /Overdue: 2/.test(v.text) && /Deal Coordinator 2/.test(v.text),
+          !/>(?:Approve &amp; send|Approve|Edit|Reject|Dismiss|Resolve|Re-draft)</.test(v.html) && /Waiting on someone else: 4 · 2 overdue/.test(v.text) && /Deal Coordinator 2/.test(v.text), // PIN MOVED (wave 159 round QZ pass 7, lane UH): how many are late rides on the "Waiting on someone else" chip ("· 2 overdue"), not a red "Overdue: 2" chip under "Waiting on you: 0"
         { mode: v.rail.authority.mode, handed: v.rail.actions.length, leaked })
     }
     const reviewEmpty = render("team_lead", false, [], { ...VIEW, exceptions: [] })
@@ -430,7 +430,10 @@ async function main() {
     check("Z02 NEGATIVE the page hands the board the RAIL's actions, not the loader's (so platform staff's browser never receives the cross-tenant queue) — and the rail's authority, and any delegated cards, come from the SESSION's seat and person (positive control: the bare data={data} hand-off is caught)",
       /data=\{\{ \.\.\.data, pendingActions: rail\.actions \}\}/.test(page) && /decisionRailFor\(\{ actions: data\.pendingActions, userType, isPlatform: isSuperadmin(?:, delegated)? \}\)/.test(page) && (!/delegated \}\)/.test(page) || /listDecisionCardsForActor\(svcA, \{ userId: user\.id, brokerageId \}/.test(page)) && !/<CommandCenterClient\s+data=\{data\}/.test(page) && /<CommandCenterClient\s+data=\{data\}/.test("<CommandCenterClient data={data} />"))
     const panel = code("app/dashboard/admin/command-center/exceptions-first-panel.tsx")
-    const statsUl = panel.match(/<ul className="([^"]*)" aria-label="At a glance">/)?.[1] ?? ""
+    // PIN MOVED (wave 159 round QZ pass 7, lane UH): the glance row draws three tiles or four (money at risk only when a ranked
+    // item carries a dollar figure), so its class is a template literal choosing @2xl:grid-cols-3 or -4 — still container queries,
+    // never the window. The finder reads either spelling of the attribute; the assertion below is unchanged.
+    const statsUl = panel.match(/<ul className="([^"]*)" aria-label="At a glance"[^>]*>/)?.[1] ?? panel.match(/<ul className=\{`([^`]*)`\} aria-label="At a glance"[^>]*>/)?.[1] ?? ""
     const WINDOW_GRID = /(?:^|\s)(?:lg|md|xl):grid-cols-4(?=\s|$)/
     check("Z22 NEGATIVE no clipping beside the rail: the four numbers and the ranked table size to their own column (container queries), not the window (positive control: the base's lg:grid-cols-4 is caught)",
       !!statsUl && !WINDOW_GRID.test(statsUl) && /@2xl:grid-cols-4/.test(statsUl) && /hidden overflow-x-auto @2xl:block/.test(panel) && WINDOW_GRID.test("grid grid-cols-2 gap-3 lg:grid-cols-4"), { statsUl })

@@ -12,7 +12,7 @@ import { CommandCenterClient, DecisionQueueProvider, DecisionRail, AuthorityCont
 import { TrustMeter } from "./trust-meter"
 import { EarnedAutonomyPanel } from "./earned-autonomy-panel"
 import { AutonomyAccuracyCard } from "./autonomy-accuracy-card"
-import { QuarterlyReviewCard, YourAgentsCard } from "./quarterly-review-card"
+import { QuarterlyReviewCard, YourAgentsCard, teamDoorLabel } from "./quarterly-review-card"
 import { ActingAsLog } from "./acting-as-log"
 import { CoverageCard } from "./coverage-card"
 import { AiTeammatesPanel } from "./ai-teammates-panel"
@@ -558,7 +558,10 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   const heroSuggestion: HeroSuggestion | null = firstStall
     // `action` — the step itself, from this seat's own menu (coachHref above): the hero leads with it when nothing ranked is this
     // seat's to decide (exceptions-first-panel.tsx, data-hero="others-decide"; wave 159 round QZ pass 6, lane TA).
-    ? { title: `check in with ${firstStall.name}`, why: `${firstStall.reasons.join("; ").replace(/^./, (c) => c.toUpperCase())}.`, href: "#your-agents", label: "See your agents", action: coachHref ? { href: coachHref, label: "Plan a coaching session" } : null }
+    // The secondary link is the "Your agents" card's own team door, under the card's own label (teamDoorLabel — wave 159 round QZ
+    // pass 7, lane UH: "See your agents" here and "Open your team" on the card named one place twice). With no team page in this
+    // seat's menu it points to the card itself.
+    ? { title: `check in with ${firstStall.name}`, why: `${firstStall.reasons.join("; ").replace(/^./, (c) => c.toUpperCase())}.`, href: teamHref ?? "#your-agents", label: teamHref ? teamDoorLabel(agentPulse?.unit ?? "team") : "See your agents", action: coachHref ? { href: coachHref, label: "Plan a coaching session" } : null }
     : null
   const signals = workspaceSignals({ actions: isSuperadmin ? [] : data.pendingActions, exceptions: data.exceptionsFirst?.exceptions ?? [], setupPct: setupReadiness?.overallPct ?? null })
   const workspaceStrip = { tiles: workspaceLinks.offered.map((w) => ({ ...w, signal: signals[w.key] ?? null })), absent: workspaceLinks.absent, platform: isSuperadmin }
@@ -619,7 +622,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
         />
       </div>
       {tenantHalt?.halted && (
-        <div className="mx-6 mt-4">
+        <div className="mx-4 mt-4 sm:mx-6">
           <AutonomyHaltBanner reason={tenantHalt.reason} haltedAt={tenantHalt.haltedAt} />
         </div>
       )}
@@ -628,8 +631,9 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           <AuthorityInspectorPanel view={inspector} />
         </div>
       ) : null}
-      {/* Inside the page's gutter like every other card (wave 159 round QZ, lane QU0: it ran edge to edge, out of line). */}
-      {trust && <div className="mx-6 mt-4"><TrustMeter outcomes={trust.outcomes} feedback={trust.feedback} /></div>}
+      {/* Inside the page's gutter like every other card (wave 159 round QZ, lane QU0: it ran edge to edge, out of line) — the
+          panel's own gutter, 16 px on a phone and 24 px from sm (pass 7, lane UH: it sat on 24 px under the panel's 16 px). */}
+      {trust && <div className="mx-4 mt-4 sm:mx-6"><TrustMeter outcomes={trust.outcomes} feedback={trust.feedback} /></div>}
       {toolNames.length > 0 && (
         <details id="more-tools" open={toolsAttention.length > 0} className="group mx-4 mt-4 sm:mx-6">
           <summary className="flex min-h-touch cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-panel border border-border bg-card px-5 py-3 shadow-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">
@@ -689,7 +693,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
         </details>
       )}
       {lift && (lift.playedTotal > 0 || lift.verdict !== "insufficient") && (
-        <div className={"mx-6 mt-4 rounded-lg border p-3 text-sm " + (lift.verdict === "lift" ? "border-emerald-200 bg-emerald-50/50" : "bg-muted/20")}>
+        <div className={"mx-4 mt-4 rounded-lg border p-3 text-sm sm:mx-6 " + (lift.verdict === "lift" ? "border-emerald-200 bg-emerald-50/50" : "bg-muted/20")}>
           <span className="font-semibold">
             {lift.verdict === "lift" ? "Deal Play lift" : lift.verdict === "no_lift" ? "Deal Play — no clear lift yet" : "Deal Play — still learning"}
           </span>
@@ -700,7 +704,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           (the hierarchy's own basis), and the door to Settings → Offices (lane 150C's surface — linked, never copied).
           A scope the reader could not resolve is said in words, never shown as brokerage-wide. */}
       {brokerageId && !isSuperadmin && (multiLocation || scopeRefusal || scopeOptions.some((o) => o.value.startsWith("location:"))) && (
-        <section aria-label="Offices in this view" className="mx-6 mt-4 rounded-lg border p-3 text-sm">
+        <section aria-label="Offices in this view" className="mx-4 mt-4 rounded-lg border p-3 text-sm sm:mx-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p>
               <span className="font-medium">Showing: {scopeLabel}</span>

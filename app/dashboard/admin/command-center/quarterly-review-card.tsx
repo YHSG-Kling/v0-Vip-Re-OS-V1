@@ -81,6 +81,13 @@ function AgentPulseLines({ pulse, className }: { pulse: readonly PulseEntry[]; c
   )
 }
 
+/** THE TEAM DOOR'S ONE LABEL (wave 159 round QZ pass 7, lane UH — the review, team lead: the same page linked the team as "See
+ *  your agents" in the hero and "Open your team" on this card). The card's link and the hero's secondary link to the same page
+ *  read this, so one destination has one name. */
+export function teamDoorLabel(unit: "team" | "office"): string {
+  return unit === "team" ? "Open your team" : "Open your agents"
+}
+
 /**
  * YOUR AGENTS (wave 159 round QZ, lane FR-A — the review, team lead: "the board says Nothing needs you, but the owner's quarterly
  * review lists Jordan Reyes and Bianca Ortega, the only two agents on this team … the team lead's own board shows nothing about
@@ -112,7 +119,7 @@ export function YourAgentsCard({ pulse, refused, unit, coachHref, teamHref }: {
       {(coachHref || teamHref) && !refused && pulse.length > 0 ? (
         <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1">
           {coachHref ? <a href={coachHref} className={link}>Plan a coaching session</a> : null}
-          {teamHref ? <a href={teamHref} className={link}>Open your {unit === "team" ? "team" : "agents"}</a> : null}
+          {teamHref ? <a href={teamHref} className={link}>{teamDoorLabel(unit)}</a> : null}
         </div>
       ) : null}
     </section>

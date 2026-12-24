@@ -38,8 +38,11 @@ export function ScopeSwitcher({
   }
 
   if (!canSwitch) {
+    // Sized to its words (wave 159 round QZ pass 7, lane UH — the review, team lead at 390: "Coastline Collective team" drew as a
+    // full-width thin bar). The board's header is a flex COLUMN on a phone, and a column stretches every child across it unless
+    // the child sets its own alignment: `self-start` keeps the chip the width of its label, from a phone up.
     return (
-      <span className="inline-flex max-w-full items-center rounded-full border px-3 py-1 text-xs font-medium text-muted-foreground break-words">
+      <span className="inline-flex max-w-full items-center self-start rounded-full border px-3 py-1 text-xs font-medium text-muted-foreground break-words" data-scope-chip="">
         {label}
       </span>
     )

@@ -376,7 +376,7 @@ async function main() {
   // column at >=1280 once the rail ended. The rail now floats right beside the work column at xl and the column runs full width
   // below it — same assertion: the rail sits BESIDE the work column on wide screens (and in reading order on a phone).
   check("QZ01 POSITIVE the decision rail sits beside the work column on wide screens (floated right at xl), and the trust card sits in the page gutter",
-    /className="min-w-0 xl:float-right xl:ml-6 xl:w-\[25rem\] 2xl:w-\[27rem\]"/.test(panel) && /<div className="mx-6 mt-4"><TrustMeter /.test(ccPageCode))
+    /className="min-w-0 xl:float-right xl:ml-6 xl:w-\[25rem\] 2xl:w-\[27rem\]"/.test(panel) && /<div className="mx-4 mt-4 sm:mx-6"><TrustMeter /.test(ccPageCode)) // PIN MOVED (wave 159 round QZ pass 7, lane UH): the page gutter is the panel's — 16 px on a phone, 24 px from sm
   const shell = code("app/components/layout/app-shell.tsx")
   // The footer and the clearance must follow the PAGE, not main's first screen: inside the h-full wrapper, after {children}.
   // (stripComments leaves a JSX comment's braces — `{}` — so empty brace pairs between the elements are allowed.)

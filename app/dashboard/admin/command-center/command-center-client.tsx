@@ -90,7 +90,8 @@ const CC_H2 = "font-display text-title font-normal text-vip-ink"
 interface ManagerOnDuty { key: string; label: string; pending: number; breached: number; running: number; idle: number; errored: number }
 
 /**
- * PURE — THE ONE ROSTER behind the summary tiles AND the "Managers on duty" section (wave 159 round QZ, lane FA — the reviewer
+ * PURE — THE ONE ROSTER behind the "Managers on duty" section (its summary tiles were deleted in pass 7, lane UH — the section
+ * is the one place the roster is stated; wave 159 round QZ, lane FA — the reviewer
  * read "0 running · 0 idle · 0 errored" in the tiles beside "Managers on duty" listing managers with work, and "2 supervised"
  * beside them: three readings of "the managers" from three places). A manager is ON DUTY when it is accountable for pending
  * work (lib/kernel/command-center.ts managerBreakdown) or has a session that has not ended (data.sessions — the same rows the
@@ -132,21 +133,22 @@ export function CommandCenterClient({
   handled?: { count: number; when: string } | null
 }) {
   // WAVE 159 (round Z, lane ZC): the decisions live in the decision rail (DecisionRail below); this board reads the SAME queue
-  // through DecisionQueueContext, so its "Pending approvals" count falls the moment the rail resolves an item.
+  // through DecisionQueueContext. The board's own "Pending approvals" tile that read it is gone (wave 159 round QZ pass 7, lane
+  // UH — see the tombstone where the tile row stood): the rail's figure is the one count.
   const queue = useContext(DecisionQueueContext)
-  const summary = queue?.live ? { ...data.summary, pendingApprovals: queue.actions.length } : data.summary
   // WHOSE approvals these are (wave 159 round QZ pass 6, lane TA — the review, team lead: "the approvals waiting on you" above
   // "1 Pending approvals" on a screen that also said "Waiting on you: 0" and "Not yours to decide"). A rail that is not this
   // seat's to decide (queue.live false: a review seat, or platform staff) counts what waits on someone else, in the rail's own
   // words ("Waiting on someone else", "Waiting in tenants"); with no rail mounted the header is unchanged.
   const othersDecide = !!queue && !queue.live
-  const pendingLabel = othersDecide ? (scope === "platform" ? "Waiting in tenants" : "Waiting on someone else") : "Pending approvals"
   const approvalsWhose = othersDecide ? (scope === "platform" ? "the approvals waiting in tenants" : "the approvals waiting on someone else") : "the approvals waiting on you"
   const onDuty = managersOnDuty({ breakdown: data.managerBreakdown, sessions: data.sessions })
   // The ledger's own per-manager count for the SAME window (lib/kernel/exceptions-first.ts handledAutomatically.buckets) — what
   // each standup card says it did; only when the count itself is known.
   const handledBy = (key: string): number | null => (handled ? (data.exceptionsFirst?.handledAutomatically.buckets.find((b) => b.key === key)?.count ?? 0) : null)
-  const handledLine = handled ? `${pluralize(handled.count, "action")} ${handled.when}` : "count unavailable"
+  // TOMBSTONE — `handledLine` (the standup summary's "Handled automatically — N actions … · N managers reporting") was deleted in
+  // wave 159 round QZ pass 7, lane UH: the hero prints that count once (exceptions-first-panel.tsx:857, "Handled automatically —"
+  // summary), and the standup's own line below still names the same count beside each manager's share.
   // The week's one ask (lib/intelligence/manager-weekly-exec-plan.ts) — marked on its own ranked move below, never a second card.
   const oneAsk = data.weeklyExecPlan ? data.weeklyExecPlan.oneAsk : null
 
@@ -161,12 +163,16 @@ export function CommandCenterClient({
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
+    // THE PAGE'S GUTTER (wave 159 round QZ pass 7, lane UH — the review: this block sat on a 24 px gutter under a 16 px one at
+    // 360 / 390, and centered in max-w-6xl under a full-width panel at 1440). The same gutter as every card above it
+    // (page.tsx: mx-4 sm:mx-6), the full width of the page.
+    <div className="mx-4 mb-6 mt-6 space-y-6 sm:mx-6" data-board="">
       {/* Stacks on a phone (lane FA: at 360 / 390 the heading was squeezed beside the Viewing select, which was cut off). */}
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0">
-          {/* WAVE 159 (159K1): the page's one h1 is the "What needs you right now" heading above (exceptions-first-panel). */}
-          <h2 className={CC_H2}>Managers and approvals</h2>
+          {/* WAVE 159 (159K1): the page's one h1 is the "What needs you right now" heading above (exceptions-first-panel). The
+              block's heading is a step above its sections' (CC_H2), in the panel's own heading token ("Your workspaces"). */}
+          <h2 className="font-display text-heading font-normal text-vip-ink">Managers and approvals</h2>
           <p className="text-sm text-muted-foreground">
             {`${scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — the AI managers' live work and ${approvalsWhose}`}
           </p>
@@ -179,16 +185,17 @@ export function CommandCenterClient({
         )}
       </header>
 
-      {/* Summary — the tiles count the ONE roster the "Managers on duty" section lists (managersOnDuty, lane FA). */}
-      {/* Five tiles: at two to a row the fifth spans the row instead of sitting alone beside a blank cell (wave 159 round QZ pass
-          6, lane TA — the review at 390: "SLA breached" orphaned on its own row). */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 [&>*:last-child:nth-child(odd)]:col-span-2 md:[&>*:last-child:nth-child(odd)]:col-span-1">
-        <Stat label={onDuty.length === 1 ? "Manager on duty" : "Managers on duty"} value={onDuty.length} accent="text-vip-ink" hint="With work waiting or a live session" />
-        <Stat label="Running now" value={summary.activeSessions} accent="text-green-700" hint={`${pluralize(summary.idleSessions, "idle session")}`} />
-        <Stat label="Errored" value={summary.erroredSessions} accent="text-red-700" hint="Sessions that stopped on an error" />
-        <Stat label={pendingLabel} value={summary.pendingApprovals} accent="text-blue-700" />
-        <Stat label="SLA breached" value={summary.breachedApprovals} accent={summary.breachedApprovals > 0 ? "text-red-700" : "text-slate-500"} />
-      </div>
+      {/* TOMBSTONE — the five summary tiles (Managers on duty · Running now · Errored · Pending approvals / Waiting on someone
+          else · SLA breached) were DELETED in wave 159 round QZ pass 7, lane UH. The review, owner: the two overdue approvals were
+          restated about eight times on one screen, and these tiles were a full row of it, in their own tokens (uppercase gray
+          labels, colored digits). Each number already lives once, nearer its subject — the survivors:
+            · managers on duty  → the "Managers on duty" section (this file :398 — the SAME managersOnDuty roster, a card each);
+            · running / idle / errored → each on-duty card's "N running · N idle · N errored", and SessionsSection (:883) under
+              "More insight" (every session, by status);
+            · pending / waiting → DecisionRail's (:1528) figure and its "Waiting on you" / "Waiting on someone else" chips (:1592; platform's
+              "Waiting in tenants");
+            · SLA breached → DecisionRail's overdue chip (:1600; "Past the response target" :1614 for platform staff), and each
+              on-duty card's "N breached" (:406). */}
 
       {/* CLIENT & DEAL-PARTY DECISIONS — top of fold BY DESIGN: a seller hit Accept,
           a lender posted conditions, a vendor filed a request. Response speed to a
@@ -238,26 +245,28 @@ export function CommandCenterClient({
       {/* Manager Daily Standup — the morning roll-call: what each Claude manager did in
           the last 24h and what is waiting on a human. The governed-autonomy report. */}
       {/* WAVE 108D: with the exceptions-first panel leading the page, this per-manager roll-call is
-          "handled automatically" detail — collapsed (counts in the summary), never removed. */}
+          "handled automatically" detail — collapsed, never removed. */}
+      {/* ONE COUNT, ONCE (wave 159 round QZ pass 7, lane UH — the review, owner: "Handled automatically — 0 actions" three times
+          on one screen, and "… · 1 manager reporting" beside "2 managers on duty"). The summary names the standup and no number:
+          the hero's "Handled automatically" is the count (exceptions-first-panel.tsx), and the managers reporting a standup line
+          are not the managers on duty, so a second roster count beside the first was a contradiction. The total that read
+          "N items need you" beside the summary is gone too — the rail's figure is that count (DecisionRail, "Decisions for you"),
+          and each card below still says its own. A panel in the page's own tokens, like "More insight". */}
       {data.standup.length > 0 && (
-        <details className="space-y-2" open={!data.exceptionsFirst}>
-          <summary className="cursor-pointer text-sm text-muted-foreground">
-            Handled automatically — {handledLine} · {pluralize(data.standup.length, "manager")} reporting
+        <details className="rounded-panel border border-border bg-card p-4 shadow-panel sm:p-5" open={!data.exceptionsFirst} data-standup="">
+          <summary className="cursor-pointer rounded-md font-display text-title font-normal text-vip-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Manager standup
+            <span className="ml-2 font-sans text-sm text-muted-foreground">what each manager&apos;s area shows today</span>
           </summary>
-          <div className="flex flex-wrap items-baseline justify-between gap-3">
-            <h2 className={CC_H2}>Manager standup</h2>
-            <div className="flex items-center gap-3">
-              <StandupAudioButton />
-              <span className="text-xs text-muted-foreground">
-                {(() => { const n = data.standup.reduce((s, l) => s + l.needs_human, 0); return `${pluralize(n, "item")} ${n === 1 ? "needs" : "need"} you` })()}
-              </span>
-            </div>
+          <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+              {handled
+                ? `Each card says what its manager's area shows today. The count beside it is that manager's share of the ${pluralize(handled.count, "action")} recorded ${handled.when}, the same count the top of the page reads.`
+                : "Each card says what its manager's area shows today. How many actions were recorded could not be counted in this view."}
+            </p>
+            <StandupAudioButton />
           </div>
-          <p className="text-xs text-muted-foreground">
-            {handled
-              ? `Each card says what its manager's area shows today. The count beside it is that manager's share of the ${pluralize(handled.count, "action")} recorded ${handled.when}, the same count the top of the page reads.`
-              : "Each card says what its manager's area shows today. How many actions were recorded could not be counted in this view."}
-          </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {data.standup.map((line) => (
               <Card
@@ -276,13 +285,15 @@ export function CommandCenterClient({
                         {line.reaped_24h} caught
                       </Badge>
                     )}
+                    {/* A seat whose rail is not its to decide (othersDecide) reads what waits, never "need you" (the rail says
+                        "Waiting on you: 0"), and gets no "Review …" jump: its rail holds no card to jump to. */}
                     {line.needs_human > 0 && (
-                      <Badge className="bg-blue-600 text-white">{line.needs_human} need you</Badge>
+                      <Badge className={othersDecide ? "bg-vip-sand text-vip-ink" : "bg-blue-600 text-white"}>{othersDecide ? `${line.needs_human} waiting` : `${line.needs_human} need you`}</Badge>
                     )}
                   </div>
                 </div>
                 <p className="text-sm text-foreground">{line.headline}</p>
-                {line.needs_human > 0 && (
+                {line.needs_human > 0 && !othersDecide && (
                   <button
                     type="button"
                     onClick={() => scrollToManagerQueue(line.manager)}
@@ -293,6 +304,7 @@ export function CommandCenterClient({
                 )}
               </Card>
             ))}
+          </div>
           </div>
         </details>
       )}
@@ -377,14 +389,17 @@ export function CommandCenterClient({
         </section>
       )}
 
-      {/* Managers on duty — the SAME roster the "Managers on duty" tile counts (managersOnDuty): every pending activity is owned
-          by an accountable manager, and a manager with a live session is on duty too. */}
+      {/* Managers on duty — THE roster (managersOnDuty; its summary tile was deleted in pass 7, lane UH): every pending activity is
+          owned by an accountable manager, and a manager with a live session is on duty too. */}
+      {/* Each card grows to share the row (wave 159 round QZ pass 7, lane UH — the review at 1440: ~120 px cards on an 1100 px
+          row, and one ~185 px card alone on the team lead's; the Card default is a COLUMN, so each card stacked its badge and
+          counts into a narrow tower). A row of panel-token cards, each at least 16rem, filling the width between them. */}
       {onDuty.length > 0 && (
-        <section className="space-y-2" aria-labelledby="managers-on-duty-heading">
+        <section className="space-y-3" aria-labelledby="managers-on-duty-heading">
           <h2 id="managers-on-duty-heading" className={CC_H2}>Managers on duty</h2>
-          <div className="flex flex-wrap gap-2">
+          <ul className="flex flex-wrap gap-3">
             {onDuty.map((m) => (
-              <Card key={m.key} className="px-3 py-2 flex flex-wrap items-center gap-2" title={(MANAGERS as Record<string, { domain?: string }>)[m.key]?.domain ?? ""} data-on-duty={m.key}>
+              <li key={m.key} className="flex min-w-0 flex-[1_1_16rem] flex-row flex-wrap items-center gap-2 rounded-panel border border-border bg-card px-4 py-3 shadow-panel" title={(MANAGERS as Record<string, { domain?: string }>)[m.key]?.domain ?? ""} data-on-duty={m.key}>
                 <Badge className="bg-slate-900 text-white">{m.label}</Badge>
                 <span className="text-sm font-semibold">{m.pending}</span>
                 <span className="text-xs text-muted-foreground">pending</span>
@@ -394,9 +409,9 @@ export function CommandCenterClient({
                     {[m.running ? `${m.running} running` : null, m.idle ? `${m.idle} idle` : null, m.errored ? `${m.errored} errored` : null].filter(Boolean).join(" · ")}
                   </span>
                 )}
-              </Card>
+              </li>
             ))}
-          </div>
+          </ul>
         </section>
       )}
 
@@ -855,15 +870,9 @@ export function CommandCenterClient({
   )
 }
 
-function Stat({ label, value, accent, hint }: { label: string; value: number; accent: string; hint?: string }) {
-  return (
-    <Card className="p-4">
-      <div className={`text-3xl font-bold ${accent}`}>{value}</div>
-      <div className="text-xs uppercase tracking-wide text-muted-foreground mt-1">{label}</div>
-      {hint ? <div className="mt-1 text-xs text-muted-foreground">{hint}</div> : null}
-    </Card>
-  )
-}
+// TOMBSTONE — `Stat` (the board's summary tile) was DELETED with the tile row it drew (wave 159 round QZ pass 7, lane UH): it had
+// no other caller. The tiles' numbers live on in the survivors named where the row stood (CommandCenterClient, "TOMBSTONE — the
+// five summary tiles", :188); the page's one stat tile style is the panel's "At a glance" list (exceptions-first-panel.tsx:518 `stats`).
 
 /** The status vocabulary offered as filters — "active" = running+idle (the
  *  actionable pair the retired route defaulted to), "all" = everything. The
@@ -1202,9 +1211,11 @@ function AdCreativePreview({ input }: { input: Record<string, unknown> }) {
       {media && <a href={media} target="_blank" rel="noreferrer"><img src={media} alt="ad creative" className="w-56 rounded border" /></a>}
       {headline && <div className="text-sm font-semibold">{headline}</div>}
       {primary && <p className="text-sm whitespace-pre-wrap">{primary}</p>}
-      <div className="flex items-center gap-2 text-xs">
+      {/* The landing address WRAPS (wave 159 round QZ pass 7, lane UH — the review at 360 / 390: "https://larkhaven.example/h…"
+          cut mid-word, so the reviewer could not see where the paid ad sends people before approving its spend). */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         {cta && <Badge className="bg-pink-100 text-pink-800">{cta}</Badge>}
-        {dest && <a href={dest} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline truncate max-w-xs">{dest}</a>}
+        {dest && <a href={dest} target="_blank" rel="noreferrer" className="min-w-0 break-all text-blue-600 hover:underline" data-ad-destination="">{dest}</a>}
       </div>
     </div>
   )
@@ -1337,6 +1348,36 @@ export function DecisionQueueProvider({ initial, live = true, children }: { init
 
 const RAIL_FIRST = 3
 const RAIL_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+
+/**
+ * WHO DECIDES, AND IN WHAT ORDER — the rules the code enforces, said on the page (wave 159 round QZ pass 7, lane UH; the review's
+ * "Unresolved" note: the agent's Studio said "2 pieces are waiting for your approval" for the same ad creative and newsletter the
+ * owner's Command Center showed as waiting on the owner, and nothing said whether the agent approves before the broker).
+ *
+ *   · THIS door — app/actions/command-center.ts approveAgentAction / rejectAgentAction → requireApprover — admits exactly
+ *     AGENT_ACTION_APPROVER_USER_TYPES (lib/auth/resolve-user-role.ts): admin, broker, broker_owner (a client message alone
+ *     goes to the delegated-authority rule, and reaches its decider as a card). The sentence names those three and no other.
+ *   · THE APPROVALS PAGE (/approvals → app/api/approvals/approve|reject → lib/kernel/approval-queue-aggregator.ts cascadeApprove /
+ *     cascadeReject) lists and decides the same newsletter (nl:), blog post (bp:), podcast episode (pc:) and ad creative (acv:)
+ *     rows by the ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork): the agent's own work, the lead of
+ *     their team, an admin whose office grant covers them, a compliance officer tenant-wide; an ad's approval also asks its publish
+ *     authority (lib/kernel/approval-authority.ts approverFor — the brokerage roster alone where its recorded policy reserves ads).
+ *   · NO ORDER: both doors read the same pending states and neither waits for the other, so the first decision settles the
+ *     piece and it leaves both queues. Whether an agent should approve first is an owner question (report 159UH, OWNER) — the
+ *     sentence says what the code does, and invents no rule.
+ */
+const COMMAND_CENTER_DECIDERS_SENTENCE = "In the Command Center a broker, the brokerage owner or an admin decides these, so their drafts are not sent to your screen."
+/** The Command Center queues whose rows the Approvals page also lists (its nl: / bp: / pc: / acv: ids). */
+const APPROVALS_PAGE_QUEUES: ReadonlySet<string> = new Set(["newsletter", "blog", "podcast", "ad_creative"])
+function ApprovalOrderLine({ className }: { className: string }) {
+  return (
+    <p className={className} data-approval-order="">
+      No order is set between approvers: a newsletter, blog post, podcast episode or ad can also be decided on the{" "}
+      <a href="/approvals" className={`font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>Approvals page</a>{" "}
+      by those who oversee the agent&apos;s work — the agent, their team lead, an admin over their office or a compliance officer, as that page allows — and the first decision settles it.
+    </p>
+  )
+}
 const CONTENT_QUEUE_KEYS = new Set(["marketing", "asset", "ads", "social", "newsletter", "direct_mail", "ad_creative"])
 const VERDICT_WORDS: Record<DecisionVerdict, string> = { approved: "Approved", edited: "Edited and approved", rejected: "Rejected", held: "Approved — did not go ahead" }
 const VERDICT_CHIP: Record<DecisionVerdict, string> = { approved: "bg-vip-success text-white", edited: "bg-vip-success text-white", rejected: "bg-vip-sand text-vip-ink", held: "bg-vip-caution text-white" }
@@ -1545,11 +1586,19 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
           <p aria-hidden="true" className="font-display text-figure tabular-nums text-vip-ink">{platform ? waiting : yours}</p>
         </div>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{authority.line}</p>
+        {/* A deciding seat holding a piece the Approvals page also lists is told it is not the only door, and that no order is set. */}
+        {canDecide && actions.some((a) => APPROVALS_PAGE_QUEUES.has(a.queue)) ? <ApprovalOrderLine className="mt-1 text-sm leading-relaxed text-muted-foreground" /> : null}
         {!platform ? (
           <ul aria-label="Decision status" className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
             <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">Waiting on you: {yours}</li>
-            {review ? <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">Waiting on someone else: {waiting}</li> : null}
-            <li className={overdue > 0 ? "rounded-full bg-destructive px-3 py-1 text-destructive-foreground" : "rounded-full bg-vip-sand px-3 py-1 text-vip-ink"}>Overdue: {overdue}</li>
+            {/* A REVIEW seat's lateness belongs to the items waiting on someone else (wave 159 round QZ pass 7, lane UH — the review,
+                team lead: a red "Overdue: 1" chip under "Decisions for you 0" read as this seat's late work). It rides on that
+                chip, neutral: "Waiting on someone else: 1 · 1 overdue". A deciding seat keeps its own red "Overdue" chip. */}
+            {review ? (
+              <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink" data-waiting-overdue={overdue}>Waiting on someone else: {waiting}{overdue > 0 ? ` · ${overdue} overdue` : ""}</li>
+            ) : (
+              <li className={overdue > 0 ? "rounded-full bg-destructive px-3 py-1 text-destructive-foreground" : "rounded-full bg-vip-sand px-3 py-1 text-vip-ink"}>Overdue: {overdue}</li>
+            )}
             {/* "Handled automatically" is the hero's number (ExceptionsFirstPanel) — printed once at the top of the page, not
                 again here (the reviewer counted it three times on one screen; a missing count read "count unavailable" here). */}
           </ul>
@@ -1573,7 +1622,12 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
                   <li key={m.label} className="flex items-center justify-between gap-3 py-2"><span className="text-foreground">{m.label}</span><span className="tabular-nums text-foreground">{m.count}</span></li>
                 ))}
               </ul>
-              {!platform ? <p className="mt-4 text-sm leading-relaxed text-muted-foreground">A broker or the brokerage owner reviews and decides these, so their drafts are not sent to your screen.</p> : null}
+              {!platform ? (
+                <>
+                  <p className="mt-4 text-sm leading-relaxed text-muted-foreground">{COMMAND_CENTER_DECIDERS_SENTENCE}</p>
+                  <ApprovalOrderLine className="mt-2 text-sm leading-relaxed text-muted-foreground" />
+                </>
+              ) : null}
             </>
           ) : platform ? <p className="mt-4 text-sm text-muted-foreground">No tenant has a decision waiting.</p> : (
             <div className="rounded-2xl border border-dashed border-border bg-background px-5 py-6">
@@ -1840,7 +1894,7 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
             </div>
           </>
         ) : (
-          <p className="text-xs text-muted-foreground">Review only. Your seat can read this item; a broker or the brokerage owner approves or rejects it.</p>
+          <p className="text-xs text-muted-foreground">Review only. Your seat can read this item; in the Command Center a broker, the brokerage owner or an admin approves or rejects it.</p>
         )}
         {error ? <p role="alert" className="mt-2 text-sm text-destructive">{error}</p> : null}
       </div>

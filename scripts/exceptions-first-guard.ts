@@ -225,8 +225,11 @@ async function main() {
   check("G3 the page renders the panel BEFORE every other card (leads with the sentence)", panelAt > 0 && panelAt < page.indexOf("<AutonomyHaltBanner") && panelAt < page.indexOf("<MissionsCard") && panelAt < page.indexOf("<CommandCenterClient"))
   check("G4 the page passes the session user as the viewer", /viewerUserId: user\.id/.test(page))
   const client = src("app/dashboard/admin/command-center/command-center-client.tsx")
-  const collapseRe = /<details[^>]*open=\{!data\.exceptionsFirst\}[\s\S]{0,400}Handled automatically/
-  check("G5 the manager standup collapses under 'Handled automatically' when the panel leads", collapseRe.test(client))
+  // PIN MOVED (wave 159 round QZ pass 7, lane UH): the standup's summary names the standup ("Manager standup") instead of
+  // restating the panel's "Handled automatically" count (the review counted that phrase three times on one screen). The rule —
+  // the standup collapses when the panel leads — is unchanged.
+  const collapseRe = /<details[^>]*open=\{!data\.exceptionsFirst\}[\s\S]{0,400}Manager standup/
+  check("G5 the manager standup collapses under its 'Manager standup' summary when the panel leads", collapseRe.test(client))
   check("G5c positive control — the collapse matcher misses a plain section", !collapseRe.test(client.replace(/open=\{!data\.exceptionsFirst\}/, "")))
   check("G6 every category door's anchor exists (#approval-queue, #missions, #exception-center)",
     client.includes('id="approval-queue"') && page.includes('id="missions"') && src("app/dashboard/brokerage/page.tsx").includes('id="exception-center"'))
