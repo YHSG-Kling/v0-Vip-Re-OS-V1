@@ -145,8 +145,14 @@ export function buildFixtures(): Db {
       phone: "(555) 010-" + String(1000 + Number(p.userId.slice(-2))).slice(-4), created_at: iso(-300), updated_at: iso(-2),
     })
     if (p.agentId) {
+      // onboarding_status (wave 159 round QZ, lane UD — FIXTURE): the main tenant's agents finished AND were certified (their
+      // agent_onboarding records below are completed), so "completed" is right for them. The EMPTY tenant's agent holds the fresh
+      // day-1 record the seat flow writes, and the seat flow writes this column "not_started" beside it (lib/kernel/users.ts
+      // inviteTenantMember). "completed" there said the agent was already certified (the certify door's rule,
+      // lib/onboarding/onboarding-roster.ts isAgentCertified) on day 1 at 0% — a pair no live writer produces: certifyAgent stamps
+      // the record it certifies, and completeOnboarding completes it.
       put("agents", {
-        id: p.agentId, user_id: p.userId, brokerage_id: p.brokerageId, location_id: p.locationId, team_id: p.teamId, is_active: true, onboarding_status: "completed",
+        id: p.agentId, user_id: p.userId, brokerage_id: p.brokerageId, location_id: p.locationId, team_id: p.teamId, is_active: true, onboarding_status: p.brokerageId === TENANT ? "completed" : "not_started",
         license_number: "SL-" + p.userId.slice(-6), license_state: "FL", start_date: day(-700), years_experience: p.key === "teamLead" ? 11 : 4, commission_split: 70,
         ytd_gci: 0, ytd_transactions: 0, specializations: ["coastal homes", "first-time buyers"], languages: ["en", "es"],
         created_at: iso(-700), updated_at: iso(-2),
