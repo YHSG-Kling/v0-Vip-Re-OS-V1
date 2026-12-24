@@ -313,7 +313,13 @@ export function CommunicationsOSClient({
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="p-6 space-y-6">
+      <div className="p-4 sm:p-6 space-y-6">
+        {/* The page names itself (wave 159 round QZ, lane TF): the body had no heading and the only title was "Communications OS". */}
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold text-foreground">All communications</h1>
+          <p className="text-sm text-muted-foreground">Email, texts and calls in one place: who is waiting on you, how each conversation reads, and the sequences running for your contacts.</p>
+        </div>
+
         {/* Command Strip */}
         <CommunicationsCommandStrip
           onComposeEmail={handleComposeEmail}

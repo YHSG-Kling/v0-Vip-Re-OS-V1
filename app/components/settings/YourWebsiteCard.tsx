@@ -378,6 +378,13 @@ function nextStepLinkLabel(href: string): string {
 /** A domain of its own is optional (every such line says so) — it is counted and labeled apart from the required gaps. */
 const isOptionalGap = (l: PresenceLine) => l.channel === "domain" && l.state === "not_set_up"
 
+/** PURE — the ONE next step an office, team or agent row shows (wave 159 round QZ, lane TF): the first line, in the board's order
+ *  (website, telephone, domain), that is not live and is not an optional domain — the required gap. Null when nothing required is
+ *  missing; the optional domain and every other line stay under the row's Details. */
+function presenceRowStep(lines: readonly PresenceLine[]): PresenceLine | null {
+  return lines.find((l) => l.state !== "live" && !isOptionalGap(l) && (!!l.nextStep || l.actions.length > 0 || !!l.nextHref)) ?? null
+}
+
 function StateChip({ state, label }: { state: PresenceState; label: string }) {
   return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${STATE_TONE[state]}`}>{label}</span>
 }
@@ -412,6 +419,34 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
   const commonSpend = [...spendCounts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null
   const requiredGaps = board.counts.not_set_up - board.optionalNotSetUp
   const besideShownWithBrokerage = !!beside && board.lines.some((l) => l.owner === "tenant")
+  // One line of the board in full — status, next step, cost, proof and its actions. The Brokerage card lists every line this way;
+  // an office, team or agent shows it inside its row's details (below), and `actions: false` keeps a row's one action from being
+  // offered twice.
+  const lineItem = (l: PresenceLine, opts: { actions?: boolean } = {}) => (
+    <li key={l.key} className="grid gap-2 px-4 py-3 sm:grid-cols-[7.5rem_minmax(0,1fr)]">
+      <div className="flex items-center gap-2 sm:flex-col sm:items-start">
+        <span className="text-sm font-medium text-vip-ink">{CHANNEL_LABEL[l.channel]}</span>
+        <StateChip state={l.state} label={isOptionalGap(l) ? "Optional" : board.stateLabels[l.state]} />
+      </div>
+      <div className="min-w-0 space-y-1 text-sm">
+        {l.address && (l.channel === "website"
+          ? <a href={l.address} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 break-all font-medium text-vip-blue hover:underline">{l.address}<ExternalLink className="h-3 w-3 shrink-0" aria-hidden /></a>
+          : <p className="break-all font-medium text-vip-midnight">{l.address}</p>)}
+        <p className="text-vip-ink">{l.status}</p>
+        {l.nextStep && (
+          <p className="text-vip-ink"><span className="font-medium">Next step:</span> {l.nextStep}{l.stepOwner ? <span className="text-muted-foreground"> — {l.stepOwner}</span> : null}</p>
+        )}
+        {l.nextHref && opts.actions !== false && (
+          <a href={l.nextHref} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">{nextStepLinkLabel(l.nextHref)}</a>
+        )}
+        {l.spend !== commonSpend && <p className="text-xs text-muted-foreground">Cost: {l.spend}</p>}
+        {(l.proofRecord || proofs[l.key]) && <ProofRecord proof={proofs[l.key] ?? null} record={l.proofRecord ?? null} />}
+        {opts.actions !== false && (
+          <LineActions line={l} pending={pending} open={open === l.key} field={field} setField={setField} setOpen={(v) => { setOpen(v ? l.key : null); setField("") }} run={run} onProof={(p) => setProofs((x) => ({ ...x, [l.key]: p }))} />
+        )}
+      </div>
+    </li>
+  )
   return (
     <div className="space-y-6" data-testid="website-telephone-board">
       <header className="rounded-xl bg-vip-midnight px-5 py-5 text-vip-porcelain sm:px-6">
@@ -469,39 +504,56 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
             <h2 id={`presence-${kind}`} className="font-display text-lg font-semibold text-vip-midnight">{title}</h2>
             {/* items-start where the viewer's own connection sits beside the Brokerage card: stretched to that column's height, the
                 card was a tall empty white block (wave 159 round QZ, lane SD). */}
-            <div className={`grid gap-3 xl:grid-cols-2 ${kind === "tenant" && besideShownWithBrokerage ? "xl:items-start" : ""}`}>
-              {group.map((o) => (
-                <article key={`${o.owner}-${o.lines[0]?.ownerId}`} className="min-w-0 rounded-lg border border-vip-sand bg-white">
-                  <h3 className="border-b border-vip-sand px-4 py-2.5 font-medium text-vip-midnight">{o.name}</h3>
-                  <ul className="divide-y divide-vip-sand">
-                    {o.lines.map((l) => (
-                      <li key={l.key} className="grid gap-2 px-4 py-3 sm:grid-cols-[7.5rem_minmax(0,1fr)]">
-                        <div className="flex items-center gap-2 sm:flex-col sm:items-start">
-                          <span className="text-sm font-medium text-vip-ink">{CHANNEL_LABEL[l.channel]}</span>
-                          <StateChip state={l.state} label={isOptionalGap(l) ? "Optional" : board.stateLabels[l.state]} />
-                        </div>
-                        <div className="min-w-0 space-y-1 text-sm">
-                          {l.address && (l.channel === "website"
-                            ? <a href={l.address} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 break-all font-medium text-vip-blue hover:underline">{l.address}<ExternalLink className="h-3 w-3 shrink-0" aria-hidden /></a>
-                            : <p className="break-all font-medium text-vip-midnight">{l.address}</p>)}
-                          <p className="text-vip-ink">{l.status}</p>
-                          {l.nextStep && (
-                            <p className="text-vip-ink"><span className="font-medium">Next step:</span> {l.nextStep}{l.stepOwner ? <span className="text-muted-foreground"> — {l.stepOwner}</span> : null}</p>
+            {kind === "tenant" ? (
+              <div className={`grid gap-3 xl:grid-cols-2 ${besideShownWithBrokerage ? "xl:items-start" : ""}`}>
+                {group.map((o) => (
+                  <article key={`${o.owner}-${o.lines[0]?.ownerId}`} className="min-w-0 rounded-lg border border-vip-sand bg-white">
+                    <h3 className="border-b border-vip-sand px-4 py-2.5 font-medium text-vip-midnight">{o.name}</h3>
+                    <ul className="divide-y divide-vip-sand">{o.lines.map((l) => lineItem(l))}</ul>
+                  </article>
+                ))}
+                {besideShownWithBrokerage && <div className="min-w-0">{beside}</div>}
+              </div>
+            ) : (
+              // ONE ROW PER OFFICE, TEAM AND AGENT (wave 159 round QZ, lane TF). Each was a full card of three lines, and twelve
+              // cards repeated "Request a number" and "Add a domain" with the same paragraph — about ten screens at 390 px, the one
+              // next step buried. A row is the name, one chip per channel, and the ONE next step that is required (presenceRowStep —
+              // never an optional domain); everything else, the optional domain included, opens under "Details".
+              <ul className="divide-y divide-vip-sand rounded-lg border border-vip-sand bg-white" data-presence-rows={kind}>
+                {group.map((o) => {
+                  const step = presenceRowStep(o.lines)
+                  return (
+                    <li key={`${o.owner}-${o.lines[0]?.ownerId}`} className="min-w-0 px-4 py-3" data-presence-row={o.name}>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                        <h3 className="min-w-0 font-medium text-vip-midnight">{o.name}</h3>
+                        <ul className="flex flex-wrap gap-1.5" aria-label={`${o.name} — where things stand`}>
+                          {o.lines.map((l) => (
+                            <li key={l.key}><StateChip state={l.state} label={`${CHANNEL_LABEL[l.channel]}: ${isOptionalGap(l) ? "Optional" : board.stateLabels[l.state]}`} /></li>
+                          ))}
+                        </ul>
+                      </div>
+                      {step ? (
+                        <div className="mt-2 space-y-1 text-sm">
+                          <p className="text-vip-ink"><span className="font-medium">Next step:</span> {step.nextStep ?? step.status}{step.stepOwner ? <span className="text-muted-foreground"> — {step.stepOwner}</span> : null}</p>
+                          {step.nextHref && (
+                            <a href={step.nextHref} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">{nextStepLinkLabel(step.nextHref)}</a>
                           )}
-                          {l.nextHref && (
-                            <a href={l.nextHref} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">{nextStepLinkLabel(l.nextHref)}</a>
-                          )}
-                          {l.spend !== commonSpend && <p className="text-xs text-muted-foreground">Cost: {l.spend}</p>}
-                          {(l.proofRecord || proofs[l.key]) && <ProofRecord proof={proofs[l.key] ?? null} record={l.proofRecord ?? null} />}
-                          <LineActions line={l} pending={pending} open={open === l.key} field={field} setField={setField} setOpen={(v) => { setOpen(v ? l.key : null); setField("") }} run={run} onProof={(p) => setProofs((x) => ({ ...x, [l.key]: p }))} />
+                          <LineActions line={step} pending={pending} open={open === step.key} field={field} setField={setField} setOpen={(v) => { setOpen(v ? step.key : null); setField("") }} run={run} onProof={(p) => setProofs((x) => ({ ...x, [step.key]: p }))} />
                         </div>
-                      </li>
-                    ))}
-                  </ul>
-                </article>
-              ))}
-              {kind === "tenant" && besideShownWithBrokerage && <div className="min-w-0">{beside}</div>}
-            </div>
+                      ) : (
+                        <p className="mt-1 text-sm text-muted-foreground">Everything required is set up.</p>
+                      )}
+                      <details className="mt-2">
+                        <summary className="cursor-pointer py-2 text-xs font-medium text-vip-blue">Details for {o.name}</summary>
+                        <ul className="mt-1 divide-y divide-vip-sand rounded-md border border-vip-sand">
+                          {o.lines.map((l) => lineItem(l, { actions: l.key !== step?.key }))}
+                        </ul>
+                      </details>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </section>
         )
       })}

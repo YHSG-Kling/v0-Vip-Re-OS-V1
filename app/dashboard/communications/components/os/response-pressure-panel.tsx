@@ -160,7 +160,9 @@ export function ResponsePressurePanel({
                     </div>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => onReply(item)} aria-label={`Reply to ${item.contactName}`}>
+                    {/* secondary, not the dark primary (wave 159 round QZ, lane TF): "New Message" is the page's one primary action,
+                        and a dark Reply on every row competed with it. */}
+                    <Button size="sm" variant="secondary" onClick={() => onReply(item)} aria-label={`Reply to ${item.contactName}`}>
                       Reply
                       <ArrowRight className="h-3 w-3 ml-1" aria-hidden />
                     </Button>

@@ -152,8 +152,11 @@ export default async function IntelligencePage() {
     ? []
     : ((citationRows ?? []) as CitationObservationRow[])
 
-  // Process patterns for component props
-  const highPriorityPatterns = patterns.filter(p => p.confidence >= 0.75)
+  // Process patterns for component props.
+  // THE ONE HIGH-PRIORITY RULE (wave 159 round QZ, lane TF): "2 high priority" said nothing about WHICH two cards. Each pattern
+  // now carries the verdict, so the count, the radar, the filter and the mark on the card are all this one line.
+  const isHighPriority = (p: { confidence: number }) => p.confidence >= 0.75
+  const highPriorityPatterns = patterns.filter(isHighPriority)
   const processedPatterns = patterns.map(p => ({
     id: p.id,
     patternName: p.pattern_name,
@@ -168,6 +171,7 @@ export default async function IntelligencePage() {
     predictionLabel: p.prediction_label ?? null,
     predictedWithinDays: p.predicted_within_days,
     probability: p.probability,
+    highPriority: isHighPriority(p),
   }))
 
   // The action returns rows already flattened (lib/gamification/leaderboard-vocabulary:

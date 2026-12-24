@@ -142,3 +142,61 @@ export function adCampaignAccountNotice(input: {
     detail: `The ${provider} account ${state}, so this campaign has stopped updating. ${known}${asOf} It may still be running on ${provider} — reconnect the account to see where it stands.`,
   }
 }
+
+/**
+ * THE STATUS FILTER of the Ads Manager's campaign list (wave 159 round QZ, lane TF). The tabs read "All (5)" over
+ * Draft 1 + Approved 0 + Live 2 + Paused 1 = 4 — an ENDED campaign had no tab — and "Live (2)" counted two campaigns whose
+ * cards said "Account disconnected" (their status is the last one read before the account went away). A tab is now exactly
+ * what a card's badge says, from the same rule (adCampaignAccountNotice above): every campaign falls in ONE tab, so the tabs
+ * always sum to All, and a campaign whose account is not confirmed is counted under the badge it shows, never as "Live".
+ * Tabs with nothing in them are left out ("All" and the selected tab always show).
+ */
+export type AdCampaignFilterKey =
+  | "draft" | "pending_review" | "approved" | "launching" | "live" | "paused" | "ended" | "failed"
+  | "account_disconnected" | "account_unconfirmed" | "other"
+
+const AD_FILTER_ORDER: readonly AdCampaignFilterKey[] = [
+  "draft", "pending_review", "approved", "launching", "live", "paused", "account_disconnected", "account_unconfirmed", "ended", "failed", "other",
+]
+/** The stored ad_campaigns.status values that are a tab of their own (scripts/check-vocabularies.ts ad_campaigns.status). */
+const AD_STORED_STATUS_KEYS: ReadonlySet<string> = new Set(["draft", "pending_review", "approved", "launching", "live", "paused", "ended", "failed"])
+const AD_FILTER_LABEL: Record<AdCampaignFilterKey, string> = {
+  draft: "Draft", pending_review: "Pending review", approved: "Approved", launching: "Launching", live: "Live", paused: "Paused",
+  ended: "Ended", failed: "Failed", account_disconnected: "Account disconnected", account_unconfirmed: "Account not confirmed", other: "Other",
+}
+
+/** PURE — the one tab a campaign is counted under: the badge its card shows. */
+export function adCampaignFilterKey(input: {
+  status: string
+  platform: string
+  accountTruth: "confirmed" | "saved_unconfirmed" | "not_configured" | null | undefined
+}): AdCampaignFilterKey {
+  const notice = adCampaignAccountNotice({ ...input, lastResultAt: null })
+  if (notice) return input.accountTruth === "saved_unconfirmed" ? "account_unconfirmed" : "account_disconnected"
+  if (AD_STORED_STATUS_KEYS.has(input.status)) return input.status as AdCampaignFilterKey
+  // 'active' is never written (ad_campaigns_status_check stores 'live'); read as live if an old row holds it.
+  return input.status === "active" ? "live" : "other"
+}
+
+/** PURE — the tabs to draw: All, then each bucket that holds a campaign (or is selected), with counts that sum to All. */
+export function adCampaignStatusTabs(
+  campaigns: ReadonlyArray<{ status: string; platform: string; accountTruth: "confirmed" | "saved_unconfirmed" | "not_configured" | null | undefined }>,
+  selected: string = "all",
+): Array<{ key: "all" | AdCampaignFilterKey; label: string; count: number }> {
+  const counts = new Map<AdCampaignFilterKey, number>()
+  for (const c of campaigns) {
+    const k = adCampaignFilterKey(c)
+    counts.set(k, (counts.get(k) ?? 0) + 1)
+  }
+  return [
+    { key: "all" as const, label: "All", count: campaigns.length },
+    ...AD_FILTER_ORDER.filter((k) => (counts.get(k) ?? 0) > 0 || k === selected).map((k) => ({ key: k, label: AD_FILTER_LABEL[k], count: counts.get(k) ?? 0 })),
+  ]
+}
+
+/** PURE — money spent on a campaign card, always to the cent ("$207.90 spent", never "$207.9"). */
+export function adSpendLabel(dollars: number | null | undefined): string {
+  const n = typeof dollars === "number" && Number.isFinite(dollars) ? dollars : 0
+  // The same format as the KPI row's "Total spend" tile (lib/kernel/ads.ts presentAdsKpis), so the two agree to the cent.
+  return n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}

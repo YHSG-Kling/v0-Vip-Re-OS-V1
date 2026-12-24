@@ -379,6 +379,9 @@ export interface PhoneAllowanceStatus {
    *  null = the overage rate is NOT CONFIGURED (price_not_configured) — the next
    *  number cannot be bought until the platform publishes the rate. */
   nextMonthlyOverageCents: number | null
+  /** The plan's monthly charge for EACH number beyond the included count (null = no price is set, so an overage number is
+   *  refused) — what numberOverageSentence (lib/billing/phone-plan.ts) words on both phone pages (wave 159 round QZ, lane TF). */
+  overageNumberCents: number | null
   /** Can another number be provisioned at all (false at the hard cap, or when
    *  the next number is overage and its rate is not configured)? */
   canAddNumber: boolean
@@ -417,6 +420,7 @@ export async function getPhoneAllowanceStatusAction(): Promise<
       maxNumbers: v.maxNumbers,
       nextBilling: v.billing,
       nextMonthlyOverageCents: v.monthlyOverageCents,
+      overageNumberCents: v.allowance.overageNumberCents,
       canAddNumber: v.allowed && !spendRefusal,
       capReason: !v.allowed ? v.reason : spendRefusal ?? undefined,
       priceNotConfigured: v.priceNotConfigured ? true : undefined,

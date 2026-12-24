@@ -9,7 +9,13 @@ import { LeaderboardPanel, TopAgentsCard } from "@/app/dashboard/intelligence/co
 import { AIQualityPanel } from "@/app/dashboard/intelligence/components/os/ai-quality-panel"
 import { BehaviorPatternsPanel } from "@/app/dashboard/intelligence/components/os/behavior-patterns-panel"
 import { OperationalInsightsPanel } from "@/app/dashboard/intelligence/components/os/operational-insights-panel"
-import { ExceptionPatternsPanel } from "@/app/dashboard/intelligence/components/os/exception-patterns-panel"
+// TOMBSTONE (wave 159 round QZ, lane TF — CLAUDE.md §1 case 3): ExceptionPatternsPanel no longer renders on this page. Its
+// "exceptions" were derived HERE from the same `patterns` BehaviorPatternsPanel lists (confidence ≥ 0.8, first five), typed
+// "compliance_risk" whatever they were and stamped `detectedAt: new Date()` — so the overview showed the first "Offer imminent"
+// card twice, the copy labelled "0m ago". The survivor is BehaviorPatternsPanel
+// (app/dashboard/intelligence/components/os/behavior-patterns-panel.tsx), which now carries the high-priority mark and the
+// "checked" evidence (`exceptionsChecked`) the exception card held. The component file stays for its own readers (barrel
+// app/dashboard/intelligence/components/os/index.ts; scripts/wave159-r5-s7-guard.ts renders it).
 import { MotivationRail } from "@/app/dashboard/intelligence/components/os/motivation-rail"
 // TopAgentsCard (the admin's right-rail card) is exported by leaderboard-panel.tsx, beside the panel whose board it summarizes.
 
@@ -30,6 +36,8 @@ interface Pattern {
   predictionLabel?: string | null
   predictedWithinDays?: number
   probability?: number
+  /** The page's one high-priority verdict (page.tsx isHighPriority). */
+  highPriority?: boolean
 }
 
 interface LeaderboardEntry {
@@ -80,7 +88,7 @@ interface IntelligenceOSClientProps {
   trustCapitalScore: number | null
   /** null = not measured for this seat, or the read was refused — "—", never "$0". */
   totalValueDelivered: number | null
-  /** Has a pattern check ever run for this brokerage (see ExceptionPatternsPanel.checked). */
+  /** Has a pattern check ever run for this brokerage (see BehaviorPatternsPanel.checked). */
   exceptionsChecked: boolean | null
   activePatternCount: number
   highPriorityPatterns: number
@@ -179,29 +187,11 @@ export function IntelligenceOSClient({
   // Filter patterns based on current filter
   const filteredPatterns = patterns.filter(p => {
     if (currentFilter === "all") return true
-    if (currentFilter === "high_priority") return p.confidence >= 0.75
+    if (currentFilter === "high_priority") return p.highPriority === true
     if (currentFilter === "buyer") return p.entityType === "contact"
     if (currentFilter === "seller") return p.entityType === "listing"
     return true
   })
-
-  // Generate exception patterns from high-confidence patterns with warnings
-  const exceptionPatterns = patterns
-    .filter(p => p.confidence >= 0.8 && p.status === "active")
-    .slice(0, 5)
-    .map(p => ({
-      id: p.id,
-      type: "compliance_risk" as const,
-      title: p.patternName,
-      description: p.recommendedAction,
-      severity: p.confidence >= 0.9 ? "critical" as const : "warning" as const,
-      detectedAt: new Date().toISOString(),
-      // A name, never the raw entity id (wave 159 QZ, lane R5 — no raw IDs on screen).
-      affectedEntity: p.entityName || "Unnamed record",
-      affectedEntityId: p.entityId,
-      entityType: p.entityType,
-      status: p.status,
-    }))
 
   // "0%" with no scored prediction reads as "every prediction was wrong": no outcome yet → "—".
   const accuracyRate = accuracyStats.correct + accuracyStats.incorrect > 0 ? Math.round(accuracyStats.accuracy_rate) : null
@@ -229,8 +219,14 @@ export function IntelligenceOSClient({
         </TabsList>
 
         <TabsContent value="overview" className="space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 [&>*]:min-w-0">
-            {/* Left Column - Radar & Insights */}
+          {/* TWO COLUMNS (wave 159 round QZ, lane TF): three columns ended at ~540, ~985 and the tall middle, leaving blank areas
+              beside it. The patterns — the page's work — take the wide left column; the radar, the insights and the people (top
+              agents, or the agent's own progress and board) stack on the right. */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start [&>*]:min-w-0">
+            <div className="space-y-6">
+              <BehaviorPatternsPanel patterns={filteredPatterns} checked={exceptionsChecked} />
+            </div>
+
             <div className="space-y-6">
               <PatternRadar
                 trustCapitalScore={trustCapitalScore}
@@ -244,16 +240,6 @@ export function IntelligenceOSClient({
                 insights={operationalInsights}
                 periodLabel={periodLabel}
               />
-            </div>
-
-            {/* Center Column - Patterns & Exceptions */}
-            <div className="space-y-6">
-              <BehaviorPatternsPanel patterns={filteredPatterns} />
-              <ExceptionPatternsPanel exceptions={exceptionPatterns} checked={exceptionsChecked} />
-            </div>
-
-            {/* Right Column - Motivation & Leaderboard */}
-            <div className="space-y-6">
               {pointsData ? (
               <MotivationRail
                 currentPoints={pointsData.points}
@@ -285,14 +271,13 @@ export function IntelligenceOSClient({
         </TabsContent>
 
         <TabsContent value="patterns" className="space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 [&>*]:min-w-0">
-            <BehaviorPatternsPanel patterns={filteredPatterns} />
-            <ExceptionPatternsPanel exceptions={exceptionPatterns} checked={exceptionsChecked} />
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start [&>*]:min-w-0">
+            <BehaviorPatternsPanel patterns={filteredPatterns} checked={exceptionsChecked} />
+            <OperationalInsightsPanel
+              insights={operationalInsights}
+              periodLabel={periodLabel}
+            />
           </div>
-          <OperationalInsightsPanel
-            insights={operationalInsights}
-            periodLabel={periodLabel}
-          />
         </TabsContent>
 
         <TabsContent value="team" className="space-y-6">
