@@ -10,6 +10,7 @@ import { VendorJobsList } from "@/components/vendor/jobs-list"
 import { VendorJobDetail } from "@/components/vendor/job-detail"
 import { InternalAIAssistant } from "@/app/components/shared/internal-ai-assistant"
 import { VendorCoveragePanel } from "./vendor-coverage-panel"
+import { readOwnVendorBench } from "@/lib/vendors/vendor-service-area"
 
 export default async function VendorPortalDashboard({ searchParams }: { searchParams: Promise<{ vendorId?: string; jobId?: string }> }) {
   const params = await searchParams
@@ -103,32 +104,15 @@ export default async function VendorPortalDashboard({ searchParams }: { searchPa
   // bench row with no platform_vendor_id simply has none, which the panel says
   // plainly instead of showing a form that cannot save.
   //
-  // Errors are destructured and READ (CLAUDE.md §3): a refused coverage read
-  // resolving to `data: null` would render as "you have declared no service
-  // areas", which is the opposite of the truth and would invite the vendor to
-  // re-declare coverage they already hold.
-  const { data: vendorRow, error: vendorRowErr } = await supabase
-    .from("vendors")
-    .select("platform_vendor_id, category")
-    .eq("id", vendorId)
-    .maybeSingle()
-  if (vendorRowErr) console.error("[portal/vendor] vendor row read failed:", vendorRowErr)
-
-  let coverageRows: any[] = []
-  let coverageReadFailed = false
-  if (vendorRow?.platform_vendor_id) {
-    const { data: cov, error: covErr } = await supabase
-      .from("vendor_service_areas")
-      .select("id, state, zip_code, trade_category, status, license, notes")
-      .eq("platform_vendor_id", vendorRow.platform_vendor_id)
-      .order("state", { ascending: true })
-    if (covErr) {
-      console.error("[portal/vendor] service-area read failed:", covErr)
-      coverageReadFailed = true
-    } else {
-      coverageRows = cov ?? []
-    }
-  }
+  // THE ONE READ (wave 159 round QZ, lane UE): lib/vendors/vendor-service-area.ts readOwnVendorBench, the same read the
+  // vendor dashboard's profile strip states the coverage from. Errors are READ (CLAUDE.md §3): a refused coverage read
+  // must not render as "you have declared no service areas" (the opposite of the truth — it would invite the vendor to
+  // re-declare coverage they already hold), and a refused VENDOR row read no longer draws the "no platform profile" panel.
+  const bench = await readOwnVendorBench(supabase, vendorId)
+  if (!bench.ok) console.error("[portal/vendor] vendor row read failed:", bench.error)
+  else if (!bench.coverage.ok) console.error("[portal/vendor] service-area read failed:", bench.coverage.error)
+  const coverageReadFailed = !bench.ok || !bench.coverage.ok
+  const coverageRows = bench.ok && bench.coverage.ok ? bench.coverage.rows : []
 
   const upcomingCount = jobs?.filter((j: any) => j.status === "scheduled" && new Date(j.vendor_assignments?.scheduled_date) >= new Date())?.length || 0
   const completedCount = jobs?.filter((j: any) => j.status === "completed")?.length || 0
@@ -218,9 +202,9 @@ export default async function VendorPortalDashboard({ searchParams }: { searchPa
         </Card>
       ) : (
         <VendorCoveragePanel
-          platformVendorId={(vendorRow?.platform_vendor_id as string) ?? null}
-          tradeCategory={(vendorRow?.category as string) ?? null}
-          rows={coverageRows as any}
+          platformVendorId={bench.ok ? bench.platformVendorId : null}
+          tradeCategory={bench.ok ? bench.tradeCategory : null}
+          rows={coverageRows}
         />
       )}
 

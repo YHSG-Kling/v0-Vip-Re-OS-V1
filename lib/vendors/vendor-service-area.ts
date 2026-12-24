@@ -95,6 +95,7 @@
 // that "nobody declared coverage" can never be read back as "checked and fine".
 
 import { isVendorCategory, type VendorCategory } from "@/lib/kernel/vendor-categories"
+import type { SupabaseClient } from "@supabase/supabase-js"
 
 // ─── Vocabulary ──────────────────────────────────────────────────────────────
 
@@ -470,6 +471,111 @@ export function vendorGeoVerdict(facts: VendorGeoFacts, now: number = Date.now()
 
   const anyOnFile = active.some((row) => !!row.license)
   return refuse(anyOnFile ? "licence_expired" : "licence_missing")
+}
+
+// ─── The vendor's OWN coverage, as its own screens state it ──────────────────
+
+/** One declared row as the vendor's own screens list it: the vendor_service_areas columns the portal panel shows
+ *  (app/portal/vendor/vendor-coverage-panel.tsx VendorCoverageRowView is the same shape). */
+export interface OwnVendorServiceAreaRow {
+  id: string
+  state: string
+  zip_code: string | null
+  trade_category: string
+  status: string
+  license: { policy_number?: string; expiry?: string } | null
+  notes: string | null
+}
+
+/**
+ * What the vendor's OWN bench row says about where it may be booked. `ok: false` means the vendors row itself was refused
+ * (or is not visible to its own seat). A refused COVERAGE read is `coverage.ok === false`, never "declared nothing": the
+ * two have opposite fixes, and the second would invite the vendor to re-declare coverage it already holds.
+ */
+export type OwnVendorBenchRead =
+  | { ok: false; error: string }
+  | {
+      ok: true
+      vendorName: string | null
+      tradeCategory: string | null
+      /** NULL = a LOCAL bench row (VendorGeoFacts.localBenchRow): the tenant added this company by hand. */
+      platformVendorId: string | null
+      /** vendors.compliance_credentials -> 'license': what the gate reads for a local bench row of a licensed trade. */
+      benchLicense: { expiry?: string | null; verified_at?: string | null } | null
+      coverage: { ok: true; rows: OwnVendorServiceAreaRow[] } | { ok: false; error: string }
+    }
+
+type OwnCoverageClient = SupabaseClient<any, any, any>
+
+/**
+ * IO: THE ONE read of a vendor's own coverage (wave 159 round QZ, lane UE), behind the two screens that state it — the
+ * service-area panel on the vendor's portal (app/portal/vendor/page.tsx) and the profile strip on the vendor dashboard
+ * (app/vendor/dashboard/page.tsx). Each passes the SESSION's own client, so RLS decides what the seat may see, and the
+ * vendor id is the seat's own grant (user_role_assignments.vendor_id, resolved by the caller). Every `{ error }` is read
+ * (CLAUDE.md §3). Before it the portal read the vendors row with its error only logged, so a refused read drew the
+ * "added directly by a brokerage, no platform profile" panel: a claim nobody had checked.
+ */
+export async function readOwnVendorBench(client: OwnCoverageClient, vendorId: string): Promise<OwnVendorBenchRead> {
+  const { data: vendor, error: vendorErr } = await client
+    .from("vendors")
+    .select("name, category, platform_vendor_id, compliance_credentials")
+    .eq("id", vendorId)
+    .maybeSingle()
+  if (vendorErr) return { ok: false, error: `vendor row read refused: ${vendorErr.message ?? vendorErr}` }
+  if (!vendor) return { ok: false, error: "the vendor row is not visible to this seat" }
+  const v = vendor as { name?: string | null; category?: string | null; platform_vendor_id?: string | null; compliance_credentials?: unknown }
+  const creds = v.compliance_credentials && typeof v.compliance_credentials === "object" ? (v.compliance_credentials as Record<string, unknown>) : null
+  const licence = creds && creds.license && typeof creds.license === "object" ? (creds.license as { expiry?: string | null; verified_at?: string | null }) : null
+  const base = {
+    ok: true as const,
+    vendorName: v.name ?? null,
+    tradeCategory: v.category ?? null,
+    platformVendorId: v.platform_vendor_id ?? null,
+    benchLicense: licence,
+  }
+  if (!base.platformVendorId) return { ...base, coverage: { ok: true, rows: [] } }
+  const { data: rows, error: covErr } = await client
+    .from("vendor_service_areas")
+    .select("id, state, zip_code, trade_category, status, license, notes")
+    .eq("platform_vendor_id", base.platformVendorId)
+    .order("state", { ascending: true })
+  if (covErr) return { ...base, coverage: { ok: false, error: `service-area read refused: ${covErr.message ?? covErr}` } }
+  return { ...base, coverage: { ok: true, rows: (rows ?? []) as OwnVendorServiceAreaRow[] } }
+}
+
+/** What a vendor's own coverage means for its bookings — see ownCoverageStanding. */
+export type OwnCoverageStanding =
+  | { kind: "unknown" }
+  | { kind: "local_bench_row"; licence: "not_required" | "current" | "missing" | "expired" }
+  | { kind: "none_declared" }
+  | { kind: "none_active"; inactive: number }
+  | { kind: "declared"; areas: string[]; inactive: number; licenceRequired: boolean; unlicensed: number }
+
+/**
+ * PURE: what the vendor's own coverage means for its bookings, by the SAME rule the booking gate applies (vendorGeoVerdict
+ * above; public.vendor_bookable_in_state of m551, which the vendor_bookings trigger runs):
+ *   · a LOCAL bench row is not asked for coverage at all — a licensed trade is asked for the bench license instead;
+ *   · a platform company with no row is refused everywhere (vendor_coverage_unknown), and with no ACTIVE row too
+ *     (coverage_not_active);
+ *   · an active row of a licensed trade admits a booking only with a current license on it.
+ * A refused read is "unknown", never "none declared" (CLAUDE.md §4: nobody checked is not checked-and-empty).
+ */
+export function ownCoverageStanding(read: OwnVendorBenchRead, now: number = Date.now()): OwnCoverageStanding {
+  if (!read.ok || !read.coverage.ok) return { kind: "unknown" }
+  const licenceRequired = isStateLicensedTrade(read.tradeCategory)
+  if (!read.platformVendorId) {
+    return { kind: "local_bench_row", licence: licenceRequired ? licenceIsCurrent(read.benchLicense, now) : "not_required" }
+  }
+  // Only this bench row's own trade admits its bookings — the gate's `row.tradeCategory === facts.tradeCategory` above
+  // (a platform company may hold coverage for another trade it is benched for elsewhere).
+  const rows = read.coverage.rows.filter((r) => !read.tradeCategory || r.trade_category === read.tradeCategory)
+  if (rows.length === 0) return { kind: "none_declared" }
+  const active = rows.filter((r) => r.status === "active")
+  const inactive = rows.length - active.length
+  if (active.length === 0) return { kind: "none_active", inactive }
+  const areas = [...new Set(active.map((r) => `${normalizeState(r.state) ?? String(r.state ?? "").trim()} ${normalizeZip(r.zip_code) ?? "statewide"}`))]
+  const unlicensed = licenceRequired ? active.filter((r) => licenceIsCurrent(r.license, now) !== "current").length : 0
+  return { kind: "declared", areas, inactive, licenceRequired, unlicensed }
 }
 
 // ─── Written down, deliberately NOT implemented ──────────────────────────────
