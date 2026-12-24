@@ -15,7 +15,7 @@ import {
 import { getTodaysBriefing, generateBriefing, getUpcomingShowings, getActiveTransactions, getUserTypeBrief } from "@/app/actions/briefing-actions"
 import { resolveAutopilotActionStatus } from "@/app/actions/open-house-kernel"
 import { TodaysFocusCard } from "@/app/components/shell/todays-focus-card"
-import { SurfaceState } from "@/app/components/shared/role-gate-notice"
+import { SurfaceState, NothingToShowYetStrip, NotRunningRow, type QuietRow } from "@/app/components/shared/role-gate-notice"
 import { plainLabel } from "@/app/components/layout/plain-label"
 import BudgetWarningBanner from "@/app/components/shell/budget-warning-banner"
 import AutonomyHaltNotice from "@/app/components/shell/autonomy-halt-notice"
@@ -159,8 +159,29 @@ export default function AgentDashboard() {
   const [atRiskTxns, setAtRiskTxns] = useState<AgentDealRisk[]>([])
   const [atRiskListings, setAtRiskListings] = useState<AgentListingRisk[]>([])
   const [upcomingListingPreps, setUpcomingListingPreps] = useState<ListingApptPrepRow[]>([])
-  const [revenueProtection, setRevenueProtection] = useState<AgentRevenueProtection | null>(null)
-  const [incomeForecast, setIncomeForecast] = useState<AgentIncomeForecast | null>(null)
+  // undefined = not read yet (nothing is drawn for it); null = read, nothing there (a row in "Nothing to show yet"); refused = the
+  // read failed, and the row says so instead of "not scanned yet" / "not run yet" (wave 159 round QZ pass 7, lane UA).
+  const [revenueProtection, setRevenueProtection] = useState<AgentRevenueProtection | null | undefined>(undefined)
+  const [revenueProtectionRefused, setRevenueProtectionRefused] = useState(false)
+  const [incomeForecast, setIncomeForecast] = useState<AgentIncomeForecast | null | undefined>(undefined)
+  const [incomeForecastRefused, setIncomeForecastRefused] = useState(false)
+  // THE "NOTHING TO SHOW YET" STRIP (wave 159 round QZ pass 7, lane UA — the review: about 7 of ~20 cards on this page carried no
+  // fact). A card with nothing to show hands its one row here (onQuiet) and draws nothing in its own place; the strip below the
+  // two-column flow lists them, one line and one step each. Keyed by the card; a card with something again takes its row back.
+  const [quietRows, setQuietRows] = useState<Record<string, QuietRow>>({})
+  const reportQuiet = useCallback((key: string, row: QuietRow | null) => {
+    setQuietRows((prev) => {
+      if (!row) {
+        if (!(key in prev)) return prev
+        const next = { ...prev }
+        delete next[key]
+        return next
+      }
+      const had = prev[key]
+      if (had && had.title === row.title && had.line === row.line && had.action?.href === row.action?.href) return prev
+      return { ...prev, [key]: row }
+    })
+  }, [])
   const [actionPlans, setActionPlans] = useState<any[]>([])
   /**
    * §1.2 — the reader for ai_autopilot_actions.executed_at. null means the
@@ -280,15 +301,15 @@ export default function AgentDashboard() {
 
           // Revenue Protection Score — latest quarterly snapshot for this agent
           getAgentRevenueProtection({ agentId: user.id })
-            .then((r) => setRevenueProtection(r.data ?? null))
-            .catch(() => setRevenueProtection(null))
+            .then((r) => { setRevenueProtectionRefused(!r.success); setRevenueProtection(r.data ?? null) })
+            .catch(() => { setRevenueProtectionRefused(true); setRevenueProtection(null) })
 
           // Income Forecast — latest 30/60/90 projection + sphere referral expected.
           // The action takes the agent seat and the tenant from the SESSION: it has no agent parameter (a users id
           // here never matched its agents(id) column, so the card was always empty).
           getAgentIncomeForecast()
-            .then((r) => setIncomeForecast(r.data ?? null))
-            .catch(() => setIncomeForecast(null))
+            .then((r) => { setIncomeForecastRefused(!r.success); setIncomeForecast(r.data ?? null) })
+            .catch(() => { setIncomeForecastRefused(true); setIncomeForecast(null) })
         }
 
         // 4. Calculate month start
@@ -772,7 +793,13 @@ export default function AgentDashboard() {
             (round 42: items the OS engines no-op without — license → signature gate, calendar → scheduling, push → field
             alerts, contacts → portal invites) takes over, and hides itself when those are in place. The two used to stack
             with two different percentages ("Critical setup 17% · 1/6" over "Complete your setup 11% · 1 of 9"). */}
-        <SetupReadinessCardClient whenRequiredDone={<CriticalSetupMeterClient variant="compact" />} />
+        {/* The agent's connections are this card's last line (AgentSystemReadiness, read from the same readiness) — they were a
+            "System Readiness" card of their own further down, five hard-coded "Not confirmed" rows repeating this checklist
+            (wave 159 round QZ pass 7, lane UA). */}
+        <SetupReadinessCardClient
+          whenRequiredDone={<CriticalSetupMeterClient variant="compact" />}
+          footer={(readiness) => <AgentSystemReadiness readiness={readiness} />}
+        />
 
         {/* Staff autonomy halt — honest "your AI team is paused" notice (renders only when halted) */}
         <AutonomyHaltNotice />
@@ -795,7 +822,7 @@ export default function AgentDashboard() {
             half-row to its right). */}
         {agentId && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:[&>*:last-child:nth-child(odd)]:col-span-2">
-            <WeeklyPlanWidget agentId={agentId} />
+            <WeeklyPlanWidget agentId={agentId} onQuiet={reportQuiet} />
             <LicenseComplianceWidget agentId={agentId} />
             <AgentCareerTierCard agentId={agentId} />
             <OnboardingJourneyCard agentId={agentId} />
@@ -1009,7 +1036,8 @@ export default function AgentDashboard() {
           />
         )}
 
-        {brokerageId && userId && (
+        {/* With a snapshot, the card; with none (or a refused read) it is a row in "Nothing to show yet" below. */}
+        {brokerageId && userId && revenueProtection && (
           <RevenueProtectionHero
             data={revenueProtection}
             brokerageId={brokerageId}
@@ -1047,7 +1075,8 @@ export default function AgentDashboard() {
             Hides on empty. */}
         {userId && <LearnThisWeekCard actorKind="agent" actorId={userId} />}
 
-        {brokerageId && userId && (
+        {/* With a forecast, the card; with none (or a refused read) it is a row in "Nothing to show yet" below. */}
+        {brokerageId && userId && incomeForecast && (
           <IncomeForecastCard
             data={incomeForecast}
             brokerageId={brokerageId}
@@ -1073,7 +1102,7 @@ export default function AgentDashboard() {
             read as "still awaiting first touch". Self-scoping: it resolves the
             caller's own agents row server-side and needs no props. Auto-hides
             (empty state) when nothing is pending. */}
-        <NewContactHandoffPanel />
+        <NewContactHandoffPanel onQuiet={reportQuiet} />
 
         {/* Smart Queue — single segmented list (🔥 Hot · ⚠ At-risk · 🆕 New ·
             💎 Likely seller). Aggregates lead_score_history +
@@ -1102,7 +1131,7 @@ export default function AgentDashboard() {
             lead→contact CONVERSION coaching (urgency_level, qualification
             reason, next_action, ai_summary) — not just "created recently". */}
         {agentId && brokerageId && (
-          <NewlyConvertedContactsPanel agentId={agentId} brokerageId={brokerageId} />
+          <NewlyConvertedContactsPanel agentId={agentId} brokerageId={brokerageId} onQuiet={reportQuiet} />
         )}
 
         {/* Smarter-this-week digest — surfaces the AI improvement loop */}
@@ -1159,10 +1188,10 @@ export default function AgentDashboard() {
               lifeChanges={lifeChanges}
               loading={loading}
             />
-            {agentId && <ThisWeekPreview agentId={agentId} />}
-            {/* In the wide column (wave 159 round QZ, fix lane FQ1): beside the deals it left 250–350px of blank left column at
-                1280/1440 while the narrow column ran long, and in the narrow column its rows wrapped onto three lines. */}
-            <AgentSystemReadiness />
+            {agentId && <ThisWeekPreview agentId={agentId} onQuiet={reportQuiet} />}
+            {/* "System Readiness" is no longer a card in this flow: it is the last line of "Complete your setup" above
+                (SetupReadinessCardClient's footer → AgentSystemReadiness), read from that checklist's own live detections instead
+                of five hard-coded "Not confirmed" rows (wave 159 round QZ pass 7, lane UA). */}
             <AgentSuperpowersPanel
               agentId={agentId}
               brokerageId={brokerageId}
@@ -1237,6 +1266,26 @@ export default function AgentDashboard() {
               </CardContent>
             </Card>
         </div>
+
+        {/* NOTHING TO SHOW YET — one strip, one row per card that has nothing (see quietRows above). Drawn only when it holds a
+            row. The order: the AI-planning-off line first (said here ONCE on the page), then the two first runs the agent can
+            start, then the empty lists. */}
+        {(() => {
+          const seat = !!(brokerageId && userId)
+          const revenueRow = seat && revenueProtection === null
+          const forecastRow = seat && incomeForecast === null
+          const rowsAfter = (["this-week", "handoffs", "conversions"] as const).filter((k) => quietRows[k])
+          if (!quietRows["weekly-plan"] && !revenueRow && !forecastRow && rowsAfter.length === 0) return null
+          const row = (k: string) => <NotRunningRow key={k} title={quietRows[k].title} line={quietRows[k].line} action={quietRows[k].action} />
+          return (
+            <NothingToShowYetStrip>
+              {quietRows["weekly-plan"] && row("weekly-plan")}
+              {revenueRow && <RevenueProtectionHero data={null} brokerageId={brokerageId} agentUserId={userId} asRow refused={revenueProtectionRefused} />}
+              {forecastRow && <IncomeForecastCard data={null} brokerageId={brokerageId} agentUserId={userId} asRow refused={incomeForecastRefused} />}
+              {rowsAfter.map(row)}
+            </NothingToShowYetStrip>
+          )
+        })()}
 
         {/* Tenant→platform NPS — renders only when the quarter-eligibility rule says so (app/actions/nps.ts); dismiss hides
             for this session. WAVE 159 (lane FB): moved from third on the page (above the agent's real work) to the end. */}

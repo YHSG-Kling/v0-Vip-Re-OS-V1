@@ -19,6 +19,7 @@
  * above a page that shows none of it was the second half of the finding.
  */
 import Link from "next/link"
+import type { ReactNode } from "react"
 
 export function RoleGateNotice({
   surface,
@@ -126,5 +127,53 @@ export function SurfaceState(props: SurfaceStateProps) {
         </Link>
       ) : null}
     </div>
+  )
+}
+
+// ─── NOTHING TO SHOW YET — the one compact strip (wave 159 round QZ pass 7, lane UA) ──────────────────────────────────
+//
+// The review of the agent home (scores-p6, S1): about 7 of its ~20 cards carried no fact — a whole card each for "Run first
+// scan", "Run first forecast", an empty check-circle, an empty person icon and "No upcoming events", and the AI-planning-off
+// sentence said twice. The rule is the rules-2 one: a card that would hold one line of "nothing" collapses to a ROW. Those
+// rows sit together in ONE strip — the thing's name, one plain line saying why there is nothing, and its one step where there
+// is one. Server-safe like the states above (no hooks). The rules the callers keep:
+//   · a card that HAS something renders as itself, never here;
+//   · a read that was REFUSED is never a row here — it stays a card of its own that says it could not be read ("nobody
+//     checked" must not read as "nothing to show");
+//   · every capability the card offered is still offered: its one step is on its row.
+
+/** One row of the strip: what it is, the one line saying why there is nothing yet, and at most one step. */
+export interface QuietRow {
+  title: string
+  line: string
+  action?: { label: string; href: string }
+}
+
+/** One row. `actionNode` is a step that is not a link (a card's own "Run first scan" button, with its handler). */
+export function NotRunningRow({ title, line, action, actionNode }: QuietRow & { actionNode?: ReactNode }) {
+  return (
+    <li data-quiet-row="" className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+      <p className="min-w-0 text-sm leading-snug">
+        <span className="font-medium text-foreground">{title}</span>
+        <span className="text-muted-foreground"> — {line}</span>
+      </p>
+      {action ? (
+        <Link href={action.href} className="inline-flex min-h-touch shrink-0 items-center self-start text-sm font-medium text-primary underline-offset-2 hover:underline sm:self-auto">
+          {action.label} →
+        </Link>
+      ) : null}
+      {actionNode ? <div className="shrink-0 self-start sm:self-auto">{actionNode}</div> : null}
+    </li>
+  )
+}
+
+/** The strip the rows sit in. The caller draws it only when it holds at least one row. */
+export function NothingToShowYetStrip({ children }: { children: ReactNode }) {
+  return (
+    <section aria-labelledby="nothing-to-show-yet" data-nothing-to-show-yet="" className="rounded-panel border border-border bg-card p-4 shadow-panel sm:p-5">
+      <h2 id="nothing-to-show-yet" className="text-base font-semibold text-foreground">Nothing to show yet</h2>
+      <p className="mt-0.5 text-xs text-muted-foreground">These fill in on their own once they have something to show.</p>
+      <ul className="mt-3 divide-y divide-border">{children}</ul>
+    </section>
   )
 }

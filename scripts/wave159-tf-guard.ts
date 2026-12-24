@@ -386,10 +386,13 @@ async function main() {
     ])) : absent("onboarding page")
     const text = visible(html)
     check("O4 POSITIVE CONTROL — with records, the roster renders both agents (the finder is not blind to rows)", /Jordan Reyes/.test(text) && /Priya Shah/.test(text), text.slice(0, 300))
+    // PIN MOVED (wave 159 round QZ, lane UD): "day 1" now names the curriculum day ("curriculum day 1 of 7"), and a finished row
+    // reads started-then-finished with its day count. The rules held are unchanged: the day-1 agent "just started" and is not
+    // stalled; a finished row says when the agent started and finished.
     check("O4 NEGATIVE (red at base: a day-1 agent read \"stalled\" and was counted stalled) — the day-1 agent \"just started\", and nothing on the page says stalled",
-      /Jordan Reyes[\s\S]{0,40}0% complete · day 1 · just started/.test(text) && !/stalled/i.test(text), text.slice(0, 600))
+      /Jordan Reyes[\s\S]{0,40}0% complete · curriculum day 1 of 7 · just started/.test(text) && !/stalled/i.test(text), text.slice(0, 600))
     check("O5 NEGATIVE (red at base: rows showed only percent and day) — a finished agent's row says when they finished and started; the summary's parts add up",
-      /Priya Shah[\s\S]{0,20}100% complete · finished Feb 10, 2026 · started Jan 5, 2026/.test(text) && /2 agents · 1 finished · 1 in progress/.test(text), text.slice(0, 600))
+      /Priya Shah[\s\S]{0,20}100% complete · started Jan 5, 2026 · finished Feb 10, 2026/.test(text) && /2 agents · 1 finished · 1 in progress/.test(text), text.slice(0, 600))
     check("O6 NEGATIVE (red at base: rows were plain text under a primary \"See agent onboarding progress\") — each row opens that agent's record, and the full table is one secondary door",
       new RegExp(`href="/dashboard/onboarding/admin/agents/${A1}"`).test(html) && new RegExp(`href="/dashboard/onboarding/admin/agents/${A2}"`).test(html)
         && count(text, /Open detailed progress/) === 1 && !/See agent onboarding progress/.test(text),

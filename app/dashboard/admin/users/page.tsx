@@ -12,7 +12,7 @@ import { seatCheck, parseSeatOverride, tierLabel, userTypeLabel, WORKSPACE_STAFF
 import { VENDOR_CATEGORY_LABELS, type VendorCategory } from "@/lib/kernel/vendor-categories"
 import { vendorSeatsForUser } from "@/lib/kernel/lender-linkage"
 import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
-import { resolveSeatUsage, resolveCatalogSeatLimits } from "@/lib/kernel/seat-usage"
+import { resolveSeatUsage, resolveCatalogSeatLimits, readAccountSetupGaps, ACCOUNT_SETUP_GAP_WORDS, COORDINATOR_SETUP_HREF } from "@/lib/kernel/seat-usage"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { RoleGateNotice, SurfaceState } from "@/app/components/shared/role-gate-notice"
@@ -36,13 +36,9 @@ const ROLE_COLOR: Record<string, string> = {
   contact:             "bg-slate-100 text-slate-700",
 }
 
-// Roles that require an agents domain record
-const REQUIRES_AGENTS_ROW = new Set(["agent", "isa", "team_lead"])
-// Roles that require a transaction_coordinators record
-const REQUIRES_TC_ROW = new Set(["tc"])
-
-/** The coordinator roster's own page — where an admin creates the coordinator profile a TC needs. */
-const COORDINATOR_SETUP_HREF = "/dashboard/settings/team/tc"
+// TOMBSTONE (wave 159 round QZ, lane UF): REQUIRES_AGENTS_ROW, REQUIRES_TC_ROW and COORDINATOR_SETUP_HREF stood here, with this
+// page's own agents / transaction_coordinators reads below. They MOVED to lib/kernel/seat-usage.ts readAccountSetupGaps (with
+// ACCOUNT_SETUP_GAP_WORDS and COORDINATOR_SETUP_HREF), so Settings → Business administration flags the same people this page does.
 
 const STAFF_TYPES = new Set<string>(WORKSPACE_STAFF_ROLES as readonly string[])
 
@@ -167,34 +163,21 @@ export default async function AdminUsersPage() {
     status: string | null; brokerage_id: string | null; created_at: string | null; location_id: string | null; team_id: string | null
   }>
 
-  // Load domain record status for quick health check
-  // agents rows and TC rows in a single query each
-  const userIds = userList.map(u => u.id)
-
-  // tenant anchor (scope burn-down): userIds come from the brokerage-scoped users
-  // query above; additionally pin the agents lookup to the caller's brokerage
+  // Load domain record status for quick health check — the ONE setup check (lib/kernel/seat-usage.ts readAccountSetupGaps).
+  // tenant anchor (scope burn-down): the people come from the brokerage-scoped users
+  // query above; the setup check pins both of its reads to the caller's brokerage too
   // (superadmin never reaches this listing — it links out to the god console).
-  const agentsQuery = service
-    .from("agents")
-    .select("user_id")
-    .in("user_id", userIds)
-    .eq("brokerage_id", profile.brokerage_id)
-
   const vendorUserIds = userList.filter((u) => u.user_type === "vendor").map((u) => u.id)
-  const [agentRes, tcRes, locationsRes, teamsRes, vendorSeats] = await Promise.all([
-    userIds.length ? agentsQuery : Promise.resolve({ data: [], error: null }),
-    userIds.length
-      ? service.from("transaction_coordinators").select("user_id").in("user_id", userIds).eq("brokerage_id", profile.brokerage_id)
-      : Promise.resolve({ data: [], error: null }),
+  const [setupGaps, locationsRes, teamsRes, vendorSeats] = await Promise.all([
+    readAccountSetupGaps(service, profile.brokerage_id, userList.map((u) => ({ id: u.id, userType: u.user_type }))),
     service.from("locations").select("id, name").eq("brokerage_id", profile.brokerage_id),
     service.from("teams").select("id, name").eq("brokerage_id", profile.brokerage_id).is("deleted_at", null),
     Promise.all(vendorUserIds.map(async (id) => [id, await vendorSeatsForUser(service, id)] as const)),
   ])
 
   // A refused read is not "every account is complete" (CLAUDE.md §3, fail closed): the setup check says it could not run.
-  const setupCheckRefused = !!(agentRes as { error: unknown }).error || !!(tcRes as { error: unknown }).error
-  const agentUserIds = new Set(((agentRes.data ?? []) as Array<{ user_id: string }>).map((r) => r.user_id))
-  const tcUserIds    = new Set(((tcRes.data ?? []) as Array<{ user_id: string }>).map((r) => r.user_id))
+  const setupCheckRefused = !setupGaps.ok
+  const gapOf = (u: { id: string }) => (setupGaps.ok ? setupGaps.gaps.get(u.id) ?? null : null)
   // A refused office or team read is said (wave 159 QZ, lane FP2 — review C P2-7): it used to draw every placed person as unplaced.
   const placementRefused = !!(locationsRes as { error: unknown }).error || !!(teamsRes as { error: unknown }).error
   const officeName = new Map(((locationsRes.data ?? []) as Array<{ id: string; name: string | null }>).map((l) => [l.id, l.name?.trim() || "Unnamed office"]))
@@ -206,23 +189,19 @@ export default async function AdminUsersPage() {
   }
 
   function isDomainRecordMissing(u: { id: string; user_type: string | null }) {
-    if (setupCheckRefused) return false
-    const role = u.user_type ?? ""
-    if (REQUIRES_AGENTS_ROW.has(role) && !agentUserIds.has(u.id)) return true
-    if (REQUIRES_TC_ROW.has(role)     && !tcUserIds.has(u.id))    return true
-    return false
+    return gapOf(u) !== null
   }
 
   /** Specifically the AGENTS-row gap — the one an admin can now repair in place.
-   *  A missing transaction_coordinators row is a different record with a
+   *  A missing coordinator profile is a different record with a
    *  different writer and must not get this button. */
   function isAgentRecordMissing(u: { id: string; user_type: string | null }) {
-    return !setupCheckRefused && REQUIRES_AGENTS_ROW.has(u.user_type ?? "") && !agentUserIds.has(u.id)
+    return gapOf(u) === "agent_record"
   }
 
   /** The coordinator-profile gap: its writer is the coordinator roster page, so the row links there. */
   function isCoordinatorProfileMissing(u: { id: string; user_type: string | null }) {
-    return !setupCheckRefused && REQUIRES_TC_ROW.has(u.user_type ?? "") && !tcUserIds.has(u.id)
+    return gapOf(u) === "coordinator_profile"
   }
 
   const incompleteCount = userList.filter(u => isDomainRecordMissing(u)).length
@@ -367,7 +346,7 @@ export default async function AdminUsersPage() {
                     production build and the banner read "Lena Brandtcan't" (wave 159 round QZ, lane FQ5). The fix for a
                     missing coordinator profile is the most urgent thing here, so its button is the primary one. */}
                 <p className="text-sm text-amber-800">
-                  {`${fullName(u)} can't open the coordinator workspace yet — the coordinator profile is missing.`}
+                  {`${fullName(u)} ${ACCOUNT_SETUP_GAP_WORDS.coordinator_profile}.`}
                 </p>
                 <Button asChild size="sm" className="shrink-0">
                   <Link href={COORDINATOR_SETUP_HREF} aria-label={`Set up a coordinator profile for ${fullName(u)}`}>Set up coordinator profile</Link>
@@ -377,7 +356,7 @@ export default async function AdminUsersPage() {
             {agentGaps.length > 0 && (
               <p className="text-sm text-amber-800">
                 {/* One string for the names and the sentence after them, as above (lane R3-FQ5). */}
-                {`${agentGaps.map((u) => fullName(u)).join(", ")} can't own contacts, deals or commissions until an agent record exists. Use `}
+                {`${agentGaps.map((u) => fullName(u)).join(", ")} ${ACCOUNT_SETUP_GAP_WORDS.agent_record}. Use `}
                 <strong>Create agent record</strong>
                 {` on ${agentGaps.length === 1 ? "that row" : "each of those rows"}.`}
               </p>

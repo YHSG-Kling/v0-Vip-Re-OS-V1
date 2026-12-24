@@ -1,4 +1,5 @@
 import Link from "next/link"
+import type { ReactNode } from "react"
 import type { SetupReadiness } from "@/lib/onboarding/setup-readiness"
 
 /**
@@ -6,7 +7,7 @@ import type { SetupReadiness } from "@/lib/onboarding/setup-readiness"
  * component (SetupReadinessCard) and a client component (SetupReadinessCardClient). Renders nothing once
  * required + optional setup are fully done.
  */
-export function SetupReadinessCardView({ readiness }: { readiness: SetupReadiness }) {
+export function SetupReadinessCardView({ readiness, footer }: { readiness: SetupReadiness; footer?: ReactNode }) {
   if (readiness.isComplete && readiness.optionalDone === readiness.optionalTotal) return null
 
   const remainingRequired = readiness.items.filter((i) => i.required && !i.done)
@@ -59,6 +60,8 @@ export function SetupReadinessCardView({ readiness }: { readiness: SetupReadines
       <Link href="/dashboard/getting-started" className="mt-3 inline-block text-xs font-medium text-indigo-600 hover:underline">
         View your full setup guide & platform overview →
       </Link>
+      {/* A caller's line about the same readiness, inside this card (the agent home's connections — wave 159 round QZ pass 7). */}
+      {footer}
     </div>
   )
 }

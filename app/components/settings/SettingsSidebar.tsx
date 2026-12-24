@@ -71,9 +71,9 @@ export function SettingsSidebar() {
 
   return (
     <>
-      {/* Phones (wave 142, lane 142H): the same sections as a horizontally scrolling strip above the
-          content — the fixed 256px rail is desktop-only (app/settings/layout.tsx stacks below md). */}
-      <nav aria-label="Settings sections" className="md:hidden border-b border-gray-200 bg-white">
+      {/* Phones and tablets (wave 142, lane 142H; below lg since wave 159 round QZ, lane UF): the same sections as a horizontally
+          scrolling strip above the content — the fixed 256px rail is desktop-only (app/settings/layout.tsx stacks below lg). */}
+      <nav aria-label="Settings sections" className="lg:hidden border-b border-gray-200 bg-white">
         {/* The fade at the right edge says the strip scrolls: a chip cut at the edge now reads as "more this way". */}
         <ul
           ref={stripRef}
@@ -94,7 +94,7 @@ export function SettingsSidebar() {
           ))}
         </ul>
       </nav>
-    <aside className="hidden md:block w-64 bg-white border-r border-gray-200 h-full">
+    <aside className="hidden lg:block w-64 bg-white border-r border-gray-200 h-full">
       <div className="px-6 py-6 border-b border-gray-200">
         <h1 className="text-xl font-bold text-gray-900">Settings</h1>
       </div>

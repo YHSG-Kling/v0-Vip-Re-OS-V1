@@ -72,6 +72,10 @@ import { resolveAgentRecipient } from "@/lib/notifications/recipient-tenant"
 // brokerage from the SESSION; the routed calls below carry that and nothing
 // else, which is what makes lib/ai/models.ts's `if (request.brokerageId)` fire.
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+// THE certification rule and its exam gate, shared with the broker's onboarding roster (wave 159 round QZ, lane UD): the roster's
+// "Certified N of M" and this door's "already certified and active" now read ONE predicate, and the 90% the roster tells the
+// broker is the 90% certifyAgent enforces.
+import { CERTIFICATION_EXAM_PASSING_SCORE, isAgentCertified } from "@/lib/onboarding/onboarding-roster"
 
 // ==================== TYPES ====================
 // (Emptied lane G5 2026-08-28 — see the completeAISessionStep tombstone below
@@ -350,8 +354,9 @@ The message should:
 // verbatim from the old body. Wired at
 // app/dashboard/onboarding/admin/agents/[id]/certify-agent-card.tsx.
 
-/** The activation exam gate — 90%, per the original certifyAgent ruling. */
-const CERTIFICATION_PASSING_SCORE = 90
+/** The activation exam gate — 90%, per the original certifyAgent ruling. MOVED (wave 159 round QZ, lane UD) to
+ *  lib/onboarding/onboarding-roster.ts CERTIFICATION_EXAM_PASSING_SCORE, unchanged, so the roster can say it; this name stays. */
+const CERTIFICATION_PASSING_SCORE = CERTIFICATION_EXAM_PASSING_SCORE
 
 /**
  * The STORED certification-exam evidence for one agent: the best score in
@@ -512,7 +517,7 @@ export async function getCertificationReadiness(agentId: string): Promise<
     attemptCount: exam.attemptCount,
     passingScore: CERTIFICATION_PASSING_SCORE,
     eligible: exam.bestScore !== null && exam.bestScore >= CERTIFICATION_PASSING_SCORE,
-    alreadyActive: agent.is_active === true && agent.onboarding_status === "completed",
+    alreadyActive: isAgentCertified(agent),
     onboardingStatus: agent.onboarding_status ?? null,
     missed: exam.missed,
   }

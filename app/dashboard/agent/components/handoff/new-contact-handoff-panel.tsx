@@ -85,6 +85,11 @@ import {
   type WelcomePackageState,
 } from "@/app/actions/lead-handoff/pending-handoffs"
 import { acknowledgeLeadHandoffAction } from "@/app/actions/lead-assignment/assign-lead"
+import type { QuietRow } from "@/app/components/shared/role-gate-notice"
+
+const QUIET_KEY = "handoffs"
+/** Nothing waiting: the agent home's strip row (wave 159 round QZ pass 7, lane UA — a whole card held an empty check-circle). */
+const QUIET_ROW: QuietRow = { title: "New contacts assigned to you", line: "None waiting for your first touch — a new one lands here first." }
 
 /** Exactly what the agent_client_messages ledger supports saying. */
 const WELCOME_COPY: Record<
@@ -147,7 +152,12 @@ function formatStamp(value: string | null): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleString()
 }
 
-export function NewContactHandoffPanel() {
+export function NewContactHandoffPanel({ onQuiet }: {
+  /** The agent home's "Nothing to show yet" strip (app/components/shared/role-gate-notice.tsx NothingToShowYetStrip). Given,
+   *  "nothing waiting" is its row there, not a card here. A read that FAILED is never quiet: it stays this card, with its
+   *  reason and "Try again". */
+  onQuiet?: (key: string, row: QuietRow | null) => void
+} = {}) {
   const [handoffs, setHandoffs] = useState<PendingHandoff[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -197,6 +207,13 @@ export function NewContactHandoffPanel() {
     },
     [load],
   )
+
+  const quiet = !loading && !error && handoffs.length === 0
+  useEffect(() => {
+    onQuiet?.(QUIET_KEY, quiet ? QUIET_ROW : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reported when the state changes, not when the callback's identity does
+  }, [quiet])
+  if (onQuiet && (loading || quiet)) return null
 
   if (loading) {
     return (

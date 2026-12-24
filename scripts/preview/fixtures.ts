@@ -145,8 +145,14 @@ export function buildFixtures(): Db {
       phone: "(555) 010-" + String(1000 + Number(p.userId.slice(-2))).slice(-4), created_at: iso(-300), updated_at: iso(-2),
     })
     if (p.agentId) {
+      // onboarding_status (wave 159 round QZ, lane UD — FIXTURE): the main tenant's agents finished AND were certified (their
+      // agent_onboarding records below are completed), so "completed" is right for them. The EMPTY tenant's agent holds the fresh
+      // day-1 record the seat flow writes, and the seat flow writes this column "not_started" beside it (lib/kernel/users.ts
+      // inviteTenantMember). "completed" there said the agent was already certified (the certify door's rule,
+      // lib/onboarding/onboarding-roster.ts isAgentCertified) on day 1 at 0% — a pair no live writer produces: certifyAgent stamps
+      // the record it certifies, and completeOnboarding completes it.
       put("agents", {
-        id: p.agentId, user_id: p.userId, brokerage_id: p.brokerageId, location_id: p.locationId, team_id: p.teamId, is_active: true, onboarding_status: "completed",
+        id: p.agentId, user_id: p.userId, brokerage_id: p.brokerageId, location_id: p.locationId, team_id: p.teamId, is_active: true, onboarding_status: p.brokerageId === TENANT ? "completed" : "not_started",
         license_number: "SL-" + p.userId.slice(-6), license_state: "FL", start_date: day(-700), years_experience: p.key === "teamLead" ? 11 : 4, commission_split: 70,
         ytd_gci: 0, ytd_transactions: 0, specializations: ["coastal homes", "first-time buyers"], languages: ["en", "es"],
         created_at: iso(-700), updated_at: iso(-2),
@@ -538,9 +544,27 @@ export function buildFixtures(): Db {
   // agent home: "Soonest expected closing … 4 days" beside "the financing deadline is in 9 days", a financing deadline after the
   // closing). A live finding is derived from the deal's dates; this row's canned "in 9 days" was derived from nothing, and the
   // task on the same deal said "Confirm appraisal appointment" for an appraisal the finding says was never ordered.
+  //
+  // Its next step is THE SAME step as the open task on that deal (wave 159 round QZ pass 7, lane UA — the review: Today's focus
+  // said "Order the appraisal … Due Dec 24" while Today's Action Queue said "Ask the lender to confirm the appraisal order
+  // today", one asking the agent to order it and the other to have someone confirm an order the finding says does not exist).
+  // This one row is the source of both the Action Queue line (lib/agent-action-queue/composer.ts reads issue_detected +
+  // ai_recommendation) and the coaching Intervention card (app/dashboard/coaching/coaching-dashboard-client.tsx). A FIXTURE
+  // fix, not a product one: no live writer produces "Appraisal is not ordered" — the deal-health scan
+  // (app/api/cron/deal-health-scan/route.ts) writes the scorer's issues (lib/deal-health/health-scorer.ts has only "Appraisal
+  // ordered but not completed") and a model-written recommendation — so the contradiction existed only in this canned row.
+  // The one true step is the live rule's: an unordered appraisal is the LENDER's to order, and the agent's move is to get them
+  // to (lib/transactions/closing-orchestration.ts detectAppraisalNotOrdered — "Lender hasn't recorded an appraisal-ordered
+  // date … Ping the lender now", suggestedRecipient "lender"). "Confirm the appraisal order" asked to confirm an order that
+  // was never placed. The task's name and due date are read from the task row, never restated.
   const appraisalDeal = (db.transactions ?? [])[1]
   const appraisalClose = appraisalDeal?.estimated_close_date ? new Date(`${String(appraisalDeal.estimated_close_date)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : null
-  put("proactive_interventions", { id: fx("fd", 20), brokerage_id: TENANT, transaction_id: fx("f2", 2), issue_detected: appraisalClose ? `Appraisal is not ordered, and the deal is set to close ${appraisalClose}.` : "Appraisal is not ordered.", ai_recommendation: "Ask the lender to confirm the appraisal order today.", client_impacted: String((db.transactions ?? [])[1]?.client_name ?? ""), severity: "high", resolved: false, created_at: iso(-1) })
+  const appraisalTask = (db.tasks ?? []).find((t) => t.transaction_id === fx("f2", 2) && /^Order the appraisal\b/.test(String(t.title ?? "")))
+  const appraisalDue = appraisalTask?.due_date ? new Date(`${String(appraisalTask.due_date)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : null
+  const appraisalStep = appraisalTask && appraisalDue
+    ? `Ask the lender to order the appraisal today — your task “${String(appraisalTask.title)}” is due ${appraisalDue}.`
+    : "Ask the lender to order the appraisal today."
+  put("proactive_interventions", { id: fx("fd", 20), brokerage_id: TENANT, transaction_id: fx("f2", 2), issue_detected: appraisalClose ? `Appraisal is not ordered, and the deal is set to close ${appraisalClose}.` : "Appraisal is not ordered.", ai_recommendation: appraisalStep, client_impacted: String((db.transactions ?? [])[1]?.client_name ?? ""), severity: "high", resolved: false, created_at: iso(-1) })
 
   // ══ wave 159 round QZ (lane FX): the rows four "data" captures were missing ════════════════════════════════════════════
   // Ads, the lender and title portals, Jordan's communications and the owner's intelligence page rendered like the EMPTY

@@ -303,9 +303,12 @@ async function main() {
 
     // The page.
     const page = await load("app/vendor/dashboard/page.tsx")
+    // platform_vendor_id (wave 159 round QZ, lane UE): the "Update service areas" next step below is the booking gate's
+    // step for a PLATFORM company with no coverage (m551 vendor_bookable_in_state refuses it everywhere). A local bench row
+    // (no platform profile) is not asked for coverage at all, and its card now says so — scripts/wave159-ue-guard.ts B3/B6.
     const world = () => fakeDb({
       user_role_assignments: [{ user_id: U_V, role: "vendor", vendor_id: V1, brokerage_id: B1, agent_id: null }],
-      vendors: [{ id: V1, name: "Ortega Photo", category: "photographer", brokerage_id: B1 }],
+      vendors: [{ id: V1, name: "Ortega Photo", category: "photographer", brokerage_id: B1, platform_vendor_id: "00000000-0000-4000-8000-000000000031" }],
       users: [{ id: U_V, brokerage_id: B1, user_type: "vendor" }],
     }, { user: userOf(U_V) })
     const zeroEarnings = { invoices: [], paidOutAmount: 0, pendingAmount: 0, availableAmount: 0, grossTotal: 0, netTotal: 0 }

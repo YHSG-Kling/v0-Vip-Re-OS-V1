@@ -22,8 +22,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { SurfaceState } from '@/app/components/shared/role-gate-notice'
 import { isAdminOrBroker } from '@/lib/auth/resolve-user-role'
 import { userTypeLabel } from '@/lib/kernel/tier-role-matrix'
-import { loadOnboardingRoster, onboardingRosterSummary, onboardingRowDetail } from '@/lib/onboarding/onboarding-roster'
+import {
+  CERTIFICATION_EXAM_PASSING_SCORE,
+  ONBOARDING_CURRICULUM_DAYS,
+  isAwaitingCertification,
+  loadOnboardingRoster,
+  onboardingRosterSummary,
+  onboardingRowDetail,
+} from '@/lib/onboarding/onboarding-roster'
 import { pluralize } from '@/lib/utils'
+import { ChevronRight } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
@@ -58,6 +66,17 @@ async function nonAgentOnboarding(
   const brokerageName = (brokerage as { name?: string | null } | null)?.name || 'Your brokerage'
   const totalAgents = agentsCount.error ? null : agentsCount.count ?? 0
   const shown = roster.agents.slice(0, 8)
+  // Finished, not yet certified — the agents the certify door (each agent's record) is waiting on. Read from the SAME roster rows.
+  const rosterShown = !roster.readFailed && totalAgents !== null && totalAgents > 0 && roster.totalAgents > 0
+  const awaitingCertification = rosterShown ? roster.agents.filter(isAwaitingCertification) : []
+  // ONE primary action (wave 159 round QZ, lane UD — two equal outline buttons left nothing primary): the certify step when
+  // finished agents wait on it; otherwise the full table, once there is a roster to open. With no roster, the state box below
+  // carries the next step, so neither door competes with it.
+  const primaryDoor: 'certify' | 'progress' | null = awaitingCertification.length > 0 ? 'certify' : rosterShown ? 'progress' : null
+  const certifyHref = awaitingCertification.length === 1
+    ? `/dashboard/onboarding/admin/agents/${awaitingCertification[0].agentId}`
+    : '#awaiting-certification'
+  const agentLabel = (name: string) => (name === 'Unknown' ? 'Unnamed agent' : name)
   // The agents with NO record are named (lane SD) — read only in that state, two hops (agents → users; agents.id and users.id
   // are disjoint, CLAUDE.md §3), every error read. null = the names could not be read (said so, never an empty list).
   let unrecorded: Array<{ agentId: string; name: string }> | null = []
@@ -88,12 +107,19 @@ async function nonAgentOnboarding(
         <p className="text-sm text-muted-foreground">{brokerageName} · {roleWords}</p>
       </div>
       <p className="text-sm">
-        Onboarding is the curriculum your agents complete. As {roleWords.toLowerCase()} you track their progress here.
+        Onboarding is the {ONBOARDING_CURRICULUM_DAYS}-day curriculum your agents complete. As {roleWords.toLowerCase()} you track
+        their progress here.
       </p>
-      {/* One door to the full table, as a secondary action (wave 159 round QZ, lane TF): the list below already shows each agent's
-          progress and opens that agent's record, so a primary "See progress" button above it repeated it. */}
+      {/* One door to the full table (wave 159 round QZ, lane TF), relabelled as pass 5's reviewer suggested; each row below opens its
+          own agent. Lane UD: exactly one door is primary — "Review & certify" while finished agents wait on certification, else
+          this one (primaryDoor above). */}
       <div className="flex flex-wrap gap-2">
-        <Button asChild variant="outline" className="min-h-11">
+        {primaryDoor === 'certify' && (
+          <Button asChild className="min-h-11" data-onboarding-door="certify">
+            <Link href={certifyHref}>Review &amp; certify ({awaitingCertification.length})</Link>
+          </Button>
+        )}
+        <Button asChild variant={primaryDoor === 'progress' ? 'default' : 'outline'} className="min-h-11">
           <Link href="/dashboard/onboarding/admin/agents">Open detailed progress</Link>
         </Button>
         <Button asChild variant="outline" className="min-h-11">
@@ -166,10 +192,14 @@ async function nonAgentOnboarding(
               <ul className="divide-y" data-onboarding-roster="rows">
                 {shown.map((a) => (
                   <li key={a.agentId}>
-                    {/* Each row opens that agent's onboarding record (app/dashboard/onboarding/admin/agents/[id], keyed by agents.id). */}
-                    <Link href={`/dashboard/onboarding/admin/agents/${a.agentId}`} className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-                      <span className="font-medium underline-offset-2 hover:underline">{a.agentName === 'Unknown' ? 'Unnamed agent' : a.agentName}</span>
-                      <span className="text-muted-foreground">{onboardingRowDetail(a)}</span>
+                    {/* Each row opens that agent's onboarding record (app/dashboard/onboarding/admin/agents/[id], keyed by agents.id) —
+                        where their steps, certificates and the Certify & activate door are. The chevron says it opens (lane UD). */}
+                    <Link href={`/dashboard/onboarding/admin/agents/${a.agentId}`} data-onboarding-row="" className="group flex min-h-11 items-center gap-3 py-2 text-sm hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                      <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                        <span className="font-medium underline-offset-2 group-hover:underline">{agentLabel(a.agentName)}</span>
+                        <span className="text-muted-foreground">{onboardingRowDetail(a)}</span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                     </Link>
                   </li>
                 ))}
@@ -185,13 +215,45 @@ async function nonAgentOnboarding(
             <CardHeader className="pb-2">
               <CardTitle className="text-base">Across your agents</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-3">
               <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-sm">
                 <dt className="text-muted-foreground">Average progress</dt><dd className="text-right font-medium">{roster.avgCompletion}%</dd>
                 <dt className="text-muted-foreground">Finished this month</dt><dd className="text-right font-medium">{roster.completedThisMonth}</dd>
                 <dt className="text-muted-foreground">Average days to finish</dt><dd className="text-right font-medium">{roster.avgDaysToComplete > 0 ? pluralize(roster.avgDaysToComplete, 'day') : 'None finished yet'}</dd>
-                <dt className="text-muted-foreground">Certified</dt><dd className="text-right font-medium">{roster.certifiedAgents} of {roster.totalAgents}</dd>
+                <dt className="text-muted-foreground">Certified</dt>
+                <dd className="text-right font-medium" data-onboarding-certified>
+                  {roster.certifiedAgents === null ? 'Could not be read' : `${roster.certifiedAgents} of ${roster.totalAgents}`}
+                </dd>
               </dl>
+              {/* WHAT CERTIFIED MEANS (wave 159 round QZ, lane UD): "7 finished" beside "Certified 0 of 7" read as a contradiction with no
+                  reason and no way to certify. The count is now the certify door's own rule (isAgentCertified), and the rule is said
+                  here: who certifies, what it needs (CERTIFICATION_EXAM_PASSING_SCORE, the gate certifyAgent enforces), where. */}
+              <p className="text-xs text-muted-foreground" data-onboarding-certify-rule>
+                Finishing the curriculum does not certify an agent. A broker or admin certifies them from their record with Certify
+                &amp; activate, which opens once their best certification-exam score is {CERTIFICATION_EXAM_PASSING_SCORE}% or higher
+                and turns on their full platform access. Earning every onboarding certificate also certifies them.
+              </p>
+              {awaitingCertification.length > 0 && (
+                <div id="awaiting-certification" className="space-y-1" data-onboarding-awaiting>
+                  <p className="text-sm font-medium">Finished, waiting for certification ({awaitingCertification.length})</p>
+                  <ul className="divide-y">
+                    {awaitingCertification.slice(0, 8).map((a) => (
+                      <li key={a.agentId}>
+                        <Link href={`/dashboard/onboarding/admin/agents/${a.agentId}`} className="flex min-h-11 items-center justify-between gap-2 py-1 text-sm hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                          <span className="font-medium">{agentLabel(a.agentName)}</span>
+                          <span className="flex items-center gap-1 text-muted-foreground">
+                            Review and certify
+                            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  {awaitingCertification.length > 8 && (
+                    <p className="text-xs text-muted-foreground">Showing 8 of {awaitingCertification.length} — the full table lists everyone.</p>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>

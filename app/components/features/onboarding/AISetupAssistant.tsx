@@ -68,8 +68,11 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
           390 the "Setup Help" pill sat on the agents' "100% complete · day 30" rows, covering whichever row scrolled under it; an
           end-of-page clearance cannot help a button that floats MID-scroll (the mic's lesson, lane SE). It is now a button in the
           page's own flow, right-aligned above the page, so it covers nothing at any width. The PANEL it opens still floats (the
-          person opened it), in slot 1, and steps behind a modal like every floating layer (data-floating-launcher). */}
-      <div className="mb-4 flex justify-end" data-setup-help="">
+          person opened it), in slot 1, and steps behind a modal like every floating layer (data-floating-launcher).
+          INSET (wave 159 round QZ, lane UD): the row had no padding of its own, so the button sat flush on the viewport's right edge
+          (its right border cut off) and on the header's bottom rule. It takes the onboarding pages' own gutter now — 16 px, 24 px
+          from sm — from the right edge and from the header; the page's own top padding is the gap beneath it. */}
+      <div className="flex justify-end px-4 pt-4 sm:px-6" data-setup-help="">
         <Button
           type="button"
           variant="outline"

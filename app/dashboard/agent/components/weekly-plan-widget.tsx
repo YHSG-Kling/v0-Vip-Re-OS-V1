@@ -7,10 +7,18 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Calendar, Loader2, Sparkles, ChevronLeft, ChevronRight } from "lucide-react"
 import { generateWeeklyPlan } from "@/app/actions/ai-calendar-management"
+import type { QuietRow } from "@/app/components/shared/role-gate-notice"
 
 interface Props {
   agentId: string
+  /** The agent home's "Nothing to show yet" strip (app/components/shared/role-gate-notice.tsx NothingToShowYetStrip). Given,
+   *  the card does not draw itself while AI planning is OFF for the brokerage: it hands the strip its one row instead, and that
+   *  row is the ONE place the page says AI planning is off (wave 159 round QZ pass 7, lane UA — the review: the notice sat here
+   *  in a whole card AND again in This Week Preview). A temporary failure is not quiet: it stays this card, with "Try again". */
+  onQuiet?: (key: string, row: QuietRow | null) => void
 }
+
+const QUIET_KEY = "weekly-plan"
 
 function startOfWeek(d: Date): Date {
   const day = d.getDay()
@@ -27,7 +35,7 @@ function shiftWeek(d: Date, weeks: number): Date {
   return r
 }
 
-export function WeeklyPlanWidget({ agentId }: Props) {
+export function WeeklyPlanWidget({ agentId, onQuiet }: Props) {
   const [weekStart, setWeekStart] = useState<Date>(() => startOfWeek(new Date()))
   const [plan, setPlan] = useState<any>(null)
   const [loading, setLoading] = useState(true)
@@ -38,6 +46,8 @@ export function WeeklyPlanWidget({ agentId }: Props) {
   // WAVE 159 (lane FB): the action's typed "AI unavailable" result (it used to throw) — its words, shown under the failure line.
   const [unavailableReason, setUnavailableReason] = useState<string | null>(null)
   const [, startTransition] = useTransition()
+  // The first answer has come back (a later week's reload keeps the card drawn while it loads).
+  const [settled, setSettled] = useState(false)
 
   async function load(forceRegenerate = false) {
     setLoading(true)
@@ -68,6 +78,7 @@ export function WeeklyPlanWidget({ agentId }: Props) {
       setFailed(true)
     } finally {
       setLoading(false)
+      setSettled(true)
     }
   }
 
@@ -75,6 +86,14 @@ export function WeeklyPlanWidget({ agentId }: Props) {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId, weekStart])
+
+  // AI planning OFF is the brokerage's setting, not a hiccup — the one state with nothing to plan and nothing to retry.
+  const offLine = !loading && failed ? plainAiOffLine(unavailableReason) : null
+  useEffect(() => {
+    onQuiet?.(QUIET_KEY, offLine ? { title: "Weekly plan", line: offLine } : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reported when the state changes, not when the callback's identity does
+  }, [offLine])
+  if (onQuiet && (!settled || offLine)) return null
 
   const weekEnd = new Date(weekStart.getTime() + 6 * 24 * 60 * 60 * 1000)
   const weekLabel = `${weekStart.toLocaleDateString(undefined, {

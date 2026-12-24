@@ -51,8 +51,10 @@ console.log("\n── the stall rule is DERIVED, and lives in one place ──")
     isOnboardingStalled("paused", null, NOW) === false)
 
   const roster = src("lib/onboarding/onboarding-roster.ts")
+  // PIN MOVED (wave 159 round QZ, lane UD): the same agents read now also selects is_active and onboarding_status (what
+  // certification is — isAgentCertified). The rule held is unchanged: the roster reads agents by id for user_id, then users.
   check("the roster hops agents.user_id → users (agent_onboarding.agent_id is an agents.id)",
-    /\.from\("agents"\)[\s\S]{0,120}?select\("id, user_id"\)/.test(roster) &&
+    /\.from\("agents"\)[\s\S]{0,120}?select\("id, user_id(?:, [a-z_]+)*"\)/.test(roster) &&
     /userIdByAgentId/.test(roster))
 
   // The literal that could never match. Neither surface may filter on it again.
