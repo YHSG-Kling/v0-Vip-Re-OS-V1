@@ -23,6 +23,7 @@ export function MobileBottomNav({ items }: MobileBottomNavProps) {
   // over the page content with nothing in it.
   if (items.length === 0) return null
 
+  const activeId = items.find((i) => i.href && pathname === i.href)?.id ?? null
   return (
     // pb-[env(safe-area-inset-bottom)] — keep tap targets above the iOS home
     // indicator when installed as a PWA (root viewport uses viewport-fit=cover).
@@ -31,7 +32,10 @@ export function MobileBottomNav({ items }: MobileBottomNavProps) {
     <nav aria-label="Mobile" data-mobile-bottom-nav="" className="flex items-center justify-around gap-1 min-h-20 bg-card px-2 pb-[env(safe-area-inset-bottom)]">
       {items.map((item) => {
         if (!item.href) return null
-        const isActive = pathname === item.href
+        // ONE active tab. Two bars (compliance, coordinator) give "Dashboard" and "More" the same href, and matching every
+        // tab on its href lit both at once (wave 159 round QZ, integrator, from lane TC's cross-lane note): the first tab
+        // whose href is this page is the active one.
+        const isActive = item.id === activeId
         return (
           <Link
             key={item.id}

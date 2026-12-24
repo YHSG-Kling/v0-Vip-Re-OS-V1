@@ -73,6 +73,18 @@ export async function generateComplianceBrief(params: {
       .in("status", ["pending", "needs_review"]),
   ])
 
+  // A REFUSED READ IS NOT AN EMPTY QUEUE (wave 159 round QZ, integrator, from lane TC's note). The three reads were taken
+  // as `count ?? 0`, so a refusal printed "0 checks awaiting review" — "nobody could look" rendered as "nothing to look
+  // at" (CLAUDE.md §4). Like the vendor brief below, an unreadable queue is said and nothing is cached for it.
+  const refused = [pendingApprovalsRes.error, criticalViolationsRes.error, openComplianceCheckRes.error].find(Boolean)
+  if (refused) {
+    console.error("[compliance brief] a compliance read was refused:", refused.message)
+    return {
+      userId: params.userId, userType: "compliance_officer", brokerageId: params.brokerageId, briefingDate: today,
+      summary: "The compliance queue could not be read just now, so this is not a clear day — refresh in a moment.",
+      priorities: [], metrics: [], generatedAt: new Date().toISOString(),
+    }
+  }
   const pendingCount = pendingApprovalsRes.count ?? 0
   const violations = (criticalViolationsRes.data ?? []) as unknown as Array<{
     id: string

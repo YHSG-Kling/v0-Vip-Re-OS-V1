@@ -436,6 +436,36 @@ async function main() {
       /Nothing to export yet — the report starts with the first review\./.test(off) && !/no communication was reviewed/.test(off), off.slice(0, 300))
   } else check("[load] the policy panel", false, POL.__err)
 
+  section("Z · integrator, from this lane's cross-lane notes: one active mobile tab; a refused compliance read is not a clear queue")
+  {
+    // The one-active rule, run on the compliance bar's real items (two tabs share /dashboard/compliance).
+    const nav = code("app/config/navigation-config.ts")
+    // the compliance officer's bar: the mobileBottomNav block that holds the Audits tab (/compliance/audits)
+    const bars = [...nav.matchAll(/mobileBottomNav:\s*\[([\s\S]*?)\n\s*\]/g)].map((m) => m[1])
+    const bar = bars.find((b) => b.includes("href: '/compliance/audits'")) ?? ""
+    const items = [...bar.matchAll(/id: '([^']+)'[^}]*?href: '([^']+)'/g)].map((m) => ({ id: m[1], href: m[2] }))
+    const lit = (path: string, rule: "every" | "first") => {
+      const first = items.find((i) => i.href === path)?.id
+      return items.filter((i) => (rule === "every" ? i.href === path : i.id === first)).map((i) => i.id)
+    }
+    check("POSITIVE CONTROL — the compliance bar really has two tabs on /dashboard/compliance (matching every tab lights both)",
+      lit("/dashboard/compliance", "every").length === 2, items)
+    const mb = code("app/components/layout/mobile-bottom-nav.tsx")
+    check("Z1 NEGATIVE (red at base) — the bar lights the FIRST tab whose href is this page, never two (so on the compliance home only Dashboard is lit)",
+      /const activeId = items\.find\(\(i\) => i\.href && pathname === i\.href\)\?\.id/.test(mb) && /const isActive = item\.id === activeId/.test(mb) &&
+      !/const isActive = pathname === item\.href/.test(mb) && lit("/dashboard/compliance", "first").join() === "dashboard", mb.match(/const isActive[^\n]*/)?.[0])
+    // The compliance brief: each of its three reads' errors is read, and a refusal returns the "could not be read" brief
+    // BEFORE any count is taken as `?? 0`.
+    const brief = code("lib/intelligence/user-type-briefs/tc-compliance-lender-vendor.ts")
+    const fnAt = brief.indexOf("export async function generateComplianceBrief")
+    const fn = brief.slice(fnAt, brief.indexOf("export async function", fnAt + 10))
+    const refusedAt = fn.indexOf("const refused = [pendingApprovalsRes.error, criticalViolationsRes.error, openComplianceCheckRes.error]")
+    const countAt = fn.indexOf("const pendingCount = pendingApprovalsRes.count ?? 0")
+    check("Z2 NEGATIVE (red at base) — the compliance brief reads all three errors and says the queue could not be read before any count defaults to 0",
+      refusedAt > 0 && countAt > refusedAt && /could not be read just now, so this is not a clear day/.test(fn.slice(refusedAt, countAt)) &&
+      !/persistBrief/.test(fn.slice(refusedAt, countAt)), { refusedAt, countAt })
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_TC_PASS" : "WAVE159_TC_FAIL")
   console.log(`BLIND SPOTS: no live database and no row security — the listings page and the YouTube status action are driven on the in-memory
