@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { AlertTriangle, Clock, CheckCircle, DollarSign, ArrowRight, ExternalLink } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
 import Link from "next/link"
-import { lenderApplicationStage } from "@/app/lender/components/os/lender-pipeline-panel"
+import { lenderApplicationStage } from "@/lib/intelligence/user-type-briefs/types"
 
 interface LenderCommandStripProps {
   lenderId: string

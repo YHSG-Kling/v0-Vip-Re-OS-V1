@@ -3,7 +3,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { FileText, Calendar, Eye, ChevronRight } from "lucide-react"
+import { FileText, Calendar, ChevronRight } from "lucide-react"
 import Link from "next/link"
 
 interface ActiveFile {
@@ -15,7 +15,18 @@ interface ActiveFile {
   closeDate?: string
   urgency?: "high" | "medium" | "low"
   actionRequired?: boolean
+  /**
+   * WHAT the file needs, in words — printed in place of a bare "Action" tag (wave 159 round QZ, lane TG: a title file was
+   * tagged "Action" with no reason). The caller derives it from the same rule that set `actionRequired`.
+   */
+  actionLabel?: string
   lastActivity?: string
+}
+
+/** "attention_needed" → "Attention needed" — a stored status is read as words, never as its key. */
+const statusWords = (v: string) => {
+  const s = v.replace(/_/g, " ").trim()
+  return s ? s[0].toUpperCase() + s.slice(1) : "Not recorded"
 }
 
 interface ExternalActiveFilesPanelProps {
@@ -118,8 +129,8 @@ export function ExternalActiveFilesPanel({
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="min-w-0 break-words text-sm font-medium">{file.propertyAddress}</p>
                       {file.actionRequired && (
-                        <Badge variant="outline" className="text-[10px] px-1 py-0 bg-orange-50 text-orange-700 border-orange-200">
-                          Action
+                        <Badge variant="outline" className="text-xs px-1.5 py-0 bg-orange-50 text-orange-800 border-orange-200">
+                          {file.actionLabel || "Needs action"}
                         </Badge>
                       )}
                     </div>
@@ -135,26 +146,24 @@ export function ExternalActiveFilesPanel({
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <Badge className={`text-xs ${getStatusColor(file.status)}`}>
-                      {file.status.replace(/_/g, " ")}
+                      {statusWords(file.status)}
                     </Badge>
-                    <Link href={getDetailLink(file)} aria-label={`Open ${file.propertyAddress || "this file"}`}>
-                      <Button variant="ghost" size="sm" className="h-11 w-11 p-0 md:h-7 md:w-7" tabIndex={-1}>
-                        <Eye className="h-4 w-4" aria-hidden="true" />
-                      </Button>
-                    </Link>
+                    {/* A WORD, as ONE link drawn as a button (wave 159 round QZ, lane TG): the bare eye icon was small and
+                        unlabelled to the eye at 390, and it was a <button> inside an <a> — two controls for one action. */}
+                    <Button asChild variant="outline" size="sm" className="min-h-touch px-3 md:min-h-0">
+                      <Link href={getDetailLink(file)} aria-label={`View ${file.propertyAddress || "this file"}`}>View</Link>
+                    </Button>
                   </div>
                 </div>
               </div>
             ))}
             {files.length > 6 && (
-              <Link
-                href={partnerType === "vendor" ? "/vendor/jobs" : partnerType === "lender" ? "/lender/pipeline" : "/title/orders"}
-              >
-                <Button variant="ghost" size="sm" className="w-full mt-2">
-                  View All {files.length} Files
-                  <ChevronRight className="h-4 w-4 ml-1" />
-                </Button>
-              </Link>
+              <Button asChild variant="ghost" size="sm" className="w-full mt-2">
+                <Link href={partnerType === "vendor" ? "/vendor/jobs" : partnerType === "lender" ? "/lender/pipeline" : "/title/orders"}>
+                  View all {files.length} files
+                  <ChevronRight className="h-4 w-4 ml-1" aria-hidden="true" />
+                </Link>
+              </Button>
             )}
           </div>
         )}

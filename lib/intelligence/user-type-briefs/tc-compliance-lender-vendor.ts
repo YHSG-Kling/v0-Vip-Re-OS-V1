@@ -557,7 +557,10 @@ const QUIET_DAY_LINE: Readonly<Record<string, string>> = {
   "transaction coordinator": "Quiet day — no deadline or document needs you right now. Good time to get ahead on next week's closings.",
   // It said "Good time to follow up on open pre-approvals" to a lender with none — the quiet line claims nothing it did not read.
   lender: "Quiet day — no loan condition, closing or referral needs you right now.",
-  vendor: "Quiet day — no job or request needs you right now. Good time to update your availability and service area.",
+  // It advised "update your availability and service area" with nothing to do it with — no screen edits a vendor's
+  // availability (it is derived from its bookings). The service areas are offered where they can be acted on: the vendor
+  // dashboard's "Update service areas" (wave 159 round QZ, lane TG).
+  vendor: "Quiet day — no job or request needs you right now.",
 }
 
 async function synthesize(

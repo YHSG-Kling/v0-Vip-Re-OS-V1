@@ -1012,7 +1012,7 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
   title_agent: {
     sidebarItems: [
       { id: 'dashboard', label: 'Title Dashboard', href: '/title/dashboard', icon: 'LayoutGrid' },
-      { id: 'orders', label: 'Title Orders', href: '/title/orders', icon: 'Package', badgeKey: 'title_open_orders' },
+      { id: 'orders', label: 'Title Orders', href: '/title/orders', icon: 'Package', badgeKey: 'title_files_need_action' },
       { id: 'status', label: 'Order Status', href: '/title/status', icon: 'Clock' },
       { id: 'documents', label: 'Title Documents', href: '/title/documents', icon: 'FileText' },
       { id: 'closing', label: 'Closing Schedule', href: '/title/closing', icon: 'Calendar' },
