@@ -28,6 +28,16 @@ import { pluralize } from "@/lib/utils"
 /** An onboarding is stalled after this many days with no completed step. */
 export const STALL_AFTER_DAYS = 7
 
+/** How many curriculum days the onboarding has. agent_onboarding.current_day is a CURRICULUM day, not a calendar day: the step
+ *  writer (lib/kernel/agent-onboarding.ts computeProgress) sets it to the first of days 1–7 that still has a required step open,
+ *  and caps it at 7. The roster says "curriculum day N of 7" with this number (wave 159 round QZ, lane UD — "day 1" beside
+ *  "started Dec 21" on Dec 24 read as a calendar day); test:wave159-ud holds it equal to computeProgress's bound. */
+export const ONBOARDING_CURRICULUM_DAYS = 7
+
+/** THE certification exam's passing score. certifyAgent (app/actions/ai-agent-onboarding.ts) refuses below it and the certify door
+ *  shows it; it lives here because a "use server" file cannot export a constant, and the roster says it to the broker. */
+export const CERTIFICATION_EXAM_PASSING_SCORE = 90
+
 export interface OnboardingRosterRow {
   /** agents.id — the PK every onboarding child table points at. */
   agentId: string
@@ -47,7 +57,11 @@ export interface OnboardingRosterRow {
   finishedAt: string | null
   daysSinceLastActivity: number | null
   isStalled: boolean
-  daysSinceStart: number
+  /** Calendar days from start_date to today (onboardingCalendarDays) — null when no start date is on record. */
+  daysSinceStart: number | null
+  /** Certified, by the certify door's own rule (isAgentCertified on the agents row). null = the agents row could not be read —
+   *  never "not certified" by default. */
+  certified: boolean | null
   /** READER for onboarding_ai_chats.question (readerless-write-census) — how
    *  many setup-assistant questions this agent has asked. A stalled agent
    *  who has been asking questions is stuck, not disengaged; recruiting_manager
@@ -63,9 +77,15 @@ export interface OnboardingRoster {
   /** DERIVED — never read from status, which cannot hold 'stalled'. */
   stalledCount: number
   completedThisMonth: number
+  /** The mean of the finished rows' onboardingCalendarDays(start, finish) — the SAME count each finished row prints. */
   avgDaysToComplete: number
   avgCompletion: number
-  certifiedAgents: number
+  /** Agents certified by isAgentCertified — null when the agents rows could not be read. TOMBSTONE (wave 159 round QZ, lane UD):
+   *  this counted agents holding at least one agent_certifications 'onboarding' row, which is neither finishing nor being
+   *  certified — the certify door (app/dashboard/onboarding/admin/agents/[id]/certify-agent-card.tsx, via
+   *  getCertificationReadiness) read "already certified and active" for the same agents this card called uncertified. The
+   *  certificate count per agent survives as OnboardingRosterRow.certsEarned (the detailed table's "Certs" column). */
+  certifiedAgents: number | null
   /** Set when the anchor read (agent_onboarding) was REFUSED — the zeros beside it are then "not read", never "no agents"
    *  (wave 159 round QZ, lane R5: supabase-js resolves a refusal, and this loader used to hand it back as an empty roster). */
   readFailed?: string | null
@@ -110,29 +130,88 @@ export function isOnboardingStalled(
   return t < now.getTime() - stallAfterDays * DAY_MS
 }
 
-const shortDate = (iso: string | null | undefined): string | null => {
-  if (!iso) return null
-  const d = new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso)
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+/** The date a value names, as a UTC calendar date: a date-only value ("2026-12-21") is that date, a timestamp is its UTC date. */
+const asUtcDate = (v: string | Date | null | undefined): Date | null => {
+  if (!v) return null
+  const d = typeof v === "string" ? new Date(v.length === 10 ? `${v}T12:00:00Z` : v) : v
+  return Number.isNaN(d.getTime()) ? null : d
 }
 
-/** PURE — one roster row in words (wave 159 round QZ, lane TF): progress, and the dates that say where the agent stands — when
- *  they started, when they finished, or how long since their last step. A day-1 agent reads "just started", not "stalled". */
-export function onboardingRowDetail(row: Pick<OnboardingRosterRow, "status" | "percentComplete" | "currentDay" | "isStalled" | "daysSinceLastActivity" | "lastActivityAt" | "startedAt" | "finishedAt">): string {
+const shortDate = (iso: string | null | undefined): string | null => {
+  const d = asUtcDate(iso)
+  return d ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : null
+}
+
+/**
+ * PURE — whole calendar days from one date to another, counted on the SAME UTC calendar dates the roster prints (shortDate).
+ * null when either is missing or unreadable.
+ *
+ * ONE COUNT FOR THE CARD AND THE ROWS (wave 159 round QZ, lane UD): "Average days to finish" was
+ * Math.ceil((certified_at − start_date) / 1 day) — start_date is a date (read as midnight) and certified_at a timestamp, so
+ * Sep 20 → Nov 19 at 15:00 was 60.6 days, rounded UP to 61, while every row beside it printed two dates 60 days apart.
+ */
+export function onboardingCalendarDays(from: string | Date | null | undefined, to: string | Date | null | undefined): number | null {
+  const a = asUtcDate(from), b = asUtcDate(to)
+  if (!a || !b) return null
+  return Math.round((Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate()) - Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate())) / DAY_MS)
+}
+
+/**
+ * PURE — is this agent CERTIFIED? THE rule the certify door already reads (app/actions/ai-agent-onboarding.ts
+ * getCertificationReadiness → "already certified and active"): the agents row is active and its onboarding_status is
+ * 'completed'. Two writers make it so — certifyAgent (a broker or admin, on the agent's record, once the agent's best stored
+ * certification-exam score reaches CERTIFICATION_EXAM_PASSING_SCORE; it activates the seat) and the certification engine's
+ * completeOnboarding (lib/onboarding/certification-engine.ts, once the agent has earned every required onboarding certificate).
+ * Finishing the curriculum's steps (agent_onboarding.status 'completed') does NOT certify: that writer
+ * (lib/kernel/agent-onboarding.ts) leaves the agents row alone and marks the certification "pending_admin_certify".
+ */
+export function isAgentCertified(agent: { is_active?: boolean | null; onboarding_status?: string | null } | null | undefined): boolean {
+  return agent?.is_active === true && agent?.onboarding_status === "completed"
+}
+
+/** PURE — finished the curriculum and not yet certified: the agents the certify door is waiting on. Unknown (null) is not counted. */
+export function isAwaitingCertification(row: Pick<OnboardingRosterRow, "status" | "certified">): boolean {
+  return row.status === "completed" && row.certified === false
+}
+
+const ago = (days: number | null | undefined): string | null =>
+  days === null || days === undefined || days < 0 ? null : days === 0 ? "today" : `${pluralize(days, "day")} ago`
+
+/** PURE — one roster row in words (wave 159 round QZ, lanes TF and UD): progress, the curriculum day the agent is on, the dates
+ *  that say where they stand, and — once finished — whether they are certified, which is the step after finishing. A day-1
+ *  agent reads "just started", not "stalled"; "day N" names the CURRICULUM day, and a start date says how long ago it was. */
+export function onboardingRowDetail(
+  row: Pick<OnboardingRosterRow, "status" | "percentComplete" | "currentDay" | "isStalled" | "daysSinceLastActivity" | "lastActivityAt" | "startedAt" | "finishedAt">
+    & Partial<Pick<OnboardingRosterRow, "certified" | "daysSinceStart">>,
+): string {
   const started = shortDate(row.startedAt)
   if (row.status === "completed") {
     const finished = shortDate(row.finishedAt)
-    return [`${row.percentComplete}% complete`, finished ? `finished ${finished}` : "finished", started ? `started ${started}` : null].filter(Boolean).join(" · ")
+    const took = onboardingCalendarDays(row.startedAt, row.finishedAt)
+    return [
+      `${row.percentComplete}% complete`,
+      started ? `started ${started}` : null,
+      finished ? `finished ${finished}` : "finished",
+      took !== null && took >= 0 ? pluralize(took, "day") : null,
+      row.certified === true ? "certified" : row.certified === false ? "not certified yet" : null,
+    ].filter(Boolean).join(" · ")
   }
-  const head = `${row.percentComplete}% complete · day ${row.currentDay}`
-  if (row.status === "paused") return `${head} · paused${started ? ` · started ${started}` : ""}`
+  const day = row.currentDay >= 1 && row.currentDay <= ONBOARDING_CURRICULUM_DAYS
+    ? `curriculum day ${row.currentDay} of ${ONBOARDING_CURRICULUM_DAYS}`
+    : `curriculum day ${row.currentDay}`
+  const head = `${row.percentComplete}% complete · ${day}`
+  const tail = row.certified === true ? " · certified" : ""
+  if (row.status === "paused") return `${head} · paused${started ? ` · started ${started}` : ""}${tail}`
   if (row.isStalled) {
-    return row.daysSinceLastActivity !== null
+    return (row.daysSinceLastActivity !== null
       ? `${head} · stalled, no step in ${pluralize(row.daysSinceLastActivity, "day")}`
-      : `${head} · stalled, no step since starting${started ? ` ${started}` : ""}`
+      : `${head} · stalled, no step since starting${started ? ` ${started}` : ""}`) + tail
   }
-  if (!row.lastActivityAt) return `${head} · just started${started ? ` ${started}` : ""}`
-  return `${head} · last step ${shortDate(row.lastActivityAt) ?? "recently"}`
+  if (!row.lastActivityAt) {
+    const when = ago(row.daysSinceStart)
+    return `${head} · just started${started ? ` ${started}` : ""}${started && when ? ` (${when})` : ""}${tail}`
+  }
+  return `${head} · last step ${shortDate(row.lastActivityAt) ?? "recently"}${tail}`
 }
 
 /** PURE — the roster's one-line summary. The parts are disjoint and add up to the whole: finished + in progress (+ paused, when
@@ -167,15 +246,20 @@ export async function loadOnboardingRoster(
   const agentIds: string[] = onboardings.map((o: any) => o.agent_id).filter(Boolean)
 
   // agents.id → users row. The name/email live on users; agent_onboarding.agent_id
-  // is an agents.id, so the hop through agents.user_id is mandatory.
-  const { data: agentRows } = await db
+  // is an agents.id, so the hop through agents.user_id is mandatory. The same row carries what certification is
+  // (is_active + onboarding_status — isAgentCertified). A refused read leaves every agent's certification UNKNOWN (null),
+  // never "not certified" (CLAUDE.md §4 fail closed).
+  const { data: agentRows, error: agentRowsError } = await db
     .from("agents")
-    .select("id, user_id")
+    .select("id, user_id, is_active, onboarding_status")
     .in("id", agentIds)
+  if (agentRowsError) console.error("[onboarding-roster] agents read failed — certification shown as unknown:", agentRowsError.message)
 
   const userIdByAgentId = new Map<string, string>()
+  const certifiedByAgentId = new Map<string, boolean>()
   for (const a of agentRows ?? []) {
     if (a.user_id) userIdByAgentId.set(a.id, a.user_id)
+    certifiedByAgentId.set(a.id, isAgentCertified(a))
   }
   // agent_onboarding.user_id is a direct users FK — use it when the agents row has none.
   for (const o of onboardings as any[]) {
@@ -231,7 +315,6 @@ export async function loadOnboardingRoster(
     const userId = userIdByAgentId.get(o.agent_id) ?? null
     const user = userId ? userMap.get(userId) : null
     const lastActivityAt = latestActivity.get(o.agent_id) ?? null
-    const startDate = o.start_date ? new Date(o.start_date) : now
 
     return {
       agentId: o.agent_id,
@@ -250,14 +333,17 @@ export async function loadOnboardingRoster(
         ? Math.floor((now.getTime() - new Date(lastActivityAt).getTime()) / DAY_MS)
         : null,
       isStalled: isOnboardingStalled(o.status, lastActivityAt, now, STALL_AFTER_DAYS, o.start_date ?? null),
-      daysSinceStart: Math.ceil((now.getTime() - startDate.getTime()) / DAY_MS),
+      daysSinceStart: onboardingCalendarDays(o.start_date ?? null, now),
+      certified: agentRowsError ? null : certifiedByAgentId.get(o.agent_id) ?? false,
       assistantQuestionsAsked: questionCounts.get(o.agent_id) ?? 0,
     }
   })
 
-  const completedOnboardings = (onboardings as any[]).filter(
-    (o) => o.status === "completed" && o.start_date && o.certified_at,
-  )
+  // The days each finished agent took — the count its row prints (onboardingRowDetail), so the average cannot disagree with it.
+  const daysToFinish = (onboardings as any[])
+    .filter((o) => o.status === "completed")
+    .map((o) => onboardingCalendarDays(o.start_date ?? null, o.certified_at ?? null))
+    .filter((d): d is number => d !== null && d >= 0)
 
   return {
     agents: agents.sort((a, b) => {
@@ -271,17 +357,12 @@ export async function loadOnboardingRoster(
     completedThisMonth: (onboardings as any[]).filter(
       (o) => o.status === "completed" && o.certified_at && new Date(o.certified_at) >= startOfMonth,
     ).length,
-    avgDaysToComplete: completedOnboardings.length
-      ? Math.round(
-          completedOnboardings.reduce(
-            (sum, o) => sum + Math.ceil((new Date(o.certified_at!).getTime() - new Date(o.start_date!).getTime()) / DAY_MS),
-            0,
-          ) / completedOnboardings.length,
-        )
+    avgDaysToComplete: daysToFinish.length
+      ? Math.round(daysToFinish.reduce((sum, d) => sum + d, 0) / daysToFinish.length)
       : 0,
     avgCompletion: agents.length
       ? Math.round(agents.reduce((s, a) => s + a.percentComplete, 0) / agents.length)
       : 0,
-    certifiedAgents: agents.filter((a) => a.certsEarned > 0).length,
+    certifiedAgents: agentRowsError ? null : agents.filter((a) => a.certified === true).length,
   }
 }
