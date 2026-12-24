@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { simulateTwinScenario, promoteTwinScenarioToMission } from "@/app/actions/twin-scenario"
 import type { ScenarioProjection } from "@/lib/kernel/twin-scenario"
 import { plainLabel } from "@/app/components/layout/plain-label"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
 const PCT_LEVERS = [
   ["seller_lead_acquisition_pct", "Seller lead acquisition %"],
@@ -47,15 +48,23 @@ export function TwinScenarioPanel({ territories }: { territories: string[] }) {
     return l
   }
   const run = () => start(async () => {
-    setMsg(null)
-    const r = await simulateTwinScenario(levers())
-    if (!r.ok) { setMsg(r.error); setResult(null); return }
-    setResult({ projection: r.projection, headline: r.headline })
-    if (r.evidenceError) setMsg(`Projection shown; evidence not recorded: ${r.evidenceError}`)
+    try {
+      setMsg(null)
+      const r = await simulateTwinScenario(levers())
+      if (!r.ok) { setMsg(r.error); setResult(null); return }
+      setResult({ projection: r.projection, headline: r.headline })
+      if (r.evidenceError) setMsg(`Projection shown; evidence not recorded: ${r.evidenceError}`)
+    } catch {
+      setMsg(SERVER_UNREACHABLE_LINE)
+    }
   })
   const promote = () => start(async () => {
-    const r = await promoteTwinScenarioToMission(levers())
-    setMsg(r.ok ? `Proposed mission created (${r.state}) — it waits on the Missions card for your approval.` : r.error)
+    try {
+      const r = await promoteTwinScenarioToMission(levers())
+      setMsg(r.ok ? `Proposed mission created (${r.state}) — it waits on the Missions card for your approval.` : r.error)
+    } catch {
+      setMsg(SERVER_UNREACHABLE_LINE)
+    }
   })
 
   const p = result?.projection

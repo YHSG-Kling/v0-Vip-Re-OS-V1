@@ -302,7 +302,7 @@ export function buildFixtures(): Db {
   }
 
   // ── tasks ─────────────────────────────────────────────────────────────────────────────────────────────────────
-  const taskTitles = ["Send the inspection summary to the Morgans", "Confirm appraisal appointment", "Call back Olivia Bennett about the pre-approval", "Order the listing photos for Tidewater Drive", "Review the seller disclosure", "Follow up on the open-house sign-ins"]
+  const taskTitles = ["Send the inspection summary to the Morgans", "Order the appraisal for 157 Tidewater Drive", "Call back Olivia Bennett about the pre-approval", "Order the listing photos for Tidewater Drive", "Review the seller disclosure", "Follow up on the open-house sign-ins"]
   taskTitles.forEach((title, i) => {
     const ag = rosterAgents[i % rosterAgents.length]
     put("tasks", { id: fx("f3", i + 1), brokerage_id: TENANT, assigned_to_agent_id: ag.agentId, created_by_agent_id: ag.agentId, assignee_type: "agent", title, transaction_id: i < 3 ? fx("f2", i + 1) : null, status: i === 5 ? "completed" : "pending", priority: i < 2 ? "high" : "medium", due_date: day(i - 1), contact_id: contacts[i + 2].id, created_at: iso(-5 + i), updated_at: iso(-1) })
@@ -371,16 +371,35 @@ export function buildFixtures(): Db {
   for (let i = 0; i < 18; i++) put("newsletter_subscribers", { id: fx("fb", i + 1), brokerage_id: TENANT, agent_id: PERSONAS.agent.agentId, email: `reader${i + 1}@mail.example`, status: "subscribed", source: "portal", subscribed_at: iso(-90 + i), created_at: iso(-90 + i) })
 
   // ── coaching: playbooks cached for the stages and personas the agent's clients are in (fresh — no model call) ──
+  // One playbook PER STAGE (wave 159 round QZ, lane SA — the review, coaching: a buyer ready to offer, one touring and one searching
+  // showed identical talking points, signals and next step; a stage's cached playbook is written for that stage, and so is the
+  // live static fallback, lib/intelligence/coaching-engine.ts staticBuyerCoaching).
+  const stagePlays: Record<string, { headline: string; body: string; points: string[]; next: string; success: string; risk: string; objection: [string, string]; needs: string[]; duration: string }> = {
+    BUYER_SEARCH_CONFIGURED: { headline: "Narrow the search to what they will actually buy", body: "Trim the saved search to the homes they would tour this week, and name the one thing they will not compromise on.",
+      points: ["Which of the homes you saved would you tour this weekend?", "What is the one thing a home must have?", "Which area would you give up first if prices run high?"],
+      next: "Send three homes that fit the must-have and ask which two they want to see.", success: "They reply to listings with reasons, not just likes", risk: "Saving homes above the pre-approval",
+      objection: ["We want to keep our options open", "Keep them open by ranking them: the top three get tours, the rest wait."], needs: ["A short, realistic list"], duration: "2–6 weeks" },
+    BUYER_TOURING: { headline: "Turn showings into a short list", body: "Review the last three homes they saw, write down what they liked about each, and agree on one deal-breaker before the next tour.",
+      points: ["Which of the last three homes would you have offered on, and why?", "What would make you walk away from a house you otherwise love?", "How soon after a great showing are you ready to write?"],
+      next: "Send a two-line recap of the last showing with one question about the deal-breaker.", success: "They compare homes against each other, not against the listing photos", risk: "Touring more than six homes without ranking any",
+      objection: ["We want to see more before deciding", "Agree on what 'more' must show you that the best one so far did not."], needs: ["A ranked short list", "A clear deal-breaker"], duration: "2–4 weeks" },
+    BUYER_OFFER_ELIGIBLE: { headline: "Prepare the offer before the house appears", body: "Settle the price ceiling, the deposit and the contingencies now, so the offer goes in the same day the right home does.",
+      points: ["What is the most you would pay for the right home, all in?", "Which contingencies matter to you, and which could you waive?", "Is your pre-approval letter current for that price?"],
+      next: "Confirm the price ceiling and deposit in writing, and ask the lender to refresh the pre-approval letter.", success: "Price ceiling and deposit agreed before the next showing", risk: "The pre-approval letter is older than 60 days",
+      objection: ["We'll decide the terms when we find the house", "Deciding now is what lets the offer go in first; the terms can still move."], needs: ["Terms decided before a listing appears"], duration: "1–3 weeks" },
+  }
+  stagePlays.BUYER_SEARCHING = stagePlays.BUYER_SEARCH_CONFIGURED
   for (const stage of ["BUYER_SEARCHING", "BUYER_TOURING", "BUYER_SEARCH_CONFIGURED", "BUYER_OFFER_ELIGIBLE"]) {
+    const play = stagePlays[stage]
     put("buyer_stage_coaching", {
       id: fx("fc", 1 + ["BUYER_SEARCHING", "BUYER_TOURING", "BUYER_SEARCH_CONFIGURED", "BUYER_OFFER_ELIGIBLE"].indexOf(stage)), brokerage_id: null, persona: null, buyer_stage: stage, is_active: true, ai_generated: false, generated_by: "preview_fixture",
-      coaching_headline: stage === "BUYER_TOURING" ? "Turn showings into a short list" : stage === "BUYER_OFFER_ELIGIBLE" ? "Prepare the offer before the house appears" : "Narrow the search to what they will actually buy",
-      coaching_body: "Review the last three homes they saw, write down what they liked about each, and agree on one deal-breaker before the next tour.",
-      suggested_talking_points: ["Which of the last three homes would you have offered on, and why?", "What would make you walk away from a house you otherwise love?", "How soon after a great showing are you ready to write?"],
-      common_objections: [{ objection: "We want to see more before deciding", response: "Agree on what 'more' must show you that the best one so far did not." }],
-      next_action_prompt: "Send a two-line recap of the last showing with one question about the deal-breaker.",
-      success_signals: ["They compare homes against each other, not against the listing photos"], risk_signals: ["Touring more than six homes without ranking any"], avoid_pitfalls: ["Do not add homes above their pre-approval to 'see what is out there'"],
-      buyer_needs_now: ["A ranked short list", "A clear deal-breaker"], estimated_stage_duration: "2–4 weeks", created_at: iso(-3), updated_at: iso(-1),
+      coaching_headline: play.headline,
+      coaching_body: play.body,
+      suggested_talking_points: play.points,
+      common_objections: [{ objection: play.objection[0], response: play.objection[1] }],
+      next_action_prompt: play.next,
+      success_signals: [play.success], risk_signals: [play.risk], avoid_pitfalls: ["Do not add homes above their pre-approval to 'see what is out there'"],
+      buyer_needs_now: play.needs, estimated_stage_duration: play.duration, created_at: iso(-3), updated_at: iso(-1),
     })
   }
   put("seller_stage_coaching", {
@@ -487,7 +506,13 @@ export function buildFixtures(): Db {
       put("brokerage_earnings", { id: fx("e5", i + 1), brokerage_id: TENANT, period_type, period_label, gross_commission_income: f.gci, agent_splits_paid: f.splits, brokerage_net: f.net, transaction_count: f.txCount, active_agent_count: f.agentCount, computed_at: iso(-0.5) }))
     put("brokerage_p_l", { id: fx("e5", 10), brokerage_id: TENANT, period_label: monthLabel, gross_commission_income: mtd.gci, agent_splits_paid: mtd.splits, net_profit: mtd.net, profit_margin_pct: mtd.gci > 0 ? Math.round((mtd.net / mtd.gci) * 1000) / 10 : null, marketing_expenses: null, office_expenses: null, operating_expenses: null, tech_expenses: null, notes: null, computed_at: iso(-0.5) })
   }
-  put("proactive_interventions", { id: fx("fd", 20), brokerage_id: TENANT, transaction_id: fx("f2", 2), issue_detected: "Appraisal is not ordered and the financing deadline is in 9 days.", ai_recommendation: "Ask the lender to confirm the appraisal order today.", client_impacted: String((db.transactions ?? [])[1]?.client_name ?? ""), severity: "high", resolved: false, created_at: iso(-1) })
+  // The open deal-health finding on 157 Tidewater Drive states the deal's OWN close date (wave 159 round QZ, lane SA — the review,
+  // agent home: "Soonest expected closing … 4 days" beside "the financing deadline is in 9 days", a financing deadline after the
+  // closing). A live finding is derived from the deal's dates; this row's canned "in 9 days" was derived from nothing, and the
+  // task on the same deal said "Confirm appraisal appointment" for an appraisal the finding says was never ordered.
+  const appraisalDeal = (db.transactions ?? [])[1]
+  const appraisalClose = appraisalDeal?.estimated_close_date ? new Date(`${String(appraisalDeal.estimated_close_date)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : null
+  put("proactive_interventions", { id: fx("fd", 20), brokerage_id: TENANT, transaction_id: fx("f2", 2), issue_detected: appraisalClose ? `Appraisal is not ordered, and the deal is set to close ${appraisalClose}.` : "Appraisal is not ordered.", ai_recommendation: "Ask the lender to confirm the appraisal order today.", client_impacted: String((db.transactions ?? [])[1]?.client_name ?? ""), severity: "high", resolved: false, created_at: iso(-1) })
 
   // ══ wave 159 round QZ (lane FX): the rows four "data" captures were missing ════════════════════════════════════════════
   // Ads, the lender and title portals, Jordan's communications and the owner's intelligence page rendered like the EMPTY

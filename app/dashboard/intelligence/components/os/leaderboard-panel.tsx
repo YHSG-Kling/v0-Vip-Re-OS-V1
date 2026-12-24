@@ -14,6 +14,7 @@ import Link from "next/link"
 // for TrendingUp to point up or down at.
 import { Trophy, Medal, Award, ArrowRight } from "lucide-react"
 import { METRIC_LABEL, type LeaderboardMetric } from "@/lib/gamification/leaderboard-vocabulary"
+import { tierChipLabel } from "@/lib/gamification/tiers"
 
 interface LeaderboardEntry {
   rank: number
@@ -112,9 +113,12 @@ export function LeaderboardPanel({
                   {entry.agentName}
                   {entry.isCurrentUser && <span className="ml-1 text-xs text-primary">(You)</span>}
                 </span>
-                <Badge className={`text-xs ${getTierColor(entry.tier)}`}>
-                  {entry.tier}
-                </Badge>
+                {/* The ladder's floor is no chip (tierChipLabel — lane SA: the month's #1 read "Unranked"). */}
+                {tierChipLabel(entry.tier) && (
+                  <Badge className={`w-fit text-xs ${getTierColor(entry.tier)}`}>
+                    {tierChipLabel(entry.tier)}
+                  </Badge>
+                )}
               </div>
             </div>
             <div className="text-right">
@@ -146,9 +150,11 @@ export function LeaderboardPanel({
                   <span className="text-sm font-medium">
                     {currentUserRank.agentName} <span className="text-xs text-primary">(You)</span>
                   </span>
-                  <Badge className={`text-xs ${getTierColor(currentUserRank.tier)}`}>
-                    {currentUserRank.tier}
-                  </Badge>
+                  {tierChipLabel(currentUserRank.tier) && (
+                    <Badge className={`w-fit text-xs ${getTierColor(currentUserRank.tier)}`}>
+                      {tierChipLabel(currentUserRank.tier)}
+                    </Badge>
+                  )}
                 </div>
               </div>
               <span className="font-semibold">

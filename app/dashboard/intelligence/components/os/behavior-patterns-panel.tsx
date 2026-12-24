@@ -9,7 +9,6 @@ import {
   Eye,
   ArrowRight,
   Target,
-  Clock,
   CheckCircle2,
   X,
 } from "lucide-react"
@@ -28,6 +27,7 @@ interface Pattern {
   status: "active" | "acknowledged" | "dismissed"
   recommendedAction: string
   predictedEvent?: string
+  predictionLabel?: string | null
   predictedWithinDays?: number
   probability?: number
 }
@@ -121,8 +121,8 @@ export function BehaviorPatternsPanel({
                 className="rounded-lg border p-3 space-y-2"
               >
                 <div className="flex items-start justify-between">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-sm">{pattern.patternName}</span>
                       <Badge className={`text-xs ${getConfidenceColor(pattern.confidence)}`}>
                         {Math.round(pattern.confidence * 100)}%
@@ -138,16 +138,15 @@ export function BehaviorPatternsPanel({
                   </div>
                 </div>
 
-                {pattern.predictedEvent && (
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Target className="h-3 w-3" />
-                    <span>{pattern.predictedEvent}</span>
-                    {pattern.predictedWithinDays && (
-                      <>
-                        <Clock className="h-3 w-3 ml-2" />
-                        <span>within {pattern.predictedWithinDays}d</span>
-                      </>
-                    )}
+                {/* The prediction in WORDS (lane SA — the review: "offer_imminent", "financing_risk" printed as written in the
+                    table). predictedEvent is the internal key and is never shown; without a label the card says only when. */}
+                {pattern.predictedEvent && (pattern.predictionLabel || pattern.predictedWithinDays) && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    <Target className="h-3 w-3 shrink-0" />
+                    <span>
+                      {pattern.predictionLabel ? pattern.predictionLabel : "Expected"}
+                      {pattern.predictedWithinDays ? ` within ${pattern.predictedWithinDays} ${pattern.predictedWithinDays === 1 ? "day" : "days"}` : ""}
+                    </span>
                   </div>
                 )}
 
@@ -155,7 +154,8 @@ export function BehaviorPatternsPanel({
                   {pattern.recommendedAction}
                 </p>
 
-                <div className="flex items-center gap-2">
+                {/* The three actions wrap inside the card instead of pushing "Investigate" past its edge (the review, 1440). */}
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="outline"
                     size="sm"

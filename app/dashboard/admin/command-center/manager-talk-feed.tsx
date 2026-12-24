@@ -27,6 +27,7 @@ import {
 } from "@/app/actions/document-kernel-review"
 import { ManagerChip, relTime } from "@/app/components/shared/ManagerChip"
 import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
 // Coordination-kind visual vocabulary so the feed reads as a negotiation, not a log.
 const KIND_STYLE: Record<
@@ -66,6 +67,8 @@ function ProposalActions({
         const r = await fn()
         if (r.ok) onResolved(line.id, r.message ?? "resolved")
         else setError(r.blockers?.length ? `Blocked: ${r.blockers.join("; ")}` : r.error ?? "Failed")
+      } catch {
+        setError(SERVER_UNREACHABLE_LINE)
       } finally {
         setBusy(null)
       }
