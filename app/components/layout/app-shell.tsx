@@ -17,7 +17,7 @@ import { ShellProvider, useShell } from './shell-context'
 import { UnifiedInboxSlideOut } from './unified-inbox-slideout'
 import { ImpersonationBanner } from './impersonation-banner'
 import { TosReacceptanceBanner } from './tos-reacceptance-banner'
-import { FloatingVoiceFAB } from './floating-voice-fab'
+// (the floating mic's import stood here — it is the header's now: header.tsx mounts FloatingVoiceFAB; see the overlay block)
 import { VoiceAssistantOverlay } from '@/app/components/features/agent-assistant/voice-assistant-overlay'
 import type { BadgeCounts } from '@/app/types/navigation'
 import type { NavigationConfig } from '@/app/types/navigation'
@@ -341,9 +341,9 @@ export function AppShell({ children }: AppShellProps) {
             doesn't want to see/hear their own clone (uncanny valley); customers
             see it in their portal via PortalChatLauncher. */}
 
-        {/* Premium voice tier — the ElevenLabs Conversational AI mic + overlay,
-            access-gated (getVoiceAssistantAccess); shows only when voice is enabled. */}
-        {showAIAssistant && <FloatingVoiceFAB />}
+        {/* Premium voice tier — the ElevenLabs Conversational AI overlay, access-gated (getVoiceAssistantAccess); shows only
+            when voice is enabled. TOMBSTONE (wave 159 round QZ, lane SE): the floating mic mounted here below lg is gone — it sat
+            on page cards wherever a page scrolled. Survivor: the header's mic at every width (header.tsx, voiceLauncher). */}
         {showAIAssistant && <VoiceAssistantOverlay />}
       </div>
     </ShellProvider>

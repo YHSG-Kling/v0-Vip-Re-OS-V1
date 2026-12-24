@@ -154,17 +154,6 @@ export default async function TeamSitePage({ params }: PageProps) {
         </section>
       )}
 
-      {/* LIVE AI — the team site answers questions through the brokerage's
-          assistant (teams ride the brokerage's widget + identity) */}
-      {(b as any)?.slug && (b as any)?.widget_enabled !== false && (
-        <SiteChatLauncher
-          brokerageSlug={(b as any).slug}
-          accentColor={primary}
-          assistantLabel={teamAssistantName}
-          widgetQuery={`team=${t.public_slug}`}
-        />
-      )}
-
       <footer className="border-t">
         <div className="container mx-auto px-6 py-10 text-sm text-muted-foreground space-y-1">
           <div className="font-medium text-foreground">{t.name}{b?.name ? ` · ${b.name}` : ""}</div>
@@ -175,6 +164,18 @@ export default async function TeamSitePage({ params }: PageProps) {
           <div>If your home is currently listed with another broker, this is not a solicitation. Information deemed reliable but not guaranteed.</div>
         </div>
       </footer>
+
+      {/* LIVE AI — the team site answers questions through the brokerage's
+          assistant (teams ride the brokerage's widget + identity). Mounted LAST: the launcher's own clearance block is then the
+          page's bottom margin, so the footer scrolls clear of the bubble (wave 159 round QZ, lane SE). */}
+      {(b as any)?.slug && (b as any)?.widget_enabled !== false && (
+        <SiteChatLauncher
+          brokerageSlug={(b as any).slug}
+          accentColor={primary}
+          assistantLabel={teamAssistantName}
+          widgetQuery={`team=${t.public_slug}`}
+        />
+      )}
     </div>
   )
 }

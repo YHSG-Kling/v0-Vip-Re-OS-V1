@@ -595,8 +595,13 @@ async function main() {
     const forged = await open(SIM, { lp: "harbor-launch" })
     check("I8 NEGATIVE — ?lp= naming ANOTHER listing's page shows nothing of it", !!forged.text && !forged.text.includes("Sunrise on the water") && forged.views.length === 0, forged.threw)
     const plain = await open(ACT)
-    check("I9 CONTROL — the id page of a public listing keeps its own content (street, price, both forms) and shows no landing block",
-      ["12 Marsh Hawk Lane", "$389,000", "Request More Information", "Schedule a Showing", "Property Details"].every((t) => plain.text.includes(t)) && !/data-landing-content/.test(plain.html), plain.threw || plain.text.slice(0, 200))
+    // Wave 159 round QZ (lane SE): the two forms are ONE contact card — "Request a showing" or "Ask a question", one form and
+    // one consent block on the page at a time (was: a "Request More Information" section and a "Schedule a Showing" card, each
+    // with the whole consent wall). Both requests are still offered; the page carries exactly one consent component.
+    const consentBlocks = (plain.html.match(/data-consent-component=/g) ?? []).length
+    check("I9 CONTROL — the id page of a public listing keeps its own content (street, price, both requests: a showing and a question) with ONE consent block, and shows no landing block",
+      ["12 Marsh Hawk Lane", "$389,000", "Request a showing", "Ask a question", "Property Details"].every((t) => plain.text.includes(t)) && consentBlocks === 1 && !/data-landing-content/.test(plain.html),
+      plain.threw || { consentBlocks, text: plain.text.slice(0, 200) })
     const soon = await open(SOON)
     check("I10 a Coming Soon listing gets none of the merged extras (no payment card, no similar homes), and its JSON-LD names no withheld street",
       !!soon.text && !/Similar Listings Nearby/.test(soon.text) && !/monthly payment/i.test(soon.text) && !soon.html.includes("1 Secret Street") && !JSON.stringify(soon.meta).includes("1 Secret Street"), soon.threw || soon.text.match(/.{0,40}Secret.{0,40}/)?.[0])

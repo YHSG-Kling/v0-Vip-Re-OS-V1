@@ -130,17 +130,17 @@ function Profile() {
       <div className="max-w-5xl mx-auto px-6 py-8 flex flex-col sm:flex-row gap-6 items-start"><div><h1 className="text-2xl font-bold">{y9.agentName}</h1><p className="text-sm text-gray-600">{y9.tenantBrand}</p></div></div>
     </header>
     <main className="max-w-5xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-3 gap-6">
-      <div className="md:col-span-2 space-y-6"><Filler /></div>
-      <aside className="space-y-4">
-        <Card style={{ borderTopColor: y9.accent, borderTopWidth: 3 }}><CardContent className="p-5">
-          <h3 className="text-base font-semibold mb-1">Get in touch with Robin</h3>
-          <p className="text-xs text-gray-600 mb-4">Drop your details and Robin will reach out within 24 hours.</p>
+      <aside className="space-y-4 md:col-start-3 md:row-start-1"><Card><CardContent className="p-4 text-xs text-gray-600">Brokerage (sample)</CardContent></Card></aside>
+      <div className="md:col-span-2 md:col-start-1 md:row-start-1 space-y-6"><Filler />
+        <Card id="contact" style={{ borderTopColor: y9.accent, borderTopWidth: 3 }}><CardContent className="p-5 sm:p-6">
+          <h2 className="text-lg font-semibold mb-1">Get in touch with Robin</h2>
+          <p className="text-sm text-gray-600 mb-4">Tell Robin a little about what you&apos;re looking for, and Robin will reply by email or phone.</p>
           <ProfileLeadCaptureForm agentId="agent-sample" agentUserId="user-sample" brokerageId="brokerage-sample" agentName={y9.agentName} brand={y9.accent} consentBrandName={y9.tenantBrand} />
         </CardContent></Card>
-      </aside>
+      </div>
     </main>
-    <SiteChatLauncher brokerageSlug="harbor-realty-fake" accentColor={y9.accent} assistantLabel="Harbor assistant (fake)" widgetQuery="agent=robin-example-fake" />
     <footer className="border-t bg-white"><div className="max-w-5xl mx-auto px-6 py-4 text-xs text-gray-600 text-center">Equal Housing Opportunity. Real estate services provided by {y9.tenantBrand}.</div></footer>
+    <SiteChatLauncher brokerageSlug="harbor-realty-fake" accentColor={y9.accent} assistantLabel="Harbor assistant (fake)" widgetQuery="agent=robin-example-fake" />
     <SiteConsentBanner />
   </div>)
 }
@@ -263,8 +263,11 @@ async function main() {
     RETIRED_NAMES.every((n) => retiredNamesIn(`Sold by ${n} last spring.`).length === 1) && retiredNamesIn(`Sold by ${TENANT_BRAND} last spring.`).length === 0)
   // drift control: the profile replica's layout classes are still the real page's
   const pageSrc = existsSync(join(ROOT, "app/p/[agentSlug]/page.tsx")) ? stripComments(readFileSync(join(ROOT, "app/p/[agentSlug]/page.tsx"), "utf8")) : ""
-  const LAYOUT = ["max-w-5xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-3 gap-6", "md:col-span-2 space-y-6", '<aside className="space-y-4">', "<SiteChatLauncher", "<ProfileLeadCaptureForm"]
-  check("the profile replica's layout classes are the real /p page's (app/p/[agentSlug]/page.tsx still carries each one)", LAYOUT.every((c) => pageSrc.includes(c)), LAYOUT.filter((c) => !pageSrc.includes(c)))
+  // Wave 159 round QZ (lane SE): the form moved to the wide column and the launcher to the very end (after the footer).
+  const LAYOUT = ["max-w-5xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-3 gap-6", "md:col-span-2 md:col-start-1 md:row-start-1 space-y-6", '<aside className="space-y-4 md:col-start-3 md:row-start-1"', "<SiteChatLauncher", "<ProfileLeadCaptureForm"]
+  const order = ["<ProfileLeadCaptureForm", "</footer>", "<SiteChatLauncher"].map((t) => pageSrc.indexOf(t))
+  check("the profile replica's layout classes are the real /p page's (app/p/[agentSlug]/page.tsx still carries each one, and mounts the launcher after the footer as the replica does)",
+    LAYOUT.every((c) => pageSrc.includes(c)) && order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), { missing: LAYOUT.filter((c) => !pageSrc.includes(c)), order })
 
   const cc = await import(pathToFileURL(join(ROOT, "lib/kernel/compliance/consent-component.ts")).href)
   const PLATFORM: string = cc.PLATFORM_CONTROLLER_NAME ?? "VIPAgents.ai"

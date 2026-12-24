@@ -218,7 +218,9 @@ export const CAPTURE_SURFACES: readonly CaptureSurfaceRow[] = [
   { key: "listing_info_request", label: "Public listing 'Request More Information' form", category: "website",
     files: ["app/listings/[listingId]/public-info-form.tsx"],
     collects: "name, email, phone, message", purpose: "answer a question about the listing; optional marketing",
-    noticeLink: C15_NOTICE, noticeFiles: ["app/listings/[listingId]/public-info-form.tsx"], consentControls: C15_CONTROLS,
+    // Wave 159 round QZ (lane SE): the form's own second notice link is gone — ConsentBoxes renders the notice link (C15_NOTICE),
+    // as on the showing request beside it, and every C15 row is verified to render <ConsentBoxes.
+    noticeLink: C15_NOTICE, consentControls: C15_CONTROLS,
     versionLocaleTenant: C15_VERSION("listing_inquiry") + "; the tenant is the LISTING row's, read on the server for a publicly visible listing (submitListingInquiry) — never the body's",
     optOut: C15_OPT_OUT, evidence: C15_EVIDENCE + "; the listing_inquiries row is written on the server, pinned to the listing's brokerage_id and linked to the contact (metadata.contact_id)",
     retention: RETENTION_DSAR, dncTcpa: C15_DNC, manager: "listing_concierge",

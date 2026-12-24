@@ -9,6 +9,7 @@ import { Loader2, CheckCircle } from "lucide-react"
 import { getListingConsentBrand, submitShowingRequest, trackCtaClick } from "@/app/actions/listing-landing"
 // C15 (wave 148, lane 148B): the ONE consent component — this form no longer renders its own consent checkbox.
 import { ConsentBoxes, useConsentBoxes } from "@/app/components/forms/ConsentBoxes"
+import { PublicInfoForm } from "./public-info-form"
 
 interface Props {
   listingId: string
@@ -16,12 +17,61 @@ interface Props {
   sessionToken?: string
 }
 
-/** The page's "Schedule Showing" link: counts the click on this visit (trackCtaClick) and scrolls to the form. */
+/** The page's "Request a showing" link: counts the click on this visit (trackCtaClick) and scrolls to the form. One verb on the
+ *  page (§6, wave 159 round QZ lane SE): the link, the card's switch and the submit button all say "Request a showing" — the
+ *  portal's verb too (app/components/features/portal/portal-facts.ts SHOWING_REQUEST_VERB) — not "Schedule Showing" and
+ *  "Request Showing". */
 export function ScheduleShowingAnchor({ listingId, sessionToken }: { listingId: string; sessionToken: string }) {
   return (
     <Button asChild size="sm" className="bg-blue-600 hover:bg-blue-700 text-white text-xs px-3">
-      <a href="#schedule" onClick={() => { void trackCtaClick(listingId, sessionToken) }}>Schedule Showing</a>
+      <a href="#schedule" onClick={() => { void trackCtaClick(listingId, sessionToken) }}>Request a showing</a>
     </Button>
+  )
+}
+
+type ContactRequest = "showing" | "question"
+
+/**
+ * WAVE 159 ROUND QZ (lane SE): THE LISTING'S ONE CONTACT CARD. The page carried two competing forms — "Request More Information"
+ * in the main column and "Schedule a Showing" beside it — each with the WHOLE consent block, so a phone scrolled through two
+ * walls of the same legal text. Now one card asks which request this is and shows THAT form: the showing request (door
+ * `showing_request`, this file) or the question (door `listing_inquiry`, ./public-info-form.tsx). Each form is unchanged —
+ * its fields, its server door, its consent wording and what it records — only one is on the page at a time.
+ */
+export function ListingContactCard({ listingId, sessionToken, agentName }: Props & { sessionToken: string; agentName?: string | null }) {
+  const [request, setRequest] = useState<ContactRequest>("showing")
+  const options: Array<{ key: ContactRequest; label: string }> = [
+    { key: "showing", label: "Request a showing" },
+    { key: "question", label: "Ask a question" },
+  ]
+  return (
+    <div className="space-y-4" data-listing-contact={request}>
+      <div>
+        <h2 className="text-base font-semibold text-blue-900">Interested in this home?</h2>
+        <p className="text-xs text-blue-800 mt-0.5">
+          Book a private tour, or ask {agentName ? agentName : "the listing agent"} anything about it.
+        </p>
+      </div>
+      <div role="group" aria-label="What would you like to do?" className="grid grid-cols-2 gap-1 rounded-lg bg-white p-1 ring-1 ring-blue-200">
+        {options.map((o) => (
+          <button
+            key={o.key}
+            type="button"
+            aria-pressed={request === o.key}
+            onClick={() => setRequest(o.key)}
+            className={`min-h-9 rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+              request === o.key ? "bg-blue-600 text-white" : "text-blue-900 hover:bg-blue-50"}`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      {request === "showing" ? (
+        <PublicShowingForm listingId={listingId} sessionToken={sessionToken} />
+      ) : (
+        <PublicInfoForm listingId={listingId} />
+      )}
+    </div>
   )
 }
 
@@ -229,7 +279,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
             Submitting…
           </>
         ) : (
-          "Request Showing"
+          "Request a showing"
         )}
       </Button>
     </form>

@@ -25,12 +25,14 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { siteUrl } from "@/lib/platform/site-url"
 import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
 import { serializeJsonLd } from "@/lib/geo/video-landing"
-import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
+import { OpenSiteChatButton, SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
 import { LandingVideo } from "@/app/components/public-site/LandingVideo"
 import { pickSiteHeroVideo } from "@/lib/video/public-video"
 import { tenantLandingPagePath, tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { resolveArchivedSiteSuccessor } from "@/lib/tenant-site/successor"
-import { tenantPageMetadata } from "@/lib/platform/product-brand"
+import { tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
+import { HomeCover } from "@/app/components/portal/HomeCover"
+import { formatCalendarDateLong, formatTimeRange12 } from "@/lib/format/dates"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 300
@@ -116,6 +118,9 @@ async function loadSite(slug: string, officeCode: string | null = null) {
   // less the valuation, which has its own block above the list. A generic_form is a contact form, not a guide.
   const guideTypes: readonly string[] = ASSET_PROMISING_MAGNET_TYPES.filter((t) => t !== "home_valuation")
   const guides = magnetRows.filter((m) => guideTypes.includes(m.magnet_type)).slice(0, 4)
+  // The site's CONTACT form (wave 159 round QZ, lane SE): an active generic_form is the tenant's own "tell us what you need"
+  // door — the empty storefront's next step opens it before anything else.
+  const contactForm = magnetRows.find((m) => m.magnet_type === "generic_form") ?? null
   const valuationMagnet = magnetRows.find((m) => String(m.magnet_type ?? "").toLowerCase().includes("valuation") || String(m.magnet_type ?? "").toLowerCase().includes("home_value")) ?? null
   // D-ID Express v4 live agent AS AN OPTION on the public website (owner
   // ruling, wave 58) — resolves an active, tenant-configured embed rather
@@ -127,7 +132,7 @@ async function loadSite(slug: string, officeCode: string | null = null) {
   // rail's own published rows, re-classified so a client video never reaches the storefront).
   // Null = no slot rendered: a tenant with no approved public reel gets no empty box.
   const heroVideo = await pickSiteHeroVideo(svc, b.id).catch(() => null)
-  return { b, office, assistantName: (identity as any)?.assistant_name ?? null, listings: listings ?? [], agents: agents ?? [], posts: posts ?? [], guides, openHouses: openHouses ?? [], events: (eventsError ? [] : events ?? []) as Array<{ id: string; title: string | null; event_type: string | null; event_date: string | null; start_time: string | null; property_address: string | null }>, valuationMagnet, livePublicId: liveEmbed?.publicId ?? null, heroVideo }
+  return { b, office, assistantName: (identity as any)?.assistant_name ?? null, listings: listings ?? [], agents: agents ?? [], posts: posts ?? [], guides, contactForm, openHouses: openHouses ?? [], events: (eventsError ? [] : events ?? []) as Array<{ id: string; title: string | null; event_type: string | null; event_date: string | null; start_time: string | null; property_address: string | null }>, valuationMagnet, livePublicId: liveEmbed?.publicId ?? null, heroVideo }
 }
 
 export async function generateMetadata({ params, searchParams }: PageProps) {
@@ -153,8 +158,13 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
     notFound()
   }
   if ("officeMissing" in data) notFound()
-  const { b, office, assistantName, listings, agents, posts, guides, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
+  const { b, office, assistantName, listings, agents, posts, guides, contactForm, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
   const primary = /^#[0-9a-fA-F]{6}$/.test(b.primary_color ?? "") ? (b.primary_color as string) : "#0F172A"
+  // The tenant's mark on a listing with no photo (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
+  const mark = tenantMarkFrom({ displayName: b.name, visual: { logoUrl: b.logo_url, primaryColor: primary } })
+  const chatOn = b.widget_enabled !== false
+  const place = [b.city, b.state].filter(Boolean).join(", ")
+  const about = (b.about_text ?? b.bio_text ?? "").trim()
   const base = siteUrl()
   const pageUrl = `${base}/site/${b.slug}`
 
@@ -182,10 +192,19 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
           )}
           <h1 className="text-4xl md:text-6xl font-black tracking-tight text-balance">{b.name}</h1>
           {office && <p className="mt-3 text-xl md:text-2xl font-semibold text-white/90">{office.name}</p>}
-          {(b.about_text ?? b.bio_text) && (
-            <p className="mt-6 max-w-2xl text-lg text-white/85 leading-relaxed">{(b.about_text ?? b.bio_text ?? "").slice(0, 300)}</p>
-          )}
+          {/* The tenant's own words when it wrote some; else one honest line from the place it entered — never an invented
+              tagline (wave 159 round QZ, lane SE: the hero was a name, a phone and an email with nothing to do). */}
+          {about ? (
+            <p className="mt-6 max-w-2xl text-lg text-white/85 leading-relaxed">{about.slice(0, 300)}</p>
+          ) : place ? (
+            <p className="mt-6 max-w-2xl text-lg text-white/85 leading-relaxed" data-site-place-line="">Buying, selling or just starting to look in {place}? Start here.</p>
+          ) : null}
           <div className="mt-8 flex flex-wrap gap-3 text-sm font-semibold">
+            {listings.length > 0 && (
+              <a href="#listings" className="rounded-full bg-white px-5 py-2.5 hover:opacity-90" style={{ color: primary }} data-site-primary-action="">
+                Browse homes
+              </a>
+            )}
             {b.phone && <a href={`tel:${b.phone}`} className="rounded-full bg-white/15 px-5 py-2.5 hover:bg-white/25">{b.phone}</a>}
             {b.email && <a href={`mailto:${b.email}`} className="rounded-full bg-white/15 px-5 py-2.5 hover:bg-white/25">{b.email}</a>}
             {b.recruiting_pitch && (
@@ -221,19 +240,22 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
         </section>
       )}
 
-      {/* FEATURED LISTINGS — live inventory, each a lead-capture page */}
-      {listings.length > 0 && (
-        <section className="container mx-auto px-6 py-16">
+      {/* FEATURED LISTINGS — live inventory, each a lead-capture page. A listing with no photo yet gets the titled cover (the
+          address over the tenant's color, with its mark) and says "Photos coming soon" — never a blank grey box. */}
+      {listings.length > 0 ? (
+        <section id="listings" className="container mx-auto scroll-mt-6 px-6 py-16">
           <h2 className="text-2xl font-bold mb-8">Featured listings</h2>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {listings.map((l: any) => (
               <Link key={l.id} href={`/listings/${l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow">
-                <div className="aspect-[4/3] bg-muted overflow-hidden">
-                  {l.primary_photo_url && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={l.primary_photo_url} alt={l.address ?? "Listing"} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                  )}
-                </div>
+                <HomeCover
+                  photoUrl={l.primary_photo_url}
+                  title={l.address ?? "Home for sale"}
+                  subtitle={[l.city, l.state].filter(Boolean).join(", ") || null}
+                  brand={mark}
+                  note="Photos coming soon"
+                  className="aspect-[4/3]"
+                />
                 <div className="p-4">
                   <div className="text-lg font-bold" style={{ color: primary }}>{money(l.list_price)}</div>
                   <div className="font-medium">{l.address}</div>
@@ -244,6 +266,30 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
                 </div>
               </Link>
             ))}
+          </div>
+        </section>
+      ) : (
+        /* NOTHING LISTED (wave 159 round QZ, lane SE): the page was a name and a legal footer. It says so, and gives the next
+           step this tenant actually has — its contact form, else its assistant — plus any phone and email on file. */
+        <section className="container mx-auto px-6 py-16" aria-labelledby="site-empty-title" data-site-empty="">
+          <div className="mx-auto max-w-2xl rounded-2xl border bg-muted/30 px-6 py-10 text-center">
+            <h2 id="site-empty-title" className="text-2xl font-bold">No homes listed right now</h2>
+            <p className="mt-3 text-muted-foreground leading-relaxed">
+              New listings appear here as soon as they go live. In the meantime, tell us what you&apos;re looking for and we&apos;ll get back to you.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm font-semibold">
+              {contactForm ? (
+                <a href={tenantLandingPagePath(b.slug, contactForm.slug)} className="rounded-full px-5 py-2.5 text-white hover:opacity-90" style={{ backgroundColor: primary }}>
+                  Tell us what you&apos;re looking for
+                </a>
+              ) : chatOn ? (
+                <OpenSiteChatButton className="rounded-full px-5 py-2.5 text-white hover:opacity-90" accentColor={primary}>
+                  Tell us what you&apos;re looking for
+                </OpenSiteChatButton>
+              ) : null}
+              {b.phone && <a href={`tel:${b.phone}`} className="rounded-full border px-5 py-2.5 hover:bg-muted">Call {b.phone}</a>}
+              {b.email && <a href={`mailto:${b.email}`} className="rounded-full border px-5 py-2.5 hover:bg-muted">Email {b.email}</a>}
+            </div>
           </div>
         </section>
       )}
@@ -257,7 +303,7 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
               <a key={o.id} href={`/listings/${o.id}`} className="rounded-lg border p-5 hover:bg-muted/40">
                 <p className="text-sm font-semibold">{o.address}{o.city ? `, ${o.city}` : ""}</p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {o.open_house_event_date ? new Date(o.open_house_event_date).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }) : ""}
+                  {o.open_house_event_date ? formatCalendarDateLong(String(o.open_house_event_date)) : ""}
                   {o.list_price ? ` · $${Number(o.list_price).toLocaleString("en-US")}` : ""}
                 </p>
                 <p className="mt-2 text-xs font-medium text-primary">See the home →</p>
@@ -276,8 +322,8 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
               <Link key={e.id} href={`${tenantWebsitePath(b.slug)}/events/${e.id}`} className="rounded-lg border p-5 hover:bg-muted/40">
                 <p className="text-sm font-semibold">{e.title ?? (e.event_type ?? "Event").replace(/_/g, " ")}</p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {e.event_date ? new Date(`${e.event_date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }) : ""}
-                  {e.start_time ? ` · ${String(e.start_time).slice(0, 5)}` : ""}
+                  {e.event_date ? formatCalendarDateLong(e.event_date) : ""}
+                  {e.start_time ? ` · ${formatTimeRange12(e.start_time, null)}` : ""}
                   {e.property_address ? ` · ${e.property_address}` : ""}
                 </p>
                 <p className="mt-2 text-xs font-medium text-primary">Register →</p>
@@ -338,8 +384,8 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={a.photo_url} alt={name} className="mx-auto w-24 h-24 rounded-full object-cover border-2 group-hover:scale-105 transition-transform" style={{ borderColor: primary }} />
                     ) : (
-                      <div className="mx-auto w-24 h-24 rounded-full flex items-center justify-center text-2xl font-bold text-white" style={{ backgroundColor: primary }}>
-                        {name[0]}
+                      <div className="mx-auto w-24 h-24 rounded-full flex items-center justify-center text-2xl font-bold text-white" style={{ backgroundColor: primary }} aria-hidden="true" data-agent-initials="">
+                        {tenantInitials(name) || name[0]}
                       </div>
                     )}
                     <div className="mt-3 font-medium text-sm">{name}</div>
@@ -367,12 +413,6 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
         </section>
       )}
 
-      {/* LIVE AI — the site ANSWERS questions (the tenant's own assistant,
-          same inventory-aware gated chat that answers their phone) */}
-      {b.widget_enabled !== false && (
-        <SiteChatLauncher brokerageSlug={b.slug} accentColor={primary} assistantLabel={assistantName} livePublicId={livePublicId} />
-      )}
-
       {/* COMPLIANCE FOOTER */}
       <footer className="border-t">
         <div className="container mx-auto px-6 py-10 text-sm text-muted-foreground space-y-1">
@@ -397,6 +437,13 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
           </div>
         </div>
       </footer>
+
+      {/* LIVE AI — the site ANSWERS questions (the tenant's own assistant,
+          same inventory-aware gated chat that answers their phone). Mounted LAST: its clearance block is the page's bottom
+          margin, so the footer's links scroll clear of the bubble (wave 159 round QZ, lane SE). */}
+      {chatOn && (
+        <SiteChatLauncher brokerageSlug={b.slug} accentColor={primary} assistantLabel={assistantName} livePublicId={livePublicId} />
+      )}
     </div>
   )
 }
