@@ -39,6 +39,17 @@ export const revalidate = 300
 
 interface PageProps { params: Promise<{ slug: string }>; searchParams?: Promise<{ office?: string | string[] }> }
 
+/** The most active-listing rows the roster counts read; a brokerage with more gets no per-agent count rather than a short one. */
+const ACTIVE_COUNT_READ_CAP = 2000
+
+/** Columns for the roster grid at md and up (wave 159 round QZ, lane UG): four across, unless that leaves ONE tile alone on the
+ *  last row ("6+1" put Darius Kemp on a row of his own at 1280 and 1440) — then three, or five when three would too. Literal
+ *  class names, so the stylesheet carries every one. (Not exported: a page file exports only what Next.js reads.) */
+function rosterGridColumns(n: number): "md:grid-cols-3" | "md:grid-cols-4" | "md:grid-cols-5" {
+  if (n <= 4 || n % 4 !== 1) return "md:grid-cols-4"
+  return n % 3 !== 1 ? "md:grid-cols-3" : "md:grid-cols-5"
+}
+
 /** THE OFFICE PAGE (wave 159 round QZ, lane QC2 — QZ08; owner: "each branch location too"): `/site/<slug>?office=<office_code>`
  *  is the SAME storefront narrowed to one active office of THIS brokerage — its name in the hero, its agents in the roster
  *  (lib/kernel/tenant-creation.ts buildPresenceBoard prints this address for each office). An unknown or inactive code is a
@@ -73,14 +84,14 @@ async function loadSite(slug: string, officeCode: string | null = null) {
   const { data: identity } = await svc.from("ai_identity_profiles")
     .select("assistant_name").eq("scope_id", b.id).eq("scope_type", "brokerage").maybeSingle()
   const todayIso = new Date().toISOString().slice(0, 10)
-  const [{ data: listings }, { data: agents }, { data: posts }, { data: magnets }, { data: openHouses }, { data: events, error: eventsError }] = await Promise.all([
+  const [{ data: listings }, { data: agents }, { data: posts }, { data: magnets }, { data: openHouses }, { data: events, error: eventsError }, activeRead, teamsRead] = await Promise.all([
     svc.from("listings")
       .select("id, mls_number, address, city, state, list_price, bedrooms, bathrooms, sqft, primary_photo_url")
       .eq("brokerage_id", b.id).eq("status", "active").is("deleted_at", null)
       .order("updated_at", { ascending: false }).limit(6),
     (office
-      ? svc.from("agents").select("public_slug, photo_url, user_id, users(first_name, last_name)").eq("brokerage_id", b.id).eq("location_id", office.id)
-      : svc.from("agents").select("public_slug, photo_url, user_id, users(first_name, last_name)").eq("brokerage_id", b.id))
+      ? svc.from("agents").select("id, public_slug, photo_url, user_id, users(first_name, last_name)").eq("brokerage_id", b.id).eq("location_id", office.id)
+      : svc.from("agents").select("id, public_slug, photo_url, user_id, users(first_name, last_name)").eq("brokerage_id", b.id))
       .not("public_slug", "is", null).limit(12),
     svc.from("blog_posts")
       .select("slug, title, excerpt, published_at")
@@ -110,8 +121,26 @@ async function loadSite(slug: string, officeCode: string | null = null) {
       .eq("is_published", true).eq("registration_required", true).is("cancelled_at", null)
       .gte("event_date", todayIso)
       .order("event_date", { ascending: true }).limit(6),
+    // THE ROSTER'S PUBLIC FACTS (wave 159 round QZ, lane UG): each agent tile was a circle of initials and a name. Its count is
+    // the agent's ACTIVE homes under the SAME predicate as "Featured listings" above and the agent's own page's "Active
+    // Listings" (app/p/[agentSlug]/page.tsx loadProfile: status active, not archived) — counted from the rows, never from
+    // agents.listings_active, which nothing in the repository writes. This brokerage's rows only.
+    svc.from("listings").select("agent_id", { count: "exact" })
+      .eq("brokerage_id", b.id).eq("status", "active").is("deleted_at", null).limit(ACTIVE_COUNT_READ_CAP),
+    // The role: a team lead is anchored on teams.team_lead_id (a users id — agents.user_id crosses to it); this brokerage's
+    // live teams only. Everyone else on the roster is an agent.
+    svc.from("teams").select("team_lead_id").eq("brokerage_id", b.id).is("deleted_at", null),
   ])
   if (eventsError) console.warn("[site] upcoming events not read — the block is hidden:", eventsError.message)
+  // A count that could not be read (or was cut short by the cap) is no count: the tile then says nothing about listings,
+  // never "No active listings" (fail closed — "nobody checked" must not read as "checked: none").
+  if (activeRead.error) console.warn("[site] active-listing counts not read — the agent tiles omit them:", activeRead.error.message)
+  if (teamsRead.error) console.warn("[site] teams not read — every agent tile says Agent:", teamsRead.error.message)
+  const activeRows = (activeRead.error ? null : (activeRead.data ?? [])) as Array<{ agent_id: string | null }> | null
+  const activeTotal = activeRows === null ? null : (activeRead.count ?? activeRows.length)
+  const activeByAgent: Record<string, number> | null = activeRows === null || activeRows.length < (activeTotal ?? 0) ? null : {}
+  if (activeByAgent) for (const r of activeRows ?? []) if (r.agent_id) activeByAgent[r.agent_id] = (activeByAgent[r.agent_id] ?? 0) + 1
+  const teamLeadUserIds = (teamsRead.error ? [] : (teamsRead.data ?? [])).map((t) => (t as { team_lead_id: string | null }).team_lead_id).filter((v): v is string => !!v)
   const magnetRows = (magnets ?? []) as any[]
   // "Free guides" lists guide / report downloads only (wave 159 round QZ, lane SC3b): every active capture form was
   // listed, the contact form among them. The types are the asset-promising ones (lib/lead-magnets/deliverable-asset.ts)
@@ -132,7 +161,7 @@ async function loadSite(slug: string, officeCode: string | null = null) {
   // rail's own published rows, re-classified so a client video never reaches the storefront).
   // Null = no slot rendered: a tenant with no approved public reel gets no empty box.
   const heroVideo = await pickSiteHeroVideo(svc, b.id).catch(() => null)
-  return { b, office, assistantName: (identity as any)?.assistant_name ?? null, listings: listings ?? [], agents: agents ?? [], posts: posts ?? [], guides, contactForm, openHouses: openHouses ?? [], events: (eventsError ? [] : events ?? []) as Array<{ id: string; title: string | null; event_type: string | null; event_date: string | null; start_time: string | null; property_address: string | null }>, valuationMagnet, livePublicId: liveEmbed?.publicId ?? null, heroVideo }
+  return { b, office, assistantName: (identity as any)?.assistant_name ?? null, listings: listings ?? [], agents: agents ?? [], activeTotal, activeByAgent, teamLeadUserIds, posts: posts ?? [], guides, contactForm, openHouses: openHouses ?? [], events: (eventsError ? [] : events ?? []) as Array<{ id: string; title: string | null; event_type: string | null; event_date: string | null; start_time: string | null; property_address: string | null }>, valuationMagnet, livePublicId: liveEmbed?.publicId ?? null, heroVideo }
 }
 
 export async function generateMetadata({ params, searchParams }: PageProps) {
@@ -158,7 +187,8 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
     notFound()
   }
   if ("officeMissing" in data) notFound()
-  const { b, office, assistantName, listings, agents, posts, guides, contactForm, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
+  const { b, office, assistantName, listings, agents, activeTotal, activeByAgent, teamLeadUserIds, posts, guides, contactForm, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
+  const teamLeads = new Set<string>(teamLeadUserIds ?? [])
   const primary = siteBrandColor(b.primary_color).color
   // The tenant's mark on a listing with no photo (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
   const mark = tenantMarkFrom({ displayName: b.name, visual: { logoUrl: b.logo_url, primaryColor: primary } })
@@ -248,37 +278,56 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
         </section>
       )}
 
-      {/* FEATURED LISTINGS — live inventory, each a lead-capture page. A listing with no photo yet gets the titled cover (the
-          address over the tenant's color, with its mark) and says "Photos coming soon" — never a blank grey box. */}
+      {/* FEATURED LISTINGS — live inventory, each a lead-capture page. A listing with no photo yet is a TYPOGRAPHIC card (wave
+          159 round QZ, lane UG): a thin band in the tenant's color carrying its mark, the street and "Photos coming soon", then
+          the price large, the city and the home's facts, and the way in. The tall gradient tile it replaced held only the
+          street — three of them were the whole homepage (score-S5 public-site, substance 3). */}
       {listings.length > 0 ? (
         <section id="listings" className="container mx-auto scroll-mt-6 px-6 py-16">
           <h2 className="text-2xl font-bold mb-8">Featured listings</h2>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {listings.map((l: any) => {
-              // The address once per card (wave 159 round QZ, lane TE): with no photo the titled cover prints the street and
-              // the city, so the body under it carries the price and the home's facts; under a PHOTO the body names the home.
+              // The address once per card (wave 159 round QZ, lane TE): with no photo the band prints the street, so the body
+              // carries the price, the city and the home's facts; under a PHOTO the body names the home.
               const photo = listingPhotoUrl(l.primary_photo_url)
               const cityLine = [l.city, l.state].filter(Boolean).join(", ")
-              const facts = [photo ? cityLine : "", l.bedrooms ? `${l.bedrooms} bd` : "", l.bathrooms ? `${l.bathrooms} ba` : "", l.sqft ? `${Number(l.sqft).toLocaleString()} sqft` : ""].filter(Boolean)
+              const facts = [cityLine, l.bedrooms ? `${l.bedrooms} bd` : "", l.bathrooms ? `${l.bathrooms} ba` : "", l.sqft ? `${Number(l.sqft).toLocaleString()} sqft` : ""].filter(Boolean)
               return (
-                <Link key={l.id} href={`/listings/${l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow" data-home-card="">
+                <Link key={l.id} href={`/listings/${l.id}`} className="group flex flex-col rounded-xl border overflow-hidden hover:shadow-lg transition-shadow" data-home-card="">
                   <HomeCover
                     photoUrl={photo}
                     title={l.address ?? "Home for sale"}
                     subtitle={cityLine || null}
                     brand={mark}
-                    note="Photos coming soon"
+                    compact={{ note: "Photos coming soon" }}
                     className="aspect-[4/3]"
                   />
-                  <div className="p-4">
-                    <div className="text-lg font-bold" style={{ color: primary }}>{money(l.list_price)}</div>
+                  <div className="flex flex-1 flex-col p-4">
+                    <div className={`${photo ? "text-lg" : "text-2xl"} font-bold`} style={{ color: primary }} data-home-card-price="">{money(l.list_price)}</div>
                     {photo && l.address ? <div className="font-medium">{l.address}</div> : null}
-                    {facts.length > 0 ? <div className="text-sm text-muted-foreground">{facts.join(" · ")}</div> : null}
+                    {facts.length > 0 ? <div className="mt-1 text-sm text-muted-foreground" data-home-card-facts="">{facts.join(" · ")}</div> : null}
+                    <div className="mt-auto pt-3 text-sm font-semibold group-hover:underline" style={{ color: primary }}>See the home →</div>
                   </div>
                 </Link>
               )
             })}
           </div>
+          {/* WHAT THE GRID HOLDS (lane UG): the section showed up to six homes and never said whether that was all of them. There
+              is no all-homes page for a brokerage to link to, so the line says the count, from the same active-listing read the
+              roster counts; with more than are shown it offers the site's assistant for the rest. Unknown count: no line. */}
+          {activeTotal != null && activeTotal > 0 && (
+            <p className="mt-6 text-sm text-muted-foreground" data-site-listing-total="">
+              {activeTotal <= listings.length
+                ? `${activeTotal === 1 ? "That's our one home" : `These are all ${activeTotal} of our homes`} for sale right now.`
+                : `Showing ${listings.length} of our ${activeTotal} homes for sale.`}
+              {activeTotal > listings.length && chatOn ? (
+                <>
+                  {" "}
+                  <OpenSiteChatButton className="font-semibold text-foreground underline underline-offset-2">Ask about the others</OpenSiteChatButton>
+                </>
+              ) : null}
+            </p>
+          )}
         </section>
       ) : (
         /* NOTHING LISTED (wave 159 round QZ, lane SE): the page was a name and a legal footer. It says so, and gives the next
@@ -381,26 +430,40 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
         </section>
       )}
 
-      {/* AGENTS — the roster, each with a public profile */}
+      {/* AGENTS — the roster, each a CARD with the agent's public facts (wave 159 round QZ, lane UG): the role, how many
+          homes they have for sale now, and the way to their profile. They were seven circles of initials and a name. Only
+          what the agent's own public page shows: no contact detail, no figure but the count of their public listings. One
+          column of rows on a phone; at md and up a grid whose last row is never one tile alone. */}
       {agents.length > 0 && (
         <section className="bg-muted/40">
           <div className="container mx-auto px-6 py-16">
             <h2 className="text-2xl font-bold mb-8">{office ? `Our agents at ${office.name}` : "Our agents"}</h2>
-            <div className="grid gap-6 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+            <div className={`grid gap-4 grid-cols-1 ${rosterGridColumns(agents.length)}`} data-site-roster="">
               {agents.map((a: any) => {
                 const u = Array.isArray(a.users) ? a.users[0] : a.users
                 const name = [u?.first_name, u?.last_name].filter(Boolean).join(" ") || "Agent"
+                const role = a.user_id && teamLeads.has(a.user_id) ? "Team Lead" : "Agent"
+                const active: number | null = activeByAgent ? (a.id ? activeByAgent[a.id] ?? 0 : null) : null
                 return (
-                  <Link key={a.public_slug} href={`/p/${a.public_slug}`} className="group text-center">
+                  <Link key={a.public_slug} href={`/p/${a.public_slug}`} className="group flex items-center gap-4 rounded-xl border bg-background p-4 text-left hover:shadow-md transition-shadow md:flex-col md:text-center" data-agent-tile="">
                     {a.photo_url ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={a.photo_url} alt={name} className="mx-auto w-24 h-24 rounded-full object-cover border-2 group-hover:scale-105 transition-transform" style={{ borderColor: primary }} />
+                      <img src={a.photo_url} alt={name} className="w-14 h-14 shrink-0 rounded-full object-cover border-2" style={{ borderColor: primary }} />
                     ) : (
-                      <div className="mx-auto w-24 h-24 rounded-full flex items-center justify-center text-2xl font-bold text-white" style={{ backgroundColor: primary }} aria-hidden="true" data-agent-initials="">
+                      <div className="w-14 h-14 shrink-0 rounded-full flex items-center justify-center text-lg font-bold text-white" style={{ backgroundColor: primary }} aria-hidden="true" data-agent-initials="">
                         {tenantInitials(name) || name[0]}
                       </div>
                     )}
-                    <div className="mt-3 font-medium text-sm">{name}</div>
+                    <div className="min-w-0 flex-1 md:flex md:w-full md:flex-col md:items-center">
+                      <div className="font-semibold leading-snug break-words">{name}</div>
+                      <div className="text-sm text-muted-foreground" data-agent-role="">{role}</div>
+                      {active !== null && (
+                        <div className="text-sm text-muted-foreground" data-agent-active-listings={active}>
+                          {active > 0 ? `${active} active listing${active === 1 ? "" : "s"}` : "No active listings"}
+                        </div>
+                      )}
+                      <div className="mt-2 text-sm font-semibold group-hover:underline" style={{ color: primary }}>View profile →</div>
+                    </div>
                   </Link>
                 )
               })}
