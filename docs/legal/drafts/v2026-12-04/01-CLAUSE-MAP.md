@@ -83,7 +83,7 @@ Every public form renders the one consent component with a door key (`lib/kernel
 | CM-07-D04 | 07 §1 — door `embed_widget` | `app/embed/[publicId]/embed-widget.tsx` | Submit | `ai_isa` | Present |
 | CM-07-D05 | 07 §1 — door `chat_widget` | `app/widget/[brokerageSlug]/widget-chat-client.tsx`, `app/widget/chat/widget-chat-client.tsx` | Contact details given | `ai_isa` | Present |
 | CM-07-D06 | 07 §1 — door `home_value` | `app/components/home-value/AddressSearchForm.tsx`, `app/home-value/[agentSlug]/home-value-client.tsx` | Submit | `listing_concierge` | Present |
-| CM-07-D07 | 07 §1 — door `showing_request` | `app/components/listing-landing/ShowingRequestForm.tsx`, `app/listings/[listingId]/public-showing-form.tsx` | Submit | `shopping_agent` | Present |
+| CM-07-D07 | 07 §1 — door `showing_request` | `app/listings/[listingId]/public-showing-form.tsx` (the one public listing page's form; the `/listing/[slug]` page and its `ShowingRequestForm` were consolidated onto it in wave 159 round QZ, lane SC3c) | Submit | `shopping_agent` | Present |
 | CM-07-D08 | 07 §1 — door `listing_inquiry` | `app/listings/[listingId]/public-info-form.tsx` | Submit | `shopping_agent` | Present |
 | CM-07-D09 | 07 §1 — door `agent_profile` | `app/p/[agentSlug]/profile-lead-capture-form.tsx` | Submit | `campaign_orchestrator` | Present |
 | CM-07-D10 | 07 §1 — door `open_house_kiosk` | `app/open-house/[eventId]/signin/sign-in-kiosk.tsx`, `app/dashboard/listings/[id]/open-house/tabs/event-day-tab.tsx` | Sign-in | `listing_concierge` | Present |

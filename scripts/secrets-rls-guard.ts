@@ -240,7 +240,9 @@ async function redactionLayer() {
   check("emitKernelEvent stores metadata through redactSecretValues", /const metadata: Record<string, unknown> = redactSecretValues\(/.test(emit))
   const ledger = code("lib/kernel/action-ledger.ts")
   check("withActionLedger stores detail through redactSecretValues", /detail:\s*redactSecretValues\(/.test(ledger))
-  check("CONTROL: the wiring check goes red on the unwrapped shape", !/detail:\s*redactSecretValues\(/.test(ledger.replace(/detail:\s*redactSecretValues\(/, "detail: (")))
+  // Every wrapped write is unwrapped, not only the first: the ledger has more than one detail writer (the claim, and since lane
+  // MN2b the machine-release receipt), so unwrapping one left the other matching and this control could not go red (2026-12-24).
+  check("CONTROL: the wiring check goes red on the unwrapped shape", !/detail:\s*redactSecretValues\(/.test(ledger.replace(/detail:\s*redactSecretValues\(/g, "detail: (")))
   // census: console calls in lib/ + app/ naming a secret-bearing identifier
   check("CONTROL: the console census sees a planted leak", consoleSecretHits(`console.error("x", tokens.access_token)`) === 1 && consoleSecretHits(`console.error("access_token missing")`) === 0)
   const files = [...walk("lib"), ...walk("app")]

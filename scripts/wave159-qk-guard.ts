@@ -163,6 +163,9 @@ function avatarWorld(faceGrant: { uses: string[]; revoked?: boolean } | null, vo
     agents: [{ id: A1, user_id: U1, brokerage_id: T1, voice_id: "clone-ada", is_active: true }],
     agent_voice_profiles: [{ id: "vp-ada", agent_id: A1, brokerage_id: T1, elevenlabs_voice_id: "clone-ada", training_status: "ready", is_default: true }],
     agent_avatar_assets: [{ id: "twin-ada", agent_id: A1, brokerage_id: T1, did_avatar_id: "avt-ada", status: "ready", is_default: true }],
+    // The likeness owner's own on-camera consent (owner ruling 28, 2026-12-23: no face animates without it — lib/did/avatar-consent-gate.ts).
+    // Recorded here so these checks judge the FACE GRANT they were written for; SIMULATED (demo data never confers consent).
+    agent_did_consents: [{ id: "dc-ada", agent_id: A1, did_consent_id: "SIMULATED-did-consent-ada", consent_text: "SIMULATED", status: "verified", verified_at: "2026-05-01T00:00:00.000Z", language: "en", source_url: null, revoked_at: null, revoked_by_user_id: null }],
     agent_voice_consents: [
       { id: "vc-ada", brokerage_id: T1, agent_id: A1, elevenlabs_voice_id: "clone-ada", consent_version: "voice-consent-2026-11-30.pending", wording_status: "pending_owner_counsel_approval", consented_by_user_id: U1, source: "enrollment", revoked_at: voiceRevoked ? "2026-12-06T10:00:00Z" : null, revoked_by_user_id: voiceRevoked ? U1 : null, ...pvc },
       // THE FACE'S GRANT (Y8 ledger, a pre-ledger row with no twin_grant terms): which uses the owner gave their face for.
