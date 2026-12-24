@@ -34,13 +34,48 @@ interface PipelineApplication {
   createdAt: string | null
 }
 
+/**
+ * THE ONE stage of a lender application (wave 159 round QZ, lane SF) — PURE. The lender dashboard printed "Pending
+ * Applications 1" in its strip (status = pending) beside "2 Pending" in this panel (pending + processing + underwriting):
+ * two readers, two meanings of one word. Every count of applications on the lender's screen — this panel's tiles and
+ * LenderCommandStrip's actions (lender-command-strip.tsx) — now goes through this function.
+ *
+ * Over the live vocabulary (scripts/check-vocabularies.ts lender_applications.status): pending is an application nobody
+ * has acted on yet; approved / pre_approved / closed were approved (a closed loan was approved first — the old filter's
+ * "funded" is not a status the table can hold, so closed loans fell out of both "approved" and the volume); denied;
+ * cancelled is withdrawn; everything else is being worked.
+ */
+export type LenderApplicationStage = "needs_review" | "in_progress" | "approved" | "denied" | "withdrawn"
+
+export function lenderApplicationStage(status: string | null | undefined): LenderApplicationStage {
+  switch (String(status ?? "")) {
+    case "pending":
+      return "needs_review"
+    case "approved":
+    case "pre_approved":
+    case "closed":
+      return "approved"
+    case "denied":
+      return "denied"
+    case "cancelled":
+      return "withdrawn"
+    default:
+      return "in_progress"
+  }
+}
+
 export interface PipelineMetrics {
   totalApplications: number
+  /** stage approved — approved, pre-approved or closed */
   approved: number
+  /** stage needs_review — the count LenderCommandStrip prints as "Needs your review" */
   pending: number
+  /** stage in_progress — being worked (documents, processing, underwriting, pre-approval) */
+  inProgress: number
   denied: number
   /** null when no application has been decided yet — 0% would say every decision was a denial. */
   approvalRate: number | null
+  /** loan amount of the APPROVED stage only — printed as "Approved volume", never as the whole book */
   totalVolume: number
   /** null when no application has been approved yet — "0.0 days" would be a measurement of nothing. */
   avgProcessingDays: number | null
@@ -53,6 +88,7 @@ const EMPTY_METRICS: PipelineMetrics = {
   totalApplications: 0,
   approved: 0,
   pending: 0,
+  inProgress: 0,
   denied: 0,
   approvalRate: null,
   totalVolume: 0,
@@ -67,15 +103,17 @@ const EMPTY_METRICS: PipelineMetrics = {
 export function lenderPipelineMetrics(applications: any[]): PipelineMetrics {
   if (applications.length === 0) return EMPTY_METRICS
   const totalApplications = applications.length
-  const approved = applications.filter((a: any) => a.status === "approved" || a.status === "funded").length
-  const pending = applications.filter((a: any) => ["pending", "processing", "underwriting"].includes(a.status)).length
-  const denied = applications.filter((a: any) => a.status === "denied").length
-  
+  const stageOf = (a: any) => lenderApplicationStage(a.status)
+  const approved = applications.filter((a: any) => stageOf(a) === "approved").length
+  const pending = applications.filter((a: any) => stageOf(a) === "needs_review").length
+  const inProgress = applications.filter((a: any) => stageOf(a) === "in_progress").length
+  const denied = applications.filter((a: any) => stageOf(a) === "denied").length
+
   const decisioned = approved + denied
   const approvalRate = decisioned > 0 ? (approved / decisioned) * 100 : null
 
   const totalVolume = applications
-    .filter((a: any) => a.status === "approved" || a.status === "funded")
+    .filter((a: any) => stageOf(a) === "approved")
     .reduce((sum: any, a: any) => sum + (a.loan_amount || 0), 0)
 
   // Calculate avg processing time for approved loans
@@ -109,6 +147,7 @@ export function lenderPipelineMetrics(applications: any[]): PipelineMetrics {
     totalApplications,
     approved,
     pending,
+    inProgress,
     denied,
     approvalRate,
     totalVolume,
@@ -229,7 +268,7 @@ export function LenderPipelineMetricsView({ metrics }: { metrics: PipelineMetric
     new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value)
 
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader className="pb-2">
         <CardTitle className="text-lg">Pipeline Overview</CardTitle>
         <CardDescription>Loan application metrics</CardDescription>
@@ -248,19 +287,24 @@ export function LenderPipelineMetricsView({ metrics }: { metrics: PipelineMetric
           )}
         </div>
 
-        {/* Status Breakdown */}
-        <div className="grid grid-cols-3 gap-2">
-          <div className="flex flex-col items-center rounded-lg bg-green-50 p-2 dark:bg-green-950/20">
-            <CheckCircle className="h-4 w-4 text-green-600" />
-            <span className="mt-1 text-lg font-bold text-green-700">{metrics.approved}</span>
-            <span className="text-xs text-green-600/70">Approved</span>
-          </div>
-          <div className="flex flex-col items-center rounded-lg bg-yellow-50 p-2 dark:bg-yellow-950/20">
+        {/* Status Breakdown — one tile per lenderApplicationStage, the words LenderCommandStrip uses. */}
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="flex min-w-0 flex-col items-center rounded-lg bg-yellow-50 p-2 text-center dark:bg-yellow-950/20" data-stage="needs_review">
             <Clock className="h-4 w-4 text-yellow-700" />
             <span className="mt-1 text-lg font-bold text-yellow-700">{metrics.pending}</span>
-            <span className="text-xs text-yellow-600/70">Pending</span>
+            <span className="text-xs text-yellow-700">Needs review</span>
           </div>
-          <div className="flex flex-col items-center rounded-lg bg-red-50 p-2 dark:bg-red-950/20">
+          <div className="flex min-w-0 flex-col items-center rounded-lg bg-blue-50 p-2 text-center dark:bg-blue-950/20" data-stage="in_progress">
+            <TrendingUp className="h-4 w-4 text-blue-600" />
+            <span className="mt-1 text-lg font-bold text-blue-700">{metrics.inProgress}</span>
+            <span className="text-xs text-blue-700">In progress</span>
+          </div>
+          <div className="flex min-w-0 flex-col items-center rounded-lg bg-green-50 p-2 text-center dark:bg-green-950/20" data-stage="approved">
+            <CheckCircle className="h-4 w-4 text-green-600" />
+            <span className="mt-1 text-lg font-bold text-green-700">{metrics.approved}</span>
+            <span className="text-xs text-green-700">Approved</span>
+          </div>
+          <div className="flex min-w-0 flex-col items-center rounded-lg bg-red-50 p-2 text-center dark:bg-red-950/20" data-stage="denied">
             <XCircle className="h-4 w-4 text-red-600" />
             <span className="mt-1 text-lg font-bold text-red-600">{metrics.denied}</span>
             <span className="text-xs text-red-600/70">Denied</span>
@@ -272,7 +316,9 @@ export function LenderPipelineMetricsView({ metrics }: { metrics: PipelineMetric
           <div className="flex items-center justify-between text-sm">
             <span className="flex items-center gap-2">
               <DollarSign className="h-4 w-4 text-muted-foreground" />
-              Total Volume
+              {/* "Total Volume" printed the approved loans' amount alone beside a list of every application — it read
+                  as the whole book. It is the approved stage's amount, and it says so. */}
+              Approved volume
             </span>
             <Badge variant="secondary">{formatCurrency(metrics.totalVolume)}</Badge>
           </div>
@@ -299,14 +345,14 @@ export function LenderPipelineMetricsView({ metrics }: { metrics: PipelineMetric
               )}
             </div>
             {metrics.applications.slice(0, 5).map((a) => (
-              <div key={a.id} className="flex items-start justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <p className="truncate font-medium">
+              <div key={a.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 text-sm">
+                <div className="min-w-0 flex-1 basis-40">
+                  <p className="break-words font-medium">
                     {a.borrower ?? (
                       <span className="font-normal text-muted-foreground">Borrower not named on this application</span>
                     )}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">
+                  <p className="break-words text-xs text-muted-foreground">
                     {a.deal ?? "No deal linked yet"}
                   </p>
                 </div>
@@ -322,10 +368,11 @@ export function LenderPipelineMetricsView({ metrics }: { metrics: PipelineMetric
                       href={a.applicationUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-muted-foreground hover:text-primary"
+                      className="inline-flex h-11 w-11 items-center justify-center text-muted-foreground hover:text-primary md:h-7 md:w-7"
                       title="Open the application on your own site"
+                      aria-label={`Open the application${a.borrower ? ` for ${a.borrower}` : ""} on your own site`}
                     >
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </a>
                   )}
                 </div>

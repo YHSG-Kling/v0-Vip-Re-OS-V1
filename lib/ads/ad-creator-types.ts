@@ -75,3 +75,70 @@ export interface AdCreativeVariation {
   description: string
   callToAction: string
 }
+
+/**
+ * THE ONE ad call-to-action label (wave 159 round QZ, lane SF). A creative's `call_to_action` is stored as the provider's
+ * enum token ("SIGN_UP", "LEARN_MORE", "CONTACT_US", "GET_OFFER" — lib/ads/ad-creative-engine.ts) because that is what
+ * Meta and Google take (lib/ads/connectors/ad-payload.ts upper-cases it on the way out). A PERSON reads the button the ad
+ * shows: "Sign up", "Learn more". Every screen that prints an ad's CTA — the Ads Manager creative card
+ * (app/dashboard/campaigns/ads/ads-dashboard-client.tsx) and the command-center ad card
+ * (app/dashboard/admin/command-center/command-center-client.tsx AdCreativePreview) — prints it through here, never the raw
+ * token. Only an ENUM-shaped token (capitals, digits, underscores) is rewritten; free text a person typed into a channel
+ * preset ("Book a tour") is theirs and is returned as written. Empty → null, so a card shows no chip rather than a blank one.
+ */
+export function adCallToActionLabel(token: string | null | undefined): string | null {
+  const raw = (token ?? "").trim()
+  if (!raw) return null
+  if (!/^[A-Z0-9_]+$/.test(raw)) return raw
+  const words = raw.replace(/_+/g, " ").trim().toLowerCase()
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : null
+}
+
+/**
+ * THE ONE ad objective label, beside the CTA label for the same reason: `ad_campaigns.objective` is a stored token
+ * ("leads", "awareness", "traffic", "conversions"; a provider-shaped "OUTCOME_LEADS" reads the same) and the campaign card
+ * printed it bare as the first word of a sentence ("leads · Budget …"). The card reads "Goal: leads".
+ */
+export function adObjectiveLabel(objective: string | null | undefined): string | null {
+  const raw = (objective ?? "").trim()
+  if (!raw) return null
+  const words = raw.replace(/^OUTCOME_/i, "").replace(/[_\s]+/g, " ").trim().toLowerCase()
+  return words ? `Goal: ${words}` : null
+}
+
+/** The campaign statuses that live ON the provider: they can change there (spend, pause, end) without this product. */
+const AD_STATUSES_HELD_BY_PROVIDER: ReadonlySet<string> = new Set(["live", "active", "launching", "paused"])
+
+/**
+ * A campaign card whose provider account is no longer connected (wave 159 round QZ, lane SF). `ad_campaigns.status` and
+ * the ad_performance rows are what this product last READ from Meta or Google; once the account is disconnected (or saved
+ * and never confirmed) nothing refreshes them, while the ad itself may still be running and spending on the provider. The
+ * card used to print a green "Live" with its spend beside an "Ad accounts: Not connected" card — two claims that cannot
+ * both be current. It now says which one is old: the badge reads "Account disconnected" and the line says the last
+ * known status and the date of the last result synced. Spend is never hidden (it is real money already spent).
+ *
+ * `accountTruth` is the ONE three-way connection truth (lib/connections/connection-truth.ts) of the account the campaign
+ * runs on, resolved on the server by lib/ads/connection-status.ts adConnectionForCampaign; undefined means this campaign's
+ * platform is not judged by that card (streaming TV, ChatGPT) and no notice is drawn — never a guessed one.
+ * Returns null when there is nothing stale to say: a confirmed account, or a status that never reached the provider.
+ */
+export function adCampaignAccountNotice(input: {
+  status: string
+  platform: string
+  accountTruth: "confirmed" | "saved_unconfirmed" | "not_configured" | null | undefined
+  lastResultAt: string | null | undefined
+}): { badge: string; detail: string } | null {
+  if (!input.accountTruth || input.accountTruth === "confirmed") return null
+  if (!AD_STATUSES_HELD_BY_PROVIDER.has(input.status)) return null
+  const provider = input.platform === "google" ? "Google Ads" : "Meta"
+  const state = input.accountTruth === "saved_unconfirmed" ? "is not confirmed" : "is not connected"
+  const known = `Last known status: ${input.status === "active" ? "live" : input.status}.`
+  const at = input.lastResultAt ? new Date(input.lastResultAt) : null
+  const asOf = at && !Number.isNaN(at.getTime())
+    ? ` Results as of ${at.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}, the last sync.`
+    : " No results have synced."
+  return {
+    badge: input.accountTruth === "saved_unconfirmed" ? "Account not confirmed" : "Account disconnected",
+    detail: `The ${provider} account ${state}, so this campaign has stopped updating. ${known}${asOf} It may still be running on ${provider} — reconnect the account to see where it stands.`,
+  }
+}

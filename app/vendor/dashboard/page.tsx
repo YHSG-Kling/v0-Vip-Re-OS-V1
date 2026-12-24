@@ -2,16 +2,15 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { readRoleGrants, selectVendorGrant } from '@/lib/auth/role-grants'
 import { getAllVendorBookings } from '@/app/actions/vendor-marketplace'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
+import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Briefcase, Star, Clock, CheckCircle2 } from 'lucide-react'
+import { Briefcase, Star, Reply, CheckCircle2 } from 'lucide-react'
 import Link from 'next/link'
 import { SurfaceState } from '@/app/components/shared/role-gate-notice'
-import { VendorCommandStrip } from '@/app/vendor/components/os/vendor-command-strip'; import { JobPerformancePanel } from '@/app/vendor/components/os/job-performance-panel'
+import { JobPerformancePanel } from '@/app/vendor/components/os/job-performance-panel'
 import { TodaysFocusCard } from '@/app/components/shell/todays-focus-card'
 import { generateUserTypeBrief } from '@/lib/intelligence/user-type-briefs'
-import { ExternalPartnerCommandStrip } from '@/app/(external-portal)/components/os/external-partner-command-strip'
+import { vendorJobCounts, vendorJobBriefMetrics } from '@/lib/intelligence/user-type-briefs/types'
 import { ExternalActiveFilesPanel } from '@/app/(external-portal)/components/os/external-active-files-panel'
 import { ExternalNextActionsPanel } from '@/app/(external-portal)/components/os/external-next-actions-panel'
 import { ExternalBillingEarningsPanel } from '@/app/(external-portal)/components/os/external-billing-earnings-panel'
@@ -72,8 +71,7 @@ export default async function VendorDashboardPage() {
   }
   const vendorId = vendorGrant.vendor_id as string
 
-  // Vendor's own display name for ExternalPartnerCommandStrip's badge — the
-  // role-grant read above only carries vendor_id, never the vendors row.
+  // Vendor's own display name for the h1 — the role-grant read above only carries vendor_id, never the vendors row.
   const { data: vendorRow } = vendorGrant?.vendor_id
     ? await supabase.from('vendors').select('name').eq('id', vendorGrant.vendor_id).maybeSingle()
     : { data: null }
@@ -84,9 +82,14 @@ export default async function VendorDashboardPage() {
     bookings = result || []
   } catch { bookings = [] }
 
-  const active = bookings.filter((b: any) => b.status === 'active' || b.status === 'scheduled')
-  const completed = bookings.filter((b: any) => b.status === 'completed')
-  const pending = bookings.filter((b: any) => b.status === 'pending')
+  // THE ONE COUNT of this vendor's jobs (wave 159 round QZ, lane SF): every number on this page — the tiles, the job list
+  // and Today's focus — is drawn from these bookings through lib/intelligence/user-type-briefs/types.ts vendorJobCounts.
+  // The tiles filtered on 'active' / 'scheduled' / 'pending', statuses vendor_bookings cannot hold (its CHECK is
+  // requested / booked / confirmed / completed / cancelled / no_show), so they read 0 for every vendor; Today's focus
+  // counted the whole brokerage's vendor_assignments ("7 Open jobs" for a photographer with none).
+  const jobCounts = vendorJobCounts(bookings, new Date())
+  const todayDay = new Date().toISOString().slice(0, 10)
+  const openBookings = bookings.filter((b: any) => b.status === 'booked' || b.status === 'confirmed')
 
   // The next-actions and earnings panels below were mounted on hardcoded [] while
   // both loaders already existed and are gated on the SAME vendorId resolved above
@@ -167,11 +170,15 @@ export default async function VendorDashboardPage() {
   // off the grant already resolved at the top of this page rather than a second
   // copy of the same broken read, so the brief can never be scoped to a different
   // brokerage than the jobs above it.
-  const vendorBrief = await generateUserTypeBrief({
+  const generatedBrief = await generateUserTypeBrief({
     userType: 'vendor',
     userId: user.id,
     brokerageId: vendorGrant?.brokerage_id ?? null,
   })
+  // The focus strip prints the SAME counts as the tiles below — drawn from this page's rows, so a brief cached earlier
+  // today can never put a second number for one fact on the screen. A brief that could not read the jobs keeps its
+  // empty strip (it says so in its summary).
+  const vendorBrief = generatedBrief.metrics.length > 0 ? { ...generatedBrief, metrics: vendorJobBriefMetrics(jobCounts) } : generatedBrief
 
   return (
     <div className="p-4 sm:p-6 space-y-6">
@@ -195,34 +202,38 @@ export default async function VendorDashboardPage() {
       </div>
       <TodaysFocusCard brief={vendorBrief} />
 
-      {/* OS Command Strip */}
-      <VendorCommandStrip vendorId={vendorId} />
-      <ExternalPartnerCommandStrip
-        partnerType="vendor"
-        partnerId={vendorId}
-        partnerName={vendorRow?.name ?? undefined}
-        pendingActions={pending.length}
-      />
+      {/* TOMBSTONES (wave 159 round QZ, lane SF — the vendor home navigated to Jobs, Earnings and Invoices from four places):
+          · VendorCommandStrip (app/vendor/components/os/vendor-command-strip.tsx) ran three more vendor_bookings reads for
+            "new requests / today / active". Survivor: Today's focus above — the vendor brief's "waiting on your reply",
+            "scheduled this week" and "past the scheduled date" priorities (lib/intelligence/user-type-briefs/
+            tc-compliance-lender-vendor.ts generateVendorBrief), counted by the same vendorJobCounts as the tiles.
+          · ExternalPartnerCommandStrip (a second toolbar: name chip, Jobs, Earnings, bell, refresh, settings). Survivors:
+            the h1 (the name), the vendor sidebar (app/config/navigation-config.ts vendor nav: Jobs, Earnings, Settings),
+            the header bell.
+          · The "Active Jobs" card listed the same open bookings as Active Files below. Survivor: ExternalActiveFilesPanel.
+          · "Quick Navigation" (My Jobs, Portfolio, Earnings, Client Portal). Survivors: the vendor sidebar for the first three;
+            "Client Portal" opened /portal/vendor, whose page is titled "My Jobs" — the vendor's own job list again
+            (the sidebar's Jobs), not a client's portal. The route is untouched. */}
 
       {/* OS Panel + Stats Grid */}
       <div className="grid lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-1">
-          <JobPerformancePanel vendorId={vendorId} />
+        <div className="min-w-0 lg:col-span-1">
+          <JobPerformancePanel vendorId={vendorId} bookings={bookings} />
         </div>
-        <div className="lg:col-span-2">
+        <div className="min-w-0 lg:col-span-2">
           <div className="grid grid-cols-2 gap-4">
             {[
-              { label: 'Active Jobs', value: active.length, icon: Briefcase, color: 'text-blue-600' },
-              { label: 'Pending', value: pending.length, icon: Clock, color: 'text-yellow-700' },
-              { label: 'Completed', value: completed.length, icon: CheckCircle2, color: 'text-green-700' },
-              { label: 'Total Jobs', value: bookings.length, icon: Star, color: 'text-purple-600' },
+              { label: 'Open jobs', value: jobCounts.open, icon: Briefcase, color: 'text-blue-600' },
+              { label: 'Waiting on your reply', value: jobCounts.awaitingReply, icon: Reply, color: 'text-yellow-700' },
+              { label: 'Completed', value: jobCounts.completed, icon: CheckCircle2, color: 'text-green-700' },
+              { label: 'All jobs', value: jobCounts.total, icon: Star, color: 'text-purple-600' },
             ].map((stat) => (
-              <Card key={stat.label}>
+              <Card key={stat.label} className="min-w-0">
                 <CardContent className="p-4 flex items-center gap-3">
-                  <stat.icon className={`w-8 h-8 ${stat.color}`} />
-                  <div>
+                  <stat.icon className={`w-8 h-8 shrink-0 ${stat.color}`} aria-hidden="true" />
+                  <div className="min-w-0">
                     <p className="text-2xl font-bold">{stat.value}</p>
-                    <p className="text-xs text-gray-500">{stat.label}</p>
+                    <p className="text-xs text-muted-foreground">{stat.label}</p>
                   </div>
                 </CardContent>
               </Card>
@@ -231,56 +242,22 @@ export default async function VendorDashboardPage() {
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-6">
-        <Card>
-          <CardHeader><CardTitle className="text-base">Active Jobs ({active.length})</CardTitle></CardHeader>
-          <CardContent>
-            {active.length === 0 ? (
-              <p className="text-sm text-gray-500 text-center py-4">No active jobs</p>
-            ) : (
-              <div className="space-y-2">
-                {active.slice(0, 5).map((b: any) => (
-                  <div key={b.id} className="flex items-center justify-between p-2 bg-blue-50 rounded-lg">
-                    <div>
-                      <p className="text-sm font-medium">{b.service_type || 'Service'}</p>
-                      <p className="text-xs text-gray-500">{b.notes || 'No details'}</p>
-                    </div>
-                    <Badge className="bg-blue-100 text-blue-700 border-blue-200">{b.status}</Badge>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader><CardTitle className="text-base">Quick Navigation</CardTitle></CardHeader>
-          <CardContent className="grid grid-cols-2 gap-2">
-            {[
-              { label: 'My Jobs', href: '/vendor/jobs' },
-              { label: 'Portfolio', href: '/vendor/portfolio' },
-              { label: 'Earnings', href: '/vendor/earnings' },
-              { label: 'Client Portal', href: '/portal/vendor' },
-            ].map((a) => (
-              <Link key={a.href} href={a.href}>
-                <Button variant="outline" size="sm" className="w-full">{a.label}</Button>
-              </Link>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
-
       {/* External Partner OS Panels */}
       <div className="grid lg:grid-cols-2 gap-6">
-        <ExternalActiveFilesPanel partnerType="vendor" partnerId={vendorId} files={active.map((b: any) => ({
-          id: b.id,
-          transactionId: b.id,
-          propertyAddress: b.property_address || 'Service Location',
-          clientName: b.client_name,
-          status: b.status,
-          closeDate: b.scheduled_date,
-          urgency: b.status === 'urgent' ? 'high' : 'medium',
-          actionRequired: b.status === 'pending',
-        }))} />
+        {/* The open jobs, each with its address and date — booked (waiting on the vendor's reply) or confirmed. */}
+        <ExternalActiveFilesPanel partnerType="vendor" partnerId={vendorId} files={openBookings.map((b: any) => {
+          const txn = Array.isArray(b.transactions) ? b.transactions[0] : b.transactions
+          const day = b.scheduled_date ? String(b.scheduled_date).slice(0, 10) : null
+          return {
+            id: b.id,
+            transactionId: b.transaction_id ?? b.id,
+            propertyAddress: [b.service_type, txn?.property_address].filter(Boolean).join(' · ') || 'Address not on this booking',
+            status: b.status === 'booked' ? 'Waiting on your reply' : 'Confirmed',
+            closeDate: b.scheduled_date ?? undefined,
+            urgency: (day && day < todayDay) || b.status === 'booked' ? 'high' : 'medium',
+            actionRequired: b.status === 'booked',
+          }
+        })} />
         <ExternalNextActionsPanel
           partnerType="vendor"
           partnerId={vendorId}

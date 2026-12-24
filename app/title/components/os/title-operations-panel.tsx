@@ -76,15 +76,36 @@ export interface TitleBanner {
  * The banner over the dashboard, from the SAME buckets as the tiles. It says "on track" only when the title-order check
  * actually ran (`issuesChecked`); an unreadable check is said as such, never as an all-clear.
  */
-export function titleBanner(b: TitleFileBuckets, opts: { issuesChecked: boolean; closingSoon: number }): TitleBanner {
+/**
+ * Wave 159 round QZ (lane SF): the alert said "these files" over ONE file and named none. `issueAddresses` /
+ * `pendingAddresses` (the addresses of the files in those buckets, as the page read them) are named in the detail — up to
+ * three, then "and N more" — and the noun follows the count.
+ */
+const namedFiles = (addresses: readonly string[] | undefined): string | null => {
+  const list = (addresses ?? []).map((a) => a.trim()).filter(Boolean)
+  if (list.length === 0) return null
+  const shown = list.slice(0, 3).join("; ")
+  return list.length > 3 ? `${shown} and ${list.length - 3} more` : shown
+}
+
+export function titleBanner(
+  b: TitleFileBuckets,
+  opts: { issuesChecked: boolean; closingSoon: number; issueAddresses?: readonly string[]; pendingAddresses?: readonly string[] },
+): TitleBanner {
   if (b.issue > 0) {
-    return { tone: "urgent", title: `${pluralFiles(b.issue)} with a title issue`, detail: "A title order on these files stands at issue or exception.", cta: { label: "Resolve now", href: "/title/orders" } }
+    const where = namedFiles(opts.issueAddresses)
+    const subject = b.issue === 1 ? "The title order on this file" : "A title order on each of these files"
+    return { tone: "urgent", title: `${pluralFiles(b.issue)} with a title issue`, detail: `${subject} stands at issue or exception${where ? `: ${where}` : ""}.`, cta: { label: "Resolve now", href: "/title/orders" } }
   }
   if (!opts.issuesChecked) {
     return { tone: "unknown", title: "Title issues could not be checked", detail: "Your title orders did not load, so this is not an all-clear. Refresh in a moment.", cta: { label: "Open title orders", href: "/title/orders" } }
   }
   if (b.pending > 0) {
-    return { tone: "warning", title: `${pluralFiles(b.pending)} pending`, detail: "Contingencies are clearing on these files — confirm the title work each one still needs.", cta: { label: "Open documents", href: "/title/documents" } }
+    const where = namedFiles(opts.pendingAddresses)
+    const detail = b.pending === 1
+      ? `Contingencies are clearing on this file${where ? ` (${where})` : ""} — confirm the title work it still needs.`
+      : `Contingencies are clearing on these files${where ? ` (${where})` : ""} — confirm the title work each one still needs.`
+    return { tone: "warning", title: `${pluralFiles(b.pending)} pending`, detail, cta: { label: "Open documents", href: "/title/documents" } }
   }
   if (opts.closingSoon > 0) {
     return { tone: "info", title: `${opts.closingSoon} ${opts.closingSoon === 1 ? "closing" : "closings"} in the next 14 days`, detail: "Confirm the closing appointment and the settlement figures.", cta: { label: "View schedule", href: "/title/closing" } }

@@ -1,12 +1,12 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
-import { ScrollArea } from "@/components/ui/scroll-area"
-import type { PanelEmptyState } from "./response-pressure-panel"
+import { PANEL_TOP_ROWS, PanelShowAll, type PanelEmptyState } from "./response-pressure-panel"
 import { 
   Users, 
   Play, 
@@ -53,6 +53,9 @@ export function SequenceExecutionPanel({
 }: SequenceExecutionPanelProps) {
   const activeEnrollments = enrollments.filter(e => e.status === "active")
   const pausedEnrollments = enrollments.filter(e => e.status === "paused")
+  // Top rows + "Show all" instead of a fixed-height inner scroller that cut the last row in half (wave 159 QZ, lane SF).
+  const [expanded, setExpanded] = useState(false)
+  const shownEnrollments = expanded ? enrollments : enrollments.slice(0, PANEL_TOP_ROWS)
 
   const formatNextStep = (dateStr?: string) => {
     if (!dateStr) return "N/A"
@@ -97,10 +100,10 @@ export function SequenceExecutionPanel({
             </Button>
           </div>
         ) : (
-        <ScrollArea className="h-[350px]">
+        <div>
           <div className="space-y-3">
             {(
-              enrollments.map((enrollment) => (
+              shownEnrollments.map((enrollment) => (
                 <div
                   key={enrollment.id}
                   className={`p-3 rounded-lg border ${
@@ -197,7 +200,8 @@ export function SequenceExecutionPanel({
               ))
             )}
           </div>
-        </ScrollArea>
+          <PanelShowAll total={enrollments.length} expanded={expanded} onToggle={() => setExpanded((v) => !v)} noun="enrollments" />
+        </div>
         )}
       </CardContent>
     </Card>

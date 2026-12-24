@@ -11,6 +11,7 @@ import { generateStandupAudio } from "@/app/actions/standup-audio"
 import { getManagerSessionDetail } from "@/app/actions/admin/manager-evals"
 import type { CommandCenterData, CommandCenterAction, CommandCenterSession, ManagerSessionDetail } from "@/lib/kernel/command-center"
 import { MANAGERS } from "@/lib/kernel/manager-registry"
+import { adCallToActionLabel } from "@/lib/ads/ad-creator-types"
 import { plainLabel, CHANNEL_LABEL, PRIORITY_LABEL, SEVERITY_LABEL } from "@/app/components/layout/plain-label"
 import { ManagerTalkFeed } from "./manager-talk-feed"
 import { ManagerActivityFeed } from "./manager-activity-feed"
@@ -1181,7 +1182,8 @@ function AdActionPreview({ input, actionType }: { input: Record<string, unknown>
 function AdCreativePreview({ input }: { input: Record<string, unknown> }) {
   const headline = (input.headline as string | null) ?? ""
   const primary = (input.primary_text as string | null) ?? ""
-  const cta = (input.call_to_action as string | null) ?? ""
+  // The ONE CTA label (lib/ads/ad-creator-types.ts adCallToActionLabel — wave 159 round QZ, lane SF): "Sign up", never "SIGN_UP".
+  const cta = adCallToActionLabel(typeof input.call_to_action === "string" ? input.call_to_action : null) ?? ""
   const media = (input.media_asset_url as string | null) ?? null
   const dest = (input.destination_url as string | null) ?? null
   return (

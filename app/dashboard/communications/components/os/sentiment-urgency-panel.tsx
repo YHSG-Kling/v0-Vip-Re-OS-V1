@@ -1,12 +1,11 @@
 "use client"
 
+import { useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Progress } from "@/components/ui/progress"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import Link from "next/link"
-import type { PanelEmptyState } from "./response-pressure-panel"
+import { PANEL_TOP_ROWS, PanelShowAll, type PanelEmptyState } from "./response-pressure-panel"
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -23,8 +22,9 @@ interface SentimentItem {
   id: string
   contactName: string
   contactId: string
-  sentiment: "very_positive" | "positive" | "neutral" | "negative" | "very_negative"
-  urgency: "critical" | "high" | "medium" | "low"
+  /** null: the model did not read this message — the row says "Tone not analyzed" instead of drawing a bar for it. */
+  sentiment: "very_positive" | "positive" | "neutral" | "negative" | "very_negative" | "urgent" | null
+  urgency: "critical" | "high" | "medium" | "low" | null
   trend: "improving" | "stable" | "declining"
   lastMessage: string
   requiresAction: boolean
@@ -44,14 +44,16 @@ export function SentimentUrgencyPanel({
   onPrioritize,
   empty,
 }: SentimentUrgencyPanelProps) {
-  const getSentimentIcon = (sentiment: string) => {
+  const [expanded, setExpanded] = useState(false)
+  const getSentimentIcon = (sentiment: string | null) => {
     switch (sentiment) {
       case "very_positive": return <Heart className="h-4 w-4 text-green-600" />
       case "positive": return <Smile className="h-4 w-4 text-green-600" />
       case "neutral": return <Meh className="h-4 w-4 text-gray-500" />
       case "negative": return <Frown className="h-4 w-4 text-amber-600" />
-      case "very_negative": return <AlertTriangle className="h-4 w-4 text-destructive" />
-      default: return <Meh className="h-4 w-4" />
+      case "very_negative":
+      case "urgent": return <AlertTriangle className="h-4 w-4 text-destructive" />
+      default: return <Meh className="h-4 w-4 text-muted-foreground" />
     }
   }
 
@@ -63,31 +65,20 @@ export function SentimentUrgencyPanel({
     }
   }
 
-  const getSentimentColor = (sentiment: string) => {
-    switch (sentiment) {
-      case "very_positive":
-      case "positive": return "bg-green-500"
-      case "neutral": return "bg-gray-400"
-      case "negative": return "bg-amber-500"
-      case "very_negative": return "bg-destructive"
-      default: return "bg-gray-400"
-    }
-  }
+  // The tone in words — the row used to draw an unlabelled bar (a "neutral" default drew it half full for a message
+  // nobody read). Wave 159 round QZ, lane SF.
+  const toneLabel = (sentiment: string | null) => (sentiment ? sentiment.replace(/_/g, " ") : null)
 
-  const getSentimentScore = (sentiment: string) => {
-    switch (sentiment) {
-      case "very_positive": return 100
-      case "positive": return 75
-      case "neutral": return 50
-      case "negative": return 25
-      case "very_negative": return 10
-      default: return 50
-    }
-  }
-
-  // Group by urgency
-  const criticalItems = items.filter(i => i.urgency === "critical" || i.sentiment === "very_negative")
-  const attentionItems = items.filter(i => i.requiresAction && !criticalItems.includes(i))
+  // Group by urgency. "Nobody checked" never renders as "checked and fine": when NO row was read for tone, the three
+  // counts are "—" with "not analyzed", not three zeros.
+  const analyzed = items.filter((i) => i.sentiment !== null)
+  const criticalItems = analyzed.filter(i => i.urgency === "critical" || i.sentiment === "very_negative" || i.sentiment === "urgent")
+  const attentionItems = analyzed.filter(i => i.requiresAction && !criticalItems.includes(i))
+  const positiveCount = analyzed.filter(i => i.sentiment === "positive" || i.sentiment === "very_positive").length
+  const measured = analyzed.length > 0
+  const urgencyRank = (u: SentimentItem["urgency"]) => (u === "critical" ? 0 : u === "high" ? 1 : u === "medium" ? 2 : u === "low" ? 3 : 4)
+  const sortedItems = [...items].sort((a, b) => urgencyRank(a.urgency) - urgencyRank(b.urgency))
+  const shownItems = expanded ? sortedItems : sortedItems.slice(0, PANEL_TOP_ROWS)
 
   return (
     <Card>
@@ -102,20 +93,23 @@ export function SentimentUrgencyPanel({
         {/* Quick Stats */}
         <div className="grid grid-cols-3 gap-4 mb-4">
           <div className="text-center p-2 bg-destructive/10 rounded-lg">
-            <div className="text-2xl font-bold text-destructive">{criticalItems.length}</div>
+            <div className="text-2xl font-bold text-destructive">{measured ? criticalItems.length : "—"}</div>
             <div className="text-xs text-muted-foreground">Critical</div>
           </div>
           <div className="text-center p-2 bg-amber-500/10 rounded-lg">
-            <div className="text-2xl font-bold text-amber-600">{attentionItems.length}</div>
-            <div className="text-xs text-muted-foreground">Needs Attention</div>
+            <div className="text-2xl font-bold text-amber-700">{measured ? attentionItems.length : "—"}</div>
+            <div className="text-xs text-muted-foreground">Needs attention</div>
           </div>
           <div className="text-center p-2 bg-green-500/10 rounded-lg">
-            <div className="text-2xl font-bold text-green-600">
-              {items.filter(i => i.sentiment === "positive" || i.sentiment === "very_positive").length}
-            </div>
+            <div className="text-2xl font-bold text-green-700">{measured ? positiveCount : "—"}</div>
             <div className="text-xs text-muted-foreground">Positive</div>
           </div>
         </div>
+        {!measured && items.length > 0 && (
+          <p className="mb-3 text-xs text-muted-foreground" data-sentiment-state="not-analyzed">
+            Not analyzed: tone could not be read for {items.length === 1 ? "this message" : `these ${items.length} messages`} just now, so no count is shown.
+          </p>
+        )}
 
         {items.length === 0 ? (
           <div className="text-center py-4 text-sm text-muted-foreground space-y-3" data-panel-empty="sentiment">
@@ -127,14 +121,10 @@ export function SentimentUrgencyPanel({
             )}
           </div>
         ) : (
-        <ScrollArea className="h-[300px]">
+        <div>
           <div className="space-y-3">
             {(
-              items
-                .sort((a, b) => {
-                  const urgencyOrder = { critical: 0, high: 1, medium: 2, low: 3 }
-                  return urgencyOrder[a.urgency] - urgencyOrder[b.urgency]
-                })
+              shownItems
                 .map((item) => (
                   <div
                     key={item.id}
@@ -144,27 +134,28 @@ export function SentimentUrgencyPanel({
                         : "bg-muted/30"
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <div className="flex min-w-0 items-center gap-2">
                         {getSentimentIcon(item.sentiment)}
-                        <span className="font-medium">{item.contactName}</span>
-                        {getTrendIcon(item.trend)}
+                        <span className="font-medium truncate">{item.contactName}</span>
+                        {item.sentiment !== null && getTrendIcon(item.trend)}
                       </div>
-                      <Badge variant={item.urgency === "critical" ? "destructive" : "secondary"}>
-                        {item.urgency}
-                      </Badge>
+                      {item.urgency && (
+                        <Badge variant={item.urgency === "critical" ? "destructive" : "secondary"} className="capitalize">
+                          {item.urgency}
+                        </Badge>
+                      )}
                     </div>
-                    
-                    <div className="mb-2">
-                      <Progress 
-                        value={getSentimentScore(item.sentiment)} 
-                        className="h-2"
-                      />
-                    </div>
-                    
-                    <p className="text-sm text-muted-foreground truncate mb-2">
-                      {item.lastMessage}
+
+                    <p className="text-xs mb-1 text-muted-foreground" data-tone={item.sentiment ?? "not-analyzed"}>
+                      {toneLabel(item.sentiment) ? <>Tone: <span className="font-medium text-foreground">{toneLabel(item.sentiment)}</span></> : "Tone not analyzed"}
                     </p>
+
+                    {item.lastMessage && (
+                      <p className="text-sm text-muted-foreground line-clamp-2 mb-2">
+                        {item.lastMessage}
+                      </p>
+                    )}
                     
                     <div className="flex gap-2">
                       <Button 
@@ -189,7 +180,8 @@ export function SentimentUrgencyPanel({
                 ))
             )}
           </div>
-        </ScrollArea>
+          <PanelShowAll total={sortedItems.length} expanded={expanded} onToggle={() => setExpanded((v) => !v)} noun="contacts" />
+        </div>
         )}
       </CardContent>
     </Card>

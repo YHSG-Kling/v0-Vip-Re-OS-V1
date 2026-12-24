@@ -78,17 +78,24 @@ export function ExternalActiveFilesPanel({
         ? "No active files. When an agent adds you to a transaction, it appears here."
         : "No open files. When an agent adds your title company to a transaction, it appears here."
 
+  const needAction = files.filter((f) => f.actionRequired).length
+
+  // 390 px (wave 159 round QZ, lane SF): the lender and title dashboards scrolled sideways (472 px) with "2 Nee" and the
+  // eye buttons past the edge. The card is a grid item (min-width: auto), and the address was `truncate` inside a flex
+  // row that was not itself min-w-0, so the nowrap address set the card's min-content width and pushed the whole grid
+  // column — and the documents card beside it — past the viewport. The card is min-w-0, the address wraps instead of
+  // being cut, and the status/open pair wraps below it when the row is narrow.
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="min-w-0 text-base flex items-center gap-2">
             <FileText className="h-4 w-4" />
             Active Files ({files.length})
           </CardTitle>
-          {files.filter((f) => f.actionRequired).length > 0 && (
-            <Badge variant="destructive" className="text-xs">
-              {files.filter((f) => f.actionRequired).length} Need Action
+          {needAction > 0 && (
+            <Badge variant="destructive" className="text-xs whitespace-nowrap">
+              {needAction} need{needAction === 1 ? "s" : ""} action
             </Badge>
           )}
         </div>
@@ -106,17 +113,17 @@ export function ExternalActiveFilesPanel({
                 key={file.id}
                 className={`p-3 bg-muted/50 rounded-lg hover:bg-muted transition-colors ${getUrgencyIndicator(file.urgency)}`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm font-medium truncate">{file.propertyAddress}</p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex-1 min-w-0 basis-48">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="min-w-0 break-words text-sm font-medium">{file.propertyAddress}</p>
                       {file.actionRequired && (
                         <Badge variant="outline" className="text-[10px] px-1 py-0 bg-orange-50 text-orange-700 border-orange-200">
                           Action
                         </Badge>
                       )}
                     </div>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-muted-foreground">
                       {file.clientName && <span>{file.clientName}</span>}
                       {file.closeDate && (
                         <span className="flex items-center gap-1">
@@ -126,7 +133,7 @@ export function ExternalActiveFilesPanel({
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     <Badge className={`text-xs ${getStatusColor(file.status)}`}>
                       {file.status.replace(/_/g, " ")}
                     </Badge>

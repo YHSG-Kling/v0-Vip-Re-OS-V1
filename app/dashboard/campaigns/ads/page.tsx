@@ -12,7 +12,8 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { AdsDashboardClient } from "./ads-dashboard-client"
 import { IntentAffordance } from "@/app/components/shared/intent-affordance"
-import { getAdConnections } from "@/lib/ads/connection-status"
+import { adConnectionForCampaign, getAdConnections } from "@/lib/ads/connection-status"
+import type { ConnectionTruth } from "@/lib/connections/connection-truth"
 import { listAudienceTemplates } from "@/app/actions/fb-audience-templates"
 import { isVibeConfigured } from "@/lib/providers/vibe"
 import { isOpenaiAdsConfigured } from "@/lib/providers/openai-ads"
@@ -174,6 +175,14 @@ export default async function AdsCampaignsPage() {
   // account_name} over the connectable-platform vocabulary. Two consumers, two
   // shapes — deliberately not collapsed.
   const adConnections = await getAdConnections(profile.brokerage_id)
+  // Wave 159 round QZ (lane SF): the account each campaign RUNS on, through the one lookup the launch precheck reads, so
+  // a live campaign on a disconnected account says its status and results are as of the last sync instead of reading
+  // "Live" beside "Not connected". A platform this card does not judge (streaming TV, ChatGPT) gets no entry.
+  const campaignAccountTruth: Record<string, ConnectionTruth> = {}
+  for (const c of workspace.campaigns) {
+    const conn = adConnectionForCampaign(adConnections, c.platform)
+    if (conn) campaignAccountTruth[c.id] = conn.truth
+  }
 
   // Prebuilt one-click audience templates (static catalog) surfaced as a
   // gallery in the Audiences tab — agents pick a template to pre-fill the
@@ -228,6 +237,7 @@ export default async function AdsCampaignsPage() {
       kpis={presentAdsKpis(workspace.performanceSummary, workspace.performance.length)}
       audiences={workspace.audiences}
       adConnections={adConnections}
+      campaignAccountTruth={campaignAccountTruth}
       audienceTemplates={audienceTemplates}
       vibeConnected={vibeConnected}
       ctvEligibleVideos={(ctvVideos || []) as CtvEligibleVideo[]}
