@@ -677,7 +677,9 @@ async function main() {
       site.includes("/listings/") && site.includes("/p/") && site.includes("/blog/") && site.includes("/recruiting/"))
     check("brand-true (tenant primary color validated), RealEstateAgent JSON-LD, compliance footer (license + EHO + not-a-solicitation)",
       site.includes("RealEstateAgent") && site.includes("Equal Housing Opportunity")
-      && site.includes("not a solicitation") && site.includes("/^#[0-9a-fA-F]{6}$/"))
+      && site.includes("not a solicitation")
+      // Pin moved (wave 159 QZ pass 6): the validation is the one helper now, siteBrandColor (lib/platform/product-brand.ts).
+      && (site.includes("/^#[0-9a-fA-F]{6}$/") || (site.includes("siteBrandColor(b.primary_color)") && src("lib/platform/product-brand.ts").includes("/^#[0-9a-f]{6}$/i"))))
     check("tenant sites are GEO-indexed: the sitemap lists /site/[slug] for every slugged brokerage",
       src("app/sitemap.ts").includes("/site/${sb.slug}"))
   }

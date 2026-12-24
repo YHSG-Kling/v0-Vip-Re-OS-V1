@@ -327,14 +327,12 @@ body:has([data-slot="drawer-overlay"]) [data-floating-launcher] {
                        drew its bottom navigation (the nav marks itself data-mobile-bottom-nav), the nav's height (5rem, its
                        1 px top border and the iPhone home-indicator inset) plus a 1rem gap — so the dock sits ABOVE the nav.
      --launcher-right  the dock's right margin.
-   The launchers sit SIDE BY SIDE on one baseline, never on top of each other: the assistant in slot 1 at the right, the voice
-   mic (and the onboarding "Setup Help" pill) one --launcher-step to its left. One baseline keeps the end-of-page clearance one
-   launcher tall (app-shell.tsx data-launcher-clearance). In the components layer, so a utility on the element (the mic moving
+   A launcher that still floats takes slot 1 at the right (the voice mic and the "Setup Help" pill left the dock; tombstone
+   below). One baseline keeps the end-of-page clearance one launcher tall (app-shell.tsx data-launcher-clearance). In the components layer, so a utility on the element (the mic moving
    beside the open assistant panel) still wins. */
 :root {
   --launcher-base: 1.5rem;
   --launcher-right: 1.5rem;
-  --launcher-step: 4rem;
 }
 @media (width < 64rem) {
   :root {
@@ -350,16 +348,10 @@ body:has([data-slot="drawer-overlay"]) [data-floating-launcher] {
     right: var(--launcher-right);
     bottom: var(--launcher-base);
   }
-  .launcher-slot-2 {
-    position: fixed;
-    right: calc(var(--launcher-right) + var(--launcher-step));
-    bottom: var(--launcher-base);
-  }
-  .launcher-slot-3 {
-    position: fixed;
-    right: calc(var(--launcher-right) + 2 * var(--launcher-step));
-    bottom: var(--launcher-base);
-  }
+  /* TOMBSTONE — `.launcher-slot-2` and `.launcher-slot-3` stood here, one and two steps (`--launcher-step`, 4rem, retired with them) to the left of slot 1. Slot 2
+     held the voice mic, now an icon button in the header (app/components/layout/floating-voice-fab.tsx, mounted by
+     app/components/layout/header.tsx). Slot 3 held the onboarding "Setup Help" pill, now a button in the page's own flow
+     (app/components/features/onboarding/AISetupAssistant.tsx:72, data-setup-help). Slot 1 is the dock's one place. */
 }
 
 /* WAVE 159 round QZ · LANE FC — a page that REFUSES this seat (app/components/shared/role-gate-notice.tsx RoleGateNotice, marked

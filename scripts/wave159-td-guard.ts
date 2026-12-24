@@ -202,6 +202,13 @@ async function main() {
       chip?.label === "Platform staff · all tenants", chip)
     check("B2 NEGATIVE (red at base: the same pill again directly under the header's) — the page does not say the scope a second time",
       !/Platform staff · all tenants/.test(unpriced), unpriced.slice(0, 200))
+    // Integrator, pass 6: All brokerages carried the same pair (its h1 badge under the header chip). Read from the page's code
+    // (comments blanked), so a tombstone naming the words cannot count, and a literal of the words anywhere in the page's JSX does.
+    const brokeragesPage = code("app/dashboard/superadmin/brokerages/page.tsx")
+    check("B2b NEGATIVE (red at base: the h1 badge \"Platform staff · all tenants\" under the header's chip) — All brokerages does not say the scope a second time",
+      brokeragesPage.length > 0 && /All brokerages/.test(brokeragesPage) && !/Platform staff · all tenants|PLATFORM_SCOPE_WORDS/.test(brokeragesPage))
+    check("B2b POSITIVE CONTROL — the same finder flags the base page's badge line",
+      /Platform staff · all tenants|PLATFORM_SCOPE_WORDS/.test('<Badge variant="outline" className="text-[11px] font-medium">Platform staff · all tenants</Badge>'))
     check("B3 NEGATIVE (red at base: the no-price fact in the header amber line, the read, the trend paragraph and the rows) — no header \"Leaves out …\" line, no \"Plans being charged have no price on record\" in the trend",
       !/Leaves out \d+ active subscriptions? with no price on record/.test(unpriced) && !/Plans being charged have no price on record/.test(unpriced), unpriced.match(/Leaves out[^.]*\.|Plans being charged[^.]*\./g))
     check("B4 NEGATIVE (red at base: two \"Set plan prices\" controls) — one \"Set plan prices\" door (the read's); the per-row \"Set price\" links stay (test:wave159-fq7 G1)",
@@ -346,9 +353,18 @@ async function main() {
       hexOf(unset, "Primary color hex value") === "" && /Not set — your website currently uses #0F172A, the default\./.test(visible(unset)), visible(unset).match(/Not set[^.]*\./)?.[0])
     const PB = await load("lib/platform/product-brand.ts")
     const site = raw("app/site/[slug]/page.tsx")
-    check("D4 POSITIVE CONTROL — the website's own rule is a #rrggbb brokerages.primary_color, else #0F172A (app/site/[slug] on both trees), and that default is the platform's mark color",
-      /\/\^#\[0-9a-fA-F\]\{6\}\$\/\.test\(b\.primary_color \?\? ""\) \? \(b\.primary_color as string\) : "#0F172A"/.test(site) && PB.safeBrandColor?.(null) === "#0F172A",
+    // PIN MOVED, ASSERTION KEPT (integrator, pass 6): the website wrote this rule inline, and so did its lead-magnet and event pages
+    // and the agent profile (which painted any stored string). They now all call siteBrandColor, which D5 judges; this control
+    // accepts the rule in either home — inline (the base tree) or the one helper (this tree) — and still requires the default.
+    const INLINE_RULE = /\/\^#\[0-9a-fA-F\]\{6\}\$\/\.test\(b\.primary_color \?\? ""\) \? \(b\.primary_color as string\) : "#0F172A"/
+    check("D4 POSITIVE CONTROL — the website's own rule is a #rrggbb brokerages.primary_color, else #0F172A (app/site/[slug] on both trees, inline at base, siteBrandColor here), and that default is the platform's mark color",
+      (INLINE_RULE.test(site) || /const primary = siteBrandColor\(b\.primary_color\)\.color/.test(site)) && PB.safeBrandColor?.(null) === "#0F172A",
       { site: site.match(/const primary = .*$/m)?.[0], mark: PB.safeBrandColor?.(null) })
+    const brandHomes = ["app/site/[slug]/page.tsx", "app/site/[slug]/lm/[formSlug]/page.tsx", "app/site/[slug]/events/[eventId]/page.tsx", "app/p/[agentSlug]/page.tsx"]
+    const inlineBrand = brandHomes.filter((p) => /"#0[fF]172[aA]"/.test(code(p)) || !/siteBrandColor\(/.test(code(p)))
+    check("D4b NEGATIVE (red at base: four public pages each wrote the default navy, and the agent profile painted any stored string) — every public page reads its brand color through siteBrandColor, none restates the default",
+      inlineBrand.length === 0, inlineBrand)
+    check("D4b POSITIVE CONTROL — the same finder flags the base agent profile's line", /"#0[fF]172[aA]"/.test('primaryColor: brokerage?.primary_color ?? "#0f172a",'))
     const sbc = PB.siteBrandColor
     check("D5 NEGATIVE (red at base: no shared rule) — siteBrandColor follows it: #rrggbb is the tenant's, anything else is the default and \"not set\"",
       !!sbc && sbc("#1F4E5F").color === "#1F4E5F" && sbc("#1F4E5F").isSet && sbc("teal").color === "#0F172A" && !sbc("teal").isSet && !sbc(null).isSet && !sbc("#123").isSet,

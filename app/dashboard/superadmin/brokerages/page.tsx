@@ -104,7 +104,9 @@ export default async function SuperadminBrokeragesPage(
           <h1 className="text-2xl font-bold flex items-center gap-2 flex-wrap">
             <Building2 className="h-5 w-5 text-primary" aria-hidden />
             All brokerages
-            <Badge variant="outline" className="text-[11px] font-medium">Platform staff · all tenants</Badge>
+            {/* The scope is said ONCE, by the shell's header chip (navScopeChip → PLATFORM_SCOPE_WORDS, app/config/navigation-config.ts),
+                drawn on every platform page; this page's own copy sat directly under it (the subscriptions console had the same
+                pair until lane TD, test:wave159-td B2). */}
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
             {result.ok

@@ -30,7 +30,7 @@ import { LandingVideo } from "@/app/components/public-site/LandingVideo"
 import { pickSiteHeroVideo } from "@/lib/video/public-video"
 import { tenantLandingPagePath, tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { resolveArchivedSiteSuccessor } from "@/lib/tenant-site/successor"
-import { listingPhotoUrl, tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
+import { listingPhotoUrl, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
 import { HomeCover } from "@/app/components/portal/HomeCover"
 import { formatCalendarDateLong, formatTimeRange12 } from "@/lib/format/dates"
 
@@ -159,7 +159,7 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
   }
   if ("officeMissing" in data) notFound()
   const { b, office, assistantName, listings, agents, posts, guides, contactForm, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
-  const primary = /^#[0-9a-fA-F]{6}$/.test(b.primary_color ?? "") ? (b.primary_color as string) : "#0F172A"
+  const primary = siteBrandColor(b.primary_color).color
   // The tenant's mark on a listing with no photo (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
   const mark = tenantMarkFrom({ displayName: b.name, visual: { logoUrl: b.logo_url, primaryColor: primary } })
   const chatOn = b.widget_enabled !== false

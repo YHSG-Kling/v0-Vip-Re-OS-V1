@@ -265,8 +265,19 @@ async function main() {
   check("D NEGATIVE POSITIVE CONTROL: the dock finder refuses a sheet with no dock (the round-QZ stylesheet's launcher rules only hide them over dialogs)",
     !DOCK.test('body:has([aria-modal="true"]) [data-floating-launcher] { display: none !important; }'))
   const step = Number(compiled.match(/--launcher-step:\s*([\d.]+)rem/)?.[1] ?? 0)
-  check("D POSITIVE the compiled sheet docks the launchers ABOVE the bottom nav below lg (nav 5rem + border + home inset + 1rem gap), each slot on one baseline one step apart, and a step (in rem) wider than the widest launcher (3.5rem) — never stacked",
-    DOCK.test(compiled) && [1, 2, 3].every((k) => SLOT(k).test(compiled)) && step >= 3.5 + 0.25 && /min-h-20/.test(code("app/components/layout/mobile-bottom-nav.tsx")), { step, compiled: compiled.slice(0, 80) })
+  // The RULE, not a slot count (CLAUDE.md §2 — a waypoint pin): slot 1 exists; every slot the sheet defines sits on the one
+  // baseline at its own step (never stacked); past one slot, the step is wider than the widest launcher; and every slot a
+  // launcher names exists in the sheet. The mic (to the header) and the setup pill (into the page's flow) left slots 2 and 3,
+  // so the sheet now defines slot 1 alone (tombstone in app/globals.css).
+  const slotsIn = (sheet: string) => [...new Set([...sheet.matchAll(/\.launcher-slot-(\d+)\s*\{/g)].map((m) => Number(m[1])))].sort()
+  const slotsNamed = (srcs: string[]) => [...new Set(srcs.flatMap((c) => [...c.matchAll(/\blauncher-slot-(\d+)\b/g)].map((m) => Number(m[1]))))]
+  const DOCK_RULE = (sheet: string, srcs: string[], stepRem: number) => slotsIn(sheet).includes(1) && slotsIn(sheet).every((k) => SLOT(k).test(sheet))
+    && (slotsIn(sheet).length < 2 || stepRem >= 3.5 + 0.25) && slotsNamed(srcs).every((k) => slotsIn(sheet).includes(k))
+  const okSlot1 = ".launcher-slot-1 { position: fixed; right: var(--launcher-right); bottom: var(--launcher-base); }"
+  check("D NEGATIVE POSITIVE CONTROL: the dock rule refuses a STACKED second slot (same right edge, raised bottom), a launcher naming a slot the sheet lacks, and a sheet with no slot 1 — and accepts slot 1 alone",
+    !DOCK_RULE(okSlot1 + " .launcher-slot-2 { position: fixed; right: var(--launcher-right); bottom: calc(var(--launcher-base) + 4rem); }", [], 4)
+    && !DOCK_RULE(okSlot1, ['className="launcher-slot-2 z-40"'], 4) && !DOCK_RULE(".launcher-slot-2 { position: fixed; right: calc(var(--launcher-right) + var(--launcher-step)); bottom: var(--launcher-base); }", [], 4)
+    && DOCK_RULE(okSlot1, ['className="launcher-slot-1 z-40"'], 0))
   const MBN = await load("app/components/layout/mobile-bottom-nav.tsx")
   if (fn(MBN, "MobileBottomNav")) {
     const html = render(h(MBN.MobileBottomNav, { items: [{ id: "home", label: "Home", href: "/dashboard", icon: "Home" }, { id: "more", label: "More", href: "/dashboard/more", icon: "Menu" }] }))
@@ -276,6 +287,8 @@ async function main() {
   check("D NEGATIVE POSITIVE CONTROL: the corner finder flags the round-QZ launchers (the mic at fixed right-4 bottom-20, the setup pill at fixed bottom-6 right-6, the assistant at bottom 24px)",
     CORNER.test("fixed z-40 right-4 bottom-20 lg:bottom-6") && CORNER.test("fixed bottom-6 right-6 z-50 flex") && CORNER.test('bottom: "24px",'))
   const ai = code("app/components/shared/internal-ai-assistant.tsx"), mic = code("app/components/layout/floating-voice-fab.tsx"), setup = code("app/components/features/onboarding/AISetupAssistant.tsx")
+  check(`D POSITIVE the compiled sheet docks the launchers ABOVE the bottom nav below lg (nav 5rem + border + home inset + 1rem gap) and holds the dock rule: slot 1, every defined slot on one baseline at its own step, never stacked, and every slot a launcher names defined (slots defined: ${slotsIn(compiled).join(", ") || "none"})`,
+    DOCK.test(compiled) && DOCK_RULE(compiled, [ai, mic, setup, shell, hdr], step) && /min-h-20/.test(code("app/components/layout/mobile-bottom-nav.tsx")), { step, slots: slotsIn(compiled), named: slotsNamed([ai, mic, setup, shell, hdr]) })
   // Round-QZ screen loop: inside the shell the assistant opens from the header's button (launcher "header" — its floating
   // launcher stays for the portals). The mic moved into the header at lg and up (lane FC) and then at EVERY width (lane SE:
   // below lg, slot 1 sat on the Shopping card's right edge at 390), so it no longer floats at all. Same assertion: every

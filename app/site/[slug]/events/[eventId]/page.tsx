@@ -18,7 +18,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { siteUrl } from "@/lib/platform/site-url"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { EventRegistrationView, loadRegistrationEvent } from "@/app/open-house/[eventId]/register/registration-view"
-import { tenantPageMetadata } from "@/lib/platform/product-brand"
+import { siteBrandColor, tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
@@ -46,7 +46,7 @@ export default async function TenantEventRegistrationPage({ params }: PageProps)
   const { slug, eventId } = await params
   const site = await loadSite(slug)
   if (!site) notFound()
-  const primary = /^#[0-9a-fA-F]{6}$/.test(site.primaryColor ?? "") ? (site.primaryColor as string) : "#0F172A"
+  const primary = siteBrandColor(site.primaryColor).color
   return (
     <>
       <nav style={{ backgroundColor: primary }} className="text-white" aria-label={`${site.name} website`}>

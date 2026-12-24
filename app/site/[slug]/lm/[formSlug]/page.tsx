@@ -23,7 +23,7 @@ import { siteUrl } from "@/lib/platform/site-url"
 import { tenantLandingPagePath, tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { resolveTenantLandingForm } from "@/lib/tenant-site/landing-page"
 import LeadMagnetLandingPage, { generateMetadata as leadMagnetMetadata } from "@/app/lm/[slug]/page"
-import { tenantPageMetadata } from "@/lib/platform/product-brand"
+import { siteBrandColor, tenantPageMetadata } from "@/lib/platform/product-brand"
 
 type SearchParams = Record<string, string | string[] | undefined>
 
@@ -46,7 +46,7 @@ export default async function TenantLandingPage({ params, searchParams }: PagePr
   const resolved = await resolveTenantLandingForm(createServiceClient(), slug, formSlug)
   if (!resolved.ok) notFound()
   const { site } = resolved
-  const primary = /^#[0-9a-fA-F]{6}$/.test(site.primaryColor ?? "") ? (site.primaryColor as string) : "#0F172A"
+  const primary = siteBrandColor(site.primaryColor).color
   return (
     <>
       <nav style={{ backgroundColor: primary }} className="text-white" aria-label={`${site.name} website`}>
