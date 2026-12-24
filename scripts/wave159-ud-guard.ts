@@ -393,6 +393,21 @@ async function main() {
       insetOk(rowClass) && /\bpx-4\b/.test(rowClass) && /\bsm:px-6\b/.test(rowClass) && /\bpt-4\b/.test(rowClass) && !/\bfixed\b|launcher-slot-/.test(rowClass), rowClass)
   }
 
+  // ═══ F. THE SECOND OVERVIEW (integrator, after lane UD) ═══════════════════════════════════════════════════════════════
+  section("F · the admin onboarding overview counts days the roster's way")
+  {
+    // getAdminOnboardingOverview (app/actions/onboarding/progress.ts) feeds "Average N days to certify" on the onboarding
+    // dashboard. It carried the same Math.ceil the lane retired from the roster, so it could read 61 beside rows 60 apart.
+    const ceilDays = (src: string) => /Math\.ceil\(\s*\([^;]*?\)\s*\/\s*\(\s*1000\s*\*\s*60\s*\*\s*60\s*\*\s*24\s*\)/.test(src)
+    check("F0 POSITIVE CONTROL — the finder flags the retired ceil day count and passes the shared helper",
+      ceilDays("Math.ceil((now.getTime() - new Date(o.start_date).getTime()) / (1000 * 60 * 60 * 24))") && !ceilDays("onboardingCalendarDays(o.start_date, now) ?? 0"))
+    const progress = stripComments(raw("app/actions/onboarding/progress.ts"))
+    const overview = progress.slice(progress.indexOf("export async function getAdminOnboardingOverview"))
+    check("F1 NEGATIVE (red before: two Math.ceil day counts) — the overview's days since start and its average both read onboardingCalendarDays",
+      overview.length > 0 && !ceilDays(overview) && (overview.match(/onboardingCalendarDays\(/g) ?? []).length >= 2 &&
+        /import\s*\{[^}]*\bonboardingCalendarDays\b[^}]*\}\s*from\s*"@\/lib\/onboarding\/onboarding-roster"/.test(progress))
+  }
+
   console.log(`\n${passed} passed, ${failed} failed · ${failed === 0 ? "WAVE159_UD_PASS" : "WAVE159_UD_FAIL"}${AT_BASE ? ` (ROOT=${ROOT})` : ""}`)
   console.log("BLIND SPOTS: rendered under react-dom/server over a fake database (reads only) — no browser, so the 390/1440 layout, wrapping")
   console.log("  and the setup button's measured inset are judged from classes, not pixels; the certify door itself (a \"use server\" action)")

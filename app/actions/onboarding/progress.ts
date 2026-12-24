@@ -15,6 +15,7 @@ import {
   getCertificationStatus,
 } from "@/lib/onboarding/certification-engine"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { onboardingCalendarDays } from "@/lib/onboarding/onboarding-roster"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -859,9 +860,10 @@ export async function getAdminOnboardingOverview(
 
   const agentStatuses: AgentOnboardingStatus[] = onboardings.map(o => {
     const agent = agentMap.get(o.agent_id)
-    const daysSinceStart = o.start_date
-      ? Math.ceil((now.getTime() - new Date(o.start_date).getTime()) / (1000 * 60 * 60 * 24))
-      : 0
+    // ONE DAY COUNT (wave 159 round QZ, integrator, after lane UD): was Math.ceil over a date read as midnight and `now`,
+    // so an agent who started Dec 21 read "4 days" at Dec 24 15:00 while the roster printed "(3 days ago)". Both now count
+    // calendar days with onboardingCalendarDays (lib/onboarding/onboarding-roster.ts).
+    const daysSinceStart = onboardingCalendarDays(o.start_date, now) ?? 0
 
     const lastActivity = o.updated_at ? new Date(o.updated_at) : null
     const isStalled = o.status !== 'completed' && lastActivity && lastActivity < sevenDaysAgo
@@ -889,12 +891,9 @@ export async function getAdminOnboardingOverview(
   const completedOnboardings = onboardings.filter(o => o.status === 'completed' && o.start_date && o.certified_at)
   const avgDaysToComplete = completedOnboardings.length > 0
     ? Math.round(
-        completedOnboardings.reduce((sum, o) => {
-          const days = Math.ceil(
-            (new Date(o.certified_at!).getTime() - new Date(o.start_date!).getTime()) / (1000 * 60 * 60 * 24)
-          )
-          return sum + days
-        }, 0) / completedOnboardings.length
+        // Same count as the roster's "Average days to finish" (was Math.ceil: Sep 20 → Nov 19 15:00 read 61, rows 60).
+        completedOnboardings.reduce((sum, o) => sum + (onboardingCalendarDays(o.start_date, o.certified_at) ?? 0), 0) /
+          completedOnboardings.length
       )
     : 0
 
