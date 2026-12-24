@@ -22,21 +22,43 @@ import {
   applyDiscountCodeAction,
 } from "@/app/actions/billing"
 import type { SaveOffer } from "@/lib/platform/save-offer"
-import { formatSeatLimit, formatTenantSeatLimit, normalizeCatalogSeatLimit } from "@/lib/kernel/tier-role-matrix"
-import { UpgradeModal } from "./upgrade-modal"
-import { isCustomPricedTier } from "@/lib/billing/plan-catalog"
+import Link from "next/link"
+import { revenueSeatWords } from "@/lib/kernel/tier-role-matrix"
+import { UpgradeModal, ONLINE_PAYMENT_READY } from "./upgrade-modal"
+import { isCustomPricedTier, planPriceWords, formatPlanCents, subscriptionStatusWords, NO_PRICE_ON_RECORD } from "@/lib/billing/plan-catalog"
+
+/** The plan as the ONE billing reader reports it (app/actions/billing.ts getBillingAdminAction — what Business administration
+ *  shows). WAVE 159 round QZ (lane FJ): this card named the plan from the subscription row's tier embed and printed "No Plan"
+ *  beside an Active badge, a renewal date and a Cancel button for a Multi-Location tenant. */
+export interface PlanFacts {
+  label: string | null
+  tierKey: string | null
+  status: string | null
+  renewsOn: string | null
+  cancelAt: string | null
+  seatsInUse: number | null
+  seatLimit: number | null
+  /** The monthly price ON RECORD (monthlyPriceOnRecord — the rule the platform console asks too); null = none set. */
+  monthlyPriceCents?: number | null
+}
 
 interface CurrentPlanCardProps {
   subscription: any
+  /** The catalogue row for the plan — read for its PRICE only. */
   tier: any
   tiers: any[]
   brokerageId: string
+  /** The plan from the survivor reader; null when it could not be read (see planError). */
+  plan?: PlanFacts | null
+  planError?: string | null
 }
+
+const longDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
 
 const fmtCents = (c: number) =>
   `$${(c / 100).toLocaleString("en-US", { maximumFractionDigits: c % 100 === 0 ? 0 : 2 })}`
 
-export function CurrentPlanCard({ subscription, tier, tiers, brokerageId }: CurrentPlanCardProps) {
+export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan = null, planError = null }: CurrentPlanCardProps) {
   const [isAnnual, setIsAnnual] = useState(false)
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false)
   const { toast } = useToast()
@@ -69,30 +91,36 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId }: Curr
     }
   }
 
-  // Did we read a catalogue tier at all? "no plan" and "unlimited plan" both
-  // arrive at max_agents === null/undefined; only this tells them apart.
-  const hasTier = Boolean(tier)
-  const status = subscription?.status || "inactive"
-  const renewalDate = subscription?.current_period_end
-    ? new Date(subscription.current_period_end).toLocaleDateString()
-    : "N/A"
+  // Did we read a plan at all? "no plan" and "unlimited plan" both arrive at a
+  // null seat cap; only this tells them apart. WAVE 159 round QZ (lane FJ): asked of
+  // the survivor reader's plan, not of whether the catalogue row resolved.
+  const hasTier = Boolean(plan?.label)
+  const status: string | null = plan?.status ?? null
+  const renewsOn = plan?.renewsOn ?? subscription?.current_period_end ?? null
+  const renewalDate = renewsOn ? longDate(renewsOn) : "the end of the current billing period"
+  // A plan exists, none is chosen yet, or it could not be read — three answers, never "No Plan" beside "Active".
+  const planState: "unread" | "none" | "chosen" = !plan ? "unread" : hasTier ? "chosen" : subscription?.id ? "chosen" : "none"
+  const canCancel = planState === "chosen" && Boolean(subscription?.id) && !plan?.cancelAt
 
   // A custom-priced tier (multi-location) bills the QUOTED amount on the
   // tenant's own Stripe price, never the catalogue placeholder (wave 87C).
-  const customPriced = isCustomPricedTier(tier?.tier_name)
-  const monthlyPrice = customPriced
-    ? "Custom pricing"
-    : tier?.monthly_price_cents
-      ? `$${(tier.monthly_price_cents / 100).toFixed(2)}`
-      : "N/A"
-  const annualPrice = customPriced
-    ? "Custom pricing"
-    : tier?.annual_price_cents
-      ? `$${(tier.annual_price_cents / 100).toFixed(2)}`
-      : "N/A"
+  const customPriced = isCustomPricedTier(plan?.tierKey ?? tier?.tier_name)
+  // WAVE 159 round QZ (lane FQ7) — THE PRICE IN THE ONE SET OF WORDS (lib/billing/plan-catalog.ts planPriceWords). This card
+  // said "Custom pricing" for a tenant the platform console said had "No price on record": two spellings of one fact. The
+  // amount is the billing reader's monthlyPriceOnRecord (the same rule the console asks), else the catalogue row's; no amount
+  // is SAID ("No price on record — contact support"), never printed as $0 and never dressed as a negotiated price.
+  const monthlyCents: number | null = plan?.monthlyPriceCents ?? (tier?.monthly_price_cents != null ? Number(tier.monthly_price_cents) : null)
+  const monthlyWords = planPriceWords(monthlyCents, { customPriced })
+  const priceMissing = monthlyWords === NO_PRICE_ON_RECORD
+  const annualCents: number | null = !customPriced && !priceMissing && tier?.annual_price_cents ? Number(tier.annual_price_cents) : null
+  const shownPrice = isAnnual && annualCents ? `${formatPlanCents(annualCents)}/year` : monthlyWords
+  // Revenue seats as the seat ledger counts them (resolveSeatUsage — the count Business administration shows), against the
+  // plan's effective cap, in the ONE sentence (revenueSeatWords) the admin billing page prints too. NULL cap = unlimited;
+  // no plan never borrows "Unlimited".
+  const seatWords = revenueSeatWords(hasTier, plan?.seatLimit, plan?.seatsInUse ?? null)
 
-  const annualSavings = !customPriced && tier?.monthly_price_cents && tier?.annual_price_cents
-    ? Math.round(100 - (tier.annual_price_cents / (tier.monthly_price_cents * 12)) * 100)
+  const annualSavings = annualCents && monthlyCents
+    ? Math.round(100 - (annualCents / (monthlyCents * 12)) * 100)
     : 0
 
   // Open the cancel flow — check for a retention offer BEFORE showing confirm.
@@ -142,138 +170,171 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId }: Curr
     }
   }
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case "active":
-        return <Badge className="bg-green-100 text-green-800">Active</Badge>
-      case "trialing":
-        return <Badge className="bg-blue-100 text-blue-800">Trial</Badge>
-      case "past_due":
-        return <Badge className="bg-red-100 text-red-800">Past Due</Badge>
-      case "cancelled":
-        return <Badge className="bg-gray-100 text-gray-800">Cancelled</Badge>
-      default:
-        return <Badge variant="outline">Inactive</Badge>
-    }
+  // The badge reads the ONE status vocabulary (subscriptionStatusWords) — "On trial", "Payment past due" — the words the
+  // platform's directory and console print for the same subscription (wave 159 round QZ, lane FQ7).
+  const STATUS_TONE: Record<string, string> = {
+    active: "bg-green-100 text-green-800",
+    trialing: "bg-blue-100 text-blue-800",
+    past_due: "bg-red-100 text-red-800",
+    paused: "bg-amber-100 text-amber-900",
+    cancelled: "bg-gray-100 text-gray-800",
+    canceled: "bg-gray-100 text-gray-800",
   }
+  const getStatusBadge = (status: string | null) => {
+    const tone = status ? STATUS_TONE[status] : undefined
+    return tone
+      ? <Badge className={tone}>{subscriptionStatusWords(status)}</Badge>
+      : <Badge variant="outline">{subscriptionStatusWords(null)} on record</Badge>
+  }
+
+  // The one way to choose or change a plan. Disabled, with the reason beside it, where online checkout cannot run.
+  // WAVE 159 round QZ (lane FQ7): where online checkout cannot run, a DISABLED button was the screen's main action — a door
+  // that does nothing. The action is now the one that works: "Contact us to change your plan", to the support desk.
+  const choosePlanButton = (label: string) => ONLINE_PAYMENT_READY ? (
+    <Button onClick={() => setUpgradeModalOpen(true)} className="min-h-touch">
+      {label}
+    </Button>
+  ) : (
+    <Button asChild className="min-h-touch">
+      <Link href="/support">Contact us to {label === "Choose a plan" ? "choose" : "change"} your plan</Link>
+    </Button>
+  )
+  const paymentNote = !ONLINE_PAYMENT_READY && (
+    <p className="text-xs text-muted-foreground" role="note">Online payment isn&apos;t switched on for your account yet, so a plan change goes through our support team.</p>
+  )
 
   return (
     <>
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
               <CardTitle className="flex items-center gap-2">
-                <CreditCard className="h-5 w-5" />
-                Current Plan
+                <CreditCard className="h-5 w-5" aria-hidden />
+                Current plan
               </CardTitle>
-              <CardDescription>Your active subscription and billing cycle</CardDescription>
+              <CardDescription>
+                {planState === "chosen" ? "Your plan, its seats and when it renews" : planState === "none" ? "Your brokerage has no plan yet" : "Your plan could not be shown"}
+              </CardDescription>
             </div>
-            {getStatusBadge(status)}
+            {planState === "chosen" && getStatusBadge(status)}
           </div>
         </CardHeader>
         <CardContent className="space-y-6">
-          <div className="flex items-center justify-between p-4 bg-muted rounded-lg">
-            <div>
-              <p className="text-2xl font-bold">{tier?.display_name || "No Plan"}</p>
-              {/* Unlimited is spelled NULL in subscription_tiers.max_agents (what
-                  the live multi_location row holds) and -1 in the older
-                  plan_limits convention. Testing only for -1 rendered the
-                  UNLIMITED plan as "null agents". One fold, shared with the
-                  seat gate — lib/kernel/tier-role-matrix.ts.
-
-                  AND THE OTHER DIRECTION: with NO subscription, `tier` is
-                  undefined, so `tier?.max_agents` reached that same fold as
-                  `undefined` and printed "Unlimited seats" directly beneath the
-                  words "No Plan". formatTenantSeatLimit takes the answer to
-                  "did we read a tier at all?" so absence can no longer borrow
-                  the unlimited label (§4 — fail closed). */}
-              <p className="text-sm text-muted-foreground">
-                {hasTier
-                  ? `${formatSeatLimit(tier?.max_agents)} seat${normalizeCatalogSeatLimit(tier?.max_agents) === 1 ? "" : "s"}`
-                  : formatTenantSeatLimit(false, tier?.max_agents)}
-              </p>
+          {planState === "unread" ? (
+            <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              <p>{planError ?? "Your plan could not be read just now."} Nothing was changed. Reload the page to try again.</p>
+              {/* Says what the card withholds — never "you have no plan" (wave 159 QZ, lane FP2 — rendered-empty-states census). */}
+              <p className="mt-1">No details are shown until it can be read.</p>
             </div>
-            <div className="text-right">
-              <p className="text-xl font-semibold">
-                {isAnnual ? annualPrice : monthlyPrice}
-                {!customPriced && (
-                  <span className="text-sm font-normal text-muted-foreground">
-                    /{isAnnual ? "year" : "month"}
+          ) : planState === "none" ? (
+            <div className="space-y-3 rounded-lg bg-muted p-4">
+              <p className="text-xl font-semibold">You haven&apos;t chosen a plan yet</p>
+              <p className="text-sm text-muted-foreground">Choose a plan to add revenue seats for your agents. Your website is set up when the plan starts.</p>
+              <div className="flex flex-wrap gap-3">{choosePlanButton("Choose a plan")}</div>
+              {paymentNote}
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg bg-muted p-4">
+                <div className="min-w-0">
+                  {/* Unlimited is spelled NULL in subscription_tiers.max_agents (what
+                      the live multi_location row holds) and -1 in the older
+                      plan_limits convention. Testing only for -1 rendered the
+                      UNLIMITED plan as "null agents". One fold, shared with the
+                      seat gate — lib/kernel/tier-role-matrix.ts.
+
+                      AND THE OTHER DIRECTION: with NO plan, the cap reached that
+                      same fold as null and printed "Unlimited seats" directly
+                      beneath the words "No Plan". formatTenantSeatLimit takes the
+                      answer to "did we read a plan at all?" so absence can no
+                      longer borrow the unlimited label (§4 — fail closed). */}
+                  <p className="text-2xl font-bold">{plan?.label ?? "Plan not set"}</p>
+                  <p className="text-sm text-muted-foreground">{seatWords}</p>
+                </div>
+                <div className="text-right">
+                  {priceMissing ? (
+                    <p className="text-sm font-medium">
+                      {NO_PRICE_ON_RECORD} —{" "}
+                      <Link href="/support" className="underline underline-offset-2">contact support</Link>
+                    </p>
+                  ) : (
+                    <p className="text-xl font-semibold">{shownPrice}</p>
+                  )}
+                  {annualSavings > 0 && isAnnual && (
+                    <p className="text-xs text-green-700">Save {annualSavings}% annually</p>
+                  )}
+                </div>
+              </div>
+
+              {annualCents != null && annualCents > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Label htmlFor="billing-cycle">Billing cycle</Label>
+                  <div className="flex items-center gap-2">
+                    <span className={!isAnnual ? "font-medium" : "text-muted-foreground"}>Monthly</span>
+                    <Switch
+                      id="billing-cycle"
+                      checked={isAnnual}
+                      onCheckedChange={setIsAnnual}
+                    />
+                    <span className={isAnnual ? "font-medium" : "text-muted-foreground"}>Annual</span>
+                  </div>
+                </div>
+              )}
+
+              {renewsOn && !plan?.cancelAt && (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Calendar className="h-4 w-4" aria-hidden />
+                  <span>{status === "trialing" ? "Trial ends" : "Renews"} {longDate(renewsOn)}</span>
+                </div>
+              )}
+
+              {plan?.cancelAt && (
+                <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-sm">
+                  <AlertTriangle className="h-4 w-4" aria-hidden />
+                  <span>
+                    Your subscription will end on {longDate(plan.cancelAt)}
                   </span>
-                )}
-              </p>
-              {annualSavings > 0 && isAnnual && (
-                <p className="text-xs text-green-700">Save {annualSavings}% annually</p>
+                </div>
               )}
-            </div>
-          </div>
 
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Label htmlFor="billing-cycle">Billing Cycle</Label>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className={!isAnnual ? "font-medium" : "text-muted-foreground"}>Monthly</span>
-              <Switch
-                id="billing-cycle"
-                checked={isAnnual}
-                onCheckedChange={setIsAnnual}
-              />
-              <span className={isAnnual ? "font-medium" : "text-muted-foreground"}>Annual</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Calendar className="h-4 w-4" />
-            <span>Renewal Date: {renewalDate}</span>
-          </div>
-
-          {subscription?.cancel_at && (
-            <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-sm">
-              <AlertTriangle className="h-4 w-4" />
-              <span>
-                Your subscription will end on {new Date(subscription.cancel_at).toLocaleDateString()}
-              </span>
-            </div>
-          )}
-
-          {/* Discount code on the live subscription (wave 141H) — only when the plan is Stripe-linked. */}
-          {subscription?.stripe_subscription_id && (
-            <div className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center">
-              <Label htmlFor="plan-discount-code" className="text-sm whitespace-nowrap">Have a discount code?</Label>
-              <input
-                id="plan-discount-code"
-                className="h-9 flex-1 rounded-md border bg-background px-3 text-sm"
-                placeholder="e.g. LAUNCH20"
-                value={discountCodeInput}
-                onChange={(e) => setDiscountCodeInput(e.target.value.toUpperCase())}
-                disabled={discountCodeBusy}
-                aria-label="Discount code"
-              />
-              <Button variant="outline" size="sm" onClick={handleDiscountCodeApply} disabled={discountCodeBusy || !discountCodeInput.trim()}>
-                {discountCodeBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Apply"}
-              </Button>
-              {discountCodeApplied && (
-                <p className="text-xs text-emerald-700">{discountCodeApplied.code}: {discountCodeApplied.summary} — on your next invoice.</p>
+              {/* Discount code on the live subscription (wave 141H) — only when the plan is Stripe-linked. */}
+              {subscription?.stripe_subscription_id && (
+                <div className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center">
+                  <Label htmlFor="plan-discount-code" className="text-sm whitespace-nowrap">Have a discount code?</Label>
+                  <input
+                    id="plan-discount-code"
+                    className="h-9 flex-1 rounded-md border bg-background px-3 text-sm"
+                    placeholder="e.g. LAUNCH20"
+                    value={discountCodeInput}
+                    onChange={(e) => setDiscountCodeInput(e.target.value.toUpperCase())}
+                    disabled={discountCodeBusy}
+                    aria-label="Discount code"
+                  />
+                  <Button variant="outline" size="sm" onClick={handleDiscountCodeApply} disabled={discountCodeBusy || !discountCodeInput.trim()}>
+                    {discountCodeBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Apply"}
+                  </Button>
+                  {discountCodeApplied && (
+                    <p className="text-xs text-emerald-700">{discountCodeApplied.code}: {discountCodeApplied.summary} — on your next invoice.</p>
+                  )}
+                </div>
               )}
-            </div>
+
+              {/* Wraps at narrow widths (it ran past the card at 360). Cancel is secondary and only offered for a
+                  subscription that exists and is not already ending. */}
+              <div className="flex flex-wrap gap-3 pt-2">
+                {choosePlanButton("Change plan")}
+              </div>
+              {paymentNote}
+              {/* Cancel is the quiet way out, not a second main action beside Change plan (wave 159 round QZ, lane FQ7): a text
+                  link under the card, still ≥44px to touch, still only over a subscription that exists and is not ending. */}
+              {canCancel && (
+                <Button variant="link" onClick={startCancelFlow} className="min-h-touch h-auto px-0 text-muted-foreground">
+                  Cancel subscription
+                </Button>
+              )}
+            </>
           )}
-
-          <div className="flex gap-3 pt-2">
-            <Button onClick={() => setUpgradeModalOpen(true)}>
-              Upgrade Plan
-            </Button>
-
-            <Button
-              variant="outline"
-              className="text-red-600 hover:text-red-700"
-              onClick={startCancelFlow}
-              disabled={!subscription?.id}
-            >
-              Cancel Subscription
-            </Button>
-          </div>
         </CardContent>
       </Card>
 

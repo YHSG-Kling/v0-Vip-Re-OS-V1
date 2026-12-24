@@ -40,10 +40,12 @@ interface InboxRadarProps {
   totalUnread: number
   emailUnread: number
   smsUnread: number
-  voicemailCount: number
+  /** null: voicemail is not tracked for this inbox — "—", never a reassuring 0. */
+  voicemailCount: number | null
   urgentCount: number
-  avgResponseTime: number // in minutes
-  responseTimeTrend: "up" | "down" | "stable"
+  /** Minutes; null when no reply was measured in the window — "—" and "no replies in 30 days", never an invented number. */
+  avgResponseTime: number | null
+  responseTimeTrend: "up" | "down" | "stable" | null
   oldestUnreadHours: number
   // Social media channel counts
   socialChannels?: SocialChannelCount[]
@@ -136,8 +138,8 @@ export function InboxRadar({
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-3xl font-bold">{voicemailCount}</div>
-            <p className="text-xs text-muted-foreground mt-1">new voicemails</p>
+            <div className="text-3xl font-bold">{voicemailCount ?? "—"}</div>
+            <p className="text-xs text-muted-foreground mt-1">{voicemailCount === null ? "voicemail not tracked here" : "new voicemails"}</p>
           </CardContent>
         </Card>
 
@@ -167,10 +169,15 @@ export function InboxRadar({
           </CardHeader>
           <CardContent>
             <div className="flex items-center gap-2">
-              <span className="text-3xl font-bold">{formatResponseTime(avgResponseTime)}</span>
+              <span className="text-3xl font-bold" data-avg-response={avgResponseTime ?? "none"}>
+                {avgResponseTime === null ? "—" : formatResponseTime(avgResponseTime)}
+              </span>
               {responseTimeTrend === "down" && <TrendingDown className="h-4 w-4 text-green-600" />}
               {responseTimeTrend === "up" && <TrendingUp className="h-4 w-4 text-destructive" />}
             </div>
+            {avgResponseTime === null && (
+              <p className="text-xs text-muted-foreground mt-1">no replies in 30 days</p>
+            )}
             {oldestUnreadHours > 0 && (
               <p className={`text-xs mt-1 ${getUrgencyColor(oldestUnreadHours)}`}>
                 Oldest: {oldestUnreadHours}h ago

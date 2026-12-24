@@ -97,7 +97,7 @@ export async function enrollMatchingSequences(
   if (sequences.some((s: any) => s.contact_type != null || s.persona != null) && contactIds.length > 0) {
     const { data: who, error: whoErr } = await supabase
       .from("contacts")
-      .select("id, contact_type, contact_persona")
+      .select("id, contact_type, tags, contact_persona")
       .eq("brokerage_id", brokerageId)
       .in("id", contactIds)
     if (whoErr) {
@@ -105,8 +105,8 @@ export async function enrollMatchingSequences(
       // read is not "matches". Unrestricted sequences still enrol below.
       console.error(`[event-fanout] contact audience could not be read — restricted sequences skipped: ${whoErr.message}`)
     }
-    for (const c of (who ?? []) as Array<{ id: string; contact_type: string | null; contact_persona: string | null }>) {
-      audienceOf.set(c.id, { type: contactTypeForContact(c.contact_type), persona: normalizeContactPersona(c.contact_persona) })
+    for (const c of (who ?? []) as Array<{ id: string; contact_type: string | null; tags: string[] | null; contact_persona: string | null }>) {
+      audienceOf.set(c.id, { type: contactTypeForContact(c.contact_type, c.tags), persona: normalizeContactPersona(c.contact_persona) })
     }
   }
 

@@ -1857,3 +1857,46 @@ export async function adCampaignLaunchCapability(input: {
   })
   return r.success && r.campaignId ? { ok: true, campaignId: r.campaignId, locations: locations.length, lifetimeBudget } : { ok: false, reason: r.error ?? "createAdCampaign refused" }
 }
+
+// ─── THE KPI TILES — the summary above, WORDED (wave 159 round QZ, lane R4) ───────────────────────────────────────────
+// Pure: no read, no write, no provider. The Ads workspace (app/dashboard/campaigns/ads) used to compute these a second
+// time in the client from the same rows, and printed "Avg CTR 0.00%" and "CPL $0.00" for a brokerage with no campaigns —
+// a ratio with nothing under it read as a measured result. "Nobody checked" never renders as fine (CLAUDE.md §4): with no
+// ad results every tile says "—", and a ratio whose base is zero (click-through with no impressions, cost per lead with
+// no leads) is "—", never 0. The page words them here and hands the tiles down; the client only prints them.
+
+export type AdsKpiKey = "spend" | "impressions" | "clicks" | "ctr" | "leads" | "cpl"
+
+export interface AdsKpiTile {
+  key: AdsKpiKey
+  label: string
+  /** What the tile prints: a measured value, or ADS_KPI_NOT_MEASURED. */
+  value: string
+  /** false when there is nothing to measure — the tile prints "—", not a zero. */
+  measured: boolean
+}
+
+/** The one spelling of "not measured" on these tiles. */
+export const ADS_KPI_NOT_MEASURED = "—"
+
+/**
+ * The tiles, in order. `resultRows` is how many ad_performance rows the summary was computed from — zero means no ad
+ * has produced a result yet, so nothing on the row is a measurement.
+ */
+export function presentAdsKpis(summary: AdsWorkspaceData["performanceSummary"] | null | undefined, resultRows: number): { tiles: AdsKpiTile[]; note: string | null } {
+  const s = summary ?? null
+  const any = !!s && resultRows > 0
+  const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const count = (n: number) => Math.round(n).toLocaleString("en-US")
+  const tile = (key: AdsKpiKey, label: string, measured: boolean, value: () => string): AdsKpiTile =>
+    ({ key, label, measured, value: measured ? value() : ADS_KPI_NOT_MEASURED })
+  const tiles: AdsKpiTile[] = [
+    tile("spend", "Total spend", any, () => usd(s!.totalSpend)),
+    tile("impressions", "Impressions", any, () => count(s!.totalImpressions)),
+    tile("clicks", "Clicks", any, () => count(s!.totalClicks)),
+    tile("ctr", "Click-through rate", any && s!.totalImpressions > 0, () => `${s!.avgCtr.toFixed(2)}%`),
+    tile("leads", "Leads", any, () => count(s!.totalLeads)),
+    tile("cpl", "Cost per lead", any && s!.totalLeads > 0, () => usd(s!.avgCpl)),
+  ]
+  return { tiles, note: any ? null : "No ad results yet — these fill in once a campaign runs." }
+}

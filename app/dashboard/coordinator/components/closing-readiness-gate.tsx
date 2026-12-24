@@ -13,7 +13,10 @@ import {
   ChevronRight,
   Loader2,
   ShieldCheck,
+  Send,
 } from "lucide-react"
+import { requestCoordinatorProfileSetup } from "@/app/actions/multi-persona"
+import { pluralize } from "@/lib/utils"
 
 interface ClosingReadinessGateProps {
   transactionId: string
@@ -115,5 +118,50 @@ export function ClosingReadinessGate({
         ))}
       </CollapsibleContent>
     </Collapsible>
+  )
+}
+
+/**
+ * The coordinator home's missing-profile card's primary action (wave 159 round QZ, lane FI): tell this tenant's admins the
+ * coordinator needs a profile. Lives beside the closing-readiness gate because both are the coordinator home's client
+ * actions and the app's module budget admits no new file. The server action reads the person, the tenant and the role from
+ * the session; this button only reports what it answered — a refusal is shown as a refusal, never as "sent".
+ */
+export function AskAdminSetupButton() {
+  const [pending, start] = useTransition()
+  const [done, setDone] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const ask = () => {
+    setError(null)
+    start(async () => {
+      try {
+        const res = await requestCoordinatorProfileSetup()
+        if (!res.ok) { setError(res.error); return }
+        setDone(res.alreadyAsked
+          ? "You already asked — your admins have an unread request. Nothing new was sent."
+          : `Sent. ${pluralize(res.notified, "admin")} ${res.notified === 1 ? "was" : "were"} notified.`)
+      } catch {
+        setError("The request could not be sent. Try again.")
+      }
+    })
+  }
+
+  if (done) {
+    return (
+      <p className="flex items-center gap-2 text-sm text-emerald-800" role="status">
+        <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
+        {done}
+      </p>
+    )
+  }
+  return (
+    <div className="space-y-2">
+      <Button type="button" onClick={ask} disabled={pending}>
+        {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <Send className="mr-2 h-4 w-4" aria-hidden />}
+        Ask an admin to set me up
+      </Button>
+      {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
+    </div>
   )
 }

@@ -22,9 +22,10 @@
  * (and source agent) belong to it.
  */
 
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { resolveActingContext, resolveWriteContextForTenant } from "@/lib/platform/acting-context"
+import { resolveActingContext } from "@/lib/platform/acting-context"
 import { emitLifecycleTransition } from "@/lib/buyer-lifecycle/lifecycle-logger"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { KernelEvent } from "@/lib/kernel/events"
@@ -287,7 +288,7 @@ export async function markFinanciallyVerified(params: {
   // The body brokerage is checked BY the seam (lane 93A — this was a hand-rolled
   // `ctx.brokerageId !== params.brokerageId` beside a claim-less call); every
   // write below carries the SESSION's brokerage (ctx.brokerageId), never the body's.
-  const ctx = await resolveWriteContextForTenant(params.brokerageId)
+  const ctx = await requireStaffWriteContextForTenant(params.brokerageId)
   if (!ctx.ok) return { success: false, error: ctx.error }
 
   const supabase = createServiceClient()

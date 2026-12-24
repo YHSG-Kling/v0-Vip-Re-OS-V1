@@ -200,7 +200,7 @@ export async function createCampaignSequence(params: {
   // only an "is anyone signed in" check — any signed-in user could plant a
   // sequence in another brokerage. The body value is now only ASSERTED: a
   // mismatch refuses, and the row carries the session's brokerage.
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId) return { sequence: null, error: "Not authenticated" }
   if (!ctx.brokerageId) return { sequence: null, error: "Your account is not linked to a brokerage yet." }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -248,7 +248,7 @@ export async function updateCampaignSequence(
 ): Promise<{ success: boolean; error?: string }> {
   // Tenant gate: service client bypasses RLS, so we must verify the sequence
   // belongs to the caller's brokerage before mutating.
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.brokerageId) return { success: false, error: "Not authenticated" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof updateCampaignSequence>>> => {
@@ -283,7 +283,7 @@ export async function updateCampaignSequence(
 export async function deleteCampaignSequence(sequenceId: string): Promise<{ success: boolean; error?: string }> {
   // Tenant gate: service client bypasses RLS, so we must verify the sequence
   // belongs to the caller's brokerage before deleting.
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.brokerageId) return { success: false, error: "Not authenticated" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof deleteCampaignSequence>>> => {
@@ -335,7 +335,7 @@ export async function createSequenceStep(params: {
   send_time?: string
   [field: string]: unknown
 }): Promise<{ step: SequenceStep | null; error?: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { step: null, error: "Not authenticated" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof createSequenceStep>>> => {
@@ -402,7 +402,7 @@ export async function updateSequenceStep(
   sequenceId: string,
   updates: Partial<Pick<SequenceStep, "step_name" | "channel" | "delay_days" | "delay_hours" | "subject" | "body" | "send_time" | "is_active">> & Record<string, unknown>
 ): Promise<{ success: boolean; error?: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof updateSequenceStep>>> => {
@@ -461,7 +461,7 @@ export async function updateSequenceStep(
 export async function deleteSequenceStep(stepId: string, sequenceId: string): Promise<{ success: boolean; error?: string }> {
   // GATE FIRST (wave 155, lane 155R5 — CLAUDE.md §4): this public endpoint deleted ANY step by id with the service client and
   // no session. Same rule as updateSequenceStep: the step's OWN sequence must belong to the session's brokerage.
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
   const brokerageId = ctx.brokerageId
   if (!(await stepsOwnedBy([stepId], brokerageId))) return { success: false, error: "Unauthorized" }
@@ -507,7 +507,7 @@ export async function reorderSequenceSteps(
   sequenceId: string
 ): Promise<{ success: boolean; error?: string }> {
   // GATE FIRST (wave 155, lane 155R5): same open door as deleteSequenceStep — every step must be the session brokerage's.
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
   const brokerageId = ctx.brokerageId
   if (!(await stepsOwnedBy((steps ?? []).map((s) => s.id), brokerageId))) return { success: false, error: "Unauthorized" }
@@ -540,7 +540,7 @@ export async function launchCampaignSequence(sequenceId: string): Promise<{ succ
   // belongs to the caller's brokerage before mutating. This gate was missing —
   // it activates a sequence, i.e. it starts sending real messages to real
   // contacts, and a bare sequence uuid was enough to start any brokerage's.
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof launchCampaignSequence>>> => {
@@ -613,7 +613,7 @@ export async function enrollContactInSequence(params: {
   contactId?: string
   leadId?: string
 }): Promise<{ enrollment: SequenceEnrollment | null; error?: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { enrollment: null, error: "Not authenticated" }
   }
@@ -649,7 +649,7 @@ export async function cancelEnrollment(enrollmentId: string, sequenceId: string)
   // It also took `sequenceId` purely for revalidatePath and never checked the
   // enrollment was IN that sequence; the row's own sequence_id is authoritative
   // and is what gets confirmed below.
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof cancelEnrollment>>> => {
@@ -775,7 +775,7 @@ export async function getSequenceSteps(sequenceId: string): Promise<{ steps: Seq
 
 export async function saveSequenceSteps(sequenceId: string, steps: SequenceBuilderStep[]): Promise<{ success: boolean; error?: string }> {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof saveSequenceSteps>>> => {
@@ -882,3 +882,4 @@ export async function saveSequenceSteps(sequenceId: string, steps: SequenceBuild
 
 // Imported at the foot (lane 93A) so the file:line references other files hold into this one stay true (ES imports hoist).
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"

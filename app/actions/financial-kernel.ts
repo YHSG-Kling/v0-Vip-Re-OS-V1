@@ -37,6 +37,8 @@ import {
   correctCommissionDistribution,
   voidCommissionDistribution,
   approveResidualEntry,
+  assertBooksReach,
+  resolveBooksListScope,
   type CreateCommissionRecordInput,
   type FinancialActorContext,
   type LoadAgentFinancialSummaryInput,
@@ -168,6 +170,14 @@ async function authorizeAgentScope(
   if (!isSelf && !isBrokerLevel) {
     return { ok: false, error: "Forbidden — you may only view your own financials" }
   }
+  // WAVE 159 (lane 159A1 — reach audit rows 4–6, Q33): the finance roster is a list of user types, not a reach. Another
+  // agent's money is read only when that agent is inside this seat's reach — the tenant owner tenant-wide, an office broker
+  // their offices (assertBooksReach, the one reach rule; an agents id outside the session tenant refuses there).
+  if (!isSelf) {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const reach = await assertBooksReach(createServiceClient(), ctx, { agentId }, "agent's financials")
+    if (!reach.ok) return { ok: false, error: reach.error }
+  }
 
   const supabase = await createClient()
   const { data, error } = await supabase
@@ -248,6 +258,7 @@ export async function voidCommissionDistributionAction(input: { distributionId: 
  * "Void entry" on the CDA Commission Breakdown (app/dashboard/transactions/[id]/cda/correct-entry-dialog.tsx).
  */
 export async function approveResidualEntryAction(input: { distributionId: string }) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   try {
     if (!input || typeof input.distributionId !== "string" || !UUID_SHAPE.test(input.distributionId)) {
       return { success: false, error: "Invalid entry id" }
@@ -385,14 +396,16 @@ export async function recalculateCommissionStateAction(
 /**
  * Broker approval of a commission: pending → approved, the step the kernel REQUIRES
  * before markCommissionPaid will disburse (COMMISSION_STATUS_TRANSITIONS rejects
- * pending → paid outright). approvedBy defaults to the authenticated caller — the
+ * pending → paid outright). approvedBy IS the authenticated caller (lane MN2: a body value is ignored) — the
  * approver on a money record is who the session says it is, never a value the client
- * chose. It stays overridable so server-side callers can attribute an approval they
- * are performing on someone else's behalf.
+ * chose. (It was overridable from the body; that let a caller record another seat — a
+ * machine's included — as the approver, so the field is now accepted and ignored. A
+ * server-side caller that attributes an approval calls the kernel's markCommissionApproved.)
  */
 export async function markCommissionApprovedAction(
   input: Omit<MarkCommissionApprovedInput, "ctx" | "approvedBy"> & { approvedBy?: string }
 ) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   try {
     const ctx = await getFinancialActorContext()
     // TENANT OVERRIDE REMOVED (same hole as resolveFinancialContext above, §4): a
@@ -401,7 +414,9 @@ export async function markCommissionApprovedAction(
     // filter, let any authenticated finance admin approve a commission belonging
     // to a brokerage they merely knew the id of. House pattern: accepted and
     // ignored — the session's brokerage is the only brokerage.
-    return await markCommissionApproved({ ...input, brokerageId: ctx.brokerageId, approvedBy: input.approvedBy ?? ctx.userId, ctx })
+    // The APPROVER is the session's seat, too (wave 159 Dec 23 round B, lane MN2 — P2-3): a body-supplied approvedBy recorded
+    // someone else — a machine seat included — as the person who approved, past the door check above. Accepted and ignored.
+    return await markCommissionApproved({ ...input, brokerageId: ctx.brokerageId, approvedBy: ctx.userId, ctx })
   } catch (error) {
     return { success: false, error: String(error) }
   }
@@ -515,11 +530,15 @@ export async function loadCommissionDisputesAction() {
       return { success: false as const, error: "forbidden" }
     }
     const { createServiceClient } = await import("@/lib/supabase/service")
+    const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
     const svc = createServiceClient()
-    const { data, error } = await svc
+    // WAVE 159 (lane 159A1 — reach audit row 14, Q33): the queue is the seat's reach of the books — an office broker resolves
+    // their offices' disputes, the tenant owner every office's — never every dispute of the tenant by user type alone.
+    const reach = await resolveBooksListScope(svc, ctx)
+    if (!reach.ok) return { success: false as const, error: reach.error }
+    const { data, error } = await applyAgentWorkListScope(svc
       .from("agent_commissions")
-      .select("id, agent_id, transaction_id, gross_commission, agent_commission, agent_split_percent, status, dispute_reason, disputed_at, disputed_by")
-      .eq("brokerage_id", ctx.brokerageId)
+      .select("id, agent_id, transaction_id, gross_commission, agent_commission, agent_split_percent, status, dispute_reason, disputed_at, disputed_by"), reach.scope, { agent: "agent_id" })
       .eq("status", "disputed")
       .order("disputed_at", { ascending: true })
       .limit(100)
@@ -547,6 +566,13 @@ export async function recordCommissionDepositReceivedAction(
     const { createServiceClient } = await import("@/lib/supabase/service")
     const { recordCommissionDepositReceived } = await import("@/lib/commission/reconcile-tracking")
     const svc = createServiceClient()
+    // WAVE 159 (lane 159A1 — reach audit row 15, Q33): the deal must be this tenant's, and its agent inside this seat's reach
+    // (the primary agent — the placement the deal desk and loadDealWorkAccess use), before the ledger is stamped.
+    const { data: deal, error: dealErr } = await svc.from("transactions").select("id, agent_id").eq("id", input.transactionId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (dealErr) return { success: false as const, error: "The deal could not be read — nothing was recorded." }
+    if (!deal) return { success: false as const, error: "That deal is not in your brokerage." }
+    const reach = await assertBooksReach(svc, ctx, { pinned: true, agentId: (deal as { agent_id?: string | null }).agent_id ?? null }, "deal", { act: "deal" })
+    if (!reach.ok) return { success: false as const, error: reach.error }
     const res = await recordCommissionDepositReceived(svc, {
       transactionId: input.transactionId,
       brokerageId: ctx.brokerageId,
@@ -554,6 +580,93 @@ export async function recordCommissionDepositReceivedAction(
     })
     return { success: true as const, stamped: res.stamped }
     }; return (await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "finance.commission_deposit.record_received", actor: { type: "user", userId: ctx.userId }, subject: { type: "transaction", id: input.transactionId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED" }, act)) as Awaited<ReturnType<typeof act>> | { success: false; error: string }
+  } catch (error) {
+    return { success: false as const, error: String(error) }
+  }
+}
+
+/**
+ * WAVE 159 (lane Y3, G159-N09) — attest that a CLOSED deal genuinely carried NO commission. The seat and the tenant are the
+ * SESSION's (getFinancialActorContext; a body brokerage id is not even accepted). The kernel decides everything else
+ * (lib/finance/commission-leak-reaper.ts attestZeroFeeClose): only the brokerage's finance admin, never the compliance officer,
+ * never an agent on the deal (no self-approval), against executed evidence on THIS deal, with a written statement. A refused
+ * attempt is still a ledger receipt (ledgerSessionAction settles the refusal), so who tried is on the record.
+ */
+export async function attestZeroFeeCloseAction(input: { transactionId: string; evidence: Array<{ kind: string; id: string }>; statement: string }) {
+  try {
+    const ctx = await getFinancialActorContext()
+    if (!UUID_SHAPE.test(String(input?.transactionId ?? ""))) return { success: false as const, error: "Choose the closed deal to attest." }
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const act = async () => {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { attestZeroFeeClose } = await import("@/lib/finance/commission-leak-reaper")
+      const r = await attestZeroFeeClose(createServiceClient(), {
+        actor: { userId: ctx.userId, agentId: ctx.agentId ?? null, brokerageId: ctx.brokerageId, userType: String(ctx.userType), isTenantPrincipal: ctx.isTenantPrincipal ?? null },
+        transactionId: input.transactionId,
+        evidence: (Array.isArray(input.evidence) ? input.evidence : []) as never,
+        statement: String(input.statement ?? ""),
+      })
+      if (!r.ok) return { success: false as const, error: r.error }
+      return { success: true as const, attestationId: r.attestationId, label: r.verdict.label, findings: r.verdict.findings.map((f) => f.sentence) }
+    }
+    return (await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "finance.commission_zero_fee.submit", actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null }, subject: { type: "transaction", id: input.transactionId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED" }, act)) as Awaited<ReturnType<typeof act>> | { success: false; error: string }
+  } catch (error) {
+    return { success: false as const, error: String(error) }
+  }
+}
+
+/**
+ * WAVE 159 (lane Y3, G159-N08) — where a closed deal's commission stands: reconciled, zero fee attested, or CLOSED — PAYOUT
+ * REVIEW with every finding in plain English and each payable's state. Read-only (it records nothing). Reach: the deal's own
+ * agent, or a seat whose books reach covers the deal's agent (the finance admin; the compliance officer reads). No amount is
+ * returned — the agent sees their own figures on the earnings ledger, never here.
+ * With NO deal named it is the payout review QUEUE (the payouts page's panel): the open exceptions, each with its findings,
+ * deadline, task and — where the only problem is a zero commission — the deal's approved documents for the attestation form.
+ * Who keeps the books is the finance tier (isBrokerageFinanceAdmin, from the session), checked before the service client is
+ * built. WHOSE books is the seat's reach (PR #52 review, 2026-12-12: an office broker read every office's exceptions and their
+ * waiver documents): the queue lists only deals whose agent the seat's books reach covers — an office broker their offices, the
+ * tenant owner every office — the same rule loadCommissionDisputesAction applies (resolveBooksListScope, lane 159A1).
+ */
+export async function getCommissionExceptionAction(transactionId?: string) {
+  try {
+    const ctx = await getFinancialActorContext()
+    if (transactionId === undefined || transactionId === null || transactionId === "") {
+      if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
+        return { success: false as const, error: "Only the brokerage's finance admin sees the payout review queue." }
+      }
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { listOpenCommissionExceptions } = await import("@/lib/finance/commission-leak-reaper")
+      const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+      const svc = createServiceClient()
+      const reach = await resolveBooksListScope(svc, ctx)
+      if (!reach.ok) return { success: false as const, error: reach.error }
+      const scope = reach.scope
+      const q = await listOpenCommissionExceptions(svc, ctx.brokerageId, (deal) => agentWorkInListScope(scope, { brokerageId: ctx.brokerageId, agentId: deal.agentId }))
+      if (!q.ok) return { success: false as const, error: q.error }
+      return { success: true as const, exceptions: q.exceptions }
+    }
+    if (!UUID_SHAPE.test(String(transactionId ?? ""))) return { success: false as const, error: "Choose a deal." }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    const { data: deal, error: dealErr } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id").eq("id", transactionId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (dealErr) return { success: false as const, error: "The deal could not be read." }
+    if (!deal) return { success: false as const, error: "That deal is not in your brokerage." }
+    const d = deal as { agent_id?: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null }
+    const ownDeal = !!ctx.agentId && [d.agent_id, d.buyer_agent_id, d.seller_agent_id].includes(ctx.agentId)
+    if (!ownDeal) {
+      const reach = await assertBooksReach(svc, ctx, { pinned: true, agentId: d.agent_id ?? null }, "deal")
+      if (!reach.ok) return { success: false as const, error: reach.error }
+    }
+    const { readClosedDealCommission } = await import("@/lib/finance/commission-leak-reaper")
+    const r = await readClosedDealCommission(svc, ctx.brokerageId, transactionId)
+    return {
+      success: true as const,
+      verdict: r.verdict.verdict,
+      label: r.verdict.label,
+      payoutsFrozen: r.verdict.freeze,
+      findings: r.verdict.findings.map((f) => f.sentence),
+      payables: r.payableStates.map((p) => ({ state: p.label, held: p.held })),
+    }
   } catch (error) {
     return { success: false as const, error: String(error) }
   }
@@ -598,5 +711,39 @@ export async function emailFinancialReportAction(
     return await emailFinancialReport({ ...input, brokerageId: ctx.brokerageId, ctx })
   } catch (error) {
     return { success: false, error: String(error) }
+  }
+}
+
+// WAVE 159 resume (lane 159A1 — owner ruling OC-11, canaries 34/35): the outside accountant's statement share. The person is the
+// SESSION's (getFinancialActorContext); the kernel decides the authority (lib/kernel/financial.ts grantFinancialReportShare /
+// revokeFinancialReportShare / listFinancialReportShares). A share records the explicit opt-in, the address typed twice, the
+// scope and its version; revoking it ends future sends. There is no default recipient: every send still names its recipients.
+export async function grantFinancialReportShareAction(input: { optIn: boolean; recipientEmail: string; confirmRecipientEmail: string; reportTypes: string[] }) {
+  try {
+    const ctx = await getFinancialActorContext()
+    const { grantFinancialReportShare } = await import("@/lib/kernel/financial")
+    return await grantFinancialReportShare({ ...input, ctx })
+  } catch (error) {
+    return { success: false as const, error: String(error) }
+  }
+}
+
+export async function revokeFinancialReportShareAction(grantId: string) {
+  try {
+    const ctx = await getFinancialActorContext()
+    const { revokeFinancialReportShare } = await import("@/lib/kernel/financial")
+    return await revokeFinancialReportShare({ ctx, grantId })
+  } catch (error) {
+    return { success: false as const, error: String(error) }
+  }
+}
+
+export async function listFinancialReportSharesAction() {
+  try {
+    const ctx = await getFinancialActorContext()
+    const { listFinancialReportShares } = await import("@/lib/kernel/financial")
+    return await listFinancialReportShares({ ctx })
+  } catch (error) {
+    return { success: false as const, error: String(error) }
   }
 }

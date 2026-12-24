@@ -430,7 +430,12 @@ export function mobileHits(file: string, raw: string): Hit[] {
   }
   const ui = (src.match(/<Table\b/g) ?? []).length, rawT = (src.match(/<table\b/g) ?? []).length
   if (ui + rawT > 0) {
-    const hasCards = /\b(sm|md|lg):hidden\b/.test(src) && /\bhidden (sm|md|lg):(block|table|flex|grid)\b/.test(src)
+    // A card variant: a list hidden from a breakpoint beside a table shown from it. The breakpoint is the viewport's
+    // (sm/md/lg) or — wave 159 round Z — a CONTAINER's (@sm … @7xl), which adapts only under an @container ancestor.
+    // The census read viewport breakpoints alone and so accused the Command Center's decisions table (cards below
+    // @2xl, the table from it) of having no card variant; the container form is counted only where @container is set.
+    const cardsAt = (bp: string) => new RegExp(String.raw`(?<![\w-])${bp}:hidden\b`).test(src) && new RegExp(String.raw`(?<![\w-])hidden (?:[^\s"'\`]+ )*?${bp}:(?:block|table|flex|grid)\b`).test(src)
+    const hasCards = cardsAt("(?:sm|md|lg)") || (/(?<![\w-])@container\b/.test(src) && cardsAt("@(?:xs|sm|md|lg|xl|[2-7]xl)"))
     if (rawT > 0 && !hasScroll) push(src.search(/<table\b/), "RAW_TABLE_NO_SCROLL", `${rawT} raw <table>`)
     push(src.search(/<[Tt]able\b/), hasCards ? "TABLE_WITH_CARD_VARIANT" : "TABLE_NO_CARD_VARIANT", `ui ${ui} raw ${rawT}`)
   }
@@ -502,6 +507,10 @@ async function main() {
     mh(`<Button className="h-7 text-xs">x</Button>`).includes("SUB_TOUCH_BUTTON") && !mh(`<Button className="h-9">x</Button>`).includes("SUB_TOUCH_BUTTON") &&
     mh(`<div className="flex items-center whitespace-nowrap">x</div>`).includes("NOWRAP_FLEX_ROW") &&
     mh(`<div className="md:hidden">cards</div><div className="hidden md:block"><Table /></div>`).includes("TABLE_WITH_CARD_VARIANT") && mh(`<Table />`).includes("TABLE_NO_CARD_VARIANT") &&
+    // wave 159 round Z: a container-query card variant counts under an @container ancestor, and only there
+    mh(`<section className="@container"><div className="hidden overflow-x-auto @2xl:block"><table>x</table></div><ol className="@2xl:hidden">cards</ol></section>`).includes("TABLE_WITH_CARD_VARIANT") &&
+    mh(`<section><div className="hidden overflow-x-auto @2xl:block"><table>x</table></div><ol className="@2xl:hidden">cards</ol></section>`).includes("TABLE_NO_CARD_VARIANT") &&
+    mh(`<section className="@container"><div className="overflow-x-auto"><table>x</table></div></section>`).includes("TABLE_NO_CARD_VARIANT") &&
     // wave 142: overflow-auto and a horizontal ScrollBar are scroll containers; a shrink-0 column inside a scrolling row is not a sidebar, a bordered rail still is
     !mh(`<div className="overflow-auto"><table className="w-full"><tr><td>x</td></tr></table></div>`).includes("RAW_TABLE_NO_SCROLL") &&
     !mh(`<ScrollArea><div className="flex min-w-[1200px]">x</div><ScrollBar orientation="horizontal" /></ScrollArea>`).includes("FIXED_WIDTH_400PLUS_NO_SCROLL") &&
@@ -635,7 +644,11 @@ async function main() {
   const contactPages = walkTs(join(ROOT, "app/crm/contacts/[contactId]")).filter((f) => /\/page\.tsx$|client\.tsx$/.test(f)).map((f) => stripComments(readFileSync(f, "utf8"))).join("\n")
   check("C4 embedded intelligence is MOUNTED, not merely exported: NextBestActionPanel on the CRM board, AgentNextBestActions on the agent dashboard, follow-up + buyer-insights cards on the contact detail", /<NextBestActionPanel\b/.test(crm) && /<AgentNextBestActions\b/.test(agent) && /followup-card/.test(contactPages) && /buyer-insights-panel/.test(contactPages))
   const academy = read("app/academy/page.tsx")
-  check("C5 the academy category cards are controls (onSelect wired, aria-pressed, list filtered by resourceType)", /onSelect=\{\(\) => setResourceType/.test(academy) && /aria-pressed=/.test(academy) && /visibleResources/.test(academy))
+  // PIN MOVED (wave 159 · round QZ · lane FG): the card component left page.tsx for app/academy/components/os/academy-command-strip.tsx
+  // (its count line is judged by test:wave159-fg). Same assertion: the page mounts the card with onSelect wired to the filter,
+  // and the CARD carries aria-pressed.
+  const academyCategoryCard = read("app/academy/components/os/academy-command-strip.tsx")
+  check("C5 the academy category cards are controls (onSelect wired, aria-pressed, list filtered by resourceType)", /onSelect=\{\(\) => setResourceType/.test(academy) && /<CategoryCard\b/.test(academy) && /aria-pressed=/.test(academyCategoryCard) && /visibleResources/.test(academy))
   // ── wave 142 (lane 142H): the surfaces this lane wired — rules, not waypoints ──
   const comingSoon = read("app/components/dashboard/listings/lifecycle/coming-soon-command-card.tsx")
   const socialAction = read("app/actions/social-media-automation.ts"), emailAction = read("app/actions/email-campaigns.ts")

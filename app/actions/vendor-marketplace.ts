@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 // (the bestEffort import left with the inline timeline insert it wrapped — the line goes through addTimelineEntry now)
 import { createClient } from "@/lib/supabase/server"
@@ -65,7 +66,6 @@ export async function searchVendors(filters: {
       website,
       category,
       notes,
-      rating,
       brokerage_id,
       created_at
     `)
@@ -98,15 +98,16 @@ export async function searchVendors(filters: {
     query = query.ilike("name", `%${filters.name}%`)
   }
 
-  if (filters.minRating) {
-    query = query.gte("rating", filters.minRating)
-  }
-
-  const { data: vendors, error } = await query
-    .order("rating", { ascending: false, nullsFirst: false })
-    .limit(filters.limit || 50)
+  // TOMBSTONE: the min-rating filter and the order ran on vendors.rating in SQL. Survivor: withReviewRatings
+  // (lib/kernel/vendor-rating-governance.ts) — filtered, ordered and cut to the limit in memory.
+  const { data: benchRows, error } = await query.order("name").limit(1000)
 
   if (error) throw error
+  const { withReviewRatings, byReviewRating } = await import("@/lib/kernel/vendor-rating-governance")
+  const vendors = (await withReviewRatings(supabase, brokerageId, benchRows))
+    .filter((v) => !filters.minRating || (v.rating != null && v.rating >= filters.minRating))
+    .sort(byReviewRating)
+    .slice(0, filters.limit || 50)
 
   // Get vendor ratings for each vendor
   const vendorIds = vendors?.map(v => v.id) || []
@@ -186,13 +187,14 @@ export async function checkVendorAvailability(input: {
 
   const { data: vendors, error } = await supabase
     .from("vendors")
-    .select("id, name, category, rating, preferred, display_priority, estimated_turnaround_days")
+    .select("id, name, category, preferred, display_priority, estimated_turnaround_days") // TOMBSTONE: rating now from withReviewRatings
     .eq("brokerage_id", brokerageId)
     .eq("status", "active")
     .eq("category", filter.category)
 
   if (error) throw error
-  const bench = vendors ?? []
+  const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance") // lib/kernel/vendor-rating-governance.ts
+  const bench = await withReviewRatings(supabase, brokerageId, vendors)
   if (bench.length === 0) {
     return { consideredCount: 0, availableCount: 0, availableVendors: [], busyVendorIds: [] }
   }
@@ -217,7 +219,7 @@ export async function checkVendorAvailability(input: {
   return {
     consideredCount: bench.length,
     availableCount: available.length,
-    availableVendors: available.map(({ display_priority: _dp, ...v }) => v),
+    availableVendors: available.map(({ display_priority: _dp, review_count: _rc, ...v }) => v),
     busyVendorIds,
   }
 }
@@ -250,13 +252,14 @@ export async function matchVendorToTransaction(input: {
 
   const { data: vendors, error } = await supabase
     .from("vendors")
-    .select("id, name, category, rating, preferred, display_priority, estimated_turnaround_days, phone, email")
+    .select("id, name, category, preferred, display_priority, estimated_turnaround_days, phone, email") // TOMBSTONE: rating now from withReviewRatings
     .eq("brokerage_id", brokerageId)
     .eq("status", "active")
     .eq("category", filter.category)
 
   if (error) throw error
-  let bench = vendors ?? []
+  const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance") // lib/kernel/vendor-rating-governance.ts
+  let bench = await withReviewRatings(supabase, brokerageId, vendors)
   if (bench.length === 0) return null
 
   if (input.neededOn) {
@@ -329,9 +332,8 @@ export async function getSuggestedVendorsByStage(stage: string) {
       email,
       phone,
       category,
-      rating,
       brokerage_id
-    `)
+    `) // TOMBSTONE: rating now from withReviewRatings (lib/kernel/vendor-rating-governance.ts)
     .eq("category", filter.category)
 
   // Filter: brokerage vendors OR global vendors
@@ -341,11 +343,10 @@ export async function getSuggestedVendorsByStage(stage: string) {
     query = query.is("brokerage_id", null)
   }
 
-  const { data: vendors } = await query
-    .order("rating", { ascending: false, nullsFirst: false })
-    .limit(5)
+  const { data: vendors } = await query.order("name").limit(1000)
 
-  return vendors || []
+  const { withReviewRatings, byReviewRating } = await import("@/lib/kernel/vendor-rating-governance")
+  return (await withReviewRatings(supabase, brokerageId, vendors)).sort(byReviewRating).slice(0, 5)
 }
 
 // ============================================
@@ -437,14 +438,16 @@ export async function getVendorBookingsForTransaction(transactionId: string) {
     .from("vendor_bookings")
     .select(`
       *,
-      vendors:vendor_id(id, name, email, phone, category, rating)
+      vendors:vendor_id(id, name, email, phone, category)
     `)
     .eq("transaction_id", transactionId)
     .eq("brokerage_id", u.brokerage_id)
     .order("scheduled_date", { ascending: false })
 
   if (error) throw error
-  return bookings || []
+  // TOMBSTONE: the embed selected vendors.rating; survivor lib/kernel/vendor-rating-governance.ts withEmbeddedReviewRatings.
+  const { withEmbeddedReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  return withEmbeddedReviewRatings(supabase, u.brokerage_id, bookings, "vendors")
 }
 
 export async function getCompletedBookingsForRating() {
@@ -557,6 +560,11 @@ export async function rateVendorBooking(data: {
 
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("Not authenticated")
+  // wave 159 (Dec 22): the staff-seat floor, as at getVendorRecommendations below (159F6). This writes an APPROVED review,
+  // and since lane VR the review rollup is the ONE star a vendor shows and is auto-booked on — so a vendor seat (or a
+  // client seat, which has its own door: rateVendorBookingAsClient) must not reach it. Refused before any read or write.
+  const seat = await requireStaffCaller()
+  if (!seat.ok && seat.reason !== "no_brokerage") throw new Error(seat.error)
 
   const { data: profile } = await supabase
     .from("users")
@@ -576,6 +584,20 @@ export async function rateVendorBooking(data: {
 
   if (!booking) throw new Error("Booking not found in your brokerage")
 
+  // ONE rating per rater per booking: a repeat call used to stack another APPROVED review into the one star a vendor shows
+  // (m1595 independent review, P3). The service client reads it — m1595 leaves browser seats only the read they had.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: priorReview, error: priorError } = await svc
+    .from("vendor_reviews")
+    .select("id")
+    .eq("booking_id", data.bookingId)
+    .eq("user_id", user.id)
+    .eq("brokerage_id", booking.brokerage_id)
+    .limit(1)
+  if (priorError) throw new Error(`Your earlier rating of this booking could not be checked (${priorError.message}) — nothing was saved.`)
+  if ((priorReview ?? []).length > 0) throw new Error("You have already rated this booking — nothing was saved.")
+
   // Update booking with rating — scoped
   const { error: updateError } = await supabase
     .from("vendor_bookings")
@@ -594,8 +616,10 @@ export async function rateVendorBooking(data: {
     booking: { requestedBy: (booking as any).booked_by, contactId: (booking as any).contact_id },
   })
 
-  // Insert vendor review (agent booking rating — a verified, in-house review; auto-approved).
-  const { error: reviewError } = await supabase
+  // Insert vendor review (agent booking rating — a verified, in-house review; auto-approved). Written on the SERVICE
+  // client: the gate is above (staff seat, booking read scoped to the caller's own brokerage), and m1595 takes write
+  // access to vendor_reviews / vendor_ratings away from browser seats — the server is their only writer.
+  const { error: reviewError } = await svc
     .from("vendor_reviews")
     .insert({
       vendor_id: booking.vendor_id,
@@ -620,7 +644,7 @@ export async function rateVendorBooking(data: {
   // app/actions/contact-vendor-booking.ts :: rateVendorBookingAsClient — §6, one
   // shared aggregate computation.
   const { recalculateVendorRatingsCore } = await import("@/lib/vendor-marketplace/vendor-ratings")
-  await recalculateVendorRatingsCore(supabase, booking.vendor_id, booking.brokerage_id)
+  await recalculateVendorRatingsCore(svc, booking.vendor_id, booking.brokerage_id)
   await recomputeVendorReviewStats(booking.vendor_id, booking.brokerage_id)
 
   // Revalidate inside function to avoid module-level server dependency
@@ -923,7 +947,13 @@ async function recomputeVendorReviewStats(vendorId: string, brokerageId: string)
   const stats = weightedReviewAverage(((rows ?? []) as Array<{ rating: number | null; is_verified: boolean }>).map((r) => ({ rating: r.rating, isVerified: !!r.is_verified })))
 
   // vendor_ratings is unique on vendor_id — upsert the review columns without disturbing the booking rollup.
-  const { data: existing } = await svc.from("vendor_ratings").select("id").eq("vendor_id", vendorId).maybeSingle()
+  const { data: existing } = await svc.from("vendor_ratings").select("id, brokerage_id").eq("vendor_id", vendorId).maybeSingle()
+  // Unique on vendor_id ALONE: a rollup row that belongs to ANOTHER tenant is never overwritten from this tenant's reviews
+  // (m1595 independent review, P2) — this tenant's reviews still stand; only the other tenant's star is left alone.
+  if (existing && (existing as { brokerage_id: string | null }).brokerage_id !== brokerageId) {
+    console.error(`[vendor-review] vendor ${vendorId}'s rollup belongs to another brokerage — not overwritten`)
+    return stats
+  }
   if (existing) {
     await sentinelWrite(svc, svc.from("vendor_ratings").update({
       review_avg: stats.avg, review_count: stats.count, verified_review_count: stats.verifiedCount, last_updated: new Date().toISOString(),
@@ -1058,7 +1088,17 @@ export async function flagVendorReview(reviewId: string, reason: string): Promis
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
 
-  const { data: review } = await svc.from("vendor_reviews").select("id, vendor_id, brokerage_id, moderation_status, flag_count").eq("id", reviewId).maybeSingle()
+  // WAVE 159 (lane 159A0b, §7.1 item 3 — cross-tenant review flag). The review was read by id alone on the service client and
+  // then flagged, re-counted and moved to `under_review` by id alone: any signed-in user of ANY tenant who knew a review id
+  // could push another brokerage's vendor review into its moderation queue (three flags from three accounts hid it). The
+  // tenant now comes from the caller's own seat (the SESSION user's users row) and the review is read, counted and written
+  // only inside it. A caller with no brokerage cannot flag (fail closed). getVendorReviews already lists only the tenant's own.
+  const { data: seat, error: seatErr } = await svc.from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
+  if (seatErr) throw new Error("Your account could not be read — try again in a moment.")
+  const callerBrokerageId = (seat as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!callerBrokerageId) throw new Error("Your account is not linked to a brokerage, so it cannot flag a review.")
+  const { data: review, error: reviewErr } = await svc.from("vendor_reviews").select("id, vendor_id, brokerage_id, moderation_status, flag_count").eq("id", reviewId).eq("brokerage_id", callerBrokerageId).maybeSingle()
+  if (reviewErr) throw new Error("The review could not be read — try again in a moment.")
   if (!review) throw new Error("Review not found")
 
   // "Any authenticated user EXCEPT the vendor" — the reviewed vendor cannot flag
@@ -1081,13 +1121,15 @@ export async function flagVendorReview(reviewId: string, reason: string): Promis
   // Unique-violation (already flagged) is not an error for the caller.
   if (flagErr && !/duplicate key|unique/i.test(flagErr.message)) throw flagErr
 
-  const { count } = await svc.from("vendor_review_flags").select("id", { count: "exact", head: true }).eq("review_id", reviewId)
+  const { count, error: countErr } = await svc.from("vendor_review_flags").select("id", { count: "exact", head: true }).eq("review_id", reviewId).eq("brokerage_id", callerBrokerageId)
+  if (countErr) throw new Error("The flags could not be counted — your flag is saved; try again in a moment.")
   const flagCount = count ?? 0
 
   const { moderationAfterFlag } = await import("@/lib/kernel/vendor-review-moderation")
   const newStatus = moderationAfterFlag((review as any).moderation_status, flagCount)
-  const { error: flagCountErr } = await svc.from("vendor_reviews").update({ flag_count: flagCount, moderation_status: newStatus, updated_at: new Date().toISOString() }).eq("id", reviewId)
+  const { data: moved, error: flagCountErr } = await svc.from("vendor_reviews").update({ flag_count: flagCount, moderation_status: newStatus, updated_at: new Date().toISOString() }).eq("id", reviewId).eq("brokerage_id", callerBrokerageId).select("id")
   if (flagCountErr) console.error(`[vendor-marketplace] review flag/moderation NOT saved: ${flagCountErr.message}`)
+  else if (((moved ?? []) as unknown[]).length !== 1) console.error(`[vendor-marketplace] review flag/moderation matched ${((moved ?? []) as unknown[]).length} rows in the caller's brokerage — not saved`)
   return { flagCount, status: newStatus }
   }); if ("success" in r) throw new Error(r.error ?? "Not recorded"); return r
 }
@@ -1152,9 +1194,10 @@ export async function getVendorCostComparison(serviceType: string) {
   if (!filter.ok) return []
 
   // Get vendors matching the service type
+  // TOMBSTONE: rating now from withReviewRatings (lib/kernel/vendor-rating-governance.ts), not vendors.rating.
   const { data: vendors } = await supabase
     .from("vendors")
-    .select("id, name, category, rating")
+    .select("id, name, category")
     .or(`brokerage_id.eq.${profile.brokerage_id},brokerage_id.is.null`)
     .eq("category", filter.category)
 
@@ -1184,7 +1227,8 @@ export async function getVendorCostComparison(serviceType: string) {
     costMap.set(booking.vendor_id, existing)
   }
 
-  return vendors.map(vendor => {
+  const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  return (await withReviewRatings(supabase, profile.brokerage_id, vendors)).map(vendor => {
     const stats = costMap.get(vendor.id)
     return {
       ...vendor,
@@ -1195,7 +1239,7 @@ export async function getVendorCostComparison(serviceType: string) {
     }
   }).sort((a, b) => {
     // Sort by rating first, then by avg cost
-    if (b.rating !== a.rating) return (b.rating || 0) - (a.rating || 0)
+    if (b.rating !== a.rating) return (b.rating ?? -1) - (a.rating ?? -1)
     return (a.avg_cost || Infinity) - (b.avg_cost || Infinity)
   })
 }
@@ -1234,7 +1278,7 @@ export async function getAllVendorBookings(limit: number = 50) {
     .from("vendor_bookings")
     .select(`
       *,
-      vendors:vendor_id(id, name, category, rating),
+      vendors:vendor_id(id, name, category),
       transactions:transaction_id(id, property_address)
     `)
     .eq("brokerage_id", profile.brokerage_id)
@@ -1244,7 +1288,9 @@ export async function getAllVendorBookings(limit: number = 50) {
   if (vendorIdFilter) query = query.eq("vendor_id", vendorIdFilter)
 
   const { data: bookings } = await query
-  return bookings || []
+  // TOMBSTONE: the embed selected vendors.rating; survivor lib/kernel/vendor-rating-governance.ts withEmbeddedReviewRatings.
+  const { withEmbeddedReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  return withEmbeddedReviewRatings(supabase, profile.brokerage_id, bookings, "vendors")
 }
 
 // ============================================
@@ -1273,6 +1319,9 @@ export async function createVendorBookingWithKernelEvent(data: {
 
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("Not authenticated")
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok && seat.reason !== "no_brokerage") throw new Error(seat.error)
 
   const { data: profile } = await supabase
     .from("users")
@@ -1385,7 +1434,8 @@ export async function createVendorBookingWithKernelEvent(data: {
         brokerageId: profile?.brokerage_id ?? "",
         userId: user.id,
         systemSource: "vendor_booking",
-        from: `${(await import("@/lib/platform/product-brand")).DEFAULT_PRODUCT_BRAND.name} <${fromEmail}>`,
+        // WAVE 159 (159I, owner OC-27): the platform address sends as the COMPANY (VIPAgents.ai), never as the unnamed product.
+        from: `${(await import("@/lib/kernel/compliance/consent-component")).PLATFORM_CONTROLLER_NAME} <${fromEmail}>`,
         to: vendor.email,
         subject,
         html,

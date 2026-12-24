@@ -28,6 +28,7 @@
 
 import { getNavigationForRole } from "@/app/config/navigation-config"
 import type { NavigationConfig, NavItem } from "@/app/types/navigation"
+import { designGalleryHref } from "@/lib/design-studio/gallery-link"
 
 export interface PaletteItem {
   label: string
@@ -114,6 +115,8 @@ export const PALETTE_ITEMS: readonly PaletteItem[] = [
   // sixth dead control the 2026-08-29 sweep missed). The nav's blog surface
   // (every marketing-holding role) is /dashboard/marketing/studio?tab=blog.
   { label: "Write blog post", href: "/dashboard/marketing/studio?tab=blog", icon: "PenLine", group: "Create" },
+  // Wave 159 round QZ (lane QT): the Design Studio gallery — the link is built by lib/design-studio/gallery-link.ts designGalleryHref (test:wave159-qt reads it back through readDesignGalleryRequest).
+  { label: "Design a flyer, brochure or guide", href: designGalleryHref(), icon: "ImageIcon", group: "Create" },
   { label: "Send direct mail", href: "/dashboard/campaigns/mail?action=new", icon: "Send", group: "Create" },
   { label: "Launch ad campaign", href: "/dashboard/campaigns/ads?action=new", icon: "Megaphone", group: "Create" },
   { label: "Send gift", href: "/lifetime-customers?action=send_gift", icon: "Gift", group: "Create" },

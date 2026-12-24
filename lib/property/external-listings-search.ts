@@ -42,6 +42,7 @@
  * with a for-sale search, and RentCast is not quietly spent anyway.
  */
 
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import {
   searchRentcastSaleListings,
   searchRentcastRentalListings,
@@ -232,7 +233,7 @@ export async function searchExternalListings(
     return { listings: [], source: "none", listingType, error: idx.detail }
   }
 
-  const hasIdx = idx.status === "connected"
+  const hasIdx = idx.status === CREDENTIAL_FOUND
 
   // RentCast is PLATFORM-GATED (owner ruling): one platform account serving every
   // tenant, metered per tenant and budget-gated. There is no tenant RentCast key

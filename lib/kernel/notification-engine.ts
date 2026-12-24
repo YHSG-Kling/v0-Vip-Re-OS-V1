@@ -48,6 +48,9 @@ export async function processKernelEvent(params: {
   metadata?: Record<string, unknown> | null
   /** Set by the sequence engine's own emits so its events don't re-trigger enrollment (feedback loop). */
   suppressEnrollment?: boolean
+  /** WAVE 159 (OI-Y11-2): set ONLY by the replay sweep (lib/kernel/kernel-reaction-replay.ts) to the lifecycle event's time —
+   *  a person who already holds this event's notification for this entity since then is not rung twice. */
+  replaySince?: string
 }): Promise<void> {
 
   // CAUSATION (wave 97): everything this event sets off — child events (emitKernelEvent) and
@@ -57,47 +60,73 @@ export async function processKernelEvent(params: {
     return withCausationFrom(params.lifecycleEventId, () => processKernelEvent(params))
   }
 
-  const supabase = createServiceClient()
+  // WAVE 159 (OI-Y11-2): a reaction that throws BEFORE its receipt is claimed (a refused import, a halt read) used to leave no
+  // row at all, so nothing could ever replay it. It now records a FAILED receipt under the SAME key the claim would take
+  // (recordFailedAction — a 23505 there means the claim happened and was settled already), then rethrows exactly as before.
+  try {
+    const supabase = createServiceClient()
 
-  // ─── THE REACTION'S DECISION AND ITS ONE RECEIPT (wave 155, lane 155R20, G04) ───────────────
-  // This function is THE fan-out every typed kernel event passes (emitKernelEvent, the lifecycle
-  // logger, the ~20 direct callers): the staff bell below, then the agentic reactor. Each reaction
-  // used to write and send with no decision and no evidence of its own (the census had credited it
-  // with the reactor's receipts — a false credit, withdrawn). Survivor pattern of lane 155R17
-  // (lib/kernel/event-reactor.ts, the Deal Coordinator spawn): the EXISTING autonomy gate
-  // (lib/managers/autonomy-gate.ts autonomyDecision) over its two halts — the platform's god switch
-  // and platform staff's per-tenant pause, both cached reads — decides, and ONE withActionLedger
-  // receipt (`kernel.reaction.<event>`) records what happened. No model is asked: a routine permitted
-  // reaction stops at the first rung. A HELD decision holds the AUTONOMOUS reaction (the reactor: enrollment,
-  // client cards, copies, spawns); the in-app bell to the tenant's own staff still rings — under a halt the
-  // humans are the fallback, and the bell is how they learn (owner decision, default stated in the lane notes).
-  // Keyed by the lifecycle event when there is one: a replay of the SAME event adds nothing. A refusing ledger
-  // changes nothing (the reaction runs exactly as before).
-  const { autonomyDecision, loadTenantAutonomyHalt } = await import("@/lib/managers/autonomy-gate")
-  const { loadPlatformHalt } = await import("@/lib/platform/platform-controls")
-  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
-  const decision = autonomyDecision({
-    managerKey: KERNEL_REACTION_MANAGER,
-    effective: null,
-    platformHalt: await loadPlatformHalt(supabase as never),
-    tenantHalt: await loadTenantAutonomyHalt(params.brokerageId, supabase as never),
-  })
-  let reaction: KernelReaction | null = null
-  const react = async (): Promise<void> => { reaction = await reactToKernelEvent(supabase, params, decision.allow) }
-  const detail = { event: params.event, lifecycle_event_id: params.lifecycleEventId ?? null, autonomy: decision.allow ? "allow" : "held" }
-  await withActionLedger<void>({
-    brokerageId: params.brokerageId,
-    action: `kernel.reaction.${params.event}`,
-    actor: { type: "manager", managerKey: KERNEL_REACTION_MANAGER },
-    subject: { type: params.entityType, id: params.entityId },
-    cycle: params.lifecycleEventId ?? null,
-    riskClass: "COMMUNICATION",
-    systemSource: "event_reactor",
-    detail,
-  }, react, {
-    settle: () => settleKernelReaction(decision, reaction, detail),
-    replay: (claim) => (claim.kind === "refused" ? react() : undefined),
-  }, { client: supabase as never })
+    // ─── THE REACTION'S DECISION AND ITS ONE RECEIPT (wave 155, lane 155R20, G04) ───────────────
+    // This function is THE fan-out every typed kernel event passes (emitKernelEvent, the lifecycle
+    // logger, the ~20 direct callers): the staff bell below, then the agentic reactor. Each reaction
+    // used to write and send with no decision and no evidence of its own (the census had credited it
+    // with the reactor's receipts — a false credit, withdrawn). Survivor pattern of lane 155R17
+    // (lib/kernel/event-reactor.ts, the Deal Coordinator spawn): the EXISTING autonomy gate
+    // (lib/managers/autonomy-gate.ts autonomyDecision) over its two halts — the platform's god switch
+    // and platform staff's per-tenant pause, both cached reads — decides, and ONE withActionLedger
+    // receipt (`kernel.reaction.<event>`) records what happened. No model is asked: a routine permitted
+    // reaction stops at the first rung. A HELD decision holds the AUTONOMOUS reaction (the reactor: enrollment,
+    // client cards, copies, spawns); the in-app bell to the tenant's own staff still rings — under a halt the
+    // humans are the fallback, and the bell is how they learn (owner decision, default stated in the lane notes).
+    // Keyed by the lifecycle event when there is one: a replay of the SAME event adds nothing. A refusing ledger
+    // changes nothing (the reaction runs exactly as before).
+    const { autonomyDecision, loadTenantAutonomyHalt } = await import("@/lib/managers/autonomy-gate")
+    const { loadPlatformHalt } = await import("@/lib/platform/platform-controls")
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    const decision = autonomyDecision({
+      managerKey: KERNEL_REACTION_MANAGER,
+      effective: null,
+      platformHalt: await loadPlatformHalt(supabase as never),
+      tenantHalt: await loadTenantAutonomyHalt(params.brokerageId, supabase as never),
+    })
+    let reaction: KernelReaction | null = null
+    const react = async (): Promise<void> => { reaction = await reactToKernelEvent(supabase, params, decision.allow) }
+    // replay_envelope (OI-Y11-2): the routing the lifecycle row does not keep, so a failed receipt can be re-driven as it ran.
+    const { reactionEnvelope, reactsOnNonActingClaim } = await import("@/lib/kernel/kernel-reaction-replay")
+    const detail = { event: params.event, lifecycle_event_id: params.lifecycleEventId ?? null, autonomy: decision.allow ? "allow" : "held", replay_envelope: reactionEnvelope(params) }
+    await withActionLedger<void>({
+      brokerageId: params.brokerageId,
+      action: `kernel.reaction.${params.event}`,
+      actor: { type: "manager", managerKey: KERNEL_REACTION_MANAGER },
+      subject: { type: params.entityType, id: params.entityId },
+      cycle: params.lifecycleEventId ?? null,
+      riskClass: "COMMUNICATION",
+      systemSource: "event_reactor",
+      detail,
+    }, react, {
+      settle: () => settleKernelReaction(decision, reaction, detail),
+      // A refused claim the ledger could not make still reacts (a refusing ledger changes nothing); a LOOP-STOPPED key never does,
+      // and neither does a REPLAY (it already ran once; only a made re-claim may run it again).
+      replay: (claim) => (claim.kind === "refused" && reactsOnNonActingClaim(claim, { replaying: !!params.replaySince }) ? react() : undefined),
+    }, { client: supabase as never })
+  } catch (e) {
+    if (params.lifecycleEventId) {
+      const { recordFailedAction } = await import("@/lib/kernel/action-ledger")
+      const { reactionEnvelope } = await import("@/lib/kernel/kernel-reaction-replay")
+      const r = await recordFailedAction({
+        brokerageId: params.brokerageId,
+        action: `kernel.reaction.${params.event}`,
+        actor: { type: "manager", managerKey: KERNEL_REACTION_MANAGER },
+        subject: { type: params.entityType, id: params.entityId },
+        cycle: params.lifecycleEventId,
+        riskClass: "COMMUNICATION",
+        systemSource: "event_reactor",
+        detail: { event: params.event, lifecycle_event_id: params.lifecycleEventId, replay_envelope: reactionEnvelope(params) },
+      }, (e as Error)?.message ?? String(e))
+      if (r.error && !r.duplicate) console.error(`[NotificationEngine] ${params.event}: the failed reaction could not be recorded for replay: ${r.error}`)
+    }
+    throw e
+  }
 }
 
 /** The registered manager accountable for the kernel bus's reaction receipt (the receipt contract's steward). */
@@ -186,6 +215,15 @@ async function reactToKernelEvent(
     for (const recipient of matchingRecipients) {
       if (notified.has(recipient.user_id)) continue
       notified.add(recipient.user_id)
+      // A REPLAY (OI-Y11-2) never rings a bell twice: a person who already holds this event's notification for this entity
+      // since the event is skipped. A refused read skips them too — a missed echo is recoverable, a doubled one is noise.
+      if (params.replaySince) {
+        const { data: had, error: hadErr } = await supabase.from("notifications").select("id")
+          .eq("user_id", recipient.user_id).eq("type", params.event).eq("entity_id", params.entityId)
+          .gte("created_at", params.replaySince).limit(1)
+        if (hadErr) { console.error(`[NotificationEngine] replay of ${params.event}: prior bell for ${recipient.user_id} unreadable — skipped: ${hadErr.message}`); continue }
+        if (Array.isArray(had) && had.length > 0) continue
+      }
       if (moment) {
         const prior = await findMomentAlert(supabase, {
           brokerageId: params.brokerageId, moment, dealKeys, recipient: { userId: recipient.user_id },

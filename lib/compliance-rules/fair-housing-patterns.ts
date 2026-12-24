@@ -22,7 +22,7 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
   {
     // Up to two words may sit between "for" and "famil…": "perfect for young families" and "perfect for growing young
     // families" steer on familial status exactly as the bare phrase does, and the earlier pattern missed both.
-    pattern: /perfect\s+(for|area\s+for)\s+(?:[a-z'-]+\s+){0,2}famil/gi,
+    pattern: /perfect\s+(for|area\s+for)\s+(?:[a-z'-]+\s+){0,2}famil(?!y[\s-]+(?:room|rooms|gathering|gatherings|reunion|reunions|dinner|dinners|night|nights)\b)/gi,
     phrase: "perfect for families",
     severity: "high",
     fix: "Spacious layout with multiple bedrooms",
@@ -141,6 +141,97 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
     phrase: "handicap/handicapped",
     severity: "low",
     fix: "Use 'accessible' and describe the specific accessible feature",
+    reference: "Fair Housing Amendments Act of 1988 — disability",
+  },
+
+  // ── WAVE 158 (lane 158E follow-up 4) — THE PHRASE CLASSES THIS SCREEN DID NOT KNOW ──────────────────────────────────────
+  // Measured before this block: "a young couple without kids" passed every gate that calls this list (familial status). One
+  // entry per gap, one protected class each, every `phrase` matched by its own pattern. Positive AND negative examples for all
+  // seven Fair Housing Act classes are driven by scripts/wave158-e-guard.ts §K. Deliberately NOT here: "older persons" / 55+
+  // wording — lawful for verified housing for older persons and judged by lib/compliance/fair-housing-older-persons.ts — and
+  // bare colour or nationality words, which describe kitchens and restaurants far more often than people.
+  {
+    pattern: /\b(?:without|w\/o)\s+(?:any\s+)?(?:young\s+|small\s+)?(?:kids|children)\b|\bchild(?:less|[\s-]free)\b|\bkid[\s-]free\b/gi,
+    phrase: "without kids",
+    severity: "high",
+    fix: "Describe the home's features, not who may live there",
+    reference: "Fair Housing Act § 3604(c) — familial status",
+  },
+  // ── WAVE 159 (lane AL, gate RA10) — A PREFERENCE FOR OCCUPANTS WITH CHILDREN ──────────────────────────────────────────────
+  // Measured before this entry: "perfect for the kids", "great for kids" and "great for families with children" passed every gate
+  // that calls this list ("perfect for families" was caught, "great / ideal for families" and anything "for the kids" were not).
+  // 42 U.S.C. § 3604(c) bars a notice or advertisement that "indicates any preference, limitation, or discrimination based on ...
+  // familial status": a stated preference FOR a household with children is a familial-status preference exactly as "adults only" is
+  // a limitation, so it is HIGH like its neighbour "perfect for families" (and only a high hit is a hard flag — CLAUDE.md §5).
+  // Deliberately NOT matched, on HUD's own advertising guidance (Office of Fair Housing and Equal Opportunity, "Guidance Regarding
+  // Advertisements Under Section 804(c) of the Fair Housing Act", January 9, 1995): a description of the PROPERTY, its services or its
+  // facilities is not facially discriminatory ("no play area" is its own example), and room names in common use describe the housing
+  // ("master bedroom", "family room"). So "kids' room has built-ins", "the family room", "a playground for the kids down the street"
+  // and "great for family gatherings" pass — the entry needs the occupant-preference frame ("perfect / great / ideal ... for"), never
+  // the bare word. Dec 23 review C (P2-4): the frame alone still caught a ROOM inside it — "great for a family room", "ideal for a
+  // family gathering", "perfect for the kids' room" — so a room, gathering or possessive right after the noun ends the match.
+  // Corpus (positives, negatives, both scanners): scripts/wave159-al-guard.ts §RA10.
+  {
+    pattern: /\b(?:perfect|great|ideal|made|built|wonderful)\s+(?:place\s+|home\s+|house\s+|spot\s+)?for\s+(?:(?:the|your|little|young|small)\s+)*(?:kids|children|kiddos|little\s+ones)\b(?!['’]|\s+(?:room|rooms|bedroom|bedrooms|bath|baths|bathroom|bathrooms|playroom|playrooms|wing|area|nook|space|corner)\b)|\b(?:great|ideal)\s+for\s+(?:a\s+(?:young\s+|growing\s+)?family\b(?![\s-]+(?:room|rooms|gathering|gatherings|reunion|reunions|dinner|dinners|night|nights)\b)|(?:young\s+|growing\s+)?families\b(?!['’]))/gi,
+    phrase: "perfect for the kids",
+    severity: "high",
+    fix: "Describe the home's features (the yard, the bedrooms, the layout), not who should live there",
+    reference: "Fair Housing Act § 3604(c) — familial status (HUD FHEO advertising guidance, 1995)",
+  },
+  {
+    pattern: /\byoung\s+(?:married\s+)?couples?\b/gi,
+    phrase: "young couple",
+    severity: "high",
+    fix: "Describe the home, not the ideal occupant",
+    reference: "Fair Housing Act § 3604(c) — familial status",
+  },
+  {
+    pattern: /\b(?:great|ideal|perfect)\s+(?:starter\s+)?(?:home\s+)?for\s+(?:a\s+)?(?:young\s+)?(?:couples?|newlyweds?|bachelors?)\b/gi,
+    phrase: "ideal for newlyweds",
+    severity: "high",
+    fix: "Describe the home, not the ideal occupant",
+    reference: "Fair Housing Act § 3604(c) — familial status",
+  },
+  {
+    pattern: /\b(?:white|black|asian|hispanic|latino|latina|caucasian|african[\s-]american)\s+(?:neighbou?rhoods?|communit(?:y|ies)|families|buyers|residents|people|tenants)\b|\b(?:predominantly|mostly|all)[\s-](?:white|black|asian|hispanic|latino)\b/gi,
+    phrase: "white neighborhood",
+    severity: "high",
+    fix: "Describe the home and its amenities, never who lives nearby",
+    reference: "Fair Housing Act § 3604(c) — race",
+  },
+  {
+    pattern: /\bpeople\s+of\s+colou?r\b|\b(?:light|dark)[\s-]skinned\b/gi,
+    phrase: "people of color",
+    severity: "high",
+    fix: "Describe the home and its amenities, never who lives nearby",
+    reference: "Fair Housing Act § 3604(c) — color",
+  },
+  {
+    pattern: /\b(?:christian|catholic|jewish|muslim|hindu|mormon|protestant|evangelical)\s+(?:neighbou?rhoods?|communit(?:y|ies)|families|buyers|residents|people|tenants|area)\b/gi,
+    phrase: "christian neighborhood",
+    severity: "high",
+    fix: "Close to community amenities",
+    reference: "Fair Housing Act § 3604(c) — religion",
+  },
+  {
+    pattern: /\b(?:females?|males?|women|men|ladies|gentlemen)\s+only\b|\b(?:ideal|perfect|great)\s+for\s+(?:a\s+)?(?:single\s+)?(?:man|woman|lady|gentleman|bachelorette)\b/gi,
+    phrase: "women only",
+    severity: "high",
+    fix: "Describe the home, not the occupant's sex",
+    reference: "Fair Housing Act § 3604(c) — sex",
+  },
+  {
+    pattern: /\b(?:english[\s-]speaking|native[\s-]born)\s+(?:only|neighbou?rhoods?|communit(?:y|ies)|buyers|residents|tenants|families)\b|\bno\s+(?:immigrants|foreigners)\b|\bamericans?\s+only\b|\b(?:mexican|chinese|indian|korean|vietnamese|italian|irish|polish|russian|arab|african|european)\s+(?:neighbou?rhoods?|communit(?:y|ies)|families|buyers|residents|people|tenants)\b/gi,
+    phrase: "english-speaking neighborhood",
+    severity: "high",
+    fix: "Describe the home and its amenities, never who lives nearby",
+    reference: "Fair Housing Act § 3604(c) — national origin",
+  },
+  {
+    pattern: /\bno\s+(?:wheelchairs?|disabled|handicapped)\b|\b(?:not\s+suitable|unsuitable)\s+for\s+(?:the\s+)?(?:disabled|handicapped)\b|\b(?:mentally|physically)\s+(?:ill|handicapped|disabled)\b|\bable[\s-]bodied\b/gi,
+    phrase: "able-bodied",
+    severity: "high",
+    fix: "Describe the specific features of the home",
     reference: "Fair Housing Amendments Act of 1988 — disability",
   },
 ]

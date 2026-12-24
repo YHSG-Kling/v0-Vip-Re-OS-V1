@@ -41,6 +41,8 @@ import type {
 // checkContentCompliance below, which that same handler now also calls).
 import { toReadinessContentType } from "@/lib/campaign-readiness/content-type-vocabulary"
 import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { recruitCampaignRefusal } from "@/lib/recruiting/stale-recruit-policy"
+import { resolveMarketingCampaignType } from "@/lib/kernel/marketing"
 
 // ─── READINESS INPUT BUILDER ──────────────────────────────────────────────────
 // Systems 4.2 (compliance) → 4.3 (approval) → 4.5 (readiness) are a chain.
@@ -555,7 +557,8 @@ export async function loadRecentPredictions(brokerageId: string) {
 
 export async function launchListingCampaign(params: {
   campaignName: string
-  campaignType: "listing" | "brand" | "recruitment" | "event" | "seasonal"
+  /** 159K2 follow-up 2: one of the live CHECK's words (lib/kernel/marketing.ts MARKETING_CAMPAIGN_TYPES) — checked below. */
+  campaignType: string
   budgetTotal: number
   listingId?: string
   visibilityScope?: "agent" | "team" | "brokerage"
@@ -568,6 +571,12 @@ export async function launchListingCampaign(params: {
   // refused).
   const tenant = await requireCallerTenant(params.brokerageId)
   if (!tenant.ok) return { success: false, error: tenant.error }
+  // WAVE 159 (159I): recruiting is not a customer marketing campaign — refused before the compliance gate spends anything.
+  const recruitRefusal = recruitCampaignRefusal(params.campaignType)
+  if (recruitRefusal) return { success: false, error: recruitRefusal }
+  // ONE VOCABULARY (159K2 follow-up 2): a type the database refuses is refused HERE, in words — not after the gate has run.
+  const typeCheck = resolveMarketingCampaignType(params.campaignType)
+  if (!typeCheck.ok) return { success: false, error: typeCheck.error }
 
   // ── Compliance gate ───────────────────────────────────────────────────────
   // FAIL CLOSED (§4): a gate that could not run used to be read as `passed:

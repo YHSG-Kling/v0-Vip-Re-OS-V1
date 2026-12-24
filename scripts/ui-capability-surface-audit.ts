@@ -222,7 +222,14 @@ function resolveImport(fromAbs: string, spec: string): string | null {
 }
 const isUseServer = (code: string) => /^\s*(?:["']use server["'])/.test(code)
 const HONEST_PARTIAL = /not available yet|isn['’]t available yet|not yet available|not configured|isn['’]t configured|awaiting (?:configuration|credentials)|waiting on (?:the )?(?:provider|credentials)|coming soon to your/i
-export function reachOf(pageAbs: string, maxDepth = 6): Reach {
+/** The navigation TABLE (`NAVIGATION_BY_ROLE`) is where a level's surfaces COME FROM (navItems below) — it is not a screen,
+ *  and its hrefs are not links a screen draws. WAVE 159 round Z (lane ZC): the Command Center page imports it to offer the
+ *  seat's own menu as workspaces (commandCenterWorkspaces); walking into it made every href of every role a one-hop surface
+ *  of the Command Center for every level that has the Command Center — measured at the change: 884 → 1,459 role-surfaces,
+ *  an over-claim of reach (platform staff, team leads and agents "reaching" pages their menus never offer). The walk stops
+ *  at the table, exactly as it stops at a ui primitive; X8 holds the control (walked, the table WOULD add its hrefs). */
+const NAV_TABLE = "app/config/navigation-config.ts"
+export function reachOf(pageAbs: string, maxDepth = 6, walkNavTable = false): Reach {
   const r: Reach = { actions: new Map(), apis: new Set(), serverRead: false, dataLibs: new Set(), interactive: false, honestPartial: null, redirectTo: null, visited: 0, links: new Set() }
   const seen = new Set<string>([pageAbs])
   let frontier = [pageAbs]
@@ -272,7 +279,7 @@ export function reachOf(pageAbs: string, maxDepth = 6): Reach {
           if (isUseServer(lc) || /\.from\(\s*["'`]/.test(lc)) r.dataLibs.add(t)
           continue
         }
-        if (!t.startsWith("app/") || t.startsWith("app/components/ui/") || t.startsWith("app/api/")) continue
+        if (!t.startsWith("app/") || t.startsWith("app/components/ui/") || t.startsWith("app/api/") || (t === NAV_TABLE && !walkNavTable)) continue
         if (!seen.has(target)) { seen.add(target); next.push(target) }
       }
     }
@@ -337,12 +344,23 @@ export interface ClassifiedSite extends HonestSite { cls: SurfaceClass | null; d
  * against the tree (C3: a row whose sentence is gone fails, so the list can never outlive the copy it explains).
  */
 export const CLASSIFIED_SURFACES: ReadonlyArray<{ file: string; match?: string; cls: SurfaceClass; why: string; action: string }> = [
+  { file: "app/components/features/admin/overage-calculator.tsx", match: "Usage projection isn't available yet", cls: "implemented-missing-owner-config", why: "the overage projection is built; it has nothing to project against when the tenant has no subscription on record or the subscription has no plan limits (wave 159 round QZ, lane FJ: the typed `unavailable` result, never a $0 exposure)", action: "kept: honest configuration copy, with a link to this period's usage" },
   { file: "app/components/settings/BenefitOfferingsCard.tsx", cls: "implemented-missing-owner-config", why: "the brokerage has not described its benefit distribution — a tenant-owner setting on the same card", action: "kept: honest owner-setting copy (the toggle pays nothing until the distribution is described)" },
   // TOMBSTONE (wave 152, lane 152J — C3: a row whose sentence is gone is deleted): the portal dialog's "Storage not
   // configured. Please contact support." is gone. A storage refusal is now told to the Contact in the presenter's words
   // and opens a task for their agent — survivor: lib/portal/upload-feedback.ts reportContactUploadFailure.
   { file: "app/dashboard/admin/onboarding/components/os/setup-blockers-panel.tsx", cls: "implemented-missing-owner-config", why: "the tenant setup board lists each setup item the owner has not configured yet", action: "kept: the setup board IS the configuration surface" },
   { file: "app/dashboard/admin/phone-settings/phone-settings-client.tsx", match: "Voice cloning", cls: "implemented-missing-owner-config", why: "the platform voice provider key (ELEVENLABS_API_KEY) is unset; the 503 says so — a TENANT is told the capability status and who switches it on, never the variable (readiness V6: platform configuration never reaches a tenant screen)", action: "copy corrected (was \"isn't available yet\")" },
+  // WAVE 157 — three honest configuration sentences the wave added (each says what is not set up and where it is set up):
+  { file: "app/actions/avatar-voice-catalog.ts", match: "Avatar video isn't available yet", cls: "implemented-missing-owner-config", why: "the platform's avatar-video provider is not connected; the catalog tells a tenant the capability status, never the variable or the provider's error (wave 157, lane 157L: Connected means the provider confirmed it)", action: "kept: honest capability status relayed by the voice / avatar pickers" },
+  { file: "app/actions/command-center.ts", match: "mail templates are not configured", cls: "implemented-missing-owner-config", why: "the platform's letter / postcard mail templates are not configured, so a pre-listing postal kit cannot be printed; the presell settings panel lists it under what is still needed (wave 157, lane 157M.3 — the kit is OFF by default)", action: "kept: the settings panel IS the configuration surface, and nothing is ordered while it reads this" },
+  { file: "app/dashboard/settings/components/closing-gift-policy-panel.tsx", match: "Not configured", cls: "implemented-missing-owner-config", why: "the tenant principal has not chosen a closing-gift policy (budgeted provider / manual reminder); until they do, the walkthrough opens a manual task and nothing is bought (wave 157, lane 157N, owner D25)", action: "kept: status label on the panel that sets the policy" },
+  // WAVE 159 (lane 159L sign-up acceptance, integrator-classified): a legal-document group with no counsel-approved published
+  // version is listed as not available rather than a draft being presented as binding. Release state LEGAL/LICENSING READY.
+  { file: "app/get-started/trial-funnel-form.tsx", match: "licensed counsel has not approved this document", cls: "implemented-missing-owner-config", why: "the platform's legal documents are drafts until licensed counsel approves them and the owner records that approval; sign-up names the group as not available instead of asking anyone to accept an unapproved text (G159-R3 owner-held)", action: "kept: honest owner-held state on the form that asks for the acceptance; it lifts when the owner records counsel approval (WAVE159-OWNER-ACTION-SHEET.md, legal step)" },
+  // WAVE 159 (round QZ, lane QC2 — gate QZ08): an office's, a team's or an agent's own domain is PROVED (the TXT record a person
+  // checks) and then held on the Website and telephone board, because the website router serves brokerage domains only.
+  { file: "lib/kernel/tenant-creation.ts", match: "Connecting a domain to an office, team or agent website is not available yet", cls: "unsupported/deferred", why: "serving an office, team or agent website at its own domain needs the domain attached to the hosting project (a provider call) and a router rule from that host to /site/<slug>?office=, /team/<slug> or /p/<slug> — neither is built; the website router (tenant_custom_domains) serves brokerage domains only. Ownership proof IS built and recorded", action: "new in wave 159 (QC2): the board says the proved domain is On hold and that the website keeps its brokerage address meanwhile — no DNS change, no provider call; routing is an owner decision (CROSS-LANE)" },
   { file: "app/dashboard/admin/phone-settings/page.tsx", cls: "implemented-missing-owner-config", why: "phone number / A2P registration not configured for the tenant — a tenant connection (Twilio) set on this page", action: "kept: status label on the page that configures it" },
   { file: "app/dashboard/superadmin/env-providers/providers-client.tsx", cls: "implemented-missing-owner-config", why: "the platform provider console lists each provider whose env is unset", action: "kept: the console IS the configuration surface" },
   { file: "app/dashboard/superadmin/ai-ops/rotation-risks-panel.tsx", cls: "implemented-missing-owner-config", why: "a credential-refresh sweep reports providers it skipped because they are not configured", action: "kept: honest sweep summary" },
@@ -695,6 +713,14 @@ async function main() {
   const known = reachForPage("app/dashboard/transactions/[id]/page.tsx")
   check("X6 the walk finds the action behind a known BUILT screen (the deal page reaches app/actions/**)", known.actions.size > 0, behind(known))
   check("X7 the redirect-only /portal entry reads REDIRECT-or-BUILT (it resolves a contact first), never MISSING", ["REDIRECT", "BUILT"].includes(verdictOf(reachForPage("app/portal/page.tsx"))))
+  // X8 — the navigation table is a SOURCE of surfaces, never a screen's links. Control: the Command Center page imports it;
+  // walked, the table would hand that page every role's hrefs (the defect); stopped, the page keeps only its own links.
+  const ccPage = "app/dashboard/admin/command-center/page.tsx"
+  const ccImportsNav = /from\s+["']@\/app\/config\/navigation-config["']/.test(readCode(join(ROOT, ccPage)))
+  const ccOwn = reachForPage(ccPage).links, ccWalked = reachOf(join(ROOT, ccPage), 6, true).links
+  const inherited = [...ccWalked].filter((l) => !ccOwn.has(l))
+  check(`X8 a page that imports the navigation table does not inherit its hrefs as links (control: walked, the table adds ${inherited.length} hrefs to the Command Center)`,
+    !ccImportsNav || (inherited.length > 50 && inherited.every((l) => !ccOwn.has(l))), `imports=${ccImportsNav} own=${ccOwn.size} walked=${ccWalked.size}`)
 
   // ── A · the derivation ──────────────────────────────────────────────────────
   console.log("\n[A · roles → surfaces → actions]")

@@ -54,7 +54,7 @@ export interface LandingTemplate {
   templateName:  string | null
   /** The body/shape the page copy should follow. Free text — steers, never executes. */
   templateBody:  string | null
-  /** Optional structural hints (sections, order) the generator can honour. */
+  /** Optional structural hints (sections, order) the generator can honor. */
   structure:     unknown
   /** Named holes the generator is expected to fill, e.g. ["address","price"]. */
   placeholders:  string[]
@@ -91,7 +91,7 @@ function toTemplate(row: Record<string, unknown>, scope: LandingTemplate["scope"
 const COLUMNS = "id, template_name, template_body, structure, placeholders, seo_guidelines, agent_id, brokerage_id, is_global"
 
 /**
- * Resolve the landing-page template that applies, honouring an explicit choice first.
+ * Resolve the landing-page template that applies, honoring an explicit choice first.
  *
  * `explicitTemplateId` is the id an agent picked in the step palette. It is checked
  * INSIDE the caller's tenant and against the category, so a copied id from another
@@ -202,7 +202,7 @@ async function resolveByPrecedence(
  * which is instruction, not substitution.
  *
  * Returns the prompt UNCHANGED when there is no template, so a brokerage that has
- * configured none gets exactly the behaviour it has today.
+ * configured none gets exactly the behavior it has today.
  */
 export function applyLandingTemplateToPrompt(basePrompt: string, template: LandingTemplate | null): string {
   if (!template) return basePrompt
@@ -212,6 +212,6 @@ export function applyLandingTemplateToPrompt(basePrompt: string, template: Landi
   if (template.placeholders.length > 0) {
     lines.push(`Every one of these must be addressed: ${template.placeholders.join(", ")}.`)
   }
-  if (template.seoGuidelines) lines.push(`SEO guidance to honour:\n${template.seoGuidelines}`)
+  if (template.seoGuidelines) lines.push(`SEO guidance to honor:\n${template.seoGuidelines}`)
   return lines.join("\n")
 }

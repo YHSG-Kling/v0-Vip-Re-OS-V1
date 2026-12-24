@@ -11,7 +11,7 @@
 // "broker_admin", which is not a member of the users.user_type CHECK
 // vocabulary at all — a dead literal in a live gate.
 
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import {
   actionEnumerateDomainRoutes,
   actionClassifyRouteOwnership,

@@ -74,6 +74,9 @@ export interface DistributionRecord {
   cap_status?: string
   rule_id?: string
   recipient_type?: string
+  /** WAVE 157 (lane 157F, m1120): which 'team_member' line this is — the TEAM's share (the team-lead override) or a member's own
+   *  split. Written by stage 11 when set; the settlement graph routes them to different payees. */
+  team_line_role?: 'team_share' | 'member_split'
   notes?: string
   /** IN-MEMORY ONLY (wave 107, 107A): the agent_relationships.id a 'residual' share was evaluated from —
    *  the "rule" half of the residual idempotency key. Step 11 maps columns explicitly, so it is never
@@ -229,6 +232,16 @@ export interface WaterfallContext {
     effectiveFrom: string | null
     asOf: string
     signedAgreement: { id: string; fullyExecutedAt: string; documentUrl: string | null } | null
+  }
+
+  // THE DEAL'S TEAM OF RECORD (stage 08, wave 159 Dec 23 lane MN — QZ12 / QZ36): the team the agent was on FOR THIS DEAL, where
+  // that answer came from, and what was found on the way. OPTIONAL — only stage 08 sets it. Stage 11 stores it as
+  // commission_calculations.engine_inputs.team_of_record, so a recalculation after a team move reads the deal's team back
+  // instead of the agent's team today. 'current_team' is the fallback for a deal with NO record, and its finding says so.
+  teamOfRecord?: {
+    teamId: string | null
+    source: 'commission_record' | 'membership_on_deal_date' | 'first_calculation' | 'current_team' | 'none'
+    findings: string[]
   }
 
   // Agent-to-agent referral payout (stage 09b, wave 143 lane 143C). OPTIONAL — only stage 09b sets them.

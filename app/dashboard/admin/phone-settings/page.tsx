@@ -1,12 +1,13 @@
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
-import { getBrokeragePhoneSettings, getPhoneAllowanceStatusAction, getTenantPhoneMeterAction } from "@/app/actions/phone-provisioning"
-import { getVoiceUsageAction, getTwilioByoStatusAction } from "@/app/actions/voice-tenancy"
-import { TwilioByoCard } from "./twilio-byo-card"
+import { getBrokeragePhoneSettings, getPhoneAllowanceStatusAction, getTenantPhoneMeterAction, getIsaVoiceConsentStatus } from "@/app/actions/phone-provisioning"
+import { getVoiceUsageAction, getTwilioByoStatusAction, getTelephoneControlsAction } from "@/app/actions/voice-tenancy"
+import { TwilioByoCard, TelephoneConnectCard } from "./twilio-byo-card"
 import { AgentPortInCard, type PortInAgentOption } from "./agent-port-in-card"
 import { PickOrPortCard } from "./pick-or-port-card"
 import { GENERIC_VOICES } from "@/lib/voice/voice-resolver"
 import { PhoneSettingsClient } from "./phone-settings-client"
+import { Phone } from "lucide-react"
 
 const CRED_TIER_LABEL: Record<string, string> = {
   byo: "Your own Twilio account (BYO)",
@@ -14,6 +15,14 @@ const CRED_TIER_LABEL: Record<string, string> = {
   master: "Platform-managed",
   unconfigured: "Not configured yet",
 }
+
+/** "2026-12" → "December 2026"; anything else is shown as given. */
+function monthLabel(ym: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym)
+  if (!m) return ym
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })
+}
+const n = (v: number) => v.toLocaleString("en-US")
 
 export const dynamic = "force-dynamic"
 export const metadata = { title: "Phone & ISA Voice" }
@@ -73,26 +82,45 @@ export default async function PhoneSettingsPage() {
     }))
     .filter((a) => Boolean(a.agentId))
 
+  // Wave 158 (158G, §9 #3): the ISA voice's REAL consent state, from the same gate the call routes run. A failed read
+  // renders as "couldn't be checked" in the card — never as consented.
+  const consentRes = await getIsaVoiceConsentStatus().catch((e: unknown) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }))
+  const isaVoiceConsent = consentRes.ok ? consentRes.status : null
+
   const byoRes = await getTwilioByoStatusAction().catch(() => null)
+  // Lane TW: the brokerage's own Twilio account through Twilio Connect — the same card the agent and team lead use.
+  const telephone = await getTelephoneControlsAction().catch(() => null)
+  const brokerageTelephone = telephone?.ok ? telephone.views.filter((v) => v.owner === "brokerage") : []
   const byoConfigured = byoRes?.ok ? byoRes.configured : false
   const showByo = usageRes?.ok && (usageRes.planTier === "multi_location" || byoConfigured)
 
   return (
-    <div className="space-y-4">
+    <div className="mx-auto w-full max-w-4xl space-y-6 p-4 sm:p-6">
+      {/* Wave 159 (lane R4): the title and its scope first, then the usage, then one numbered path — one column width. */}
+      <header>
+        <h1 className="text-2xl font-bold flex items-center gap-2">
+          <Phone className="h-6 w-6 text-blue-600" aria-hidden="true" />
+          Phone &amp; ISA Voice
+        </h1>
+        <p className="text-sm text-muted-foreground mt-1">
+          For the whole brokerage, in this order: 1 get your main number, 2 business texting registration, 3 a test call,
+          4 the AI calling voice.
+        </p>
+      </header>
       {/* Voice usage — the meter behind the bill (metered platform telephony) */}
       {usageRes?.ok && (
-        <div className="mx-6 mt-6 rounded-lg border p-4">
+        <div className="rounded-lg border p-4">
           <div className="flex items-end justify-between flex-wrap gap-2">
             <div>
-              <p className="text-sm font-semibold">Voice usage — {usageRes.usage.month}</p>
+              <p className="text-sm font-semibold">Voice usage — {monthLabel(usageRes.usage.month)}</p>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Numbers: {CRED_TIER_LABEL[usageRes.credTier] ?? usageRes.credTier}. Every AI call is metered here.
               </p>
             </div>
-            <div className="flex items-center gap-5 text-sm">
-              <span><span className="font-bold tabular-nums">{usageRes.usage.callCount}</span> <span className="text-muted-foreground">calls</span></span>
-              <span><span className="font-bold tabular-nums">{usageRes.usage.minutes}</span> <span className="text-muted-foreground">min</span></span>
-              <span><span className="font-bold tabular-nums">{usageRes.usage.activeNumbers}</span> <span className="text-muted-foreground">numbers</span></span>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+              <span><span className="font-bold tabular-nums">{n(usageRes.usage.callCount)}</span> <span className="text-muted-foreground">calls</span></span>
+              <span><span className="font-bold tabular-nums">{n(usageRes.usage.minutes)}</span> <span className="text-muted-foreground">min</span></span>
+              <span><span className="font-bold tabular-nums">{n(usageRes.usage.activeNumbers)}</span> <span className="text-muted-foreground">numbers</span></span>
               <span className="font-bold tabular-nums">${(usageRes.usage.totalCostCents / 100).toFixed(2)}<span className="text-xs font-normal text-muted-foreground"> this month</span></span>
             </div>
           </div>
@@ -100,26 +128,26 @@ export default async function PhoneSettingsPage() {
       )}
       {/* Included-vs-overage meter — what the bundle covers and what is billable */}
       {phoneMeter && meterRes?.success && (
-        <div className="mx-6 rounded-lg border p-4">
+        <div className="rounded-lg border p-4">
           <div className="flex items-end justify-between flex-wrap gap-2">
             <div>
-              <p className="text-sm font-semibold">Plan allowance — {meterRes.month}</p>
+              <p className="text-sm font-semibold">Plan allowance — {monthLabel(meterRes.month)}</p>
               <p className="text-xs text-muted-foreground mt-0.5">
                 What your {meterRes.tier.replace("_", " ")} plan includes, and what is billed on top.
               </p>
             </div>
-            <div className="flex items-center gap-5 text-sm flex-wrap">
+            <div className="flex items-center gap-x-5 gap-y-1 text-sm flex-wrap">
               <span>
-                <span className="font-bold tabular-nums">{phoneMeter.voiceMinutes}</span>
-                <span className="text-muted-foreground"> / {phoneMeter.includedVoiceMinutes} min</span>
+                <span className="font-bold tabular-nums">{n(phoneMeter.voiceMinutes)}</span>
+                <span className="text-muted-foreground"> / {n(phoneMeter.includedVoiceMinutes)} min</span>
               </span>
               <span>
-                <span className="font-bold tabular-nums">{phoneMeter.smsSegments}</span>
-                <span className="text-muted-foreground"> / {phoneMeter.includedSmsSegments} SMS</span>
+                <span className="font-bold tabular-nums">{n(phoneMeter.smsSegments)}</span>
+                <span className="text-muted-foreground"> / {n(phoneMeter.includedSmsSegments)} texts</span>
               </span>
               <span>
-                <span className="font-bold tabular-nums">{phoneMeter.activeNumbers}</span>
-                <span className="text-muted-foreground"> / {phoneMeter.includedNumbers} numbers</span>
+                <span className="font-bold tabular-nums">{n(phoneMeter.activeNumbers)}</span>
+                <span className="text-muted-foreground"> / {n(phoneMeter.includedNumbers)} numbers</span>
               </span>
               {/* Honest zero: inside the bundle reads as "included", never as a blank.
                   Honest unknown (wave 140J): overage units whose rate is not yet
@@ -141,16 +169,26 @@ export default async function PhoneSettingsPage() {
           </div>
         </div>
       )}
-      {showByo && (
-        <TwilioByoCard
-          initialConfigured={byoConfigured}
-          initialAccountSid={byoRes?.ok ? byoRes.accountSid : null}
-        />
-      )}
-      {/* Wave 83D: pick a local number or port yours — registration follows automatically. */}
-      <PickOrPortCard agents={portInAgents} />
-      <AgentPortInCard agents={portInAgents} />
-      <PhoneSettingsClient initialSettings={settings} genericVoices={GENERIC_VOICES} allowanceStatus={allowanceStatus} />
+      {/* Wave 83D: pick a local number or port yours — registration follows automatically. The client places it as step 1;
+          your own Twilio account and binding a number you already own to an agent go under Advanced (wave 159, lane R4). */}
+      <PhoneSettingsClient
+        initialSettings={settings} genericVoices={GENERIC_VOICES} allowanceStatus={allowanceStatus} isaVoiceConsent={isaVoiceConsent}
+        pickOrPort={<PickOrPortCard agents={portInAgents} />}
+        advanced={
+          <>
+            {showByo && (
+              <TwilioByoCard
+                initialConfigured={byoConfigured}
+                initialSidLast4={byoRes?.ok ? byoRes.accountSidLast4 : null}
+              />
+            )}
+            {telephone?.ok && brokerageTelephone.length > 0 && (
+              <TelephoneConnectCard views={brokerageTelephone} connectConfigured={telephone.connectConfigured} notSetUpMessage={telephone.notSetUpMessage} />
+            )}
+            <AgentPortInCard agents={portInAgents} />
+          </>
+        }
+      />
     </div>
   )
 }

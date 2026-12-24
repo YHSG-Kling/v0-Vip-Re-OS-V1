@@ -17,6 +17,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { generateTextRouted } from "@/lib/ai/models"
 import { KernelEvent } from "@/lib/kernel/events"
+import { TRANSACTION_STATUSES_IN_ESCROW } from "@/lib/transactions/transaction-status"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -172,12 +173,11 @@ export async function generateDailyBriefing(
       .order("due_date", { ascending: true })
       .limit(20),
 
-    // Transactions: active deals
     supabase
       .from("transactions")
       .select("id, deal_name, property_address, stage, purchase_price, close_date, health_score")
       .eq("agent_id", agentsId)
-      .not("stage", "in", '("closed","cancelled")')
+      .in("status", [...TRANSACTION_STATUSES_IN_ESCROW]) // Transactions: active deals = IN ESCROW, the one definition the "Active Deals" tile counts (wave 159 FB; the old stage filter passed stored-UPPERCASE "CLOSED")
       .limit(10),
 
     // Leads: new leads by score
@@ -765,13 +765,24 @@ ${JSON.stringify(dataSnapshot, null, 2)}`
     console.error("[DailyBriefing] AI generation failed:", error)
     // Fallback to basic briefing
     aiResponse = {
-      summary: `You have ${tasks.length} pending tasks and ${transactions.length} active deals. ${tasksOverdue > 0 ? `${tasksOverdue} tasks are overdue.` : ""}`,
+      // WAVE 159 round Z (lane ZP): the running app said "You have 1 pending tasks" — each count now takes its own noun.
+      summary: `You have ${tasks.length} pending ${tasks.length === 1 ? "task" : "tasks"} and ${transactions.length} active ${transactions.length === 1 ? "deal" : "deals"}. ${tasksOverdue > 0 ? `${tasksOverdue} ${tasksOverdue === 1 ? "task is" : "tasks are"} overdue.` : ""}`.trim(),
       top_priority_actions: tasks.slice(0, 3).map((t) => ({
         priority: t.priority === "high" ? "high" : "medium",
         action: t.title,
-        context: t.description || "Task requires attention",
+        // When the task has no description, say WHEN it is due — "Task requires attention" said nothing (wave 159 round QZ,
+        // fix lane FQ1). The overdue test is the one tasksOverdue above counts by.
+        context: t.description || taskDueWords(t.due_date, today),
+        // The task itself is the one-click path (wave 159 round QZ, lane FR-A — the review: the "Next best action" card for an
+        // overdue task had no button). buildAgentPriorityCtas turns this into "Complete task" → /dashboard/tasks/{id}.
+        entity_type: "task",
+        entity_id: t.id,
+        action_type: "complete_task",
       })) as PriorityAction[],
-      market_pulse: "Review your active pipeline for opportunities.",
+      // No market line is invented when the AI could not write one (wave 159 round QZ, lane R1): the constant "Review your
+      // active pipeline for opportunities." printed as "Market pulse:" on the agent home beside the real Market Pulse card —
+      // two market modules, one of them not about the market. Empty: the command strip says the pulse is not written today.
+      market_pulse: "",
       hot_leads: leads.slice(0, 3).map((l) => ({
         name: `${l.first_name || ""} ${l.last_name || ""}`.trim() || "Unknown",
         status: l.lead_stage || "new",
@@ -939,4 +950,14 @@ export async function markBriefingOpened(agentId: string): Promise<void> {
     .eq("user_id", briefingUserId)
     .eq("briefing_date", today)
     .is("opened_at", null), { table: "ai_daily_briefings", flow: "ai_daily_briefings_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+}
+
+/** PURE — a task's due date in words for a briefing line: "Overdue — was due Dec 14" / "Due Dec 17" / "No due date set". */
+/** @proofSeam scripts/wave159-r1-fq13-guard.ts (R11) calls this pure wording helper by name to hold "Overdue — was due …" / "Due …" / "No due date set"; the briefing also calls it in-file. */
+export function taskDueWords(dueDate: string | null | undefined, today: string): string {
+  if (!dueDate) return "No due date set"
+  const due = new Date(dueDate)
+  if (Number.isNaN(due.getTime())) return "No due date set"
+  const words = due.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+  return due < new Date(today) ? `Overdue — was due ${words}` : `Due ${words}`
 }

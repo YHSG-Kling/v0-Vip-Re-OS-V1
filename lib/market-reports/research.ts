@@ -235,7 +235,7 @@ function marketRowToData(row: MarketDataRow | null, t: MarketReportTerritory, as
   const provider = row ? providerOf(row.source_type) : null
   const ageDays = row ? (now.getTime() - Date.parse(`${row.data_date}T00:00:00Z`)) / DAY_MS : Infinity
   if (!row || !provider || ageDays > MAX_MARKET_ROW_AGE_DAYS) {
-    const reason = !row ? "no market statistics on record for this territory" : !provider ? `market_data source '${row.source_type}' is not a recognised market-data provider` : `the latest market statistics are dated ${row.data_date} — older than ${MAX_MARKET_ROW_AGE_DAYS} days`
+    const reason = !row ? "no market statistics on record for this territory" : !provider ? `market_data source '${row.source_type}' is not a recognized market-data provider` : `the latest market statistics are dated ${row.data_date} — older than ${MAX_MARKET_ROW_AGE_DAYS} days`
     for (const [k, l] of keys) missing.push(unavailable(k, l, t, asOf, reason))
     if (row && !provider) notes.push(reason)
     return { data, unavailable: missing, notes }

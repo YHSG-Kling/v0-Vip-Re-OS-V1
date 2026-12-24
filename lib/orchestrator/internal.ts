@@ -17,6 +17,7 @@ import { registerEventDispatcher } from "@/lib/events/dispatcher-registry"
 import type { Event, EventInput } from "@/lib/orchestrator/event-types"
 import { EVENT_TYPES } from "@/lib/events/types" // the module, not the barrel (proxy-graph budget)
 import { KernelEvent } from "@/lib/kernel/events"
+import { orchestratorReactionAction } from "@/lib/kernel/kernel-reaction-replay"
 
 // THE SERVICE CLIENT, NOT THE COOKIE ONE (lane 86F). This module is dispatched
 // from emitEventFromCron (poll-did-videos, render-composition, the image
@@ -38,8 +39,7 @@ import { writeSmartSuggestion, type SuggestionPriority } from "@/lib/assistant/s
 import {
   appointmentBookedTasks,
   agreementSignedTasks,
-  contingencyClearedTasks,
-  scheduleClosingGiftForListing,
+  // (wave 157, lane 157N) scheduleClosingGiftForListing — retired; see the transaction.closing_soon tombstone below.
 } from "@/lib/listing-lifecycle/lifecycle-event-tasks"
 import {
   reactToJourneyTaskCompleted,
@@ -157,27 +157,27 @@ interface ProcessingResult {
 // underscore kernel spellings): NO emitter in code, no SQL trigger or function, no cron route, no `${baseUrl}/api/…` self-call;
 // the only occurrences are this file, lib/events/types.ts and comments. Eight are the SAME MOMENT the kernel bus already reacts
 // to, so these consumers were DUPLICATES (case 1) and are retired here, each tombstone naming its survivor:
-//   · listing.offer_received → the arrival: lib/inbound-mail/offer-intake.ts:604 afterInboundOfferRead (the listing agent's
+//   · listing.offer_received → the arrival: lib/inbound-mail/offer-intake.ts:606 afterInboundOfferRead (the listing agent's
 //     high-priority notice, :666, with price, terms and "Review it, then present it to your seller"); the release:
 //     app/actions/offers/present-to-seller.ts:265 KernelEvent.OFFER_RECEIVED (staff bell lib/kernel/notification-engine.ts:524).
 //     The retired body was one "Review offer" task — the same instruction on a second surface (owner question in the notes).
 //   · listing.live → KernelEvent.LISTING_PUBLISHED (lib/listings/mls-live-verification.ts:265 on a verified MLS go-live;
-//     lib/kernel/event-reactor.ts:598 et seq. — promo video, mail, ads, social drafts); the listing QR: app/actions/
+//     lib/kernel/event-reactor.ts:617 et seq. — promo video, mail, ads, social drafts); the listing QR: app/actions/
 //     listings-kernel.ts:707 launchListing → mintTrackedQr (the SAME `listing:<id>` key this file's handleListingLive used).
 //   · lead.created → KernelEvent.CONTACT_CREATED (lib/kernel/event-reactor.ts:402 sequence enrollment; bell
 //     notification-engine.ts:523). Leads are the brokerage's (§5): a "reach out in 24 h" card to whoever emitted was the wrong
 //     owner. writeSevenDayNurturePlan is RETIRED with it (integrator): nothing called it — see the tombstone in EVENT_HANDLERS.
-//   · credit.status_updated / credit.target_reached → app/actions/credit-copilot.ts:399 triggerCreditFlowActions (the approved
-//     stage's kickoff task :500; the funded stage's target_score_reached + celebration task :542). The retired bodies keyed on
+//   · credit.status_updated / credit.target_reached → app/actions/credit-copilot.ts:403 triggerCreditFlowActions (the approved
+//     stage's kickoff task :506; the funded stage's target_score_reached + celebration task :538). The retired bodies keyed on
 //     credit_status 'approved' / 'target_reached' — values the one credit_status writer never stores (needs_work | in_program |
 //     good, app/credit-pipeline/page.tsx:46) — and logCreditStatusUpdated writes the UNDERSCORE spelling this switch never saw.
 //   · transaction.close_approaching → lib/transactions/closing-orchestration.ts:265 (walkthrough unscheduled) and :283 (wire
 //     instructions missing), and lib/kernel/calendar-deadline-watcher.ts:40 KernelEvent.CD_DUE (bell notification-engine.ts:531)
 //     — the three task titles the retired body seeded, already raised on the real deadline.
 //   · video.published → lib/geo/publish-video-landing.ts:164 publishVideoProjectLanding (the ONE fenced is_published stamp of
-//     ai_video_projects) and KernelEvent.SOCIAL_POST_PUBLISHED (event-reactor.ts:3760) for the social channels.
+//     ai_video_projects) and KernelEvent.SOCIAL_POST_PUBLISHED (event-reactor.ts:3800) for the social channels.
 //   · video.high_engagement → KernelEvent.VIDEO_HIGH_PERFORMER_DETECTED (app/api/video/engagement/route.ts thresholds;
-//     event-reactor.ts:1015 → Campaign Orchestrator). The retired "respond to comments" task keyed on a comment count no
+//     event-reactor.ts:1034 → Campaign Orchestrator). The retired "respond to comments" task keyed on a comment count no
 //     producer records.
 // Two have NO producer and NO survivor (case 3) — nothing is invented; they stay DORMANT (nothing runs) pending the owner:
 //   · transaction.contingency_cleared — no writer of transactions.*_contingency_removed_at, no trigger, no catalog milestone.
@@ -253,11 +253,11 @@ const EVENT_HANDLERS: Record<string, EventHandlerInvoker> = {
   // (this file), run by lib/kernel/event-reactor.ts branch "21d" on KernelEvent.LISTING_AGREEMENT_SIGNED — the go-live checklist,
   // the photography procurement and the agent's card, once per listing.
   // TOMBSTONE (wave 155, lane 155R24): "listing.live" → listingLiveTasks lived here (never dispatched: the switch routed the type to
-  // a local handler, and nothing emits it). SURVIVOR: KernelEvent.LISTING_PUBLISHED, lib/kernel/event-reactor.ts:598.
+  // a local handler, and nothing emits it). SURVIVOR: KernelEvent.LISTING_PUBLISHED, lib/kernel/event-reactor.ts:617.
   // TOMBSTONE (wave 155, lane 155B2): "listing.price_reduction" → priceReductionTasks lived here. SURVIVOR: app/actions/
   // listing-lifecycle.ts handlePriceReduction, called by the Reduce Price sheet right after updateListing writes the price.
   // TOMBSTONE (wave 155, lane 155R24): "listing.offer_received" → offerReceivedTasks (one "Review offer" task) lived here; nothing
-  // emits the dotted name. SURVIVORS: lib/inbound-mail/offer-intake.ts:604 afterInboundOfferRead (the arrival, the listing agent's
+  // emits the dotted name. SURVIVORS: lib/inbound-mail/offer-intake.ts:606 afterInboundOfferRead (the arrival, the listing agent's
   // notice) and app/actions/offers/present-to-seller.ts:265 KernelEvent.OFFER_RECEIVED (the release, the staff bell).
 
   // Transaction events
@@ -266,21 +266,35 @@ const EVENT_HANDLERS: Record<string, EventHandlerInvoker> = {
   // spelling, KernelEvent.MILESTONE_OVERDUE ('milestone_overdue'), which lib/events/event-helpers.ts logMilestoneOverdue (called
   // by app/actions/copilot.ts) actually writes. SURVIVOR: the `case KernelEvent.MILESTONE_OVERDUE:` in orchestrateEvent below →
   // handleMilestoneOverdue (the urgent suggestion + the agent notification), which the dotted case label never let it reach.
-  // OWNER-HELD, DORMANT (wave 155, lane 155R24 — case 3): no producer of the moment exists; kept, unrun, pending the owner.
-  "transaction.contingency_cleared": async (e) => mustSucceed("contingency task", contingencyClearedTasks(createServiceClient(), e.brokerage_id, e.payload ?? {})),
+  // TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 2, owner D25 merge-before-retire): "transaction.contingency_cleared" →
+  // contingencyClearedTasks (one "contingency cleared — update transaction status" task) lived here, OWNER-HELD and DORMANT since
+  // 155R24: nothing ever emitted the event (no writer of transactions.*_contingency_removed_at, no trigger, no catalog moment), so
+  // the task never ran once. The capability the owner named — CONTINGENCY DEADLINES — lives in the survivor that watches them:
+  // SURVIVOR lib/transactions/deadline-monitor.ts:10 ("inspection_deadline" with appraisal / financing in CRITICAL_MILESTONES, the
+  // 24 h / 48 h warning thresholds beside them) and lib/transactions/deadline-monitor.ts:126 raiseMilestoneOverdue (the one overdue
+  // raise, once per milestone per day, CRITICAL for a contingency). A contingency the TC clears completes its milestone, and the
+  // monitor stops watching it — no stale task. The status move itself is the stage machine's (advanceTransactionStage). Nothing to
+  // merge: the retired body ran zero times. Proof: scripts/wave157-o3-guard.ts §CONTINGENCY drives raiseMilestoneOverdue.
   // TOMBSTONE (wave 155, lane 155R24): "transaction.close_approaching" → closingApproachingTasks (walkthrough / closing disclosure /
   // wire-instruction tasks) lived here; nothing emits it. SURVIVORS: lib/transactions/closing-orchestration.ts:265 and :283, and
   // KernelEvent.CD_DUE from lib/kernel/calendar-deadline-watcher.ts:40.
-  // OWNER-HELD, DORMANT (wave 155, lane 155R24 — case 3: a closing gift is spend). The closing gift takes a listings.id, not a payload — see the header.
-  "transaction.closing_soon": async (e) =>
-    mustSucceed("closing gift", scheduleClosingGiftForListing(createServiceClient(), e.brokerage_id, (e.payload as Record<string, any>)?.listing_id ?? null)),
+  // TOMBSTONE (wave 157, lane 157N — CLAUDE.md §1 case 2, owner D25 merge-before-retire, D30): "transaction.closing_soon" →
+  // scheduleClosingGiftForListing lived here, OWNER-HELD and DORMANT since 155R24: nothing ever emitted the event, so it never ran.
+  // What it did, field by field: read the listing (estimated close, seller contact, agent) and INSERTED a closing_gifts row — a
+  // hard-coded "Closing gift basket" at a fabricated $75, order date close − 7 days, status 'scheduled' — with no policy, no
+  // vendor, no approval, no task and no receipt. Owner D30 rules the trigger is the FINAL WALKTHROUGH and the spend the tenant's
+  // policy. SURVIVOR: lib/gifting/closing-gift-handoff.ts:249 onFinalWalkthroughScheduled (called by the walkthrough door and by
+  // completeMilestone) → lib/gifting/closing-gift-handoff.ts:348 requestPolicyGiftOrder (policy, vendor right, caps, approval, then
+  // the one paid door). MERGED FIRST: the seller-side recipient (the deal's represented client), a delivery date planned around
+  // the vendor's lead time, and the record (client_gifts, transaction_id) — the old row's one reader, the Closing Gift card on
+  // app/transactions/[transactionId]/page.tsx, now reads client_gifts for the deal. NOT carried: the $75 (a fabricated price).
   // TOMBSTONE (wave 155, lane 155B2): "transaction.closed" → scheduleReviewRequests (three `scheduled` review_requests rows per
   // client) lived here. SURVIVOR: lib/reputation/review-ask.ts — the ONE path from a verified closing to a sent ask.
 
   // Credit events
   // TOMBSTONE (wave 155, lane 155R24): "credit.status_updated" → reactToCreditPartnerStatus and "credit.target_reached" →
   // reactToCreditTargetReached lived here; nothing emits either dotted name, and both keyed on credit_status values no writer
-  // stores. SURVIVOR: app/actions/credit-copilot.ts:399 triggerCreditFlowActions (kickoff task :500, target reached :542).
+  // stores. SURVIVOR: app/actions/credit-copilot.ts:403 triggerCreditFlowActions (kickoff task :506, target reached :538).
   // TOMBSTONE (wave 155, lane 155B2): "credit.partner_referred" → reactToCreditPartnerReferred lived here. SURVIVOR: app/actions/
   // credit-copilot.ts referToCreditPartner → lib/credit/credit-event-handlers.ts recordCreditPartnerReferral (the same body).
 
@@ -290,8 +304,8 @@ const EVENT_HANDLERS: Record<string, EventHandlerInvoker> = {
   "video.script_approved": async (e) => mustSucceed("video script approved", reactToVideoScriptApproved(createServiceClient(), e.brokerage_id, e.payload ?? {}, e.user_id)),
   // TOMBSTONE (wave 155, lane 155R24): "video.published" → reactToVideoPublished and "video.high_engagement" →
   // reactToVideoHighEngagement lived here; nothing emits either. SURVIVORS: lib/geo/publish-video-landing.ts:164 (the one
-  // is_published stamp) with KernelEvent.SOCIAL_POST_PUBLISHED (lib/kernel/event-reactor.ts:3760), and
-  // KernelEvent.VIDEO_HIGH_PERFORMER_DETECTED (lib/kernel/event-reactor.ts:1015).
+  // is_published stamp) with KernelEvent.SOCIAL_POST_PUBLISHED (lib/kernel/event-reactor.ts:3800), and
+  // KernelEvent.VIDEO_HIGH_PERFORMER_DETECTED (lib/kernel/event-reactor.ts:1034).
 
   // Journey/Portal events — EVENT_TYPES.JOURNEY_* since lane 86F; routed below.
   "journey.task_completed": async (e) => mustSucceed("journey task notification", reactToJourneyTaskCompleted(createServiceClient(), e.brokerage_id, e.payload ?? {})),
@@ -308,7 +322,24 @@ const EVENT_HANDLERS: Record<string, EventHandlerInvoker> = {
  * FAILURE, not a silent skip: a `case` below can only reach this for a type the map is
  * supposed to service, so "no entry" means the two lists drifted apart.
  */
-async function dispatchRegistered(event: Event): Promise<ProcessingResult> {
+/**
+ * WAVE 159 round Z (lane ZB — Z18 / RA13, "the five residual unbound recovery rows"). A registered reaction that FAILED was
+ * logged to event_processing_log and then lost: markEventProcessed stamps the lifecycle row processed whatever happened, and
+ * nothing re-drove it (os-health's event_backlog only showed a person the count). Three of the five rows the arbitration
+ * census still listed as "no retry / sweep / escalation" were these reactions (journey.all_tasks_done, journey.stage_completed,
+ * video.script_approved). BUILT ON THE SURVIVORS, the kernel bus's own pattern (lib/kernel/kernel-reaction-replay.ts): every
+ * registered dispatch now writes ONE receipt through withActionLedger — action `orchestrator.reaction.<event type, its dot spelled __>`, keyed by
+ * the lifecycle event (`orchestrator_reaction:<event id>`), so
+ *   · a DUPLICATE delivery of the same event replays the first outcome and never reacts twice (an executed key);
+ *   · a FAILED reaction leaves a failed receipt that replayFailedOrchestratorReactions re-drives through THIS function on the
+ *     reaper net's health lane — the ledger re-claims it (attempts + 1) a bounded number of times, then stamps loop_stopped,
+ *     which os-health's ledger_loop_stops hands to a person (a dead letter with its reason, never a silent drop);
+ *   · a refusing ledger changes nothing on a FIRST delivery (the reaction runs exactly as before); a replay never reacts on a
+ *     claim it could not make (the same rule as reactsOnNonActingClaim).
+ * The reactions themselves stay repeat-safe by their own gates (the portal message's at-most-once cycle, the render's
+ * already_staged), so even a replay that races a live dispatch posts and renders once.
+ */
+async function dispatchRegistered(event: Event, opts: { replaying?: boolean } = {}): Promise<ProcessingResult> {
   const startTime = Date.now()
   const handler = `registry:${event.event_type}`
   const invoke = EVENT_HANDLERS[event.event_type]
@@ -320,17 +351,49 @@ async function dispatchRegistered(event: Event): Promise<ProcessingResult> {
       processing_time_ms: Date.now() - startTime,
     }
   }
-  try {
-    await invoke(event)
-    return { success: true, handler, processing_time_ms: Date.now() - startTime }
-  } catch (error) {
-    return {
-      success: false,
-      handler,
-      error: error instanceof Error ? error.message : "Unknown error",
-      processing_time_ms: Date.now() - startTime,
-    }
+  // Assigned inside the ledger's callbacks — typed by assertion so the compiler does not narrow them to their initial null.
+  let failure = null as string | null
+  let held = null as string | null
+  const react = async (): Promise<void> => {
+    try { await invoke(event) } catch (error) { failure = error instanceof Error ? error.message : "Unknown error" }
   }
+  try {
+    const { withActionLedger, LEDGER_LOOP_STOPPED } = await import("@/lib/kernel/action-ledger")
+    await withActionLedger<void>({
+      brokerageId: event.brokerage_id,
+      action: orchestratorReactionAction(event.event_type),
+      actor: { type: "system" },
+      subject: { type: "lifecycle_event", id: event.id },
+      idempotencyKey: `orchestrator_reaction:${event.id}`,
+      systemSource: "orchestrator_event",
+      detail: { lifecycle_event_id: event.id, event_type: event.event_type, handler, replay: opts.replaying === true },
+    }, react, {
+      settle: () => (failure ? { status: "failed", outcome: "reaction_failed", error: failure } : { status: "executed", outcome: "reaction_completed" }),
+      replay: (claim) => {
+        if (claim.kind === "refused" && !opts.replaying && !String(claim.error ?? "").startsWith(LEDGER_LOOP_STOPPED)) return react()
+        if (claim.kind !== "replay") held = claim.kind === "refused" ? claim.error : `an earlier dispatch of this event is ${claim.kind}`
+      },
+    }, { client: createServiceClient() })
+  } catch (error) {
+    failure = failure ?? (error instanceof Error ? error.message : "Unknown error")
+  }
+  if (failure) return { success: false, handler, error: failure, processing_time_ms: Date.now() - startTime }
+  // RA13 (wave 159 QZ, lane QH): a claim met in flight / unknown, or a replay the ledger could not re-claim, did NOT react — never `success`.
+  const stopped = typeof held === "string" && held.startsWith("loop_stopped")
+  if (stopped) return { success: false, handler, error: held ?? "loop_stopped", processing_time_ms: Date.now() - startTime }
+  return held ? { success: false, skipped: true, handler, error: `not done — ${held}`, processing_time_ms: Date.now() - startTime } : { success: true, handler, processing_time_ms: Date.now() - startTime }
+}
+
+/**
+ * THE REPLAY DOOR (Z18 / RA13) — re-drive ONE failed registered reaction with its ORIGINAL lifecycle event (rebuilt from the row
+ * by lib/kernel/kernel-reaction-replay.ts replayFailedOrchestratorReactions, its only caller). The ledger decides whether it may
+ * run (a failed key is re-claimed; an executed, in-flight or loop-stopped key never reacts again). Server-only, never an action.
+ */
+export async function redriveOrchestratorReaction(event: Event): Promise<ProcessingResult> {
+  if (!EVENT_HANDLERS[event.event_type]) {
+    return { success: false, handler: `registry:${event.event_type}`, error: `no EVENT_HANDLERS entry for ${event.event_type}`, processing_time_ms: 0 }
+  }
+  return dispatchRegistered(event, { replaying: true })
 }
 /**
  * emitEventFromCron — the trusted-context emitter (cron routes, render callbacks, the
@@ -416,7 +479,7 @@ export async function orchestrateEvent(event: Event): Promise<void> {
       // SURVIVOR: reactToListingAgreementSigned below, on KernelEvent.LISTING_AGREEMENT_SIGNED (event-reactor.ts branch "21d").
 
       // TOMBSTONE (wave 155, lane 155R24): `case EVENT_TYPES.LISTING_LIVE:` → handleListingLive lived here (no emitter).
-      // SURVIVOR: KernelEvent.LISTING_PUBLISHED, lib/kernel/event-reactor.ts:598; the QR, app/actions/listings-kernel.ts:707.
+      // SURVIVOR: KernelEvent.LISTING_PUBLISHED, lib/kernel/event-reactor.ts:617; the QR, app/actions/listings-kernel.ts:707.
 
       // ONE SPELLING (wave 154, lane 154A3): logMilestoneOverdue writes KernelEvent.MILESTONE_OVERDUE ('milestone_overdue');
       // this case used to wait for EVENT_TYPES.TRANSACTION_MILESTONE_OVERDUE ('transaction.milestone_overdue'), which nothing
@@ -426,7 +489,7 @@ export async function orchestrateEvent(event: Event): Promise<void> {
         break
 
       // TOMBSTONE (wave 155, lane 155R24): `case EVENT_TYPES.CREDIT_STATUS_UPDATED:` → handleCreditStatusUpdated lived here (no
-      // emitter of the dotted name). SURVIVOR: app/actions/credit-copilot.ts:399 triggerCreditFlowActions.
+      // emitter of the dotted name). SURVIVOR: app/actions/credit-copilot.ts:403 triggerCreditFlowActions.
 
       case EVENT_TYPES.VIDEO_GENERATED:
         results.push(await handleVideoGenerated(event))
@@ -450,8 +513,10 @@ export async function orchestrateEvent(event: Event): Promise<void> {
       // here. SURVIVORS (header, WAVE 155 block): handlePriceReduction, lib/reputation/review-ask.ts, referToCreditPartner.
       // TOMBSTONE (wave 155, lane 155R24): LISTING_OFFER_RECEIVED, TRANSACTION_CLOSE_APPROACHING, CREDIT_TARGET_REACHED,
       // VIDEO_PUBLISHED and VIDEO_HIGH_ENGAGEMENT were routed here. SURVIVORS: the registry tombstones above (header, 155R24 block).
-      case EVENT_TYPES.TRANSACTION_CONTINGENCY_CLEARED:
-      case EVENT_TYPES.TRANSACTION_CLOSING_SOON:
+      // TOMBSTONE (wave 157, lane 157O.3): TRANSACTION_CONTINGENCY_CLEARED was routed here. SURVIVOR: the registry tombstone above
+      // (lib/transactions/deadline-monitor.ts — the contingency deadlines).
+      // TOMBSTONE (wave 157, lane 157N): EVENT_TYPES.TRANSACTION_CLOSING_SOON was routed here. SURVIVOR: the registry tombstone
+      // above — lib/gifting/closing-gift-handoff.ts:249 onFinalWalkthroughScheduled → :343 requestPolicyGiftOrder.
       case EVENT_TYPES.VIDEO_SCRIPT_APPROVED:
       case EVENT_TYPES.JOURNEY_TASK_COMPLETED:
       case EVENT_TYPES.JOURNEY_STAGE_COMPLETED:
@@ -675,7 +740,7 @@ export async function reactToListingAgreementSigned(
 // Time" card of manual tasks) lived here. Nothing emits listing.live. SURVIVORS: the QR — app/actions/listings-kernel.ts:707
 // launchListing → lib/marketing/tracked-qr.ts mintTrackedQr on the SAME `listing:<id>` key (this handler's users.id → agents.id
 // resolution was already merged there); the go-live reaction — KernelEvent.LISTING_PUBLISHED (lib/listings/mls-live-verification.ts
-// :265 → lib/kernel/event-reactor.ts:598: promo video, mail, ads, social drafts). The manual-task card is an owner question (lane
+// :265 → lib/kernel/event-reactor.ts:617: promo video, mail, ads, social drafts). The manual-task card is an owner question (lane
 // 155B2 notes, default: automation only).
 
 async function handleMilestoneOverdue(event: Event): Promise<ProcessingResult> {
@@ -715,7 +780,7 @@ async function handleMilestoneOverdue(event: Event): Promise<ProcessingResult> {
 
 // TOMBSTONE (wave 155, lane 155R24 — CLAUDE.md §1): handleCreditStatusUpdated (a "Credit Target Reached" card when a free-text
 // status read 'target_reached') lived here. Nothing emits the dotted credit.status_updated, logCreditStatusUpdated writes the
-// underscore spelling, and no credit_status writer stores 'target_reached'. SURVIVOR: app/actions/credit-copilot.ts:399
+// underscore spelling, and no credit_status writer stores 'target_reached'. SURVIVOR: app/actions/credit-copilot.ts:403
 // triggerCreditFlowActions — the funded stage marks target_score_reached and queues the celebration task (:542).
 
 /**
@@ -778,6 +843,26 @@ async function handleVideoGenerated(event: Event): Promise<ProcessingResult> {
     }
     const video_url     = playable.videoUrl
     const thumbnail_url = playable.thumbnailUrl
+
+    // ── WAVE 159 (159V): A LANDED CHAPTER MAY COMPLETE THE WHOLE ──────────────
+    // When this render is a chapter of a seller's pre-listing presentation, ask the full-presentation door
+    // (lib/video/playable-video.ts queueFullPresentation, accountable manager asset_manager) whether every
+    // chapter is now playable, of the approved deck version and in order. It refuses with the reasons until
+    // they are, queues ONE assembly when they are, and never queues the same chapter set twice.
+    if (render_id) {
+      try {
+        const { data: sec, error: secErr } = await svc.from("presentation_sections").select("presentation_id").eq("render_id", render_id).eq("brokerage_id", event.brokerage_id).limit(1)
+        const presentationId = !secErr ? ((sec ?? []) as Array<{ presentation_id: string | null }>)[0]?.presentation_id ?? null : null
+        if (secErr) summary.push(`full presentation not checked — ${secErr.message}`)
+        if (presentationId) {
+          const { queueFullPresentation } = await import("@/lib/video/playable-video")
+          const full = await queueFullPresentation(presentationId, { client: svc })
+          summary.push(full.queued ? "full presentation queued" : `full presentation ${full.state}: ${full.reasons[0] ?? ""}`)
+        }
+      } catch (fullErr) {
+        console.error("[handleVideoGenerated] full presentation check failed:", fullErr)
+      }
+    }
 
     // ── 0. THE CONTENT KIT — a finished video is an ANCHOR ASSET: build the
     // proven multi-channel copy around it FIRST (per-channel captions, email
@@ -867,20 +952,36 @@ async function handleVideoGenerated(event: Event): Promise<ProcessingResult> {
             context_summary: `${video_type} video for ${contact.first_name ?? ""} ${contact.last_name ?? ""}`.trim(),
             status:          "pending",
           }
-          if (contact.email) {
+          // WAVE 159 (159V): THE DRAFT CARRIES THE RENDITION, NEVER THE STORED ADDRESS. These drafts used to paste
+          // `video_url` verbatim — for a personal video that is a `docref://` reference in the private bucket (no
+          // e-mail client or phone can open it), and for any video it was a link nobody had checked held a file.
+          // lib/video/playable-video.ts videoForChannels (the ONE call) probes the stored file, seals the player-page
+          // link and words it per channel (e-mail: link + transcript; text: link only — no attachment the carrier was
+          // never asked about). Not playable → no draft, with the reason.
+          const { videoForChannels } = await import("@/lib/video/playable-video")
+          const { rendition, packages: [emailOut, smsOut] } = await videoForChannels(
+            { videoProjectId: video_id ?? null, renderId: render_id ?? null },
+            [{ channel: "email" }, { channel: "sms", carrier: null }],
+            { client: svc, recipientContactId: contact_id },
+          )
+          if (!rendition.playable) summary.push(`per-contact drafts held — ${rendition.reason}`)
+          const emailPkg = rendition.playable ? emailOut : null
+          const smsPkg = rendition.playable ? smsOut : null
+          if (contact.email && emailPkg) {
+            const watch = emailPkg.deliver && emailPkg.channel === "email" ? emailPkg.text : emailPkg.deliver ? "" : emailPkg.fallbackText ?? ""
             await sentinelWrite(svc, svc.from("ai_message_drafts").insert({
               ...sharedRow,
               channel:       "email",
               draft_subject: "I recorded a quick video for you",
-              draft_body:    `Hi ${greeting},\n\nI recorded a short personal video for you — watch it here: ${video_url}\n\n— Your agent`,
+              draft_body:    `Hi ${greeting},\n\nI recorded a short personal video for you.\n\n${watch}\n\n— Your agent`,
             }), { table: "ai_message_drafts", flow: "ai_message_drafts_write", reason: "agent-review draft; the video itself is ready regardless" })
             summary.push("draft email")
           }
-          if (contact.phone) {
+          if (contact.phone && smsPkg && smsPkg.deliver && smsPkg.channel === "sms") {
             await sentinelWrite(svc, svc.from("ai_message_drafts").insert({
               ...sharedRow,
               channel:    "sms",
-              draft_body: `Hi ${greeting}, I recorded a quick video for you — ${video_url}`,
+              draft_body: `Hi ${greeting}, I recorded a quick video for you — ${smsPkg.body}`,
             }), { table: "ai_message_drafts", flow: "ai_message_drafts_write", reason: "agent-review draft; the video itself is ready regardless" })
             summary.push("draft text")
           }
@@ -1329,7 +1430,7 @@ async function logProcessingResults(event: Event, results: ProcessingResult[]): 
     event_id:           eventId,
     brokerage_id:       brokerageId,
     handler:            result.handler,
-    status:             result.success ? "success" : "failure",
+    status:             result.skipped ? "skipped" : result.success ? "success" : "failure",
     error_message:      result.error || null,
     processing_time_ms: result.processing_time_ms,
   }))
@@ -1344,7 +1445,7 @@ async function logProcessingResults(event: Event, results: ProcessingResult[]): 
   // per-event error to shrug off. Best-effort and non-blocking — a refused
   // health check must never fail the event it is checking alongside.
   if (brokerageId) {
-    const failedHandlers = Array.from(new Set(results.filter((r) => !r.success).map((r) => r.handler)))
+    const failedHandlers = Array.from(new Set(results.filter((r) => !r.success && !r.skipped).map((r) => r.handler)))
     for (const handler of failedHandlers) {
       try {
         const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()

@@ -28,10 +28,75 @@ import { ExtractedFactsPanel } from "@/app/dashboard/coordinator/components/os/e
 import { AlertCircle, AlertTriangle, UserCog, ClipboardList, Clock, CheckCircle2, Calendar } from "lucide-react"
 import Link from "next/link"
 import { TcFastActionPanel } from "./components/tc-fast-action-panel"
-import { ClosingReadinessGate } from "./components/closing-readiness-gate"
+import { createServiceClient } from "@/lib/supabase/service"
+import { userTypeLabel } from "@/lib/kernel/tier-role-matrix"
+import { ClosingReadinessGate, AskAdminSetupButton } from "./components/closing-readiness-gate"
 import { TRANSACTION_STAGES } from "@/lib/transactions/transaction-stages"
+import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
+import { resolveAssignedWork } from "@/lib/auth/agent-work-oversight"
+import { statusLabel } from "@/lib/kernel/status-override"
 import { predictDeadlineRisks, getCoordinatorDashboard } from "@/app/actions/multi-persona"
 import { LearnThisWeekCard } from "@/app/components/learning/learn-this-week-card"
+
+/** The people the setup request reaches (notifyBrokerageAdmins' roles), named on the card so the coordinator knows who
+ *  can fix it. Tenant from the SESSION; a refused read names nobody rather than guessing. */
+const SETUP_ADMIN_TYPES = ["broker_owner", "broker", "broker_admin", "admin"] as const
+async function readSetupAdmins(brokerageId: string | null, selfId: string): Promise<Array<{ name: string; role: string }>> {
+  if (!brokerageId) return []
+  const { data, error } = await createServiceClient()
+    .from("users")
+    .select("id, first_name, last_name, user_type, status")
+    .eq("brokerage_id", brokerageId)
+    .in("user_type", SETUP_ADMIN_TYPES as unknown as string[])
+    .is("deleted_at", null)
+    .limit(20)
+  if (error) return []
+  const rank = (t: string | null) => SETUP_ADMIN_TYPES.indexOf((t ?? "") as (typeof SETUP_ADMIN_TYPES)[number])
+  return ((data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; user_type: string | null; status: string | null }>)
+    .filter((u) => u.id !== selfId && u.status !== "suspended" && u.status !== "inactive")
+    .sort((a, b) => rank(a.user_type) - rank(b.user_type))
+    .map((u) => ({ name: [u.first_name, u.last_name].filter(Boolean).join(" ").trim(), role: userTypeLabel(u.user_type) }))
+    .filter((u) => u.name)
+    .slice(0, 2)
+}
+
+/** THE DEALS ASSIGNED TO THIS COORDINATOR, read the one way "assigned" is read (OC-5: lib/auth/agent-work-oversight.ts
+ *  resolveAssignedWork — the same scope the Deals list, the approvals queue and the sidebar count use). Tenant and person from
+ *  the SESSION. A refused read is `{ ok: false }` and the card says so — never an empty list (fail closed). */
+type AssignedDeal = { id: string; address: string; status: string | null; closeDate: string | null }
+async function readAssignedDeals(viewer: { userId: string; brokerageId: string | null; userType: string | null | undefined }): Promise<
+  { ok: true; deals: AssignedDeal[] } | { ok: false }
+> {
+  if (!viewer.brokerageId) return { ok: false }
+  const svc = createServiceClient()
+  const a = await resolveAssignedWork(svc as never, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: viewer.userType })
+  if (!a.ok) return { ok: false }
+  if (a.scope.dealIds.length === 0) return { ok: true, deals: [] }
+  const { data, error } = await svc
+    .from("transactions")
+    .select("id, property_address, deal_name, status, close_date, estimated_close_date")
+    .eq("brokerage_id", viewer.brokerageId)
+    .in("id", a.scope.dealIds)
+    .in("status", [...TRANSACTION_STATUSES_OPEN])
+    .order("close_date", { ascending: true, nullsFirst: false })
+    .limit(25)
+  if (error) return { ok: false }
+  return {
+    ok: true,
+    deals: ((data ?? []) as Array<{ id: string; property_address: string | null; deal_name: string | null; status: string | null; close_date: string | null; estimated_close_date: string | null }>).map((t) => ({
+      id: t.id,
+      address: t.property_address?.trim() || t.deal_name?.trim() || "Deal without an address",
+      status: t.status,
+      closeDate: t.close_date ?? t.estimated_close_date ?? null,
+    })),
+  }
+}
+
+// The status in the one transaction-status vocabulary's own words (lib/kernel/status-override.ts statusLabel), never the token.
+const statusWords = (s: string | null) => (s ? statusLabel("transaction", s) : "Status not set")
+// A close date is a calendar day: read it as one (UTC), so a viewer west of Greenwich never sees the day before.
+const closeDay = (d: string) =>
+  new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
 
 export default async function CoordinatorDashboard({
   searchParams,
@@ -52,57 +117,151 @@ export default async function CoordinatorDashboard({
   // Get coordinator ID from params or lookup by user
   let coordinatorId = params.coordinatorId
   let coordinator: any = null
+  // supabase-js RESOLVES a refusal (CLAUDE.md §3): a refused read must never render as "you have no profile".
+  let profileReadError: string | null = null
 
   if (!coordinatorId) {
-    const { data: tc } = await supabase
+    const { data: tc, error: tcError } = await supabase
       .from("transaction_coordinators")
       .select("*")
       .eq("user_id", user.id)
       .eq("is_active", true)
       .maybeSingle()
+    profileReadError = tcError?.message ?? null
     coordinator = tc
     coordinatorId = tc?.id
   } else {
-    const { data: tc } = await supabase.from("transaction_coordinators").select("*").eq("id", coordinatorId).maybeSingle()
+    const { data: tc, error: tcError } = await supabase.from("transaction_coordinators").select("*").eq("id", coordinatorId).maybeSingle()
+    profileReadError = tcError?.message ?? null
     coordinator = tc
   }
 
-  // If no coordinator profile found, show setup card
-  if (!coordinatorId || !coordinator) {
+  // The profile could not be READ — a different state from "there is no profile", with a different next step.
+  if (profileReadError) {
     return (
-      <div className="container mx-auto p-6">
-        <Card className="max-w-xl mx-auto border-amber-200 bg-amber-50/50">
+      <div className="mx-auto max-w-xl p-4 sm:p-6">
+        <Card className="border-red-200">
           <CardHeader>
-            <div className="flex items-center gap-3">
-              <div className="h-12 w-12 rounded-full bg-amber-100 flex items-center justify-center">
-                <UserCog className="h-6 w-6 text-amber-600" />
+            <div className="flex items-start gap-3">
+              <div className="h-10 w-10 shrink-0 rounded-full bg-red-50 flex items-center justify-center">
+                <AlertTriangle className="h-5 w-5 text-red-600" aria-hidden />
               </div>
-              <div>
-                <CardTitle className="text-lg">Transaction Coordinator Setup Required</CardTitle>
-                <CardDescription className="text-amber-700">
-                  No TC profile found for your account
+              <div className="min-w-0">
+                <h1 className="text-lg font-semibold leading-tight">We couldn&apos;t load your coordinator profile</h1>
+                <CardDescription>
+                  Your deals and deadlines are not shown, because we couldn&apos;t confirm which profile is yours. Nothing was changed.
+                </CardDescription>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <Button asChild>
+              <Link href="/dashboard/coordinator">Try again</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  // If no coordinator profile found, show setup card — who can fix it, and what this person can do meanwhile.
+  // THREE audiences (wave 159 round QZ, lane FP2 — review C P2-6): an ADMIN sets the profile up from the roster; a TRANSACTION
+  // COORDINATOR asks an admin (requestCoordinatorProfileSetup admits only user_type "tc" — app/actions/multi-persona.ts), and
+  // meanwhile sees the deals ASSIGNED to them (getTransactions' "assigned" scope, never the brokerage's); ANY OTHER seat (an
+  // agent, an ISA) is told this workspace is a coordinator's and sent to its own deals — never offered a request that refuses it.
+  if (!coordinatorId || !coordinator) {
+    const viewerIsAdmin = isAdminOrBroker({ user_type: userData?.user_type })
+    const viewerIsCoordinator = !viewerIsAdmin && ctx.userType === "tc"
+    const admins = viewerIsCoordinator ? await readSetupAdmins(ctx.brokerageId, user.id) : []
+    const who = admins.length === 0
+      ? "An admin in your brokerage"
+      : admins.length === 1
+        ? `${admins[0].name} (${admins[0].role})`
+        : `${admins[0].name} (${admins[0].role}) or ${admins[1].name} (${admins[1].role})`
+    // Wave 159 round QZ, lane FQ5 (the review): the gate title is the page's h1 (the page had none); the deals ASSIGNED to the
+    // coordinator sit beside it, so the home is useful before setup completes (at 1440 the lone card left ~70% of the page
+    // blank); the deals are called "Deals" everywhere (copy, sidebar, tab); and the admin's path names the screen that holds
+    // the fix — User Management's "Set up coordinator profile" button.
+    const assigned = viewerIsCoordinator ? await readAssignedDeals({ userId: user.id, brokerageId: ctx.brokerageId, userType: ctx.userType }) : null
+    return (
+      <div className={`mx-auto p-4 sm:p-6 ${assigned ? "max-w-5xl grid gap-6 lg:grid-cols-2 lg:items-start" : "max-w-2xl"}`}>
+        <Card className="border-amber-200">
+          <CardHeader>
+            <div className="flex items-start gap-3">
+              <div className="h-10 w-10 shrink-0 rounded-full bg-amber-100 flex items-center justify-center">
+                <UserCog className="h-5 w-5 text-amber-700" aria-hidden />
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <h1 className="text-lg font-semibold leading-tight">
+                  {viewerIsAdmin
+                    ? "You don't have a coordinator profile here"
+                    : viewerIsCoordinator
+                      ? "Your coordinator profile isn't set up yet"
+                      : "This workspace is for transaction coordinators"}
+                </h1>
+                <CardDescription>
+                  {viewerIsAdmin
+                    ? "This workspace belongs to a transaction coordinator. Add a coordinator profile on the coordinator roster to open it."
+                    : viewerIsCoordinator
+                      ? "Your coordinator workspace — deadlines, document tracking and the closing-readiness check — opens once your profile exists."
+                      : "Deadlines, document tracking and the closing-readiness check here belong to a coordinator's profile. Your own deals are on the Deals page."}
                 </CardDescription>
               </div>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              Your administrator needs to create a Transaction Coordinator profile for you, or you may not have the
-              correct permissions to access this dashboard.
-            </p>
-            <div className="flex gap-3">
-              <Button variant="outline" asChild>
-                <Link href="/dashboard">Return to Dashboard</Link>
-              </Button>
+            {viewerIsCoordinator && (
+              <p className="text-sm text-foreground">
+                {`${who} can set it up on the User Management page, with the "Set up coordinator profile" button beside your name. Until then, Deals lists the deals assigned to you.`}
+              </p>
+            )}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
               {/* Lane 90A: the roster, not a literal — a broker owner / admin / team lead may set up a TC too */}
-              {isAdminOrBroker({ user_type: userData?.user_type }) && (
+              {viewerIsAdmin ? (
                 <Button asChild>
-                  <Link href="/dashboard/settings/team/tc">Setup TC Profile</Link>
+                  <Link href="/dashboard/settings/team/tc">Set up a coordinator profile</Link>
                 </Button>
-              )}
+              ) : viewerIsCoordinator ? (
+                <AskAdminSetupButton />
+              ) : null}
+              <Button variant={viewerIsAdmin || viewerIsCoordinator ? "outline" : "default"} asChild>
+                <Link href="/dashboard/transactions">{viewerIsAdmin ? "Open active deals" : "Open your deals"}</Link>
+              </Button>
             </div>
           </CardContent>
         </Card>
+        {assigned && (
+          <Card data-testid="assigned-deals">
+            <CardHeader>
+              <h2 className="text-base font-semibold leading-tight">Deals assigned to you</h2>
+              <CardDescription>The deals you coordinate — address, stage and closing date.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {!assigned.ok ? (
+                <p className="text-sm text-red-800" role="alert">
+                  We couldn&apos;t read the deals assigned to you, so none are shown.{" "}
+                  <Link href="/dashboard/coordinator" className="underline underline-offset-2">Try again</Link>
+                </p>
+              ) : assigned.deals.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No deals are assigned to you yet. Deals are assigned to a coordinator profile, so they appear here once yours is
+                  set up — use &ldquo;Ask an admin to set me up&rdquo; to request it.
+                </p>
+              ) : (
+                <ul className="divide-y" aria-label="Deals assigned to you">
+                  {assigned.deals.map((d) => (
+                    <li key={d.id} className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                      <Link href={`/dashboard/transactions/${d.id}`} className="min-w-0 font-medium break-words hover:underline">{d.address}</Link>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {`${statusWords(d.status)} · ${d.closeDate ? `closes ${closeDay(d.closeDate)}` : "no closing date yet"}`}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        )}
       </div>
     )
   }

@@ -603,7 +603,9 @@ function reelProducersSection() {
   check("prepareReelVoiceover resolves its model via elevenLabsModelForLane(\"reel_narration\", …) — the ONE selector (§6), not a hand-rolled MULTILINGUAL_TTS_MODEL ternary",
     /const model = elevenLabsModelForLane\("reel_narration", p\.languageCode\)/.test(reelVoiceover))
   check("both TTS calls (with-timestamps AND the plain fallback) receive modelId: model — a fallback that dropped it would silently revert to elevenlabs-tts.ts's own default model",
-    (reelVoiceover.match(/,\s*languageCode,\s*modelId:\s*model\s*\}\)/g) ?? []).length === 2)
+    // Wave 158 (158G): the calls gained the consent-gate fields after modelId — the RULE is "each of the two synthesis
+    // calls names modelId: model", not "modelId is the last key" (CLAUDE.md §2: assert the rule, not a waypoint).
+    (reelVoiceover.match(/await synthesizeSpeech(?:WithTimestamps)?\(\{[^}]*\blanguageCode,\s*modelId:\s*model\b/g) ?? []).length === 2)
 
   const contactFacing: Array<[string, string]> = [
     ["listing-pitch-reel.ts (seller-facing pitch video)", listingPitch],
@@ -1274,11 +1276,16 @@ function v3Section() {
     /elevenlabsTextNormalization: "on"/.test(conversationRelay))
 
   const inboundRoute = readStripped("app/api/voice/twilio/inbound/route.ts")
-  check("the inbound webhook actually calls conversationRelayTtsAttrs and threads its output into twimlConnectRelay (wired, not just defined)",
-    /conversationRelayTtsAttrs\(elevenlabsVoiceId\)/.test(inboundRoute) &&
+  // Wave 158 (158G): the route now reaches conversationRelayTtsAttrs THROUGH gatedPhoneVoiceAttrs (the cloned-voice consent
+  // gate, Wave 157 §9 #3) — the rule asserted is unchanged: the resolved voice id is wired into twimlConnectRelay.
+  // Wave 159 (Y8, DG-02): re-pinned to the grant check's shape — the route also names the call's direction (a grant names inbound
+  // and outbound apart), and the gate's allowed voice is `d.voice.voiceId` with its presentation. Same rule, same three parts.
+  check("the inbound webhook actually calls conversationRelayTtsAttrs (through the wave-158 consent gate gatedPhoneVoiceAttrs) and threads its output into twimlConnectRelay (wired, not just defined)",
+    /gatedPhoneVoiceAttrs\(svc, \{ voiceId: elevenlabsVoiceId, tenantId, direction: "inbound" \}\)/.test(inboundRoute) &&
+    /return \{ attrs: conversationRelayTtsAttrs\(d\.voice\.voiceId, env\), presentation: d\.presentation \}/.test(conversationRelay) &&
     /tts\.ttsProvider,\s*\n?\s*tts\.elevenlabsTextNormalization,/.test(inboundRoute))
   check("the tenant-scope call site passes ctx.identity.elevenlabsVoiceId — the value resolveInboundContext ALREADY resolved and previously discarded",
-    /answerTwiml\(firstMessage, turnUrl, ctx\.identity\.elevenlabsVoiceId\)/.test(inboundRoute))
+    /answerTwiml\(svc, ctx\.brokerageId, firstMessage, turnUrl, ctx\.identity\.elevenlabsVoiceId\)/.test(inboundRoute))
 
   // ── D-ID V4 Expressive: reachable via the ALREADY-WIRED /expressives path,
   //    not as an addition to DID_TALK_REALISM_CONFIG (structurally incompatible
@@ -1328,12 +1335,20 @@ function sideDoorSection() {
   const gate = readStripped("lib/did/avatar-consent-gate.ts")
   check("the gate module exists and exports requireConsentForVideoAvatarSource",
     /export async function requireConsentForVideoAvatarSource/.test(gate))
-  check("the gate is a no-op for anything that doesn't look like a video url (isVideoUrl false-branch returns ok:true)",
-    /if \(!sourceUrl \|\| !isVideoUrl\(sourceUrl\)\) return \{ ok: true \}/.test(gate))
+  // Wave 159 round QZ: the gate covers the agent's PHOTO too (owner: "a twin needs consent first"; lib/did/contract.ts
+  // consentRequiredFor is true for both kinds). Before, this pinned the photo bypass — a photo url returned ok:true unchecked.
+  check("the gate asks the ONE consent rule for a photo and a video source alike (lib/did/contract.ts consentRequiredFor)",
+    /const kind = isVideoUrl\(sourceUrl\) \? "video" : "photo"/.test(gate) && /consentRequiredFor\(kind\)/.test(gate))
+  check("...and a photo is asked when it is the agent's OWN face — the caller says so, or it is one of the agent's stored faces",
+    /opts\.agentsOwnFace/.test(gate) && /isAgentsStoredFace\(svc, agentId, sourceUrl\)/.test(gate))
+  check("the photo bypass is gone — no isVideoUrl false-branch returns ok:true before the rule is asked",
+    !/!isVideoUrl\(sourceUrl\)\) return \{ ok: true \}/.test(gate))
   check("the gate FAILS CLOSED on an unresolvable agent identity — never treated as 'skip the check'",
-    /if \(!agentId\) \{/.test(gate) && /ok: false/.test(gate))
+    /if \(!agentId\) return refuse\(NO_IDENTITY_MESSAGE\)/.test(gate) && /ok: false/.test(gate) &&
+    // round QZ: a photo with a speaking agent named but unresolved is refused too (whose face it is cannot be told)
+    /if \(!agentId\) return opts\.speakerNamed \? refuse\(NO_IDENTITY_MESSAGE\)/.test(gate))
   check("the gate reads the SAME verified-consent table create-avatar's own gate reads (findVerifiedConsent, not a second resolver)",
-    /import \{ findVerifiedConsent \} from "\.\/consent"/.test(gate) && /await findVerifiedConsent\(svc, agentId\)/.test(gate))
+    /import \{ findVerifiedConsent(?:, readOnCameraConsent)? \} from "\.\/consent"/.test(gate) /* + readOnCameraConsent: lane MD2e, the same one reader */ && /await findVerifiedConsent\(svc, agentId\)/.test(gate))
   check("the gate detects 'video' with the ONE extension predicate the repo already trusts (isVideoUrl, not a second regex — §6)",
     /import \{ isVideoUrl \} from "@\/lib\/video\/broll-url"/.test(gate))
   check("this module imports consent.ts's READ export only — it does not touch mintConsent/uploadConsentVideo (the write path the lane brief forbids editing)",
@@ -1343,7 +1358,11 @@ function sideDoorSection() {
   //    D-ID submit, and got the realism-parity fixes dispatch.ts already had.
   const didIndex = readStripped("lib/did/index.ts")
   check("generateVideo() imports and calls requireConsentForVideoAvatarSource",
-    /await import\("\.\/avatar-consent-gate"\)/.test(didIndex) && /requireConsentForVideoAvatarSource\(svc, agentRecordId, avatarSrc\.sourceUrl\)/.test(didIndex))
+    // Lane MD2d (P0-2): the call also names the session TENANT, so a photo that is any colleague's stored face is judged on that
+    // colleague's consent (the gate's faceOwnersOf). The old call (speaker only) no longer satisfies this pin.
+    /await import\("\.\/avatar-consent-gate"\)/.test(didIndex) && /requireConsentForVideoAvatarSource\(svc, agentRecordId, avatarSrc\.sourceUrl, \{ speakerNamed: !!input\.agentUserId, tenantId: input\.brokerageId \|\| null \}\)/.test(didIndex))
+  check("REGRESSION CONTROL (lane MD2d): the speaker-only call shape — no tenant named — is no longer what generateVideo sends",
+    !/requireConsentForVideoAvatarSource\(svc, agentRecordId, avatarSrc\.sourceUrl, \{ speakerNamed: !!input\.agentUserId \}\)/.test(didIndex))
   check("...and the check runs BEFORE the D-ID submit (didPost call), not after",
     (() => {
       const gateIdx = didIndex.indexOf("requireConsentForVideoAvatarSource(svc")
@@ -1390,9 +1409,11 @@ function sideDoorSection() {
   const dispatch = readStripped("lib/providers/dispatch.ts")
   check("dispatchVideoViaDID imports and calls requireConsentForVideoAvatarSource",
     /await import\("@\/lib\/did\/avatar-consent-gate"\)/.test(dispatch) &&
-    /requireConsentForVideoAvatarSource\(supabase, agentRecordId, sourceUrl\)/.test(dispatch))
-  check("...gated on isVideoSource AND NOT a V4 expressive presenter (a V4 avatar_id was already consent-checked at create-avatar mint time)",
-    /if \(isVideoSource && presenterTypeForTwin\(didProfile\.did_avatar_id\) !== "expressive"\) \{/.test(dispatch))
+    /requireConsentForVideoAvatarSource\(supabase, agentRecordId, sourceUrl, \{ agentsOwnFace: true \}\)/.test(dispatch))
+  // Wave 159 round QZ: the photo source is gated too (it was skipped by an `isVideoSource &&` prefix).
+  check("...gated on every non-V4 source, photo and video alike (a V4 avatar_id was already consent-checked at create-avatar mint time)",
+    /if \(presenterTypeForTwin\(didProfile\.did_avatar_id\) !== "expressive"\) \{/.test(dispatch) &&
+    !/if \(isVideoSource && presenterTypeForTwin\(didProfile\.did_avatar_id\)/.test(dispatch))
   check("...and the check runs BEFORE the ElevenLabs TTS call (convertSpeech) — a refused render must not still spend TTS cost",
     (() => {
       const gateIdx = dispatch.indexOf("requireConsentForVideoAvatarSource(supabase")

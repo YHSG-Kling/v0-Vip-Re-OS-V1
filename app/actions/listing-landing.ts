@@ -6,7 +6,6 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
-import { gatewayChatJSON } from "@/lib/ai/gateway-chat"
 import { captureConsentedContact, consentGrantsFromComponent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
 import { tenantScope, applyTenantScope } from "@/lib/kernel/tenant-scope"
 import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
@@ -14,55 +13,6 @@ import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sy
 // ============================================================================
 // Types
 // ============================================================================
-
-interface ListingDetails {
-  id: string
-  slug: string
-  address: string
-  city: string
-  state: string
-  zip: string
-  list_price: number
-  beds: number
-  baths: number
-  sqft: number
-  description: string | null
-  status: string
-  listing_date: string | null
-  go_live_date: string | null
-  mls_number: string | null
-  /**
-   * THE LISTING'S TENANT. Read from `listings.brokerage_id` and now SURFACED,
-   * because the public page needs it to scope "similar listings" to this
-   * brokerage (owner ruling 3, 2026-08-24 — "public landing pages should not
-   * show cross brokerage comps"). It was already being read here and dropped on
-   * the floor, which is why the page had nothing to pass and the scope silently
-   * never applied. NULLABLE, matching the column.
-   */
-  brokerage_id: string | null
-  agent: {
-    id: string
-    first_name: string
-    last_name: string
-    phone: string | null
-    email: string | null
-    profile_photo_url: string | null
-  } | null
-  brokerage_name: string | null
-  // View-model shape for the public page. `photo_url` is the DTO field name the
-  // hero/gallery components read; it is sourced from listing_media.file_url
-  // (media_type='photo') since the m368/m369 consolidation.
-  photos: Array<{
-    id: string
-    photo_url: string
-    sort_order: number
-  }>
-  media: Array<{
-    id: string
-    media_type: string
-    media_url: string
-  }>
-}
 
 interface NeighborhoodData {
   neighborhood_name: string | null
@@ -83,8 +33,6 @@ interface ShowingRequestInput {
   preferredDateTime: string
   notes?: string
   sessionToken?: string
-  /** @deprecated pre-148 clients — the bare box. Superseded by `consent` (C15). */
-  tcpaConsent?: boolean
   /** THE ONE CONSENT COMPONENT's submission (C15 — wave 148, lane 148B). The wording is re-rendered here, never the body's. */
   consent?: unknown
   /** NAR Code of Ethics Article 16 disclosure. Captured on the public form; persisted on
@@ -105,6 +53,7 @@ export interface GeneratedLandingPage {
   status: string
   content: { headline?: string; subheadline?: string; body?: string } | null
   view_count: number
+  brokerage_id: string | null
 }
 
 /**
@@ -117,12 +66,14 @@ export interface GeneratedLandingPage {
 export async function getLandingPageBySlug(slug: string): Promise<GeneratedLandingPage | null> {
   const supabase = createServiceClient()
 
-  const { data: page } = await supabase
+  const { data: page, error } = await supabase
     .from("listing_landing_pages")
-    .select("id, listing_id, slug, status, content, view_count")
+    .select("id, listing_id, slug, status, content, view_count, brokerage_id")
     .eq("slug", slug)
     .eq("status", "published")
     .maybeSingle()
+  // A refused read is not "no such page" — the caller decides what a visitor sees (§3).
+  if (error) throw new Error(`landing page read refused: ${error.message}`)
 
   return (page as GeneratedLandingPage | null) ?? null
 }
@@ -161,229 +112,36 @@ export async function incrementLandingPageViews(pageId: string, currentViewCount
   }
 }
 
-export async function getListingBySlug(slug: string): Promise<ListingDetails | null> {
-  const supabase = await createClient()
+// TOMBSTONE (§1, wave 159 round QZ, lane SC3c): `getListingBySlug` deleted. It read `listings` on the SESSION client, so
+// every signed-out visitor got "not found". SURVIVOR: the gated key lookup lib/listings/listing-slug.ts:113
+// (resolvePublicListing) and the public page app/listings/[listingId]/page.tsx:170, which already read the listing,
+// agent, brokerage and APPROVED media itself. Callers moved: app/listing/[slug]/page.tsx (now a redirect) and
+// app/actions/calculators.ts (resolvePublicCalculatorTenant).
 
-  // WAVE 147 (lane 147Z — lane 147F "Still open", security): the public slug USED TO be interpolated into a PostgREST filter
-  // string — .or(`mls_number.eq.${slug},id.eq.${slug}`) — so a slug carrying `,` / `.` / `(` could append its own filter
-  // clauses (filter injection, bounded only by the status + archive predicates). The slug is now an OPERAND, never filter
-  // syntax: a UUID-shaped slug is matched on id, anything else on mls_number, each through a parameterised .eq().
-  const key = String(slug ?? "").trim()
-  if (!key || key.length > 128) return null
-  const byId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)
-
-  // Fetch listing with agent info
-  const { data: listing, error } = await supabase
-    .from("listings")
-    .select(`
-      id,
-      address,
-      city,
-      state,
-      zip,
-      list_price,
-      bedrooms,
-      bathrooms,
-      sqft,
-      public_remarks,
-      status,
-      listing_date,
-      go_live_date,
-      mls_number,
-      agent_id,
-      brokerage_id
-    `)
-    // C12 (wave 147, lane 147F — ruling 8): the public landing narrows the shared public set to `active` and never shows
-    // an ARCHIVED listing (the archive filter was missing).
-    .eq("status", "active")
-    .is("deleted_at", null)
-    .eq(byId ? "id" : "mls_number", key)
-    .single()
-
-  if (error || !listing) {
-    return null
-  }
-
-  // Fetch agent info
-  let agent = null
-  if (listing.agent_id) {
-    const { data: agentData } = await supabase
-      .from("agents")
-      .select("id, user_id")
-      .eq("id", listing.agent_id)
-      .single()
-
-    if (agentData?.user_id) {
-      const { data: userData } = await supabase
-        .from("users")
-        .select("first_name, last_name, email")
-        .eq("id", agentData.user_id)
-        .single()
-
-      if (userData) {
-        agent = {
-          id: agentData.id,
-          first_name: userData.first_name || "",
-          last_name: userData.last_name || "",
-          phone: null,
-          email: userData.email || null,
-          profile_photo_url: null,
-        }
-      }
-    }
-  }
-
-  // Fetch brokerage name
-  let brokerage_name = null
-  if (listing.brokerage_id) {
-    const { data: brokerageData } = await supabase
-      .from("brokerages")
-      .select("name")
-      .eq("id", listing.brokerage_id)
-      .single()
-
-    brokerage_name = brokerageData?.name || null
-  }
-
-  // Fetch photos — listing_media rows of media_type='photo' (m368/m369
-  // consolidation). The pin matters: without it the gallery would render
-  // documents, floorplans and video files as photographs.
-  const { data: photos, error: photosError } = await supabase
-    .from("listing_media")
-    .select("id, photo_url:file_url, sort_order")
-    .eq("listing_id", listing.id)
-    .eq("media_type", "photo")
-    .order("sort_order", { ascending: true })
-  // A refused read resolves as an empty gallery — a public listing page that
-  // silently shows no photos is worse than one that logs why.
-  if (photosError) console.error("[listing-landing] photo read failed:", photosError.message)
-
-  // Fetch NON-photo media (video, virtual tour, floorplan, ...) — the photo
-  // rows above are the same table, so excluding them here keeps the landing
-  // page from listing every photo twice.
-  const { data: media, error: mediaError } = await supabase
-    .from("listing_media")
-    .select("id, media_type, media_url:file_url")
-    .eq("listing_id", listing.id)
-    .neq("media_type", "photo")
-  if (mediaError) console.error("[listing-landing] media read failed:", mediaError.message)
-
-  return {
-    id: listing.id,
-    slug: listing.mls_number || listing.id,
-    address: listing.address,
-    city: listing.city,
-    state: listing.state,
-    zip: listing.zip,
-    list_price: listing.list_price,
-    beds: listing.bedrooms,
-    baths: listing.bathrooms,
-    sqft: listing.sqft,
-    description: (listing as { public_remarks?: string | null }).public_remarks ?? null,  // MLS public remarks
-    status: listing.status,
-    listing_date: listing.listing_date,
-    go_live_date: listing.go_live_date,
-    mls_number: listing.mls_number,
-    brokerage_id: (listing.brokerage_id as string | null) ?? null,
-    agent,
-    brokerage_name,
-    photos: photos || [],
-    media: media || [],
-  }
-}
-
+/**
+ * The stored neighborhood report of a publicly ACTIVE listing, for the public page. Gate first (the listing row), then the
+ * report pinned to that row's own listing and brokerage.
+ *
+ * TOMBSTONE (wave 159 round QZ, lane SC3c): the model fallback that stood here invented school ratings, walk and crime
+ * scores for any listing id on a PAGE VIEW. With the page readable signed out that is anonymous spend and unsourced
+ * figures, so the public read is of stored rows only. SURVIVOR for writing a report:
+ * app/actions/neighborhood-reports.ts (refreshNeighborhoodReport).
+ */
 export async function getNeighborhoodData(listingId: string): Promise<NeighborhoodData | null> {
-  const supabase = await createClient()
-
+  const supabase = createServiceClient()
+  const { data: listing, error: listingError } = await supabase
+    .from("listings").select("id, brokerage_id").eq("id", listingId).eq("status", "active").is("deleted_at", null).maybeSingle()
+  if (listingError || !listing?.brokerage_id) return null
   const { data, error } = await supabase
     .from("neighborhood_reports")
-    .select(`
-      neighborhood_name,
-      school_ratings,
-      walk_score,
-      transit_score,
-      crime_index,
-      ai_summary,
-      generated_at
-    `)
-    .eq("listing_id", listingId)
+    .select("neighborhood_name, school_ratings, walk_score, transit_score, crime_index, ai_summary, generated_at")
+    .eq("listing_id", listing.id)
+    .eq("brokerage_id", listing.brokerage_id)
     .order("generated_at", { ascending: false })
     .limit(1)
-    .single()
-
-  if (!error && data) {
-    return data
-  }
-
-  // No stored report — ask AI to reason about the neighborhood from the listing's address
-  const { data: listing } = await supabase
-    .from("listings")
-    .select("address, city, state, zip")
-    .eq("id", listingId)
-    .single()
-
-  if (!listing) return null
-
-  try {
-    // Routed through Vercel AI Gateway — single egress, metered, key-rotation safe.
-    // Use gatewayChatJSON so a ```json-fenced response (a real artifact of the gateway's OpenAI→
-    // Anthropic translation, even with "ONLY valid JSON" instructions) doesn't break the parse.
-    const result = await gatewayChatJSON<Record<string, any>>({
-      model:     "anthropic/claude-opus-4-20250514",
-      maxTokens: 600,
-      messages: [
-        { role: "user", content: `You are a real estate data assistant. Based on the property location below, provide a realistic neighborhood summary. Return ONLY valid JSON — no markdown, no explanation.
-
-Property: ${listing.address}, ${listing.city}, ${listing.state} ${listing.zip}
-
-Return this exact JSON structure:
-{
-  "neighborhood_name": string,
-  "school_ratings": [{ "school_name": string, "rating": number, "level": "elementary"|"middle"|"high", "distance": number }],
-  "walk_score": number (0-100),
-  "transit_score": number (0-100),
-  "crime_index": number (1-10, lower is safer),
-  "ai_summary": string (2-3 sentences about the neighborhood for a buyer),
-  "data_source": "AI-estimated"
-}` },
-      ],
-    })
-    if (!result.ok || !result.data) throw new Error(result.error ?? "No JSON from AI")
-    const parsed = result.data
-
-    // Cache the AI result so subsequent loads are instant
-    await bestEffort(supabase.from("neighborhood_reports").upsert(
-      {
-        listing_id: listingId,
-        neighborhood_name: parsed.neighborhood_name,
-        zip_code: listing.zip,
-        city: listing.city,
-        state: listing.state,
-        school_ratings: parsed.school_ratings,
-        walk_score: parsed.walk_score,
-        transit_score: parsed.transit_score,
-        crime_index: parsed.crime_index,
-        ai_summary: parsed.ai_summary,
-        data_source: "AI-estimated",
-        generated_at: new Date().toISOString(),
-        expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      { onConflict: "listing_id" }
-    ), "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent")
-
-    return {
-      neighborhood_name: parsed.neighborhood_name,
-      school_ratings: parsed.school_ratings,
-      walk_score: parsed.walk_score,
-      transit_score: parsed.transit_score,
-      crime_index: parsed.crime_index,
-      ai_summary: parsed.ai_summary,
-      generated_at: new Date().toISOString(),
-    }
-  } catch (err) {
-    console.error("[v0] getNeighborhoodData AI fallback error:", err)
-    return null
-  }
+    .maybeSingle()
+  if (error) console.error("[listing-landing] neighborhood report read refused:", error.message)
+  return data ?? null
 }
 
 /**
@@ -398,7 +156,7 @@ Return this exact JSON structure:
  *     getSimilarListings(listingId: string, zip: string, brokerageId?: string)
  *
  * with the predicate applied as `if (brokerageId) query = query.eq(…)`, and its
- * ONE caller — app/listing/[slug]/page.tsx:184 — never passed the third
+ * ONE caller — the then landing page — never passed the third
  * argument. So the filter never once fired, and every public landing page listed
  * similar homes from every brokerage in that ZIP. An optional parameter that no
  * caller passes is indistinguishable from no tenancy at all; the tenant boundary
@@ -412,17 +170,23 @@ Return this exact JSON structure:
  * matters because this file is `"use server"`, so this export is a PUBLIC HTTP
  * ENDPOINT (CLAUDE.md §4) and an empty string is a thing a stranger can send.
  *
- * The caller was already holding the answer: getListingBySlug reads
- * `listings.brokerage_id` and simply did not surface it. It does now
- * (ListingDetails.brokerage_id), and the page passes it.
+ * Since wave 159 (lane SC3c) it is not a parameter at all: it is read from
+ * the subject listing's row, so no caller can name a tenant.
  *
  * `listings.brokerage_id` IS nullable (verified live 2026-08-24; 0 of 3 rows are
  * null today). A listing with no brokerage cannot ask "show me MY brokerage's
  * other listings", so the page renders no similar-listings section at all rather
  * than falling back to everyone's — the fail-CLOSED direction.
  */
-export async function getSimilarListings(listingId: string, zip: string, brokerageId: string) {
-  const supabase = await createClient()
+export async function getSimilarListings(listingId: string) {
+  // The service client: a signed-out visitor has no SELECT on listings. Only ACTIVE, unarchived rows of the ONE brokerage.
+  const supabase = createServiceClient()
+
+  // The tenant and ZIP are the SUBJECT listing's own, read behind the public gate — never a caller's (§4).
+  const { data: subject, error: subjectError } = await supabase
+    .from("listings").select("brokerage_id, zip").eq("id", listingId).eq("status", "active").is("deleted_at", null).maybeSingle()
+  if (subjectError || !subject?.brokerage_id || !subject.zip) return []
+  const brokerageId: string = subject.brokerage_id
 
   // Refuses a blank/whitespace id. A missing tenant is NOT "every tenant".
   const scope = tenantScope(brokerageId, "getSimilarListings (public landing page)")
@@ -442,7 +206,7 @@ export async function getSimilarListings(listingId: string, zip: string, brokera
     `)
     .eq("status", "active")
     .is("deleted_at", null) // C12 (wave 147F): an archived listing is never a public "similar home"
-    .eq("zip", zip)
+    .eq("zip", subject.zip)
     .neq("id", listingId)
     .limit(3)
 
@@ -455,19 +219,20 @@ export async function getSimilarListings(listingId: string, zip: string, brokera
   // Fetch primary photos for each listing
   const listingsWithPhotos = await Promise.all(
     (data || []).map(async (listing) => {
-      const { data: photo } = await supabase
+      const { data: media, error: mediaError } = await supabase
         .from("listing_media")
-        .select("file_url")
+        .select("file_url, is_approved, approval_required")
         .eq("listing_id", listing.id)
+        .eq("brokerage_id", brokerageId)
         .eq("media_type", "photo")
         .order("sort_order", { ascending: true })
-        .limit(1)
-        .maybeSingle()
+      if (mediaError) console.error("[listing-landing] similar-listing photo read refused:", mediaError.message)
+      // The public page's own media rule: approved, or approval not required.
+      const photo = (media ?? []).find((m) => m.file_url && (m.is_approved === true || m.approval_required === false))
 
       return {
         ...listing,
         photo_url: photo?.file_url || null,
-        slug: listing.mls_number || listing.id,
       }
     })
   )
@@ -607,11 +372,15 @@ export async function logLandingSession(params: {
  * per connection), then the tenant's OWN opt-in: the listing is publicly visible (publiclyVisibleListingStatuses, not
  * deleted) — the brokerage of THAT row, never anything the visitor sent. Null = refused; the caller writes nothing.
  */
-async function landingDoor(surface: string, listingId: string): Promise<{ brokerageId: string; basis: string } | null> {
+/** The cap a public contact-creating form carries — the same as app/api/forms/submit/route.ts (20 per 10 minutes per
+ *  connection). Held on the instance, like every public door's (lib/security/public-rate-limit.ts). */
+const FORM_CAP = { limit: 20, windowMs: 10 * 60_000 }
+
+async function landingDoor(surface: string, listingId: string, cap: { limit: number; windowMs: number } = { limit: 60, windowMs: 60_000 }): Promise<{ brokerageId: string; basis: string } | null> {
   if (typeof listingId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(listingId)) return null
   const { decidePublicDoor, publicCallerIp } = await import("@/lib/security/public-rate-limit")
   const door = await decidePublicDoor({
-    surface, callerKey: await publicCallerIp(), cap: { limit: 60, windowMs: 60_000 },
+    surface, callerKey: await publicCallerIp(), cap,
     optIn: async () => {
       const { data, error } = await createServiceClient().from("listings").select("brokerage_id").eq("id", listingId)
         .in("status", publiclyVisibleListingStatuses()).is("deleted_at", null).maybeSingle()
@@ -839,21 +608,90 @@ export async function getListingConsentBrand(listingId: string): Promise<{ brand
   return { brandName: await resolveConsentBrand(svc, { agentId: listing.agent_id ?? null, brokerageId: listing.brokerage_id }) }
 }
 
-export async function submitShowingRequest(input: ShowingRequestInput) {
-  const supabase = await createClient()
+/**
+ * WAVE 158 (158J) — THE LISTING "REQUEST MORE INFORMATION" DOOR. The public form (app/listings/[listingId]/public-info-form.tsx)
+ * used to INSERT into listing_inquiries from the browser with the public client: no consent, no tenant pin (the row carried only
+ * the listing id the browser named), no evidence. It now posts here. The tenant is the LISTING row's, read on the server for a
+ * publicly visible listing — never a field of the body. The person's ticks on the ONE consent component (door `listing_inquiry`)
+ * are re-worded on the server and recorded through the one consented-capture door (captureConsentedContact); the required
+ * service box must be ticked, and a phone number is kept only when a phone box was ticked. The inquiry row is then written on the
+ * server, pinned to the listing's tenant and linked to the contact.
+ */
+export async function submitListingInquiry(input: { listingId: string; name: string; email: string; phone?: string | null; message?: string | null; consent: unknown }): Promise<{ success: boolean; error?: string }> {
+  const svc = createServiceClient()
+  const email = String(input.email ?? "").trim()
+  const name = String(input.name ?? "").trim()
+  const phone = String(input.phone ?? "").trim()
+  if (!email || !name) return { success: false, error: "Please give your name and email." }
+  // The public form doors' own per-connection cap (FORM_CAP) and the listing's publication, before anything is written.
+  if (!(await landingDoor("listing-inquiry", input.listingId, FORM_CAP))) {
+    return { success: false, error: "Listing not found, or too many submissions from this connection — try again shortly." }
+  }
+  const { data: listing, error: listingErr } = await svc.from("listings").select("id, brokerage_id, agent_id").eq("id", input.listingId)
+    .in("status", publiclyVisibleListingStatuses()).is("deleted_at", null).maybeSingle()
+  if (listingErr) return { success: false, error: "This listing could not be checked just now — nothing was sent. Please try again." }
+  if (!listing?.brokerage_id) return { success: false, error: "Listing not found" }
+  const brand = await resolveConsentBrand(svc, { agentId: listing.agent_id ?? null, brokerageId: listing.brokerage_id })
+  const c15 = consentGrantsFromComponent(input.consent, { door: "listing_inquiry", brandName: brand, provided: { email: true, phone: !!phone } })
+  if (!c15.submission || !c15.submission.service_delivery) {
+    return { success: false, error: "Please tick the first box so the agent can answer your question." }
+  }
+  const phoneConsented = c15.grants.some((g) => g.family === "phone" && g.given)
+  const [first, ...rest] = name.split(/\s+/)
+  const now = new Date().toISOString()
+  const intake = await captureConsentedContact({
+    consents: c15.grants,
+    // The same contact source the showing request on this page stamps (one vocabulary per function, CLAUDE.md §6).
+    intake: {
+      capturedAt: now, channel: "landing_page", sourceUrl: `/listings/${input.listingId}`,
+      evidence: { ...c15.evidence, ...(c15.wordingHash ? { wording_hash: c15.wordingHash } : {}), listing_id: input.listingId, form: "listing_info_request" },
+      formOwner: { table: "listings", id: input.listingId },
+    },
+    brokerageId: listing.brokerage_id,
+    ownerAgentId: listing.agent_id ?? null,
+    source: "listing_landing_page",
+    first_name: first,
+    last_name: rest.join(" ") || null,
+    email,
+    phone: phoneConsented && phone ? phone : null,
+    // preferred_channel: not written — this form asks no channel; a consent is not a preference (stated only; Dec 23 review C, P2-3)
+    contact_type: "buyer",
+  }).catch((e: unknown) => {
+    console.error("[listing-landing] listing inquiry capture threw:", e instanceof Error ? e.message : String(e))
+    return { ok: false, contactId: undefined as string | undefined, reason: undefined as string | undefined }
+  })
+  if (!intake.ok || !intake.contactId) return { success: false, error: intake.reason ?? "Your message could not be recorded — please try again." }
+  const { error: inqErr } = await svc.from("listing_inquiries").insert({
+    listing_id: input.listingId, brokerage_id: listing.brokerage_id, name, email, phone: phoneConsented && phone ? phone : null,
+    message: String(input.message ?? "").trim() || null, source: "public_listing_page", metadata: { contact_id: intake.contactId, consent_door: "listing_inquiry" },
+  })
+  if (inqErr) {
+    console.error("[listing-landing] listing_inquiries insert refused (the contact and consent are recorded):", inqErr.message)
+    return { success: false, error: "Your details were saved, but the message itself could not be recorded — please try again." }
+  }
+  return { success: true }
+}
 
-  // 1. Resolve the listing (brokerage + agent) once — needed for capture routing,
-  //    the lifecycle event, and the confirmation message.
-  // C12 (wave 147, lane 147F — ruling 8): a PUBLIC showing request reaches only a publicly visible listing — an archived
-  // or off-market listing answers "not found" here exactly as its page does.
-  const { data: listing } = await supabase
+export async function submitShowingRequest(input: ShowingRequestInput) {
+  // 1. THE PUBLIC DOOR (wave 159 round QZ, lane SC3c): this read the listing on the SESSION client, so a signed-out visitor
+  //    was told "Listing not found"; and its insert named no brokerage_id (NOT NULL), so it failed for everyone. Gate first
+  //    — the per-connection cap and a publicly visible, unarchived listing (C12) — then the service client, under the tenant
+  //    of THAT row, never anything the body sent.
+  // THE INTAKE (wave 159 round QZ, lane SC3d): this is not a second door. The person goes through the ONE consented
+  // intake every public form uses (captureConsentedContact below); showing_requests is the distinct record linked to it.
+  const door = await landingDoor("listing-showing-request", input.listingId, FORM_CAP)
+  if (!door) return { success: false, error: "Listing not found, or too many submissions from this connection — try again shortly." }
+  const requestedDate = new Date(input.preferredDateTime)
+  if (Number.isNaN(requestedDate.getTime())) return { success: false, error: "Please choose a date and time for your showing." }
+  const supabase = createServiceClient()
+  const { data: listing, error: listingError } = await supabase
     .from("listings")
     .select("brokerage_id, agent_id")
     .eq("id", input.listingId)
     .in("status", publiclyVisibleListingStatuses())
     .is("deleted_at", null)
-    .single()
-
+    .maybeSingle()
+  if (listingError) return { success: false, error: "This listing could not be checked just now — nothing was sent. Please try again." }
   if (!listing?.brokerage_id) {
     return { success: false, error: "Listing not found" }
   }
@@ -865,13 +703,13 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
   // read on the service client (display names only), exactly as getListingConsentBrand hands the page.
   const listingBrand = await resolveConsentBrand(createServiceClient(), { agentId: listing.agent_id ?? null, brokerageId: listing.brokerage_id })
   const listingC15 = consentGrantsFromComponent(input.consent, { door: "showing_request", brandName: listingBrand, provided: { email: !!input.email?.trim(), phone: !!input.phone?.trim() } })
-  if (listingC15.submission && !listingC15.submission.service_delivery) {
+  // INQUIRY-SCOPED permission only (requested_information + property_inquiry, from the component's first box); marketing is
+  // its own unticked boxes. TOMBSTONE (wave 159, lane SC3d): the blanket "calls, texts, and emails regarding real estate
+  // services" fallback for a client that sent no component is gone — the one public form always sends it.
+  if (!listingC15.submission?.service_delivery) {
     return { success: false, error: "Please tick the first consent box (the service follow-up) so the agent can confirm your showing." }
   }
-  const LISTING_LANDING_CONSENT_TEXT = "I agree to receive calls, texts, and emails regarding real estate services. Consent is not required for purchase."
-  const listingConsents = listingC15.submission
-    ? listingC15.grants
-    : [{ family: "phone" as const, given: input.tcpaConsent === true, text: LISTING_LANDING_CONSENT_TEXT, textVersion: "listing_landing:v1", purposes: ["property_inquiry" as const] }]
+  const listingConsents = listingC15.grants
   const consentGiven = listingConsents.some((g) => g.family === "phone" && g.given)
 
   // NAR Article 16: persist the representation disclosure on enrichment_profile so
@@ -914,7 +752,7 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
       last_name:           input.lastName,
       email:               input.email,
       phone:               consentGiven && input.phone?.trim() ? input.phone.trim() : null,
-      preferred_channel:   consentGiven && input.phone?.trim() ? "phone" : "email",
+      // preferred_channel: not written — this form asks no channel; a consent is not a preference (stated only; Dec 23 review C, P2-3)
       contact_type:        "buyer",
       enrichmentProfile,
     })
@@ -925,11 +763,11 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
   }
 
   // 2. Insert showing request
-  const requestedDate = new Date(input.preferredDateTime)
   const { data: showingRequest, error: showingError } = await supabase
     .from("showing_requests")
     .insert({
       listing_id: input.listingId,
+      brokerage_id: listing.brokerage_id,
       contact_id: contactId,
       requested_date: requestedDate.toISOString().split("T")[0],
       requested_start_time: requestedDate.toTimeString().slice(0, 5),
@@ -948,7 +786,8 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
     await bestEffort(supabase
       .from("smart_landing_sessions")
       .update({ showing_requested: true })
-      .eq("session_token", input.sessionToken), "landing analytics flag; the showing request itself is recorded above")
+      .eq("session_token", input.sessionToken)
+      .eq("listing_id", input.listingId), "landing analytics flag; the showing request itself is recorded above")
   }
 
   // 4. Update analytics
@@ -1019,5 +858,5 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
 
 
 // ============================================================================
-// Helpers are in app/lib/listing-utils.ts
+// Helpers: days on market is lib/listings/compute-dom.ts computeDaysOnMarket (app/lib/listing-utils.ts was folded there)
 // ============================================================================

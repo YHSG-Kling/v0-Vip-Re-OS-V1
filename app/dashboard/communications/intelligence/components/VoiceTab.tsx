@@ -12,14 +12,14 @@ import {
 import { recordingPlaybackPath } from "@/lib/voice/recording-playback-path"
 
 /**
- * ONE ANALYSED CALL. Sourced from `voice_calls` + `call_analyses` — the dialled
+ * ONE ANALYZED CALL. Sourced from `voice_calls` + `call_analyses` — the dialled
  * -call ledger — not from `conversation_insights`, which analyses TEXT threads
  * and leaves `is_voice_conversation` at its column default (false) on every row it writes.
  *
  * THREE FIELDS WENT AWAY WITH THAT SWITCH, and none of them is a rename:
  *
  *   voice_quality_score (0-1)  → `coaching_score` (0-100). The old column had no
- *     writer anywhere; the new one is written on every analysed call
+ *     writer anywhere; the new one is written on every analyzed call
  *     (lib/voice/call-analysis.ts:97) and measures whether the conversation
  *     served the caller. It is a different, honest number — so the label
  *     changed with it rather than quietly re-pointing "Voice Quality" at it.
@@ -136,10 +136,10 @@ export default function VoiceTab({ voiceInsights }: VoiceTabProps) {
           value={positiveShare == null ? "—" : `${positiveShare}%`}
           sub={positiveShare == null
             ? "No sentiment readings yet"
-            : `Of ${withSentiment.length} analysed call${withSentiment.length === 1 ? "" : "s"}`}
+            : `Of ${withSentiment.length} analyzed call${withSentiment.length === 1 ? "" : "s"}`}
         />
         <GaugeCard
-          label="Analysed Calls"
+          label="Analyzed Calls"
           value={voiceInsights.length}
           sub="Most recent 50"
         />

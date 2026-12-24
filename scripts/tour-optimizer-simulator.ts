@@ -189,7 +189,8 @@ async function main() {
     const today = new Date().toISOString().slice(0, 10)
     const { data: tour } = await svc.from("tours").insert({
       brokerage_id: brokerageId, contact_id: (buyer as any).id, buyer_id: (buyer as any).id,
-      agent_id: (agent as any).user_id, tour_date: today, start_time: "10:00", status: "planned",
+      // tours.agent_id FKs agents.id (scripts/schema-fk-map.ts) — Wave 159: this seeded the users.id, the wrong id class.
+      agent_id: (agent as any).id, tour_date: today, start_time: "10:00", status: "planned",
     }).select("id").single()
     cleanup.push({ table: "tours", id: (tour as any).id })
 

@@ -18,11 +18,17 @@ let pass = 0, fail = 0
 const fails: string[] = []
 const check = (n: string, c: boolean) => { if (c) { pass++; console.log(`  ✓ ${n}`) } else { fail++; fails.push(n); console.log(`  ✗ ${n}`) } }
 
-const consented = { email: "c@x.com", phone: "+15125551234", tcpa_consent: true, mailing_address: "9 Oak" }
+// RE-POINTED (wave 159, integrator, after lane 159E1 — review R2D-01 / addendum §J): this fixture pinned the tcpa_consent FLAG
+// alone as "fully consented". The flag alone permits no text and no call any more — permittedContactChannels needs the
+// evidence-backed answer (phone_consent_evidence, from phoneConsentEvidenceFor). The fully consented contact now carries that
+// evidence; the flag-alone and texts-only cases are NEGATIVES below. No assertion was loosened.
+const consented = { email: "c@x.com", phone: "+15125551234", tcpa_consent: true, mailing_address: "9 Oak", phone_consent_evidence: { sms: true, voice: true } }
 
 async function main() {
   console.log("\n[Consent-permitted channels]")
   check("fully consented → email/newsletter/sms/phone/voicedrop/direct_mail (6)", permittedContactChannels(consented).length === 6)
+  check("the FLAG ALONE (no consent record) → no sms/phone/voicedrop (fail closed)", !permittedContactChannels({ ...consented, phone_consent_evidence: null }).some((c) => ["sms", "phone", "voicedrop"].includes(c)))
+  check("a consent record covering TEXTS only → sms, never phone/voicedrop", (() => { const p = permittedContactChannels({ ...consented, phone_consent_evidence: { sms: true, voice: false } }); return p.includes("sms") && !p.includes("phone") && !p.includes("voicedrop") })())
   check("no TCPA → no voice/sms (email + newsletter + mail only)", !permittedContactChannels({ ...consented, tcpa_consent: false }).some((c) => ["sms", "phone", "voicedrop"].includes(c)))
   check("email opted out → email AND newsletter excluded (CAN-SPAM)", (() => { const p = permittedContactChannels({ ...consented, email_opt_out: true }); return !p.includes("email") && !p.includes("newsletter") })())
   check("newsletter permitted whenever email usable", permittedContactChannels(consented).includes("newsletter"))

@@ -61,11 +61,13 @@ async function main() {
   check("every provider allows offline testing (canary 9)", (Object.keys(A) as any[]).every((p) => sc.activationVerdict(p).offlineTestAllowed === true))
 
   console.log("\nB — one price spelling (derived from the route table)")
-  const priceMismatches = (routes: Record<string, ReadonlyArray<{ provider: string; unitCostUsd: number }>>) => {
+  const priceMismatches = (routes: Record<string, ReadonlyArray<{ provider: string; unitCostUsd: number | null }>>) => {
     const out: string[] = []
     for (const r of sc.PROVIDER_FIELD_SCORECARD) {
       const e = routes[r.capability]?.find((x) => x.provider === r.provider)
-      if (!e) continue
+      // Wave 159 (lane QD): a route row with an UNPUBLISHED price (null — Datafiniti) makes no price claim, so there is nothing for the
+      // scorecard row to equal; the scorecard's own published-plan figure keeps its own cited source.
+      if (!e || e.unitCostUsd === null) continue
       const expect = Math.round(e.unitCostUsd * ((r as any).creditWeight ?? 1) * 10000) / 10000
       if (r.unitUsd !== expect) out.push(`${r.provider}/${r.capability}/${r.field}: ${r.unitUsd} ≠ route ${expect}`)
     }

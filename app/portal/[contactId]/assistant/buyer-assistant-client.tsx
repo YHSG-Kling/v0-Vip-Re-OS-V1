@@ -42,7 +42,7 @@ const INTENTS = [
   { key: "explain_progress", label: "Where am I?" },
   { key: "whats_next", label: "What's next?" },
   { key: "search_properties", label: "Find properties" },
-  { key: "schedule_tour", label: "Book a tour" },
+  { key: "schedule_tour", label: "Request a showing" }, // the portal's ONE verb for it (portal-facts.ts SHOWING_REQUEST_VERB)
   { key: "general_question", label: "Something else" },
 ] as const
 

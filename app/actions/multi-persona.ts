@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { requireBrokerageAdmin, type BrokerageAdminContext } from "@/lib/auth/require-brokerage-admin"
 import { revalidatePath } from "next/cache"
-import { getDefaultCommissionStructure } from "@/lib/brokerage"
+import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure"
 import { TRANSACTION_STATUSES_IN_ESCROW, TRANSACTION_STATUSES_TERMINAL, closeConfidence } from "@/lib/transactions/transaction-status"
 import {
   MILESTONE_OPEN_STATUSES,
@@ -30,12 +30,13 @@ async function requireCaller(): Promise<
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: "Unauthorized" }
-  const { data: u } = await supabase
+  const { data: u, error: uErr } = await supabase
     .from("users")
     .select("brokerage_id, user_type")
     .eq("id", user.id)
     .maybeSingle()
-  if (!u?.brokerage_id) return { ok: false, error: "Unauthorized" }
+  // WAVE 159 (lane 159A0b): a refused seat read refuses (read the error — CLAUDE.md §3).
+  if (uErr || !u?.brokerage_id) return { ok: false, error: "Unauthorized" }
   return { ok: true, userId: user.id, brokerageId: u.brokerage_id, userType: u.user_type ?? "agent" }
 }
 
@@ -142,69 +143,52 @@ export async function getBrokerageDashboard(_brokerageId?: string) {
  * return value, which is only safe because failure arrives as an exception;
  * scripts/discarded-outcome-guard.ts:194 asserts exactly that. Every new failure
  * path below therefore throws too.
+ *
+ * WAVE 159 round Y (lane Y5, G159-N12) — THE SEAT GATE AND ONE WRITER. This export
+ * ran requireCaller() and nothing else: any seat of the tenant — a coordinator
+ * included — could hand any deal to any coordinator, so one coordinator could take
+ * another's unassigned deal by naming themselves. Now the SESSION seat must be an
+ * assigner (lib/transactions/tc-pool.ts authorizeTcAssigner: the tenant admin
+ * roster AND a writable tenant / office / team scope) whose scope holds the deal's
+ * agent (dealInAssignerReach). The writes moved — TOMBSTONE: the coordinator check,
+ * the coordinator_id update, the demotion and the junction upsert that lived here
+ * are lib/transactions/tc-pool.ts writeCoordinatorAssignment, the ONE writer the
+ * Settings → Team → TC action calls too. They ran on the session client, where
+ * public.transactions has no admin UPDATE policy (LR18), so an admin's update
+ * matched zero rows uncounted; the writer runs on the service client after this
+ * gate and counts every row. `reason` is the person's override note, recorded on
+ * the receipt ("no reason given" when blank).
  */
 export async function assignTransactionCoordinator(data: {
   transactionId: string
   coordinatorId: string
+  reason?: string | null
+  /** The admin keeps the previous primary coordinator on the deal as a NAMED helper; otherwise their access ENDS (recorded on the receipt). */
+  keepPreviousAsHelper?: boolean
 }) {
   const auth = await requireCaller()
   if (!auth.ok) throw new Error(auth.error)
-  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.coordinator.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { coordinator_id: data.coordinatorId } }, async () => {
-
-  const supabase = await createClient()
-
-  // The coordinator must be one of OURS. Without this a caller could hand any
-  // transaction to a coordinator id belonging to another brokerage.
-  const { data: coordinator, error: coordError } = await supabase
-    .from("transaction_coordinators")
-    .select("id, brokerage_id")
-    .eq("id", data.coordinatorId)
-    .eq("brokerage_id", auth.brokerageId)
-    .maybeSingle()
-  if (coordError) throw coordError
-  if (!coordinator) throw new Error("Coordinator not found in your brokerage")
-
-  // Update transaction with coordinator
-  const { error: txnError } = await supabase
+  const svc = createServiceClient()
+  const { authorizeTcAssigner, dealInAssignerReach, writeCoordinatorAssignment, overrideReason } = await import("@/lib/transactions/tc-pool")
+  const assigner = await authorizeTcAssigner(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!assigner.ok) throw new Error(assigner.error)
+  const { data: deal, error: dealError } = await svc
     .from("transactions")
-    .update({ coordinator_id: data.coordinatorId })
+    .select("id, agent_id, buyer_agent_id, seller_agent_id")
     .eq("id", data.transactionId)
     .eq("brokerage_id", auth.brokerageId)
-
-  if (txnError) throw txnError
-
-  // Demote any other coordinator on this deal — one primary, many possible helpers.
-  const { error: demoteError } = await supabase
-    .from("transaction_assignments")
-    .update({ is_primary: false })
-    .eq("transaction_id", data.transactionId)
-    .eq("brokerage_id", auth.brokerageId)
-    .neq("coordinator_id", data.coordinatorId)
-  if (demoteError) throw demoteError
-
-  // THE ROW THE COORDINATOR DASHBOARD READS.
-  const { error: junctionError } = await supabase
-    .from("transaction_assignments")
-    .upsert(
-      {
-        transaction_id: data.transactionId,
-        coordinator_id: data.coordinatorId,
-        brokerage_id: auth.brokerageId,
-        assigned_by: auth.userId, // users-class: transaction_assignments.assigned_by is a users id
-        is_primary: true,
-      },
-      { onConflict: "transaction_id,coordinator_id" }
-    )
-  if (junctionError) throw junctionError
-
-  // active_transactions_count does not exist on transaction_coordinators.
-  // max_active_deals is the cap — no counter column to update.
-
-  revalidatePath("/dashboard/transactions")
-  revalidatePath("/dashboard/coordinator")
-  revalidatePath("/dashboard/settings/team/tc")
-  return { success: true }
+    .maybeSingle()
+  if (dealError) throw dealError
+  if (!deal || !(await dealInAssignerReach(assigner.scope, deal))) throw new Error("That deal is not one you assign coordinators for")
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.coordinator.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { coordinator_id: data.coordinatorId, override_reason: overrideReason(data.reason), previous_coordinator: data.keepPreviousAsHelper === true ? "kept_as_named_helper" : "access_ended" } }, async () => {
+    const written = await writeCoordinatorAssignment(svc, { brokerageId: auth.brokerageId, transactionId: data.transactionId, coordinatorId: data.coordinatorId, assignedByUserId: auth.userId, enforceCapacity: true, keepPreviousAsHelper: data.keepPreviousAsHelper === true })
+    const txnError = written.ok ? null : new Error(written.error)
+    if (txnError) throw txnError
+    revalidatePath("/dashboard/transactions")
+    revalidatePath("/dashboard/coordinator")
+    revalidatePath("/dashboard/settings/team/tc")
+    return { success: true }
   })
 }
 
@@ -270,34 +254,38 @@ export async function assignLenderToTransaction(data: {
 }): Promise<{ success: boolean; error?: string }> {
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
+  // WAVE 159 (lane 159A0b, candidate row assignLenderToTransaction :264). The inline seat list admitted every agent, coordinator
+  // and team lead (and every office's broker) on ANY deal of the tenant — an agent attached a lender to a colleague's deal. The
+  // ONE deal desk now decides (lib/transactions/role-guard.ts requireDealDesk — the deal's agents, their team lead, the
+  // coordinator, compliance, and an office broker of the deal's office; vendor / contact / isa refused), BEFORE the ledger
+  // reservation and every write. The seat and tenant are the session's.
+  const { requireDealDesk } = await import("@/lib/transactions/role-guard")
+  const desk = await requireDealDesk(data?.transactionId, { userId: auth.userId, userType: auth.userType, brokerageId: auth.brokerageId })
+  if (!desk.ok) return { success: false, error: desk.code === "invalid_transaction" ? "Transaction not found in your brokerage" : "Only this deal's agents, their team lead, its coordinator or its office's broker can assign a lender" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.lender.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { vendor_id: data.vendorId ?? data.lenderUserId ?? data.lenderId ?? null } }, async () => {
-  // SCOPE LADDER (kept inline — admits tc/agent/team_lead): 'superadmin' removed
-  // — dead as users.user_type (0 live rows); broker_owner added — storable seat
-  // that owns the brokerage. Mirrored by assign-lender-panel.tsx.
-  if (!["broker", "broker_owner", "broker_admin", "admin", "tc", "agent", "team_lead"].includes(auth.userType)) {
-    return { success: false, error: "Your role cannot assign a lender" }
-  }
   const vendorId = data.vendorId ?? data.lenderUserId ?? data.lenderId
   if (!vendorId) return { success: false, error: "vendorId required" }
 
   const svc = createServiceClient()
 
   // The transaction (scoped to the caller's brokerage) is the source of truth for brokerage_id.
-  const { data: txn } = await svc
+  const { data: txn, error: txnErr } = await svc
     .from("transactions")
     .select("id, brokerage_id")
-    .eq("id", data.transactionId)
+    .eq("id", desk.transactionId)
     .eq("brokerage_id", auth.brokerageId)
     .maybeSingle()
+  if (txnErr) return { success: false, error: "The deal could not be read — try again in a moment." }
   if (!txn) return { success: false, error: "Transaction not found in your brokerage" }
 
   // The lender must be a LENDER-category vendor in the same brokerage.
-  const { data: vendor } = await svc
+  const { data: vendor, error: vendorErr } = await svc
     .from("vendors")
     .select("id, name, category, brokerage_id")
     .eq("id", vendorId)
     .maybeSingle()
+  if (vendorErr) return { success: false, error: "The lender could not be read — try again in a moment." }
   const { isLenderVendorCategory, linkLenderVendorToTransaction } = await import("@/lib/kernel/lender-linkage")
   if (!vendor || !isLenderVendorCategory(vendor.category)) {
     return { success: false, error: "Selected vendor is not a lender" }
@@ -486,15 +474,17 @@ export async function getVendorBookings(vendorId: string) {
 // COMPLIANCE OFFICER FUNCTIONS
 // ============================================
 
-export async function getComplianceOfficerDashboard(_officerId?: string) {
+export async function getComplianceOfficerDashboard(_officerId?: string): Promise<{ pendingReviews: any[]; recentViolations: any[]; error?: string }> {
+  // FAIL CLOSED (wave 159 round QZ, lane FI): an unauthenticated caller or a refused read returned two EMPTY lists, which the
+  // compliance command center rendered as "nothing blocked, nothing flagged". `error` now says the queue could not be read.
   const auth = await requireCaller()
-  if (!auth.ok) return { pendingReviews: [], recentViolations: [] }
+  if (!auth.ok) return { pendingReviews: [], recentViolations: [], error: "Your account could not be confirmed, so the review queue was not read." }
 
   const supabase = await createClient()
 
   // compliance_reviews does not exist — use compliance_checks (violations) and
   // compliance_flags (flagged messages/content). Scope to caller's brokerage.
-  const [{ data: pendingReviews }, { data: recentViolations }] =
+  const [{ data: pendingReviews, error: eventsError }, { data: recentViolations, error: flagsError }] =
     await Promise.all([
       supabase
         .from("compliance_events")
@@ -512,7 +502,10 @@ export async function getComplianceOfficerDashboard(_officerId?: string) {
         .limit(20),
     ])
 
-  return { pendingReviews, recentViolations }
+  if (eventsError || flagsError) {
+    return { pendingReviews: [], recentViolations: [], error: `The review queue could not be read (${(eventsError ?? flagsError)?.message ?? "refused"}).` }
+  }
+  return { pendingReviews: pendingReviews ?? [], recentViolations: recentViolations ?? [] }
 }
 
 export async function submitComplianceReviewDecision(data: {
@@ -634,11 +627,23 @@ export async function executeWorkflow(workflowId: string, contextData: any) {
         outcomes.push({ type: "send_email", status: "skipped", detail: "no egress wired in this executor" })
         break
       case "create_task":
+        // contextData is the CALLER's: the tenant is proven from the session before the service client touches it (§4).
+        const gate = await requireCaller()
+        // The payload's brokerage is a CLAIM, decided by the one survivor (lib/platform/acting-context.ts decideClaimedTenant).
+        if (!gate.ok || !decideClaimedTenant({ actingBrokerageId: gate.brokerageId, claimedBrokerageId: contextData.brokerageId }).ok) {
+          outcomes.push({ type: "create_task", status: "refused", detail: gate.ok ? "not your brokerage" : gate.error })
+          break
+        }
+        const holder = await (await import("@/lib/notifications/brokerage-admins")).taskAssignee(createServiceClient(), gate.brokerageId, { preferred: contextData.assignedTo, title: String(action.taskTitle ?? "Automation task"), body: action.taskDescription, flow: "automation_task", entityType: contextData.transactionId ? "transaction" : null, entityId: contextData.transactionId ?? null })
+        if (!holder.agentId) {
+          outcomes.push({ type: "create_task", status: "refused", detail: holder.error ?? "no one to assign it to" })
+          break
+        }
         const taskWrite = await bestEffort(supabase.from("tasks").insert({
           title: action.taskTitle,
           description: action.taskDescription,
           brokerage_id: contextData.brokerageId,
-          assigned_to_agent_id: contextData.assignedTo,
+          assigned_to_agent_id: holder.agentId,
           transaction_id: contextData.transactionId,
           due_date: action.dueDateOffset
             ? new Date(
@@ -977,37 +982,63 @@ export async function getTeamDashboard(teamId: string) {
   const auth = await requireCaller()
   if (!auth.ok) throw new Error(auth.error)
 
-  const supabase = await createClient()
+  // WAVE 159 ROUND QZ (lane QQ — CLAUDE.md §4 "Teams see only their own board"; directive §2 "not … cross-team visibility",
+  // §4 "Commission roster is historical/finance attribution, not current operational team reach"). This roll-up read ANY team
+  // of the tenant for ANY seat (a team lead opened another team's members and open deals by id), and it took the team's
+  // members from team_members — the commission SPLIT roster, which a transfer leaves behind (wave 159 ZA2). Now:
+  //   · WHO: the one list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope) must cover the team — the tenant
+  //     (owner, compliance read), a team lead's LED teams, an office broker's granted teams or a team based in their office.
+  //     Anyone else (an agent, a coordinator, another team's lead) is refused in words. A scope that cannot be read refuses.
+  //   · WHAT: the team's agents NOW (the one precedence rule — see below), and their open deals, tenant-pinned, read on
+  //     the service client after that gate, each read's error read (a refused read throws; the page renders the row as before).
+  const svc = createServiceClient()
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!listed.ok) throw new Error(listed.error)
+  const scope = listed.scope
 
-  const { data: team } = await supabase
+  const { data: team, error: teamErr } = await svc
     .from("teams")
     .select("*")
     .eq("id", teamId)
     .eq("brokerage_id", auth.brokerageId)
-    .single()
-
+    .maybeSingle()
+  if (teamErr) throw new Error("The team could not be read right now.")
   if (!team) throw new Error("Team not found")
+  const teamOffice = (team as { location_id?: string | null }).location_id ?? null
+  const teamInOversight = scope.kind === "tenant"
+    || ((scope.kind === "teams" || scope.kind === "offices") && (scope.teamIds.includes(teamId) || (!!teamOffice && scope.locationIds.includes(teamOffice))))
+  if (!teamInOversight) throw new Error("This team is outside your oversight — a team lead sees the teams they lead, and an office broker the teams of their office.")
 
-  // team_members junction table
-  const { data: teamMemberRows } = await supabase
-    .from("team_members")
-    .select("agent_id")
-    .eq("team_id", teamId)
-    .eq("is_active", true)
+  // WHO IS ON THE TEAM NOW is the ONE precedence rule (wave 159 round QZ, fix lane FP3 — A-P2-5): lib/kernel/resolve-user-team.ts
+  // resolveTenantAgentTeams, the rule public.agent_team_id() applies in RLS (the lead link → users.team_id → a current
+  // team_members row → agents.team_id). `agents.team_id` alone is the LAST step of that rule: a member moved by users.team_id or a
+  // newer membership still counted here under the old team, and the team they moved to did not show them. A refused roster read
+  // throws, never an empty team. The rows themselves are then read by id, tenant-pinned.
+  const { resolveTenantAgentTeams } = await import("@/lib/kernel/resolve-user-team")
+  const teamAgents = await resolveTenantAgentTeams(svc as never, auth.brokerageId)
+  if (!teamAgents.ok) throw new Error("The team's agents could not be read right now.")
+  const rosterIds = teamAgents.agents.filter((a) => a.teamId === teamId).map((a) => a.agentId)
+  const { data: teamMembers, error: membersErr } = rosterIds.length > 0
+    ? await svc
+        .from("agents")
+        .select("*")
+        .eq("brokerage_id", auth.brokerageId)
+        .in("id", rosterIds)
+        .order("id", { ascending: true })
+    : { data: [] as any[], error: null }
+  if (membersErr) throw new Error("The team's agents could not be read right now.")
+  const agentIds = ((teamMembers ?? []) as Array<{ id: string }>).map((a) => a.id)
 
-  const agentIds = teamMemberRows?.map((r) => r.agent_id) || []
-
-  const { data: teamMembers } = agentIds.length > 0
-    ? await supabase.from("agents").select("*").in("id", agentIds)
-    : { data: [] }
-
-  const { data: teamTransactions } = agentIds.length > 0
-    ? await supabase
+  const { data: teamTransactions, error: txErr } = agentIds.length > 0
+    ? await svc
         .from("transactions")
         .select("*")
+        .eq("brokerage_id", auth.brokerageId)
         .in("agent_id", agentIds)
         .not("status", "in", `(${TRANSACTION_STATUSES_TERMINAL.join(",")})`)
-    : { data: [] }
+    : { data: [] as any[], error: null }
+  if (txErr) throw new Error("The team's open deals could not be read right now.")
 
   return {
     team,
@@ -1017,7 +1048,7 @@ export async function getTeamDashboard(teamId: string) {
       totalMembers: teamMembers?.length || 0,
       activeTransactions: teamTransactions?.length || 0,
       totalVolume:
-        teamTransactions?.reduce(
+        (teamTransactions as Array<{ purchase_price?: number | null }> | null)?.reduce(
           (sum, t) => sum + (t.purchase_price || 0),
           0
         ) || 0,
@@ -1035,21 +1066,37 @@ export async function calculateAgentBilling(data: {
   billingPeriodStart: string
   billingPeriodEnd: string
 }) {
+  // WAVE 159 (lane 159A0b, §7.1 item 4). This export had NO session check: any caller named an `agentId` and a `brokerageId` and
+  // read that agent's split, cap and fee structure from ANY tenant (getDefaultCommissionStructure runs on the service client
+  // with the body's tenant) plus their closed-deal commission. The tenant is now the SESSION's (a body tenant that disagrees is
+  // refused, never used), and the viewer must reach the agent's work — the agent themself, their team lead, an office broker
+  // of their office, the tenant owner, or compliance (§5: commission is shown to the agent and their team lead, never to
+  // another agent). All of it BEFORE the structure read.
+  const auth = await requireCaller()
+  if (!auth.ok) throw new Error("Unauthorized")
+  if (!decideClaimedTenant({ actingBrokerageId: auth.brokerageId, claimedBrokerageId: data?.brokerageId }).ok) throw new Error("Not authorized for that brokerage")
+  if (!data?.agentId) throw new Error("[multi-persona] agentId required to resolve commission structure")
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(createServiceClient(), { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: data.agentId }, "billing")
+  if (!reach.ok) throw new Error(reach.error)
+  const brokerageId = auth.brokerageId
   const supabase = await createClient()
 
   // Closed transactions in billing period — use close_date (not actual_closing_date)
-  const { data: transactions } = await supabase
+  const { data: transactions, error: txErr } = await supabase
     .from("transactions")
     .select("*")
     .eq("agent_id", data.agentId)
+    .eq("brokerage_id", brokerageId)
     .eq("status", "closed")
     .gte("close_date", data.billingPeriodStart)
     .lte("close_date", data.billingPeriodEnd)
+  if (txErr) throw new Error("The closed deals could not be read — try again in a moment.")
 
   let brokerageSplit: number
-  if (data.agentId && data.brokerageId) {
+  if (data.agentId && brokerageId) {
     const structure = await getDefaultCommissionStructure(
-      data.brokerageId,
+      brokerageId,
       data.agentId
     )
     brokerageSplit = 1 - structure.splitDecimal
@@ -1083,7 +1130,7 @@ export async function calculateAgentBilling(data: {
   // Return the calculated values for the caller to use
   return {
     agentId: data.agentId,
-    brokerageId: data.brokerageId,
+    brokerageId,
     billingPeriodStart: data.billingPeriodStart,
     billingPeriodEnd: data.billingPeriodEnd,
     grossCommission,
@@ -1220,6 +1267,16 @@ export async function saveClientJourneyPreferences(data: {
   if (!data.contactId) return { success: false, error: "contactId required" }
   const access = await requireContactAccess(data.contactId)
   if (!access.ok) return { success: false, error: access.error }
+  // WAVE 159 (lane 159A0b, candidate row saveClientJourneyPreferences :1214). requireContactAccess's STAFF branch is tenant +
+  // user type only — every agent of the brokerage wrote any client's preferences ("no all-agents access to all contacts", Q33).
+  // Staff now ask THE contact gate (lib/auth/contact-access.ts assertCanActOnContact, write intent: the contact's agent, their
+  // team lead, an office broker of the contact's office, the coordinator / compliance per its roster) BEFORE the ledger
+  // reservation and the write. The contact themself keeps their own path.
+  if (!access.isContactSelf) {
+    const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+    const staff = await assertCanActOnContact(data.contactId, { intent: "write" })
+    if (!staff.ok) return { success: false, error: staff.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const saved = await ledgerSessionAction({ brokerageId: access.brokerageId, action: "portal.journey_preferences.save", actor: { type: "user", userId: access.userId }, subject: { type: "contact", id: data.contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { caller_is_contact: access.isContactSelf } }, async (): Promise<{ success: true; mustHaveFeatures: string[] } | { success: false; error: string }> => {
 
@@ -1352,7 +1409,8 @@ export async function forecastBrokerageRevenue(
   const pipelineGCI =
     pipeline?.reduce((sum, t) => {
       const commission =
-        (t.purchase_price || 0) * ((t.commission_percentage || 3) / 100)
+        // WAVE 157 (157R.1, D02): no assumed 3% — a deal with no commission % on file contributes nothing to the forecast.
+        t.commission_percentage == null ? 0 : (t.purchase_price || 0) * (Number(t.commission_percentage) / 100)
       const probability =
         closeConfidence(t.status)
       return sum + commission * probability
@@ -1659,100 +1717,185 @@ export async function trackTitleIssues(transactionId: string) {
 // COMPLIANCE RISK SCORING
 // ============================================
 
-export async function calculateComplianceRiskScore(agentId: string) {
+/**
+ * THE BROKERAGE'S COMPLIANCE RISK SCORE — tenant-wide, from the SESSION (wave 159 round QZ, lane FI).
+ *
+ * This took an `agentId` and the compliance command center passed the OFFICER'S `users.id` — but `agents.id` and
+ * `users.id` are disjoint (CLAUDE.md §3), and the three reads mixed id classes besides (compliance_flags.user_id,
+ * activities.agent_id, conversation_insights.agent_id). Every officer therefore saw the same 85 / "Low Risk": 100 for no
+ * flags, 100 for no pending content, and a 50 that was the UNMEASURED placeholder averaged in as if it were a reading,
+ * under a card that claimed "Based on violations, unapproved content, and communication patterns". The officer oversees
+ * the BROKERAGE, so the score is the brokerage's: every read is pinned to the caller's own brokerage_id, the caller must
+ * hold the tenant oversight roster (TENANT_ADMIN_USER_TYPES via isAdminOrBroker — the compliance officer is on it), and
+ * nothing is taken from a parameter. A part that was not measured is reported as NOT MEASURED (`commScore: null`) and is
+ * LEFT OUT of the overall score, whose remaining weights are rescaled — never scored as a neutral 50. A refused read is a
+ * refusal (`ok: false`), never a perfect 100.
+ */
+export async function calculateComplianceRiskScore(): Promise<
+  | {
+      ok: true
+      overallScore: number
+      violationScore: number
+      contentScore: number
+      /** null = no analysed conversation in the window (or the read was refused): NOT MEASURED, not part of overallScore. */
+      commScore: number | null
+      commMeasuredCount: number
+      violationsCount: number
+      unapprovedContentCount: number
+      riskLevel: "low" | "medium" | "high"
+    }
+  | { ok: false; error: string }
+> {
+  const auth = await requireCaller()
+  if (!auth.ok) return { ok: false, error: auth.error }
+  const { isAdminOrBroker } = await import("@/lib/auth/resolve-user-role")
+  if (!isAdminOrBroker({ user_type: auth.userType })) return { ok: false, error: "Only brokerage oversight staff can read the brokerage's compliance risk score." }
   const supabase = await createClient()
+  const brokerageId = auth.brokerageId
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
 
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+  const [flagsRes, contentRes, convRes] = await Promise.all([
+    supabase.from("compliance_flags").select("id").eq("brokerage_id", brokerageId).gte("detected_at", since),
+    supabase.from("activities").select("id").eq("brokerage_id", brokerageId).eq("activity_type", "content.approval").eq("status", "pending").gte("created_at", since),
+    // conversation_insights.health_score is genuinely written for every analysed thread
+    // (lib/intelligence/conversation-insights.ts) on a 0..1 scale (live CHECK) — scaled to 0-100 below.
+    supabase.from("conversation_insights").select("health_score").eq("brokerage_id", brokerageId).not("health_score", "is", null).gte("created_at", since),
+  ])
+  if (flagsRes.error) return { ok: false, error: `Compliance flags could not be read (${flagsRes.error.message})` }
+  if (contentRes.error) return { ok: false, error: `Pending content approvals could not be read (${contentRes.error.message})` }
+  if (convRes.error) console.error("[multi-persona] conversation health read refused — the communication part is reported NOT MEASURED:", convRes.error.message)
 
-  const [{ data: violations }, { data: unapprovedContent }] =
-    await Promise.all([
-      supabase
-        .from("compliance_flags")
-        .select("*")
-        .eq("user_id", agentId)
-        .gte("detected_at", thirtyDaysAgo.toISOString()),
-      supabase
-        .from("activities")
-        .select("*")
-        .eq("agent_id", agentId)
-        .eq("activity_type", "content.approval")
-        .eq("status", "pending")
-        .gte("created_at", thirtyDaysAgo.toISOString()),
-    ])
-
-  // ── THE THIRD OF THIS SCORE WAS A CONSTANT ──────────────────────────────
-  //
-  // This read was `conversations.urgency_score`, chosen because
-  // `conversations.them_first_score` does not exist. Neither does a WRITER for
-  // urgency_score: it was READ BY CODE AND WRITTEN BY NOBODY (census 1b), so
-  // `s.urgency_score || 0` summed to zero on every row, `avgUrgency` was always
-  // 0, and `avgThemFirst = 100 - 0` was a hardcoded 100 — a full 30% of a
-  // compliance RISK score that could never move, in either direction, for any
-  // agent. An agent with a genuinely poor conversation record scored the same
-  // 30 points as the best one.
-  //
-  // SURVIVOR: `conversation_insights.health_score`, which is genuinely written
-  // for every analysed thread (lib/intelligence/conversation-insights.ts:281/314)
-  // and is DERIVED there from the thread itself — reply gaps, unanswered
-  // questions, objections, sentiment. It is stored on a 0..1 scale, enforced by
-  // the live CHECK (`health_score >= 0 AND <= 1`), so it is scaled to the 0-100
-  // this function's arithmetic works in.
-  //
-  // `conversation_insights.agent_id` is the same AGENTS class this function's
-  // other predicates use (conversation_insights_agent_id_fkey → agents, and the
-  // writer carries it straight off the conversation row).
-  const { data: conversationsData, error: convHealthError } = await supabase
-    .from("conversation_insights")
-    .select("health_score")
-    .eq("agent_id", agentId)
-    .not("health_score", "is", null)
-    .gte("created_at", thirtyDaysAgo.toISOString())
-
-  // supabase-js RESOLVES a refusal. A refused read here must not be scored as
-  // "this agent has no conversation history" — that is worth 30 points.
-  if (convHealthError) {
-    console.error("[multi-persona] conversation health read refused — compliance risk score is incomplete:", convHealthError.message)
-  }
-
-  const violationScore = Math.max(0, 100 - (violations?.length || 0) * 10)
-  const contentScore = Math.max(
-    0,
-    100 - (unapprovedContent?.length || 0) * 5
-  )
-  // health_score is 0..1 (live CHECK) — scaled to the 0-100 this file scores in.
-  // An agent with NO analysed conversations has no reading, and a missing
-  // measurement must not be scored as a perfect one: the neutral 50 says
-  // "unmeasured" rather than awarding the full 30 points to someone we have
-  // never looked at, which is what the old constant did.
-  const UNMEASURED_CONVERSATION_HEALTH = 50
-  const healthScores = (conversationsData ?? [])
-    .map((r: any) => (typeof r.health_score === "number" ? r.health_score * 100 : null))
+  const violationsCount = (flagsRes.data ?? []).length
+  const unapprovedContentCount = (contentRes.data ?? []).length
+  const violationScore = Math.max(0, 100 - violationsCount * 10)
+  const contentScore = Math.max(0, 100 - unapprovedContentCount * 5)
+  const healthScores = convRes.error ? [] : ((convRes.data ?? []) as Array<{ health_score: unknown }>)
+    .map((r) => (typeof r.health_score === "number" ? r.health_score * 100 : null))
     .filter((n): n is number => n != null)
-  const avgThemFirst =
-    healthScores.length > 0
-      ? Math.max(0, Math.min(100, healthScores.reduce((a, b) => a + b, 0) / healthScores.length))
-      : UNMEASURED_CONVERSATION_HEALTH
+  const commScore = healthScores.length > 0
+    ? Math.round(Math.max(0, Math.min(100, healthScores.reduce((a, b) => a + b, 0) / healthScores.length)))
+    : null
 
-  const overallScore = (
-    violationScore * 0.4 +
-    contentScore * 0.3 +
-    avgThemFirst * 0.3
-  ).toFixed(0)
+  // Weights 0.4 / 0.3 / 0.3; an unmeasured part is left out and the measured weights are rescaled to sum to 1.
+  const parts: Array<[number, number]> = [[violationScore, 0.4], [contentScore, 0.3]]
+  if (commScore !== null) parts.push([commScore, 0.3])
+  const weight = parts.reduce((a, [, w]) => a + w, 0)
+  const overallScore = Math.round(parts.reduce((a, [v, w]) => a + v * w, 0) / weight)
 
   return {
-    overallScore: Number(overallScore),
+    ok: true,
+    overallScore,
     violationScore,
     contentScore,
-    avgThemFirst: Math.round(avgThemFirst),
-    violationsCount: violations?.length || 0,
-    unapprovedContentCount: unapprovedContent?.length || 0,
-    riskLevel:
-      Number(overallScore) >= 80
-        ? "low"
-        : Number(overallScore) >= 60
-        ? "medium"
-        : "high",
+    commScore,
+    commMeasuredCount: healthScores.length,
+    violationsCount,
+    unapprovedContentCount,
+    riskLevel: overallScore >= 80 ? "low" : overallScore >= 60 ? "medium" : "high",
   }
+}
+
+// ============================================
+// COORDINATOR PROFILE SETUP REQUEST
+// ============================================
+
+/**
+ * "ASK AN ADMIN TO SET ME UP" — the next step on the coordinator home's missing-profile card (wave 159 round QZ, lane FI).
+ *
+ * A transaction coordinator whose coordinator profile does not exist landed on a card with nothing to do: its only button
+ * went back to the dashboard it was already on, and it never said who could fix it. The fix is an admin's (the coordinator
+ * roster, Settings → Team → Transaction Coordinators), so the coordinator's one action is to TELL them, through the tenant's
+ * existing admin channel — lib/notifications/brokerage-admins.ts notifyBrokerageAdmins, the door the TC pool already uses
+ * when a deal is held for want of a coordinator — never a second recipient list.
+ *
+ * A public endpoint (CLAUDE.md §4): the tenant, the person and the role come from the SESSION and it takes no argument. It
+ * refuses anyone who is not a coordinator, anyone who already holds an active profile in this tenant (asked through the ONE
+ * coordinator crossing, lib/auth/agent-work-oversight.ts), and any read it cannot make (fail closed). A second click while
+ * the first notice is still unread sends nothing new.
+ */
+export async function requestCoordinatorProfileSetup(): Promise<
+  { ok: true; notified: number; alreadyAsked: boolean } | { ok: false; error: string }
+> {
+  const auth = await requireCaller()
+  if (!auth.ok) return { ok: false, error: "Sign in again to send this request." }
+  if (auth.userType !== "tc") return { ok: false, error: "Only a transaction coordinator can ask for a coordinator profile." }
+  const brokerageId = auth.brokerageId
+  const svc = createServiceClient()
+
+  const { resolveCoordinatorRecordIdsForUser } = await import("@/lib/auth/agent-work-oversight")
+  const held = await resolveCoordinatorRecordIdsForUser(svc, brokerageId, auth.userId)
+  if (!held.ok) return { ok: false, error: "We couldn't check your coordinator profile, so nothing was sent. Try again." }
+  if (held.coordinatorIds.length > 0) return { ok: false, error: "Your coordinator profile already exists — reload the page to open your workspace." }
+
+  const REQUEST_TYPE = "coordinator_profile_setup_requested"
+  const { data: open, error: openErr } = await svc
+    .from("notifications")
+    .select("id")
+    .eq("brokerage_id", brokerageId)
+    .eq("type", REQUEST_TYPE)
+    .eq("entity_id", auth.userId)
+    .eq("is_read", false)
+    .limit(1)
+  if (openErr) return { ok: false, error: "We couldn't check for an earlier request, so nothing was sent. Try again." }
+  if (Array.isArray(open) && open.length > 0) return { ok: true, notified: 0, alreadyAsked: true }
+
+  const { data: me, error: meErr } = await svc
+    .from("users")
+    .select("first_name, last_name, email")
+    .eq("id", auth.userId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (meErr) return { ok: false, error: "We couldn't read your account, so nothing was sent. Try again." }
+  const who = [me?.first_name, me?.last_name].filter(Boolean).join(" ").trim() || me?.email || "A transaction coordinator"
+
+  // WHAT THE ADMIN MUST DO (wave 159 QZ). The crossing above answers ACTIVE rows only, by design (an inactive row never crosses to a
+  // person). This read asks the other question — does this person hold a DEACTIVATED profile here? — so the notice says "reactivate"
+  // rather than sending the admin to add a second profile for someone the roster already lists. Tenant- and person-pinned; a refused
+  // read sends nothing (fail closed).
+  const { data: roster, error: rosterErr } = await svc
+    .from("transaction_coordinators")
+    .select("id, is_active")
+    .eq("brokerage_id", brokerageId)
+    .eq("user_id", auth.userId)
+    .limit(5)
+  if (rosterErr) return { ok: false, error: "We couldn't check the coordinator roster, so nothing was sent. Try again." }
+  const deactivated = ((roster ?? []) as Array<{ is_active: boolean | null }>).some((r) => r.is_active === false)
+  const fix = deactivated
+    ? `${who} is a transaction coordinator whose coordinator profile is deactivated, so their coordinator workspace can't open. Open Settings → Team → Transaction Coordinators and reactivate it (adding a second profile is not needed).`
+    : `${who} is a transaction coordinator but has no coordinator profile, so their coordinator workspace can't open. Open Settings → Team → Transaction Coordinators and add them.`
+
+  // EVIDENCE (CLAUDE.md §1 law 5): who asked, about whom, and how many admins were told — one receipt on the action ledger.
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
+  const sent = await withActionLedger<{ notified: number; refused?: string }>(
+    {
+      brokerageId,
+      action: "transaction.coordinator_profile.setup_requested",
+      actor: { type: "user", userId: auth.userId },
+      subject: { type: "user", id: auth.userId },
+      idempotencyKey: `coordinator_profile_setup:${brokerageId}:${auth.userId}:${globalThis.crypto.randomUUID()}`,
+      reasonCode: "HUMAN_REQUESTED",
+      riskClass: "LOW_RISK_WRITE",
+      detail: { profile_state: deactivated ? "deactivated" : "missing", accountable_manager: "deal_coordinator" },
+    },
+    async () => ({
+      notified: await notifyBrokerageAdmins(svc as never, brokerageId, {
+        type: REQUEST_TYPE,
+        title: deactivated ? `${who}'s coordinator profile is deactivated` : `${who} needs a coordinator profile`,
+        body: fix,
+        entityType: "user",
+        entityId: auth.userId,
+        priority: "high",
+      }),
+    }),
+    {
+      settle: (r) => (r.notified > 0 ? { status: "executed", outcome: "admins_notified" } : { status: "failed", outcome: "no_admin_notified", error: "no admin could be notified" }),
+      replay: (claim) => ({ notified: 0, refused: claim.kind === "refused" ? claim.error : "this request is already recorded" }),
+    },
+  )
+  if (sent.refused) return { ok: false, error: `The request could not be recorded (${sent.refused}), so nothing was sent. Try again.` }
+  if (sent.notified === 0) return { ok: false, error: "No admin could be notified. Ask your broker directly to set up your coordinator profile." }
+  return { ok: true, notified: sent.notified, alreadyAsked: false }
 }
 
 // ============================================
@@ -2036,23 +2179,61 @@ export async function submitVendorInvoice(params: {
       return { success: false, error: "Booking not found" }
     }
 
-    if (booking.brokerage_id !== auth.brokerageId) {
-      // Not the booking's brokerage — the only other legitimate submitter is the
-      // vendor being invoiced for.
-      // EXISTENCE, not identity: "does this caller hold ANY grant linking them to
-      // the booking's vendor?" (user_id, vendor_id) is not a unique key — the
-      // table is UNIQUE on (user_id, role) — so a caller holding two grants
-      // against the same vendor produced two rows, `.maybeSingle()` errored, and
-      // this money gate returned Forbidden to the vendor it was written to admit.
-      // Counting rows answers the question the gate is actually asking.
-      const { data: ras, error: raErr } = await supabase
-        .from("user_role_assignments")
-        .select("id")
-        .eq("user_id", auth.userId)
-        .eq("vendor_id", booking.vendor_id)
-      if (raErr || (ras?.length ?? 0) === 0) return { success: false, error: "Forbidden" }
+    // ── WHO MAY SUBMIT (wave 159, lane 159F1 — finding R3-01) ─────────────────────────────────────────────────────────────
+    // Before: the only check was "same tenant as the booking", and the vendor grant was asked only when the tenants DIFFERED — so
+    // any same-tenant seat (an agent, an ISA, a compliance officer, a contact seat, or ANOTHER vendor's seat, since vendor and
+    // contact users carry the tenant's brokerage_id) inserted a brokerage-billed 'submitted' invoice for any amount and rewrote the
+    // booking's cost. Now exactly two submitters, decided BEFORE either write:
+    //   (a) THE VENDOR THE BOOKING NAMES — a seat holding a grant on booking.vendor_id (lib/kernel/portal-auth.ts
+    //       requireVendorActor, the ONE vendor linkage). EXISTENCE, not identity: "does this caller hold ANY grant linking them to
+    //       the booking's vendor?" (user_id, vendor_id) is not a unique key — the table is UNIQUE on (user_id, role) — so a caller
+    //       holding two grants against the same vendor must still be admitted; the resolver counts rows rather than .maybeSingle().
+    //       Whatever the tenant: the vendor bills the brokerage that booked it.
+    //   (b) BROKERAGE STAFF ON THE VENDOR'S BEHALF — a seat of the booking's own tenant on the commerce tier
+    //       (TENANT_COMMERCE_ADMIN_USER_TYPES, via isTenantCommerceAdmin) whose reach holds the vendor's SPONSORING office (lane
+    //       159A1's rule, lib/vendors/vendor-scope.ts assertVendorSponsorReach). The row is then marked as STAFF-ENTERED (who, when)
+    //       and is never stored as the vendor's own submission ('draft', not 'submitted').
+    // Everyone else is refused in words, and neither write happens.
+    let submitter: { kind: "vendor" } | { kind: "staff"; reachBasis: string } | null = null
+    try {
+      const { requireVendorActor } = await import("@/lib/kernel/portal-auth")
+      await requireVendorActor(booking.vendor_id)
+      submitter = { kind: "vendor" }
+    } catch {
+      submitter = null // not this booking's vendor (or the grant could not be verified) — fail closed for this arm
     }
+    if (!submitter && booking.brokerage_id === auth.brokerageId) {
+      const { isTenantCommerceAdmin } = await import("@/lib/auth/resolve-user-role")
+      if (isTenantCommerceAdmin({ user_type: auth.userType })) {
+        const { assertVendorSponsorReach } = await import("@/lib/vendors/vendor-scope")
+        const reach = await assertVendorSponsorReach(supabase, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, booking.vendor_id)
+        if (!reach.ok) {
+          return { success: false, error: reach.unreadable ? `${reach.error} Nothing was invoiced.` : reach.sponsorOffice
+            ? "This vendor is sponsored by an office outside your assignment — its invoices are entered by the vendor, that office's broker, or the tenant owner or finance."
+            : "This vendor's sponsoring office is not recorded — its invoices are entered by the vendor or by the tenant owner or finance." }
+        }
+        submitter = { kind: "staff", reachBasis: reach.tenantWide ? "tenant-wide books seat" : "the vendor's sponsoring office" }
+      }
+    }
+    if (!submitter) {
+      return { success: false, error: "Only the vendor this booking is with, or the brokerage's owner, finance or the vendor's sponsoring office broker, can submit its invoice." }
+    }
+    const staffEntry = submitter.kind === "staff" ? { entered_by_user_id: auth.userId, entered_at: new Date().toISOString() } : null
 
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    let invoiceId: string | null = null
+    let refusal: string | null = null
+    await withActionLedger<{ ok: boolean }>(
+      {
+        brokerageId: booking.brokerage_id,
+        action: submitter.kind === "staff" ? "vendor.invoice.enter_for_vendor" : "vendor.invoice.submit",
+        actor: { type: "user", userId: auth.userId },
+        subject: { type: "vendor_booking", id: params.bookingId },
+        reasonCode: "HUMAN_REQUESTED",
+        riskClass: "FINANCIAL",
+        detail: { submitter: submitter.kind, vendor_id: booking.vendor_id, ...(submitter.kind === "staff" ? { reach: submitter.reachBasis, ...staffEntry } : {}) },
+      },
+      async () => {
     const { data: invoice, error } = await supabase
       .from("vendor_invoices")
       .insert({
@@ -2064,24 +2245,48 @@ export async function submitVendorInvoice(params: {
         invoice_number: params.invoiceNumber,
         invoice_date: params.invoiceDate,
         due_date: params.dueDate,
-        line_items: [{ description: "Services rendered", quantity: 1, unitPrice: params.amount, amount: params.amount }],
+        line_items: [{ description: "Services rendered", quantity: 1, unitPrice: params.amount, amount: params.amount, ...(staffEntry ? { entered_by_staff: staffEntry } : {}) }],
         subtotal: params.amount,
         total_amount: params.amount,
-        status: "submitted",
-        notes: params.notes ?? null,
+        // A staff entry is the brokerage's record of the vendor's bill, never the vendor's own submission (lane 159F1, R3-01).
+        status: staffEntry ? "draft" : "submitted",
+        notes: staffEntry
+          ? `[Entered by brokerage staff on the vendor's behalf (user ${staffEntry.entered_by_user_id}, ${staffEntry.entered_at}) — not submitted by the vendor.]${params.notes ? ` ${params.notes}` : ""}`
+          : (params.notes ?? null),
       })
       .select("id")
       .single()
 
-    if (error) throw error
+    if (error || !invoice) { refusal = `The invoice could not be recorded: ${error?.message ?? "no row came back"}`; return { ok: false } }
+    invoiceId = (invoice as { id: string }).id
+    return { ok: true }
+      },
+      { settle: (x) => (x.ok ? { status: "executed", outcome: "invoice_recorded" } : { status: "failed", outcome: "refused", error: refusal }),
+        // The ledger did not run the insert: say WHY (a refused, in-flight, replayed or unknown claim), never a bare "not recorded".
+        replay: (claim) => {
+          refusal = claim.kind === "refused" ? `The invoice was not recorded: ${claim.error}`
+            : claim.kind === "in_flight" ? "This invoice is already being recorded — check the booking in a moment before submitting again."
+            : claim.kind === "replay" ? "This invoice was already submitted for this booking."
+            : "An earlier submission of this invoice has no known outcome — check the booking before submitting again."
+          return { ok: false }
+        } },
+      { client: supabase as never },
+    )
+    if (!invoiceId) return { success: false, error: refusal ?? "The invoice was not recorded." }
 
-    // Also update the booking cost for backwards-compatible UIs
-    await sentinelWrite(supabase, supabase
+    // Also update the booking cost for backwards-compatible UIs. Pinned to the booking's tenant and COUNTED (CLAUDE.md §3): a mirror
+    // that matched nothing is reported beside the landed invoice, never swallowed.
+    const { data: mirrored, error: mirrorErr } = await supabase
       .from("vendor_bookings")
       .update({ cost: params.amount })
-      .eq("id", params.bookingId), { table: "vendor_bookings", flow: "vendor_booking_cost_mirror", brokerageId: booking.brokerage_id, reason: "booking.cost mirrors the landed vendor_invoices row for older UIs; the invoice is the record" })
+      .eq("id", params.bookingId)
+      .eq("brokerage_id", booking.brokerage_id)
+      .select("id")
+    if (mirrorErr || (mirrored ?? []).length !== 1) {
+      return { success: true, invoiceId, error: `The invoice was recorded, but the booking's cost was not updated${mirrorErr ? ` (${mirrorErr.message})` : " (the booking no longer matched)"}.` }
+    }
 
-    return { success: true, invoiceId: invoice.id }
+    return { success: true, invoiceId }
   } catch (error) {
     console.error("[Multi-persona] Submit invoice error:", error)
     return { success: false, error: String(error) }

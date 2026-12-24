@@ -45,7 +45,9 @@ export async function syncContactToFollowUpBoss(contact: CrmContactInput, apiKey
       lastName: contact.lastName,
       emails: contact.email ? [{ value: contact.email, type: "work" }] : [],
       phones: contact.phone ? [{ value: contact.phone, type: "mobile" }] : [],
-      source: contact.source ?? "VIP RE OS",
+      // WAVE 159 (159I, OC-27): the lead source the TENANT's own CRM shows is the tenant's label — lib/crm/sync.ts passes the
+      // brokerage's own name when the caller named none. Never the platform's name (a retired "VIP RE OS" fell back here).
+      source: contact.source,
       tags: contact.tags ?? [],
     },
     shape: { connector: "followupboss", fields: [{ canonical: "id", aliases: ["personId", "contactId"], required: true }] },

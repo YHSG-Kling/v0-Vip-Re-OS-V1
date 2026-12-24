@@ -100,6 +100,11 @@ export const PUBLIC_ROUTES = [
   // classifyProxyPath answers public first and the alias prefix would
   // otherwise 307 every share link to /login.
   '/documents/shared',
+  // Token-gated own-plan offer landing (app/own-plan/[token] — wave 159 round QZ, lane QM2). The person it serves is a departing
+  // agent whose seat is switched off: they cannot sign in, so a session check here would bounce the one door they have. The signed,
+  // expiring link bound to their user id and offer id is the gate (lib/kernel/sponsor-conversion.ts verifySponsorOfferLink); the
+  // page reads the offer and nothing of the tenant.
+  '/own-plan',
   '/login',
   '/signup',
   '/auth/callback',
@@ -169,6 +174,28 @@ export const PUBLIC_ROUTES = [
   '/llms.txt',
   '/robots.txt',
   '/sitemap.xml',
+  // ── THE VISITOR'S PAGES, named (wave 159 round QZ, gate QZ01 — the public tenant website was captured landing on
+  // /login at every width). Each of these was 'open' here, so the proxy let it through — and then AppShell, which knew
+  // nothing of this list, pushed every signed-out visitor to /login. Each page authorises itself on its own row or
+  // token and reads no session (checked one by one, 2026-12-16); naming them public changes nothing at the proxy
+  // ('public' and 'open' both pass through) and lets the shell ask the ONE list (isVisitorPagePath below).
+  '/site', // the tenant website (app/site/[slug]) — also where a custom domain is rewritten to
+  '/team', // the team website (app/team/[slug])
+  '/p', // the agent's public profile (app/p/[agentSlug]) — '/p' matches /p/<slug> only, never /past-clients
+  '/blog', // the hosted blog article (app/blog/[slug])
+  '/recruiting', // the recruiting landing (app/recruiting/[brokerageSlug])
+  '/lm', // the lead-magnet landing (app/lm/[slug])
+  '/embed', // the embeddable player and blog, loaded in a stranger's iframe (app/embed)
+  '/widget', // the embeddable chat widget, loaded in a stranger's iframe (app/widget)
+  '/buyer-intake', // the token link a buyer opens (app/buyer-intake/[token])
+  '/search/join', // the buyer's collaborator view (app/search/join)
+  '/unsubscribe', // the unsubscribe page a message links to — it must never ask a recipient to sign in
+  '/privacy/request', // the privacy request and notice page every consent box links to
+  '/legal', // the copyright and licensing notice
+  '/trust', // the trust and security page
+  '/pricing',
+  '/get-started',
+  '/demo', // the public demo booking page
 ];
 
 export const PROTECTED_ROUTES = [
@@ -266,6 +293,21 @@ const PUBLIC_LISTING_DETAIL_PATH = /^\/listings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f
 export function publicRouteMatches(pathname: string, route: string): boolean {
   if (pathname === route) return true
   return pathname.startsWith(route.endsWith('/') ? route : `${route}/`)
+}
+
+/**
+ * THE VISITOR'S PAGE — the shell's question (wave 159 round QZ, gate QZ01). A page in PUBLIC_ROUTES is one a person reads
+ * without an account: AppShell (app/components/layout/app-shell.tsx) renders it WITHOUT the staff shell and never sends a
+ * signed-out visitor to /login. Before this the shell kept its own seven-entry bypass list and pushed every other
+ * signed-out visitor to /login — the home-value funnel, the listing landing, the forms, the video landing, the showing
+ * feedback page, the vendor invitation, the own-plan offer, and every page named in the block above. It also rendered a
+ * spinner on the server for them, so a crawler read an empty storefront.
+ * /listings/<uuid> is NOT a visitor page here: it is public to a signed-out visitor but is also the staff listing page,
+ * so the shell keeps its frame for a signed-in seat (classifyProxyPath still answers 'public' for it).
+ */
+export function isVisitorPagePath(pathname: string): boolean {
+  if (pathname === '/api' || pathname.startsWith('/api/')) return false
+  return PUBLIC_ROUTES.some((route) => publicRouteMatches(pathname, route))
 }
 
 /**

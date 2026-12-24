@@ -5,8 +5,8 @@
 
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
-import { listOnboardingSteps } from "@/lib/kernel"
-import type { OnboardingStepRow } from "@/lib/kernel"
+import { listOnboardingSteps } from "@/lib/kernel/agent-onboarding"
+import type { OnboardingStepRow } from "@/lib/kernel/agent-onboarding"
 import { OnboardingStepsClient } from "./OnboardingStepsClient"
 
 // TRUE ADMIN GATE (operational: onboarding) — repointed to the ONE tenant

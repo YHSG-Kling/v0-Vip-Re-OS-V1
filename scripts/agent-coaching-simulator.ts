@@ -90,8 +90,22 @@ async function main() {
     }))
     check("weak stats → multiple leaks surface", b.leaks.length >= 4, JSON.stringify(b.leaks.length))
     check("weak stats → a focus is produced", b.focusThisWeek.length > 0)
-    check("weak stats → focus targets the no-show leak (most expensive first)", /no-show/i.test(b.focusThisWeek), b.focusThisWeek)
+    // WAVE 159 round Z (lane ZD3, P14): the focus is no longer a fixed order of leaks (that gave every agent the same focus);
+    // it is the leak ranked first for THIS agent by severity (lib/kernel/agent-coaching.ts composeCoachingBrief) — how far past
+    // its own line, discounted for a small sample. Larry's no-show rate rests on 4 appointments, so his cold book (8 contacts)
+    // leads; the RULE asserted is "the focus is the most severe leak", and the no-show case below proves an expensive leak with
+    // an adequate sample still leads.
+    const top = b.ranked?.[0]
+    check("weak stats → focus targets the MOST SEVERE leak for this agent (the first ranked, no leak ranked above it)",
+      !!top && b.focusKey === top.key && b.focusThisWeek === top.focus && (b.ranked ?? []).every((r) => r.severity <= top.severity), JSON.stringify({ focus: b.focusThisWeek, ranked: (b.ranked ?? []).map((r) => [r.key, Number(r.severity.toFixed(2))]) }))
+    check("weak stats → the small no-show sample is said beside the leak, not hidden", (b.ranked ?? []).find((r) => r.key === "no_shows")?.evidence.some((e) => /Small sample \(4\)/.test(e)) === true, JSON.stringify((b.ranked ?? []).find((r) => r.key === "no_shows")))
     check("weak stats → not flagged thin (it has real signal)", b.notEnoughData === false)
+    const full = composeCoachingBrief(stats({
+      name: "Leaky Larry, a full quarter", closings: 0,
+      tours: 5, offers: 0, appointments: 20, noShows: 10, activeDeals: 2, avgHealthScore: 40,
+      lessonsAssigned: 4, lessonsCompleted: 1, educationCompletionPct: 25, staleContacts: 8,
+    }))
+    check("weak stats, adequate sample → the expensive no-show leak (50% of 20) leads the focus", full.focusKey === "no_shows" && /no-show/i.test(full.focusThisWeek), full.focusThisWeek)
   }
 
   // ── THIN data → honest "not enough data", NO fabricated criticism. ──

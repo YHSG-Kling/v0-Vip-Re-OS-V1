@@ -1,4 +1,5 @@
--- ── WRITTEN, NOT APPLIED — the integrator applies it (CLAUDE.md §3: files are not the database) ──
+-- ── APPLIED LIVE 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt), ledger 20261216170304 m739_drop_retired_skill_listing_indexes, behind a precondition that the three replacement indexes (uq_extension_listings_global_version, uq_extension_listings_tenant_version, idx_extension_listings_kind_status) were live — a wave 137 file (lane 137D), applied and stamped by the integrator in wave 159 round QZ under the owner's written authorization of 2026-12-15 after the independent review (round QZ sqrs/REVIEW-independent.md: APPLY); BEFORE/AFTER readback is kept outside git (round QZ evidence 12-policy-residue-applied.md) ──
+-- (line 1 until 2026-12-16 was the lane's staged header, which said the integrator applies it — CLAUDE.md §3: files are not the database)
 --
 -- m739 — retire the three m727 indexes that m738 (the ONE extension lifecycle, wave 137 lane 137D) re-keyed by
 -- extension_kind. m738's replacements are LIVE (uq_extension_listings_global_version /

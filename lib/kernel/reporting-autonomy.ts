@@ -42,9 +42,25 @@ async function resolveScope(
   svc: Svc,
   ctx: ReportingActorContext,
 ): Promise<{ tier: EgressScopeKind; agentIds: string[] | null; agentUserIds: string[] | null }> {
+  // WAVE 159 (lane 159A4): THE ROLE IS NOT THE REACH. A user typed `broker` or `admin` attached to office 1 of a tenant with
+  // two active offices got the BROKERAGE tier by user_type alone — every office's videos, drafts, attributed dollars and
+  // response times. Those seats now ask the ONE list scope (lib/auth/agent-work-oversight.ts): tenant-wide → the brokerage
+  // tier; an office admin → the agents of the offices they oversee (Q33: "owner tenant-wide, broker per location").
+  // Unreadable → refused (the generators turn the throw into an honest failure, never a tenant-wide report).
+  if (ctx.userType === "broker" || ctx.userType === "admin") {
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!listed.ok) throw new Error(listed.error)
+    if (listed.scope.kind === "tenant") return { tier: "brokerage", agentIds: null, agentUserIds: null }
+    const narrowTier: EgressScopeKind = listed.scope.kind === "offices" ? "location" : listed.scope.kind === "teams" ? "team" : "agent"
+    return {
+      tier: narrowTier,
+      agentIds: narrowReportAgentIds(narrowTier, ctx.agentId, listed.scope.agentIds),
+      agentUserIds: narrowTier === "agent" ? [ctx.userId] : listed.scope.userIds,
+    }
+  }
   const tier: EgressScopeKind =
-    ctx.userType === "broker" || ctx.userType === "admin" ? "brokerage"
-    : ctx.teamId ? "team"
+    ctx.teamId ? "team"
     : ctx.locationId ? "location"
     : "agent"
   let memberAgentIds: string[] = []

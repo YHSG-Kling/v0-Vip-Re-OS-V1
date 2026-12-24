@@ -173,3 +173,70 @@ export function scopeBrokerageId(scope: TenantScope): string | null {
 export function describeTenantScope(scope: TenantScope): string {
   return scope.kind === "tenant" ? `Brokerage ${scope.brokerageId}` : `Platform — all brokerages (${scope.reason})`
 }
+
+// ── A ROW'S OWN TENANT — ONE TENANT'S ROW, OR THE PLATFORM'S OWN ROW ──────────
+// Wave 159 (159G). Some tables hold rows of two owners: a tenant's (brokerage_id
+// set) and the PLATFORM'S OWN (brokerage_id IS NULL). content_topic_sources and
+// content_topic_bank are examples: the platform's Reddit / Apify sources and the
+// topics they file are shared by design. A write to such a row is pinned to the
+// row's OWN owner. It used to be written
+//
+//     owner ? q.eq("brokerage_id", owner) : q.is("brokerage_id", null)
+//
+// which is the falsy fallthrough this module exists to end. An empty string or
+// a column that was never read (undefined) fell into the platform arm and touched
+// the PLATFORM'S rows.
+//
+// This is NOT platformScope(). platformScope means "every tenant" and adds no
+// predicate. A platform-OWNED row is one owner among the others, and it is pinned
+// with `brokerage_id IS NULL`. The branch is NAMED, it carries a reason, and it is
+// taken only for SQL NULL itself (what PostgREST returns for the column). Every
+// other value that is not a non-blank string REFUSES: "", whitespace, undefined
+// and non-strings.
+
+/** The owner of one row: a tenant, or the platform itself (brokerage_id IS NULL). There is no third. */
+export type RowOwnerScope =
+  | { readonly kind: "tenant"; readonly brokerageId: string }
+  | { readonly kind: "platform_owned"; readonly reason: string }
+
+/**
+ * The owner of a row, read from the row's own brokerage_id column value.
+ *   · a non-blank string → that tenant (through tenantScope, which refuses a blank);
+ *   · exactly null       → the platform's own row (the NAMED branch; the reason is required);
+ *   · anything else      → TenantScopeRefusal ("", whitespace, undefined — a column never read — or a non-string).
+ */
+export function rowOwnerScope(rowBrokerageId: unknown, where: string, platformOwnedReason: string): RowOwnerScope {
+  if (rowBrokerageId === null) {
+    const r = platformOwnedReason.trim()
+    if (!r) throw new TenantScopeRefusal(where, "a platform-owned row (brokerage_id IS NULL) must state why the platform owns it")
+    return { kind: "platform_owned", reason: r }
+  }
+  if (typeof rowBrokerageId !== "string") {
+    throw new TenantScopeRefusal(
+      where,
+      `the row's brokerage_id is ${rowBrokerageId === undefined ? "missing (the column was not read)" : `a ${typeof rowBrokerageId}`} — neither a tenant nor the platform's own row. Refusing rather than touching another owner's rows.`,
+    )
+  }
+  const scope = tenantScope(rowBrokerageId, where) // refuses "" and whitespace
+  if (scope.kind !== "tenant") throw new TenantScopeRefusal(where, "tenantScope returned a non-tenant scope")
+  return scope
+}
+
+/** The brokerage id a row-owner scope stamps (for an insert or a log): the tenant's id, or null for the platform's own row. */
+export function rowOwnerBrokerageId(scope: RowOwnerScope): string | null {
+  return scope.kind === "tenant" ? scope.brokerageId : null
+}
+
+/** Narrow, structural: the sliver of a PostgREST builder a row-owner predicate needs. */
+interface OwnerFilterable extends EqFilterable {
+  is(column: string, value: null): this
+}
+
+/**
+ * Pin a query to ONE row owner. A tenant goes through applyTenantScope (`= id`). The platform's own rows are pinned with
+ * `IS NULL`, and that is a predicate, never an absent one. No branch of this function widens to every tenant.
+ */
+export function applyRowOwnerScope<Q extends OwnerFilterable>(query: Q, scope: RowOwnerScope, column = "brokerage_id"): Q {
+  if (scope.kind === "platform_owned") return query.is(column, null)
+  return applyTenantScope(query, scope, column)
+}

@@ -33,7 +33,7 @@
  */
 
 import type { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js"
-import { resolveBatchDataToken } from "@/lib/external/batchdata-tokens"
+import { platformBatchDataKey, type BatchDataKeyUse } from "@/lib/external/batchdata-tokens"
 
 /** Standard MCP tool-call response envelope. */
 export interface BatchDataMcpResult<T = unknown> {
@@ -57,8 +57,7 @@ let cachedClient: McpClient | null = null
 let cachedKey: string | null = null
 let connecting: Promise<McpClient | null> | null = null
 
-async function getClient(): Promise<McpClient | null> {
-  const token = resolveBatchDataToken("mcp")
+async function getClient(token: string | null): Promise<McpClient | null> {
   if (!token) return null // unconfigured — caller falls back to REST, never a fabricated connection
   const url = process.env[MCP_URL_ENV] || DEFAULT_MCP_URL
   const key = `${url}::${token}`
@@ -70,7 +69,7 @@ async function getClient(): Promise<McpClient | null> {
     try {
       const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
       const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
-      const client = new Client({ name: "vip-re-os", version: "1.0.0" }, { capabilities: {} })
+      const client = new Client({ name: "platform-mcp-client", version: "1.0.0" }, { capabilities: {} })
       const transport = new StreamableHTTPClientTransport(new URL(url), {
         requestInit: { headers: { Authorization: `Bearer ${token}` } },
       })
@@ -108,7 +107,10 @@ export async function callBatchDataMcp<T = unknown>(
   tool: string,
   args: Record<string, unknown> = {},
 ): Promise<BatchDataMcpResult<T>> {
-  const client = await getClient()
+  // WAVE 157 (157K, D04): the platform MCP token is released only by the one rule, for what THIS tool buys (batchDataMcpToolUse).
+  const platform = await platformBatchDataKey("mcp", batchDataMcpToolUse(tool))
+  if (platform.refusal) return { ok: false, status: null, data: null, error: platform.refusal }
+  const client = await getClient(platform.token)
   if (!client) {
     return { ok: false, status: null, data: null, error: "BatchData MCP not configured", unconfigured: true }
   }
@@ -159,7 +161,7 @@ export async function listBatchDataMcpTools(): Promise<{
   unconfigured: boolean
   error: string | null
 }> {
-  const client = await getClient()
+  const client = await getClient((await platformBatchDataKey("mcp", "account_read")).token) // wave 157 (157K): listing tools is free
   if (!client) return { ok: false, tools: [], unconfigured: true, error: "BatchData MCP not configured" }
   try {
     const result = await client.listTools()
@@ -329,4 +331,19 @@ export async function verifyPhone(phoneTenDigits: string): Promise<VerifyPhoneRe
   const reachable = r.ok ? readMcpFlag(r.data, ["reachable", "is_valid", "isValid", "valid", "result"]) : null
   const lineType = r.ok && r.data && typeof r.data === "object" ? ((r.data as Record<string, any>).line_type ?? (r.data as Record<string, any>).lineType ?? null) : null
   return { ok: r.ok, reachable, lineType, unconfigured: !!r.unconfigured, error: r.error }
+}
+
+/**
+ * WAVE 157 (lane 157K, D04) — WHAT each MCP tool buys, for the one rule (lib/ai-isa/property-lookup-rail.ts decidePlatformProviderUse).
+ * UNIQUE to BatchData: the DNC / TCPA / line-type scrub and the investor buy-box (list building). REDUNDANT: skip traces (Versium),
+ * property lookups / searches / comparables / geocoding (RentCast, Versium). An unlisted tool is treated as a property lookup
+ * (redundant) — a dormant account is never asked for something an active provider may serve.
+ */
+export function batchDataMcpToolUse(tool: string): BatchDataKeyUse {
+  if (tool === "check_dnc_status" || tool === "check_tcpa_status" || tool === "verify_phone") return "dnc_tcpa"
+  if (tool.startsWith("investor_buybox")) return "motivated_seller_list"
+  if (tool === "skip_trace_property") return "owner_contact"
+  if (tool === "reverse_skip_trace") return "reverse_contact"
+  if (tool.startsWith("comparable_property")) return "property_valuation"
+  return "property_facts"
 }

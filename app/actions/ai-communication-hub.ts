@@ -13,7 +13,7 @@ import { handleError } from "@/lib/errors"
 import { revalidatePath } from "next/cache"
 import { dispatchEmail, dispatchSms } from "@/lib/providers/dispatch"
 import { checkSuppression } from "@/lib/kernel/compliance/check-suppression"
-import { requireCallerWithAgent as requireCaller } from "@/lib/auth/require-caller"
+import { requireCallerWithAgent as requireCaller, requireStaffCallerWithAgent } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_communication_hub")
@@ -61,7 +61,7 @@ export async function sendMessage(params: {
   attachmentUrls?: string[]
 }) {
   try {
-    const auth = await requireCaller()
+    const auth = await requireStaffCallerWithAgent()
     if (!auth.ok) return { success: false, error: auth.error }
     if (!auth.agentId) return { success: false, error: "Caller is not an agent" }
 
@@ -101,7 +101,9 @@ export async function sendMessage(params: {
         direction:        "outbound",
         body:             params.body,
         subject:          params.subject ?? null,
-        status:           "sent",
+        // Wave 159 lane F5 (R2D-P2d): a row says "sent" only once the provider said so. An outbound email/SMS lands as
+        // "sending" and is settled below from the dispatch result; an in-app message has no provider and is sent on insert.
+        status:           params.channel === "in_app" ? "sent" : "sending",
         attachment_urls:  params.attachmentUrls ?? [],
         created_at:       now,
         updated_at:       now,
@@ -110,6 +112,20 @@ export async function sendMessage(params: {
       .single()
 
     if (msgError) throw msgError
+
+    // Settle the row's status from what the provider actually did — tenant-pinned, selected and counted (§3).
+    const settleMessage = async (status: "sent" | "failed"): Promise<string | null> => {
+      if (params.channel === "in_app") return null
+      const { data: settled, error: settleError } = await svc
+        .from("messages")
+        .update({ status, updated_at: new Date().toISOString() })
+        .eq("id", message.id)
+        .eq("brokerage_id", auth.brokerageId)
+        .select("id")
+      if (settleError) return `The message's status could not be recorded: ${settleError.message}`
+      if ((settled ?? []).length !== 1) return "The message's status could not be recorded — its row was not found in your brokerage."
+      return null
+    }
 
     // Step 2: UPDATE conversations — bump last_message_at + message_count
     // Read current count first (RPC not required — simple read-increment-write)
@@ -165,6 +181,8 @@ export async function sendMessage(params: {
           // `leads`, miss, and skip evaluateOutboundCompliance.
           contactId:      params.contactId,
         })
+      } else {
+        dispatchResult = { success: false, providerKey: "none", error: "This contact has no email address on file, so nothing was sent." }
       }
     } else if (params.channel === "sms") {
       const { data: contact } = await supabase
@@ -174,11 +192,15 @@ export async function sendMessage(params: {
         .maybeSingle()
 
       if (!contact?.phone) {
+        await settleMessage("failed")
         return { success: false, error: "Contact has no phone number on file." }
       }
 
       // ── TCPA hard gate: contacts must have explicit opt-in before SMS dispatch ──
-      if (!contact.tcpa_consent) {
+      // Wave 159 (159E1, G159-14 follow-up — addendum §J): the flag alone authorizes nothing — the evidence-backed answer (the
+      // decision the ONE TCPA gate enforces, read on the service client for the contact's own tenant) must say yes. Fails closed.
+      if (!contact.tcpa_consent || !(await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced((await import("@/lib/supabase/service")).createServiceClient() as any, { brokerageId: contact.brokerage_id, contactId: params.contactId, channel: "sms", phone: contact.phone }))) {
+        await settleMessage("failed")
         return {
           success: false,
           error: "TCPA: This contact has not opted in to SMS. Obtain written consent before sending.",
@@ -194,6 +216,7 @@ export async function sendMessage(params: {
         phone: contact.phone,
       })
       if (suppression.suppressed) {
+        await settleMessage("failed")
         return { success: false, error: `SMS suppressed: ${suppression.reason}`, suppressed: true }
       }
 
@@ -205,10 +228,12 @@ export async function sendMessage(params: {
 
       dispatchResult = await dispatchSms({
         brokerageId: agent?.brokerage_id ?? contact.brokerage_id ?? "",
+        userId:      auth.userId, // the presser's own line (TR2b)
         agentId:     callerAgentId,
         to:          contact.phone,
         message:     params.body,
         systemSource: "inbox",
+        channelPurpose: "conversation", // D11 (157R.1): a person-composed inbox message
         contactId:   params.contactId,
       })
     }
@@ -240,8 +265,13 @@ export async function sendMessage(params: {
       }
     })()
 
+    const settleError = await settleMessage(dispatchResult.success ? "sent" : "failed")
     revalidatePath("/dashboard/communications/inbox")
-    return { success: true, message }
+    if (!dispatchResult.success) {
+      return { success: false, error: dispatchResult.error || "The message could not be sent.", message: { ...message, status: "failed" } }
+    }
+    if (settleError) return { success: false, error: `The message went out, but ${settleError}`, message }
+    return { success: true, message: { ...message, status: params.channel === "in_app" ? message.status : "sent" } }
   } catch (error) {
     return handleError(error, "sendMessage")
   }
@@ -296,18 +326,57 @@ export async function getConversations(params: {
         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       )
       const preview = sorted[0]?.body ?? null
-      return { ...c, last_message_preview: preview, messages: undefined }
+      return { ...c, last_message_preview: preview, has_inbound: msgs.some((m) => m?.direction === "inbound"), messages: undefined }
     })
+
+    // WAVE 159 round Z (lane ZD3, punch list P7) — ONE INBOX, AND WHETHER EACH THREAD WAS ACTUALLY ANSWERED. The obligation the
+    // inbound path opens for every message that arrives (lib/communications/inbound-record.ts → manager_completions, kind
+    // inbound_response, context.conversation_id) is read for THESE threads only, in the session tenant, through the session client
+    // (its RLS is has_brokerage_access). Each thread carries ONE outcome and the owning manager's explanation; a refused read
+    // marks every thread "not checked" — never "answered".
+    const ids = mapped.map((c: any) => String(c.id))
+    const { inboxThreadOutcome, humanWords } = await import("@/lib/kernel/completion-tracking")
+    let completionRows: import("@/lib/kernel/completion-tracking").InboxCompletionRow[] | null = null
+    let completionError: string | null = null
+    if (ids.length > 0) {
+      const { data: rows, error: cErr } = await supabase
+        .from("manager_completions")
+        .select("id, subject_type, subject_id, status, stage, due_at, detection, owner_manager, what, evidence, context, closed_at, created_at, attempts")
+        .eq("brokerage_id", auth.brokerageId)
+        .eq("kind", "inbound_response")
+        .in("context->>conversation_id", ids)
+        .order("created_at", { ascending: false })
+        .limit(500)
+      if (cErr) completionError = cErr.message
+      else completionRows = (rows ?? []) as import("@/lib/kernel/completion-tracking").InboxCompletionRow[]
+    }
+    const { MANAGERS } = await import("@/lib/kernel/manager-registry")
+    const ownerLabel = (k: string | null) => (k && (MANAGERS as Record<string, { label: string } | undefined>)[k]?.label) || (k ? humanWords(k) : "the owning manager")
+    const now = new Date()
+    const withOutcome = mapped.map((c: any) => ({
+      ...c,
+      outcome: inboxThreadOutcome({
+        conversationId: String(c.id), hasInbound: !!c.has_inbound, readError: completionError,
+        rows: completionRows ? completionRows.filter((r) => String(r.context?.conversation_id ?? "") === String(c.id)) : null,
+        ownerLabel, now,
+      }),
+    }))
 
     return {
       success: true,
-      conversations: mapped,
-      total: mapped.length,
+      conversations: withOutcome,
+      total: withOutcome.length,
     }
   } catch (error) {
     return handleError(error, "getConversations")
   }
 }
+
+// ── P7 helpers MOVED (lane ZD3 phase 2) — TOMBSTONE ───────────────────────────────────────────────────────────────────────────
+// inboxThreadOutcome, its row and outcome types, humanWords, whenText and OPEN_STAGE_LABEL left this file for
+// lib/kernel/completion-tracking.ts (§9 "THE THREAD OUTCOME", function inboxThreadOutcome): the lead threads of the one inbox
+// (lib/kernel/communications.ts loadUniversalInbox) are judged by the same rule, and a "use server" file cannot export a plain
+// function. getConversations above reads it through a lazy import (no new static edge on this file).
 
 // Get all messages in a conversation thread
 export async function getMessageThread(conversationId: string) {
@@ -361,7 +430,7 @@ export async function getMessageThread(conversationId: string) {
             contact_id: convo.contact_id,
             type: "voice",
             direction: c.direction ?? "inbound",
-            sender_type: "ai_assistant",
+            sender_type: "ai",
             subject: "Call transcript",
             body,
             content: body,
@@ -428,7 +497,7 @@ export async function analyzeMessageSentiment(params: {
 }) {
   try {
     // Auth gate — burns paid AI inference
-    const auth = await requireCaller()
+    const auth = await requireStaffCallerWithAgent()
     if (!auth.ok) return { success: false, error: auth.error }
 
     const { object: analysis } = await generateObject({
@@ -468,7 +537,7 @@ export async function generateSmartResponse(params: {
   includeNextSteps?: boolean
 }) {
   // Auth gate — paid AI inference + contact PII access
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error }
   // NOT `?? auth.userId` (m360) — brand_voice_profile and messages are both
   // agents-class, so the substitution read an empty voice profile and an empty
@@ -597,7 +666,7 @@ export async function analyzeConversationHealth(params: {
   contactId: string
   agentId?: string  // ignored — derived from session
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error, health: null }
 
   const supabase = await createClient()
@@ -681,7 +750,7 @@ export async function prioritizeInbox(params: {
   agentId?: string  // ignored — derived from session
   limit?: number
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error, prioritizedMessages: [] }
   if (!auth.agentId) return { success: true, prioritizedMessages: [], message: "Caller is not an agent" }
   const effAgentId = auth.agentId
@@ -754,7 +823,7 @@ export async function generateCommunicationSummary(params: {
   agentId?: string  // ignored — derived from session
   timeframe?: "week" | "month" | "all"
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error }
   return ledgered(auth, { action: "communication.summary.generate", subject: { type: "contact", id: params.contactId }, riskClass: "LOW_RISK_WRITE", detail: { timeframe: params.timeframe ?? null } }, async () => {
 

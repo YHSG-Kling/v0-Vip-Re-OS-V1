@@ -63,6 +63,7 @@ import {
 import { finishForVideo } from "./finish-spec"
 import { cutsForComposition, type RenderCut } from "./render-cut"
 import { geometryFor } from "../remotion/composition-geometry"
+import type { OnCameraPresenter } from "./media-variant-contract"
 
 export const CUSTOM_VIDEO_ARCHETYPES = [
   "talking_head_message",
@@ -182,6 +183,11 @@ export interface CustomVideoBrief {
   goal: string
   /** Who carries it. */
   host: HostKind
+  /** WHO is on camera when the host is "avatar" (wave 159 round QZ, lane VT — owner: "most videos will be done using ai with
+   *  stock faces and voices or twin avatar"): the agent's twin (the default) or an AI stock presenter. The host says THAT a
+   *  presenter is on camera; this says who. One vocabulary with the Video Studio (media-variant-contract.ts
+   *  STUDIO_PRESENTER_MODES). Ignored for any other host. */
+  presenter?: OnCameraPresenter | null
   /** A wished length in seconds — clamped INTO the derived purpose band, never outside it. */
   lengthWishSeconds?: number | null
   /** The assets on hand — what the archetype needs is checked against these. */
@@ -295,6 +301,9 @@ export interface CustomVideoPlan {
   archetype: CustomVideoArchetype
   purpose: VideoPurpose
   host: HostKind
+  /** Lane VT: who is on camera — "twin" or "ai_stock" for an avatar host, null for any other. Stamped on the staged row
+   *  (video_metadata.presenter) and read by the render worker (app/api/cron/director-reel-render). */
+  presenter: OnCameraPresenter | null
   compositionId: string
   /** The purpose's band, with the wished length clamped inside it. */
   band: PurposeDurationRule & { targetSeconds: number; clampedFrom: number | null }
@@ -326,7 +335,8 @@ export function clampLengthWish(rule: PurposeDurationRule, wish: number | null |
 }
 
 function briefKey(brief: CustomVideoBrief, archetype: CustomVideoArchetype): string {
-  const raw = `${archetype}|${brief.host}|${brief.goal.trim().toLowerCase()}|${brief.audience.trim().toLowerCase()}|${brief.listingId ?? ""}`
+  // Lane VT: a stock-presented brief is a different video from the same brief on the twin (the twin's key is unchanged).
+  const raw = `${archetype}|${brief.host}|${brief.goal.trim().toLowerCase()}|${brief.audience.trim().toLowerCase()}|${brief.listingId ?? ""}${brief.host === "avatar" && brief.presenter === "ai_stock" ? "|ai_stock" : ""}`
   let h = 0
   for (let i = 0; i < raw.length; i++) h = (h * 31 + raw.charCodeAt(i)) >>> 0
   return `custom:${archetype}:${h.toString(16)}`
@@ -342,6 +352,7 @@ function briefKey(brief: CustomVideoBrief, archetype: CustomVideoArchetype): str
 export function planCustomVideo(brief: CustomVideoBrief, opts: { overrides?: readonly BodyVisualRuleOverride[] | null } = {}): CustomVideoPlanResult {
   if (!brief || typeof brief.goal !== "string" || brief.goal.trim().length < 3) return { ok: false, reason: "describe the video: the goal is empty" }
   if (!["voiceover", "avatar", "silent"].includes(brief.host)) return { ok: false, reason: `host must be voiceover, avatar or silent (got ${String(brief.host)})` }
+  if (brief.presenter != null && brief.presenter !== "twin" && brief.presenter !== "ai_stock") return { ok: false, reason: `presenter must be twin or ai_stock (got ${String(brief.presenter)})` }
   const cls = classifyCustomVideoBrief(brief)
   if (!cls.ok) return { ok: false, reason: `no archetype: ${cls.reason}` }
   const spec = CUSTOM_ARCHETYPE_REGISTRY[cls.archetype]
@@ -353,14 +364,15 @@ export function planCustomVideo(brief: CustomVideoBrief, opts: { overrides?: rea
   const rule = resolvePurposeRule(purpose, opts.overrides ?? null)
   const clamp = clampLengthWish(durationRule, brief.lengthWishSeconds)
   const cuts = brief.listingId ? cutsForComposition(compositionId) : ["ads" as RenderCut]
+  const presenter: OnCameraPresenter | null = brief.host === "avatar" ? (brief.presenter === "ai_stock" ? "ai_stock" : "twin") : null
   return {
     ok: true,
     plan: {
-      archetype: cls.archetype, purpose, host: brief.host, compositionId,
+      archetype: cls.archetype, purpose, host: brief.host, presenter, compositionId,
       band: { ...durationRule, ...clamp },
       rule, videoType: spec.videoType, cuts,
       content: brief.content ?? {},
-      reason: `${cls.reason}; purpose ${purpose} (${durationRule.minSeconds}-${durationRule.maxSeconds} s, target ${clamp.targetSeconds} s${clamp.clampedFrom ? `, wish ${clamp.clampedFrom} s clamped` : ""}); composition ${compositionId} (${finishForVideo(compositionId).presenter} presenter)`,
+      reason: `${cls.reason}; purpose ${purpose} (${durationRule.minSeconds}-${durationRule.maxSeconds} s, target ${clamp.targetSeconds} s${clamp.clampedFrom ? `, wish ${clamp.clampedFrom} s clamped` : ""}); composition ${compositionId} (${finishForVideo(compositionId).presenter} presenter)${presenter === "ai_stock" ? "; on camera: an AI stock presenter, disclosed as AI" : ""}`,
       key: briefKey(brief, cls.archetype),
     },
   }

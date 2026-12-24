@@ -4,7 +4,8 @@ import { isValidUUID } from "@/lib/validations"
 import { DEADLINE_STATUSES, isDeadlineStatus } from "@/lib/transactions/coordination-status"
 import * as TransactionService from "@/lib/application/transactions"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { isAdminOrBroker, isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { toCanonicalRole } from "@/lib/security/types"
 import { createContactManually } from "@/lib/kernel/crm"
 import { revalidatePath } from "next/cache"
 
@@ -47,27 +48,51 @@ export async function getTransactions(filters?: {
     return { success: false as const, error: "Invalid agent ID", data: [] as unknown[] }
   }
 
-  // agents.id — resolved from the session, never a users.id substituted with `??`.
-  let agentFilter: string | undefined
-  if (isAdminOrBroker({ user_type: ctx.userType })) {
-    // A broker/admin may narrow to one agent; the tenant filter below is what
-    // keeps that id inside their own brokerage.
-    agentFilter = requestedAgentId
-  } else {
-    if (!ctx.agentId) {
-      return { success: false as const, error: "Agent profile not found", data: [] as unknown[] }
-    }
-    agentFilter = ctx.agentId
+  // WAVE 159 ROUND QZ (lane QQ — directive §2/§4; CLAUDE.md §4 "Teams see only their own board"). This list admitted the whole
+  // tenant to every seat isAdminOrBroker names — a team lead read every team's deals (and narrowed to ANY agent of the tenant by
+  // id), an office broker every office's — and pinned a coordinator to an agents row they usually do not have ("Agent profile
+  // not found"), so a TC never saw the deals assigned to them. It now asks THE list scope (lib/auth/agent-work-oversight.ts
+  // resolveAgentWorkListScope — the same rule every deal door asks) and applies it on the service client AFTER that session gate:
+  // a team lead their led teams' agents' deals, an office broker their office, the tenant owner the tenant, an agent their own
+  // (any side — agentsOnDeal's three columns), a coordinator the deals ASSIGNED to them (OC-5 / R6 TC arm: never tenant-wide),
+  // and a person with both an agent seat and a coordinator row the union of the two (EV-SCOPE-07). A requested agent id only
+  // NARROWS, and only to an agent inside that scope. A scope that cannot be read refuses (fail closed).
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const svc = createServiceClient()
+  const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!listed.ok) return { success: false as const, error: listed.error, data: [] as unknown[] }
+  const scope = listed.scope
+  if (scope.kind === "none" || scope.kind === "lead_desk") {
+    // seatRefused: a ROLE answer, not a failed read — the page says the surface is not open to this seat instead of
+    // "we couldn't load your transactions" (FP2 residual: an ISA landed on the failure card).
+    return { success: false as const, error: "Your seat does not work on transactions.", data: [] as unknown[], seatRefused: true as const }
+  }
+  if (requestedAgentId && scope.kind !== "tenant" && !scope.agentIds.includes(requestedAgentId)) {
+    return { success: false as const, error: "That agent's deals are outside your team or office.", data: [] as unknown[] }
   }
 
-  // Use application service for now - kernel doesn't have direct list function
-  // TODO: Migrate to kernel when loadTransactionWorkspace is refactored for listing
-  return TransactionService.getTransactions({
-    status: filters?.status,
-    agent_id: agentFilter,
-    brokerage_id: ctx.brokerageId,
-  })
+  let query = applyAgentWorkListScope(
+    svc.from("transactions").select(`
+      *,
+      transaction_milestones(*),
+      transaction_participants(*),
+      transaction_deadlines(*)
+    `),
+    scope,
+    { agents: ["agent_id", "buyer_agent_id", "seller_agent_id"], record: "deal" },
+  )
+  if (filters?.status) query = query.eq("status", filters.status)
+  if (requestedAgentId) query = query.or(`agent_id.eq.${requestedAgentId},buyer_agent_id.eq.${requestedAgentId},seller_agent_id.eq.${requestedAgentId}`)
+  const { data, error } = await query.order("created_at", { ascending: false })
+  if (error) {
+    console.error("Error fetching transactions:", error)
+    return { success: false as const, error: "Your transactions could not be read right now. Try again in a moment.", data: [] as unknown[] }
+  }
+  return { success: true as const, data: (data ?? []) as any[], scopeKind: scope.kind } // scopeKind (QZ FP2, review C P2-3): which list the SESSION's seat was served — "assigned" for a coordinator
 }
+// TOMBSTONE (wave 159 round QZ, lane QQ): this door no longer delegates the read to lib/application/transactions.ts
+// getTransactions (a session-client read filtered by user type) — the scoped read above replaced it for this door.
 
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED getTransactionById → SURVIVOR app/dashboard/transactions/[id]/page.tsx:71 transactions · CALLED BY app/dashboard/transactions/[id]/page.tsx:71 transactions
 //   The deal page reads the deal (and each child table it shows) itself, tenant-checked. This door read a deal and eleven child
@@ -129,9 +154,10 @@ export async function createTransaction(transactionData: {
 }
 
 /**
- * @uncalledDoor case 3 (wave 155, lane 155R28) — owner question: wire "correct deal details" (property address, client name) on
- * the deal page header, or retire this door? Status, closing date, commission, contract date and the agent each have their own
- * governed door and are refused here.
+ * THE DEAL DETAIL EDITOR's door (wave 157, lane 157O.3 — owner D26: WIRED). Called by the deal page header
+ * (DealDetailsEditor, app/dashboard/transactions/[id]/transaction-detail-client.tsx — merged there from deal-details-editor.tsx, wave 157 lane 157P) to correct the deal's own descriptive details (property address,
+ * client name). Status, closing date, commission, contract date and the agent each have their own governed door and are refused
+ * here. Gate → receipt → timeline entry → the page re-reads the deal (the reader).
  */
 export async function updateTransaction(
   transactionId: string,
@@ -153,6 +179,9 @@ export async function updateTransaction(
     notes: string
     commissionPercentage: number
   }>,
+  /** WAVE 159 ROUND Y (lane Y6, G159-N13): a CORRECTION — the deal's updated_at the editor opened (the version) and why. Required
+   *  of a compliance officer on any deal, and of every seat once the deal is closed or ended; an open deal's ordinary edit sends none. */
+  correction?: { reason?: string | null; expectedVersion?: string | null },
 ) {
   if (!isValidUUID(transactionId)) return { success: false, error: "Invalid transaction ID" }
   // C23 + the closing-date model (wave 148, lane 148I — owner rulings 13 + 21). This public endpoint wrote `status` and
@@ -179,9 +208,115 @@ export async function updateTransaction(
   // change them; the write is counted (the service's `.single()` refuses zero rows) and leaves one receipt.
   const refusedFields = Object.keys(updates ?? {}).filter((k) => !DEAL_DETAIL_FIELDS.has(k))
   if (refusedFields.length > 0) return { success: false, error: `Only the deal's property address and client name are corrected here — not ${refusedFields.join(", ")}.` }
+  // NO BLANK PROPERTY FIELD (wave 157, lane 157O.3). The address was protected only on the page; a blank city, state or zip went
+  // straight through. The property's STATE decides the forms and the settlement roles (owner D03), so a blank or unrecognisable
+  // state is refused, and a recognised one is stored as its canonical two-letter code (lib/offers/regional-closing-costs.ts
+  // normalizeStateCode — the existing 50-state + DC reader; lane 157R.1's canonical-state reader was not on the integration
+  // branch at this merge). A zip must be a US ZIP or ZIP+4.
+  {
+    const u = updates as Record<string, unknown>
+    for (const [k, label] of [["property_address", "property address"], ["property_city", "city"], ["property_state", "state"], ["property_zip", "ZIP code"]] as const) {
+      if (k in u && (typeof u[k] !== "string" || !(u[k] as string).trim())) return { success: false, error: `The ${label} cannot be blank.` }
+    }
+    if ("property_state" in u) {
+      const { normalizeStateCode } = await import("@/lib/offers/regional-closing-costs")
+      const code = normalizeStateCode(u.property_state as string)
+      if (!code) return { success: false, error: `"${String(u.property_state).trim()}" is not a US state — enter its two-letter code (for example FL) or its name.` }
+      updates = { ...updates, property_state: code }
+    }
+    if ("property_zip" in u && !/^\d{5}(-\d{4})?$/.test((u.property_zip as string).trim())) return { success: false, error: "The ZIP code must be five digits (or ZIP+4)." }
+  }
+  // WAVE 159 ROUND Y (lane Y6, G159-N13 — addendum §2D: the compliance officer "reads, creates permitted corrective data, edits, saves
+  // … from intake through post-closing … under the correct tenant and brokerage jurisdiction"; "post-closing changes … append-only
+  // correction/addendum records with actor stamps"). Two gaps at 697aa7fc: (1) the officer was admitted by the desk but their save
+  // wrote on the caller's RLS client, whose UPDATE policy admits no compliance seat — the save matched no row and failed; (2) a CLOSED
+  // deal's record was overwritten like an open one: no reason, no version, no before/after kept. Now: the act-as write seam first
+  // (a read-only support session never writes); the compliance seat through the ONE compliance write (withComplianceWrite, act
+  // correct_deal_record — their CURRENT grant against the deal's office, a written reason, the version compared-and-set, only these
+  // five fields, one audit row, a refusal's included); every seat, on a closed or ended deal, a CORRECTION ENTRY (reason, version,
+  // before → after on the receipt and on the deal's history, which is appended to, never rewritten). Status, the closing date, the
+  // commission, the contract and the signed originals keep their own doors above and are refused here as before.
+  const { resolveWriteContext } = await import("@/lib/platform/acting-context")
+  const wc = await resolveWriteContext()
+  if (!wc.ok) return { success: false, error: wc.error }
+  if (!wc.brokerageId) return { success: false, error: "Your account is not linked to a brokerage yet." }
+  const fields = Object.keys(updates ?? {})
+  const after = dealDetailValues(updates as Record<string, unknown>)
+  const reason = String(correction?.reason ?? "").trim()
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  if (toCanonicalRole(String(wc.userType ?? "")) === "compliance_officer") {
+    const brokerageId = wc.brokerageId
+    // The deal desk FIRST, with the write seam's seat (lib/transactions/role-guard.ts requireDealDesk — the ONE "who may work this
+    // deal" decision; the officer is admitted only on a deal inside their CURRENT compliance grant, via compliance_review). Gate,
+    // then the service client. As in the stage machine's override (app/actions/transaction-stage-machine.ts): an officer refused
+    // ONLY for being outside that grant goes on to withComplianceWrite below, which asks the same placement, refuses it as
+    // outside_scope and leaves the audit row a refused compliance correction must leave (OC-4). Every other refusal stops here.
+    const { requireDealDesk } = await import("@/lib/transactions/role-guard")
+    const desk = await requireDealDesk(transactionId, { userId: wc.userId, userType: wc.userType, brokerageId, agentId: wc.agentId })
+    if (!desk.ok && desk.code !== "outside_office") return { success: false, error: desk.error }
+    const { data: row, error: rowErr } = await readDealRecord(svc, brokerageId, transactionId)
+    if (rowErr) return { success: false, error: "This deal could not be read right now — nothing was changed. Try again in a moment." }
+    const before = row ? pickDealDetails(row, fields) : null
+    const postClose = row ? isDealAfterClose(row) : false
+    const stamped = new Date().toISOString()
+    const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+    const fixed = await withComplianceWrite<DealCorrectionResult>(svc as never, { userId: wc.userId, brokerageId, userType: wc.userType }, {
+      act: "correct_deal_record", target: { kind: "deal", transactionId }, record: { table: "transactions", id: transactionId },
+      expectedVersion: correction?.expectedVersion, currentVersion: (row?.updated_at as string | null | undefined) ?? null, reason: reason || null, fields,
+      detail: { before, after, post_close: postClose, ...(wc.impersonatorUserId ? { impersonated_by: wc.impersonatorUserId } : {}) },
+    }, async ({ expectedVersion }) => {
+      const { data: moved, error: moveErr } = await svc.from("transactions").update({ ...after, updated_at: stamped })
+        .eq("id", transactionId).eq("brokerage_id", brokerageId).eq("updated_at", expectedVersion).select("id, updated_at")
+      if (moveErr) return { error: "The correction could not be saved right now — nothing was changed. Try again in a moment." }
+      return { rows: (moved ?? []).length, result: ((moved ?? [])[0] as Record<string, unknown> | undefined) ?? null }
+    })
+    if (!fixed.ok) return { success: false, error: fixed.error }
+    const history = await appendDealCorrection(svc, brokerageId, transactionId, { by: wc.actorUserId, seat: "compliance_officer", reason, before, after, postClose, impersonatedBy: wc.impersonatorUserId, basis: fixed.basis })
+    revalidatePath("/dashboard/transactions")
+    revalidatePath(`/dashboard/transactions/${transactionId}`)
+    return { success: true, data: fixed.result, receipt: { policy: "Compliance correction of a deal's record", grant: fixed.basis, reason, fields, postClose }, ...(history.ok ? {} : { warning: history.warning }) }
+  }
   const gate = await requireTransactionActor(transactionId)
   if (!gate.ok) return { success: false, error: gate.error }
   const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
+  // A CLOSED or ENDED deal (closed, funded, lost, archived — lib/enrichment/deal-vocabulary.ts TXN_STATUSES_AFTER / TXN_STAGES_AFTER):
+  // its record changes only as a correction entry. Read after the desk admitted the caller, pinned to the session tenant.
+  const { data: current, error: currentErr } = await readDealRecord(svc, gate.brokerageId, transactionId)
+  if (currentErr) return { success: false, error: "This deal could not be read right now — nothing was changed. Try again in a moment." }
+  if (!current) return { success: false, error: "Transaction not found in your brokerage" }
+  if (isDealAfterClose(current)) {
+    if (!reason) return { success: false, error: "This deal is closed, so its record changes only as a correction — say why in the reason box; it is kept on the deal's history. Nothing was changed." }
+    const expected = String(correction?.expectedVersion ?? "")
+    if (!expected) return { success: false, error: "The version you edited was not sent — reload the deal and make the change again. Nothing was changed." }
+    if (expected !== String(current.updated_at ?? "")) return { success: false, error: "The deal changed since you opened it — reload it and make the change again. Nothing was changed." }
+    const before = pickDealDetails(current, fields)
+    const stamped = new Date().toISOString()
+    return resultFamily(await ledgerSessionAction({
+      brokerageId: gate.brokerageId, action: "transaction.details.correct", actor: { type: "user", userId: gate.userId }, subject: { type: "transaction", id: transactionId },
+      riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", reasonDetail: reason.slice(0, 500), dependencies: [{ type: "transactions", id: transactionId, version: expected }],
+      detail: { fields, before, after, post_close: true, ...(wc.impersonatorUserId ? { impersonated_by: wc.impersonatorUserId } : {}) },
+    }, async () => {
+      // The act-as write seam's client (the caller's RLS client; the service client only under an active FULL support session).
+      const { data: moved, error: moveErr } = await wc.db.from("transactions").update({ ...after, updated_at: stamped })
+        .eq("id", transactionId).eq("brokerage_id", gate.brokerageId).eq("updated_at", expected).select("id, updated_at")
+      if (moveErr) return { success: false, error: "The correction could not be saved right now — nothing was changed. Try again in a moment." }
+      if ((moved ?? []).length !== 1) {
+        // Wave 159 round Y review (C11): zero rows is NOT always a concurrent change. On the caller's own client a seat with no
+        // UPDATE policy on this deal matches nothing too — and used to be told "the deal changed since you opened it". Re-read
+        // the version on the service client (tenant-pinned): still the version the caller opened → the write was REFUSED, not
+        // raced; a different version (or a deal now gone) → a real concurrent change. Permissions are not widened.
+        const reread = await readDealRecord(svc, gate.brokerageId, transactionId)
+        if (reread.error) return { success: false, error: "The correction was not saved, and the deal could not be re-read to say why — nothing was changed. Reload it and try again." }
+        if (reread.data && String(reread.data.updated_at ?? "") === expected) return { success: false, error: "The correction was not saved — your seat is not permitted to change this closed deal's record, so the write was refused. Nothing was changed; ask a brokerage admin or compliance officer to make the correction." }
+        return { success: false, error: "The deal changed since you opened it — reload it and make the change again. Nothing was changed." }
+      }
+      const history = await appendDealCorrection(svc, gate.brokerageId, transactionId, { by: wc.actorUserId, seat: String(gate.userType ?? ""), reason, before, after, postClose: true, impersonatedBy: wc.impersonatorUserId, basis: null })
+      revalidatePath("/dashboard/transactions")
+      revalidatePath(`/dashboard/transactions/${transactionId}`)
+      return { success: true, data: (moved ?? [])[0] ?? null, ...(history.ok ? {} : { warning: history.warning }) }
+    }))
+  }
   return resultFamily(await ledgerSessionAction({ brokerageId: gate.brokerageId, action: "transaction.details.update", actor: { type: "user", userId: gate.userId }, subject: { type: "transaction", id: transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { fields: Object.keys(updates ?? {}) } }, async () => {
   return TransactionService.updateTransaction(transactionId, updates)
   }))
@@ -189,6 +324,50 @@ export async function updateTransaction(
 
 /** The deal's own descriptive fields — the only ones updateTransaction may correct (live columns, scripts/schema-snapshot.ts). */
 const DEAL_DETAIL_FIELDS: ReadonlySet<string> = new Set(["property_address", "property_city", "property_state", "property_zip", "client_name"])
+
+// ── WAVE 159 ROUND Y (lane Y6, G159-N13) — the correction path's private helpers (not exported: never endpoints) ──────────────────
+type DealRecord = { id: string; status: string | null; stage: string | null; updated_at: string | null } & Record<string, unknown>
+/** The corrected row the compliance door hands back. A named alias, not an inline `Record<…> | null`, so the action-evidence census
+ *  (scripts/action-evidence-census.ts libCalls: one level of type argument) sees the write as inside withComplianceWrite's callback. */
+type DealCorrectionResult = Record<string, unknown> | null
+const DEAL_RECORD_COLUMNS = "id, status, stage, updated_at, property_address, property_city, property_state, property_zip, client_name"
+async function readDealRecord(svc: any, brokerageId: string, transactionId: string): Promise<{ data: DealRecord | null; error: { message?: string } | null }> {
+  const { data, error } = await svc.from("transactions").select(DEAL_RECORD_COLUMNS).eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle()
+  return { data: (data as DealRecord | null) ?? null, error: error ?? null }
+}
+/** Closed or ended — the one AFTER vocabulary (lib/enrichment/deal-vocabulary.ts: a terminal status is decisive, or a terminal stage). */
+function isDealAfterClose(row: { status?: string | null; stage?: string | null }): boolean {
+  const status = String(row.status ?? "").trim().toLowerCase()
+  const stage = String(row.stage ?? "").trim().toUpperCase()
+  return ["closed", "funded", "lost", "archived"].includes(status) || ["CLOSED", "LOST"].includes(stage)
+}
+function pickDealDetails(row: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(fields.filter((f) => DEAL_DETAIL_FIELDS.has(f)).map((f) => [f, row[f] ?? null]))
+}
+/** The values written — trimmed (the ZIP was proved five digits or ZIP+4 above; the state is already its two-letter code). */
+function dealDetailValues(updates: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(updates ?? {}).filter(([k]) => DEAL_DETAIL_FIELDS.has(k)).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]))
+}
+/**
+ * APPEND the correction to the deal's history (transaction_timeline — inserted, never updated; OWNER SQL m1400 makes a correction
+ * line refuse an UPDATE, and a DELETE while its deal exists). Who (the accountable human — the staff member under a support session, and the seat they acted in), why, before → after,
+ * whether the deal was closed, and the grant that placed a compliance officer. The receipt on the action ledger carries the same
+ * before → after, so a lost history line never loses the evidence; it is reported to the caller, never swallowed.
+ */
+async function appendDealCorrection(svc: any, brokerageId: string, transactionId: string, c: {
+  by: string; seat: string; reason: string; before: Record<string, unknown> | null; after: Record<string, unknown>; postClose: boolean; impersonatedBy: string | null; basis: string | null
+}): Promise<{ ok: true } | { ok: false; warning: string }> {
+  const { error } = await svc.from("transaction_timeline").insert({
+    transaction_id: transactionId, brokerage_id: brokerageId, activity_type: "transaction_corrected", performed_by: c.by,
+    description: c.postClose ? "Closed deal record corrected (correction entry)" : "Deal record corrected",
+    metadata: { correction: true, reason: c.reason, before: c.before, after: c.after, post_close: c.postClose, seat: c.seat, ...(c.impersonatedBy ? { impersonated_by: c.impersonatedBy } : {}), ...(c.basis ? { grant_basis: c.basis } : {}) },
+  })
+  if (error) {
+    console.error(`[updateTransaction] the correction of deal ${transactionId} was saved and receipted, but its history line was not added: ${String(error.message ?? error)}`)
+    return { ok: false, warning: "The correction was saved and kept on the deal's audit trail, but its line on the deal's history could not be added right now." }
+  }
+  return { ok: true }
+}
 
 // ============================================
 // MILESTONES
@@ -199,8 +378,9 @@ const DEAL_DETAIL_FIELDS: ReadonlySet<string> = new Set(["property_address", "pr
 // was retired below with a tombstone naming the survivor the product calls TODAY (case 1: a duplicate, merged onto first; case 2:
 // the functionality lives elsewhere). Seven with no survivor were KEPT and gated (marked "@uncalledDoor"); lane 155R30 then BUILT
 // the missing UI half (§1 case 2 "build") for five of them on the deal page — addTitleEscrow, updateTitleEscrow,
-// updateParticipant, removeParticipant, updateDeadline — whose marks are gone because they are called now. Two stay marked:
-// updateTransaction (the deal header has no edit affordance) and generateCostBreakdown (model-authored money). The format of
+// updateParticipant, removeParticipant, updateDeadline — whose marks are gone because they are called now. The last two marked
+// doors were settled by the owner's wave-157 rulings (lane 157O.3): updateTransaction is WIRED to the deal header (D26), and the
+// model-authored generateCostBreakdown is RETIRED onto the deterministic estimate (D25 — tombstone below). The format of
 // every line below is held by scripts/wave155-uncalled-deal-doors-guard.ts (the survivor file must still carry the symbol it names).
 //
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED generateMilestones → SURVIVOR lib/application/transactions.ts:354 generateMilestones · CALLED BY lib/application/transactions.ts:262 generateMilestones
@@ -250,8 +430,8 @@ export async function setMilestoneClientVisibility(
  * client. Anyone holding a transaction id could close it (firing commission and
  * lifetime-touch writes), reopen it by claiming role "broker", or send the client
  * a portal update. The tenant now comes from the session; the transaction must
- * be in it; and the caller must be on the DEAL DESK (decideDealDesk: admins and the
- * coordinator for any deal of the tenant, an agent or team lead for their own / led team's). `requireFinance` narrows to the
+ * be in it; and the caller must be on the DEAL DESK (decideDealDesk: admins within their offices, the coordinator on a deal
+ * ASSIGNED to them (OC-5), an agent or team lead for their own / led team's). `requireFinance` narrows to the
  * brokerage's books tier (isBrokerageFinanceAdmin) for reopening a closed deal.
  * Fail closed: an unreadable transaction refuses. Not exported (a "use server"
  * export would itself be a public endpoint).
@@ -270,6 +450,13 @@ async function requireTransactionActor(
   const { decideDealDesk } = await import("@/lib/transactions/role-guard")
   const desk = await decideDealDesk({ userId: ctx.userId, role: ctx.userType ?? "", brokerageId: ctx.brokerageId, transactionId })
   if (!desk.allowed) return { ok: false, error: desk.reason }
+  // OC-5 (owner, wave 159 resume): the coordinator works only the deals explicitly ASSIGNED to them — the ONE assignment
+  // resolver decides (lib/auth/agent-work-oversight.ts assertAssignedWork), never "any deal of the tenant". Fail closed.
+  if (toCanonicalRole(String(ctx.userType ?? "")) === "tc") {
+    const [{ assertAssignedWork }, { createServiceClient }] = await Promise.all([import("@/lib/auth/agent-work-oversight"), import("@/lib/supabase/service")])
+    const assigned = await assertAssignedWork(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { kind: "deal", id: transactionId })
+    if (!assigned.ok) return { ok: false, error: assigned.error }
+  }
   // The brokerage's books tier, on top of the desk: reopening a closed deal is finance's (named subtraction of the roster).
   if (opts.requireFinance && !isBrokerageFinanceAdmin({ user_type: ctx.userType })) {
     return { ok: false, error: "Only the brokerage's broker or admin can do this." }
@@ -382,7 +569,9 @@ export async function closeTransaction(params: {
   brokerageId: string
   agentId: string
   reason?: string
-}): Promise<{ success: boolean; error?: string }> {
+}): Promise<{ success: boolean; error?: string; data?: { commission: { label: string; findings: string[]; frozen: boolean; listedForFinanceReview: boolean; message: string } | null } }> {
+  // WAVE 159 · ROUND Z · LANE ZA2 (P6 / Z20 / RA12, the Y3 cross-lane item): the declared result now carries what the close already
+  // returned — the commission verdict in words and the close-result message (never an amount) — so the close button can say it.
   if (!isValidUUID(params.transactionId)) return { success: false, error: "Invalid transaction ID" }
   // brokerageId / agentId are IGNORED on input — the session supplies both (see requireTransactionActor).
   const gate = await requireTransactionActor(params.transactionId)
@@ -489,6 +678,7 @@ export async function requestCommissionTermChangeAction(input: import("@/lib/com
 
 /** A finance administrator approves or denies a requested change (approval moves the term and re-runs the waterfall). */
 export async function decideCommissionTermChangeAction(input: { adjustmentId: string; decision: "approved" | "denied"; note?: string | null }) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false as const, error: machine } } // a machine never approves (MN2 P2-3)
   if (!isValidUUID(String(input?.adjustmentId ?? ""))) return { success: false as const, error: "That change id is not valid." }
   const { resolveSessionActor } = await import("@/lib/agreements/session-actor")
   const s = await resolveSessionActor()
@@ -553,16 +743,30 @@ export async function emitClientFriendlyUpdate(params: {
   if (!gate.ok) return { success: false, error: gate.error }
   // The recipient must be a contact of the SAME tenant — a body-supplied contact id
   // from another brokerage would otherwise receive this brokerage's client update.
+  // WAVE 159 (lane A2): and a client of THIS deal. The desk above gates the deal (office-aware); a tenant-only contact pin let
+  // a seat with reach over deal X address the update about deal X to any contact of the tenant — another office's client
+  // included. Both callers pass the deal's own contact (transaction.contact_id); the deal's buyer / seller contacts are the
+  // other parties a client update may reach. The update is attributed to the deal's agent, not to a body-supplied agent id.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: deal, error: dealErr } = await svc
+    .from("transactions").select("id, agent_id, contact_id, buyer_contact_id, seller_contact_id")
+    .eq("id", params.transactionId).eq("brokerage_id", gate.brokerageId).maybeSingle()
+  if (dealErr) return { success: false, error: `Could not read the deal: ${dealErr.message}` }
+  if (!deal) return { success: false, error: "Transaction not found in your brokerage" }
+  const dealContacts = [deal.contact_id, deal.buyer_contact_id, deal.seller_contact_id].filter((x): x is string => typeof x === "string" && x.length > 0)
+  if (!dealContacts.includes(params.contactId)) {
+    return { success: false, error: "A client update goes to this deal's own client. That contact is not on this deal." }
+  }
   {
-    const { createServiceClient } = await import("@/lib/supabase/service")
-    const { data: c, error: cErr } = await createServiceClient()
+    const { data: c, error: cErr } = await svc
       .from("contacts").select("id").eq("id", params.contactId).eq("brokerage_id", gate.brokerageId).maybeSingle()
     if (cErr) return { success: false, error: `Could not verify the contact: ${cErr.message}` }
     if (!c) return { success: false, error: "Contact not found" }
   }
 
   const { emitClientFriendlyUpdateCommand } = await import("@/lib/kernel/transactions")
-  return emitClientFriendlyUpdateCommand({ ...params, brokerageId: gate.brokerageId })
+  return emitClientFriendlyUpdateCommand({ ...params, agentId: (deal.agent_id as string | null) ?? params.agentId, brokerageId: gate.brokerageId })
 }
 
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED updateChecklistItem → SURVIVOR app/actions/ai-closing-workflow.ts:275 completeChecklistItem · CALLED BY app/crm/components/closing-workflow-tab.tsx:204 completeChecklistItem
@@ -732,11 +936,11 @@ const TITLE_ESCROW_FIELDS: ReadonlySet<string> = new Set([
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 1) RETIRED scheduleInspection → SURVIVOR app/actions/transaction-inspections.ts:41 scheduleInspectionAction · CALLED BY app/dashboard/transactions/[id]/transaction-detail-client.tsx:1231 scheduleInspectionAction
 //   The same insert (it calls the same service writer) with every field of this twin, plus the tenant gate, the
 //   INSPECTION_ORDERED portal fan-out and the quote approval. Nothing to merge.
-// TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED updateInspection → SURVIVOR app/actions/transaction-inspections.ts:199 markInspectionCompleteAction · CALLED BY app/dashboard/transactions/[id]/transaction-detail-client.tsx:1314 markInspectionCompleteAction
+// TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED updateInspection → SURVIVOR app/actions/transaction-inspections.ts:200 markInspectionCompleteAction · CALLED BY app/dashboard/transactions/[id]/transaction-detail-client.tsx:1314 markInspectionCompleteAction
 //   The inspection's verbs live on the deal page: complete (markInspectionCompleteAction) and the report
 //   (uploadInspectionReportAction, transaction-inspections.ts:276 ← transaction-detail-client.tsx:1341). This free patch named
 //   `report_received`, which is not a column (PGRST204 refuses the whole update) — "report received" is a status value.
-// TOMBSTONE (wave 155, lane 155R28 — §1 case 1) RETIRED completeInspection → SURVIVOR app/actions/transaction-inspections.ts:199 markInspectionCompleteAction · CALLED BY app/dashboard/transactions/[id]/transaction-detail-client.tsx:1314 markInspectionCompleteAction
+// TOMBSTONE (wave 155, lane 155R28 — §1 case 1) RETIRED completeInspection → SURVIVOR app/actions/transaction-inspections.ts:200 markInspectionCompleteAction · CALLED BY app/dashboard/transactions/[id]/transaction-detail-client.tsx:1314 markInspectionCompleteAction
 //   MERGED FIRST: `issuesFound` (the survivor now takes it and writes issues_found). The report URL is the survivor's sibling
 //   uploadInspectionReportAction; both emit the portal fan-out this twin's service path emitted (and INSPECTION_COMPLETED too).
 
@@ -911,26 +1115,17 @@ export async function respondToRepairRequest(
 //   A deal's milestones come from the ONE catalog, seeded at creation. This door had a model invent milestones and target dates and
 //   wrote them as client-visible rows (CLAUDE.md §1 LAW 4: AI does not bypass the business rules).
 
-/**
- * @uncalledDoor case 3 (wave 155, lane 155R28) — owner question: wire "estimate closing costs" on the deal page (its reader, the
- * "Closing Cost Estimate" card, and ClosingCostActualInput already stand on cost_breakdown_tracking, and this is the ONLY writer of
- * those rows) or retire it? Note for the decision: the estimate is MODEL-AUTHORED money; a deterministic estimator would be the
- * honest survivor. Its prompt no longer names an invented "6%" commission (lane 155R30): the model is handed the deal's recorded
- * rate (transactions.commission_percentage) or told it is not on file (lib/application/transactions.ts generateCostBreakdown).
- * Made safe: the session gate on the deal (requireTransactionActor) runs BEFORE the model is reached; the lines that actually
- * landed are COUNTED (zero saved is a refusal, not "done"); one receipt.
- */
-export async function generateCostBreakdown(transactionId: string) {
-  if (!isValidUUID(transactionId)) return { success: false }
-  const gate = await requireTransactionActor(transactionId)
-  if (!gate.ok) return { success: false, error: gate.error }
-  const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
-  return resultFamily(await ledgerSessionAction({ brokerageId: gate.brokerageId, action: "transaction.cost_breakdown.generate", actor: { type: "user", userId: gate.userId }, subject: { type: "transaction", id: transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
-  const r = await TransactionService.generateCostBreakdown(transactionId)
-  if (r.success && "written" in r && r.written === 0) return { success: false, error: "No closing-cost estimate line was saved." }
-  return r
-  }))
-}
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, owner D25 merge-before-retire; D02 "never fabricate rates"):
+// generateCostBreakdown(transactionId) lived here — the uncalled, MODEL-AUTHORED closing-cost estimate (a prompt returning JSON
+// amounts) and the only writer of cost_breakdown_tracking. SURVIVOR: app/actions/transactions/closing-cost-estimate.ts:41
+// saveClosingCostEstimateAction — the same rows (cost_category <side>_closing, party, status 'estimated') computed by the ONE
+// deterministic engine (lib/calculators/engine.ts runCalculator "closing_cost_estimate") from the deal's recorded price or a
+// labeled scenario price and the person's own quoted figures; CALLED BY ClosingCostEstimateForm in app/dashboard/transactions/[id]/transaction-detail-client.tsx
+// (on the deal page's "Closing Cost Estimate" card, whose reader and actual-entry door are unchanged). MERGED FIRST: the deal-desk
+// gate before any write, the tenant on every row, counted lines (zero saved is a refusal), one receipt
+// (transaction.closing_cost_estimate.save). NOT merged, deliberately: the model call and every amount it invented; the seller-side
+// commission line (the commission is the governed term — lib/commission/commission-term-change.ts — and the seller net sheet,
+// app/actions/cma-presentation/net-sheet-calculator.ts, already prices it deterministically from the listing agreement).
 
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED generateStatusUpdate → SURVIVOR app/actions/ai-transaction-coordinator.ts:640 draftTransactionCommunication · CALLED BY app/dashboard/transactions/[id]/ai-coordinator-panel.tsx:231 draftTransactionCommunication
 //   A drafted client update is a DRAFT the agent reviews (there); sending one is emitClientFriendlyUpdate above (consent, channel,

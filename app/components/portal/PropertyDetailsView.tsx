@@ -32,6 +32,8 @@ import {
   Building,
   } from "lucide-react"
 import { requestShowing, saveProperty } from "@/app/actions/smart-insights"
+// ONE verb for asking to see a home across the buyer portal (wave 159 round QZ, lane FE).
+import { SHOWING_REQUEST_VERB } from "@/app/components/features/portal/portal-facts"
 
 interface PropertyDetailsViewProps {
   contactId: string
@@ -326,12 +328,12 @@ export function PropertyDetailsView({
               <DialogTrigger asChild>
                 <Button className="w-full" size="lg">
                   <CalendarIcon className="w-5 h-5 mr-2" />
-                  Schedule a Tour
+                  {SHOWING_REQUEST_VERB}
                 </Button>
               </DialogTrigger>
               <DialogContent>
                 <DialogHeader>
-                  <DialogTitle>Schedule a Showing</DialogTitle>
+                  <DialogTitle>{SHOWING_REQUEST_VERB}</DialogTitle>
                   <DialogDescription>
                     Pick your preferred date and we'll confirm the appointment.
                   </DialogDescription>
@@ -357,7 +359,7 @@ export function PropertyDetailsView({
                     onClick={handleScheduleShowing}
                     disabled={isPending || !selectedDate}
                   >
-                    {isPending ? "Submitting..." : "Request Showing"}
+                    {isPending ? "Submitting..." : SHOWING_REQUEST_VERB}
                   </Button>
                 </div>
               </DialogContent>

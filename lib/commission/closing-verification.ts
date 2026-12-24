@@ -237,6 +237,27 @@ export function mayAttestClosing(actor: Pick<AgreementActor, "agentId" | "userId
 }
 
 /**
+ * WAVE 159 (lane 159A1, row 80 — left to this lane by 159A2's ledger, "CROSS-LANE (A1)"): THE ROSTER IS NOT A REACH.
+ * mayAttestClosing admits "the tenant's staff roster" on ANY deal, so a team lead answered — and read the five layers of agreed
+ * terms and money for — another team's deal, and an office broker another office's. The roster still decides WHO may be asked;
+ * the deal desk (lib/transactions/role-guard.ts decideDealDesk: office- and team-aware through the one reach rule; the
+ * coordinator and the compliance officer tenant-wide) now decides WHICH deals. The deal's own agent (any side) and its
+ * coordinator pass first, as in app/actions/transactions/closing-proof.ts staffReachOnDeal. A blind read refuses (fail closed).
+ */
+export async function closingStaffReach(
+  actor: Pick<AgreementActor, "agentId" | "userId" | "userType" | "brokerageId">,
+  transactionId: string,
+  deal: { agentIds: Array<string | null | undefined>; coordinatorUserId: string | null },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!mayAttestClosing(actor, deal)) return { ok: false, error: "forbidden: the deal's agent, its transaction coordinator or brokerage staff answer the closing question" }
+  if (actor.agentId && deal.agentIds.includes(actor.agentId)) return { ok: true }
+  if (deal.coordinatorUserId && deal.coordinatorUserId === actor.userId) return { ok: true }
+  const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+  const desk = await decideDealDesk({ userId: actor.userId, role: String(actor.userType ?? "").toLowerCase(), brokerageId: actor.brokerageId, transactionId })
+  return desk.allowed ? { ok: true } : { ok: false, error: `forbidden: ${desk.reason}` }
+}
+
+/**
  * ANSWER the closing question. "no_unrecorded_change" → pass (who, when, the digest of the five layers it was given on);
  * "unrecorded_change_reported" → fail, BLOCKING, with the description and the instruction to record the executed evidence
  * through its own door — the statement itself changes no term, agreement or ledger row. Ledgered; a "yes" notifies the admins.
@@ -254,15 +275,14 @@ export async function recordClosingAttestation(
   if (tErr) return { ok: false, error: `transaction_read_refused: ${tErr.message}` }
   if (!txn) return { ok: false, error: "transaction_not_found" }
   const t = txn as Record<string, any>
-  let coordinatorUserId: string | null = null
-  if (t.coordinator_id) {
-    const { data: tc, error: tcErr } = await db.from("transaction_coordinators").select("user_id").eq("id", t.coordinator_id).eq("brokerage_id", actor.brokerageId).maybeSingle()
-    if (tcErr) return { ok: false, error: `coordinator_read_refused: ${tcErr.message}` }
-    coordinatorUserId = (tc as { user_id?: string | null } | null)?.user_id ?? null
-  }
-  if (!mayAttestClosing(actor, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })) {
-    return { ok: false, error: "forbidden: the deal's agent, its transaction coordinator or brokerage staff answer the closing question" }
-  }
+  // transactions.coordinator_id FKs transaction_coordinators.id; the PERSON is crossed through the ONE coordinator crossing
+  // (lib/auth/agent-work-oversight.ts — tenant-pinned, ACTIVE rows only: an inactive coordinator row is not the deal's coordinator).
+  const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+  const coordinator = await resolveUserIdsForCoordinatorRecords(db, actor.brokerageId, [t.coordinator_id])
+  if (!coordinator.ok) return { ok: false, error: `coordinator_read_refused: ${coordinator.error}` }
+  const coordinatorUserId: string | null = t.coordinator_id ? coordinator.userIdByCoordinatorId.get(t.coordinator_id) ?? null : null
+  const reach = await closingStaffReach(actor, input.transactionId, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })
+  if (!reach.ok) return reach
   const verification = await buildClosingVerification(db, actor.brokerageId, input.transactionId)
   if (!verification.ok) return verification
   const asked = await ensureClosingAttestationAsked(db, { brokerageId: actor.brokerageId, transactionId: input.transactionId })

@@ -146,10 +146,17 @@ export async function removeOrRecordOrphan(
   orphanRecorded: boolean
   orphanUnrecordedReason: string | null
 }> {
-  const { error: rmErr } = await client.storage.from(params.bucket).remove([params.objectPath])
-  if (!rmErr) {
+  // A REFUSED REMOVE RESOLVES (CLAUDE.md §3, round QZ SQ-ST review P2). Storage answers a remove that row
+  // security refused — client-documents has no session DELETE policy once m1571 runs — with `error: null`
+  // and an EMPTY list, byte-identical to "nothing there". Only the object coming back in `data` proves it
+  // went, so an empty answer is recorded on the worklist like any other refusal (if the object was already
+  // gone, the sweeper finds nothing and stamps it clean).
+  const { data: removedRows, error: removeError } = await client.storage.from(params.bucket).remove([params.objectPath])
+  const removedCount = Array.isArray(removedRows) ? removedRows.length : 0
+  if (!removeError && removedCount > 0) {
     return { orphanRemoved: true, orphanRecorded: false, orphanUnrecordedReason: null }
   }
+  const rmErr = removeError ?? { message: "the remove matched no object — row security refused it, or it was already gone" }
 
   // The undo itself was refused — THIS is a real orphan. Record it so a sweeper
   // can retry, and say so out loud if even that write fails, because at that

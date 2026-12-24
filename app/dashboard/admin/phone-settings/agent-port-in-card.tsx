@@ -72,7 +72,7 @@ export function AgentPortInCard({ agents }: { agents: PortInAgentOption[] }) {
   }
 
   return (
-    <Card className="mx-6">
+    <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-sm flex items-center gap-2">
           <PhoneForwarded className="h-4 w-4" />

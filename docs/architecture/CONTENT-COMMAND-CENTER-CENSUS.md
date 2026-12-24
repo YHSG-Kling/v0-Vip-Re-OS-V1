@@ -50,10 +50,14 @@ Writers through an `.rpc()`, a trigger or a migration backfill are invisible to 
 | campaign | Paid ad creative variations | `ad_creative_variations` (live · writer) | yes | `ad_creative_variations` |
 | campaign | Listing marketing copy | `listing_marketing_content` (live · writer) | yes | `listing_marketing_content` |
 | journey | Lifetime / anniversary / Ghost touchpoints | `lifetime_customer_touchpoints` (live · writer) | yes | `lifetime_customer_touchpoints` |
+| document | Listing presentation slide decks (appointment preparation) | `listing_presentations` (live · writer) | yes | `listing_presentations` |
+| journey | Presentation chapters sent before the appointment (email / portal) | `presentation_sections` (live · writer) | yes | `presentation_sections` |
+| journey | Review request messages | `review_requests` (live · writer) | yes | `review_requests` |
+| journey | Property alert emails (one row per alert run) | `property_alert_delivery_log` (live · writer) | yes | `property_alert_delivery_log` |
 | journey | Equity report / refinance opportunity | — none — | **no producer — not offered** | no — a manager SIGNAL (equity_milestone), not an artifact — shown as the next action on the linked item |
 | campaign | Zillow campaign | — none — | **no producer — not offered** | no |
 
-Catalog sources: 36. Formats: 45 (42 available, 3 without a producer).
+Catalog sources: 40. Formats: 49 (46 available, 3 without a producer).
 
 ## Artifacts (what is made) — the ONE vocabulary
 
@@ -105,5 +109,9 @@ Catalog sources: 36. Formats: 45 (42 available, 3 without a producer).
 | lead_magnet | `lead_magnet_deliverables` |
 | secured_document | `generated_documents` |
 | calculator | `lead_capture_forms` |
+| slide_deck | `listing_presentations` |
+| presentation_chapter | `presentation_sections` |
+| review_ask | `review_requests` |
+| property_alert_digest | `property_alert_delivery_log` |
 
 Channels (how it reaches a person — video is never one): email, sms, voice_call, portal, website, social, print_mail, push, in_app_task, podcast_feed, paid_ads.

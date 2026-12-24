@@ -19,6 +19,7 @@ import {
 } from "@/lib/kernel/exception-center"
 import { resolveEgressScopeForViewer } from "@/lib/kernel/egress-scope"
 import { pickUserOffice } from "@/lib/kernel/resolve-user-office"
+import { resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 
 // PRINCIPAL seats (owner: not every subscription is a brokerage) — whoever
 // OWNS the subscription's operations gets the Exception Center: brokers on
@@ -95,22 +96,87 @@ async function attributeSubjectsToLocations(
   return out
 }
 
+// ── WHOSE EXCEPTION (wave 159, lane 159A4) ─────────────────────────────────────────────────────────────────────────────────
+// PRINCIPAL_TYPES admits a team lead (and every office broker) to the WHOLE tenant's exceptions: they read every team's,
+// and resolved, dismissed or vetoed another team's by id. An exception is about a SUBJECT (a contact, listing, lead, deal,
+// offer or task); the subject's owning agent — else its own team / office — is judged by the caller's list scope
+// (lib/auth/agent-work-oversight.ts). A tenant-wide seat keeps everything; a subject that resolves to no owner, team or office
+// is tenant work. A closure or a veto needs a scope that may WRITE. Any refused read refuses (fail closed).
+type SubjectOwner = { agentId: string | null; teamId: string | null; locationId: string | null }
+async function attributeSubjectsToOwners(
+  svc: ReturnType<typeof createServiceClient>,
+  brokerageId: string,
+  subjects: string[],
+): Promise<{ ok: true; owners: Map<string, SubjectOwner> } | { ok: false }> {
+  const owners = new Map<string, SubjectOwner>()
+  const ids = [...new Set(subjects)].filter((s) => UUID_RE.test(s))
+  if (ids.length === 0) return { ok: true, owners }
+  const probes: Array<{ table: string; cols: string; agentCol: string; teamCol: string | null; locationCol: string | null }> = [
+    { table: "contacts",     cols: "id, agent_id, team_id, location_id", agentCol: "agent_id", teamCol: "team_id", locationCol: "location_id" },
+    { table: "listings",     cols: "id, agent_id, team_id, location_id", agentCol: "agent_id", teamCol: "team_id", locationCol: "location_id" },
+    { table: "leads",        cols: "id, agent_id",                       agentCol: "agent_id", teamCol: null,      locationCol: null },
+    { table: "transactions", cols: "id, agent_id",                       agentCol: "agent_id", teamCol: null,      locationCol: null },
+    { table: "offers",       cols: "id, agent_id",                       agentCol: "agent_id", teamCol: null,      locationCol: null },
+    { table: "tasks",        cols: "id, assigned_to_agent_id",           agentCol: "assigned_to_agent_id", teamCol: null, locationCol: null },
+  ]
+  for (const p of probes) {
+    const { data, error } = await svc.from(p.table).select(p.cols).eq("brokerage_id", brokerageId).in("id", ids)
+    if (error) return { ok: false }
+    for (const row of (data ?? []) as unknown as Array<Record<string, string | null>>) {
+      const subject = String(row.id)
+      if (owners.has(subject)) continue
+      owners.set(subject, { agentId: row[p.agentCol] ?? null, teamId: p.teamCol ? row[p.teamCol] ?? null : null, locationId: p.locationCol ? row[p.locationCol] ?? null : null })
+    }
+  }
+  return { ok: true, owners }
+}
+function subjectInReach(scope: AgentWorkListScope, owner: SubjectOwner | undefined): boolean {
+  if (scope.kind === "tenant") return true
+  if (!owner) return false
+  return agentWorkInListScope(scope, { agentId: owner.agentId, teamId: owner.teamId, locationId: owner.locationId })
+}
+async function callerScope(svc: ReturnType<typeof createServiceClient>, caller: { userId: string; brokerageId: string; userType: string }) {
+  return resolveAgentWorkListScope(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+}
+/** One exception's subject, judged for a CLOSURE / VETO — the scope must write, and the subject must be in it. */
+async function requireSubjectWrite(svc: ReturnType<typeof createServiceClient>, caller: { userId: string; brokerageId: string; userType: string }, subject: string): Promise<string | null> {
+  const listed = await callerScope(svc, caller)
+  if (!listed.ok) return listed.error
+  if (!listed.scope.canWrite) return "Your seat can review exceptions but not close them."
+  if (listed.scope.kind === "tenant") return null
+  const attributed = await attributeSubjectsToOwners(svc, caller.brokerageId, [subject])
+  if (!attributed.ok) return "The record this exception is about could not be read — nothing was changed."
+  return subjectInReach(listed.scope, attributed.owners.get(subject)) ? null : "This exception is about a record outside the teams or offices you oversee."
+}
+
 export async function getExceptionCenter(opts?: { locationId?: string | null }): Promise<
   { success: true; read: ExceptionCenterRead; scope: ExceptionScope } | { success: false; error: string }
 > {
   const caller = await resolveBroker()
   if (!caller) return { success: false, error: "Broker access required" }
   const svc = createServiceClient()
+  const listed = await callerScope(svc, caller)
+  if (!listed.ok) return { success: false, error: listed.error }
   const since = new Date(Date.now() - 30 * 86_400_000).toISOString()
-  const { data } = await svc.from("self_heal_events")
+  const { data, error: ledgerErr } = await svc.from("self_heal_events")
     .select("id, subject, action, outcome, detail, created_at")
     .eq("domain", "data_flow").eq("brokerage_id", caller.brokerageId)
     .gte("created_at", since).order("created_at", { ascending: true }).limit(1000)
+  if (ledgerErr) return { success: false, error: "The exception ledger could not be read." }
   const rows: ExceptionLedgerRow[] = ((data ?? []) as any[]).map((r) => ({
     id: r.id, subject: r.subject, action: r.action ?? null, outcome: r.outcome,
     detail: (r.detail as any) ?? null, createdAt: r.created_at,
   }))
-  const read = composeExceptionCenter(rows)
+  let read = composeExceptionCenter(rows)
+  if (listed.scope.kind !== "tenant") {
+    const subjectsAll = [...read.open.map((e) => e.subject), ...read.supervised.map((r) => r.subject)]
+    const attributed = await attributeSubjectsToOwners(svc, caller.brokerageId, subjectsAll)
+    if (!attributed.ok) return { success: false, error: "The records these exceptions are about could not be read." }
+    read = {
+      open: read.open.filter((e) => subjectInReach(listed.scope, attributed.owners.get(e.subject))),
+      supervised: read.supervised.filter((r) => subjectInReach(listed.scope, attributed.owners.get(r.subject))),
+    }
+  }
 
   // ── MULTI-LOCATION scoping (owner: "exception center — brokerage, multiple
   // location brokerage"). Office narrowing exists ONLY on the multi_location
@@ -195,6 +261,8 @@ async function closeException(eventId: string, closure: "resolved" | "dismissed"
     .select("id, brokerage_id, subject, action, detail")
     .eq("id", eventId).eq("brokerage_id", caller.brokerageId).eq("outcome", "escalated").maybeSingle()
   if (!original) return { success: false, error: "Exception not found on your brokerage" }
+  const refused = await requireSubjectWrite(svc, caller, String((original as any).subject ?? ""))
+  if (refused) return { success: false, error: refused }
   const { error } = await svc.from("self_heal_events").insert({
     brokerage_id: caller.brokerageId,
     domain: "data_flow",
@@ -239,6 +307,8 @@ export async function flagRepairWrong(eventId: string): Promise<{ success: boole
     .select("id, brokerage_id, subject, action, detail")
     .eq("id", eventId).eq("brokerage_id", caller.brokerageId).eq("outcome", "healed").maybeSingle()
   if (!original || !(original as any).action) return { success: false, error: "Repair not found on your brokerage" }
+  const refused = await requireSubjectWrite(svc, caller, String((original as any).subject ?? ""))
+  if (refused) return { success: false, error: refused }
   const { error } = await svc.from("self_heal_events").insert({
     brokerage_id: caller.brokerageId,
     domain: "data_flow",

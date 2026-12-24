@@ -312,7 +312,10 @@ export function VendorAccessPanel({ assignments, vendors, contacts, loadError, c
       {/* DOOR 2 — the bench-wide level (vendors.access_level). Readers existed
           for years (the access verdict, the vendor portal list, RLS); the WRITER
           is setVendorAccessLevelAction (lane 81E). Broker/admin only, like revoke:
-          opening every client record to an outside party is wider than any grant. */}
+          opening every client record to an outside party is wider than any grant.
+          The server also holds REACH (R2E-06): only the tenant owner or finance
+          opens it; an office broker or team lead sets only their own vendor's
+          level, in words, if they try more. */}
       {canRevoke && vendors.length > 0 && (
         <Card>
           <CardHeader className="pb-3">

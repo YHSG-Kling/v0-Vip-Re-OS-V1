@@ -58,7 +58,7 @@ async function main() {
   const ffmpeg = createRequire(import.meta.url)("ffmpeg-static") as string
   const { bundle } = await import("@remotion/bundler")
   const { selectComposition, renderMedia, renderStill } = await import("@remotion/renderer")
-  const { DELIVERY_RENDER_OPTIONS } = await import("../lib/video/cinema-finish")
+  const { DELIVERY_RENDER_OPTIONS } = await import("../lib/video/stitch-graph")
   // EXPERIMENT HOOK (operator only): REAL_RENDER_OPTIONS='{"enforceAudioTrack":false}' merges into the delivery options so a suspected cause can be toggled and re-measured.
   let extraOptions: Record<string, unknown> = {}
   try { extraOptions = process.env.REAL_RENDER_OPTIONS ? JSON.parse(process.env.REAL_RENDER_OPTIONS) : {} } catch { console.log(" REAL_RENDER_OPTIONS is not valid JSON — ignored") }

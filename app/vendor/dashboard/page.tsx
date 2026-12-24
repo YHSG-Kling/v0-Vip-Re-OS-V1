@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Briefcase, Star, Clock, CheckCircle2 } from 'lucide-react'
 import Link from 'next/link'
+import { SurfaceState } from '@/app/components/shared/role-gate-notice'
 import { VendorCommandStrip } from '@/app/vendor/components/os/vendor-command-strip'; import { JobPerformancePanel } from '@/app/vendor/components/os/job-performance-panel'
 import { TodaysFocusCard } from '@/app/components/shell/todays-focus-card'
 import { generateUserTypeBrief } from '@/lib/intelligence/user-type-briefs'
@@ -45,11 +46,31 @@ export default async function VendorDashboardPage() {
     console.error('[vendor/dashboard] user', user.id, 'is linked to more than one vendor')
   }
 
-  // NOTE (pre-existing, deliberately unchanged here): `|| user.id` substitutes a
-  // users.id where every panel below expects a vendors.id. Different id spaces —
-  // it buys an empty result with an ambiguous id attached. Left alone so this
-  // change is only about the read; it is called out rather than absorbed.
-  const vendorId = (vendorGrant?.vendor_id as string | null) || user.id
+  // FAIL CLOSED (wave 159 round QZ, lane R5). This was `vendorGrant?.vendor_id || user.id`: a users.id handed to every
+  // panel below as a vendors.id — different id spaces, so a seat with no vendor link (or a grant read that was REFUSED)
+  // rendered a complete, empty dashboard that read as "a vendor with no work". Now an unreadable link says so, and a
+  // missing one says what links it; neither shows a panel.
+  if (!grantsResult.ok) {
+    return (
+      <div className="p-4 sm:p-6 space-y-4">
+        <h1 className="text-2xl font-bold">Vendor dashboard</h1>
+        <SurfaceState kind="unknown" title="Your vendor account could not be read just now"
+          detail="Nothing is shown rather than an empty dashboard that would look like you have no jobs. Refresh in a moment."
+          next={{ label: "Open my jobs", href: "/vendor/jobs" }} />
+      </div>
+    )
+  }
+  if (!vendorGrant?.vendor_id) {
+    return (
+      <div className="p-4 sm:p-6 space-y-4">
+        <h1 className="text-2xl font-bold">Vendor dashboard</h1>
+        <SurfaceState kind="empty" title="This login is not linked to a vendor company yet"
+          detail="A brokerage links your company to your login when it invites you from its vendor directory. Accept that invitation to see your jobs here."
+          next={{ label: "Contact support", href: "/support" }} />
+      </div>
+    )
+  }
+  const vendorId = vendorGrant.vendor_id as string
 
   // Vendor's own display name for ExternalPartnerCommandStrip's badge — the
   // role-grant read above only carries vendor_id, never the vendors row.
@@ -153,14 +174,14 @@ export default async function VendorDashboardPage() {
   })
 
   return (
-    <div className="p-6 space-y-6">
-      <TodaysFocusCard brief={vendorBrief} />
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Vendor Dashboard</h1>
-          <p className="text-gray-500 text-sm">Manage your jobs, portfolio, and earnings</p>
+    <div className="p-4 sm:p-6 space-y-6">
+      {/* The page's name first, then today's focus — the h1 sat under a tall focus card. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold">{vendorRow?.name ? `${vendorRow.name} — vendor dashboard` : "Vendor dashboard"}</h1>
+          <p className="text-muted-foreground text-sm">Manage your jobs, portfolio, and earnings</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link href="/vendor/invoices">
             <Button size="sm" variant="outline">Invoices</Button>
           </Link>
@@ -172,6 +193,7 @@ export default async function VendorDashboardPage() {
           </Link>
         </div>
       </div>
+      <TodaysFocusCard brief={vendorBrief} />
 
       {/* OS Command Strip */}
       <VendorCommandStrip vendorId={vendorId} />
@@ -263,14 +285,6 @@ export default async function VendorDashboardPage() {
           partnerType="vendor"
           partnerId={vendorId}
           actions={vendorNextActions}
-          onCompleteAction={async (actionId: string, context: { partnerId: string; partnerType: string }) => {
-            const res = await fetch("/api/external-portal/actions/complete", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ actionId, context }),
-            })
-            return res.json()
-          }}
         />
       </div>
 

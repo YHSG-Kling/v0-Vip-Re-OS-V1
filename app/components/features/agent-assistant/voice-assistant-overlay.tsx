@@ -97,8 +97,32 @@ function closeAssistantSession(sessionId: string | null) {
       })
       .catch(() => {})
   } catch {
-    // The conversation is already torn down; a failed close is recoverable by
-    // the session's own staleness bound in the tool-call webhook.
+    // The conversation is already torn down; a failed close leaves the row open,
+    // and an open row is no longer a candidate owner for anybody's conversation
+    // (the webhook attributes only by a bound conversation id — wave 159).
+  }
+}
+
+/** WAVE 159 (lane 159A3, audit §7.1 item 12): BIND the ElevenLabs conversation
+ *  id to the session row THIS signed-in user opened. The tool-call webhook
+ *  attributes a call only by that bound id — the old "newest unattributed open
+ *  session" guess (no tenant, no user) is gone — so until this lands, a tool
+ *  call is refused with "re-open the assistant" rather than run as somebody
+ *  else. The server pins the row to the caller's own user and tenant from the
+ *  cookie session (app/api/agent-assistant/session/route.ts PATCH). Returns
+ *  whether the bind landed, so the overlay can say so instead of hearing silence. */
+async function bindAssistantConversation(sessionId: string | null, conversationId: string | null | undefined): Promise<boolean> {
+  if (!sessionId || !conversationId) return false
+  try {
+    const res = await fetch("/api/agent-assistant/session", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, conversationId }),
+    })
+    const body = await res.json().catch(() => ({}))
+    return res.ok && body?.ok === true && body?.bound === 1
+  } catch {
+    return false
   }
 }
 
@@ -200,9 +224,14 @@ export function VoiceAssistantOverlay() {
 
         const conversation = await Conversation.startSession({
           signedUrl: session.signedUrl,
-          onConnect: () => {
+          onConnect: ({ conversationId }: { conversationId: string }) => {
             if (cancelled) return
             setStatus("connected")
+            // Bind this conversation to the session row we opened — the webhook
+            // attributes tool calls by nothing else (wave 159, lane 159A3).
+            void bindAssistantConversation(session.sessionId, conversationId).then((bound) => {
+              if (!bound && !cancelled) setError("The assistant couldn't link this conversation to your account, so it won't take actions. Close and re-open it to try again.")
+            })
 
             // Inject page-context as a system message so the assistant knows
             // what the user is currently looking at — no need to name "Sarah"

@@ -13,8 +13,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
-  ArrowLeft, Search, MessageCircle, Phone, Mail, FileText, HelpCircle,
-  ExternalLink, ShieldCheck, BookOpen, Users, ThumbsUp, Clock, Plus,
+  Search, MessageCircle, Phone, Mail, FileText, HelpCircle,
+  ExternalLink, ShieldCheck, BookOpen, Users, ThumbsUp, Clock, Plus, ShieldAlert, ArrowRight,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import {
@@ -36,8 +36,25 @@ const EXTERNAL_RESOURCES = [
   { href: "https://www.nar.realtor/", title: "NAR Resources", desc: "National Association of Realtors", icon: FileText },
   { href: "https://www.consumerfinance.gov/owning-a-home/", title: "CFPB Guidelines", desc: "Consumer Financial Protection", icon: ShieldCheck },
   { href: "https://www.hud.gov/topics/fair_housing", title: "Fair Housing", desc: "HUD Fair Housing Resources", icon: Users },
-  { href: "https://www.realtor.com/advice/", title: "Market Insights", desc: "Real estate news and advice", icon: BookOpen },
+  // Not "Market Insights" — that is the name of an in-app page; an external link says it is one (wave 159 round QZ, lane FQ6).
+  { href: "https://www.realtor.com/advice/", title: "Real estate news (external)", desc: "News and advice from realtor.com", icon: BookOpen },
 ]
+
+/** PURE — the My Tickets tab's label. The count is always shown once the tickets were READ ("My Tickets (0)" — the tab said
+ *  nothing at zero, so an agent could not tell whether anything was open); over a refused read there is no number, because
+ *  none was counted (wave 159 round QZ, lane FQ6; CLAUDE.md §4 fail closed).
+ *  @proofSeam scripts/wave159-fq6-guard.ts drives this pure label; the My Tickets tab below renders it. */
+export function myTicketsTabLabel(count: number, readRefused: boolean): string {
+  return readRefused ? "My Tickets" : `My Tickets (${count})`
+}
+
+/** PURE — what the empty articles card says. Before any search the knowledge base is simply empty (not a failed search);
+ *  after one, the search found nothing. Both point at the ticket button in "Still need help?" (wave 159 QZ, lane FG). */
+export function helpArticlesEmptyCopy(searchedFor: string | null): string {
+  return searchedFor
+    ? `No help articles match "${searchedFor}". Try a different search, or raise a ticket.`
+    : "Your brokerage hasn't published help articles yet — raise a ticket and support will answer."
+}
 
 export function HelpCenterClient({
   brokerageName, supportEmail, supportPhone, initialArticles, initialTickets,
@@ -57,6 +74,9 @@ export function HelpCenterClient({
 }) {
   const { toast } = useToast()
   const [query, setQuery] = useState("")
+  // The query the CURRENT article list answers — null until a search has run. The empty-list copy keys on this, not on
+  // what is typed in the box: "No help articles found. Try a different search" used to show before any search ran.
+  const [searchedFor, setSearchedFor] = useState<string | null>(null)
   const [articles, setArticles] = useState<HelpArticle[]>(initialArticles)
   const [searching, setSearching] = useState(false)
   const [tickets, setTickets] = useState<SupportTicket[]>(initialTickets)
@@ -68,7 +88,7 @@ export function HelpCenterClient({
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault()
     setSearching(true)
-    try { setArticles(await searchHelp(query)) } finally { setSearching(false) }
+    try { setArticles(await searchHelp(query)); setSearchedFor(query.trim() || null) } finally { setSearching(false) }
   }
 
   async function openHelp(a: HelpArticle) {
@@ -86,34 +106,32 @@ export function HelpCenterClient({
 
   return (
     <div className="min-h-screen bg-background">
+      {/* Header (wave 159 QZ, lane FG): the "Back to Dashboard" button took half a phone's width beside a heading squeezed
+          into a 130px column — the breadcrumb and the bottom nav already go back. The Fraud & Trust Network is its own
+          "In this workspace" card (an in-app page, not an external reference — lane FQ6), not a clause in this subtitle. */}
       <div className="border-b bg-card">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center gap-4">
-          <Link href="/dashboard">
-            <Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4 mr-2" />Back to Dashboard</Button>
-          </Link>
-          <div className="h-8 w-px bg-border" />
-          <div>
-            <h1 className="text-2xl font-bold">Help & Support</h1>
-            <p className="text-sm text-muted-foreground">Search help articles or raise a support ticket · <Link href="/dashboard/fraud-network" className="underline">Fraud &amp; Trust Network</Link> (report a scam privately, read shared warnings)</p>
-          </div>
+        <div className="max-w-5xl mx-auto px-4 py-4 sm:px-6">
+          <h1 className="text-2xl font-bold">Help &amp; Support</h1>
+          <p className="text-sm text-muted-foreground">Search help articles or raise a support ticket with {brokerageName || "your brokerage"}.</p>
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto px-6 py-8">
+      <div className="max-w-5xl mx-auto px-4 py-6 sm:px-6 sm:py-8">
         <Tabs defaultValue="help" className="space-y-6">
           <TabsList>
             <TabsTrigger value="help" className="gap-1"><HelpCircle className="h-4 w-4" />Help Center</TabsTrigger>
-            <TabsTrigger value="tickets" className="gap-1"><MessageCircle className="h-4 w-4" />My Tickets {tickets.length > 0 && `(${tickets.length})`}</TabsTrigger>
+            <TabsTrigger value="tickets" className="gap-1"><MessageCircle className="h-4 w-4" />{myTicketsTabLabel(tickets.length, !!ticketsError)}</TabsTrigger>
           </TabsList>
 
           {/* ── HELP CENTER ── */}
           <TabsContent value="help" className="space-y-6">
-            <Card>
-              <CardContent className="pt-6">
+            {/* No dead band above the search box (QZ FQ6): Card's own py-6 sat on top of the content's pt-6. */}
+            <Card className="py-0">
+              <CardContent className="p-4">
                 <form onSubmit={handleSearch} className="relative flex gap-2">
                   <div className="relative flex-1">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input placeholder="Search for help topics..." className="pl-10" value={query} onChange={(e) => setQuery(e.target.value)} />
+                    <Input placeholder="Search help…" aria-label="Search help articles" className="pl-10" value={query} onChange={(e) => setQuery(e.target.value)} />
                   </div>
                   <Button type="submit" disabled={searching}>{searching ? "Searching…" : "Search"}</Button>
                 </form>
@@ -128,7 +146,7 @@ export function HelpCenterClient({
               <CardContent className="space-y-2">
                 {articles.length === 0 ? (
                   <p className="text-sm text-muted-foreground py-4 text-center">
-                    No help articles found{query ? ` for "${query}"` : ""}. Try a different search or raise a ticket below.
+                    {helpArticlesEmptyCopy(searchedFor)}
                   </p>
                 ) : (
                   articles.map((a) => (
@@ -143,7 +161,9 @@ export function HelpCenterClient({
                           <span className="font-medium">{a.title}</span>
                           {a.category && <Badge variant="secondary" className="text-xs">{a.category}</Badge>}
                         </div>
-                        {a.excerpt && <p className="text-sm text-muted-foreground mt-1 line-clamp-2">{a.excerpt}</p>}
+                        {/* The excerpt is the article's only description: whole on a phone (all four were cut to "…" at 390),
+                            two lines on a wide row (QZ FQ6). */}
+                        {a.excerpt && <p className="text-sm text-muted-foreground mt-1 sm:line-clamp-2">{a.excerpt}</p>}
                       </div>
                       {a.helpfulCount > 0 && (
                         <span className="flex items-center gap-1 text-xs text-muted-foreground"><ThumbsUp className="h-3 w-3" />{a.helpfulCount}</span>
@@ -157,19 +177,38 @@ export function HelpCenterClient({
             <Card className="bg-primary/5 border-primary/20">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2"><MessageCircle className="h-5 w-5 text-primary" />Still need help?</CardTitle>
-                <CardDescription>Reach {brokerageName || "your brokerage"} support directly, or raise a ticket from the My Tickets tab.</CardDescription>
+                <CardDescription>Raise a ticket and {brokerageName || "your brokerage"} support will answer, or reach them directly.</CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-wrap gap-4">
+              <CardContent className="flex flex-wrap gap-3">
+                {/* The primary way to get help, reachable from the tab that opens by default — it used to live only
+                    inside My Tickets, while this card and the articles card both pointed at it. */}
+                <NewTicketDialog canRaiseWithPlatform={canRaiseWithPlatform} onCreated={(t) => setTickets((cur) => [t, ...cur])} />
                 {supportPhone && (
-                  <a href={`tel:${supportPhone}`}><Button variant="outline"><Phone className="h-4 w-4 mr-2" />{supportPhone}</Button></a>
+                  <Button variant="outline" asChild><a href={`tel:${supportPhone}`}><Phone className="h-4 w-4 mr-2" aria-hidden />{supportPhone}</a></Button>
                 )}
                 {supportEmail && (
-                  <a href={`mailto:${supportEmail}`}><Button variant="outline"><Mail className="h-4 w-4 mr-2" />{supportEmail}</Button></a>
+                  <Button variant="outline" asChild><a href={`mailto:${supportEmail}`}><Mail className="h-4 w-4 mr-2" aria-hidden />{supportEmail}</a></Button>
                 )}
               </CardContent>
             </Card>
 
-            <Card>
+            {/* IN THIS WORKSPACE (wave 159 round QZ, lane FQ6): the Fraud & Trust Network is a page of this app, so it is not
+                listed first under "Helpful external references". */}
+            <Card className="gap-3 py-4" data-help-in-app="">
+              <CardHeader className="px-4">
+                <CardTitle className="text-base">In this workspace</CardTitle>
+              </CardHeader>
+              <CardContent className="px-4">
+                <Link href="/dashboard/fraud-network"
+                      className="flex items-center gap-3 p-4 rounded-lg border hover:bg-accent/50 transition-colors">
+                  <div className="p-2 rounded-lg bg-muted"><ShieldAlert className="h-4 w-4" /></div>
+                  <div className="flex-1"><p className="font-medium">Fraud &amp; Trust Network</p><p className="text-sm text-muted-foreground">Report a scam privately and read shared warnings</p></div>
+                  <ArrowRight className="h-4 w-4 text-muted-foreground" />
+                </Link>
+              </CardContent>
+            </Card>
+
+            <Card data-help-external="">
               <CardHeader>
                 <CardTitle>Industry Resources</CardTitle>
                 <CardDescription>Helpful external references</CardDescription>
@@ -192,7 +231,7 @@ export function HelpCenterClient({
 
           {/* ── MY TICKETS ── */}
           <TabsContent value="tickets" className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-lg font-semibold">My Support Tickets</h2>
                 <p className="text-sm text-muted-foreground">Track requests you've raised with support.</p>
@@ -301,7 +340,7 @@ function NewTicketDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Ticket</Button></DialogTrigger>
+      <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New ticket</Button></DialogTrigger>
       <DialogContent>
         <DialogHeader><DialogTitle>Raise a support ticket</DialogTitle></DialogHeader>
         <div className="space-y-4">

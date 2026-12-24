@@ -26,6 +26,7 @@ import { isValidUUID } from '@/lib/validations'
 import { handleError } from '@/lib/errors'
 import { scoreBuyerForListing, rankBuyersForListing, filterViableBuyers, type BuyerProfile, type ListingProfile } from '@/lib/property-matching/match-scorer'
 import { logBuyerMatchSignal, logBatchMatchSignals } from '@/lib/property-matching/match-logger'
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 
 
@@ -52,7 +53,7 @@ export async function matchBuyersForListing(params: {
     return { success: false, error: 'Invalid listing ID' }
   }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: 'Not authenticated' }
   }
@@ -189,7 +190,7 @@ export async function scoreSingleBuyerForListing(params: {
     return { success: false, error: 'Invalid listing or contact ID' }
   }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: 'Not authenticated' }
   }

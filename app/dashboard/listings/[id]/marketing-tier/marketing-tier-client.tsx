@@ -245,12 +245,12 @@ export function MarketingTierClient({
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <div className="overflow-x-auto">
           <TabsList className={`flex min-w-max sm:grid sm:w-full ${isAdmin ? "sm:grid-cols-6" : "sm:grid-cols-5"}`}>
-            <TabsTrigger value="summary" className="min-h-[44px] sm:min-h-0 min-w-[90px] sm:min-w-0">Summary</TabsTrigger>
-            <TabsTrigger value="package" className="min-h-[44px] sm:min-h-0 min-w-[90px] sm:min-w-0">Package</TabsTrigger>
-            <TabsTrigger value="budgets" className="min-h-[44px] sm:min-h-0 min-w-[90px] sm:min-w-0">Budgets</TabsTrigger>
-            <TabsTrigger value="distributions" className="min-h-[44px] sm:min-h-0 min-w-[110px] sm:min-w-0">Requirements</TabsTrigger>
-            <TabsTrigger value="campaigns" className="min-h-[44px] sm:min-h-0 min-w-[100px] sm:min-w-0">Campaigns</TabsTrigger>
-            {isAdmin && <TabsTrigger value="settings" className="min-h-[44px] sm:min-h-0 min-w-[90px] sm:min-w-0">Settings</TabsTrigger>}
+            <TabsTrigger value="summary" className="min-h-touch sm:min-h-0 min-w-[90px] sm:min-w-0">Summary</TabsTrigger>
+            <TabsTrigger value="package" className="min-h-touch sm:min-h-0 min-w-[90px] sm:min-w-0">Package</TabsTrigger>
+            <TabsTrigger value="budgets" className="min-h-touch sm:min-h-0 min-w-[90px] sm:min-w-0">Budgets</TabsTrigger>
+            <TabsTrigger value="distributions" className="min-h-touch sm:min-h-0 min-w-[110px] sm:min-w-0">Requirements</TabsTrigger>
+            <TabsTrigger value="campaigns" className="min-h-touch sm:min-h-0 min-w-[100px] sm:min-w-0">Campaigns</TabsTrigger>
+            {isAdmin && <TabsTrigger value="settings" className="min-h-touch sm:min-h-0 min-w-[90px] sm:min-w-0">Settings</TabsTrigger>}
           </TabsList>
         </div>
 

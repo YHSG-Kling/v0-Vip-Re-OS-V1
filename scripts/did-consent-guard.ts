@@ -41,7 +41,9 @@ const code = (p: string) =>
 console.log("\n═══ 1. Consent is required exactly where D-ID requires it ═══")
 {
   ok("a VIDEO source needs consent — that is the V3 Instant Avatar flow the\n    consent process exists to police", consentRequiredFor("video"))
-  ok("a PHOTO source does NOT — a V2 talking head skips instant-avatar\n    training, so demanding a passcode performance would be friction with\n    nothing behind it", !consentRequiredFor("photo"))
+  // Wave 159 round QZ, lane VT — pin updated to the owner's rule ("a twin needs the provider's spoken consent first"): a
+  // photo twin is the same person's face, so it records the same consent before it is built. Was: !consentRequiredFor("photo").
+  ok("a PHOTO source needs consent too — every twin kind records consent before it\n    is built (owner: \"a twin needs the provider's spoken consent first\")", consentRequiredFor("photo"))
 }
 
 console.log("\n═══ 2. The language list is the documented one ═══")
@@ -154,6 +156,17 @@ console.log("\n═══ 8. The live constraints, exercised against the real tab
     !/create unique index[^;]*agent_did_consents_one_verified\s*\n?\s*on agent_did_consents\(agent_id\);/.test(mig))
   ok("did_consent_id is unique platform-wide, so two agents cannot claim the\n    same D-ID consent", /create unique index[^;]*agent_did_consents_did_id_key on agent_did_consents\(did_consent_id\)/.test(mig))
   ok("the resolver reads with maybeSingle, which is only safe BECAUSE of that\n    partial index", code("lib/did/consent.ts").includes(".maybeSingle()"))
+  // ONCE A CONSENT CAN BE WITHDRAWN (wave 159 Dec 23, lane MD2c — owner ruling 2026-12-23). A withdrawn consent keeps status
+  // 'verified' (it is the evidence) and carries revoked_at, so "one verified per agent" would lock out an agent who withdrew and
+  // records again. m1597 moves the guarantee to the consents that still STAND, and the maybeSingle read names that same
+  // predicate. Text checks: m1597 is an owner packet until it is applied (test:wave159-md2 proves the behaviour).
+  const m1597 = src("supabase/migrations/m1597-photo-presenter-consent-can-be-withdrawn.sql")
+  const liveIndex = (sql: string) => /CREATE UNIQUE INDEX IF NOT EXISTS agent_did_consents_one_live_verified\s+ON public\.agent_did_consents \(agent_id\) WHERE status = 'verified' AND revoked_at IS NULL;/.test(sql)
+  ok("...and once a consent can be withdrawn (m1597) the one-per-agent index is over the consents that STAND (verified AND not\n    withdrawn), created before m322's index is dropped",
+    liveIndex(m1597) && m1597.indexOf("agent_did_consents_one_live_verified\n") < m1597.indexOf("DROP INDEX IF EXISTS public.agent_did_consents_one_verified;"))
+  ok("...[positive control] that finder does not take m322's index (verified only) for it", !liveIndex(mig))
+  ok("...and the maybeSingle read is on that same predicate, so it stays safe beside a withdrawn consent",
+    code("lib/did/consent.ts").includes('.eq("status", "verified").is("revoked_at", null)'))
 }
 
 console.log("\n═══ 9. The capture surface records — and offers no way around it ═══")
@@ -183,11 +196,14 @@ console.log("\n═══ 10. Consent comes BEFORE the D-ID submit, not after ═
   // twin BEFORE the agent has been offered the consent step — they would see a
   // failure for something they were never given a chance to do.
   const wiz = code("app/dashboard/settings/twin-studio/components/twin-wizard.tsx")
-  ok("a VIDEO source DEFERS the D-ID hand-off out of the look step",
-    /if \(kind === "video"\)[\s\S]{0,160}onComplete\(draft\.twinId, "video", upload\.url\)[\s\S]{0,40}return/.test(wiz))
-  ok("...and routes to the consent step", /setStep\(kind === "video" \? "consent" : "voice"\)/.test(wiz))
-  ok("a PHOTO source still submits immediately — it needs no consent, so adding\n    the step would be friction with nothing behind it",
-    /onComplete\(draft\.twinId, kind!, upload\.url\)/.test(wiz))
+  // Wave 159 round QZ, lane VT — pins updated to the new rule: EVERY source (photo and video) defers the hand-off and goes
+  // to the consent step. Was: only `kind === "video"` deferred; a photo submitted from the look step with no consent.
+  const lookStep = wiz.slice(wiz.indexOf("function LookStep("), wiz.indexOf("function PersonalityStep("))
+  ok("EVERY source DEFERS the D-ID hand-off out of the look step (no submit inside it)",
+    lookStep.length > 0 && /onComplete\(draft\.twinId, kind!, upload\.url\)/.test(lookStep) && !/postCreateAvatar\(/.test(lookStep))
+  ok("...and routes to the consent step, whatever the kind", /setSourceUrl\(url\)[\s\S]{0,160}setStep\("consent"\)/.test(wiz) && !/kind === "video" \? "consent"/.test(wiz))
+  ok("a PHOTO source no longer submits immediately — the only submits are the two after consent",
+    (wiz.match(/await postCreateAvatar\(/g) ?? []).length === 2 && !/source_type: "photo"\s*[,})]/.test(wiz))
   // wave 62: both call sites now go through the ONE postCreateAvatar wrapper
   // (which itself owns the literal "/api/did/create-avatar" fetch, checked
   // separately below) rather than a hand-rolled fetch inline in each — so
@@ -200,8 +216,9 @@ console.log("\n═══ 10. Consent comes BEFORE the D-ID submit, not after ═
     (wiz.match(/fetch\("\/api\/did\/create-avatar"/g) ?? []).length === 1)
   ok("the source url is held across the step so the deferred submit has it",
     wiz.includes("const [sourceUrl, setSourceUrl]"))
-  ok("the consent step appears in the stepper ONLY for a video twin",
-    /showConsent \? \[\{ key: "consent"/.test(wiz))
+  // Wave 159 round QZ, lane VT — pin updated: the consent step is in the stepper for EVERY twin. Was: only for video.
+  ok("the consent step appears in the stepper for EVERY twin",
+    /\{ key: "consent", label: "Consent" \}/.test(wiz) && !/showConsent/.test(wiz))
 }
 
 console.log(`\n${"═".repeat(70)}`)

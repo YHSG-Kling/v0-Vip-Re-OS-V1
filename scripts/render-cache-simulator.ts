@@ -381,7 +381,9 @@ console.log("\n═══ 11. The narration clock is gone ═══")
   // must still run BEFORE that derivation, which must run before the key.
   const capAt = vo.indexOf("MAX_SCRIPT_CHARS)")
   const namespaceAt = vo.indexOf("const scriptForHash =")
-  const keyAt = vo.indexOf("computeNarrationKey(p.voiceId, scriptForHash)")
+  // Wave 158 (158G): the key names the voice the consent gate CHOSE (`voiceId` — the asked-for clone, or the neutral voice
+  // that replaces a refused one), so a refused clone can never hit its own cached clip. The rule checked is unchanged.
+  const keyAt = vo.indexOf("computeNarrationKey(voiceId, scriptForHash)")
   ok("the script is capped BEFORE hashing so two scripts differing past the cap share a clip",
     capAt !== -1 && namespaceAt !== -1 && keyAt !== -1 && capAt < namespaceAt && namespaceAt < keyAt)
   // Wave 57: the key is now model::language::script — a v3 clip and a multilingual_v2

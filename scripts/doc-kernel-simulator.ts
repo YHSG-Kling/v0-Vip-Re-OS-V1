@@ -39,7 +39,8 @@ import { composePartnersMeetingScript } from "../lib/intelligence/partners-meeti
 
 let passed = 0, failed = 0
 const failures: string[] = []
-function check(name: string, cond: boolean, detail?: string) {
+function check(name: string, cond: boolean, detailIn?: unknown) {
+  const detail = detailIn === undefined || typeof detailIn === "string" ? detailIn : JSON.stringify(detailIn)
   if (cond) { passed++; console.log(`  ✓ ${name}`) }
   else { failed++; failures.push(name); console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`) }
 }
@@ -1813,6 +1814,13 @@ async function main() {
       && src("app/actions/seller-showings.ts").includes("add the seller before approving showings")
       && src("app/actions/seller-showings.ts").includes("skippedNoParty"))
     // ── ISA LEAD LANE IN THE UNIFIED INBOX + LEAD CALL-IN DOOR + PASS 3 (CHECK vocabularies) ──
+    const voiceLeadMatchFirst = (code: string) => {
+      const ask = code.search(/resolveSenderIdentity\([^)]*leads: "open"/), cap = code.search(/captureContact\(/)
+      return ask >= 0 && cap > ask
+    }
+    check("ISA LEAD LANE REGRESSION CONTROL — the lead-first finder rejects a caller door that captures a contact before asking who the caller is, and one that never asks",
+      !voiceLeadMatchFirst('await captureContact(svc, {}); await resolveSenderIdentity(svc, { phone, leads: "open" })') && !voiceLeadMatchFirst("await captureContact(svc, {})")
+      && voiceLeadMatchFirst('const who = await resolveSenderIdentity(svc, { phone, leads: "open" }); await captureContact(svc, {})'))
     check("ISA LEAD LANE (owner: 'the unified inbox includes lead conversations that the ai isa has been sending… emails/direct mail and leads can call in which the ai isa can then convert to a contact if there is positive direction'): the kernel inbox grows a LEAD lane — isa_outreach_log sends + lead-keyed voice_calls surface as lead:<id> threads (leads are NOT contacts; converted leads leave the lane because the contact thread owns the story; contact-keyed voice lane now excludes lead rows); the inbox UI renders 'Lead · AI ISA' threads read-only with the nurture explainer and a CONVERT TO CONTACT affordance riding the ONE canonical handoff (representation-guarded); the CALL-IN DOOR: an unknown caller who IS a nurtured lead records on voice_calls.lead_id (never a duplicate 'Caller ####' contact), the closed call's transcript routes through the SAME inbound intent classifier the email lane uses (positive → convert via canonical handoff; negative → halt; ambiguous → keep nurturing), lead opt-outs land on the LEAD entity class, and the status callback fires the hook only when IT closed the row (no double-fire)",
       src("lib/kernel/communications.ts").includes("AI-ISA LEAD LANE")
       && src("lib/kernel/communications.ts").includes('"isa_outreach_log"')
@@ -1826,7 +1834,11 @@ async function main() {
       && src("app/dashboard/communications/inbox/InboxClient.tsx").includes("Convert to contact")
       && src("app/dashboard/communications/inbox/InboxClient.tsx").includes('id.startsWith("lead:")')
       && src("app/dashboard/communications/inbox/components/ConversationList.tsx").includes("Lead · AI ISA")
-      && src("app/api/voice/twilio/inbound/route.ts").includes('.is("contact_id", null)')          // lead match precedes new-contact capture
+      // Wave 159 Dec 23 (lane ID) — PIN MOVED: the caller's lead match is no longer an inline `.is("contact_id", null)` read in the
+      // route; it is THE identity verdict (resolveSenderIdentity, leads "open"), asked BEFORE the new-contact capture, whose lead
+      // tier (findOpenLeadsForPerson) reads only unconverted leads. Stripped source (a tombstone is not a call site).
+      && voiceLeadMatchFirst(stripComments(src("app/api/voice/twilio/inbound/route.ts")))                        // lead match precedes new-contact capture
+      && /\.is\('contact_id', null\)/.test(stripComments(src("lib/contact-pipeline/contact-capture.ts")).slice(stripComments(src("lib/contact-pipeline/contact-capture.ts")).indexOf("export async function findOpenLeadsForPerson(")))
       && src("app/api/voice/twilio/inbound/route.ts").includes("lead_id: leadId")
       && src("app/api/voice/twilio/turn/route.ts").includes("maybeRoutePostCall")
       && src("app/api/voice/twilio/turn/route.ts").includes('entityType: (call as any).contact_id ? "contact" : "lead"')
@@ -1945,8 +1957,8 @@ async function main() {
         && src("app/dashboard/financials/expenses/page.tsx").includes("<AddExpenseDialog agentId={expenseAgentId}")
         && src("app/dashboard/financials/expenses/page.tsx").includes("<ExportCSVButton agentId={expenseAgentId}")
         && src("app/dashboard/financials/brokerage/page.tsx").includes("brokerAgentId && <ProfitLossReportPanel")
-        && src("app/actions/marketing-studio.ts").includes('.eq("agent_user_id", userId)')
-        && !src("app/actions/marketing-studio.ts").includes('.eq("agent_user_id", agentId)')
+        && /agent_user_id\.eq\.\$\{userId\}/.test(stripComments(src("app/actions/marketing-studio.ts"))) // w159 QZ FL: same assertion, moved off the retired dashboard counters' reads onto the surviving campaign/asset readers, read STRIPPED (a tombstone is not a call site)
+        && !src("app/actions/marketing-studio.ts").includes('.eq("agent_user_id", agentId)') && !/agent_user_id\.eq\.\$\{agentId\}/.test(src("app/actions/marketing-studio.ts"))
         // WAS PINNED TO THE LITERAL `eq("user_id", pres.agent_user_id)` INLINE IN
         // THE ORCHESTRATOR, and went red when that line moved into the named
         // resolver `resolveAgentNarrationAssets` — i.e. it failed BECAUSE the
@@ -2336,7 +2348,13 @@ async function main() {
         && !/\w+\(\*\)/.test(src("lib/communications/vendor-communications.tsx"))
         && src("app/dashboard/isa/calling/page.tsx").includes("ai_identity_profiles")
         && src("lib/auth/permissions-client.ts").includes("user_role_assignments")
-        && src("lib/data/brokerKPIs.ts").includes('from("agents")')
+        // RE-ANCHORED (wave 159, lane 159C follow-up 4). This read `src("lib/data/brokerKPIs.ts").includes('from("agents")')`
+        // — the broker KPI module's roster repointed from user_brokerage_roles to agents. That module had no caller and
+        // is deleted under §1 with a tombstone in lib/data/index.ts naming its survivors. The claim (the broker's agent
+        // roster reads agents, keyed by the session's tenant) is re-anchored on the SURVIVOR's roster read — the code
+        // construct itself, which a tombstone cannot spell — and the deleted module may only come back reading agents.
+        && src("app/actions/multi-persona.ts").includes('supabase.from("agents").select("*").eq("brokerage_id", brokerageId).eq("is_active", true)')
+        && (!existsSync(join(ROOT, "lib/data/brokerKPIs.ts")) || src("lib/data/brokerKPIs.ts").includes('from("agents")'))
         && baseline4.length <= 20)
     }
     // ── BURN-DOWN ROUND 5: INTELLIGENCE INGRESS + REVENUE-SHARE TREE + PERSONA-AT-ENRICHMENT ──
@@ -2802,8 +2820,16 @@ async function main() {
     }
     // ── ROUND 36: BOTH SIDES OF THE TABLE, MONEY BOOKS EVERYWHERE, THE FULL ARGUMENT, THE FALLEN SESSION WALL ──
     {
+      // Wave 159 (lane 159C follow-up 2): the seller share is CALLED by the one engine (lib/offers/net-sheet-calc.ts
+      // shareOutByCustom). lib/offers/seller-closing-costs.ts now names sellerShareFactor only in prose and in the TOMBSTONE that
+      // records the move, so a raw `.includes` there was satisfied by a comment (CLAUDE.md §2: a tombstone is not a call site).
+      // The finder reads STRIPPED source and looks for a CALL; the control proves it still sees one and misses a comment.
+      const callsSellerShareFactor = (text: string) => /\bsellerShareFactor\s*\(/.test(stripComments(text))
+      check("ROUND 36 control — the sellerShareFactor call finder sees a live call and MISSES a file that names it only in comments",
+        callsSellerShareFactor("const seller = part(sellerShareFactor(p))\n")
+        && !callsSellerShareFactor("// TOMBSTONE: the transfer tax × sellerShareFactor(payer) moved to the engine\n/* sellerShareFactor(p) */\nexport const kept = 1\n"))
       check("ROUND 36 — SEVEN OWNER DIRECTIVES. (1) SELLER CLOSING COSTS: sellerShareFactor complements the buyer shares across all 51 regions; commission NEVER assumed (the deal's records or absent), payoff honest-pending; KEEP-ONE with the canonical net sheet (its closing-cost section derives from the regional model, manual override preserved); ONE accuracy ledger two sides — l79 side discriminator, UNIQUE per transaction+document+side, seller lines graded off settlement statements. (2) SIX-RAIL AUDIT: ai_predictions gets its real outcome writer, win_probability gets FROZEN snapshots (captureWinProbabilitySnapshot — no more hindsight), content outcomes measured on the weekly cron; the rest keep documented verdicts. (3) ACCURACY-DRIVEN AUTONOMY: the ONE dispatch gate consults loadAccuracyHoldForManager before honoring an explicit 'autonomous' posture — held to the approval queue with the measured reason, halts never overridden, fail-open on infra. (4) BOOKS AT EVERY LEVEL: one scope-aware accounting layer (platform | brokerage | team | agent | vendor) — the platform's own books use a DISTINCT storage key tenant aliases can never resolve; team P&L + agent commission exports push to the CONNECTED scope's QuickBooks with honest sync markers; Stripe-for-teams/agents recorded as honest not-offered verdicts. (5) DELIBERATION COMPLETELY BUILT OUT: the arguable-overlap roster (price-reduction timing, appraisal-gap response, budget shifts, recruiting terms, vendor selection, channel allocation + the original three) each with a live emitter + grounded loaders; ONE bounded rebuttal round; THE PRINCIPAL'S CALL override recorded on the same ledger and counted in teamwork. (6) VOICE PHASE 2: client-param overloads with the cookie default preserved — reject/counter/withdraw offers, promote lead (round-33 scope policy holds), reassign, in-app broadcast, BBA-gated showing requests all speakable through the same transitions. (7) ZERO PHANTOM TOOLS: registry↔dispatcher parity both directions",
-        src("lib/offers/seller-closing-costs.ts").includes("sellerShareFactor")
+        callsSellerShareFactor(src("lib/offers/net-sheet-calc.ts"))
         && src("lib/offers/closing-cost-accuracy.ts").includes('side: "seller"')
         && src("scripts/schema-snapshot.ts").includes('"side"')
         && src("lib/analytics/ai-prediction-outcomes.ts").includes("captureWinProbabilitySnapshot")
@@ -2822,7 +2848,13 @@ async function main() {
     {
       check("ROUND 35 — THREE APPROVED RECS + THE MISSED-WORK SWEEP (baseline-0 sweeps green; the round-34 vendor money surface got its first-class nav entry). (1) VOICE-ADMIN COVERAGE: lib/voice/command-coverage.ts is the honest typed map — 50 commands / 13 domains, 40 speakable, 10 speakable:false each carrying the concrete RLS-or-dispatcher reason (verified against LIVE RLS that cookie-client kernel commands can never run from the sessionless ElevenLabs webhook); ACCEPT OFFER BY VOICE rides acceptOfferConditionally — the ONE compliance-gated service-client path that creates a transaction — behind a guard mirrored check-for-check from the approvals queue, reachable by webhook tool + free speech + Command-Center bar (one transition, three doors), receipts on the existing agent_assistant_tool_calls + voice_action rails; reject/counter stay honestly not-yet rather than forked; the 'What can I say?' panel derives from the registry. (2) MANAGERS ARGUE THE SOLUTION (owner: 'argue a solution and work through the reason why that solution is the best'): three deliberative collaboration domains (pricing dispute, compliance-vs-speed, budget rebalance); each co-manager argues proposal/reasoning/risks/evidence via the gateway GROUNDED in its own stewarded tables with filterEvidenceToCitations discarding any evidence not verbatim from the loader — no argument stands on an invented fact; resolution states why-the-winner-beats-the-others, dissent recorded only on merit, unreachable gateway → honest 'unavailable' never canned arguments; persisted on the referral row itself (no new table), teamwork rollup (handed-off/resolved/median-pickup/deliberations/dissents) on the QBR + manager-trust. (3) THE SELF-GRADING OS: lib/analytics/prediction-accuracy.ts unifies EIGHT rails where prediction AND outcome genuinely exist (closing costs, net-sheet, pre-sale listing price vs sold — no hindsight grading, DOM, open-house attendance, offer strategy, human-graded patterns, content performance), six candidates excluded with documented reasons, withinRate only where the source defines the tolerance, one keep-one panel mounted superadmin + broker (the round-34 closing-cost card MERGED in), trust chip with explicit computed thresholds consumed by pitch kit + QBR and OMITTED below threshold",
         src("lib/voice/command-coverage.ts").includes("speakable")
-        && src("lib/voice/deal-decision.ts").includes("acceptOfferConditionally")
+        // REPLACED (wave 159, 159A3 R-11): was `src("lib/voice/deal-decision.ts").includes("acceptOfferConditionally")` on RAW
+        // source — a round-35 waypoint the owner rule reversed (a model never performs a legal or money act on its own), and one
+        // that kept passing on the backend's tombstone comment alone. The rule now, read from STRIPPED source: voice RECORDS the
+        // decision and calls no acceptOfferConditionally; the compliance-bridge click still does.
+        && stripComments(src("lib/voice/deal-decision.ts")).includes("OFFER_AUDIT_EVENT.VOICE_DECISION_RECORDED")
+        && !/\bacceptOfferConditionally\s*\(/.test(stripComments(src("lib/voice/deal-decision.ts")))
+        && /\bacceptOfferConditionally\s*\(/.test(stripComments(src("app/actions/compliance-bridge-actions.ts")))
         && src("app/api/agent-assistant/tool-call/route.ts").includes("accept_offer")
         && src("app/dashboard/voice/page.tsx").includes("VoiceCoveragePanel")
         && src("lib/managers/deliberation.ts").includes("filterEvidenceToCitations")
@@ -2980,7 +3012,7 @@ async function main() {
     {
       check("ROUND 26 — THE CUSTOMER-FACING MIRROR OF THE PLATFORM AUDIT. (1) THE team_lead_id ID-CLASS PURGE: teams.team_lead_id is users.id (FK auth.users) — FIVE sites compared it against agents.id, silently locking team leads out of tenancy-principal status, their own Command Center, the Team policy tab, and their recruiting-pitch notifications; all fixed to compare userId directly, with the rule written into the code. (2) HONEST SENDS (informed-audit fixes): the anniversary email now routes through THE gate (dispatchEmail w/ contactId — it used to bypass consent/DNC/suppression via the raw comms service); birthday + referral touchpoints now DISPATCH before stamping 'sent' (they used to record 'sent' with NO send behind them); the review-request cron now actually dispatches the composed email and stamps review_requests 'sent' only on provider acceptance — refused drafts stay honestly 'pending' and the run reports drafted separately from processed. (3) SSO/SAML (l76 table live-fired): complete flow — server lib w/ Admin-API registration that goes 'active' ONLY on a returned provider id + honest not-enabled-on-plan state, tenant admin card, and domain-aware 'Sign in with SSO' on login that never enumerates domains. (4) STAFF NUMBER PROVISIONING: one shared search/purchase/bind pipeline (tenant action + staff fleet console, egress-reviewed as admin-API), providers+write gated, type-the-number release confirm, audited. (5) REGISTRY CORRECTIONS: vapi decommissioned on the board, osint/did/elevenlabs verified as rows, AI-transport row honest about how AI calls actually flow. (6) The Developers link shows for solo principals — the server gate stays the authority",
         src("lib/kernel/tenancy-principal.ts").includes("team_lead_id\", input.userId")
-        && src("app/dashboard/admin/command-center/page.tsx").includes("team_lead_id\", user.id")
+        && (src("app/dashboard/admin/command-center/page.tsx").includes("team_lead_id\", user.id") || (/= await resolveCommandCenterEntry\(/.test(src("app/dashboard/admin/command-center/page.tsx")) && src("lib/kernel/command-center-entry.ts").includes("team_lead_id\", viewer.userId")))
         && src("app/actions/lifetime-customer-touchpoints.ts").includes("dispatchEmail")
         && src("app/actions/lifetime-customer-touchpoints.ts").includes("dispatchSms")
         && !src("app/actions/lifetime-customer-touchpoints.ts").includes("sendAnniversaryComm")
@@ -3108,8 +3140,8 @@ async function main() {
         src("scripts/schema-snapshot.ts").includes("platform_staff_profiles")
         && src("scripts/schema-snapshot.ts").includes("platform_role_capability_overrides")
         && src("lib/platform/capability-overrides.ts").includes("mergeCapability")
-        && src("lib/platform/require-capability.ts").includes("requireWrite")
-        && src("lib/platform/require-capability.ts").includes('role === "superadmin"')
+        && src("lib/auth/platform-guard.ts").includes("requireWrite")
+        && src("lib/auth/platform-guard.ts").includes('role === "superadmin"')
         && src("app/actions/superadmin/platform-staff.ts").includes("upsertStaffProfileAction")
         && src("app/actions/superadmin/platform-staff.ts").includes("setCapabilityOverrideAction")
         && src("app/actions/superadmin/platform-staff.ts").includes("agreement_acknowledged_at")
@@ -3139,16 +3171,25 @@ async function main() {
         "contacts.contact_type": CHECK_VOCABULARIES.contacts?.contact_type ?? [],
       }
       const nsOffenders: string[] = []
-      const scanNs = (rel: string) => {
-        const text = readFileSync(join(ROOT, rel), "utf-8")
+      // WAVE 159 QZ (integration): the sweep reads COMMENT-STRIPPED source (CLAUDE.md §2 — a tombstone is not a call site). When the
+      // live contacts.contact_type CHECK narrowed to four values, the raw read accused lib/inbound-mail/offer-intake.ts of writing
+      // 'other' — the words of its own 159T tombstone ("was `contact_type: "other"`"); the write beside it is null. The positive
+      // control below proves the stripped sweep still catches a LIVE literal, and ignores the same literal inside a comment.
+      const nsScanText = (rel: string, raw: string, into: string[]) => {
+        const text = stripComments(raw)
         for (const m of text.matchAll(/from\(['"](\w+)['"]\)\s*(?:\.\w+\([^)]*\)\s*)*\.(?:update|insert)\(\{([\s\S]{0,900}?)\}\)/g)) {
           const tbl = m[1]
           for (const cm of m[2].matchAll(/(direction|priority|call_type|sender_type|contact_type)\s*:\s*['"]([\w./-]+)['"]/g)) {
             const allowed = NS_VOCAB[`${tbl}.${cm[1]}`]
-            if (allowed && !allowed.includes(cm[2])) nsOffenders.push(`${rel}:${tbl}.${cm[1]}='${cm[2]}'`)
+            if (allowed && !allowed.includes(cm[2])) into.push(`${rel}:${tbl}.${cm[1]}='${cm[2]}'`)
           }
         }
       }
+      const scanNs = (rel: string) => nsScanText(rel, readFileSync(join(ROOT, rel), "utf-8"), nsOffenders)
+      const nsControl: string[] = []
+      nsScanText("control-live.ts", 'await svc.from("contacts").insert({ brokerage_id: b, contact_type: "other", status: "inactive" })', nsControl)
+      nsScanText("control-comment.ts", 'await svc.from("contacts").insert({ brokerage_id: b,\n  // was `contact_type: "other"`\n  contact_type: null })', nsControl)
+      check("PASS 9 POSITIVE CONTROL — the stripped sweep catches a live refused contact_type literal and ignores the same words in a comment", nsControl.length === 1 && nsControl[0] === "control-live.ts:contacts.contact_type='other'", nsControl)
       for (const rel of REPO_TS_FILES) scanNs(rel)
       check(`PASS 9 — NON-STATUS ENUM CHECK SWEEP (the columns passes 3/6 didn't cover: direction / priority / call_type / sender_type / contact_type; live pg_constraint map × every write literal): the headline catch — client_portal_messages.direction admits ONLY 'agent_to_client'/'client_to_agent', but TEN portal-message writes across the seller-update, listing-lifecycle, tour, title, lender, vendor, ISA and video-distribution rails wrote 'outbound'/'inbound' — every client-facing portal message was SILENTLY REJECTED and never reached the client's portal thread; all ten mapped to the real vocabulary (outbound→agent_to_client, inbound→client_to_agent) WITH the one reader that filtered the old value; notifications.priority rejected 'normal' (widget intake) → 'medium'. Re-runs the sweep in-code — offenders now: [${nsOffenders.join(", ") || "none"}]`,
         nsOffenders.length === 0
@@ -3454,12 +3495,20 @@ async function main() {
       && src("lib/kernel/client-welcome.ts").includes("{ body: fallback.body }")
       && src("lib/kernel/client-welcome.ts").includes("Journey step"))
     const { classifyCardSubject } = await import("../lib/contacts/card-classifier")
-    check("BUSINESS CARD → VENDOR (owner directive) — an inspector's card routes to the VENDOR book with the live CHECK category, a blank card defaults to the human-reviewed contact path; the action creates a PENDING vendors row and keeps company/title (previously dropped)",
+    const { partnerTypeForCardProfession } = await import("../lib/referrals/partner-vocabulary")
+    check("BUSINESS CARD → PARTNER (owner 2026-12-22; was → VENDOR) — an inspector's card is classified with the live CHECK category and files a PARTNER keeping that profession, a blank card is never assumed a contact; no scan creates a vendors row (a partner is promoted to one later), company/title kept",
       classifyCardSubject({ title: "Senior Home Inspector", company: "Acme Inspections LLC" }).subjectType === "vendor"
       && classifyCardSubject({ title: "Senior Home Inspector", company: "Acme Inspections LLC" }).category === "inspector"
       && classifyCardSubject({ title: "Loan Officer NMLS 12345", company: null }).category === "lender"
       && classifyCardSubject({ title: null, company: null }).subjectType === "unknown" /* 2026-09-10 owner ruling: a blank card is never assumed a contact */
-      && src("app/actions/business-card/business-card-actions.ts").includes('status: "pending"')
+      // MOVED PIN (wave 159 Dec 22, lane SP — owner: "a partner can become a vendor and part of the vendor marketplace and a user
+      // of the platform"). OLD RULE: the action created a PENDING vendors row. NEW RULE: it files a PARTNER whose partner_type keeps
+      // the profession (inspector → home_inspector, lender → mortgage_broker); the vendors row comes later, through the existing
+      // vendor door (lib/kernel/vendors.ts createVendorRecord, fromPartnerId → referral_partners.vendor_id).
+      && partnerTypeForCardProfession({ vendorCategory: classifyCardSubject({ title: "Senior Home Inspector", company: "Acme Inspections LLC" }).category }) === "home_inspector"
+      && partnerTypeForCardProfession({ vendorCategory: classifyCardSubject({ title: "Loan Officer NMLS 12345", company: null }).category }) === "mortgage_broker"
+      && !/from\("vendors"\)\.insert/.test(src("app/actions/business-card/business-card-actions.ts"))
+      && /fromPartnerId/.test(src("lib/kernel/vendors.ts"))
       && src("app/actions/business-card/business-card-actions.ts").includes("classifyCardSubject")
       && src("app/actions/business-card/business-card-actions.ts").includes("From their card:"))
     const { composeLocalLifestyle } = await import("../lib/kernel/local-lifestyle")
@@ -3477,8 +3526,14 @@ async function main() {
       && src("lib/kernel/manager-registry.ts").includes("local_lifestyle_poi:"))
     check("CARD TRIAGE IS THREE-WAY (owner rule: 'other agents are users') — a realtor's card routes to the RECRUITING pipeline (status 'prospect', live CHECK), never the client CRM; the QBR has a SPOKEN TWIN on the same loader (keep-one), principal-gated by voice too",
       classifyCardSubject({ title: "Realtor", company: "Sunrise Realty" }).subjectType === "agent"
-      && src("app/actions/business-card/business-card-actions.ts").includes('from("recruits")')
-      && src("app/actions/business-card/business-card-actions.ts").includes('status: "prospect"')
+      // MOVED PIN (wave 159 Dec 22, lane SP — owner: "There are many partners including when a busienss card is scanned"; "a
+      // partner can become a vendor and part of the vendor marketplace and a user of the platform"). OLD RULE: a realtor's card
+      // inserted a recruits row (status 'prospect'). NEW RULE: it files a PARTNER typed real_estate_agent (never the client CRM,
+      // never a recruits row); the recruiting pipeline's own door (lib/recruit-pipeline/recruit-processor.ts) files prospects.
+      && partnerTypeForCardProfession({ realEstateAgent: classifyCardSubject({ title: "Realtor", company: "Sunrise Realty" }).subjectType === "agent" }) === "real_estate_agent"
+      && /fileRelationshipPartner\(supabase, \{/.test(src("app/actions/business-card/business-card-actions.ts"))
+      && !/from\("recruits"\)\.insert/.test(src("app/actions/business-card/business-card-actions.ts"))
+      && /from\("recruits"\)\.insert/.test('await supabase.from("recruits").insert({ status: "prospect" })')
       && src("lib/voice/team-command-names.ts").includes('"quarterly_review"')
       && src("lib/voice/team-commands.ts").includes("loadQuarterlyReview")
       && src("lib/voice/team-commands.ts").includes("isTenancyPrincipal")

@@ -24,6 +24,7 @@ import {
   type CustomVideoArchetype, type CustomVideoBrief,
 } from "@/lib/video/custom-video-archetypes"
 import type { HostKind } from "@/lib/video/duration-model"
+import type { OnCameraPresenter } from "@/lib/video/media-variant-contract"
 import { z } from "zod"
 import { scanForAiTells, withSpokenScriptStandards } from "@/lib/video/realism-profile"
 import {
@@ -51,6 +52,9 @@ export interface DescribeVideoInput {
   audience: string
   goal: string
   host: HostKind
+  /** Lane VT: WHO is on camera when host is "avatar" — the agent's twin (default) or an AI stock presenter (a licensed stock
+   *  face and voice, labeled as AI). Ignored for any other host. */
+  presenter?: OnCameraPresenter | null
   lengthWishSeconds?: number | null
   archetypeHint?: string | null
   /** Hosted URLs the describer has on hand — counted as the brief's assets. */
@@ -78,6 +82,7 @@ function toBrief(input: DescribeVideoInput, avatarReady: boolean): { ok: true; b
   if (goal.length < 3 || goal.length > 600) return { ok: false, error: "Describe the goal in 3-600 characters" }
   if (audience.length > 200) return { ok: false, error: "Audience must be 200 characters or fewer" }
   if (!HOSTS.includes(input.host)) return { ok: false, error: `host must be one of ${HOSTS.join(", ")}` }
+  if (input.presenter != null && input.presenter !== "twin" && input.presenter !== "ai_stock") return { ok: false, error: "presenter must be twin or ai_stock" }
   const hint = input.archetypeHint && (CUSTOM_VIDEO_ARCHETYPES as readonly string[]).includes(input.archetypeHint) ? (input.archetypeHint as CustomVideoArchetype) : null
   if (input.archetypeHint && !hint) return { ok: false, error: `archetype must be one of ${CUSTOM_VIDEO_ARCHETYPES.join(", ")}` }
   const urls = (xs?: string[]) => (xs ?? []).map((u) => String(u).trim()).filter((u) => /^https?:\/\//.test(u))
@@ -96,6 +101,7 @@ function toBrief(input: DescribeVideoInput, avatarReady: boolean): { ok: true; b
     ok: true,
     brief: {
       audience, goal, host: input.host,
+      presenter: input.host === "avatar" ? (input.presenter === "ai_stock" ? "ai_stock" : "twin") : null,
       lengthWishSeconds: Number.isFinite(input.lengthWishSeconds as number) ? Number(input.lengthWishSeconds) : null,
       archetypeHint: hint,
       assets: {
@@ -110,12 +116,85 @@ function toBrief(input: DescribeVideoInput, avatarReady: boolean): { ok: true; b
   }
 }
 
-async function avatarReadiness(brokerageId: string, agentUserId: string): Promise<boolean> {
+/** May the SESSION agent's twin carry an on-camera video? Its face must render AND a finished, approved twin must hold a
+ *  LIVE recorded consent (lib/video/media-variant-contract.ts twinPresenterReadiness — owner: "a twin needs the provider's
+ *  spoken consent first"). Any read that fails is "not ready" — never assumed (wave 159 round QZ, lane R4). */
+async function twinReadiness(brokerageId: string, agentUserId: string): Promise<{ ready: boolean; reason: string }> {
   try {
-    const { resolveAgentPresenterMedia } = await import("@/lib/video/presenter-media")
-    const p = await resolveAgentPresenterMedia({ agentUserId, brokerageId })
-    return p.canRender
-  } catch { return false }
+    const [{ resolveAgentPresenterMedia }, { listMyTwins }, { twinPresenterReadiness }] = await Promise.all([
+      import("@/lib/video/presenter-media"), import("@/app/actions/twin-studio"), import("@/lib/video/media-variant-contract"),
+    ])
+    const [p, mine] = await Promise.all([resolveAgentPresenterMedia({ agentUserId, brokerageId }), listMyTwins()])
+    const verdict = twinPresenterReadiness(mine.error ? null : mine.twins)
+    if (!verdict.ready) return verdict
+    return p.canRender ? verdict : { ready: false, reason: "Your twin's face is not ready to appear in a video yet. Finish it in Twin Studio." }
+  } catch { return { ready: false, reason: "Your twin could not be checked right now, so it stays off until it can be." } }
+}
+
+async function avatarReadiness(brokerageId: string, agentUserId: string): Promise<boolean> {
+  return (await twinReadiness(brokerageId, agentUserId)).ready
+}
+
+/** Lane VT — may an AI STOCK presenter carry the video? The ONE stock rule (media-variant-contract.ts stockPresenterFor) over
+ *  the licensed catalog (lib/video/assistant-options.ts). Never the agent, so no twin and no consent of theirs is asked. */
+async function stockReadiness(): Promise<{ ready: boolean; reason: string }> {
+  try {
+    const [{ ASSISTANT_EXPRESSIVE_AVATARS, ASSISTANT_VOICE_OPTIONS }, { stockPresenterFor }] = await Promise.all([
+      import("@/lib/video/assistant-options"), import("@/lib/video/media-variant-contract"),
+    ])
+    const v = stockPresenterFor({ faces: ASSISTANT_EXPRESSIVE_AVATARS, voices: ASSISTANT_VOICE_OPTIONS }, { broadcast: true })
+    return { ready: v.ready, reason: v.reason }
+  } catch { return { ready: false, reason: "The AI presenter could not be checked right now." } }
+}
+
+/** The on-camera readiness for the presenter the person picked — the twin's rule or the stock rule, never a mix. */
+async function onCameraReadiness(input: DescribeVideoInput, brokerageId: string, agentUserId: string): Promise<boolean> {
+  if (input.host !== "avatar") return false
+  return input.presenter === "ai_stock" ? (await stockReadiness()).ready : avatarReadiness(brokerageId, agentUserId)
+}
+
+/** Lane VT — a stock presenter fronts BROADCAST marketing only (the Studio's rule, video-staging.ts resolveStudioPresenters). */
+async function stockBroadcastRefusal(plan: { presenter: OnCameraPresenter | null; videoType: string }): Promise<string | null> {
+  if (plan.presenter !== "ai_stock") return null
+  const { PUBLIC_MARKETING_VIDEO_TYPES } = await import("@/lib/video/public-video")
+  return (PUBLIC_MARKETING_VIDEO_TYPES as readonly string[]).includes(plan.videoType)
+    ? null
+    : "An AI stock presenter fronts broadcast marketing only. Pick your twin, a voiceover, or a silent video for this one."
+}
+
+export interface DescribeVideoSetup {
+  success: boolean
+  error?: string
+  /** May "Your twin on camera" be picked — and, when not, why, in words. */
+  twin: { ready: boolean; reason: string }
+  /** Lane VT: may "AI presenter on camera" (a stock face and voice) be picked — and, when not, why. */
+  stock: { ready: boolean; reason: string }
+  /** The brokerage's live listings, by address — the card never asks a person to type an id. */
+  listings: Array<{ id: string; label: string }>
+  /** The listings read refused — said, never shown as "no listings". */
+  listingsError: string | null
+}
+
+/** What the Describe-a-video card offers this SESSION agent: the twin's readiness and the listings to pick from by address. */
+export async function getDescribeVideoSetupAction(): Promise<DescribeVideoSetup> {
+  const auth = await resolveCaller()
+  if (!auth.ok) return { success: false, error: auth.error, twin: { ready: false, reason: auth.error }, stock: { ready: false, reason: auth.error }, listings: [], listingsError: null }
+  const { userId, brokerageId } = auth.caller
+  const supabase = await createClient()
+  const [twin, stock, listingsRes] = await Promise.all([
+    twinReadiness(brokerageId, userId),
+    stockReadiness(),
+    supabase.from("listings").select("id, address, city, state").eq("brokerage_id", brokerageId)
+      .in("status", ["active", "coming_soon", "pending"]).order("created_at", { ascending: false }).limit(50),
+  ])
+  const rows = (listingsRes.data ?? []) as Array<{ id: string; address: string | null; city: string | null; state: string | null }>
+  return {
+    success: true,
+    twin,
+    stock,
+    listings: listingsRes.error ? [] : rows.filter((r) => r.address).map((r) => ({ id: r.id, label: [r.address, r.city, r.state].filter(Boolean).join(", ") })),
+    listingsError: listingsRes.error ? `Your listings could not be loaded (${listingsRes.error.message}).` : null,
+  }
 }
 
 export interface DescribeVideoPreview {
@@ -134,12 +213,14 @@ export interface DescribeVideoPreview {
 export async function previewDescribedVideoAction(input: DescribeVideoInput): Promise<DescribeVideoPreview> {
   const auth = await resolveCaller()
   if (!auth.ok) return { success: false, error: auth.error }
-  const ready = input.host === "avatar" ? await avatarReadiness(auth.caller.brokerageId, auth.caller.userId) : false
+  const ready = await onCameraReadiness(input, auth.caller.brokerageId, auth.caller.userId)
   const b = toBrief(input, ready)
   if (!b.ok) return { success: false, error: b.error }
   const planned = planCustomVideo(b.brief)
   if (!planned.ok) return { success: false, error: planned.reason }
   const { plan } = planned
+  const notBroadcast = await stockBroadcastRefusal(plan)
+  if (notBroadcast) return { success: false, error: notBroadcast }
   return {
     success: true, archetype: plan.archetype, purpose: plan.purpose, compositionId: plan.compositionId,
     targetSeconds: plan.band.targetSeconds, band: { minSeconds: plan.band.minSeconds, idealSeconds: plan.band.idealSeconds, maxSeconds: plan.band.maxSeconds },
@@ -164,9 +245,15 @@ export async function createDescribedVideoAction(input: DescribeVideoInput): Pro
   const auth = await resolveCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   const { userId, brokerageId } = auth.caller
-  const ready = input.host === "avatar" ? await avatarReadiness(brokerageId, userId) : false
+  const ready = await onCameraReadiness(input, brokerageId, userId)
   const b = toBrief(input, ready)
   if (!b.ok) return { success: false, error: b.error }
+  if (b.brief.presenter === "ai_stock") {
+    // Lane VT: refused BEFORE anything is staged — the same plan the commission makes, checked for broadcast.
+    const pre = planCustomVideo(b.brief)
+    const notBroadcast = pre.ok ? await stockBroadcastRefusal(pre.plan) : null
+    if (notBroadcast) return { success: false, error: notBroadcast }
+  }
   // A picked topic must be one this tenant can see (its own row or the platform-wide bank).
   const topic = input.topicId ? await readVisibleTopic(brokerageId, input.topicId) : null
   if (input.topicId && !topic) return { success: false, error: "That topic is no longer in your topic pool" }

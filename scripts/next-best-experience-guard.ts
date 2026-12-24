@@ -147,10 +147,16 @@ console.log("\n── 2. EACH INPUT SLICE CONTRIBUTES (and the control: without 
 {
   const p = planNextBestExperience(base({ person: { contactType: "lifetime", persona: null, hasAssignedAgent: true } }))
   check("PERSON: lifetime → video (asset_manager)", p.chosen.kind === "video" && p.chosen.manager === "asset_manager")
-  // WAVE 108: the CANONICAL lifetime spellings (contacts.contact_type 'lifetime_customer' / 'sphere') reach the
-  // video too — the old literal matched only retired spellings — and the video is ROUTED THROUGH sphere_of_influence.
-  const canon = ["lifetime_customer", "sphere"].map((t) => planNextBestExperience(base({ person: { contactType: t, persona: null, hasAssignedAgent: true } })))
-  check("PERSON (wave 108): a canonical lifetime contact (lifetime_customer / sphere) → video, routed via sphere_of_influence (asset_manager renders)", canon.every((x) => x.chosen.kind === "video" && x.chosen.manager === "asset_manager" && x.chosen.via === "sphere_of_influence"))
+  // WAVE 108: the CANONICAL lifetime spelling (contacts.contact_type 'lifetime_customer') reaches the video too — the old
+  // literal matched only retired spellings — and the video is ROUTED THROUGH sphere_of_influence.
+  // MOVED PIN (wave 159, lane CV — owner §3, 2026-12-22: "Sphere is not lifetime history"). OLD RULE (wave 108 / lane CT): a
+  // 'sphere' contact got the same lifetime memory video. NEW RULE: a sphere relationship has no completed business to recall,
+  // so it gets the agent's own personal touch (agent_intervention), never the lifetime video.
+  const canon = ["lifetime_customer"].map((t) => planNextBestExperience(base({ person: { contactType: t, persona: null, hasAssignedAgent: true } })))
+  check("PERSON (wave 108): a canonical lifetime contact (lifetime_customer) → video, routed via sphere_of_influence (asset_manager renders)", canon.every((x) => x.chosen.kind === "video" && x.chosen.manager === "asset_manager" && x.chosen.via === "sphere_of_influence"))
+  const sph = ["sphere"].map((t) => planNextBestExperience(base({ person: { contactType: t, persona: null, hasAssignedAgent: true } })))
+  check("REGRESSION CONTROL (lane CV): a 'sphere' contact gets NO lifetime video — the agent's personal touch (agent_intervention) instead",
+    sph.every((x) => x.chosen.kind === "agent_intervention" && !x.ranked.some((r) => r.kind === "video" && r.via === "sphere_of_influence")), JSON.stringify(sph.map((x) => x.chosen)))
   check("PERSON (wave 108, control): a buyer contact's video is NOT routed via the Sphere Manager", (() => { const b = planNextBestExperience(base({ person: { contactType: "buyer", persona: null, hasAssignedAgent: true }, memory: [{ key: "channel_preference", value: "video please" }] } as any)); const vid = b.ranked.find((r) => r.kind === "video"); return !vid || vid.via === undefined })())
   const v = planNextBestExperience(base({ person: { contactType: "lifetime", persona: null, hasAssignedAgent: true }, policy: { complianceHardFlag: false, allowedChannels: ["email"], autoSendAllowed: true, videoAllowed: false } }))
   check("…POLICY: video opt-out removes video", v.chosen.kind !== "video" && (v.ranked.find((r) => r.kind === "video")?.score ?? 0) < 0)

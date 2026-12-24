@@ -981,7 +981,8 @@ const BARE_PUBLIC_URL_SITES: Readonly<Record<string, string>> = {
   "app/dashboard/videos/components/BrollPicker.tsx": "listing-media — B-roll a render worker fetches with no session.",
   "app/dashboard/videos/create/video-create-client.tsx":
     "listing-media — the same B-roll and listing photos as the picker above, minted here for the create-video preview and handed to the render worker, which fetches them with no session.",
-  "lib/kernel/week-in-review.ts": "video-assets — a rendered recap a player fetches by URL.",
+  // lib/kernel/week-in-review.ts LEFT this list (wave 159, lane 159A0b, §7.2): the brief speaks an agent's GCI, so it now goes to
+  // the private `documents` lane through the one issuer (lib/storage/buckets.ts uploadBufferToBucket) — "the list only shrinks".
   "lib/providers/dispatch.ts": "media — audio a telephony CARRIER fetches unauthenticated at delivery time; this one can never be signed.",
 }
 const bareFiles: string[] = []

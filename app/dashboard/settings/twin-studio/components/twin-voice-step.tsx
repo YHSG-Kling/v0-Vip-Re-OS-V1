@@ -31,6 +31,8 @@ import { listTwinVoiceOptions, setTwinStockVoice, type TwinVoiceOption } from "@
 import { previewAssistantVoiceAction } from "@/app/actions/ai-identity"
 import { VoiceRecorder } from "./voice-recorder"
 import { paidDoorRefusalMessage } from "@/lib/vendor-governance/budget-eval"
+// The consent wording arrives as a prop from the server page (lib/did/contract.ts reads a server secret; a client never imports it).
+import type { VoiceConsentWording } from "@/lib/did/contract"
 
 type Mode = "choose" | "record" | "stock"
 
@@ -42,9 +44,11 @@ interface Props {
   onComplete: () => void
   /** Rendered as "Skip — I'll do this later" when provided. */
   onSkip?: () => void
+  /** The ONE consent wording (lib/did/contract.ts VOICE_CONSENT_WORDING), handed down from the server page. */
+  consentWording: VoiceConsentWording
 }
 
-export function TwinVoiceStep({ twinId, label, onComplete, onSkip }: Props) {
+export function TwinVoiceStep({ twinId, label, onComplete, onSkip, consentWording: VOICE_CONSENT_WORDING }: Props) {
   const [mode, setMode] = useState<Mode>("choose")
   const [cloning, setCloning] = useState(false)
 
@@ -98,6 +102,7 @@ export function TwinVoiceStep({ twinId, label, onComplete, onSkip }: Props) {
           onWorkingChange={setCloning}
           onComplete={onComplete}
           onBack={() => setMode("choose")}
+          consentWording={VOICE_CONSENT_WORDING}
         />
       )}
 
@@ -123,15 +128,20 @@ export function TwinVoiceStep({ twinId, label, onComplete, onSkip }: Props) {
 // ─── Record → real ElevenLabs clone ───────────────────────────────────────
 
 function RecordVoice({
-  twinId, label, onWorkingChange, onComplete, onBack,
+  twinId, label, onWorkingChange, onComplete, onBack, consentWording: VOICE_CONSENT_WORDING,
 }: {
   twinId: string
   label: string
   onWorkingChange: (working: boolean) => void
   onComplete: () => void
   onBack: () => void
+  consentWording: VoiceConsentWording
 }) {
+  // VOICE CONSENT AT ENROLLMENT (wave 157, 157G — m1125): ticked before the sample is sent, and the wording VERSION shown
+  // travels with it so the record says which text was agreed to. The wording is counsel's (shown with its pending label).
+  const [consented, setConsented] = useState(false)
   async function handleSample(blob: Blob, mimeType: string) {
+    if (!consented) { toast.error("Please tick the voice consent box first."); return }
     onWorkingChange(true)
     try {
       const base64 = await blobToBase64(blob)
@@ -150,14 +160,21 @@ function RecordVoice({
           name: `Twin: ${label}`,
           sample_audio_urls: [upload.url],
           twin_id: twinId,
+          voice_consent: { version: VOICE_CONSENT_WORDING.version, confirmed: true },
         }),
       })
       const cloneData = await cloneRes.json().catch(() => ({}))
       if (!cloneRes.ok || !cloneData.success) {
+        // The route says when the refusal is the consent itself (the wording changed since this page loaded): the box is
+        // cleared so the person reads and ticks the current wording, instead of retrying a confirmation that no longer applies.
+        if (cloneData.consentRequired) setConsented(false)
         toast.error(paidDoorRefusalMessage({ budgetExceeded: cloneData.budgetExceeded, capExceeded: cloneData.capExceeded, error: cloneData.error }, "Voice clone failed", "the voice")) // budgetExceeded / capExceeded / the route's error
         return
       }
-      toast.success("Your voice clone is ready")
+      // The route answers whether the consent was RECORDED. A clone whose consent did not save cannot speak (the speech route
+      // refuses it) — say so now, not at the first render that fails.
+      if (cloneData.voice_consent === "recorded") toast.success("Your voice clone is ready")
+      else toast.warning("Your voice was cloned, but your consent could not be saved, so it cannot be used yet. Confirm it in Settings → Twin Studio.")
       onComplete()
     } finally {
       onWorkingChange(false)
@@ -166,6 +183,13 @@ function RecordVoice({
 
   return (
     <div className="space-y-3">
+      <label className="flex items-start gap-2 text-xs">
+        <input type="checkbox" className="mt-0.5" checked={consented} onChange={(e) => setConsented(e.target.checked)} />
+        <span>
+          {VOICE_CONSENT_WORDING.attestation}{" "}
+          <span className="italic text-muted-foreground">(Consent wording {VOICE_CONSENT_WORDING.version}: {VOICE_CONSENT_WORDING.approval})</span>
+        </span>
+      </label>
       <VoiceRecorder onSampleReady={handleSample} maxSeconds={60} />
       <button onClick={onBack} className="block mx-auto text-xs text-muted-foreground hover:text-foreground">
         ← Use a stock voice instead

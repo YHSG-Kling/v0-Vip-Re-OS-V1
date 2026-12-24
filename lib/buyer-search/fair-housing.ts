@@ -42,10 +42,18 @@ const ALWAYS: Array<{ re: RegExp; to: string; label: string }> = [
   { re: /\bwith your family\b/gi, to: "", label: "familial-status" },
   { re: /\bfor your family\b/gi, to: "for you", label: "familial-status" },
   { re: /\bfamily[- ]friendly\b/gi, to: "well-located", label: "familial-status" },
-  { re: /\b(perfect|great|ideal) for families\b/gi, to: "well-located", label: "familial-status" },
+  // WAVE 159 (lane AL, RA10): "with children" no longer survives the rewrite ("great for families with children" read "well-located with
+  // children"), and "for the kids" in any occupant-preference frame is caught — the same phrase class the canonical list now holds
+  // (lib/compliance-rules/fair-housing-patterns.ts "perfect for the kids"); scripts/wave159-al-guard.ts §RA10 holds the two in agreement.
+  // Dec 23 review C (P2-4): a room inside the frame is the housing, not a preference — "great for a family room" used to read
+  // "well-located room"; a room, gathering or possessive right after the noun now ends the match (the same guard as the other two).
+  { re: /\b(perfect|great|ideal) for (?:a (?:young |growing )?family\b(?![\s-]+(?:room|rooms|gathering|gatherings|reunion|reunions|dinner|dinners|night|nights)\b)|(?:young |growing )?families(?: with (?:young |small )?(?:kids|children))?\b(?!['’]))/gi, to: "well-located", label: "familial-status" },
   { re: /\bkid[- ]friendly\b/gi, to: "well-located", label: "familial-status" },
   { re: /\bchild[- ]friendly\b/gi, to: "well-located", label: "familial-status" },
-  { re: /\bperfect for (kids|children)\b/gi, to: "well-located", label: "familial-status" },
+  { re: /\b(?:perfect|great|ideal|made|built|wonderful)\s+(?:place\s+|home\s+|house\s+|spot\s+)?for\s+(?:(?:the|your|little|young|small)\s+)*(?:kids|children|kiddos|little\s+ones)\b(?!['’]|\s+(?:room|rooms|bedroom|bedrooms|bath|baths|bathroom|bathrooms|playroom|playrooms|wing|area|nook|space|corner)\b)/gi, to: "well-located", label: "familial-status" },
+  // A LIMITATION on children (HUD's 1995 advertising guidance: an advertisement "may not contain limitations on the number or ages of
+  // children"): removed outright — it never travels, in our copy or in a buyer's note handed on.
+  { re: /\b(?:no\s+(?:kids|children)|adults?\s+only|child(?:less|[\s-]free)|kid[\s-]free)\b/gi, to: "", label: "familial-status" },
 
   // ── Schools: factual proximity is fine; strip only the editorializing QUALITY adjective, keep the
   //    noun so "near the school district" / "close to schools" survives. ──

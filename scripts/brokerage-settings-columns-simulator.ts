@@ -190,9 +190,31 @@ async function main() {
     // The doors consult the list only after the primary failed, by `.includes("<backup>")`.
     // A backup the writer offers must be one BOTH doors really consult — else the toggle is inert.
     const DOORS = ["app/api/did/agents/session/route.ts", "app/api/embed/session/route.ts"]
-    const consulted = (src: string, id: string) => new RegExp(`providerOrder\\.includes\\(\\s*["']${id}["']\\s*\\)`).test(src)
+    // RE-POINTED (wave 159, lane 159X1): commit 0ee4d43d0 moved the Simli leg into ONE
+    // fail-over door, `openSimliFailover` (lib/live-agent/face-render.ts), which does the
+    // `providerOrder.includes("simli")` itself; both doors now pass it the order they
+    // resolved with resolveFaceRenderProvider. The rule is unchanged — the tenant's order
+    // is consulted on every path to a backup — so a backup counts as consulted when the
+    // door tests it directly, OR the door hands its resolved order to an `open…Failover`
+    // door whose own body tests it.
+    const FACE = code("lib/live-agent/face-render.ts")
+    const testsOrder = (src: string, id: string) => new RegExp(`providerOrder\\.includes\\(\\s*["']${id}["']\\s*\\)`).test(src)
+    const fnBody = (src: string, name: string): string => {
+      const at = src.indexOf(`export async function ${name}(`)
+      return at < 0 ? "" : src.slice(at, src.indexOf("\n}\n", at))
+    }
+    const consulted = (src: string, id: string, face: string = FACE) => {
+      if (testsOrder(src, id)) return true
+      if (!/resolveFaceRenderProvider\(/.test(src)) return false
+      return [...src.matchAll(/\b(open\w*Failover)\(/g)].some((m) => testsOrder(fnBody(face, m[1]), id))
+    }
     const inert = backups.filter((id) => !DOORS.every((d) => consulted(code(d), id)))
     check("every writable BACKUP is consulted by both session doors (no inert toggle)", inert.length === 0, inert.join(","))
+    check("POSITIVE CONTROL — a door whose fail-over door never tests the order reads as INERT",
+      !consulted(`const o = await resolveFaceRenderProvider(b)\nawait openSimliFailover(a, { providerOrder: o })`, "simli",
+        `export async function openSimliFailover(a, i) {\n  return a.startSession(i)\n}\n`))
+    check("POSITIVE CONTROL — a door that never resolves the tenant's order reads as INERT even if the fail-over tests one",
+      !consulted(`await openSimliFailover(a, { providerOrder: ["did", "simli"] })`, "simli"))
     check("POSITIVE CONTROL — a backup the doors never consult (tavus) is flagged", !DOORS.every((d) => consulted(code(d), "tavus")))
   }
 

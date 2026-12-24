@@ -51,6 +51,8 @@ export interface TeammateExplainerReadinessResult {
   success: boolean
   error?: string
   readiness?: AvatarExplainerReadiness
+  /** May the agent's twin present on camera (finished, approved, recorded spoken consent live)? — wave 159 round QZ, lane R4. */
+  twin?: { ready: boolean; reason: string }
   /** Parked awaiting-provider jobs resumed on this load (D-ID key now present). */
   resumedAwaiting?: number
   recent?: Array<{
@@ -99,6 +101,7 @@ export async function getTeammateExplainerReadiness(): Promise<TeammateExplainer
     return {
       success: true,
       readiness,
+      twin: await sessionTwinReadiness(),
       resumedAwaiting: resumed,
       recent: (recentRows ?? []) as TeammateExplainerReadinessResult["recent"],
     }
@@ -106,6 +109,19 @@ export async function getTeammateExplainerReadiness(): Promise<TeammateExplainer
     return { success: false, error: (e as Error).message }
   }
   })
+}
+
+/** The teammate explainer is presented by the agent's own likeness, so it needs the agent's twin under a LIVE recorded
+ *  consent (owner: "a twin needs the provider's spoken consent first") — lib/video/media-variant-contract.ts
+ *  twinPresenterReadiness over the session's own twins. A read that fails is "not ready" (fail closed). */
+async function sessionTwinReadiness(): Promise<{ ready: boolean; reason: string }> {
+  try {
+    const [{ listMyTwins }, { twinPresenterReadiness }] = await Promise.all([import("@/app/actions/twin-studio"), import("@/lib/video/media-variant-contract")])
+    const mine = await listMyTwins()
+    return twinPresenterReadiness(mine.error ? null : mine.twins)
+  } catch {
+    return { ready: false, reason: "Your twin could not be checked right now, so it stays off until it can be." }
+  }
 }
 
 export interface CreateTeammateExplainerInput {
@@ -151,6 +167,10 @@ export async function createTeammateExplainerVideo(
     ? (input.presetId as AvatarExplainerPreset["id"])
     : null
   const listingId = input.listingId && isValidUUID(input.listingId) ? input.listingId : null
+
+  // The agent's likeness presents this video — refused, with the reason, until their twin holds a live recorded consent.
+  const twin = await sessionTwinReadiness()
+  if (!twin.ready) return { success: false, error: twin.reason }
 
   const result: CommissionAvatarExplainerResult = await commissionAvatarExplainer({
     brokerageId,

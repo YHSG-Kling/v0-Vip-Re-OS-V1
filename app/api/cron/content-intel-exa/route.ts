@@ -20,6 +20,10 @@ import { decideCronRun } from "@/lib/kernel/cron-logging"
 import { createServiceClient } from "@/lib/supabase/service"
 import { exaSearch } from "@/lib/content-intel/exa-scraper"
 import { intakeTopicIdeas } from "@/lib/content-intel/topic-intake"
+import { rowOwnerScope, rowOwnerBrokerageId, type RowOwnerScope } from "@/lib/kernel/tenant-scope"
+
+/** Why the platform owns a source row with no brokerage_id (lib/kernel/tenant-scope.ts rowOwnerScope's named branch). */
+const PLATFORM_SOURCE = "a platform Exa topic source (brokerage_id IS NULL) — the platform's own, shared topic pool"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
@@ -46,7 +50,7 @@ export async function GET(req: NextRequest) {
     .eq("is_active", true)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  const results: Array<{ source_id: string; query: string; fetched: number; inserted: number; updated: number }> = []
+  const results: Array<{ source_id: string; query: string; fetched: number; inserted: number; updated: number; error?: string }> = []
 
   // ACTIVE-TERRITORY PRE-CHECK (wave 92, lane 92B — owner: "checking the active territories before
   // scrapping and pulling data will cutdown on runs"): ONE resolution, every skipped run counted.
@@ -55,7 +59,15 @@ export async function GET(req: NextRequest) {
   const { resolveActivePullGate } = await import("@/lib/lead-pipeline/scrape-territories")
   const pullGate = await resolveActivePullGate(svc)
   for (const s of (sources ?? []) as SourceRow[]) {
-    if (s.brokerage_id && !pullGate.check({ brokerageId: s.brokerage_id }).allowed) continue
+    // WAVE 159 (one rule for every content_topic_sources cron, the one content-intel-reddit / -apify use): THE SOURCE ROW'S
+    // OWN OWNER, read first — a tenant, or the platform's own source (brokerage_id IS NULL, the named branch). A blank or
+    // missing value is REFUSED here, before any pull or write; it was handed to the intake as a tenant id before.
+    let owner: RowOwnerScope
+    try { owner = rowOwnerScope(s.brokerage_id, "content-intel-exa source", PLATFORM_SOURCE) } catch (e) {
+      results.push({ source_id: s.id, query: s.source_config?.query ?? "", fetched: 0, inserted: 0, updated: 0, error: (e as Error).message })
+      continue
+    }
+    if (owner.kind === "tenant" && !pullGate.check({ brokerageId: owner.brokerageId }).allowed) continue
     const query = s.source_config?.query
     if (!query) continue
     let fetched = 0, inserted = 0, updated = 0
@@ -73,7 +85,7 @@ export async function GET(req: NextRequest) {
       // summary is NOT stored; Exa's relevance score is a labeled proxy, or "unknown" when Exa returned none.
       const now = new Date()
       const r = await intakeTopicIdeas(svc, {
-        brokerageId: s.brokerage_id, now,
+        brokerageId: rowOwnerBrokerageId(owner), now,
         ideas: items.map((it) => ({
           sourceKind: "web_research", sourceId: s.id, title: it.title,
           angle: "Explain what this means for local buyers and sellers in ORIGINAL words; credit and link the source — never copy it.",

@@ -16,6 +16,7 @@
  */
 
 import { useEffect, useState } from "react"
+import { plainLabel, SEVERITY_LABEL } from "@/app/components/layout/plain-label"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Sparkles, TrendingUp, Target, Zap } from "lucide-react"
@@ -79,7 +80,7 @@ export default function AgentInsightsWidget() {
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <p className="text-sm font-medium">{ins.title}</p>
                     <Badge variant="outline" className={`${SEVERITY_BADGE[ins.severity]} text-[10px] uppercase tracking-wider`}>
-                      {ins.severity}
+                      {plainLabel(SEVERITY_LABEL, ins.severity)}
                     </Badge>
                   </div>
                   <p className="text-xs text-muted-foreground mb-1.5">{ins.detail}</p>

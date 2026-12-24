@@ -211,7 +211,7 @@ function eligible(): any {
 function tenantHasIdx(): any {
   return {
     eligible: false, reason: "tenant_has_idx", idxOwnerType: "brokerage",
-    idx: { status: "connected", ownerType: "brokerage" }, platformKeyPresent: true,
+    idx: { status: "credential_found", ownerType: "brokerage" }, platformKeyPresent: true,
     budget: { checked: false, degraded: false },
     detail: "RentCast was not called: this tenant has connected their own IDX Broker credentials at brokerage scope.",
   }
@@ -278,7 +278,14 @@ function resetWorld(over: Partial<World> = {}): void {
     isConfigured: () => W.idxConfigured,
     searchActiveListings: async () => W.idxRows,
   }),
-  createServiceClient: () => ({ from: () => { throw new Error("service client not expected here") } }),
+  // WAVE 159 round Z (ZRB follow-up): generateSmartInsights now asks the ONE contact gate
+  // (lib/portal/require-contact-access.ts requireContactAccess) before anything else. That gate reads the
+  // caller from the SESSION client's auth.getUser() and the contact / caller rows through the SERVICE client,
+  // so the service fake answers exactly those reads — the contact's own row (whose tenant is the world's
+  // contactBrokerageId) and the buyer's users row — and still throws on any other table. The session is the
+  // contact themselves: the buyer portal is this section's subject. The gate's own reach proof is
+  // scripts/wave159-zrb-guard.ts (IDOR section).
+  createServiceClient: () => ({ from: (t: string) => makeGateServiceMock(t) }),
   createServerClient: async () => makeSupabaseMock(),
   generateTextRouted: async () => ({ text: JSON.stringify(W.modelJson) }),
   // The school / neighbourhood / match-score blocks are not this lane's subject.
@@ -319,7 +326,27 @@ function makeSupabaseMock(): any {
     }
     return { data: null, error: null }
   }
-  return { from: (t: string) => q(t) }
+  return { from: (t: string) => q(t), auth: { getUser: async () => ({ data: { user: { ...BUYER } } }) } }
+}
+
+/** The buyer signed in to their own portal: the contact row's `contact_user_id` is this user. */
+const BUYER = { id: "u-contact-1", email: "buyer@example.test" }
+
+/** The service-client reads the contact gate makes, and nothing else. */
+function makeGateServiceMock(table: string): any {
+  const rows: Record<string, () => any> = {
+    contacts: () => ({ brokerage_id: W.contactBrokerageId, contact_user_id: BUYER.id, email: BUYER.email }),
+    users: () => ({ brokerage_id: W.contactBrokerageId, user_type: "contact" }),
+    portal_contact_invites: () => null,
+  }
+  const row = rows[table]
+  if (!row) throw new Error(`service client not expected here (table ${table})`)
+  const chain: any = {
+    select: () => chain, eq: () => chain,
+    maybeSingle: async () => ({ data: row(), error: null }),
+    single: async () => ({ data: row(), error: null }),
+  }
+  return chain
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -654,16 +681,22 @@ async function main(): Promise<void> {
       (invC?.rentSource?.unavailableNote ?? "").length > 30)
 
     // With no tenant on the contact there is nobody to bill — and nothing is
-    // invented in place of the rent.
+    // invented in place of the rent. WAVE 159 round Z (ZRB follow-up): the door
+    // now asks the one contact gate first, and that gate refuses a contact row
+    // with no tenant ("Contact not found") — so a tenant-less contact gets NO
+    // insight at all: no provider call, no meter row, no stored row and no
+    // returned value, which is a stronger form of "nothing is invented". The
+    // honest rent ABSENCE itself is still proved by the no-provider-rent case
+    // above (rent null, returns null, the reason carried to the renderer).
     resetWorld({ contactBrokerageId: null })
     const noTenant = await generateSmartInsights(
       "prop-4", { price: 600_000, sqft: 1600, city: "Austin", state: "TX" }, "contact-1", {},
     )
-    const invD = (noTenant as any)?.investment_insights
     check("no tenant → no provider call was issued", W.http.length === 0)
     check("no tenant → nothing was metered", W.ledger.length === 0)
-    check("no tenant → rent reads as missing", invD?.rentalAnalysis?.estimatedMonthlyRent === null)
-    check("no tenant → returns are null", invD?.returns === null)
+    check("no tenant → the door refuses: nothing is returned (no rent to read, invented or otherwise)", noTenant === null,
+      JSON.stringify(noTenant)?.slice(0, 120))
+    check("no tenant → no insight row is written", W.upserts.length === 0, String(W.upserts.length))
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -748,11 +781,11 @@ async function main(): Promise<void> {
     // The public endpoint must not take a tenant from the browser.
     const action = code(F.action)
     check("the public evaluation endpoint resolves the tenant server-side",
-      /from\("agents"\)/.test(action) && /brokerage_id/.test(action))
+      /homeValuePageOptIn\(createServiceClient\(\), params\.agentSlug\)/.test(action) && /from\("agents"\)\.select\([^)]*brokerage_id/.test(code("lib/security/public-rate-limit.ts")))
     check("the public evaluation endpoint accepts no brokerageId parameter",
       !/brokerageId\?\s*:/.test(action.split("export async function evaluatePropertyAction")[1] ?? ""))
     check("its agent read checks the refused-read path",
-      /const \{ data, error \}/.test(action) && /if \(error\)/.test(action))
+      /if \(agentError \|\| !agent\?\.brokerage_id[^\n]*return null/.test(code("lib/security/public-rate-limit.ts")))
 
     // THE RENDERERS NAME THE SOURCE.
     const portalUi = code(F.portalUi)

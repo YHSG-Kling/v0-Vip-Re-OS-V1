@@ -143,6 +143,10 @@ export interface CommandCenterAction {
    *  queues only) — lets the approver open the session transcript that led to
    *  this proposal instead of approving a rationale blind. */
   managedAgentSessionId?: string | null
+  /** WAVE 159 round QZ (lane QA): the delegated-authority card facts for THIS viewer (lib/kernel/approval-authority.ts
+   *  listDecisionCardsForActor) — whose work it is, why this person may act, who else may, and who it is routed to. Plain
+   *  words only: names and seats, never contact details or ids. Absent when the card loader did not run. */
+  authority?: { ownerName: string; whyYou: string; alternates: string[]; routedTo: string | null; revision: string | null } | null
 }
 
 export interface ManagerBreakdownEntry {
@@ -203,6 +207,9 @@ export interface EconomicGraphSummary {
 export interface CommandCenterData {
   sessions:        CommandCenterSession[]
   pendingActions:  CommandCenterAction[]
+  /** WAVE 157 (157R.2): every listed held send's totals (held / due to expire / expired), however old — the page shows the first
+   *  `limit`; `unreadable` when the state walk was refused (nothing listed, said so). null outside a single tenant's broker view. */
+  heldSendTotals?: HeldSendQueueTotals | { unreadable: string } | null
   /** Per-manager pending load — proves every activity has an accountable owner. */
   managerBreakdown: ManagerBreakdownEntry[]
   /** HEARTBEAT — the latest run of each scheduled loop in the last 24h, each stamped with
@@ -356,31 +363,58 @@ async function resolveScopedEntities(
   supabase: ReturnType<typeof createServiceClient>,
   scope: EgressScope,
   brokerageId: string,
-): Promise<{ contactIds: string[]; listingIds: string[] }> {
+): Promise<{ contactIds: string[]; listingIds: string[]; owners: ScopedOwners }> {
   // WAVE 150 (lane 150DAC, C34): a hierarchy scope may admit SEVERAL offices / teams (scope.locationIds /
   // scope.teamIds); a refused read narrows to nothing (fail closed — the empty list filters to NO_MATCH_UUID).
-  const ids = (cs: { data: unknown; error: { message: string } | null }, ls: { data: unknown; error: { message: string } | null }) => {
+  // WAVE 159 round QZ (lane FR-A): the scope's AGENTS too (agents.id + their users.id) — the owners of the content this scope
+  // may see (a team agent's newsletter is the team's work, though no team contact or listing names it). A refused agents
+  // read owns nobody.
+  const NOBODY: ScopedOwners = { agentIds: [], userIds: [] }
+  const ownersOf = (as: { data: unknown; error: { message: string } | null }): ScopedOwners => {
+    if (as.error) {
+      console.error(`[command-center] scoped agents read refused — no agent's content is shown for this scope: ${as.error.message}`)
+      return NOBODY
+    }
+    const rows = (as.data ?? []) as Array<{ id: string; user_id: string | null }>
+    return { agentIds: rows.map((r) => r.id), userIds: rows.map((r) => r.user_id).filter((u): u is string => !!u) }
+  }
+  const ids = (cs: { data: unknown; error: { message: string } | null }, ls: { data: unknown; error: { message: string } | null }, as: { data: unknown; error: { message: string } | null }) => {
     if (cs.error || ls.error) {
       console.error(`[command-center] scoped entity read refused — showing nothing for this scope: ${(cs.error ?? ls.error)!.message}`)
-      return { contactIds: [], listingIds: [] }
+      return { contactIds: [], listingIds: [], owners: NOBODY }
     }
-    return { contactIds: ((cs.data ?? []) as any[]).map((r) => r.id), listingIds: ((ls.data ?? []) as any[]).map((r) => r.id) }
+    return { contactIds: ((cs.data ?? []) as any[]).map((r) => r.id), listingIds: ((ls.data ?? []) as any[]).map((r) => r.id), owners: ownersOf(as) }
   }
   if (scope.kind === "location" && scope.locationId) {
     const offices = scope.locationIds?.length ? scope.locationIds : [scope.locationId]
-    const [cs, ls] = await Promise.all([
+    const [cs, ls, as] = await Promise.all([
       supabase.from("contacts").select("id").eq("brokerage_id", brokerageId).in("location_id", offices),
       supabase.from("listings").select("id").eq("brokerage_id", brokerageId).in("location_id", offices),
+      supabase.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).in("location_id", offices),
     ])
-    return ids(cs, ls)
+    return ids(cs, ls, as)
   }
   if (scope.kind === "team" && scope.teamId) {
     const teams = scope.teamIds?.length ? scope.teamIds : [scope.teamId]
-    const [cs, ls] = await Promise.all([
-      supabase.from("contacts").select("id").eq("brokerage_id", brokerageId).in("team_id", teams),
+    // A TEAM'S CONTACTS (wave 159, round Z, lane ZA2 — team transfer): the ONE team contact rule
+    // (lib/auth/lead-visibility.ts teamContactInScope, spelled for a query by teamContactOrFilter) — the contacts of the
+    // team's agents NOW by the precedence rule, and the stamped team_id only for an unassigned contact or one whose agent is
+    // on no team. This read used the stamp alone, so a team lead's queue kept the contacts of an agent who had moved away and
+    // never showed the new agent's. A roster that cannot be read narrows to nothing, like every refusal here.
+    const { resolveTeamSliceContactScope, teamContactOrFilter } = await import("@/lib/auth/lead-visibility")
+    const slice = await resolveTeamSliceContactScope(supabase, { brokerageId, teamIds: teams })
+    if (!slice.ok) {
+      console.error(`[command-center] team roster read refused — showing nothing for this scope: ${slice.reason}`)
+      return { contactIds: [], listingIds: [], owners: NOBODY }
+    }
+    // The team's agents are the ONE precedence rule's (slice.scope.agentIds — the agents on a led team NOW).
+    const teamAgentIds = slice.scope.kind === "team" ? slice.scope.agentIds : []
+    const [cs, ls, as] = await Promise.all([
+      supabase.from("contacts").select("id").eq("brokerage_id", brokerageId).or(teamContactOrFilter(slice.scope) ?? `id.eq.${NO_MATCH_UUID}`),
       supabase.from("listings").select("id").eq("brokerage_id", brokerageId).in("team_id", teams),
+      supabase.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).in("id", teamAgentIds.length ? teamAgentIds : [NO_MATCH_UUID]),
     ])
-    return ids(cs, ls)
+    return ids(cs, ls, as)
   }
   if (scope.kind === "agent" && scope.agentUserId) {
     // scope.agentUserId is a USER id; map it to this brokerage's agent row(s), then
@@ -388,15 +422,19 @@ async function resolveScopedEntities(
     const { data: agentRows } = await supabase
       .from("agents").select("id").eq("brokerage_id", brokerageId).eq("user_id", scope.agentUserId)
     const agentIds = (agentRows ?? []).map((r: any) => r.id)
-    if (agentIds.length === 0) return { contactIds: [], listingIds: [] }
+    if (agentIds.length === 0) return { contactIds: [], listingIds: [], owners: NOBODY }
     const [cs, ls] = await Promise.all([
       supabase.from("contacts").select("id").eq("brokerage_id", brokerageId).in("agent_id", agentIds),
       supabase.from("listings").select("id").eq("brokerage_id", brokerageId).in("agent_id", agentIds),
     ])
-    return { contactIds: (cs.data ?? []).map((r: any) => r.id), listingIds: (ls.data ?? []).map((r: any) => r.id) }
+    return { contactIds: (cs.data ?? []).map((r: any) => r.id), listingIds: (ls.data ?? []).map((r: any) => r.id), owners: { agentIds, userIds: [scope.agentUserId] } }
   }
-  return { contactIds: [], listingIds: [] }
+  return { contactIds: [], listingIds: [], owners: NOBODY }
 }
+
+/** The agents a team / office / agent scope covers — agents.id and their users.id — the owners its content approvals are cut to
+ *  (lib/kernel/approval-sources.ts loadContentApprovalActions `owners`). */
+interface ScopedOwners { agentIds: string[]; userIds: string[] }
 
 /**
  * THE ONE BUILDER of the brokerage twin snapshot (brokerage-twin guard M2). Loads the twin's seam modules
@@ -440,8 +478,10 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
   let sessionIdFilter: string[] | null = null
   let contactIdFilter: string[] | null = null
   let scopedEntityIds: string[] | null = null
+  let scopedOwners: ScopedOwners | null = null
   if (entityScoped && brokerageId) {
-    const { contactIds, listingIds } = await resolveScopedEntities(supabase, scope!, brokerageId)
+    const { contactIds, listingIds, owners } = await resolveScopedEntities(supabase, scope!, brokerageId)
+    scopedOwners = owners
     scopedEntityIds = [...contactIds, ...listingIds]
     contactIdFilter = contactIds.length ? contactIds : [NO_MATCH_UUID]
     const entityIds = [...contactIds, ...listingIds]
@@ -503,11 +543,16 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
   // send/publish cron only ships the 'approved' value, so a pending row cannot
   // reach a consumer.
   const now = new Date()
-  // Content approvals (social / email / direct-mail) are brokerage-level marketing,
-  // not tied to one agent's book — withheld from a team/agent scope.
+  // Content approvals (social / email / direct-mail …): the whole queue for a brokerage-wide viewer. A team / office / agent
+  // scope sees the items its OWN agents own (wave 159 round QZ, lane FR-A — the review: a team lead's board read "Waiting on
+  // someone else: 0" while their agent Jordan Reyes's newsletter had waited 9 days in the owner's queue). Cut by the owner
+  // column each content table carries (approval-sources.ts CONTENT_OWNER — the same column the decision door crosses to the
+  // reach rule); an item with no owner column stays the tenant-wide seat's (fail closed). No resolved agents → nothing.
   const contentPromise = brokerageWide
     ? loadContentApprovalActions(supabase, { scope: tenant, limit, now })
-    : Promise.resolve([] as Awaited<ReturnType<typeof loadContentApprovalActions>>)
+    : scopedOwners && (scopedOwners.agentIds.length || scopedOwners.userIds.length)
+      ? loadContentApprovalActions(supabase, { scope: tenant, limit, now, owners: scopedOwners })
+      : Promise.resolve([] as Awaited<ReturnType<typeof loadContentApprovalActions>>)
 
   // Deal-critical managers' proposed client messages (seller/buyer updates) awaiting
   // human approval — nothing reaches a client until released here.
@@ -620,8 +665,9 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
   type RawAction = Omit<CommandCenterAction, "managerKey" | "managerLabel">
   const mapAction = (queue: "marketing" | "asset" | "ads") => (a: any): RawAction => {
     // Release approvals escalate against the seller's appointment, not just age.
+    // WAVE 157 (157M.3): the release races the seller's FIRST touch (release_deadline_at), not only the meeting.
     const deadlineIso = a.action_type === "approve_prelisting_delivery"
-      ? (a.action_input?.appointment_at as string | null) ?? null
+      ? (a.action_input?.release_deadline_at as string | null) ?? (a.action_input?.appointment_at as string | null) ?? null
       : null
     const sla = evaluateApprovalSla(a.proposed_at ?? null, now, { deadlineIso })
     return {
@@ -671,7 +717,10 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
   const slaRank: Record<ApprovalSlaLevel, number> = { breached: 0, due: 1, ok: 2 }
   // WAVE 156 (156M, round 3): THIS tenant's held sends awaiting a person (the sink's comms.decision.wait rows that kept an envelope).
   // A single tenant's brokerage-wide viewer only — a platform scope never reads another tenant's message.
-  const heldSends: RawAction[] = tenant.kind === "tenant" && brokerageWide ? await loadHeldSendActions(supabase, tenant.brokerageId, limit, now) : []
+  // 157R.2 round 2: the held-send queue is state-defined and paged; its TOTALS travel with the page (heldSendTotals below).
+  const heldQueue = tenant.kind === "tenant" && brokerageWide ? await loadHeldSendQueue(supabase, tenant.brokerageId, now, { offset: 0, limit }) : null
+  const heldSends: RawAction[] = heldQueue?.ok ? heldQueue.items : []
+  const heldSendTotals: HeldSendQueueTotals | { unreadable: string } | null = heldQueue ? (heldQueue.ok ? heldQueue.totals : { unreadable: heldQueue.error }) : null
   const rawActions: RawAction[] = [
     ...heldSends,
     ...(marketingRes.data ?? []).map(mapAction("marketing")),
@@ -959,6 +1008,7 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
   return {
     sessions,
     pendingActions,
+    heldSendTotals,
     managerBreakdown,
     cronOwners,
     standup,
@@ -1121,41 +1171,81 @@ export async function loadManagerSessionDetail(params: {
 export async function loadHeldSendActions(
   supabase: { from: (t: string) => any }, brokerageId: string, limit: number, now: Date,
 ): Promise<Array<Omit<CommandCenterAction, "managerKey" | "managerLabel">>> {
-  if (!brokerageId) return []
-  const since = new Date(now.getTime() - 30 * 86_400_000).toISOString()
-  const { data: holds, error } = await supabase.from("agent_action_ledger")
-    .select("id, brokerage_id, actor_manager_key, actor_user_id, subject_type, subject_id, system_source, reason_detail, detail, created_at")
-    .eq("brokerage_id", brokerageId).eq("action", "comms.decision.wait").gte("created_at", since)
-    .order("created_at", { ascending: true }).limit(limit)
-  if (error) { console.error("[command-center] held-send read refused:", error.message); return [] }
-  const rows = ((holds ?? []) as Array<Record<string, any>>).filter((held) => held.detail?.held_send && /^comms\.(?:sms|email)\.propose$/.test(String(held.detail?.proposed_action ?? "")))
-  if (rows.length === 0) return []
-  // Closed = declined (a terminal decision), or approved AND its release executed (the propose row keyed on that approval went out).
-  // An approved hold whose release did not go out (a later gate refused, the provider failed) stays listed: approve again retries it.
-  const { data: done, error: dErr } = await supabase.from("agent_action_ledger").select("id, action, status, idempotency_key, detail")
-    .eq("brokerage_id", brokerageId).in("action", ["comms.decision.send_touch", "comms.decision.do_nothing", "comms.sms.propose", "comms.email.propose"]).gte("created_at", since).limit(2000)
-  if (dErr) { console.error("[command-center] held-send closure read refused — none listed (fail closed):", dErr.message); return [] }
-  const ledger = (done ?? []) as Array<Record<string, any>>
-  const releasedKeys = ledger.filter((entry) => /\.propose$/.test(String(entry.action)) && entry.status === "executed").map((entry) => String(entry.idempotency_key ?? ""))
-  const closed = new Set<string>()
-  for (const entry of ledger) {
-    if (entry.action === "comms.decision.do_nothing" && entry.detail?.declines) closed.add(String(entry.detail.declines))
-    if (entry.action === "comms.decision.send_touch" && entry.detail?.approves && releasedKeys.some((k) => k.endsWith(`:release:${entry.id}`))) closed.add(String(entry.detail.approves))
-  }
-  return rows.filter((held) => !closed.has(String(held.id))).map((held) => {
-    const env = held.detail.held_send as { kind: "sms" | "email"; params: Record<string, unknown> }
-    const p = env.params ?? {}
-    const sla = evaluateApprovalSla(held.created_at ?? null, now)
-    const why = String(held.detail?.governance?.rationale ?? held.reason_detail ?? "held for a person's verification")
-    return {
-      id: String(held.id), queue: "held_send" as const, brokerageId, actionType: "release_held_send",
-      rationale: `Held by the send gate: ${why}`.slice(0, 600),
-      actionInput: {
-        agent_kind: held.actor_manager_key ?? null, channel: env.kind, to: String(p.to ?? ""), subject: (p.subject as string | undefined) ?? null,
-        body: String(env.kind === "sms" ? (p.message ?? "") : (p.text ?? p.html ?? "")).slice(0, 2000), recipient_contact_id: (p.contactId as string | undefined) ?? null,
-        proposed_by: String(held.detail?.governance?.trust_class ?? "unknown origin"), system_source: held.system_source ?? null,
-      },
-      status: "held", proposedAt: held.created_at ?? null, ageHours: sla.ageHours, slaLevel: sla.level,
-    }
+  const q = await loadHeldSendQueue(supabase, brokerageId, now, { offset: 0, limit })
+  return q.ok ? q.items : []
+}
+
+/** The queue's totals the approver sees beside the page (every listed hold, however old). */
+export interface HeldSendQueueTotals { listed: number; held: number; dueToExpire: number; expired: number; scanned: number }
+
+/**
+ * WAVE 157 (157R.2, D08 / W157-32 — round 2, integrator item 1): THE HELD-SEND QUEUE IS DEFINED BY STATE. Every held send of the
+ * tenant is walked (lib/kernel/held-send-expiry.ts walkHeldSendHolds — keyset pages, no look-back window, no cap) and classified by
+ * its own ledger keys (classifyHeldSends). LISTED until resolved: open (held → actionable; past the tenant's window but not yet
+ * swept → `due_to_expire`, which no door will send), or expired-unreviewed and not yet repaired / dismissed (`expired`). The caller
+ * pages it (`offset`, `limit`) and is told the totals. A refused read fails CLOSED and says so (`ok: false`) — never a short list.
+ */
+export async function loadHeldSendQueue(
+  supabase: { from: (t: string) => any }, brokerageId: string, now: Date, page: { offset: number; limit: number },
+): Promise<{ ok: true; items: Array<Omit<CommandCenterAction, "managerKey" | "managerLabel">>; totals: HeldSendQueueTotals } | { ok: false; error: string }> {
+  if (!brokerageId) return { ok: false, error: "no tenant" }
+  const X = await import("./held-send-expiry")
+  const policy = await X.loadHeldSendExpiryPolicy(supabase, brokerageId)
+  const cols = "id, brokerage_id, actor_manager_key, actor_user_id, subject_type, subject_id, system_source, reason_detail, detail, created_at"
+  const listed: Array<{ row: Record<string, any>; state: import("./held-send-expiry").HeldSendState }> = []
+  const fault: { error: string | null } = { error: null }
+  const walked = await X.walkHeldSendHolds(supabase, brokerageId, cols, async (rows) => {
+    if (rows.length === 0 || fault.error) return
+    const cls = await X.classifyHeldSends(supabase, brokerageId, rows.map((r) => r.id))
+    if (!cls.ok) { fault.error = cls.error; return }
+    for (const r of rows) { const st = cls.states.get(r.id); if (st && X.heldSendIsListed(st)) listed.push({ row: r as Record<string, any>, state: st }) }
   })
+  if (!walked.ok || fault.error) {
+    const why = walked.ok ? String(fault.error) : walked.error
+    console.error("[command-center] held-send queue read refused — none listed (fail closed):", why)
+    return { ok: false, error: why }
+  }
+  // The expiry rows of the recorded-expired holds (who / when / the window they expired under), read by key.
+  const expiredIds = listed.filter((l) => l.state.closure !== null).map((l) => l.row.id as string)
+  const expiryByHold = new Map<string, Record<string, any>>()
+  for (let i = 0; i < expiredIds.length; i += 200) {
+    const keys = expiredIds.slice(i, i + 200).map((h) => `${brokerageId}:held_send_decline:${h}`)
+    const { data, error } = await supabase.from("agent_action_ledger").select("detail").eq("brokerage_id", brokerageId).in("idempotency_key", keys)
+    if (error) { console.error("[command-center] expired held-send read refused — none listed (fail closed):", error.message); return { ok: false, error: error.message } }
+    for (const x of (data ?? []) as Array<Record<string, any>>) if (x.detail?.declines) expiryByHold.set(String(x.detail.declines), x)
+  }
+  const items = listed
+    .sort((a, b) => String(a.row.created_at ?? "").localeCompare(String(b.row.created_at ?? "")) || String(a.row.id).localeCompare(String(b.row.id)))
+    .map(({ row: held, state }) => {
+      const env = held.detail.held_send as { kind: "sms" | "email"; params: Record<string, unknown> }
+      const p = env.params ?? {}
+      const sla = evaluateApprovalSla(held.created_at ?? null, now)
+      const why = String(held.detail?.governance?.rationale ?? held.reason_detail ?? "held for a person's verification")
+      const recorded = expiryByHold.get(String(held.id))
+      const win = X.heldSendExpiryState(held.created_at ?? null, now, policy.days)
+      const status: "held" | "due_to_expire" | "expired" = state.closure !== null ? "expired" : win.expired ? "due_to_expire" : "held"
+      const expiredAt = (recorded?.detail?.expiry?.expired_at as string | undefined) ?? win.expiresAt
+      const windowDays = (recorded?.detail?.expiry?.policy_days as number | undefined) ?? policy.days
+      return {
+        id: String(held.id), queue: "held_send" as const, brokerageId, actionType: status === "held" ? "release_held_send" : "repair_expired_held_send",
+        rationale: (status === "held"
+          ? `Held by the send gate: ${why}`
+          : status === "due_to_expire"
+            ? `Past its ${windowDays}-day review window (${expiredAt ? expiredAt.slice(0, 10) : "date unknown"}) — it will NOT be sent. Its expiry is recorded by the next sweep or by anyone acting on it. Re-draft it against the conversation as it stands now, or dismiss it. Originally held: ${why}`
+            : `Expired unreviewed after ${windowDays} days${expiredAt ? ` (${expiredAt.slice(0, 10)})` : ""} — it was NOT sent. Re-draft it against the conversation as it stands now, or dismiss it. Originally held: ${why}`).slice(0, 600),
+        actionInput: {
+          agent_kind: held.actor_manager_key ?? null, channel: env.kind, to: String(p.to ?? ""), subject: (p.subject as string | undefined) ?? null,
+          body: String(env.kind === "sms" ? (p.message ?? "") : (p.text ?? p.html ?? "")).slice(0, 2000), recipient_contact_id: (p.contactId as string | undefined) ?? null,
+          proposed_by: String(held.detail?.governance?.trust_class ?? "unknown origin"), system_source: held.system_source ?? null,
+          expired: status !== "held", expires_at: expiredAt, review_window_days: windowDays, repairs: held.detail?.repairs ?? null,
+        },
+        status, proposedAt: held.created_at ?? null, ageHours: sla.ageHours, slaLevel: sla.level,
+      }
+    })
+  const totals: HeldSendQueueTotals = {
+    listed: items.length, held: items.filter((i) => i.status === "held").length, dueToExpire: items.filter((i) => i.status === "due_to_expire").length,
+    expired: items.filter((i) => i.status === "expired").length, scanned: walked.scanned,
+  }
+  const offset = Math.max(0, Math.trunc(page.offset) || 0), limit = Math.max(1, Math.trunc(page.limit) || 50)
+  return { ok: true, items: items.slice(offset, offset + limit), totals }
 }

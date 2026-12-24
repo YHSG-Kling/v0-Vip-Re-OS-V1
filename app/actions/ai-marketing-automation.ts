@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { LIFETIME_CUSTOMER_SEGMENT } from "@/lib/contact-types"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
@@ -9,6 +9,7 @@ import { handleError } from "@/lib/errors"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { createMailCampaign } from "@/app/actions/direct-mail"
 import { DIRECT_MAIL_PIECE_COST_USD } from "@/lib/vendor-governance/cost-normalizer"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /**
  * TENANT + IDENTITY GUARD for every action in this file.
@@ -24,7 +25,7 @@ async function requireAgentInCallerBrokerage(agentId: string): Promise<
   | { ok: true; brokerageId: string; userId: string; callerAgentId: string | null }
   | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Unauthorized" }
   if (!ctx.brokerageId) return { ok: false, error: "No brokerage associated with your account." }
 
@@ -426,7 +427,7 @@ export async function generateAIDirectMail(params: DirectMailParams): Promise<Di
       supabase.from("agents").select("brokerage_id, users(first_name, last_name, phone, email)").eq("id", params.agentId).maybeSingle(),
       supabase.from("brand_voice_profile").select("*").eq("agent_id", params.agentId).maybeSingle(),
       params.propertyId
-        ? supabase.from("listings").select("*").eq("id", params.propertyId).single()
+        ? supabase.from("listings").select(LISTING_PUBLIC_COLUMNS).eq("id", params.propertyId).single()
         : Promise.resolve({ data: null }),
     ])
 

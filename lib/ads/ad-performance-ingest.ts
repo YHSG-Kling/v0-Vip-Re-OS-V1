@@ -11,6 +11,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { getConnector, loadConnectorCredential } from "./connectors/registry"
 import { isPerformancePending, type PerformanceFetchResult, type ProviderPerformanceRow } from "./connectors/types"
 import { recordAdPerformanceSnapshot, detectCreativeFatigue } from "./creative-fatigue-runner"
+import { stampReadingProvenance } from "./ad-engagement-decay"
 
 /** Pure: provider performance row → ad_performance insert payload. */
 export function toAdPerformanceRow(brokerageId: string, campaignId: string, p: ProviderPerformanceRow): Record<string, unknown> {
@@ -26,7 +27,34 @@ export function toAdPerformanceRow(brokerageId: string, campaignId: string, p: P
     conversions:     p.conversions,
     cost_per_lead:   p.costPerLead,
     revenue_attributed: p.revenue,
+    // VIDEO COUNTS (wave 159, lane ZV; columns from owner packet m1471) — written only when the platform REPORTED them, so a
+    // row never claims zero plays it did not count. ingestAdPerformance drops them and retries when the columns are absent.
+    ...(p.videoPlays3s != null ? { video_plays_3s: p.videoPlays3s } : {}),
+    ...(p.videoThruplays != null ? { video_thruplays: p.videoThruplays } : {}),
+    ...(p.linkClicks != null ? { link_clicks: p.linkClicks } : {}),
   }
+}
+
+/** The video-count columns m1471 adds — dropped from a row when the database does not have them yet. */
+const VIDEO_COUNT_COLUMNS = ["video_plays_3s", "video_thruplays", "link_clicks"] as const
+
+/**
+ * Insert one reading. PGRST204 / 42703 refuse the WHOLE row when it names a column the database lacks (CLAUDE.md §3), so a
+ * reading carrying video counts before m1471 is applied is retried WITHOUT them — the spend / clicks / leads still land, and
+ * the drop is SAID (videoCountsDropped), never silent.
+ */
+export async function insertAdPerformanceReading(
+  supabase: { from: (t: string) => any }, row: Record<string, unknown>,
+): Promise<{ error: { message: string; code?: string } | null; videoCountsDropped: boolean }> {
+  const first = await supabase.from("ad_performance").insert(row)
+  const err = first?.error as { message: string; code?: string } | null
+  const hasVideo = VIDEO_COUNT_COLUMNS.some((c) => c in row)
+  if (err && hasVideo && (["PGRST204", "42703"].includes(String(err.code ?? "")) || /column/i.test(err.message ?? ""))) {
+    const slim = Object.fromEntries(Object.entries(row).filter(([k]) => !(VIDEO_COUNT_COLUMNS as readonly string[]).includes(k)))
+    const retry = await supabase.from("ad_performance").insert(slim)
+    return { error: (retry?.error as { message: string; code?: string } | null) ?? null, videoCountsDropped: true }
+  }
+  return { error: err ?? null, videoCountsDropped: false }
 }
 
 export interface IngestResult {
@@ -113,9 +141,21 @@ export async function ingestAdPerformance(
       skipped++; continue
     }
     if (!perf) { skipped++; continue }
-    const { error } = await supabase.from("ad_performance").insert(toAdPerformanceRow(brokerageId, c.id, perf))
+    const { error, videoCountsDropped } = await insertAdPerformanceReading(supabase, toAdPerformanceRow(brokerageId, c.id, perf))
+    if (videoCountsDropped) console.error("[ad-performance-ingest] video counts not stored — ad_performance has no video columns yet (owner packet m1471)")
     if (!error) ingested++; else skipped++
     if (error) continue
+
+    // WAVE 159 round QZ (lane QV, RA07) — WHERE THIS READING CAME FROM. The newest reading of this campaign is now the ad
+    // platform's own report; the Ads Manager rotates, learns and moves budget only on such readings
+    // (lib/ads/ad-engagement-decay.ts readingProvenanceOf). A refused or unmatched stamp is said, never read as recorded.
+    {
+      const nextCfg = stampReadingProvenance(c.targeting_config, { source: "provider_api", platform: c.platform, at: new Date().toISOString() })
+      const { data: stamped, error: stampErr } = await supabase.from("ad_campaigns").update({ targeting_config: nextCfg }).eq("id", c.id).eq("brokerage_id", brokerageId).select("id")
+      if (stampErr) console.error("[ad-performance-ingest] reading provenance write refused:", stampErr.message)
+      else if (!Array.isArray(stamped) || stamped.length !== 1) console.error("[ad-performance-ingest] reading provenance write matched no campaign:", c.id)
+      else c.targeting_config = nextCfg
+    }
 
     // Wave 106 (106C) — the Ads Manager WRITES PERFORMANCE BACK to the asset it tested: every creative
     // variation of this campaign that was backed by an Asset Manager asset (source_marketing_asset_id)

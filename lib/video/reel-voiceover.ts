@@ -60,6 +60,12 @@ export interface ReelVoiceover {
    * the mux then keeps its old behaviour rather than guessing a length.
    */
   durationSeconds?: number | null
+  /**
+   * Wave 158 (158G): set when the asked-for voice was a clone the cloned-voice gate refused (no live consent
+   * for this use, revoked, expired, wrong tenant, held provider path). The clip is then in the neutral stock
+   * voice, and this says so in words a viewer-facing surface can show — never passed off as the agent's voice.
+   */
+  neutralVoiceLabel?: string
 }
 
 /** The narration's length in seconds, from the alignment. Pure. */
@@ -101,10 +107,37 @@ export async function prepareReelVoiceover(
      * anything but English with a foreign accent.
      */
     languageCode?: string | null
+    /**
+     * Wave 158 (158G): what this narration is FOR, judged by the cloned-voice gate against the uses the voice's
+     * owner granted. Default: both reel uses (presentation clips AND marketing reels) — a caller that cannot say
+     * which must hold consent for both. Callers that know pass one.
+     */
+    voiceUse?: import("@/lib/did/contract").ClonedVoiceUse | readonly import("@/lib/did/contract").ClonedVoiceUse[]
   },
 ): Promise<ReelVoiceover | null> {
   const text = (p.narration ?? "").trim()
   if (!text || !p.voiceId) return null
+
+  // ── Wave 158 (158G): THE GATE RUNS BEFORE THE CACHE ───────────────────────
+  // At base a cached clip was replayed with no consent check at all: once the clone had narrated a script, a
+  // revoked, expired or never-granted consent still played it forever. Now the gate decides the voice FIRST.
+  // A refused clone is swapped for the neutral stock voice — the cache key is (voice, script), so the swap
+  // can never hit the clone's cached clip. Fails CLOSED: a gate that cannot run returns null (silent video).
+  const voiceUse = p.voiceUse ?? (["presentation_clips", "marketing_reels"] as const)
+  let voiceId: string = p.voiceId
+  let neutralVoiceLabel: string | undefined
+  try {
+    const { gateClonedVoice } = await import("@/lib/did/speech-route")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    // direct: the clip is synthesized through OUR ElevenLabs key, where an unrecorded id could be any tenant's clone.
+    const gate = await gateClonedVoice(createServiceClient(), { voiceId: p.voiceId, tenantId: p.brokerageId, use: voiceUse, direct: true })
+    if (!gate.allowed) {
+      voiceId = gate.neutralVoiceId
+      neutralVoiceLabel = gate.neutralVoiceLabel
+    }
+  } catch {
+    return null
+  }
 
   const script = text.slice(0, MAX_SCRIPT_CHARS)
   // WAVE 57: the model is now resolved ONCE, up front — elevenLabsModelForLane
@@ -121,14 +154,15 @@ export async function prepareReelVoiceover(
   // alone) — an intentional one-time cache invalidation, since English
   // narration is switching model (monolingual_v1 → v3) in this same wave.
   const scriptForHash = `${model}::${p.languageCode && p.languageCode !== DEFAULT_LANGUAGE ? p.languageCode : DEFAULT_LANGUAGE}::${script}`
-  const scriptHash = computeNarrationKey(p.voiceId, scriptForHash)
+  const scriptHash = computeNarrationKey(voiceId, scriptForHash)
 
-  // ── Reuse before spend ────────────────────────────────────────────────────
-  const cached = await loadCachedNarration(p.brokerageId, p.voiceId, scriptHash)
+  // ── Reuse before spend (only AFTER the gate chose the voice — see above) ─────
+  const cached = await loadCachedNarration(p.brokerageId, voiceId, scriptHash)
   if (cached) {
     return {
       url: cached.url, alignment: cached.alignment, reused: true,
       durationSeconds: cached.durationSeconds ?? narrationDurationSeconds(cached.alignment),
+      ...(neutralVoiceLabel ? { neutralVoiceLabel } : {}),
     }
   }
 
@@ -161,7 +195,7 @@ export async function prepareReelVoiceover(
     if (stripNaturalPauseMarkup(pacedScript) !== script.replace(/\s+/g, " ").trim()) {
       console.error("[reel-voiceover] natural-pause pacing altered the script text; synthesizing the unpaced script instead")
     }
-    const stamped = await synthesizeSpeechWithTimestamps({ text: pacedScript, voiceId: p.voiceId, brokerageId: p.brokerageId, languageCode, modelId: model })
+    const stamped = await synthesizeSpeechWithTimestamps({ text: pacedScript, voiceId, brokerageId: p.brokerageId, languageCode, modelId: model, voiceUse, onCloneRefused: "hold" })
     if (stamped.success && stamped.audioBuffer) {
       audio = stamped.audioBuffer
       // CAPTION SAFETY (task item 2 — "never inside the caption text, prove
@@ -173,7 +207,7 @@ export async function prepareReelVoiceover(
       // characters.
       alignment = alignmentWithoutPauseMarkup(stamped.alignment as CharacterAlignment | null)
     } else {
-      const tts = await synthesizeSpeech({ text: pacedScript, voiceId: p.voiceId, brokerageId: p.brokerageId, languageCode, modelId: model })
+      const tts = await synthesizeSpeech({ text: pacedScript, voiceId, brokerageId: p.brokerageId, languageCode, modelId: model, voiceUse, onCloneRefused: "hold" })
       if (!tts.success || !tts.audioBuffer || tts.audioBuffer.length === 0) return null
       audio = tts.audioBuffer
       // No alignment on this path — the even-distribution caption fallback
@@ -198,11 +232,11 @@ export async function prepareReelVoiceover(
     // cache-write failure must not lose a clip we already paid for and hosted.
     const durationSeconds = narrationDurationSeconds(alignment)
     await storeCachedNarration({
-      brokerageId: p.brokerageId, voiceId: p.voiceId, scriptHash, script,
+      brokerageId: p.brokerageId, voiceId, scriptHash, script,
       audioUrl: url, alignment, renderKey: p.renderKey, durationSeconds,
     })
 
-    return { url, alignment, reused: false, durationSeconds }
+    return { url, alignment, reused: false, durationSeconds, ...(neutralVoiceLabel ? { neutralVoiceLabel } : {}) }
   } catch {
     return null
   }
@@ -267,4 +301,212 @@ async function storeCachedNarration(p: {
       last_used_at: new Date().toISOString(),
     }, { onConflict: "brokerage_id,voice_id,script_hash" }), { table: "narration_cache", flow: "narration_cache_store", reason: "cache write; the synthesized audio is returned either way" })
   } catch { /* the clip is already hosted; the cache row is the optimization */ }
+}
+
+// ── WAVE 159 (159V) — THE RENDER DOOR RE-ASKS THE VOICE ─────────────────────
+// prepareReelVoiceover gates the clone when the narration is SYNTHESIZED, and a
+// withdrawal (lib/did/voice-consent.ts revokeAgentLikenessEverywhere) purges the
+// cache and deletes the provider voice. Neither reaches a render that was QUEUED
+// before the withdrawal: its input_props already carry a hosted voiceoverUrl in
+// the clone's voice, and the Remotion worker muxed it into the finished video,
+// which the drip then sent. The consent was gone; the voice still spoke. The
+// render door (app/api/internal/remotion/render-composition/route.ts) now asks
+// the ONE gate again, at the moment of rendering, for the voice the narration
+// was synthesized in (input_props.narrationVoiceId, stamped by the section
+// narration write-back) and the PURPOSE the composition serves.
+//
+// Verdicts: null = render; terminal = cancel (re-granting consent means
+// re-narrating anyway, so a retry could only refuse again); not terminal = the
+// gate could not RUN (ownership or consent unreadable) — fail the row so the
+// requeue retries it, never render on an unanswered question.
+// STATED BLIND SPOT: a staged voiceoverUrl with no narrationVoiceId (a producer
+// that never stamped the voice) cannot be re-asked here; it is judged at
+// synthesis only.
+
+/** Compositions whose narration speaks under the `presentation_clips` consent. Every other reel: `marketing_reels`. */
+const PRESENTATION_NARRATED_COMPOSITIONS = new Set(["ListingSectionReel", "ListingPresentationSlide", "FullListingPresentation"])
+
+/** The voice codes that mean "the gate could not answer", not "the gate said no". */
+const GATE_COULD_NOT_RUN = new Set(["voice_ownership_unreadable", "voice_consent_unverifiable"])
+
+export async function stagedVoiceoverRefusal(
+  svc: import("@supabase/supabase-js").SupabaseClient<any, any, any>,
+  row: { brokerage_id: string; agent_user_id: string | null; composition_id: string; input_props: Record<string, unknown> | null },
+  now?: Date,
+): Promise<{ terminal: boolean; reason: string } | null> {
+  const props = row.input_props ?? {}
+  const voiceoverUrl = typeof props.voiceoverUrl === "string" ? props.voiceoverUrl.trim() : ""
+  const voiceId = typeof props.narrationVoiceId === "string" ? props.narrationVoiceId.trim() : ""
+  if (!voiceoverUrl || !voiceId) return null
+  const use = PRESENTATION_NARRATED_COMPOSITIONS.has(row.composition_id) ? "presentation_clips" as const : "marketing_reels" as const
+  try {
+    const { gateClonedVoice } = await import("@/lib/did/speech-route")
+    const verdict = await gateClonedVoice(svc, { voiceId, tenantId: row.brokerage_id, speakerUserId: row.agent_user_id, use, now })
+    if (verdict.allowed) return null
+    if (GATE_COULD_NOT_RUN.has(verdict.code)) {
+      return { terminal: false, reason: `The narration voice's permission could not be checked, so this video was held and will be tried again. ${verdict.tenantMessage}` }
+    }
+    return { terminal: true, reason: `The narration was recorded in a cloned voice that may no longer be used for this, so the video was not rendered. ${verdict.tenantMessage}` }
+  } catch (e) {
+    return { terminal: false, reason: `The narration voice's permission could not be checked (${(e as Error).message}), so this video was held and will be tried again.` }
+  }
+}
+
+// ── WAVE 159 Dec 23 round B (lane MD2, P0-1) — THE RENDER DOOR RE-ASKS THE FACE ─────────────────────────────────────────────
+// stagedVoiceoverRefusal above re-asks a staged narration's VOICE. Nothing re-asked the FACE: a render queued (or retried, or
+// queued later as a chapter's 9:16 child, or merged from a finished D-ID clip) after its owner withdrew the twin still put
+// that face in the frames. This asks it, at the moment of rendering, through the SAME survivors checkTwinGrant composes
+// (lib/did/speech-route.ts resolveLikenessOwnership for the face, gateClonedVoice for the avatar clip's voice) — never a second
+// consent system. Which face, and under which reach, is read off the props by the ONE reader
+// (lib/remotion/composition-geometry.ts stagedLikenessOf):
+//   · the avatar track (`likenessId`, `narrationVoiceId`, `likenessUse` — stamped by lib/video/avatar-render-orchestrator.ts from
+//     the D-ID project that rendered the clip) → the use the D-ID render was judged under (lib/did/index.ts: presentation_clips
+//     for a presentation chapter, else video_narration), no channel named — the same question lib/did/index.ts asked;
+//   · the Video Studio presenter (`presenter.faceId` / `presenter.voiceId`) → STUDIO_PRESENTER_GRANT_REACH (the studio's own reach);
+//   · a render that shows an avatar but names NO face (queued before the stamp) → the agent's presenter, read by the resolver the
+//     D-ID submit used (lib/video/presenter-media.ts): a D-ID avatar id through resolveLikenessOwnership; a PHOTO or VIDEO url
+//     (no avatar id) through the gate lib/did/index.ts asked at submit (requireConsentForVideoAvatarSource — the agent's verified
+//     on-camera consent), an agent who left, and a photo twin whose voice consent was withdrawn (lane MD2b, P1-1). No agent, no
+//     agent record, or no avatar at all → TERMINAL, saying what the agent must do (it would never answer otherwise). A presenter
+//     staged as `ai_stock` (never the agent) is not judged on the agent's face (lane MD2b, P2-1).
+// Verdicts as stagedVoiceoverRefusal: null = render; terminal = cancel; not terminal = a read could not run — the row fails and
+// the bounded requeue asks again.
+// WITHDRAWN ON-CAMERA CONSENT (lane MD2c — owner ruling 2026-12-23, closing the gap MD2b reported): an agent withdraws their
+// photo-presenter consent from Twin Studio (app/actions/twin-studio.ts withdrawMyOnCameraConsent), stamped on agent_did_consents
+// as revoked_at / revoked_by_user_id (m1597, the vocabulary of agent_voice_consents); the gate reads it as no consent and this
+// door ends the render. Until m1597 is applied the read is refused and the door HOLDS (never "consented").
+// WHICH PHOTO (lane MD2c, P2-d): a photo clip has no D-ID face id, so the submit records the photo it was made from
+// (`provider_metadata.presenter_source`, lib/video/avatar-track-submit.ts and app/api/cron/director-reel-render) and the avatar
+// orchestrator stamps it as `likenessSource`; the door judges THAT photo — its on-camera consent, its twin's grant, and that it is
+// still one of the agent's face records (a twin removed since → terminal).
+// A CLIP THAT NAMES NO FACE (lane MD2d, P1-3 — the header used to promise more than the cancel did): a render whose avatar clip
+// names neither a face (`likenessId`) nor its photo (`likenessSource`) — every clip submitted before lane MD2c, and a Partners'
+// Meeting show the agent fronts — is judged on the agent's CURRENT presenter. A withdrawn on-camera consent refuses EVERY presenter
+// the agent has (a photo through the gate below; a D-ID avatar through resolveLikenessOwnership, which reads the same consent for
+// an agent's avatar — lane MD2d, P1-2), so the withdrawn photo cannot render through a newer avatar either. And the withdrawal's
+// render cancel (lib/remotion/registry.ts cancelQueuedRendersForLikeness, `everyFaceOfOwners`) cancels the agent's queued or
+// failed render that shows an avatar and names no face, whatever its voice and whatever the agent's presenter is now.
+// STATED BLIND SPOT: such a clip judged on a presenter that is NOT the agent's own face (none is resolved for an agent today) would
+// not be caught here — the cancel at the withdrawal is then the only stop.
+
+export async function stagedLikenessRefusal(
+  svc: import("@supabase/supabase-js").SupabaseClient<any, any, any>,
+  row: { brokerage_id: string; agent_user_id: string | null; composition_id: string; input_props: Record<string, unknown> | null; used_did_avatar?: boolean | null },
+  now?: Date,
+): Promise<{ terminal: boolean; reason: string } | null> {
+  const held = (why: string) => ({ terminal: false, reason: `The face on this video could not be checked (${why}), so it was held and will be tried again. Nothing was rendered.` })
+  try {
+    const { stagedLikenessOf, STUDIO_PRESENTER_GRANT_REACH } = await import("@/lib/remotion/composition-geometry")
+    const s = stagedLikenessOf(row.input_props)
+    const showsAvatar = s.avatarTrack || row.used_did_avatar === true
+    if (!showsAvatar && s.faceIds.length === 0) return null
+    const { CLONED_VOICE_USES } = await import("@/lib/did/contract")
+    type Use = (typeof CLONED_VOICE_USES)[number]
+    const stampedUse = s.avatar.use && (CLONED_VOICE_USES as readonly string[]).includes(s.avatar.use) ? (s.avatar.use as Use) : null
+    const didReach = { use: (stampedUse ?? (PRESENTATION_NARRATED_COMPOSITIONS.has(row.composition_id) ? "presentation_clips" : "video_narration")) as Use, context: {} }
+    const studioReach = { use: STUDIO_PRESENTER_GRANT_REACH.use as Use, context: { channel: STUDIO_PRESENTER_GRANT_REACH.channel, recipientClass: STUDIO_PRESENTER_GRANT_REACH.recipientClass, scriptClass: STUDIO_PRESENTER_GRANT_REACH.scriptClass, phase: "render" as const } }
+    // Each face and voice with the reach its own writer judged it under.
+    const faces: Array<{ id: string; reach: typeof didReach | typeof studioReach }> = []
+    const voices: Array<{ id: string; reach: typeof didReach | typeof studioReach }> = []
+    if (s.avatar.faceId) faces.push({ id: s.avatar.faceId, reach: didReach })
+    if (s.presenter?.faceId) faces.push({ id: s.presenter.faceId, reach: studioReach })
+    // The avatar clip SPEAKS in its own voice — asked here unless the voice check above already asked it as the narration.
+    if (s.avatar.voiceId && s.avatar.voiceId !== s.narratedVoiceId && showsAvatar) voices.push({ id: s.avatar.voiceId, reach: didReach })
+    if (s.presenter?.voiceId && s.presenter.voiceId !== s.narratedVoiceId) voices.push({ id: s.presenter.voiceId, reach: studioReach })
+    // AN AVATAR WITH NO FACE NAMED (queued before the stamp) is the AGENT's presenter — unless it is staged as an AI stock
+    // presenter, who is never the agent (lane MD2b, P2-1: an in-flight director stock clip was judged on the agent's face).
+    if (showsAvatar && !s.avatar.faceId && !s.presenter?.faceId && s.presenter?.mode !== "ai_stock") {
+      // Lane MD2b (P1-1): every answer that the same inputs would give again is TERMINAL and says what the agent must do — a
+      // hold here is only a read that could not run. Before, a photo presenter (no D-ID avatar id) and a row with no agent were
+      // held, so every retry gave the same answer and the row ended failed, never told why.
+      const ended = (why: string) => ({ terminal: true, reason: `This video shows an avatar, but ${why} Nothing was rendered.` })
+      if (!row.agent_user_id) return ended("it names no face and no agent, so whose face it would show can never be known. Re-create it from the agent's own account, with their twin chosen in Settings → Twin Studio.")
+      const ag = await svc.from("agents").select("id, is_active").eq("user_id", row.agent_user_id).eq("brokerage_id", row.brokerage_id).maybeSingle()
+      if (ag.error) return held(`the agent's record could not be read: ${ag.error.message}`)
+      const agent = ag.data as { id: string; is_active: boolean | null } | null
+      if (!agent) return ended("the agent who made it is no longer on this account, so whose face it would show can't be known. Re-create it from an active agent's account.")
+      // AN AGENT WHO LEFT TAKES THEIR FACE — resolveLikenessOwnership's rule, asked here for a face it cannot be handed by id.
+      if (agent.is_active === false) return ended("it belongs to an agent who is no longer active here, so their face can't be used.")
+      const { resolveAgentPresenterMedia } = await import("./presenter-media")
+      const { bareMediaUrl } = await import("@/lib/remotion/composition-geometry")
+      // The agents row was just read here, tenant-pinned and error-checked, so it is handed in and the identity resolver's
+      // instance cache is not asked; a read the presenter resolver could not make HOLDS the row — it is never read as "no avatar"
+      // (lane MD2c, P2-b: one refused asset read used to cancel the video for good).
+      const media = await resolveAgentPresenterMedia({ agentUserId: row.agent_user_id, brokerageId: row.brokerage_id, agentRecordId: agent.id }, svc as never)
+      if (media.unreadable) return held(media.unreadable)
+      // WHICH PHOTO (lane MD2c, P2-d): a clip that recorded the photo it was made from (`likenessSource`) is judged on THAT photo,
+      // never on the agent's current presenter — a new default photo, or a D-ID avatar set up since the clip was made.
+      const recorded = s.photoSource
+      if (media.actorId && !recorded) faces.push({ id: media.actorId, reach: didReach })
+      else {
+        const [twins, profiles] = await Promise.all([
+          svc.from("agent_avatar_assets").select("source_url, voice_id").eq("agent_id", agent.id).eq("brokerage_id", row.brokerage_id),
+          svc.from("agent_voice_profiles").select("did_photo_url, did_video_url").eq("agent_id", agent.id),
+        ])
+        if (twins.error || profiles.error) return held(`the agent's avatar records could not be read: ${(twins.error ?? profiles.error)?.message}`)
+        const url = recorded ?? media.avatarImageUrl
+        if (!url) return ended("the agent has no avatar set up any more, so there is no face to show. Set up a twin in Settings → Twin Studio, then re-create the video.")
+        if (recorded) {
+          // The recorded photo must still be one of the agent's own face records — a twin removed since takes its photo with it.
+          const known = new Set([
+            ...((twins.data ?? []) as Array<{ source_url: string | null }>).map((t) => bareMediaUrl(t.source_url)),
+            ...((profiles.data ?? []) as Array<{ did_photo_url: string | null; did_video_url: string | null }>).flatMap((p) => [bareMediaUrl(p.did_photo_url), bareMediaUrl(p.did_video_url)]),
+          ].filter((x): x is string => !!x))
+          // Lane MD2d (P2-6): said as it is — the photo is no longer among the agent's face records (a twin removed, or the profile
+          // photo replaced since), so whose face it shows can't be confirmed. Not "its twin was removed" when it was a new headshot.
+          if (!known.has(bareMediaUrl(recorded) ?? "")) return ended("the photo it was made from is no longer one of the agent's face records (its twin was removed, or the profile photo was replaced since), so whose face it shows can't be confirmed. Re-create the video from the agent's current photo or twin in Settings → Twin Studio.")
+        }
+        // A PHOTO / VIDEO PRESENTER: the decision lib/did/index.ts generateVideo asked before this clip was made (the agent's
+        // VERIFIED on-camera consent, lib/did/avatar-consent-gate.ts) — the url came from the agent's own face records.
+        const { requireConsentForVideoAvatarSource } = await import("@/lib/did/avatar-consent-gate")
+        const gate = await requireConsentForVideoAvatarSource(svc as never, agent.id, url, { agentsOwnFace: true })
+        if (!gate.ok) {
+          // That gate reads its row fail-closed (a refused read is "no consent"), so WHY it refused is asked through the same one
+          // read (lib/did/consent.ts readOnCameraConsent): a read that could not run — the withdrawal columns not applied yet among
+          // them — HOLDS; a consent withdrawn by its owner (lane MD2c) or never recorded ends it. Only a definite answer is final.
+          const { readOnCameraConsent } = await import("@/lib/did/consent")
+          const why = await readOnCameraConsent(svc as never, agent.id)
+          if (why.state === "unreadable") return held(`the agent's on-camera consent could not be read: ${why.detail}`)
+          if (why.state === "verified") return held("the agent's on-camera consent changed while it was being checked")
+          if (why.state === "withdrawn") return ended("its face is the agent's own photo or video, and the agent withdrew their on-camera consent, so it can't be used. Record a new consent in Settings → Twin Studio, then re-create the video.")
+          return ended(`its face is the agent's own photo or video. ${gate.refusal.message}`)
+        }
+        // THE TWIN IS ONE TWIN (resolveLikenessOwnership's rule, keyed here by the twin's source rather than a D-ID id): a photo
+        // twin whose cloned voice's consent was withdrawn — what Twin Studio's withdrawal stamps for a twin with no D-ID face —
+        // takes its face with it.
+        const { liveAgentSpeaksThroughOurKey } = await import("@/lib/did/speech-route")
+        const twinVoices = [...new Set(((twins.data ?? []) as Array<{ source_url: string | null; voice_id: string | null }>)
+          .filter((t) => !!t.source_url && bareMediaUrl(t.source_url) === bareMediaUrl(url)).map((t) => (t.voice_id ?? "").trim())
+          .filter((v) => v.length > 0 && liveAgentSpeaksThroughOurKey(v)))]
+        if (twinVoices.length) {
+          const { readVoiceConsent } = await import("@/lib/did/voice-consent")
+          for (const v of twinVoices) {
+            const c = await readVoiceConsent(svc as never, v, { brokerageId: row.brokerage_id, now })
+            if (c.state === "unreadable") return held(`the twin's consent could not be read${c.detail ? `: ${c.detail}` : ""}`)
+            if (c.state === "revoked" || c.state === "expired") return ended("its face is a twin whose owner withdrew their consent (or it has ended), so the face can't be used. A new twin, granted in Settings → Twin Studio, can front it.")
+          }
+          // The clip SPEAKS in its own twin's voice: a recorded photo's twin voice is asked under the clip's use below (the agent's
+          // current default, and so media.voiceId, may be another twin's).
+          if (recorded) for (const v of twinVoices) if (v !== s.narratedVoiceId && v !== s.avatar.voiceId) voices.push({ id: v, reach: didReach })
+        }
+      }
+      if (!recorded && media.voiceId && !s.avatar.voiceId && media.voiceId !== s.narratedVoiceId) voices.push({ id: media.voiceId, reach: didReach })
+    }
+    const { resolveLikenessOwnership, gateClonedVoice } = await import("@/lib/did/speech-route")
+    for (const f of faces) {
+      const face = await resolveLikenessOwnership(svc, { actorId: f.id, tenantId: row.brokerage_id, speakerUserId: row.agent_user_id, use: f.reach.use, context: f.reach.context, now })
+      if (face.ok) continue
+      if (face.unreadable) return held(face.tenantMessage)
+      return { terminal: true, reason: `The face on this video may no longer be used for this, so the video was not rendered. ${face.tenantMessage}` }
+    }
+    for (const v of voices) {
+      const verdict = await gateClonedVoice(svc, { voiceId: v.id, tenantId: row.brokerage_id, speakerUserId: row.agent_user_id, use: v.reach.use, now, context: v.reach.context })
+      if (verdict.allowed) continue
+      if (GATE_COULD_NOT_RUN.has(verdict.code)) return held(verdict.tenantMessage)
+      return { terminal: true, reason: `The avatar on this video speaks in a cloned voice that may no longer be used for this, so the video was not rendered. ${verdict.tenantMessage}` }
+    }
+    return null
+  } catch (e) {
+    return held((e as Error).message)
+  }
 }

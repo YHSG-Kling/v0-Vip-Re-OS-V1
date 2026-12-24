@@ -199,10 +199,8 @@ export function renderModuleBody(c: Curriculum, footer: string): string {
   ].filter(Boolean).join("\n")
 }
 
-/** PURE: render a knowledge-gap curriculum (footer names the gap that triggered it). */
-function renderCurriculumBody(gap: KnowledgeGap, c: Curriculum): string {
-  return renderModuleBody(c, `Authored by the Recruiting Manager from a real, recurring gap: ${gap.rationale}`)
-}
+// TOMBSTONE (wave 159 round QZ, lane QE): renderCurriculumBody(gap, c) — its one caller now passes the same footer to
+// persistCourseDraft, which renders through renderModuleBody (this file, above). Survivor: persistCurriculumDraft's footer.
 
 /** PURE: who a gap's asset is for — skill gaps train agents; compliance AND support how-tos train the whole
  *  roster incl. brokers (office staff raise support tickets too). */
@@ -224,31 +222,97 @@ export const EDUCATION_PROPOSED_EVENT = "education.gap_proposed"
  * approval action fans out to knowledge_articles (the help center the ticket UI searches). Best-effort.
  */
 export async function persistCurriculumDraft(svc: Svc, brokerageId: string, gap: KnowledgeGap, curriculum: Curriculum): Promise<boolean> {
-  const { data, error } = await svc.from("learning_modules").insert({
-    brokerage_id: brokerageId,
-    title: curriculum.title,
-    summary: curriculum.summary,
-    body: renderCurriculumBody(gap, curriculum),
-    quiz_questions: curriculum.quiz as any,
-    is_ai_generated: true,
-    status: "pending_review",
-    gap_tags: [gap.topicKey],
-    audience_roles: audienceForGap(gap),
+  const r = await persistCourseDraft(svc, brokerageId, {
+    topicKey: gap.topicKey, curriculum, footer: `Authored by the Recruiting Manager from a real, recurring gap: ${gap.rationale}`,
+    audience: audienceForGap(gap),
     // Format follows the material — only video-worthy topics render on the video channel; a support how-to is an article.
     channels: channelsForFormat(resolveMaterialFormat({ topicKey: gap.topicKey, source: gap.source })),
-    estimated_minutes: gap.source === "support" ? 3 : 5,
-    required: gap.source === "compliance",
+    estimatedMinutes: gap.source === "support" ? 3 : 5, required: gap.source === "compliance", isAiGenerated: true,
+    // THE COUNTER THE PROPOSAL CARRIES — audit-only, best-effort (the draft stands without it; the measure re-gathers).
+    proposal: { source: gap.source, repeatsBefore: gap.weakCount, weaknessRatio: gap.weaknessRatio, avgScore: gap.avgScore, priority: gap.priority },
+  })
+  return "id" in r
+}
+
+/**
+ * WAVE 159 round QZ (lane QE, gate QZ19) — THE ONE INSERT of a gated course draft, shared by both authors: the curriculum
+ * author above (a recurring knowledge gap, model-written) and the coaching arbiter (lib/kernel/agent-coaching.ts
+ * authorCoachingCourse — an agent's measured bottleneck with no course, composed from the coaching playbook and the tenant's own
+ * records). Always status 'pending_review' — a person approves it through the existing door (app/actions/learning-modules-
+ * approvals.ts approveLearningModuleAction) before anyone is assigned it. The refusal is RETURNED in words (it was a bare false),
+ * so the caller can say why nothing was written. `proposal` emits the repeat-measure evidence row (lib/education/repeat-
+ * measure.ts); the coaching author omits it, because its outcome is measured per agent on the moment, not by topic repeats.
+ */
+export async function persistCourseDraft(svc: Svc, brokerageId: string, d: {
+  topicKey: string; curriculum: Curriculum; footer: string; appendix?: string | null; audience: string[]; channels: string[]
+  estimatedMinutes: number; required: boolean; isAiGenerated: boolean; extraTags?: string[]
+  proposal?: { source: string; repeatsBefore: number | null; weaknessRatio: number | null; avgScore: number | null; priority: unknown } | null
+}): Promise<{ id: string } | { error: string }> {
+  const body = [renderModuleBody(d.curriculum, d.footer), d.appendix ?? ""].filter(Boolean).join("\n\n")
+  const { data, error } = await svc.from("learning_modules").insert({
+    brokerage_id: brokerageId,
+    title: d.curriculum.title,
+    summary: d.curriculum.summary,
+    body,
+    quiz_questions: d.curriculum.quiz as any,
+    is_ai_generated: d.isAiGenerated,
+    status: "pending_review",
+    gap_tags: [d.topicKey, ...(d.extraTags ?? [])],
+    audience_roles: d.audience,
+    channels: d.channels,
+    estimated_minutes: d.estimatedMinutes,
+    required: d.required,
   }).select("id").single()
-  if (error || !data) return false
-  // THE COUNTER THE PROPOSAL CARRIES — audit-only, best-effort (the draft stands without it; the measure re-gathers).
-  try {
-    const { emitKernelEvent } = await import("@/lib/kernel/emit")
-    await emitKernelEvent({
-      event: EDUCATION_PROPOSED_EVENT, brokerageId, entityType: "learning_module", entityId: (data as { id: string }).id, auditOnly: true, client: svc,
-      metadata: { topic_key: gap.topicKey, source: gap.source, repeats_before: gap.weakCount, weakness_ratio: gap.weaknessRatio, avg_score: gap.avgScore, window_days: GAP_WINDOW_DAYS, priority: gap.priority },
-    })
-  } catch { /* evidence is best-effort */ }
-  return true
+  if (error || !data) return { error: error?.message ?? "no row came back" }
+  const id = (data as { id: string }).id
+  if (d.proposal) {
+    try {
+      const { emitKernelEvent } = await import("@/lib/kernel/emit")
+      await emitKernelEvent({
+        event: EDUCATION_PROPOSED_EVENT, brokerageId, entityType: "learning_module", entityId: id, auditOnly: true, client: svc,
+        metadata: { topic_key: d.topicKey, source: d.proposal.source, repeats_before: d.proposal.repeatsBefore, weakness_ratio: d.proposal.weaknessRatio, avg_score: d.proposal.avgScore, window_days: GAP_WINDOW_DAYS, priority: d.proposal.priority },
+      })
+    } catch { /* evidence is best-effort */ }
+  }
+  return { id }
+}
+
+/**
+ * A PERSON'S KNOWLEDGE DRAFT — the one insert for an article a staff seat writes by hand (wave 159 round Y lane Y4, addendum §2E),
+ * moved here in round QZ so two doors share it instead of one door calling the other: the session door
+ * (app/actions/learning-modules.ts createKnowledgeDraftAction — Coaching "Your articles") and the assistant's intent door
+ * (lib/voice-admin/intent-interface-live.ts course_draft). Each door resolves WHO from its own authority — the session floor, or
+ * the voice route's session actor checked against the staff roster — and passes it EXPLICITLY; nothing here reads a cookie or a
+ * request body, so the tenant and team are never the caller's to name (CLAUDE.md §4). `teamId` undefined means "resolve it from
+ * the author" (resolveUserTeam); null means "no team". Always status 'draft' and human-authored (`is_ai_generated: false` — the
+ * words are the person's, the assistant only filled the form): the existing approval door publishes it. The receipt is the same
+ * `knowledge.article.draft` session receipt the door always left.
+ */
+export async function persistKnowledgeDraft(
+  svc: Svc,
+  who: { userId: string; brokerageId: string; agentId: string | null; teamId?: string | null },
+  input: { title: string; summary?: string | null; body: string },
+): Promise<{ ok: true; id: string; teamScoped: boolean } | { ok: false; error: string }> {
+  const title = String(input?.title ?? "").trim()
+  const body = String(input?.body ?? "").trim()
+  if (title.length < 4) return { ok: false, error: "Give the article a title of at least four characters." }
+  if (body.length < 40) return { ok: false, error: "Write at least a short paragraph before saving a draft." }
+  let teamId = who.teamId
+  if (teamId === undefined) {
+    const { resolveUserTeam } = await import("@/lib/kernel/resolve-user-team")
+    teamId = (await resolveUserTeam(svc as never, who.userId, who.agentId)).teamId ?? null
+  }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: who.brokerageId, action: "knowledge.article.draft", actor: { type: "user", userId: who.userId }, subject: { type: "learning_module" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true; id: string; teamScoped: boolean } | { ok: false; error: string }> => {
+    const { data, error } = await svc.from("learning_modules").insert({
+      brokerage_id: who.brokerageId, team_id: teamId ?? null, authored_by: who.userId,
+      title, summary: input.summary ? String(input.summary).trim() : null, body,
+      audience_roles: ["agent"], status: "draft", is_ai_generated: false, required: false,
+    }).select("id").single()
+    if (error || !data) return { ok: false, error: error?.message ?? "The draft was not saved" }
+    return { ok: true, id: (data as { id: string }).id, teamScoped: !!teamId }
+  }, { client: svc as never })
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
 }
 
 /** Autonomous: author across every brokerage (rides the weekly education-delivery cron — the education owner's host;

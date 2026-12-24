@@ -65,6 +65,33 @@ function makeClient(tables: Record<string, Row[]>, opts: { refuse?: Set<string>;
       neq(c: string, v: any) { names.push(`neq:${c}`); filters.push((r) => r[c] !== v); return b },
       is(c: string, v: any) { names.push(`is:${c}`); filters.push((r) => (v === null ? r[c] == null : r[c] === v)); return b },
       in(c: string, vs: any[]) { names.push(`in:${c}`); filters.push((r) => vs.includes(r[c])); return b },
+      // Wave 159 (lane CT, m1361): PostgREST `.or("a.in.(x,y),tags.cs.{z}")` — the relationship roster's read
+      // (lib/contact-types.ts contactRosterOrFilter). `eq` / `in.(…)` / `cs.{…}` / `is.null` are honoured; anything else
+      // THROWS, so a proof can never silently match a filter this fake does not understand. Logged as `or:<col>` per term.
+      or(expr: string) {
+        const terms: string[] = []
+        let depth = 0, cur = ""
+        for (const ch of expr) {
+          if (ch === "(" || ch === "{") depth++
+          else if (ch === ")" || ch === "}") depth = Math.max(0, depth - 1)
+          if (ch === "," && depth === 0) { terms.push(cur); cur = "" } else cur += ch
+        }
+        terms.push(cur)
+        const preds = terms.map((t) => {
+          const m = /^(\w+)\.(eq|in|cs|is)\.(.*)$/.exec(t.trim())
+          if (!m) throw new Error(`brokerage-twin-guard fake: unsupported or() term "${t}"`)
+          const [, col, op, v] = m
+          names.push(`or:${col}`)
+          const list = (s: string) => s.replace(/^[({]|[)}]$/g, "").split(",").map((x) => x.trim().replace(/^"|"$/g, "")).filter(Boolean)
+          if (op === "eq") return (r: Row) => String(r[col]) === v
+          if (op === "in") return (r: Row) => list(v).includes(r[col])
+          if (op === "cs") return (r: Row) => Array.isArray(r[col]) && list(v).every((x) => r[col].includes(x))
+          if (v === "null") return (r: Row) => r[col] == null
+          throw new Error(`brokerage-twin-guard fake: unsupported or() is.${v}`)
+        })
+        filters.push((r) => preds.some((p) => p(r)))
+        return b
+      },
       not(c: string, opn: string, v: string) {
         names.push(`not:${c}`)
         if (opn === "in") { const vs = v.replace(/^\(|\)$/g, "").split(",").map((s) => s.replace(/^"|"$/g, "")); filters.push((r) => !vs.includes(r[c])) }
@@ -301,11 +328,23 @@ console.log("\nH. wiring — one read, not six")
     const refusing = makeClient({}, { refuse: new Set(["transactions", "agent_relationships", "ai_tool_usage", "vendor_usage_tracking", "agent_action_ledger", "vendor_invoices", "referral_payouts", "vendor_payouts"]) })
     const r1 = await cm!(refusing as any, A, null)
     check("H7 the economic seam answers 0¢ (measured) on an empty ledger and null (unmeasured, refusal named) on a refused one — never a fake margin", r0.cents === 0 && /economic-graph/.test(r0.source) && r1.cents === null && /unmeasured/.test(r1.source) && /refused/.test(r1.source), JSON.stringify({ r0, r1 }))
-    const { twin } = await buildBrokerageTwin(A, NOW, { svc: makeClient(world()) as any, capacityFor: fakeCapacity, competencyFor: fakeCompetency, persist: false })
+    // THE COST ROWS THIS BLOCK HANDS THE SEAM ARE DATED AT THE RUN. The registered seam is loadEconomicGraph's default
+    // window — the CALENDAR YEAR TO DATE on the real clock (Jan 1 00:00 UTC → now); it is not handed the twin's `now`.
+    // world() dates its two cost rows 2 and 60 days before the fixed NOW (2026-10-05), so they were inside that window
+    // only from the day the later one stopped being "in the future" until 2026-12-31: measured with a shifted clock, this
+    // check went red at 2027-01-01T00:30Z (cents 0 where −1150 was expected) and would have stayed red. A cost booked now
+    // is in the year that contains now, whatever the calendar says; the window itself is asserted as a rule below.
+    const costsDatedAt = (at: string) => ({ ...world(), ai_tool_usage: world().ai_tool_usage.map((r) => ({ ...r, created_at: at })) })
+    const { twin } = await buildBrokerageTwin(A, NOW, { svc: makeClient(costsDatedAt(new Date().toISOString())) as any, capacityFor: fakeCapacity, competencyFor: fakeCompetency, persist: false })
     // The fixture's only ledger rows are tenant-borne ai_tool_usage costs (no commission rows) → the
     // YTD margin is MINUS their sum, derived from the fixture rather than pinned.
     const fixtureCost = world().ai_tool_usage.filter((r) => r.brokerage_id === A).reduce((a, r) => a + r.cost_cents, 0)
     check("H7 with the module loaded the twin's economic.contributionMargin reads 'present' through the registered seam (no seams option passed): −Σ tenant-borne cost rows", twin.economic.contributionMargin.status === "present" && twin.economic.contributionMargin.cents === -fixtureCost && fixtureCost > 0, JSON.stringify({ cm: twin.economic.contributionMargin, blind: twin.blindSpots }))
+    const lastYearEnd = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1) - 1).toISOString()
+    const lastYear = await cm!(makeClient(costsDatedAt(lastYearEnd)) as any, A, null)
+    check("H7 THE YEAR-TO-DATE RULE, through the same seam: the same cost rows dated in the last millisecond of LAST year are not this year's margin — 0¢, and measured (not a refusal)", lastYear.cents === 0 && !/unmeasured/.test(lastYear.source), JSON.stringify(lastYear))
+    const thisYear = await cm!(makeClient(costsDatedAt(new Date().toISOString())) as any, A, null)
+    check("H7 POSITIVE CONTROL: dated at the run, the same rows ARE this year's margin (−Σ) — the seam reads the year, it does not ignore the ledger", thisYear.cents === -fixtureCost, JSON.stringify(thisYear))
   }
   const ccSrc = src("lib/kernel/command-center.ts")
   check("H8 the Command Center loads economic-graph + missions (lazily, settled, degrading) BEFORE buildBrokerageTwin, and feeds the built twin to syncMissionProgressFromTwin", ccSrc.indexOf("Promise.allSettled([import(") < ccSrc.indexOf("buildBrokerageTwin(brokerageId") && ccSrc.includes('import("@/lib/kernel/economic-graph")') && ccSrc.includes('import("@/lib/kernel/missions")') && ccSrc.includes("syncMissionProgressFromTwin("))
@@ -347,8 +386,12 @@ const sliceRows = (brokerage: string, tag: string, n: number): Record<string, Ro
     { id: `${tag}-toX`, brokerage_id: brokerage, agent_id: `${tag}-ag1`, contact_id: null, created_at: iso(5) }],
   // Wave 108 contacts: buyer ×2 + both ×1 (buyer side 3), seller ×1, lifetime_customer ×2 + sphere ×1 (lifetime 3), a
   // deleted buyer (never counted). source_family: 4 arrived DIRECT from an inbound source, 3 via a converted lead.
+  // m1361 (wave 159, lane CT): the sphere contact is stored as the live database now holds one — contact_type NULL plus
+  // the 'sphere' TAG (the CHECK refuses contact_type 'sphere'). MOVED PIN (wave 159, lane CV — owner §3, 2026-12-22: "Sphere
+  // is not lifetime history"): it is NOT a lifetime customer (lifetimeContacts = the 2 typed rows) but it IS in the Sphere
+  // Manager's book (sphereBook = 3); lane CT counted it as lifetime (3), which the K5/N4 checks now refuse.
   contacts: [
-    ...["buyer", "buyer", "both", "seller", "lifetime_customer", "lifetime_customer", "sphere"].map((t, i) => ({ id: `${tag}-ct${i}`, brokerage_id: brokerage, deleted_at: null, agent_id: `${tag}-ag${(i % 2) + 1}`, contact_type: t, source_family: i < 4 ? "contact_direct" : "lead", created_at: iso(20) })),
+    ...["buyer", "buyer", "both", "seller", "lifetime_customer", "lifetime_customer", "sphere"].map((t, i) => ({ id: `${tag}-ct${i}`, brokerage_id: brokerage, deleted_at: null, agent_id: `${tag}-ag${(i % 2) + 1}`, contact_type: t === "sphere" ? null : t, tags: t === "sphere" ? ["sphere"] : [], source_family: i < 4 ? "contact_direct" : "lead", created_at: iso(20) })),
     { id: `${tag}-ctD`, brokerage_id: brokerage, deleted_at: iso(2), agent_id: `${tag}-ag1`, contact_type: "buyer", source_family: "contact_direct", created_at: iso(20) },
   ],
   // The owner's pipeline: scraping lands RAW rows (4), two of them promoted to leads (source_family 'raw'),
@@ -392,7 +435,7 @@ let twinK!: BrokerageTwin
   check("K4 every reader slice reads through a survivor: present, fresh-stamped, evidence pinned to brokerage_id and naming its producer", readers.length === 6 && readers.every((s) => s.status === "present" && s.asOf !== null && s.evidence.length > 0 && s.evidence.every((e) => e.filter.includes(`brokerage_id=${A}`) && e.via.length > 0)), readers.map((s) => `${s.manager}:${s.status}`).join(","))
   const m = (k: string) => twinK.slices[k as keyof typeof twinK.slices].measures
   check("K5 slice numbers are A's rows as written (B's 9-row fixture never bleeds): buyer tours 3, live campaigns 1, ad spend $120, experiences 3 (wait 1 / education 2, the allocation row excluded), touchpoints 3 opened 2, sphere avg 60, cron failed 1",
-    m("shopping_agent").tours30d === 3 && m("shopping_agent").buyerContacts === 3 && m("sphere_of_influence").lifetimeContacts === 3 && m("ads_manager").liveCampaigns === 1 && m("ads_manager").spendCents30d === 12_000 && m("ads_manager").costPerLeadCents === 2000 && m("campaign_orchestrator").experiences30d === 3 && m("campaign_orchestrator")["experience.wait"] === 1 && m("campaign_orchestrator")["experience.education"] === 2 && m("campaign_orchestrator").opened30d === 2 && m("sphere_of_influence").avgScore === 60 && m("cron_manager").failed7d === 1 && m("asset_manager").assets30d === 3 && m("asset_manager").videosInFlight === 1, JSON.stringify({ s: m("shopping_agent"), a: m("ads_manager"), c: m("campaign_orchestrator") }))
+    m("shopping_agent").tours30d === 3 && m("shopping_agent").buyerContacts === 3 && m("sphere_of_influence").lifetimeContacts === 2 && m("sphere_of_influence").sphereBook === 3 && m("ads_manager").liveCampaigns === 1 && m("ads_manager").spendCents30d === 12_000 && m("ads_manager").costPerLeadCents === 2000 && m("campaign_orchestrator").experiences30d === 3 && m("campaign_orchestrator")["experience.wait"] === 1 && m("campaign_orchestrator")["experience.education"] === 2 && m("campaign_orchestrator").opened30d === 2 && m("sphere_of_influence").avgScore === 60 && m("cron_manager").failed7d === 1 && m("asset_manager").assets30d === 3 && m("asset_manager").videosInFlight === 1, JSON.stringify({ s: m("shopping_agent"), a: m("ads_manager"), c: m("campaign_orchestrator") }))
   check("K6 the data steward's slice is the build's own confidence (refusals, blind spots, snapshot baseline, competency source)", twinK.slices.data_steward.status === "present" && twinK.slices.data_steward.measures.snapshotBaseline === 1 && typeof twinK.slices.data_steward.measures.refusedReads === "number")
   check("K7 reader-slice measures ride the snapshot measures (change detection), re-homed slices add none", twinMeasures(twinK)["slices.ads_manager.liveCampaigns"] === 1 && !Object.keys(twinMeasures(twinK)).some((k) => k.startsWith("slices.deal_coordinator.")))
 
@@ -446,10 +489,12 @@ console.log("\nN. wave 108 domain corrections — the Shopping Agent / Listing C
 {
   const reads = makeClient(sliceWorld()); await buildBrokerageTwin(A, NOW, { svc: reads as any, capacityFor: fakeCapacity, competencyFor: fakeCompetency, persist: false })
   const sel = reads.log.filter((l) => l.op === "select")
-  check("N1 the build never reads leads by lead_type (the buyer / seller demand reads are contacts by contact_type)", !sel.some((l) => l.table === "leads" && l.filters.includes("in:lead_type")) && sel.filter((l) => l.table === "contacts" && l.filters.includes("in:contact_type")).length >= 3, sel.filter((l) => l.table === "leads").map((l) => l.filters.join("|")).join(" ; "))
+  check("N1 the build never reads leads by lead_type (the buyer / seller demand reads are contacts by contact_type)", !sel.some((l) => l.table === "leads" && l.filters.includes("in:lead_type")) && sel.filter((l) => l.table === "contacts" && (l.filters.includes("in:contact_type") || l.filters.includes("or:contact_type"))).length >= 3, sel.filter((l) => l.table === "leads").map((l) => l.filters.join("|")).join(" ; "))
   check("N2 (positive control) the N1 finder recognises the retired shape (a leads read filtered by lead_type)", [{ table: "leads", op: "select", filters: ["eq:brokerage_id", "in:lead_type"] }].some((l) => l.table === "leads" && l.filters.includes("in:lead_type")))
   check("N3 only CONTACTS tour: every tours read requires contact_id (the contact-less tour is never counted — shopping tours30d = 3 of 4 rows)", sel.filter((l) => l.table === "tours").every((l) => l.filters.includes("not:contact_id")) && twinK.slices.shopping_agent.measures.tours30d === 3)
-  check("N4 the Shopping Agent's buyer demand = contacts buyer|both (3; the deleted buyer and the seller excluded); the Sphere slice = LIFETIME contacts (lifetime_customer + sphere = 3), each cited", twinK.slices.shopping_agent.measures.buyerContacts === 3 && twinK.slices.sphere_of_influence.measures.lifetimeContacts === 3 && twinK.slices.sphere_of_influence.evidence.some((e) => e.table === "contacts" && /lifetime_customer,sphere/.test(e.filter)))
+  check("N4 the Shopping Agent's buyer demand = contacts buyer|both (3; the deleted buyer and the seller excluded); the Sphere slice counts LIFETIME customers by type alone (2 — lane CV: the 'sphere' TAG is not lifetime history) and the Sphere Manager's book apart (2 + the tag = 3), each cited", twinK.slices.shopping_agent.measures.buyerContacts === 3 && twinK.slices.sphere_of_influence.measures.lifetimeContacts === 2 && twinK.slices.sphere_of_influence.measures.sphereBook === 3
+    && twinK.slices.sphere_of_influence.evidence.some((e) => e.table === "contacts" && /contact_type∈\{lifetime_customer\}$/.test(e.filter) && e.count === 2)
+    && twinK.slices.sphere_of_influence.evidence.some((e) => e.table === "contacts" && /contact_type∈\{lifetime_customer\}.*tags∋\{sphere\}/.test(e.filter) && e.count === 3))
   // Listing Concierge: territory seller demand is seller CONTACTS. Control: seller LEADS with zips never count.
   const farmW = { farm_territories: [{ id: "f-a", brokerage_id: A, is_active: true, name: "Farm A", zip_codes: ["11111"], agent_id: "a-ag1" }] }
   const sellerLeadsOnly = (await buildBrokerageTwin(A, NOW, { svc: makeClient(sliceWorld({ ...farmW, leads: [{ id: "sl-1", brokerage_id: A, is_active: true, lifecycle_state: "isa_qualifying", agent_id: null, converted_at: null, lead_type: "seller", property_zip_code: "11111", created_at: iso(3) }] })) as any, capacityFor: fakeCapacity, competencyFor: fakeCompetency, persist: false })).twin

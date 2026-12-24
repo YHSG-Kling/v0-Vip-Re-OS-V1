@@ -4,7 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { resolveInboundContext, validateTwilioSignature } from "@/lib/voice/twilio-voice"
 import { buildReceptionPrompt, twimlGatherTurn, twimlHangup, appendTranscript } from "@/lib/voice/reception-brain"
 import { isPlatformNumber, resolvePlatformReceptionContext, buildPlatformReceptionPrompt } from "@/lib/voice/platform-reception"
-import { relayConfigured, twimlConnectRelay, conversationRelayTtsAttrs } from "@/lib/voice/conversation-relay"
+import { relayConfigured, twimlConnectRelay, gatedPhoneVoiceAttrs } from "@/lib/voice/conversation-relay"
 
 export const dynamic = "force-dynamic"
 
@@ -24,9 +24,16 @@ const xml = (body: string, status = 200) => new NextResponse(body, { status, hea
  * conversationRelayTtsAttrs falls back to the stock ElevenLabs voice, never
  * to Google, unless ElevenLabs itself is unreachable.
  */
-const answerTwiml = (firstMessage: string, turnUrl: string, elevenlabsVoiceId?: string | null) => {
+//
+// WAVE 158 (158G, §9 #3): the voice is GATED — gatedPhoneVoiceAttrs speaks a tenant clone only under its owner's live
+// consent for `ai_isa_phone` in THIS tenant, else the neutral stock voice (logged with its label). The platform scope
+// passes no voice id (stock voice, nothing to gate).
+const answerTwiml = async (svc: unknown, tenantId: string | null, firstMessage: string, turnUrl: string, elevenlabsVoiceId?: string | null) => {
   if (!relayConfigured()) return twimlGatherTurn(firstMessage, turnUrl)
-  const tts = conversationRelayTtsAttrs(elevenlabsVoiceId)
+  // Wave 159 (Y8, DG-02): the grant names inbound calls (customer service) apart from outbound ones.
+  const gated = await gatedPhoneVoiceAttrs(svc, { voiceId: elevenlabsVoiceId, tenantId, direction: "inbound" })
+  if (gated.neutralVoiceLabel) console.warn(`[voice/inbound] cloned voice refused (${gated.refusedCode}); speaking ${gated.neutralVoiceLabel}`)
+  const tts = gated.attrs
   return twimlConnectRelay(
     process.env.CONVERSATION_RELAY_WSS_URL!,
     firstMessage,
@@ -72,7 +79,7 @@ export async function POST(request: NextRequest) {
       call_sid: callSid, phone_from: from, phone_to: to,
       transcript: appendTranscript(null, null, firstMessage),
     }), { table: "platform_reception_calls", flow: "reception_call_open", reason: "the call must be answered; a lost call row is ledgered" })
-    return xml(answerTwiml(firstMessage, url.replace(/\/inbound$/, "/turn")))
+    return xml(await answerTwiml(svc, null, firstMessage, url.replace(/\/inbound$/, "/turn")))
   }
 
   // ── TENANT SCOPES: brokerage/agent lines ────────────────────────────────────
@@ -91,50 +98,85 @@ export async function POST(request: NextRequest) {
   // ISA is nurturing can CALL IN; the call rides voice_calls.lead_id and its
   // transcript is intent-classified on completion — positive direction converts
   // the lead via the canonical handoff, never a duplicate "Caller ####" contact),
-  // then capture a NEW contact (calling in IS consent — the established rule).
+  // then capture a NEW contact with the call recorded as a DIRECT INQUIRY.
+  //
+  // WAVE 159 DEC 23 (lane ID, owner: "correct the remaining household identity-matching defect"; §5/§6). TOMBSTONE — what stood
+  // here: a contact read `.eq("phone_digits", digits).maybeSingle()` with the error unread (two contacts on one household number
+  // made it REFUSE, PGRST116, the refusal read as "no contact", and a duplicate "Caller ####" was minted); a lead read that took
+  // the FIRST open lead on the number (`.limit(1)`, an `.or()` string carrying the raw From value); a try/catch that swallowed
+  // every failure; and the new caller stamped `tcpa_consent: true` (blanket express consent from a phone call). The survivor is
+  // THE sender verdict (lib/contact-pipeline/contact-capture.ts resolveSenderIdentity → findCaptureCandidates /
+  // findOpenLeadsForPerson → bestCaptureMatch): one record on the number is that record; a number shared by two records is
+  // AMBIGUOUS — the call attaches to NEITHER and the candidate ids ride the call row and the Data Steward's identity review; a
+  // refused read is UNRESOLVED — nobody is captured (fail closed), the call is still answered. A first-time caller is captured
+  // with tcpa_consent FALSE and the inquiry recorded (lib/referrals/referral-record.ts recordDirectInquiryScope: channel voice,
+  // purpose requested_information, marketing false, the number it came from): this conversation and a person's callback stand on
+  // it; an AI or marketing call does not (lib/kernel/compliance/require-contact-consent.ts decidePromotionalContact).
   let contactId: string | null = null
   let leadId: string | null = null
   let agentRowId: string | null = null
-  let callerDigits = ""
+  const callerDigits = from.replace(/\D/g, "")
   let classification = "unknown"
+  let identityHeld: { verdict: "ambiguous" | "unresolved"; candidates: Array<{ type: string; id: string }>; reason: string; reasons: string[] } | null = null
   try {
-    const digits = from.replace(/\D/g, "")
-    callerDigits = digits
-    const { data: existing } = await svc.from("contacts").select("id")
-      .eq("brokerage_id", ctx.brokerageId).eq("phone_digits", digits).maybeSingle()
-    if (existing) { contactId = (existing as any).id; classification = "existing_contact" }
-    else {
-      // Known LEAD calling in? Unconverted leads only (converted leads matched above).
-      const { data: lead } = await svc.from("leads").select("id, agent_id")
-        .eq("brokerage_id", ctx.brokerageId)
-        .or(`phone_digits.eq.${digits},phone.eq.${from}`)
-        .is("contact_id", null)
-        .limit(1).maybeSingle()
-      if (lead) {
-        leadId = (lead as any).id
-        agentRowId = (lead as any).agent_id ?? null // leads.agent_id FKs agents(id)
-      } else {
-        const { captureContact } = await import("@/lib/contact-pipeline/contact-capture")
-        const r = await captureContact({
-          brokerageId: ctx.brokerageId,
-          agentUserId: ctx.agentUserId,
-          source: "inbound_call",
-          first_name: "Caller", last_name: digits.slice(-4),
-          phone: from,
-          tcpa_consent: true,
-          tcpa_consent_date: new Date().toISOString(),
-          tcpa_consent_source: "inbound_call",
-          tcpa_consent_text: "Caller dialed the office line and spoke with the AI reception assistant.",
+    const { resolveSenderIdentity } = await import("@/lib/contact-pipeline/contact-capture")
+    const who = await resolveSenderIdentity(svc as never, { brokerageId: ctx.brokerageId, phone: from, leads: "open" })
+    if (who.kind === "match" && who.type === "contact") { contactId = who.id; classification = "existing_contact" }
+    else if (who.kind === "match" && who.type === "lead") {
+      leadId = who.id
+      agentRowId = (who.row as { agent_id?: string | null }).agent_id ?? null // leads.agent_id FKs agents(id)
+    } else if (who.kind === "held") {
+      identityHeld = { verdict: who.verdict, candidates: who.candidates, reason: who.reason, reasons: who.reasons }
+    } else if (callerDigits.length >= 10) {
+      const { captureContact } = await import("@/lib/contact-pipeline/contact-capture")
+      const r = await captureContact({
+        brokerageId: ctx.brokerageId,
+        agentUserId: ctx.agentUserId,
+        source: "inbound_call",
+        first_name: "Caller", last_name: callerDigits.slice(-4),
+        phone: from,
+        tcpa_consent: false,
+      })
+      contactId = r.contactId
+      classification = "unknown" // a first-time caller — intent is learned in-conversation
+      if (contactId) {
+        const ten = callerDigits.length === 11 && callerDigits.startsWith("1") ? callerDigits.slice(1) : callerDigits
+        const { recordDirectInquiryScope } = await import("@/lib/referrals/referral-record")
+        const scoped = await recordDirectInquiryScope(svc as never, {
+          brokerageId: ctx.brokerageId, contactId, agentId: null, channel: "voice",
+          consentText: "Called the office line and spoke with the AI reception assistant — this conversation and a callback about it; not consent to marketing texts or calls.",
+          evidence: { phone_covered: ten, inbound_provider_ref: callSid || null },
+          idempotencyKey: `direct-inquiry:voice:${contactId}:${ten}`,
         })
-        contactId = r.contactId
-        classification = "unknown" // a first-time caller — intent is learned in-conversation
+        if (scoped.warning) console.warn(`[voice/inbound] contact ${contactId}: ${scoped.warning}`)
       }
     }
-    if (!agentRowId && ctx.agentUserId) {
-      const { data: agent } = await svc.from("agents").select("id").eq("user_id", ctx.agentUserId).maybeSingle()
-      agentRowId = (agent as any)?.id ?? null
+  } catch (err) {
+    // The call is still answered; who the caller is stays unknown and nothing is attached (said, never swallowed).
+    console.error(`[voice/inbound] caller identity not resolved for CallSid ${callSid}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (identityHeld) {
+    console.warn(`[voice/inbound] caller identity ${identityHeld.verdict} for CallSid ${callSid} — the call attaches to nobody: ${identityHeld.reason}`)
+    if (identityHeld.verdict === "ambiguous" && identityHeld.candidates.length > 0) {
+      try {
+        const first = identityHeld.candidates[0] as { type: "contact" | "lead"; id: string }
+        const { recordIdentityReview } = await import("@/lib/contact-pipeline/contact-capture")
+        const review = await recordIdentityReview(svc as never, {
+          brokerageId: ctx.brokerageId, entity: first, verdict: "ambiguous", reasons: identityHeld.reasons,
+          candidates: identityHeld.candidates as Array<{ type: "contact" | "lead"; id: string }>, source: "inbound_call",
+        })
+        for (const w of review.warnings) console.warn(`[voice/inbound] identity review: ${w}`)
+      } catch (err) {
+        console.error(`[voice/inbound] identity review threw (nothing was attached): ${err instanceof Error ? err.message : String(err)}`)
+      }
     }
-  } catch { /* ledger is best-effort */ }
+  }
+  if (!agentRowId && ctx.agentUserId) {
+    // agents.id ≠ users.id (CLAUDE.md §3): the number's owner is a users.id, crossed once. A refused read is said, not swallowed.
+    const { data: agent, error: agentErr } = await svc.from("agents").select("id").eq("user_id", ctx.agentUserId).maybeSingle()
+    if (agentErr) console.error(`[voice/inbound] the line's agent could not be read: ${agentErr.message}`)
+    agentRowId = (agent as { id?: string } | null)?.id ?? null
+  }
 
   // INBOUND CALL CLASSIFICATION — the caller-routing decision, keyed to the
   // resolved contact so it merges into the contact-timeline (seller-lifetime
@@ -156,7 +198,7 @@ export async function POST(request: NextRequest) {
     } catch { /* best-effort — never block the answer */ }
   }
 
-  if (contactId || leadId) {
+  if (contactId || leadId || identityHeld) {
     // ── IDEMPOTENCE (m464) ────────────────────────────────────────────────────
     // Twilio retries any webhook it believes failed, so this handler must be
     // safe to run twice for ONE call. It previously was not: a retry inserted a
@@ -187,7 +229,12 @@ export async function POST(request: NextRequest) {
         started_at: new Date().toISOString(),
         vendor_call_id: callSid, // vendor call id (Twilio CallSid here)
         transcription: appendTranscript(null, null, firstMessage),
-        ai_notes: "engine:twilio",
+        // A HELD caller (wave 159 Dec 23, lane ID): the call row attaches to nobody and carries the candidate ids (ids only) for the
+        // person who reviews it; voice_calls has no metadata column, so the engine note carries them (decodeOutboundBrief reads an
+        // OUTBOUND brief only and answers null for this shape).
+        ai_notes: identityHeld
+          ? JSON.stringify({ engine: "twilio", identity_review: { verdict: identityHeld.verdict, candidates: identityHeld.candidates, reasons: identityHeld.reasons } })
+          : "engine:twilio",
       })
       .select("id")
       .maybeSingle()
@@ -214,7 +261,7 @@ export async function POST(request: NextRequest) {
     // second scoring row against it. The insert's own returned id is the only
     // answer that distinguishes the two cases, and the unique index above is
     // what makes that answer trustworthy.
-    if (insertedCall?.id && !alreadyRecorded) {
+    if (insertedCall?.id && !alreadyRecorded && (contactId || leadId)) {
       // supabase-js RESOLVES a rejected write with { error } — it does not
       // throw — so the try/catch that used to wrap this could never have seen a
       // rejected row. Best-effort stays best-effort; the loss becomes observable.
@@ -256,5 +303,5 @@ export async function POST(request: NextRequest) {
   }
 
   const turnUrl = `${url.replace(/\/inbound$/, "/turn")}`
-  return xml(answerTwiml(firstMessage, turnUrl, ctx.identity.elevenlabsVoiceId))
+  return xml(await answerTwiml(svc, ctx.brokerageId, firstMessage, turnUrl, ctx.identity.elevenlabsVoiceId))
 }

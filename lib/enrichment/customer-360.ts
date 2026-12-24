@@ -46,7 +46,7 @@ import { protectedClassReasonFor } from "@/lib/lead-governance/protected-class-s
 import { lifeEventVocabEntry } from "@/lib/enrichment/life-event-vocabulary"
 import { voiceReachable, resolveContactChannel } from "@/lib/ai-isa/contact-channel-policy"
 import { LEAD_ALLOWED_CHANNELS } from "@/lib/ai-isa/lead-channel-policy"
-import { isLifetimeRelationshipType } from "@/lib/contact-types"
+import { isLifetimeRelationshipType, isSphereManaged } from "@/lib/contact-types"
 // WAVE 151 (151E): the readiness dimensions' vocabularies — the stored snapshot is validated against them, never trusted as text.
 import { EVIDENCE_CLASSES, READINESS_DIMENSIONS, type EvidenceClass, type ReadinessDimensionKey } from "@/lib/intent/moving-moments"
 import {
@@ -156,6 +156,9 @@ export const PLAYBOOK_ROUTE_BY_CLASS = Object.freeze({
   lead: "lead_signal_recorded",
   contact: "isa_engagement",
   lifetime: "sphere_signal_recorded",
+  // Wave 159 (lane CV — owner §3): a sphere member is NOT a lifetime customer, and takes the same gated Sphere door
+  // (lib/ai-isa/followup-arbiter.ts subjectClass 'sphere').
+  sphere: "sphere_signal_recorded",
 } as const)
 
 /** A provider fact's intents → the playbook it bears on (engagement / relationship moments are not a playbook). */
@@ -218,7 +221,8 @@ export interface Customer360 {
   requested: { type: "contact" | "lead"; id: string }
   /** The canonical party read (contract C2: a converted lead is read as its contact). */
   party: { type: "contact" | "lead"; id: string }
-  subjectClass: "lead" | "contact" | "lifetime"
+  /** 'lifetime' = a proven past client (the type); 'sphere' = a sphere member with no completed business (wave 159, lane CV). */
+  subjectClass: "lead" | "contact" | "lifetime" | "sphere"
   readAt: string
   slices: Customer360Slice[]
   /** Every projected attribute, keyed `slice.column`. */
@@ -397,7 +401,7 @@ export async function customer360For(
     let row: Record<string, any>
     let table: "contacts" | "leads"
     if (partyRead.type === "contact") {
-      const cols = [...CONTACT_CORE, ...CONTACT_DEMOGRAPHIC_CANDIDATES].join(", ")
+      const cols = [...CONTACT_CORE, "tags", ...CONTACT_DEMOGRAPHIC_CANDIDATES].join(", ") // tags: the sphere half (m1361)
       const { data, error } = await svc.from("contacts").select(cols).eq("id", partyRead.id).eq("brokerage_id", brokerageId).maybeSingle()
       if (error) return { ok: false, reason: `contact read refused: ${error.message}` }
       if (!data) return { ok: false, reason: "contact not in this brokerage" }
@@ -408,7 +412,11 @@ export async function customer360For(
       row = leadRow as Record<string, any>
       table = "leads"
     }
-    const subjectClass: Customer360["subjectClass"] = partyRead.type === "lead" ? "lead" : isLifetimeRelationshipType(row.contact_type ?? null) ? "lifetime" : "contact"
+    const rowTags = Array.isArray(row.tags) ? row.tags : null
+    // Wave 159 (lane CV — owner §3): the TYPE alone makes a lifetime customer; a sphere tag makes a sphere member (same door).
+    const subjectClass: Customer360["subjectClass"] = partyRead.type === "lead" ? "lead"
+      : isLifetimeRelationshipType(row.contact_type ?? null, rowTags) ? "lifetime"
+      : isSphereManaged(row.contact_type ?? null, rowTags) ? "sphere" : "contact"
     const profile = row.enrichment_profile && typeof row.enrichment_profile === "object" ? (row.enrichment_profile as Record<string, unknown>) : null
     const stamps = fieldProvenanceOf(profile)
 
@@ -454,8 +462,13 @@ export async function customer360For(
       let resolved: string | null
       let voice = false
       if (table === "contacts") {
+        // Wave 159 (159E1, G159-14 follow-up — addendum §J): the evidence-backed answer the ONE TCPA gate enforces, never the flag
+        // alone — a flagged contact with no record shows no text / call channel (fail closed). Unflagged rows are not read.
+        ;(row as Record<string, unknown>).phone_consent_evidence = row.tcpa_consent === true
+          ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(svc as any, { brokerageId, contactId: String(row.id), phone: (row.phone as string | null) ?? null })
+          : null
         voice = voiceReachable(row as never)
-        const smsOk = !!row.phone && row.tcpa_consent === true && row.sms_opt_out !== true && row.sms_unsubscribed !== true
+        const smsOk = !!row.phone && row.tcpa_consent === true && (row as { phone_consent_evidence?: { sms?: boolean } | null }).phone_consent_evidence?.sms === true && row.sms_opt_out !== true && row.sms_unsubscribed !== true
         allowed = [emailOk ? "email" : null, smsOk ? "sms" : null, voice ? "phone" : null, voice ? "voice_drop" : null, mailOk ? "direct_mail" : null, "in_app"].filter((c): c is string => !!c)
         resolved = resolveContactChannel(row as never)
       } else {

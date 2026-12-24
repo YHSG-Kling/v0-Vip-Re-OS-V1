@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { listPlatformStaffAction, getStaffProfilesAction, listCapabilityOverridesAction } from "@/app/actions/superadmin/platform-staff"
 import { PlatformStaffManager } from "./platform-staff-manager"
 import { CapabilityMatrix } from "./capability-matrix"

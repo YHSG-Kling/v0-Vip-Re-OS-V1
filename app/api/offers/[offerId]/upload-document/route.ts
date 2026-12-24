@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { issueBucketObjectUrl } from "@/lib/storage/document-buckets"
-import { removeOrRecordOrphan } from "@/lib/storage/put-and-sign"
 import { checkUpload } from "@/lib/storage/file-limits"
 
 /**
@@ -67,51 +65,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ off
   })
   if (!gate.ok) return NextResponse.json({ error: gate.reason }, { status: 413 })
 
-  // Stream the file into Supabase Storage
-  const buf = Buffer.from(await file.arrayBuffer())
-  const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_")
-  const path = `${offer.brokerage_id}/${offer.contact_id ?? "anon"}/${Date.now()}_${safe}`
-
-  const { data: upRes, error: upErr } = await supabase.storage
-    .from("documents")
-    .upload(path, buf, { contentType: file.type || "application/octet-stream", upsert: false })
-  if (upErr || !upRes) {
-    return NextResponse.json({ error: `Storage upload failed: ${upErr?.message}` }, { status: 500 })
-  }
-  // A signed contract, a counter, a pre-approval letter — transaction paperwork.
-  // getPublicUrl handed back a permanent, unauthenticated, never-expiring link
-  // and this route PERSISTS it (uploadDocument writes it to the row), so the
-  // link outlived the request. One issuer, fail closed: if it cannot be signed
-  // the upload is undone and the request is refused, never downgraded to public.
-  const issued = await issueBucketObjectUrl(supabase as never, { bucket: "documents", objectPath: upRes.path })
-  if (!issued.ok) {
-    await removeOrRecordOrphan(supabase as never, {
-      bucket: "documents", objectPath: upRes.path,
-      reason: "offer_document_sign_failed", detail: issued.reason,
-      brokerageId: offer.brokerage_id,
-    })
-    return NextResponse.json({ error: issued.reason }, { status: 502 })
-  }
-  const storageUrl = issued.url
-
-  // Route through the universal uploader (scanner fires async)
-  const { uploadDocument } = await import("@/lib/documents/upload-document")
-  const r = await uploadDocument({
-    brokerageId:  offer.brokerage_id,
-    storageUrl,
-    fileName:     file.name,
-    documentType: docTypeHint,
-    contactId:    offer.contact_id,
-    offerId,
-    metadata: {
-      source:      "agent_upload",
-      uploaded_by: user.id,
-      mime:        file.type,
-    },
+  // THE ONE WRITER (wave 157, lane 157O.1 — lib/documents/deal-document-store.ts storeDealDocument): the same private `documents`
+  // bucket, the same server-built path, the ONE link issuer (fail closed: an unsigned object is removed or recorded as an orphan)
+  // and the universal uploader. Extracted from this route so the deal page's addendum upload stores a file exactly this way.
+  const { storeDealDocument } = await import("@/lib/documents/deal-document-store")
+  const stored = await storeDealDocument(supabase as never, {
+    brokerageId: offer.brokerage_id, contactId: offer.contact_id ?? null, offerId,
+    file: { name: file.name, type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) },
+    documentType: docTypeHint, uploadedBy: user.id, orphanReason: "offer_document_sign_failed",
   })
-  if (!r.success) {
-    return NextResponse.json({ error: r.error ?? "uploadDocument failed" }, { status: 500 })
-  }
+  if (!stored.ok) return NextResponse.json({ error: stored.error }, { status: stored.status })
+  const r = { documentId: stored.documentId }
 
   // Returns only what a caller reads (route-response census). `success` is carried by the HTTP
   // status (callers check res.ok); the stored file is reached through document_id (the document

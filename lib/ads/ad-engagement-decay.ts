@@ -79,3 +79,64 @@ export function computeEngagementDecay(series: CtrPoint[]): EngagementDecay {
       : `CTR holding (${Math.round(dropPct * 100)}% off open) — no refresh needed`,
   }
 }
+
+// ── WHERE A READING CAME FROM (wave 159 round QZ, lane QV — gate RA07) ────────────────────────────────────────────────────────
+//
+// RA07: "Real measured winner triggers eligible refresh/variant with attribution, sample and opt-in sharing; … absent evidence no
+// winner claim." The Ads Manager rotates a creative, learns the next one, or moves budget ONLY on readings the ad platform's own
+// API reported. Two writers put readings into ad_performance: the provider sync (lib/ads/ad-performance-ingest.ts
+// ingestAdPerformance — the platform's API) and a person's report import (lib/ads/chatgpt-campaign.ts importChatgptPerformance —
+// a CSV a person exported and uploaded, which nobody here can verify). Neither table carries the source per row, so the
+// campaign records it: `ad_campaigns.targeting_config.performance_provenance` = { source, platform, at, report_imported_at }.
+// `source` is the writer of the NEWEST reading; `report_imported_at` stays once any report was imported (a sum over a window
+// that holds an imported reading is not a verified sum). The time-series the rotation reads (ad_performance_history) is written
+// by the provider sync ONLY — a report import no longer appends to it.
+
+export const PERFORMANCE_PROVENANCE_KEY = "performance_provenance"
+export type ReadingSource = "provider_api" | "report_import"
+
+export interface ReadingProvenance {
+  /** The newest reading is the ad platform's own API report. */
+  newestVerified: boolean
+  /** Every reading since `since` is the ad platform's own API report (no imported report inside the window). */
+  verifiedSince: (sinceIso: string) => boolean
+  source: ReadingSource | "unrecorded"
+  platform: string | null
+  at: string | null
+  reportImportedAt: string | null
+  /** Plain words for the person (and the signal) — why a winner may, or may not, be claimed. */
+  why: string
+}
+
+/**
+ * PURE. Read a campaign's reading provenance. An UNRECORDED campaign (no reading since this stamp existed) is treated as the
+ * provider sync's: before wave 159 round QZ the only other writer was the report import, which now stamps itself — the next
+ * provider sync stamps the rest. (Blind spot, published: a report imported BEFORE this wave left no stamp.)
+ */
+export function readingProvenanceOf(targetingConfig: unknown): ReadingProvenance {
+  const tc = targetingConfig && typeof targetingConfig === "object" ? (targetingConfig as Record<string, unknown>) : {}
+  const p = (tc[PERFORMANCE_PROVENANCE_KEY] && typeof tc[PERFORMANCE_PROVENANCE_KEY] === "object" ? tc[PERFORMANCE_PROVENANCE_KEY] : {}) as Record<string, unknown>
+  const source: ReadingProvenance["source"] = p.source === "provider_api" || p.source === "report_import" ? p.source : "unrecorded"
+  const at = typeof p.at === "string" ? p.at : null
+  const reportImportedAt = typeof p.report_imported_at === "string" ? p.report_imported_at : source === "report_import" ? at : null
+  const platform = typeof p.platform === "string" ? p.platform : null
+  const newestVerified = source !== "report_import"
+  const why = source === "report_import"
+    ? "its newest reading is a report a person imported — the ad platform did not report it, so no winner is claimed on it"
+    : source === "provider_api"
+      ? `its newest reading came from ${platform ?? "the ad platform"}'s own reporting${at ? ` (${at.slice(0, 10)})` : ""}`
+      : "its readings came from the ad platform's sync (recorded before the source was stamped)"
+  return {
+    newestVerified, source, platform, at, reportImportedAt, why,
+    verifiedSince: (sinceIso: string) => !reportImportedAt || Date.parse(reportImportedAt) < Date.parse(sinceIso),
+  }
+}
+
+/** PURE. The targeting_config with this reading's provenance recorded (every other key kept). */
+export function stampReadingProvenance(targetingConfig: unknown, stamp: { source: ReadingSource; platform?: string | null; at: string }): Record<string, unknown> {
+  const tc = targetingConfig && typeof targetingConfig === "object" ? { ...(targetingConfig as Record<string, unknown>) } : {}
+  const prev = (tc[PERFORMANCE_PROVENANCE_KEY] && typeof tc[PERFORMANCE_PROVENANCE_KEY] === "object" ? tc[PERFORMANCE_PROVENANCE_KEY] : {}) as Record<string, unknown>
+  const reportImportedAt = stamp.source === "report_import" ? stamp.at : typeof prev.report_imported_at === "string" ? prev.report_imported_at : prev.source === "report_import" && typeof prev.at === "string" ? prev.at : null
+  tc[PERFORMANCE_PROVENANCE_KEY] = { source: stamp.source, platform: stamp.platform ?? null, at: stamp.at, report_imported_at: reportImportedAt }
+  return tc
+}

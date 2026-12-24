@@ -9,7 +9,7 @@
  * ledger round-trips (recordReaperRun → loadRecentReaperActivity aggregates per
  * manager) and cleans up to 0.
  */
-import { REAPER_NET, reaperCoverage, managersUnderReaperCoverage } from "../lib/intelligence/reaper-net"
+import { REAPER_NET, reaperCoverage, managersUnderReaperCoverage, PREDICTOR_BACKED_COVERAGE } from "../lib/intelligence/reaper-net"
 import { MANAGERS } from "../lib/kernel/manager-registry"
 
 let pass = 0, fail = 0
@@ -23,7 +23,7 @@ async function main() {
   // registered exactly once".
   check("every domain is registered exactly once", new Set(REAPER_NET.map((e) => e.domain)).size === REAPER_NET.length && REAPER_NET.length > 0)
   const domains = REAPER_NET.map((e) => e.domain)
-  for (const d of ["stale_video_workflows", "stale_workflow_runs", "stranded_offers", "closing_overdue", "lifetime_touchpoints", "commission_unrecorded", "commission_tracking_drift", "compliance_flags_stuck", "stuck_social_posts", "stuck_marketing_campaigns", "ad_action_unlaunched", "recruit_gone_cold", "cda_undelivered", "manager_handoffs", "unknown_action_outcomes"]) {
+  for (const d of ["stale_video_workflows", "stale_workflow_runs", "stranded_offers", "closing_overdue", "lifetime_touchpoints", "commission_unrecorded", "commission_tracking_drift", "compliance_flags_stuck", "stuck_social_posts", "stuck_marketing_campaigns", "ad_action_unlaunched", "recruit_gone_cold", "cda_undelivered", "manager_handoffs", "unknown_action_outcomes", "cancelled_tour_unfollowed", "live_listing_no_mls_number", "qualified_lead_ownerless"]) {
     check(`domain present: ${d}`, domains.includes(d))
   }
   check("every entry has a run thunk + protects copy", REAPER_NET.every((e) => typeof e.run === "function" && e.protects.length > 0))
@@ -40,8 +40,15 @@ async function main() {
   // over EVERY tenant — the signals lane only visits tenants with open bus traffic).
   const health = REAPER_NET.filter((e) => e.lane === "health")
   check("the OS health supervisor rides the health lane, owned by cron_manager", health.some((e) => e.domain === "os_health" && e.manager === "cron_manager"))
-  check("the health lane carries only the supervisor (no reaper double-fires through it)", health.every((e) => e.domain === "os_health"))
-  check("every other reaper is proactive", REAPER_NET.every((e) => e.lane === "proactive" || ["manager_handoffs", "unknown_action_outcomes", "os_health"].includes(e.domain)))
+  // RE-ANCHORED (wave 159, OI-Y11-2): the health lane runs over EVERY tenant, so the rule it guards is "no reaper double-fires
+  // through it" — each health domain is on that lane ONCE and on no other, and every one is the Cron Manager's. The kernel
+  // reaction replay joined it (cron_manager, every tenant) and runs BEFORE the supervisor, so a key it loop-stops is seen by
+  // os_health's ledger_loop_stops detector on the same tick.
+  check("the health lane is the Cron Manager's alone, each domain once (no reaper double-fires through it)",
+    health.every((e) => e.manager === "cron_manager") && health.every((e) => REAPER_NET.filter((x) => x.domain === e.domain).length === 1))
+  check("the kernel reaction replay rides the health lane and runs before the supervisor",
+    health.some((e) => e.domain === "kernel_reaction_replay") && REAPER_NET.findIndex((e) => e.domain === "kernel_reaction_replay") < REAPER_NET.findIndex((e) => e.domain === "os_health"))
+  check("every other reaper is proactive", REAPER_NET.every((e) => e.lane === "proactive" || ["manager_handoffs", "unknown_action_outcomes", "os_health", "kernel_reaction_replay"].includes(e.domain)))
   check("lanes are disjoint (every entry in exactly one lane)", proactive.length + signals.length + health.length === REAPER_NET.length)
 
   console.log("\n[coverage map is honest]")
@@ -63,7 +70,14 @@ async function main() {
   // campaign_orchestrator's (already in this list).
   check("covered incl finance + compliance + marketing + ads + recruiting", ["asset_manager", "campaign_orchestrator", "sphere_of_influence", "data_steward", "finance_manager", "compliance_officer", "ads_manager", "recruiting_manager"].every((m) => cov.coveredManagers.includes(m as any)))
   check("retired marketing_agent is not a coverable manager", !("marketing_agent" in MANAGERS))
-  check("predictor-backed incl shopping + listing", ["shopping_agent", "listing_concierge"].every((m) => cov.predictorBackedManagers.includes(m as any)))
+  // RE-ANCHORED (wave 159 QZ, lane QH — QZ17; CLAUDE.md §2). The pin "predictor-backed incl shopping + listing" asserted the
+  // MECHANISM of a waypoint — true only while those two had no entry of their own. The rule it stood for (the Shopping Agent and
+  // the Listing Concierge are covered) survives, stronger: each — and the AI ISA — now has a DEDICATED entry in the net, AND its
+  // predictor chain is still documented in PREDICTOR_BACKED_COVERAGE (the second mechanism, not deleted).
+  check("shopping + listing + ai_isa are covered by a DEDICATED reaper, and their predictor chains stay documented",
+    ["shopping_agent", "listing_concierge", "ai_isa"].every((m) => cov.coveredManagers.includes(m as any) && PREDICTOR_BACKED_COVERAGE.some((p) => p.manager === m)))
+  check("every manager has a DEDICATED reaper in the net (the predictor chains are a second mechanism, never the only one)",
+    Object.keys(MANAGERS).every((m) => cov.coveredManagers.includes(m as any)))
   check("predictor-backed are NOT double-counted as dedicated", cov.predictorBackedManagers.every((m) => !cov.coveredManagers.includes(m)))
   check("effective coverage = dedicated ∪ predictor-backed", cov.effectiveCoveredManagers.length === new Set([...cov.coveredManagers, ...cov.predictorBackedManagers]).size)
   check("effective + uncovered = the whole live roster (honest, no overlap)", cov.effectiveCoveredManagers.length + cov.uncoveredManagers.length === totalManagerCount)

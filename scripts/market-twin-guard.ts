@@ -99,7 +99,10 @@ async function main() {
     const cache = rc.slice(rc.indexOf("async function cachedRentcastRead"), rc.indexOf("async function cachedRentcastRead") + 1400)
     // Wave 156 (156G): a miss now reaches the fetcher through rentcastSingleFlight (concurrent misses on one key share one
     // request); the rule is unchanged — the shared store is asked BEFORE the fetcher is reached, either way it is spelled.
-    const fetchAt = [cache.indexOf("await fetcher()"), cache.indexOf("rentcastSingleFlight(key, fetcher)")].filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? -1
+    // Wave 157 (157K round 3): the miss may also pass through a cross-instance CLAIM before the single flight
+    // (`rentcastSingleFlight(key, fetch1)`); the rule is still unchanged — whatever the single flight is handed, the shared
+    // store is asked first.
+    const fetchAt = [cache.indexOf("await fetcher()"), cache.search(/rentcastSingleFlight\(key,\s*[A-Za-z_$][\w$]*\)/)].filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? -1
     check("…and the cache answers a hit BEFORE the fetcher runs (memory, then the shared store), storing only a success", cache.indexOf("getCachedProviderPayload") > 0 && fetchAt > 0 && cache.indexOf("getCachedProviderPayload") < fetchAt && /fresh\.ok && fresh\.data != null/.test(cache))
     const mutant = fn.replace("const read = await cachedRentcastRead", "meterCall({}); const read = await cachedRentcastRead")
     check("POSITIVE CONTROL: a meter outside the fetcher is caught", (mutant.match(/meterCall\(/g) ?? []).length !== 1)

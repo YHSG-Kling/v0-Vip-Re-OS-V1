@@ -221,7 +221,7 @@ async function main() {
   const rdh = await engine(sdh, dh)
   const rdhp = await engine(sdh, dh, "preview")
   check("…the HOLD refuses a FINAL by name (nothing posted); a PREVIEW still runs", rdh.success === false && /brokerage of record/.test(rdh.error ?? "") && rows(sdh, "commission_distributions").length === 0 && rdhp.success)
-  const inside = pickReferralForDeal([{ ...base, partner_id: null, referring_agent_id: "R", referral_fee_pct: 10 }], { transactionId: "T", producingAgentId: "A" })
+  const inside = pickReferralForDeal([{ ...base, partner_id: null, referring_agent_id: "R", referral_fee_pct: 10 }], { transactionId: "T", producingAgentId: "A", referringAgents: new Map([["R", { id: "R", license_number: "SL-0000001", license_status: null, license_expiry: null }]]) })
   check("POSITIVE CONTROL: an INSIDE referral still pays the referring agent (payee kind agent)", inside.payee?.kind === "agent" && inside.feePct === 10)
   const { cdaPayeesFromDistributions } = await import("../lib/transactions/cda-payees")
   const payees = cdaPayeesFromDistributions([

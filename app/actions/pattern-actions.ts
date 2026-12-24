@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { recordPredictionOutcome } from "@/lib/intelligence/pattern-detector"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 export interface PatternDetectionWithDetails {
@@ -205,7 +206,7 @@ export async function recordOutcome(
   predictionId: string,
   outcome: "correct" | "incorrect"
 ): Promise<{ success: boolean; error?: string }> {
-  const { agentId, brokerageId } = await getAgentContext()
+  const { agentId, brokerageId } = await getStaffAgentContext()
 
   if (!agentId || !brokerageId) return { success: false, error: "Missing agent or brokerage context" }
 
@@ -236,7 +237,9 @@ export async function getPatternAccuracyStats(): Promise<PatternAccuracyStats> {
 
   const correct = data.filter((d) => d.outcome === "correct").length
   const incorrect = data.filter((d) => d.outcome === "incorrect").length
-  const pending = data.filter((d) => d.outcome === null).length
+  // pattern_predictions_outcome_check allows 'pending' and the column is nullable with no default: an unscored
+  // prediction is either. Counting only NULL read every explicitly pending prediction as nothing.
+  const pending = data.filter((d) => d.outcome === null || d.outcome === "pending").length
 
   const total = correct + incorrect
   const accuracy_rate = total > 0 ? (correct / total) * 100 : 0

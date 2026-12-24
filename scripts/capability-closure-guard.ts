@@ -233,11 +233,17 @@ async function main() {
   // intake BEFORE the unknown-sender raw pipeline (a member of the tenant is never minted a raw lead), and the C14 ticket watch
   // owns each ticket by THIS lane's triage owner with this lane's stall rule.
   const router = code("app/api/providers/inbound/route.ts")
+  const senderIdentityBefore = (src: string, staffPos: number) => { const at = src.search(/resolveSenderIdentity\(/); return at >= 0 && at < staffPos }
   const staffAt = router.search(/\.from\("users"\)\.select\("id, user_type"\)\.eq\("brokerage_id", inbound\.brokerageId\)\.eq\("email", emailNorm\)\.neq\("user_type", "contact"\)/)
   const intakeAt = router.search(/openInboundSupportTicket\(supabase as never, \{/)
   const rawAt = router.search(/identifyAndRouteUnknownSender\(\{/)
   check("C7 the inbound email door: a sender who is a USER of the verified tenant (never a contact) → openInboundSupportTicket, BEFORE the unknown-sender raw pipeline; the contact / lead matches still run first",
-    staffAt > 0 && intakeAt > staffAt && rawAt > intakeAt && router.search(/\.from\("contacts"\)/) < staffAt && /channel: "email"/.test(router.slice(intakeAt, intakeAt + 400)) && /providerRef: inbound\.messageId/.test(router.slice(intakeAt, intakeAt + 400)), `staff ${staffAt} · intake ${intakeAt} · raw ${rawAt}`)
+    // Wave 159 Dec 23 (lane ID) — PIN MOVED: the contact / lead match is no longer an inline `.from("contacts")` read; it is THE
+    // identity verdict (lib/contact-pipeline/contact-capture.ts resolveSenderIdentity), which must still run before the staff
+    // lookup. The old token now first appears far below (an unrelated read), so the old pin went red on a rule that holds.
+    staffAt > 0 && intakeAt > staffAt && rawAt > intakeAt && senderIdentityBefore(router, staffAt) && /channel: "email"/.test(router.slice(intakeAt, intakeAt + 400)) && /providerRef: inbound\.messageId/.test(router.slice(intakeAt, intakeAt + 400)), `staff ${staffAt} · intake ${intakeAt} · raw ${rawAt}`)
+  check("C7 REGRESSION CONTROL — the identity-first finder rejects a router that asks the verdict only AFTER the staff lookup, and one that never asks it",
+    !senderIdentityBefore('const staff = 1; const who = await resolveSenderIdentity(supabase, {})', 'const staff = 1;'.length - 1) && !senderIdentityBefore('const staff = 1', 5))
   check("C8 POSITIVE CONTROL — the order finder rejects intake placed AFTER the raw pipeline", (() => { const t = "identifyAndRouteUnknownSender({ x }); openInboundSupportTicket(supabase as never, {"; return !(t.search(/openInboundSupportTicket\(supabase as never, \{/) < t.search(/identifyAndRouteUnknownSender\(\{/)) })())
   const ctSrc = code("lib/kernel/completion-tracking.ts")
   check("C9 the C14 ticket watch owns each ticket by TRIAGE_OWNER_BY_CATEGORY through supportTicketCompletion (owner + stall rule), not a hardcoded steward",

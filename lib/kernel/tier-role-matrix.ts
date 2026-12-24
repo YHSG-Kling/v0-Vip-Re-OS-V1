@@ -218,6 +218,12 @@ export const PARTNER_ROLES: readonly UserDomainRole[] = ["vendor"]
 // moves the count, a broker add DOES, an exempted broker does not, the 11th
 // team producer is refused.
 export const PRODUCER_SEAT_ROLES: readonly UserDomainRole[] = ["agent", "team_lead"]
+/** The ONE seat-off status (users.status): sign-in signs it out (app/actions/auth.ts), the canonical seat count leaves it out
+ *  (lib/kernel/seat-usage.ts resolveSeatUsage), and turning it back on is a seat add, gated (app/actions/admin/update-user.ts,
+ *  app/actions/superadmin/tenant-users.ts). A departed agent's seat takes it (lib/agents/agent-deactivation.ts), and the departure's
+ *  own-plan conversion lifts it in the person's new account (lib/kernel/sponsor-conversion.ts). Moved here from
+ *  lib/agents/agent-deactivation.ts (wave 159 round QZ, lane QM2) so the seat vocabulary has one home both writers read. */
+export const SEAT_OFF_STATUS = "suspended"
 export const LICENSED_SEAT_ROLES: readonly UserDomainRole[] = ["broker", "broker_owner"]
 export const SEAT_BY_PRODUCTION_ROLES: readonly UserDomainRole[] = ["admin"]
 export const FREE_STAFF_ROLES: readonly UserDomainRole[] = ["broker_admin", "tc", "compliance_officer"]
@@ -362,6 +368,26 @@ export function formatTenantSeatLimit(
   return formatSeatLimit(raw)
 }
 
+/**
+ * THE SEAT LINE, in the ONE seat vocabulary — "revenue seats" (wave 159 round QZ, lane FQ7). The tenant's billing page said
+ * "9 revenue seats in use", Business administration's seat card "9 producers seated", the users hub "Revenue seats in use 9
+ * (custom)": one count, three names (CLAUDE.md §6). Every billing surface prints its seat line through this.
+ *   · no plan            → "No plan" (never borrows the unlimited label — formatTenantSeatLimit above)
+ *   · count not read     → "<cap> revenue seats · in use not counted yet"
+ *   · no cap (null)      → "9 revenue seats in use · no seat cap on this plan"
+ *   · a cap              → "9 of 10 revenue seats in use"
+ */
+export function revenueSeatWords(hasTier: boolean, rawLimit: number | null | undefined, inUse: number | null | undefined): string {
+  const capWords = formatTenantSeatLimit(hasTier, rawLimit)
+  if (!hasTier) return capWords
+  const limit = normalizeCatalogSeatLimit(rawLimit)
+  const seats = (n: number) => (n === 1 ? "seat" : "seats")
+  if (inUse === null || inUse === undefined || !Number.isFinite(inUse)) return `${capWords} revenue ${seats(limit ?? 2)} · in use not counted yet`
+  const used = inUse.toLocaleString("en-US")
+  if (limit === null) return `${used} revenue ${seats(inUse)} in use · no seat cap on this plan`
+  return `${used} of ${capWords} revenue ${seats(limit)} in use`
+}
+
 /** Ascending capability order — used to answer "which tier unlocks this?". */
 export const TIER_ORDER: readonly CanonicalTier[] = ["solo_agent", "team", "brokerage", "multi_location"]
 
@@ -371,6 +397,34 @@ export const TIER_LABELS: Record<CanonicalTier, string> = {
   team:           "Team",
   brokerage:      "Brokerage",
   multi_location: "Multi-Location",
+}
+
+/**
+ * Human labels for the STORABLE user types (wave 159 round QZ, lane QC1) — the words a person reads instead of a
+ * `user_type` key. ONE map: the tenant invite dialog (app/dashboard/admin/users/invite-user-button.tsx) and the Business
+ * administration hub (app/settings/users) read it, so a role is never spelled two ways on one screen (CLAUDE.md §6). A
+ * value missing here is shown by `userTypeLabel` with its underscores turned into spaces — never as a raw key.
+ */
+export const USER_TYPE_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  agent: "Agent",
+  broker: "Broker",
+  broker_admin: "Broker Admin",
+  broker_owner: "Broker Owner",
+  admin: "Admin",
+  tc: "Transaction Coordinator",
+  isa: "ISA",
+  team_lead: "Team Lead",
+  compliance_officer: "Compliance Officer",
+  vendor: "Vendor",
+  contact: "Contact",
+  support: "Support",
+  system: "System",
+})
+
+export function userTypeLabel(userType: string | null | undefined): string {
+  const t = String(userType ?? "").trim()
+  if (!t) return "No role"
+  return USER_TYPE_LABELS[t] ?? t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())
 }
 
 export function isCanonicalTier(tier: string | null | undefined): tier is CanonicalTier {
@@ -978,6 +1032,23 @@ export function agentRoleAdvisory(rolesInUse: readonly string[]): { hasAgent: bo
  * Returns null when the role IS allowed — callers should not be composing a
  * refusal at all in that case.
  */
+/**
+ * WHO MAY INVITE WHICH ROLE (wave 159, lane 159X3 — 159B's resend finding). One function, two callers: the create door
+ * (app/actions/admin/invite-user.ts inviteUser) and the RESEND door (app/actions/admin/invitations.ts resendInvitationAction), which
+ * re-sent any invitation in reach — a team lead re-dispatching an admin's or a broker's seat, a compliance officer (no seat buyer)
+ * re-dispatching a billed seat — because it never asked. Moved here from invite-user.ts (its two Sets, tombstoned there); PURE, so the
+ * client modules that import this file stay free of server code — the caller passes its own commerce-admin verdict
+ * (lib/auth/resolve-user-role.ts isTenantCommerceAdmin) and its platform total-control verdict. Returns the refusal, or null.
+ */
+const BROKERAGE_ASSIGNABLE_ROLES = new Set<string>(["agent", "tc", "team_lead", "compliance_officer", "vendor"])
+const SUPERADMIN_ONLY_ROLES = new Set<string>(["superadmin"])
+export function inviteRoleRefusal(input: { callerType: string; callerIsCommerceAdmin: boolean; callerIsPlatformSuperadmin: boolean; requestedRole: string }): string | null {
+  if (!input.callerIsCommerceAdmin) return "Forbidden: insufficient privileges to invite users"
+  if (!input.callerIsPlatformSuperadmin && SUPERADMIN_ONLY_ROLES.has(input.requestedRole)) return `Forbidden: cannot assign role '${input.requestedRole}'`
+  if (input.callerType === "team_lead" && !BROKERAGE_ASSIGNABLE_ROLES.has(input.requestedRole)) return `Forbidden: team leads cannot assign role '${input.requestedRole}'`
+  return null
+}
+
 export function roleRefusalReason(role: UserDomainRole | string): string | null {
   if ((ALL_SEATABLE_ROLES as readonly string[]).includes(role)) return null
   if (role === "superadmin" || role === "support") {

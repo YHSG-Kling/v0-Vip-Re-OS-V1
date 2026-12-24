@@ -78,6 +78,8 @@ export function AgentActionQueueCard() {
   const router = useRouter()
   const [items, setItems] = useState<AgentActionItem[] | null>(null)
   const [totalImpact, setTotalImpact] = useState(0)
+  // Items whose impact is not estimated (no commission recorded) — left out of the total, and said so beside it.
+  const [unestimated, setUnestimated] = useState(0)
   const [, startTransition] = useTransition()
   const [busyId, setBusyId] = useState<string | null>(null)
 
@@ -88,6 +90,7 @@ export function AgentActionQueueCard() {
         if (cancelled || !r.success) return
         setItems(r.queue?.items ?? [])
         setTotalImpact(r.queue?.totalImpactSum ?? 0)
+        setUnestimated(r.queue?.unestimatedCount ?? 0)
       })
       .catch(() => { if (!cancelled) setItems([]) })
     return () => { cancelled = true }
@@ -131,21 +134,30 @@ export function AgentActionQueueCard() {
   return (
     <Card className="border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-white">
       <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base flex items-center gap-2">
+        {/* Below sm the impact block sits on its own line under the title (wave 159 round QZ, lane FR-A — at 360/390 the title
+            and its "1 RANKED" pill wrapped beside it). */}
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle className="text-base flex flex-wrap items-center gap-2">
             <Sparkles className="h-4 w-4 text-indigo-600" />
-            Today's Action Queue
-            <span className="text-[10px] uppercase font-medium text-indigo-700 bg-indigo-100 px-1.5 py-0.5 rounded-full">
+            <span className="whitespace-nowrap">Today&apos;s Action Queue</span>
+            <span className="whitespace-nowrap text-xs uppercase font-medium text-indigo-700 bg-indigo-100 px-1.5 py-0.5 rounded-full">
               {items.length} ranked
             </span>
           </CardTitle>
-          {totalImpact > 0 && (
-            <div className="text-right">
-              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Pipeline impact</p>
-              <p className="text-sm font-bold tabular-nums text-indigo-900">
-                <TrendingUp className="h-3 w-3 inline mr-0.5" />
-                {formatUsd(totalImpact)}
-              </p>
+          {(totalImpact > 0 || unestimated > 0) && (
+            <div className="sm:text-right">
+              <p className="text-xs uppercase tracking-wide text-muted-foreground">Pipeline impact</p>
+              {totalImpact > 0 && (
+                <p className="text-sm font-bold tabular-nums text-indigo-900">
+                  <TrendingUp className="h-3 w-3 inline mr-0.5" />
+                  {formatUsd(totalImpact)}
+                </p>
+              )}
+              {unestimated > 0 && (
+                <p className="text-xs text-amber-700">
+                  {unestimated === 1 ? "1 item has" : `${unestimated} items have`} no impact estimate — no commission recorded
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -165,30 +177,37 @@ export function AgentActionQueueCard() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] font-bold text-indigo-900 tabular-nums">
+                      {/* THE RANK is the priority a person reads (wave 159 round QZ, lane SC1 — the review: "Priority: 66" in
+                          10 px metadata). The composer's 0–100 score (lib/agent-action-queue/composer.ts computePriority) ranks
+                          the list; printed bare it was a number with no scale. It stays in the tooltip, with its scale. */}
+                      <span className="text-xs font-bold text-indigo-900 tabular-nums" title={`Ranked by impact, urgency, confidence and effort — score ${item.priority} of 100`}>
                         #{idx + 1}
                       </span>
-                      <span className={cn("text-[10px] uppercase font-medium px-1.5 py-0.5 rounded-full flex items-center gap-0.5", meta.color)}>
+                      <span className={cn("text-xs uppercase font-medium px-1.5 py-0.5 rounded-full flex items-center gap-0.5", meta.color)}>
                         <SourceIcon className="h-2.5 w-2.5" />
                         {meta.label}
                       </span>
                       {item.impactDollars != null && item.impactDollars > 0 && (
-                        <span className="text-[10px] uppercase font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full">
+                        <span className="text-xs uppercase font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full">
                           {formatUsd(item.impactDollars)}
                         </span>
                       )}
-                      <span className="text-[10px] text-muted-foreground">
-                        priority {item.priority}
-                      </span>
+                      {/* Where the figure came from ("based on your 4 closed deals"), or "Impact not estimated — no
+                          commission recorded" — never a silent blank where money was expected. */}
+                      {item.impactNote && (
+                        <span className={cn("text-xs", item.impactDollars != null ? "text-muted-foreground" : "text-amber-700")}>
+                          {item.impactNote}
+                        </span>
+                      )}
                     </div>
                     <p className="text-sm font-medium leading-snug mt-1">{item.title}</p>
                     {item.contactName && (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         {item.contactName}
                       </p>
                     )}
                     {item.detail && item.detail !== item.title && (
-                      <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                      <p className="text-xs text-muted-foreground leading-snug mt-0.5">
                         {item.detail}
                       </p>
                     )}
@@ -198,7 +217,7 @@ export function AgentActionQueueCard() {
                 {/* Action row */}
                 {item.hasInlineDisposition ? (
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <Button size="sm" variant="outline" className="h-6 text-[11px] gap-1"
+                    <Button size="sm" variant="outline" className="min-h-touch text-xs gap-1"
                       disabled={busyId === item.id}
                       onClick={() => handleDisposition(item, "manual")}
                       title="I already handled this outside the system"
@@ -206,23 +225,24 @@ export function AgentActionQueueCard() {
                       {busyId === item.id ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <CheckSquare className="h-2.5 w-2.5" />}
                       Done manually
                     </Button>
-                    <Button size="sm" variant="default" className="h-6 text-[11px] gap-1"
+                    <Button size="sm" variant="default" className="min-h-touch text-xs gap-1"
                       disabled={busyId === item.id}
                       onClick={() => handleDisposition(item, "execute")}
                     >
                       <PlayCircle className="h-2.5 w-2.5" />
                       Do now
                     </Button>
-                    <Button size="sm" variant="secondary" className="h-6 text-[11px] gap-1 bg-violet-100 hover:bg-violet-200 text-violet-900"
+                    <Button size="sm" variant="secondary" className="min-h-touch text-xs gap-1 bg-violet-100 hover:bg-violet-200 text-violet-900"
                       disabled={busyId === item.id}
                       onClick={() => handleDisposition(item, "ai_delegate")}
                     >
                       <Sparkles className="h-2.5 w-2.5" />
                       Let AI do it
                     </Button>
-                    <Button size="sm" variant="ghost" className="h-6 text-[11px] gap-1 text-muted-foreground"
+                    <Button size="sm" variant="ghost" className="min-h-touch text-xs gap-1 text-muted-foreground"
                       disabled={busyId === item.id}
                       onClick={() => handleDisposition(item, "dismiss")}
+                      aria-label="Dismiss"
                     >
                       <X className="h-2.5 w-2.5" />
                     </Button>
@@ -231,7 +251,7 @@ export function AgentActionQueueCard() {
                   <div className="flex items-center justify-between gap-2">
                     <Link
                       href={item.resolveHref ?? "#"}
-                      className="text-[11px] text-indigo-700 hover:underline inline-flex items-center gap-1"
+                      className="min-h-touch text-xs text-indigo-700 hover:underline inline-flex items-center gap-1"
                     >
                       Open to resolve <ArrowRight className="h-3 w-3" />
                     </Link>

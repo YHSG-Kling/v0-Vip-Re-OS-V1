@@ -196,7 +196,7 @@ async function gatherCompetencyEvidence(
       sessions: drillN, avgScore: drillN ? drillSum / drillN : null,
       byScenario: [...byScenario.entries()].map(([key, e]) => ({ key, sessions: e.n, avgScore: e.sum / e.n })),
     },
-    coaching: { strengths, improvements },
+    coaching: { strengths, improvements, windowDays: COMPETENCY_OUTCOME_WINDOW_DAYS },
     outcomes: {
       closings: (closedRows ?? []).length, activeDeals: (activeRows ?? []).length,
       avgHealthScore: healths.length ? Math.round(healths.reduce((x, y) => x + y, 0) / healths.length) : null,

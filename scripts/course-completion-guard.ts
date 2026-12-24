@@ -239,7 +239,7 @@ function wiringLayer() {
   const submit = (act.match(/export async function submitModuleQuiz[\s\S]*?\n\}(?=\n|$)/) ?? [""])[0]
   const reader = (act.match(/export async function getModuleForLearner[\s\S]*?\n\}(?=\n|$)/) ?? [""])[0]
   check("submitModuleQuiz: session identity, the course scope gate, then THE recorder; certificate, competency edge and event only on completedNow",
-    /getAgentContext\(\)/.test(submit) && /moduleInLearnerScope\(svc, ctx, mod\)/.test(submit) && /recordCourseAttempt\(svc,/.test(submit) &&
+    /get(?:Staff)?AgentContext\(\)/.test(submit) && /moduleInLearnerScope\(svc, ctx, mod\)/.test(submit) && /recordCourseAttempt\(svc,/.test(submit) &&
       /if \(completedNow\) \{[\s\S]*deriveEducationCompletedEdge[\s\S]*agent_certifications[\s\S]*KernelEvent\.TRAINING_COURSE_COMPLETED/.test(submit) && !/gradeQuiz\(/.test(submit))
   check("the action never trusts a client score or pass: no `answers.passed` / `answers.score` read, and the event carries the SERVER grade",
     !/answers\.(passed|score)/.test(submit) && /score: grade\.score, passing_score: grade\.passingScore/.test(submit))

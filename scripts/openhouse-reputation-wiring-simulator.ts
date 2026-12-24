@@ -604,7 +604,12 @@ function staticLayer(): void {
     check("SURVIVOR-REFERRAL-WRITER", "the referral writers are still present and still validate",
       /export\s+async\s+function\s+createReferral\s*\(/.test(S.referralWriter) &&
       /export\s+async\s+function\s+updateReferralStatus\s*\(/.test(S.referralWriter) &&
-      /captureContact\s*\(/.test(functionBody(S.referralWriter, "createReferral")) &&
+      // PIN MOVED (wave 159 Dec 22, owner §5 — supersedes "owner 2026-12-21: the referred person lands as a LEAD"): createReferral
+      // runs THE one governed workflow (recordReferral), which lands a general referral as a lead (landReferredPerson) and a
+      // direct book-of-business referral as the agent's contact. The action itself never captures a contact or lands a lead.
+      /recordReferral\s*\(/.test(functionBody(S.referralWriter, "createReferral")) &&
+      !/captureContact\s*\(|landReferredPerson\s*\(/.test(functionBody(S.referralWriter, "createReferral")) &&
+      /landReferredPerson\s*\(/.test(functionBody(S.referralRecord, "runReferralIntake")) &&
       /isReferralStatus\s*\(/.test(functionBody(S.referralWriter, "updateReferralStatus")))
 
     // ── NOTHING THE DUPLICATES CARRIED WAS LOST ────────────────────────────
@@ -631,9 +636,11 @@ function staticLayer(): void {
 
     const create = functionBody(S.referralWriter, "createReferral")
     const insertRecord = functionBody(S.referralRecord, "insertReferralRecord")
-    check("MERGED-REFERRAL-REFERRER-COLUMNS", "the survivor (lib/referrals/referral-record.ts::insertReferralRecord) writes the three columns only the duplicate wrote, and createReferral routes its insert through it",
+    // PIN MOVED (wave 159 Dec 22): createReferral → recordReferral → runReferralIntake → insertReferralRecord (the one workflow).
+    const intake = functionBody(S.referralRecord, "runReferralIntake")
+    check("MERGED-REFERRAL-REFERRER-COLUMNS", "the survivor (lib/referrals/referral-record.ts::insertReferralRecord) writes the three columns only the duplicate wrote, and createReferral routes its insert through it (via recordReferral)",
       /referred_by:/.test(insertRecord) && /source_contact_name:/.test(insertRecord) && /commission_potential:/.test(insertRecord)
-      && /insertReferralRecord\s*\(/.test(create) && !/\.from\(\s*"referrals"\s*\)\s*\.insert\(/.test(create))
+      && /recordReferral\s*\(/.test(create) && /insertReferralRecord\s*\(/.test(intake) && !/\.from\(\s*"referrals"\s*\)\s*\.insert\(/.test(create) && !/\.from\(\s*"referrals"\s*\)\s*\.insert\(/.test(intake))
 
     // THE GRAPH LIVES WITH THE VOCABULARY IT IS WRITTEN IN (§6), and the won
     // terminal is DERIVED so inserting a stage cannot leave a stale literal.
@@ -654,8 +661,18 @@ function staticLayer(): void {
     // fails even if the word "tcpa" appears elsewhere in the function.
     check("TCPA-KERNEL-GATE", "the kernel drops the phone number when consent was not given",
       /phone:\s*tcpa_consent\s*&&/.test(insertPayload))
-    check("TCPA-KERNEL-PERSISTS", "the kernel records the consent decision itself",
-      /\btcpa_consent,/.test(insertPayload))
+    // RE-POINTED (wave 159, lane 159E1 — review R2D-01 family, reported by 159A0 + 159T). This pinned `tcpa_consent,` — the staff
+    // box written straight into the attendee's consent column, which IS the defect: every caller of this writer is a staff seat,
+    // so a ticked box is the staff member's ATTESTATION, not the visitor's consent. The RULE now held, stricter: the decision is
+    // still recorded — through the ONE seam (staffConsentAttestation) — and the consent column is written false, never the box.
+    // The defect's shape is the SHORTHAND property `tcpa_consent,` inside the insert object (line start, `{` or `,` before it) —
+    // never the box handed to the seam as an argument, `staffConsentAttestation(tcpa_consent, …)`, which is the fix.
+    const writesBoxAsConsent = (src: string) => /(^|[{,])\s*tcpa_consent\s*,/m.test(src)
+    check("TCPA-KERNEL-PERSISTS", "the kernel records the staff box as an attestation through the one seam, never as the visitor's consent",
+      /staffConsentAttestation\(\s*tcpa_consent\b/.test(insertPayload) && /tcpa_consent:\s*false\b/.test(insertPayload) && !writesBoxAsConsent(insertPayload))
+    // POSITIVE CONTROL: the finder still recognises the shape it was written for, and does not accuse the seam call.
+    check("TCPA-KERNEL-PERSISTS-CONTROL", "the shorthand finder catches the old insert shape and passes the seam call",
+      writesBoxAsConsent("insert({\n  phone: x,\n  tcpa_consent,\n  notes,\n})") && !writesBoxAsConsent("staffConsentAttestation(tcpa_consent, { userId })"))
     check("TCPA-KERNEL-DEFAULT-DENY", "consent defaults to withheld, never to granted",
       /tcpa_consent\s*=\s*false/.test(insertPayload))
 

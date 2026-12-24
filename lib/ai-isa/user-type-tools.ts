@@ -74,7 +74,7 @@ function buildGetMyVendorStatusTool(ctx: UserTypeSeatContext & { vendorId: strin
       // scripts/schema-snapshot.ts; `vendor_bookings` holds the dates already
       // booked, read by get_my_jobs_and_bookings). Exposed here, honestly labelled,
       // rather than as a second tool that would imply a calendar.
-      const { data: vendor, error: vErr } = await svc.from("vendors").select("id, name, category, status, rating, preferred, verified_at, estimated_turnaround_days").eq("id", ctx.vendorId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      const { data: vendor, error: vErr } = await svc.from("vendors").select("id, name, category, status, preferred, verified_at, estimated_turnaround_days").eq("id", ctx.vendorId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
       if (vErr) return { success: false, error: vErr.message }
       if (!vendor) return { success: false, error: "Your vendor account is not on this brokerage's bench" }
       const [a, i, p] = await Promise.all([
@@ -85,9 +85,12 @@ function buildGetMyVendorStatusTool(ctx: UserTypeSeatContext & { vendorId: strin
       ])
       const firstError = a.error ?? i.error ?? p.error
       if (firstError) return { success: false, error: firstError.message }
+      // TOMBSTONE: rating was vendors.rating; survivor lib/kernel/vendor-rating-governance.ts withReviewRatings (null = not yet rated).
+      const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+      const [rated] = await withReviewRatings(svc, ctx.brokerageId, [vendor])
       return {
         success: true,
-        vendor: { name: vendor.name, category: vendor.category, status: vendor.status, rating: vendor.rating, preferred: vendor.preferred, verifiedAt: vendor.verified_at },
+        vendor: { name: vendor.name, category: vendor.category, status: vendor.status, rating: rated.rating ?? "not yet rated", preferred: vendor.preferred, verifiedAt: vendor.verified_at },
         availability: {
           estimatedTurnaroundDays: (vendor as { estimated_turnaround_days?: number | null }).estimated_turnaround_days ?? null,
           note: "typical turnaround in days is the only availability the OS stores (set it with update_my_availability); booked dates are in get_my_jobs_and_bookings — no vendor calendar exists",
@@ -443,16 +446,20 @@ function buildSendTitleMessageToAgentTool(ctx: UserTypeSeatContext) {
 async function ledTeam(svc: Svc, ctx: UserTypeSeatContext): Promise<{ ok: true; teamId: string; agentIds: string[] } | { ok: false; error: string }> {
   // Survivor: lib/kernel/resolve-user-team.ts::resolveLedTeamId — anchored on
   // teams.team_lead_id = users.id (CLAUDE.md §4), deterministic, refusal visible.
-  const { resolveLedTeamId } = await import("@/lib/kernel/resolve-user-team")
+  const { resolveLedTeamId, resolveTeamAgentIds } = await import("@/lib/kernel/resolve-user-team")
   const led = await resolveLedTeamId(svc as never, ctx.userId)
   if (!led.ok) return { ok: false, error: led.error }
   if (!led.teamId) return { ok: false, error: "You do not lead a team on this brokerage" }
   const { data: team, error: tErr } = await svc.from("teams").select("id").eq("id", led.teamId).eq("brokerage_id", ctx.brokerageId).is("deleted_at", null).maybeSingle()
   if (tErr) return { ok: false, error: tErr.message }
   if (!team) return { ok: false, error: "The team you lead is not on this brokerage" }
-  const { data: members, error: mErr } = await svc.from("team_members").select("agent_id").eq("team_id", led.teamId).eq("brokerage_id", ctx.brokerageId).eq("is_active", true)
-  if (mErr) return { ok: false, error: mErr.message }
-  return { ok: true, teamId: led.teamId, agentIds: (members ?? []).map((m: { agent_id: string | null }) => m.agent_id).filter((x): x is string => !!x) }
+  // WHO IS ON THE TEAM is the ONE precedence rule (wave 159 round QZ, lane QM2 — QZ36: "stale … voice access is gone"). This read
+  // the ACTIVE roster rows alone, so an agent moved to another team by their own record (users.team_id) but with a roster row
+  // left on this one stayed on this lead's spoken board — their deals, their lead counts. resolveTeamAgentIds answers what
+  // public.resolve_team_id answers; a refused roster read is a refusal in words, never a partial board.
+  const roster = await resolveTeamAgentIds(svc as never, led.teamId)
+  if (roster.degraded.length) return { ok: false, error: "Your team's roster could not be read right now — try again in a moment." }
+  return { ok: true, teamId: led.teamId, agentIds: roster.agentIds }
 }
 
 function buildGetTeamBoardTool(ctx: UserTypeSeatContext) {

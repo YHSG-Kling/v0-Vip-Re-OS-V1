@@ -19,8 +19,6 @@ export async function loadQuarterlyReview(svc: Svc, brokerageId: string): Promis
   const now = new Date()
   const since = new Date(now.getTime() - 90 * 86_400_000)
   const sinceIso = since.toISOString()
-  const since14 = new Date(now.getTime() - 14 * 86_400_000).toISOString()
-  const since30 = new Date(now.getTime() - 30 * 86_400_000).toISOString()
 
   const [
     { data: brk },
@@ -58,9 +56,14 @@ export async function loadQuarterlyReview(svc: Svc, brokerageId: string): Promis
 
   const unusedRails: string[] = []
   if (!social) unusedRails.push("Social publishing isn't connected — the cadence engine is idle.")
-  if ((gifts ?? 0) === 0) unusedRails.push("No gifts ordered — the Gift Studio has your recent closings queued.")
-
   const closedRows = (closedTx ?? []) as Array<{ purchase_price: number | null }>
+  // Only a quarter WITH closings has closings queued for a gift (wave 159 round QZ, lane FR-A — the review, empty tenant: "No
+  // closings this quarter yet" beside "the Gift Studio has your recent closings queued").
+  if ((gifts ?? 0) === 0) {
+    unusedRails.push(closedRows.length > 0
+      ? `No gifts ordered — the Gift Studio has your ${closedRows.length === 1 ? "recent closing" : `${closedRows.length} recent closings`} queued.`
+      : "No closings yet — closing gifts start after your first closing.")
+  }
   const { count: locationCount } = await svc.from("locations")
     .select("id", { count: "exact", head: true }).eq("brokerage_id", brokerageId)
   const expansion = decideExpansionSuggestion({
@@ -142,39 +145,66 @@ export async function loadQuarterlyReview(svc: Svc, brokerageId: string): Promis
     teamworkLines,
   })
 
-  // ADOPTION PULSE — who needs a hand (per-agent, capped, thresholded).
+  // ADOPTION PULSE — who needs a hand (per-agent, capped, thresholded). Multi-agent accounts only.
   let pulse: PulseEntry[] = []
+  if (agents.length > 1) {
+    const r = await loadAdoptionPulse(svc, agents, now)
+    pulse = r.ok ? r.pulse : []
+  }
+
+  return { review, pulse }
+}
+
+/**
+ * THE ADOPTION PULSE for a given set of agents — who needs a hand this week, and why (overdue tasks, contacts untouched 30+
+ * days, no logged activity in 14 days, the morning briefing unread). Extracted from loadQuarterlyReview (wave 159 round QZ,
+ * lane FR-A) so the Command Center can ask it for a TEAM's or an OFFICE's own agents (the review: a team lead's board showed
+ * nothing about the team's agents while the owner's quarterly review named two of them). One loader, two front-ends: the QBR
+ * passes every active agent of the tenant; the Command Center passes the agents of the viewer's own list scope. The caller
+ * picks the agents (from the SESSION's scope); this only reads and ranks. A refused read is { ok: false } — never "no one".
+ */
+export async function loadAdoptionPulse(
+  svc: Svc,
+  agents: ReadonlyArray<{ id: string; user_id: string | null }>,
+  now: Date = new Date(),
+): Promise<{ ok: true; pulse: PulseEntry[] } | { ok: false; error: string }> {
+  if (agents.length === 0) return { ok: true, pulse: [] }
+  const since14 = new Date(now.getTime() - 14 * 86_400_000).toISOString()
+  const since30 = new Date(now.getTime() - 30 * 86_400_000).toISOString()
   try {
     const agentIds = agents.map((a) => a.id)
     const userIds = agents.map((a) => a.user_id).filter(Boolean) as string[]
-    if (agentIds.length > 1) {
-      const [{ data: overdue }, { data: stale }, { data: acts }, { data: briefs }, { data: names }] = await Promise.all([
-        svc.from("tasks").select("assigned_to_agent_id").in("assigned_to_agent_id", agentIds).neq("status", "completed").lt("due_date", now.toISOString()).limit(1000),
-        svc.from("contacts").select("agent_id").in("agent_id", agentIds).lt("last_contacted_at", since30).limit(1000),
-        svc.from("activities").select("agent_id").in("agent_id", agentIds).gte("created_at", since14).limit(1000),
-        svc.from("ai_daily_briefings").select("user_id").in("user_id", userIds).not("opened_at", "is", null).gte("briefing_date", since14.slice(0, 10)).limit(500),
-        svc.from("users").select("id, first_name, last_name").in("id", userIds),
-      ])
-      const countBy = (rows: any[] | null, key: string) => {
-        const m = new Map<string, number>()
-        for (const r of (rows ?? [])) { const k = r[key]; if (k) m.set(k, (m.get(k) ?? 0) + 1) }
-        return m
-      }
-      const overdueBy = countBy(overdue, "assigned_to_agent_id")
-      const staleBy = countBy(stale, "agent_id")
-      const actsBy = countBy(acts, "agent_id")
-      const briefedUsers = new Set(((briefs ?? []) as any[]).map((b) => b.user_id))
-      const nameByUser = new Map(((names ?? []) as any[]).map((u) => [u.id, [u.first_name, u.last_name].filter(Boolean).join(" ") || "Agent"]))
-      pulse = rankNeedsHelp(agents.map((a) => ({
+    const [overdue, stale, acts, briefs, names] = await Promise.all([
+      svc.from("tasks").select("assigned_to_agent_id").in("assigned_to_agent_id", agentIds).neq("status", "completed").lt("due_date", now.toISOString()).limit(1000),
+      svc.from("contacts").select("agent_id").in("agent_id", agentIds).lt("last_contacted_at", since30).limit(1000),
+      svc.from("activities").select("agent_id").in("agent_id", agentIds).gte("created_at", since14).limit(1000),
+      svc.from("ai_daily_briefings").select("user_id").in("user_id", userIds).not("opened_at", "is", null).gte("briefing_date", since14.slice(0, 10)).limit(500),
+      svc.from("users").select("id, first_name, last_name").in("id", userIds),
+    ])
+    const refused = [overdue, stale, acts, briefs, names].find((r) => r.error)
+    if (refused?.error) return { ok: false, error: refused.error.message }
+    const countBy = (rows: any[] | null, key: string) => {
+      const m = new Map<string, number>()
+      for (const r of (rows ?? [])) { const k = r[key]; if (k) m.set(k, (m.get(k) ?? 0) + 1) }
+      return m
+    }
+    const overdueBy = countBy(overdue.data, "assigned_to_agent_id")
+    const staleBy = countBy(stale.data, "agent_id")
+    const actsBy = countBy(acts.data, "agent_id")
+    const briefedUsers = new Set(((briefs.data ?? []) as any[]).map((b) => b.user_id))
+    const nameByUser = new Map(((names.data ?? []) as any[]).map((u) => [u.id, [u.first_name, u.last_name].filter(Boolean).join(" ") || "Agent"]))
+    return {
+      ok: true,
+      pulse: rankNeedsHelp(agents.map((a) => ({
         agentId: a.id,
         name: (a.user_id && nameByUser.get(a.user_id)) || "Agent",
         overdueTasks: overdueBy.get(a.id) ?? 0,
         staleContacts: staleBy.get(a.id) ?? 0,
         activities14d: actsBy.get(a.id) ?? 0,
         briefingOpened14d: a.user_id ? briefedUsers.has(a.user_id) : true,
-      })))
+      }))),
     }
-  } catch { /* pulse is best-effort — the QBR stands without it */ }
-
-  return { review, pulse }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
 }

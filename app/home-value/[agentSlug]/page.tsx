@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation"
+import type { Metadata } from "next"
 import { createServiceClient } from "@/lib/supabase/service"
 import { HomeValueClient } from "./home-value-client"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
@@ -60,6 +62,14 @@ async function loadAgentBranding(slug: string): Promise<AgentBrandData | null> {
   }
 }
 
+/** The agent's own tab (wave 159 round QZ, lane SC1d — tenantPageMetadata): the agent and their brokerage, never the platform. */
+export async function generateMetadata({ params }: { params: Promise<{ agentSlug: string }> }): Promise<Metadata> {
+  const { agentSlug } = await params
+  const branding = await loadAgentBranding(agentSlug)
+  if (!branding) return { ...tenantPageMetadata("Agent not found", null), robots: { index: false, follow: false } }
+  return tenantPageMetadata(`What's Your Home Worth? · ${branding.agentName}`, branding.brokerageName, `Get a free home value estimate from ${branding.agentName}.`)
+}
+
 export default async function HomeValuePage({
   params,
 }: {
@@ -69,5 +79,5 @@ export default async function HomeValuePage({
   const branding = await loadAgentBranding(agentSlug)
   if (!branding) notFound()
 
-  return <HomeValueClient branding={branding} />
+  return <HomeValueClient branding={{ ...branding, agentSlug }} />
 }

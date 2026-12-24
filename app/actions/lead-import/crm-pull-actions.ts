@@ -46,6 +46,7 @@ import {
 import { parseContactRecords, type CsvRowError } from "@/lib/platform/tenant-import-parser"
 import { importParsedContacts } from "@/lib/platform/tenant-import"
 import { gateStaffAction, auditStaffAction, type StaffGate } from "@/lib/platform/staff-action-gate"
+import { requireTenantSupportGrant } from "@/lib/auth/platform-guard"
 import { encryptSecret, decryptSecret } from "@/lib/security/secret-crypto"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
@@ -92,10 +93,16 @@ export async function setCrmImportCredentialAction(input: {
   apiKey: string
   apiUrl?: string
   locationId?: string
+  /** WAVE 159 QZ (lane QP, QZ06): every door here is called from the support view's import panel and runs under that view's
+   *  recorded grant (lib/auth/platform-guard.ts:requireTenantSupportGrant); saving a credential and committing an import are
+   *  writes, with step-up. */
+  grantId: string
 }): Promise<{ ok: boolean; error?: string }> {
   const gate = inboundImportGate(await gateStaffAction("tenants"))
   if (!gate.ok) return { ok: false, error: gate.error }
   if (!input.brokerageId) return { ok: false, error: "Target brokerage required" }
+  const access = await requireTenantSupportGrant(gate, { brokerageId: input.brokerageId, grantId: input.grantId, door: "crm_import.credential", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   if (!CRM_IMPORT_PROVIDERS.includes(input.provider)) return { ok: false, error: "Unknown provider" }
   const apiKey = input.apiKey?.trim()
   if (!apiKey || apiKey.length < 10) return { ok: false, error: "That doesn't look like a valid API key" }
@@ -178,6 +185,7 @@ export interface CrmImportPreview {
 export async function previewCrmImportAction(input: {
   brokerageId: string
   provider: CrmImportProvider
+  grantId: string
 }): Promise<CrmImportPreview> {
   const empty: Omit<CrmImportPreview, "ok" | "error"> = {
     provider: input.provider, pageRows: 0, importable: 0, wouldSkipDuplicates: 0, wouldInsert: 0,
@@ -186,6 +194,8 @@ export async function previewCrmImportAction(input: {
   const gate = inboundImportGate(await gateStaffAction("tenants"))
   if (!gate.ok) return { ok: false, error: gate.error, ...empty }
   if (!input.brokerageId) return { ok: false, error: "Target brokerage required", ...empty }
+  const access = await requireTenantSupportGrant(gate, { brokerageId: input.brokerageId, grantId: input.grantId, door: "crm_import.preview" })
+  if (!access.ok) return { ok: false, error: access.error, ...empty }
   if (!CRM_IMPORT_PROVIDERS.includes(input.provider)) return { ok: false, error: "Unknown provider", ...empty }
 
   const svc = createServiceClient()
@@ -273,11 +283,14 @@ export async function runCrmImportAction(input: {
   cursor?: string | null
   /** From previewCrmImportAction — binds this commit to the mapping that was previewed. */
   previewToken?: string | null
+  grantId: string
 }): Promise<CrmImportRunResult> {
   const zero = { created: 0, skippedDuplicates: 0, failed: 0, pagesPulled: 0, nextCursor: null, evidenceImportId: null }
   const gate = inboundImportGate(await gateStaffAction("tenants"))
   if (!gate.ok) return { ok: false, error: gate.error, ...zero }
   if (!input.brokerageId) return { ok: false, error: "Target brokerage required", ...zero }
+  const access = await requireTenantSupportGrant(gate, { brokerageId: input.brokerageId, grantId: input.grantId, door: "crm_import.run", write: true })
+  if (!access.ok) return { ok: false, error: access.error, ...zero }
   if (!CRM_IMPORT_PROVIDERS.includes(input.provider)) return { ok: false, error: "Unknown provider", ...zero }
   if (!input.previewToken) {
     return { ok: false, error: "Preview the import first — the commit is bound to the field mapping you reviewed.", ...zero }
@@ -439,9 +452,12 @@ export async function runCrmImportAction(input: {
 /** Which providers have a saved credential for this subscriber (for the panel). */
 export async function getCrmImportStatusAction(
   brokerageId: string,
-): Promise<{ ok: boolean; connected: string[] }> {
+  grantId: string,
+): Promise<{ ok: boolean; connected: string[]; error?: string }> {
   const gate = inboundImportGate(await gateStaffAction("tenants"))
   if (!gate.ok || !brokerageId) return { ok: false, connected: [] }
+  const access = await requireTenantSupportGrant(gate, { brokerageId, grantId, door: "crm_import.status" })
+  if (!access.ok) return { ok: false, connected: [], error: access.error }
   const svc = createServiceClient()
   const { data } = await svc.from("platform_credentials").select("platform")
     .eq("brokerage_id", brokerageId).in("platform", CRM_IMPORT_PROVIDERS as unknown as string[]).eq("is_active", true)

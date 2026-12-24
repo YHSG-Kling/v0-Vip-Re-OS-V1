@@ -11,6 +11,7 @@ import { DollarSign, Users, TrendingUp, Award, Target, AlertTriangle } from "luc
 import { TeamRevenueChart } from "./team-revenue-chart"
 import { FinancialCommandStrip, type FinancialPriority } from "@/app/dashboard/financials/components/os/financial-command-strip"
 import { FinancialActionStack, type FinancialAction } from "@/app/dashboard/financials/components/os/financial-action-stack"
+import { SettlementResponsibilityCard } from "@/app/dashboard/financials/components/settlement-responsibility-card"
 
 
 
@@ -23,6 +24,9 @@ import { ProviderConnectionCard } from "@/app/settings/accounting/provider-conne
 import { QbReconciliationCard } from "@/app/settings/accounting/qb-reconciliation-card"
 import { QbScopedExportButton } from "../components/qb-scoped-export-button"
 import { pushTeamPnlToQuickBooksAction } from "@/app/actions/accounting-sync"
+// Owner ruling 26 (2026-12-23): "team leads can export their teams' numbers only" — the server scopes each export to the deals
+// credited to a team the viewer leads (app/actions/financials.ts exportCommissionsCSV); the button only asks.
+import { ExportCSVButton } from "@/app/components/features/financial/ExportCSVButton"
 
 export const dynamic = "force-dynamic"
 
@@ -148,6 +152,10 @@ export default async function TeamFinancialsPage() {
     periodLabel: string
   }
   let teamPnlRollup: TeamPnlRollup | null = null
+  // THE TEAM'S MONTH (wave 159 QZ, lane FL): revenue and expenses from the team's OWN books for this month —
+  // lib/finance/team-pl-writer.ts readTeamMonthBooks, session tenant + the led team resolved above. Replaces the strip's
+  // `pendingCommissions: 0, expensesMTD: 0` literals and the "$0" revenue read from summary fields that do not exist.
+  let teamMonth: import("@/lib/finance/team-pl-writer").TeamMonthBooks | null = null
   if (teamId) {
     const svc = createServiceClient()
     teamBooks = await readScopedAccounting(svc, "team", teamId).catch(() => null)
@@ -224,6 +232,8 @@ export default async function TeamFinancialsPage() {
     // The rollup's own period key — the same monthLabel the writer stamps
     // (lib/finance/team-pl.ts:monthLabel), so reader and writer agree on which
     // row is "this month" by construction.
+    const { readTeamMonthBooks } = await import("@/lib/finance/team-pl-writer")
+    teamMonth = await readTeamMonthBooks(svcCap, { brokerageId, teamId })
     const { monthLabel } = await import("@/lib/finance/team-pl")
     const rollupPeriod = monthLabel(new Date())
     const [{ data: perfRow }, { data: earnRow }] = await Promise.all([
@@ -271,22 +281,41 @@ export default async function TeamFinancialsPage() {
     }
   }
 
-  // Load brokerage financial summary via kernel command
-  const brokerageFinancialResult = await loadBrokerageFinancialSummaryAction({
-    brokerageId,
-  })
+  // WAVE 159 (lane 159A1 — reach audit row 75 and §7.1 item 6). This page asked for the BROKERAGE's summary for every seat
+  // it admits, so a team lead's "Agents" card showed the whole tenant's head count under their team's name — and the summary
+  // door behind it answered any member with the brokerage's net. The summary is the books now (finance tier or compliance
+  // officer, scoped to the seat's offices — lib/kernel/financial.ts loadBrokerageFinancialSummary); only a books reader asks
+  // for it here. A team lead's count is THEIR team's roster (the same team id the gate above resolved), tenant-pinned.
+  const mayReadBrokerageBooks = isBrokerageBooksAdmin || isSuperadmin
+  const brokerageFinancialResult = mayReadBrokerageBooks
+    ? await loadBrokerageFinancialSummaryAction({ brokerageId })
+    : null
 
-  if (!brokerageFinancialResult.success) {
+  if (brokerageFinancialResult && !brokerageFinancialResult.success) {
     redirect("/dashboard")
   }
 
-  const brokageFinData = brokerageFinancialResult.data as any
+  let ledTeamAgentCount = 0
+  if (!mayReadBrokerageBooks && teamId) {
+    const { count: teamAgentCount, error: teamCountErr } = await createServiceClient()
+      .from("agents").select("id", { count: "exact", head: true }).eq("brokerage_id", brokerageId).eq("team_id", teamId)
+    if (teamCountErr) console.error("[team-financials] team roster count refused:", teamCountErr.message)
+    ledTeamAgentCount = teamCountErr ? 0 : teamAgentCount ?? 0
+  }
+
+  const brokageFinData = (brokerageFinancialResult?.data ?? null) as any
 
   // Extract data from kernel result
-  const mtdTotal = brokageFinData?.mtdTotal ?? 0
-  const ytdTotal = brokageFinData?.ytdTotal ?? 0
+  // The TEAM's revenue this month, from its own books (teamMonth above). `brokageFinData.mtdTotal` / `.ytdTotal` were read here,
+  // and loadBrokerageFinancialSummary returns neither (its fields are mtdGrossIncome / ytdGrossIncome, the BROKERAGE's), so every
+  // viewer read "$0". Unknown is null and prints "—": no team rollup row yet, a refused read, or no led team. No team-level YEAR
+  // summary is written (runTeamPnl writes the month), so the year is not stated rather than invented.
+  const teamMtdRevenue: number | null = teamMonth?.grossCommissionMtd ?? null
+  const teamExpensesMtd: number | null = teamMonth?.expensesMtd ?? null
+  const usdOrDash = (n: number | null) => (n == null ? "—" : `$${n.toLocaleString()}`)
+  const mtdTotal = teamMtdRevenue ?? 0
   const ytdTransactions = brokageFinData?.ytdTransactions ?? 0
-  const agentCount = brokageFinData?.agentCount ?? 0
+  const agentCount = brokageFinData?.agentCount ?? ledTeamAgentCount
   const leaderboard = brokageFinData?.leaderboard ?? { data: [] }
   const teamAgents = brokageFinData?.teamAgents ?? { data: [] }
   const agentEarningsData = brokageFinData?.agentEarningsData ?? { data: [] }
@@ -351,7 +380,7 @@ export default async function TeamFinancialsPage() {
       description: "Track pending and paid commissions",
       priority: "medium",
       type: "commission",
-      value: mtdTotal,
+      value: teamMtdRevenue ?? undefined,
       href: "/dashboard/financials/commissions",
     },
   ]
@@ -382,14 +411,26 @@ export default async function TeamFinancialsPage() {
       {/* Financial Command Strip */}
       <FinancialCommandStrip
         priority={teamFinancialPriority}
+        // The team's own month (readTeamMonthBooks). "Pending" is not stated: no team-scoped pending-commission figure exists
+        // to read — the brokerage view leaves it unstated too (brokerage/page.tsx, pendingCommissions: undefined), and the
+        // kernel commission queue's reach keys on user_type, so a lead whose seat is "agent" would get only their own rows.
+        // The strip prints "—" for an absent figure; the line below says why, never a "$0" nobody computed.
         periodSummary={{
-          mtdRevenue: mtdTotal,
-          ytdRevenue: ytdTotal,
-          pendingCommissions: 0,
-          expensesMTD: 0,
+          mtdRevenue: teamMtdRevenue ?? undefined,
+          ytdRevenue: undefined,
+          pendingCommissions: undefined,
+          expensesMTD: teamExpensesMtd ?? undefined,
         }}
         role="team_lead"
       />
+      <p className="text-xs text-muted-foreground" data-team-month-note>
+        {[
+          ...(teamMonth?.unread ?? []),
+          ...(!teamId ? ["These figures come from a team's own books, and you don't lead a team, so they show “—”."] : []),
+          ...(teamId && teamMonth && !teamMonth.unread.length && teamMtdRevenue == null ? ["This month's team revenue is summarized nightly and hasn't run yet, so it shows “—”."] : []),
+          "Pending commissions aren't totaled for a team here — open Team Commissions to see each one.",
+        ].join(" ")}
+      </p>
 
       {/* Section 1: Team KPI Row */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -401,7 +442,7 @@ export default async function TeamFinancialsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">${mtdTotal.toLocaleString()}</div>
+            <div className="text-2xl font-bold">{usdOrDash(teamMtdRevenue)}</div>
             <p className="text-xs text-muted-foreground">This month</p>
           </CardContent>
         </Card>
@@ -414,8 +455,8 @@ export default async function TeamFinancialsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-600">${ytdTotal.toLocaleString()}</div>
-            <p className="text-xs text-muted-foreground">Year to date</p>
+            <div className="text-2xl font-bold text-green-600">{usdOrDash(null)}</div>
+            <p className="text-xs text-muted-foreground">Year to date — no yearly team summary is computed yet</p>
           </CardContent>
         </Card>
 
@@ -549,6 +590,7 @@ export default async function TeamFinancialsPage() {
                   <th className="text-right py-3 px-2 font-medium">Transactions YTD</th>
                   <th className="text-center py-3 px-2 font-medium">Cap Status</th>
                   <th className="text-right py-3 px-2 font-medium">Points</th>
+                  {(ledTeamId || isBrokerageBooksAdmin) && <th className="text-right py-3 px-2 font-medium">Commissions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -593,6 +635,9 @@ export default async function TeamFinancialsPage() {
                         </Badge>
                       </td>
                       <td className="py-3 px-2 text-right">{agent.gamification_points || 0}</td>
+                      {(ledTeamId || isBrokerageBooksAdmin) && (
+                        <td className="py-3 px-2 text-right"><ExportCSVButton agentId={agent.id} type="commissions" variant="ghost" /></td>
+                      )}
                     </tr>
                   )
                 })}
@@ -818,6 +863,8 @@ export default async function TeamFinancialsPage() {
       )}
 
       {/* Section 8: Financial Action Stack */}
+      {/* WAVE 157 (lane 157F, D15): what is owed, who must pay, the status — scoped to this viewer by the server action. */}
+      <SettlementResponsibilityCard title="Your team's commission payments" />
       <FinancialActionStack actions={teamFinancialActions} />
     </div>
   )

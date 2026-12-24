@@ -1249,3 +1249,32 @@ export function assessPhoneTestReadiness(state: A2pState, numbers: ReadonlyArray
   const blocked = lanes.filter((l) => !l.registered)
   return { ready: blocked.length === 0, lanes, reason: blocked.length ? `Registration not complete — ${blocked.map((l) => `${l.lane}: ${l.statusLine}`).join(" · ")}` : null }
 }
+
+/**
+ * Wave 159 · round QZ · lane TW — THE ONE TEXTING-REGISTRATION VOCABULARY a person sees for a sending account (owner, Dec 22:
+ * "distinguish registered, approved, pending, rejected; no send before approval"). Four words, derived ONLY from the carrier's
+ * own statuses — never written by our code:
+ *   approved   the carrier cleared it (10DLC campaign VERIFIED/APPROVED; toll-free TWILIO_APPROVED) — the ONLY state that texts;
+ *   registered filed with the carrier and under review (a campaign / verification exists, IN_PROGRESS, PENDING, IN_REVIEW …);
+ *   pending    nothing filed yet, or not known;
+ *   rejected   the carrier refused or suspended it (FAILED, SUSPENDED, REJECTED, TWILIO_REJECTED).
+ * Twilio's Usa2p statuses (twilio.com/docs/messaging/api/usapptoperson-resource): PENDING, IN_PROGRESS, FAILED, VERIFIED, and
+ * SUSPENDED in rare cases.
+ */
+export type TelephoneRegistrationStatus = "approved" | "registered" | "pending" | "rejected"
+
+/** PURE: a 10DLC campaign status (Twilio's word) → the vocabulary. `filed` says whether a campaign exists at all. */
+export function registrationFromCampaignStatus(status: string | null | undefined, filed: boolean): TelephoneRegistrationStatus {
+  const st = String(status ?? "").trim().toUpperCase()
+  if (st === "VERIFIED" || st === "APPROVED" || st === "TWILIO_APPROVED") return "approved"
+  if (st === "FAILED" || st === "SUSPENDED" || st === "REJECTED" || st === "TWILIO_REJECTED") return "rejected"
+  return filed ? "registered" : "pending"
+}
+
+/** PURE: the registration that governs texting FROM one number held by the brokerage's account (its 'twilio_a2p' state):
+ *  a toll-free number by its toll-free verification, every other number by the 10DLC campaign. */
+export function registrationOfNumber(state: A2pState, phone: string): TelephoneRegistrationStatus {
+  if (isTollFreeNumber(phone)) return registrationFromCampaignStatus(state.tollfree_status, !!state.tollfree_verification_sid)
+  if (a2pCampaignApproved(state)) return "approved"
+  return registrationFromCampaignStatus(state.campaign_status, !!state.campaign_sid)
+}

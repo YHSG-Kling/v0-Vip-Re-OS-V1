@@ -139,6 +139,7 @@ const CLEAN_ACCESS: VendorContactAccessFacts = {
   vendorAccessLevel: "transaction_only",
   vendorBrokerageId: "b-1",
   contactBrokerageId: "b-1",
+  seatBrokerageId: "b-1",
   assignments: [{ scope: "pii_basic", status: "active", expires_at: null }],
 }
 
@@ -169,8 +170,10 @@ function layerRulingA() {
     !a4b.ok && a4b.reason === "no_door")
 
   // A5 — the paid door, and the tenant boundary on it.
+  // The paid level opens door 2 only on the gated writer's record (R2E-01, wave 159): this fixture is a GRANTED paid vendor.
+  // The claimed-but-unrecorded paid level is held closed by scripts/wave159-a1-guard.ts T66, driven on the real doors.
   const paidNoAssignment: VendorContactAccessFacts = {
-    ...CLEAN_ACCESS, assignments: [], vendorAccessLevel: PAID_CONTACT_ACCESS_LEVEL,
+    ...CLEAN_ACCESS, assignments: [], vendorAccessLevel: PAID_CONTACT_ACCESS_LEVEL, paidAccessEvidenced: true,
   }
   const a5 = vendorContactAccessVerdict(paidNoAssignment, NOW)
   check("A5 PAID access opens the door with NO assignment at all",
@@ -181,6 +184,18 @@ function layerRulingA() {
   const a7 = vendorContactAccessVerdict({ ...paidNoAssignment, vendorBrokerageId: null }, NOW)
   check("A7 a vendor anchored to NO tenant cannot open a brokerage-wide door",
     !a7.ok && a7.reason === "no_door")
+
+  // A7b / A7c — THE SEAT'S TENANT (wave 159 round QZ, lane SQ-R2 integration). One vendor row can carry seats in two
+  // tenants; an assignment or a paid level never lets a seat read a contact outside its OWN tenant. A1 and A5 above are the
+  // positive controls (same fact bag, seat in the contact's tenant).
+  const a7b = vendorContactAccessVerdict({ ...CLEAN_ACCESS, seatBrokerageId: "b-OTHER" }, NOW)
+  check("A7b an ACTIVE assignment does NOT let a seat in ANOTHER tenant read the contact",
+    !a7b.ok && a7b.reason === "no_door")
+  const a7c = vendorContactAccessVerdict({ ...paidNoAssignment, seatBrokerageId: "b-OTHER" }, NOW)
+  check("A7c a GRANTED paid level does NOT let a seat in ANOTHER tenant read the bench",
+    !a7c.ok && a7c.reason === "no_door")
+  const a7d = vendorContactAccessVerdict({ ...CLEAN_ACCESS, seatBrokerageId: null }, NOW)
+  check("A7d a seat with NO tenant opens nothing (fail closed)", !a7d.ok && a7d.reason === "no_door")
 
   // A8 — neither door.
   const a8 = vendorContactAccessVerdict({ ...CLEAN_ACCESS, assignments: [] }, NOW)

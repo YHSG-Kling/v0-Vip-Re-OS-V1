@@ -247,14 +247,23 @@ export function buildWeeklyExecPlan(inputs: ExecPlanInputs, opts?: { weekLabel?:
   }
 
   // 3) APPROVAL BACKLOG — value stuck at the gate. Low-effort, high-urgency when SLA-breached (a strong one-ask).
-  const worstBacklog = [...inputs.managerBacklog].filter((b) => b.breached > 0).sort((a, b) => b.breached - a.breached)[0]
+  // EVERY manager's breached approvals, not only the worst one's (wave 159 round QZ, lane FR-A — the review: the standup said
+  // "Clear Ads Manager's 1 overdue approval" while the Campaign Orchestrator's newsletter was breached too). The move stays owned
+  // by the manager with the most; its title names each manager and its count when more than one is breached.
+  const breachedBacklogs = [...inputs.managerBacklog].filter((b) => b.breached > 0).sort((a, b) => b.breached - a.breached)
+  const worstBacklog = breachedBacklogs[0]
   if (worstBacklog) {
-    const label = MANAGERS[worstBacklog.manager]?.label ?? worstBacklog.manager
+    const labelOf = (m: ManagerKey) => MANAGERS[m]?.label ?? m
+    const label = labelOf(worstBacklog.manager)
+    const breached = breachedBacklogs.reduce((n, b) => n + b.breached, 0)
+    const pending = breachedBacklogs.reduce((n, b) => n + b.pending, 0)
     signals.push({
       kind: "approval_backlog",
       manager: worstBacklog.manager,
-      title: `Clear ${label}'s ${worstBacklog.breached} overdue approval${worstBacklog.breached === 1 ? "" : "s"}`,
-      why: `${worstBacklog.breached} proposal${worstBacklog.breached === 1 ? " has" : "s have"} breached SLA (of ${worstBacklog.pending} pending). Each is a ready deliverable the team is waiting on — a few clicks releases them.`,
+      title: breachedBacklogs.length === 1
+        ? `Clear ${label}'s ${worstBacklog.breached} overdue approval${worstBacklog.breached === 1 ? "" : "s"}`
+        : `Clear ${breached} overdue approvals — ${breachedBacklogs.map((b) => `${labelOf(b.manager)} ${b.breached}`).join(", ")}`,
+      why: `${breached} proposal${breached === 1 ? " has" : "s have"} breached SLA (of ${pending} pending). Each is a ready deliverable the team is waiting on — a few clicks releases them.`,
       estimatedImpactCents: null,
       urgency: 90, confidence: 95, effortHours: 0.2, needsHuman: true, ctaHref: CC_HREF,
     })

@@ -3,18 +3,28 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
 import type { Metadata } from "next"
 import Image from "next/image"
-import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Bed, Bath, Square, Calendar, MapPin, Phone, Mail } from "lucide-react"
-import { PublicShowingForm } from "./public-showing-form"
+import { PublicShowingForm, ScheduleShowingAnchor } from "./public-showing-form"
 import { OutsideAgentShowingForm } from "./outside-agent-showing-form"
 import { PublicInfoForm } from "./public-info-form"
 import { LandingVideo } from "@/app/components/public-site/LandingVideo"
+import { SurfaceState } from "@/app/components/shared/role-gate-notice"
+// MERGED FROM the retired /listing/[slug] page (wave 159 round QZ, lane SC3c).
+import Link from "next/link"
+import { getLandingPageBySlug, getNeighborhoodData, getSimilarListings, incrementLandingPageViews, logLandingSession } from "@/app/actions/listing-landing"
+import { NeighborhoodWidget } from "@/app/components/listing-landing/NeighborhoodWidget"
+import { PropertyPaymentCard } from "@/app/components/listing-landing/PropertyPaymentCard"
+import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
+import { buildRealEstateListingJsonLd, buildBreadcrumbJsonLd, serializeJsonLd } from "@/lib/geo/video-landing"
+import { siteUrl } from "@/lib/platform/site-url"
+import { loadProductBrand, tenantPageMetadata } from "@/lib/platform/product-brand"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface ListingPageProps {
   params: Promise<{ listingId: string }>
+  searchParams?: Promise<{ utm_source?: string; utm_medium?: string; utm_campaign?: string; qr_source?: string; lp?: string }>
 }
 
 // ─── Coming Soon address rule (wave 145, lane 145Z — owner ruling 1; lane 145B Outside-lane 10) ──────────────────────
@@ -54,13 +64,45 @@ async function publicAddressDisplay(listing: { id?: string | null; brokerage_id?
  *  list is gone; both reads below still pair it with `deleted_at IS NULL` (an archived listing is never public). */
 const PUBLIC_LISTING_STATUSES = publiclyVisibleListingStatuses()
 
+/** A read that failed, as opposed to one that found nothing. 22P02 is the address not being a listing id at all. */
+function listingReadFailed(error: { code?: string; message: string } | null): boolean {
+  return !!error && error.code !== "22P02"
+}
+
+/** A published landing page with NO listing behind it (the retired page's standalone case), under its own page id. */
+async function standaloneLandingPage(service: ReturnType<typeof createServiceClient>, id: string) {
+  const { data, error } = await service
+    .from("listing_landing_pages")
+    .select("id, brokerage_id, content, view_count")
+    .eq("id", id)
+    .eq("status", "published")
+    .is("listing_id", null)
+    .maybeSingle()
+  if (error && error.code !== "22P02") console.error("[listings/public] landing page read refused:", error.message)
+  const page = data as { id: string; brokerage_id: string | null; view_count: number | null; content: { headline?: string; subheadline?: string; body?: string } | null } | null
+  return page?.content?.headline ? page : null
+}
+
+/** The tenant's own name for the tab and share tags — read by the row's brokerage, only after that row passed the public
+ *  gate. A draft, archived or absent listing never reaches this, so it names no tenant. Never a request header. */
+async function publicTenantName(service: ReturnType<typeof createServiceClient>, brokerageId: string | null): Promise<string | null> {
+  if (!brokerageId) return null
+  const { data, error } = await service.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+  if (error) console.error("[listings/public] brokerage name read refused:", error.message)
+  return (data as { name: string | null } | null)?.name ?? null
+}
+
+// The tab's shape is the ONE tenant vocabulary (tenantPageMetadata, lib/platform/product-brand.ts).
+/** A tab with no listing to name: no tenant, and its own description so the platform's is not inherited. */
+const unnamed = (words: string): Metadata => ({ ...tenantPageMetadata(words, null, "This listing is not available."), robots: { index: false } })
+
 // ─── Metadata ────────────────────────────────────────────────────────────────
 
 export async function generateMetadata({ params }: ListingPageProps): Promise<Metadata> {
   const { listingId } = await params
   const service = createServiceClient()
 
-  const { data: listing } = await service
+  const { data: listing, error: listingError } = await service
     .from("listings")
     .select("id, brokerage_id, status, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, description:public_remarks")
     .eq("id", listingId)
@@ -68,8 +110,16 @@ export async function generateMetadata({ params }: ListingPageProps): Promise<Me
     .is("deleted_at", null)
     .maybeSingle()
 
+  if (listingReadFailed(listingError)) {
+    return unnamed("Listing temporarily unavailable")
+  }
   if (!listing) {
-    return { title: "Listing Not Found" }
+    const alone = await standaloneLandingPage(service, listingId)
+    if (!alone) return unnamed("Listing Not Found")
+    const about = (alone.content!.subheadline ?? alone.content!.body ?? "Real estate listing").slice(0, 160)
+    const tab = tenantPageMetadata(alone.content!.headline, await publicTenantName(service, alone.brokerage_id), about)
+    const words = tab.title.absolute
+    return { ...tab, openGraph: { title: words, description: about, type: "website" }, twitter: { card: "summary", title: words, description: about } }
   }
 
   const price = listing.list_price
@@ -77,26 +127,49 @@ export async function generateMetadata({ params }: ListingPageProps): Promise<Me
     : "Price on Request"
 
   const shown = await publicAddressDisplay(listing as any)
-  const title = `${shown.titleLine} — ${price}`
+  const tenant = await publicTenantName(service, listing.brokerage_id)
   const description =
     shown.description ||
     `${listing.bedrooms ?? "?"} bed, ${listing.bathrooms ?? "?"} bath home in ${listing.city}, ${listing.state}. ${price}.`
 
+  // The share image: the first APPROVED photo only, the rule the page itself prints by.
+  const { data: media, error: mediaError } = await service
+    .from("listing_media")
+    .select("file_url, is_approved, approval_required")
+    .eq("listing_id", listing.id)
+    .eq("brokerage_id", listing.brokerage_id)
+    .eq("media_type", "photo")
+    .order("sort_order", { ascending: true })
+  if (mediaError) console.error("[listings/public] share image read refused:", mediaError.message)
+  const image = (media ?? []).find((m) => m.file_url && (m.is_approved === true || m.approval_required === false))?.file_url ?? null
+
+  const tab = tenantPageMetadata(`${shown.titleLine} — ${price}`, tenant, description.slice(0, 160))
+  const title = tab.title.absolute
+
   return {
-    title,
-    description: description.slice(0, 160),
+    ...tab,
+    alternates: { canonical: `${siteUrl()}/listings/${listing.id}` },
     openGraph: {
       title,
       description: description.slice(0, 160),
       type: "website",
+      ...(tenant ? { siteName: tenant } : {}),
+      images: image ? [{ url: image, width: 1200, height: 630, alt: title }] : [],
+    },
+    twitter: {
+      card: image ? ("summary_large_image" as const) : ("summary" as const),
+      title,
+      description: description.slice(0, 160),
+      images: image ? [image] : [],
     },
   }
 }
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-export default async function PublicListingPage({ params }: ListingPageProps) {
+export default async function PublicListingPage({ params, searchParams }: ListingPageProps) {
   const { listingId } = await params
+  const search = (await searchParams) ?? {}
   // THE PUBLIC READ (wave 146, lane 146H — ruling 18 "validate each on its real surface"). This page is
   // the ANONYMOUS visitor's listing page: the QR "View the listing" / "Book a time" targets
   // (lib/marketing/qr-contract.ts listing_detail → /listings/<id>) and the public agent profile's listing
@@ -117,17 +190,60 @@ export default async function PublicListingPage({ params }: ListingPageProps) {
   const { data: listing, error: listingError } = await service
     .from("listings")
     .select(
-      "id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, description:public_remarks, property_type, year_built, mls_number, status, agent_id, brokerage_id, created_at"
+      "id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, description:public_remarks, property_type, year_built, mls_number, status, agent_id, brokerage_id, created_at, go_live_date"
     )
     .eq("id", listingId)
     .in("status", PUBLIC_LISTING_STATUSES)
     .is("deleted_at", null)
     .maybeSingle()
 
-  if (listingError) console.error("[listings/public] listing read refused:", listingError.message)
-  if (listingError || !listing) {
-    notFound()
+  // NOT FOUND ONLY WHEN THE ROW IS CONFIRMED ABSENT (wave 159 round QZ, lane SC3b): a refused read was a 404, which told
+  // the person holding a printed QR code the home no longer exists. It now says try again, and prints nothing of the row.
+  if (listingReadFailed(listingError)) {
+    console.error("[listings/public] listing read refused:", listingError!.message)
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-white p-6">
+        <SurfaceState kind="error" title="This listing could not be loaded" detail="The problem is on our side. Please try again in a moment."
+          next={{ label: "Try again", href: `/listings/${encodeURIComponent(listingId)}` }} />
+      </main>
+    )
   }
+  if (!listing) {
+    const alone = await standaloneLandingPage(service, listingId)
+    if (!alone) notFound()
+    void incrementLandingPageViews(alone.id, alone.view_count ?? 0)
+    return (
+      <main className="min-h-screen bg-white px-4 py-16">
+        <Card className="max-w-3xl mx-auto">
+          <CardContent className="space-y-4 pt-6">
+            <h1 className="text-3xl font-bold text-gray-900">{alone.content!.headline}</h1>
+            {alone.content!.subheadline && <p className="text-lg text-gray-600">{alone.content!.subheadline}</p>}
+            {alone.content!.body && <p className="text-gray-700 whitespace-pre-wrap leading-relaxed">{alone.content!.body}</p>}
+          </CardContent>
+        </Card>
+      </main>
+    )
+  }
+
+  // ── WHAT THE RETIRED /listing/[slug] PAGE CARRIED ──────────────────────────
+  // Every read below is behind the row gate above. The extras run for an ACTIVE listing only (the retired page served no
+  // other status), so nothing about a Coming Soon address can leave through them.
+  const isActive = listing.status === "active"
+  const sessionToken = crypto.randomUUID()
+  // The same analytics writer (smart_landing_sessions + listing_page_analytics); fire-and-forget.
+  void logLandingSession({ listingId: listing.id, utmSource: search.utm_source, utmMedium: search.utm_medium, utmCampaign: search.utm_campaign, qrSource: search.qr_source, sessionToken })
+  // The generated landing page the visitor came by (?lp=<slug>, set by the /listing/<slug> redirect): published, and of
+  // THIS listing and brokerage. Never for Coming Soon — its words were not held to the address rule.
+  const landing = search.lp && listing.status !== "coming_soon" ? await getLandingPageBySlug(search.lp).catch(() => null) : null
+  const generated = landing && landing.listing_id === listing.id && landing.brokerage_id === listing.brokerage_id ? landing.content : null
+  if (generated) void incrementLandingPageViews(landing!.id, landing!.view_count)
+  const [neighborhood, similarListings] = isActive && listing.brokerage_id
+    ? await Promise.all([
+        getNeighborhoodData(listing.id),
+        getSimilarListings(listing.id),
+      ])
+    : [null, []]
+  const daysOnMarket = isActive ? computeDaysOnMarket(listing.go_live_date ?? null) : null
 
   // Fetch media, agent info, and brokerage in parallel
   const [mediaResult, agentInfo, brokerageResult] = await Promise.all([
@@ -214,8 +330,29 @@ export default async function PublicListingPage({ params }: ListingPageProps) {
       ? "bg-gray-100 text-gray-800 border-gray-200"
       : "bg-blue-100 text-blue-800 border-blue-200"
 
+  // GEO — schema.org listing + breadcrumb. The street is named only when the address rule printed it.
+  const pageUrl = `${siteUrl()}/listings/${listing.id}`
+  const listingJsonLd = buildRealEstateListingJsonLd({
+    name: shown.heading || "Listing",
+    description: (shown.description ?? "").slice(0, 300) || `${shown.heading} for sale`,
+    url: pageUrl,
+    imageUrl: heroPhoto?.file_url ?? null,
+    streetAddress: shown.heading === listing.address ? listing.address : null,
+    city: listing.city,
+    state: listing.state,
+    price: listing.list_price,
+    bedrooms: listing.bedrooms,
+    bathrooms: listing.bathrooms,
+  })
+  const breadcrumbJsonLd = buildBreadcrumbJsonLd({
+    siteName: (await loadProductBrand(service)).name, siteUrl: siteUrl(),
+    agentName, pageName: shown.heading || "Listing", pageUrl,
+  })
+
   return (
     <div className="min-h-screen bg-white">
+      {listingJsonLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(listingJsonLd) }} />}
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbJsonLd) }} />
       {/* Minimal nav bar */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-gray-200 shadow-sm">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
@@ -225,11 +362,7 @@ export default async function PublicListingPage({ params }: ListingPageProps) {
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <a href={`#schedule`}>
-              <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white text-xs px-3">
-                Schedule Showing
-              </Button>
-            </a>
+            <ScheduleShowingAnchor listingId={listing.id} sessionToken={sessionToken} />
           </div>
         </div>
       </header>
@@ -286,13 +419,19 @@ export default async function PublicListingPage({ params }: ListingPageProps) {
         </div>
       </div>
 
-      {/* Photo strip (remaining photos) */}
+      {/* Photo strip: every approved photo after the hero, each opening full size.
+          TOMBSTONE (wave 159 round QZ, lane SC3c): app/components/listing-landing/ListingHero.tsx deleted — this page's
+          hero, this strip and the video block below are its survivor; its CTA tracking is ScheduleShowingAnchor. */}
       {photos.length > 1 && (
         <div className="max-w-6xl mx-auto px-4 sm:px-6 mt-4">
           <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
-            {photos.slice(1, 8).map((photo) => (
-              <div
+            {photos.slice(1).map((photo, i) => (
+              <a
                 key={photo.id}
+                href={photo.file_url || photo.thumbnail_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Open photo ${i + 2} of ${photos.length}`}
                 className="relative flex-shrink-0 w-28 h-20 sm:w-36 sm:h-24 rounded-lg overflow-hidden bg-gray-100"
               >
                 <Image
@@ -302,13 +441,8 @@ export default async function PublicListingPage({ params }: ListingPageProps) {
                   className="object-cover"
                   sizes="144px"
                 />
-              </div>
+              </a>
             ))}
-            {photos.length > 8 && (
-              <div className="flex-shrink-0 w-28 h-20 sm:w-36 sm:h-24 rounded-lg bg-gray-100 flex items-center justify-center text-xs text-gray-500 font-medium">
-                +{photos.length - 8} more
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -423,6 +557,12 @@ export default async function PublicListingPage({ params }: ListingPageProps) {
                   <span className="font-medium text-gray-900">{listing.year_built}</span>
                 </div>
               )}
+              {daysOnMarket !== null && (
+                <div className="flex justify-between border-b border-gray-100 py-2">
+                  <span className="text-gray-500">Days on Market</span>
+                  <span className="font-medium text-gray-900">{daysOnMarket}</span>
+                </div>
+              )}
               {listing.mls_number && (
                 <div className="flex justify-between border-b border-gray-100 py-2">
                   <span className="text-gray-500">MLS#</span>
@@ -431,6 +571,39 @@ export default async function PublicListingPage({ params }: ListingPageProps) {
               )}
             </div>
           </section>
+
+          {/* The published landing page's own words (listing_landing_pages). */}
+          {generated?.headline && (
+            <section data-landing-content="">
+              <h2 className="text-2xl font-bold text-gray-900 mb-2">{generated.headline}</h2>
+              {generated.subheadline && <p className="text-lg text-gray-600 mb-2">{generated.subheadline}</p>}
+              {generated.body && <p className="text-gray-700 leading-relaxed whitespace-pre-wrap">{generated.body}</p>}
+            </section>
+          )}
+
+          {/* Payment from this home's own tax bill + HOA; runs only on click. */}
+          {isActive && <PropertyPaymentCard listingSlug={listing.id} />}
+
+          {neighborhood && <NeighborhoodWidget data={neighborhood} />}
+
+          {similarListings.length > 0 && (
+            <section data-similar-listings="">
+              <h2 className="text-lg font-semibold text-gray-900 mb-3">Similar Listings Nearby</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {similarListings.map((similar) => (
+                  <Link key={similar.id} href={`/listings/${similar.id}`} className="block rounded-lg border border-gray-200 overflow-hidden hover:shadow-md transition-shadow">
+                    <div className="relative aspect-[4/3] bg-gray-100">
+                      {similar.photo_url && <Image src={similar.photo_url} alt={similar.address ?? "Listing"} fill className="object-cover" sizes="(min-width: 640px) 200px, 100vw" />}
+                    </div>
+                    <div className="p-3">
+                      <p className="font-semibold text-gray-900">{similar.list_price ? `$${Number(similar.list_price).toLocaleString()}` : "Price on Request"}</p>
+                      <p className="text-sm text-gray-500 truncate">{similar.address}</p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Request More Info form */}
           <section id="info">
@@ -504,7 +677,7 @@ export default async function PublicListingPage({ params }: ListingPageProps) {
               <p className="text-xs text-blue-700 mb-4">
                 Request a private tour of this property.
               </p>
-              <PublicShowingForm listingId={listingId} />
+              <PublicShowingForm listingId={listingId} sessionToken={sessionToken} />
             </CardContent>
           </Card>
 

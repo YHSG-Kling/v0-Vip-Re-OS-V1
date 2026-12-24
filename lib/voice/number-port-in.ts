@@ -312,7 +312,7 @@ async function portCreds(svc: any, brokerageId: string, deps?: PortInDeps) {
 /** Portability for each number — READ only (nothing filed). */
 export async function checkNumbersPortable(svc: any, brokerageId: string, phoneNumbers: string[], deps?: PortInDeps): Promise<{ ok: true; verdicts: PortabilityVerdict[] } | { ok: false; error: string }> {
   const creds = await portCreds(svc, brokerageId, deps)
-  if (!creds) return { ok: false, error: "Telephony isn't connected yet — portability can't be checked (nothing was filed)." }
+  if (!creds) return { ok: false, error: "The telephone line isn't connected yet — portability can't be checked (nothing was filed)." }
   const adapter = deps?.adapter ?? (await import("@/lib/providers/twilio/client"))
   const verdicts: PortabilityVerdict[] = []
   for (const raw of phoneNumbers.slice(0, PORT_MAX_NUMBERS_PER_REQUEST)) {
@@ -350,7 +350,7 @@ export async function submitPortIn(
   if (!verdict.allowed) return { ok: false, error: verdict.reason ?? "Your plan's active-number limit has been reached — nothing was filed" }
 
   const creds = await portCreds(svc, brokerageId, deps)
-  if (!creds) return { ok: false, error: "Telephony isn't connected yet, so a port can't be filed — nothing was filed." }
+  if (!creds) return { ok: false, error: "The telephone line isn't connected yet, so a port can't be filed — nothing was filed." }
 
   const pre = validatePortInInput(input, { today: now })
   if (!pre.ok) return { ok: false, error: "The port request is incomplete", missing: pre.missing }
@@ -426,7 +426,7 @@ export async function pollPortIns(svc: any, brokerageId: string, deps?: PortInDe
   const open = cur.records.filter(portInNeedsPolling)
   if (!open.length) { out.records = cur.records; return out }
   const creds = await portCreds(svc, brokerageId, deps)
-  if (!creds) { out.errors.push("telephony not connected — port status not polled"); out.records = cur.records; return out }
+  if (!creds) { out.errors.push("telephone line not connected — port status not polled"); out.records = cur.records; return out }
   const adapter = deps?.adapter ?? (await import("@/lib/providers/twilio/client"))
   const attach = deps?.attach ?? (await import("@/lib/voice/number-provisioning")).attachOwnedNumber
   const now = (deps?.now ?? new Date()).toISOString()

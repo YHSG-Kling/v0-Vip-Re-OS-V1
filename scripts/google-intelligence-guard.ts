@@ -37,7 +37,15 @@ const section = (t: string) => console.log(`\n[${t}]`)
 const quiet = async <T,>(fn: () => Promise<T>): Promise<T> => { const w = console.warn, e = console.error, l = console.log; console.warn = () => {}; console.error = () => {}; console.log = () => {}; try { return await fn() } finally { console.warn = w; console.error = e; console.log = l } }
 
 const T1 = "11111111-1111-4111-8111-111111111111", T2 = "22222222-2222-4222-8222-222222222222", MARKET = "33333333-3333-4333-8333-333333333333", AGENT = "44444444-4444-4444-8444-444444444444"
-const NOW = new Date("2026-11-16T12:00:00Z")
+// THIS PROOF RUNS ON THE RUN'S OWN CLOCK. NOW was the calendar instant 2026-11-16T12:00:00Z, handed to the plays' and
+// producers' `now` seams — but the person path ends in THE one producer (lib/kernel/scraping.ts ingestRawSourceBatch),
+// which has no clock seam and measures a statement's age from the real now. Measured with a shifted clock on the tree
+// before this change: red from 2026-12-14 (the article and permit pages "dated two days ago" were no longer filed as
+// market intelligence — the 30-day market window had passed); under a 2032 clock the person checks of sections B and E
+// failed too (`skipped_stale`). A calendar date in a freshness fixture is a waypoint (CLAUDE.md §2). Every date below
+// derives from NOW, so the plays and the producer read ONE clock; the producer's own age rule is asserted as a rule,
+// with its control, at the end of section E.
+const NOW = new Date()
 const daysAgo = (n: number, from = NOW) => new Date(from.getTime() - n * 86_400_000).toISOString()
 const market = { id: MARKET, brokerage_id: T1, name: "Pensacola", city: "Pensacola", state: "FL", zip_codes: ["32501", "32502"], counties: ["Escambia"], agent_id: AGENT }
 const marketRow = { ...market, is_active: true, enabled_sources: ["exa"], monthly_budget_usd: 100, spend_this_month: 0, max_records_per_run: 100, priority: 1, last_scraped_at: null }
@@ -135,7 +143,7 @@ async function main() {
       { query: "pensacola first time buyer programs", page: "https://agent.example/ftb", country: "usa", clicks: 12, impressions: 400, ctr: 0.03, position: 5 },
     ]
     check("POSITIVE CONTROL: the raw rows DO carry planted identity fields the producer must drop", PERSON_KEY.test(JSON.stringify(rows)))
-    const gsc = { provider: "fake-gsc", query: async () => { gscCalls++; return { ok: true as const, report: { siteUrl: "https://agent.example/", startDate: "2026-10-17", endDate: "2026-11-14", rows: rows as never, totals: { clicks: 40, impressions: 2000 }, rowLimit: 3, previousRows: [{ query: "homes for sale with pool pensacola", clicks: 2, impressions: 450 }] as never } } } }
+    const gsc = { provider: "fake-gsc", query: async () => { gscCalls++; return { ok: true as const, report: { siteUrl: "https://agent.example/", startDate: daysAgo(30).slice(0, 10), endDate: daysAgo(2).slice(0, 10), rows: rows as never, totals: { clicks: 40, impressions: 2000 }, rowLimit: 3, previousRows: [{ query: "homes for sale with pool pensacola", clicks: 2, impressions: 450 }] as never } } } }
     const r = await sd.searchConsoleProducer(gsc, { site: { url: "https://agent.example/", verifiedOwner: true }, now: NOW })
     check("ideas come from queries only (2 of 3 rows; the anonymized row is not a topic), one transport call", gscCalls === 1 && r.status === "ran" && r.ideas.length === 2, JSON.stringify(r.ideas.map((i) => i.title)))
     check("…and NO idea carries an identity (no email, contact id, name) — the rows are whitelisted field by field", !PERSON_KEY.test(JSON.stringify(r.ideas)) && !/Pat Doe|c-123/.test(JSON.stringify(r.ideas)))
@@ -184,6 +192,22 @@ async function main() {
     const later = new Date(NOW.getTime() + 3 * 86_400_000)
     await runPlay(db, [{ ...fresh, id: "s1-again" }], later)
     check("a LIVE rediscovery three days later replays and RE-VERIFIES the held row (last_verified_at moved off the old anchor) — no second Raw Lead", persons(db).length === 1 && ingests.some((x) => x.replayed === 1 && x.reverified === 1) && (persons(db)[0].last_verified_at ?? "") > "2026-01-01T00:00:00.000Z", JSON.stringify({ ingests, lv: persons(db)[0]?.last_verified_at }))
+    // THE RULE THE CALENDAR DATE RAN INTO, as a rule: the producer measures a statement's age from the REAL now, whatever
+    // `now` the play was handed. A play whose clock LAGS sees a statement one day past the expressed-intent window as two
+    // days old and admits it; the producer still refuses it. The window is the producer's own policy, read, not restated
+    // (the play's 90-day window is the wider of the two, so the play alone would have admitted both statements).
+    const { FRESHNESS_POLICIES } = await import("../lib/lead-pipeline/freshness")
+    const W = FRESHNESS_POLICIES.expressed_intent_post.staleDays
+    const said = (id: string, days: number, phone: string) => { const w = `We need to sell our house in Pensacola before the move. Call me at ${phone}.`; return norm(page({ id, url: `https://www.reddit.com/r/Pensacola/comments/${id}/`, title: "Selling", author: `seller_${id}`, publishedDate: daysAgo(days), text: w, highlights: [w] })) }
+    const lagDb = freshDb()
+    ingests.length = 0
+    await runPlay(lagDb, [said("w-past", W + 1, "850-555-0161")], new Date(NOW.getTime() - (W - 1) * 86_400_000))
+    check("THE AGE RULE IS THE REAL CLOCK'S: a statement published one day PAST the expressed-intent window is refused as stale by the one producer (no person) even when the play was handed a lagging `now` that made it look two days old",
+      persons(lagDb).length === 0 && ingests.length === 1 && ingests[0].inserted === 0 && ingests[0].skipped_stale === 1, JSON.stringify(ingests))
+    ingests.length = 0
+    await runPlay(lagDb, [said("w-inside", W - 1, "850-555-0162")])
+    check("POSITIVE CONTROL: the same statement one day INSIDE the window → ONE person through the same play and producer (the window is the policy's, not 'anything recent')",
+      persons(lagDb).length === 1 && ingests.length === 1 && ingests[0].inserted === 1 && ingests[0].skipped_stale === 0, JSON.stringify(ingests))
   }
 
   section("F. A relative index never renders as a search count")

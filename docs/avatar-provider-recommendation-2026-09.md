@@ -97,7 +97,7 @@ Suggestion 2 is DONE (`elevenLabsModelForLane`). Suggestion 3 is DONE
 
 ## Adapter shape, if HeyGen is ever added (not built)
 
-`DispatchVideoParams` (`lib/providers/dispatch.ts:1124-1155`) has no
+`DispatchVideoParams` (`lib/providers/dispatch.ts:1138-1169`) has no
 provider discriminator today — `dispatchVideo` always calls
 `dispatchVideoViaDID` unconditionally (`dispatch.ts:1196-1198`, comment:
 "the avatar/explainer video engine is D-ID + ElevenLabs ONLY. No provider

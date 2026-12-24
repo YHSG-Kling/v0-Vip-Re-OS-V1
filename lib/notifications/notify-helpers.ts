@@ -489,7 +489,7 @@ export async function notifyTransactionParties(
   const { data: txn, error: txnError } = await supabase
     .from("transactions")
     .select(
-      "id, brokerage_id, agent_id, coordinator_id, listing_id, offer_id, deal_name, property_address, " +
+      "id, brokerage_id, agent_id, listing_id, offer_id, deal_name, property_address, " +
       "purchase_price, earnest_money, contract_date, close_date, inspection_deadline, appraisal_deadline, " +
       "financing_deadline, buyer_contact_id, seller_contact_id",
     )
@@ -592,25 +592,13 @@ export async function notifyTransactionParties(
   }
 
   // Per-deal coordinator(s): the column AND the assignment junction (both are
-  // written by different surfaces; reading one only is how a TC misses a deal).
-  const coordinatorIds = new Set<string>()
-  if (t.coordinator_id) coordinatorIds.add(t.coordinator_id as string)
-  const { data: assignments, error: assignmentError } = await supabase
-    .from("transaction_assignments")
-    .select("coordinator_id")
-    .eq("brokerage_id", brokerageId)
-    .eq("transaction_id", transactionId)
-  if (assignmentError) result.errors.push(`coordinator assignment load failed: ${assignmentError.message}`)
-  for (const a of (assignments ?? []) as any[]) if (a.coordinator_id) coordinatorIds.add(a.coordinator_id)
-  if (coordinatorIds.size > 0) {
-    const { data: coordinators, error: coordinatorError } = await supabase
-      .from("transaction_coordinators")
-      .select("id, user_id")
-      .eq("brokerage_id", brokerageId)
-      .in("id", Array.from(coordinatorIds))
-    if (coordinatorError) result.errors.push(`coordinator resolution failed: ${coordinatorError.message}`)
-    for (const c of (coordinators ?? []) as any[]) if (c.user_id) staff.add(c.user_id as string)
-  }
+  // written by different surfaces; reading one only is how a TC misses a deal) —
+  // read through the ONE coordinator crossing (lib/auth/agent-work-oversight.ts
+  // resolveDealCoordinatorUserIds: tenant-pinned, ACTIVE coordinator rows only).
+  const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+  const dealCoordinators = await resolveDealCoordinatorUserIds(supabase, brokerageId, [transactionId])
+  if (!dealCoordinators.ok) result.errors.push(`coordinator resolution failed: ${dealCoordinators.error}`)
+  else for (const coordinatorUserId of dealCoordinators.userIdsByDeal.get(transactionId) ?? []) staff.add(coordinatorUserId)
 
   // The brokerage TC bench — same role-vocabulary resolution notifyComplianceFlag
   // uses, so 'tc' vs 'TC' can never drift apart again.

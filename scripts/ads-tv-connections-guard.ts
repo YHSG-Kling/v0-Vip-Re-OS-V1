@@ -173,7 +173,7 @@ async function main() {
   })
   async function gtConn() {
     const conn = { apiKey: "gt-key-xxxxxx", apiSecret: "gt-user-1", accountId: "4242", config: {}, brokerageId: B1 }
-    return { status: "connected" as const, conn }
+    return { status: "credential_found" as const, conn }
   }
   {
     const rec = recorder([
@@ -234,7 +234,7 @@ async function main() {
   }
 
   // StackAdapt
-  const saConn = async () => ({ status: "connected" as const, conn: { apiKey: "sa-token-xxxxxx", accountId: "adv-1", config: {}, brokerageId: B1 } })
+  const saConn = async () => ({ status: "credential_found" as const, conn: { apiKey: "sa-token-xxxxxx", accountId: "adv-1", config: {}, brokerageId: B1 } })
   const saAnswers = (over: Partial<Record<string, Partial<GatewayResponse>>> = {}) => recorder([
     { match: (r) => gqlOp(r) === "VipAccount", res: over.VipAccount ?? { data: { data: { tokenInfo: { name: "t" }, advertiser: { id: "adv-1", isArchived: false } } } } },
     { match: (r) => gqlOp(r) === "VipGeo", res: over.VipGeo ?? { data: { data: { geos: { nodes: [{ id: "geo-dma-539", administrativeLevel: "DMA_REGION" }] } } } } },

@@ -358,7 +358,7 @@ export function VoiceSessionButton({
                     Open in FormWizard <ExternalLink className="h-4 w-4" />
                   </Link>
                 </Button>
-                <Button variant="outline" onClick={exitDraftMode} className="w-full min-h-[44px]">
+                <Button variant="outline" onClick={exitDraftMode} className="w-full min-h-touch">
                   Start a New Draft
                 </Button>
               </div>

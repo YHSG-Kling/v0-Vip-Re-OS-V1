@@ -17,6 +17,21 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Scale } from "lucide-react"
 import type { PolicyDecisionGroup } from "@/app/actions/document-kernel-review"
+import { plainLabel } from "@/app/components/layout/plain-label"
+
+// WAVE 159 (159K1, COPY-AUDIT): what was judged, the recommended move, the verdict and the approver, in words — never the
+// stored key. policy_decisions.target_type / document_type / recommended_action carry no CHECK, so a value not listed here
+// reads as a sentence of its own words (plainLabel), never with underscores.
+const SUBJECT_LABEL: Record<string, string> = {
+  newsletter: "Newsletter", social_post: "Social post", autonomy_grant: "Autonomy grant", ai_identity: "AI identity disclosure",
+  purchase_agreement: "Purchase agreement", listing_agreement: "Listing agreement", buyer_agreement: "Buyer agreement",
+  addendum: "Addendum", amendment: "Amendment", disclosure: "Disclosure", counter_offer: "Counter-offer", offer: "Offer",
+}
+const DECISION_LABEL: Record<string, string> = { amber: "Needs a look", red: "Blocked", green: "Clear" }
+const APPROVER_LABEL: Record<string, string> = {
+  broker: "Broker", broker_admin: "Broker admin", broker_owner: "Brokerage owner", team_lead: "Team lead", admin: "Admin",
+  compliance_officer: "Compliance officer", agent: "Agent",
+}
 
 // Verdict colors — the compliance-ledger palette (SEV_BADGE in
 // app/dashboard/admin/compliance-ledger/page.tsx): amber = advisory, red = blocked.
@@ -25,7 +40,10 @@ const DECISION_BADGE: Record<string, string> = {
   red: "bg-red-100 text-red-800",
 }
 
-export function PolicyDecisionsPanel({ groups }: { groups: PolicyDecisionGroup[] }) {
+/** `whole`: the reader's list scope is the whole brokerage. A narrower seat (an office, a team, assigned deals) is shown only the
+ *  decisions on its own deals — so its empty state never says the brokerage "came back clean" (wave 159 round QZ, fix lane FQ1:
+ *  the office broker read that sentence under a hero that said nothing in the view was counted as clear). */
+export function PolicyDecisionsPanel({ groups, whole = false }: { groups: PolicyDecisionGroup[]; whole?: boolean }) {
   const total = groups.reduce((n, g) => n + g.rows.length, 0)
 
   return (
@@ -35,16 +53,18 @@ export function PolicyDecisionsPanel({ groups }: { groups: PolicyDecisionGroup[]
           <div>
             <CardTitle className="text-lg">Policy decisions</CardTitle>
             <CardDescription>
-              Every amber/red verdict on the kernel&apos;s ledger — the reasons, the recommended move, and who has to approve
+              Every amber or red verdict on the policy ledger — the reasons, the recommended move, and who has to approve
             </CardDescription>
           </div>
-          <Scale className="h-5 w-5 text-amber-600" />
+          <Scale aria-hidden="true" className="h-5 w-5 shrink-0 text-amber-600" />
         </div>
       </CardHeader>
       <CardContent>
         {total === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            No amber or red decisions on the ledger — everything the kernel judged recently came back clean.
+          <p className="py-2 text-sm text-muted-foreground" data-policy-empty={whole ? "whole" : "scoped"}>
+            {whole
+              ? "No amber or red decisions on the ledger right now."
+              : "No amber or red decisions on the deals in your view. Decisions that are not tied to a deal cover the whole brokerage and are not checked here."}
           </p>
         ) : (
           <div className="space-y-4">
@@ -59,11 +79,11 @@ export function PolicyDecisionsPanel({ groups }: { groups: PolicyDecisionGroup[]
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="text-sm font-medium">
-                            {(r.documentType ?? r.targetType).replace(/_/g, " ")}
+                            {plainLabel(SUBJECT_LABEL, r.documentType ?? r.targetType)}
                           </p>
                           <p className="text-xs text-muted-foreground mt-0.5">
                             {new Date(r.createdAt).toLocaleString()}
-                            {r.recommendedAction ? ` · ${r.recommendedAction.replace(/_/g, " ")}` : ""}
+                            {r.recommendedAction ? ` · Recommended: ${plainLabel({}, r.recommendedAction).toLowerCase()}` : ""}
                             {r.documentCreatedAt ? ` · document ${new Date(r.documentCreatedAt).toLocaleDateString()}` : ""}
                           </p>
                           {r.reasons.length > 0 && (
@@ -76,11 +96,11 @@ export function PolicyDecisionsPanel({ groups }: { groups: PolicyDecisionGroup[]
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-1.5">
                           <Badge className={DECISION_BADGE[r.decision] ?? "bg-slate-100 text-slate-700"}>
-                            {r.decision}
+                            {plainLabel(DECISION_LABEL, r.decision)}
                           </Badge>
                           <span className="text-[10px] text-muted-foreground">
                             {r.requiredApproverRole
-                              ? `Approver: ${r.requiredApproverRole.toUpperCase()}`
+                              ? `Approver: ${plainLabel(APPROVER_LABEL, r.requiredApproverRole)}`
                               : "No approval required"}
                           </span>
                         </div>

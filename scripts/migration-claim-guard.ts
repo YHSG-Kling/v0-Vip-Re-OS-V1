@@ -338,7 +338,132 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // two — m980-direct-mail-sender-addresses-the-tenant-return-address.sql and m981-direct-mail-delivery-truth-spend-preview-
 // and-returned-mail.sql — both WRITTEN NOT APPLIED, both MCP-applicable (no DROP INDEX / DROP COLUMN / storage policy).
 // 6 + 2 = 8, the exact count. Sibling wave-151 batch-2 lanes bump this line for their own files — the integrator sums them.
-const NOT_APPLIED_BASELINE = 5 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// wave 157 lane 157G: raised 5 → 6 DELIBERATELY for m1125-a-cloned-voice-is-used-only-under-a-recorded-revocable-consent.sql
+// (written by the lane, applied only by the integrator) — lower it back to 5 when m1125 is applied and its header restamped.
+// 5 → 7 (wave 159, lane 159B — owner SQL packets, NOT APPLIED; the OWNER runs them, no lane or integrator does):
+// m1347-an-opt-out-keeps-its-origin-and-is-never-erased.sql (immutable origin provenance + never-erase triggers on
+// platform_suppression_list; keeps the m1346 FK) and m1348-three-more-deal-tables-take-a-row-only-onto-a-deal-the-writer-is-on.sql
+// (the WAVE156 §R.6 text on closing_checklist_items / transaction_lenders / transaction_documents). The tree at 55dac3d38 holds 5;
+// 5 + 2 = 7, the exact count. Deliberate bump, named per this guard's own instruction; it drops by one as the owner applies each
+// and restamps its first line `-- OWNER APPROVED AND APPLIED …` (scripts/wave159-b-guard.ts holds that form). Sibling wave-159
+// lanes bump this line for their own packets — the integrator sums them.
+// 7 → 36 (wave 159 integrator, 2026-12-08 — the sum the lines above ask for): the tree at 0d67c11a1 + lane 159W holds 36 files
+// claiming NOT APPLIED. The 7 already counted (m739, m771, m795, m855, m875, m1347, m1348) plus the 29 wave-159 packets below, each
+// WRITTEN NOT APPLIED for the OWNER to run in the SQL editor (no lane and no integrator applies them — the addendum withholds live
+// writes): m1349, m1350, m1351, m1353, m1354, m1355, m1360, m1361, m1365, m1369, m1370, m1371, m1372, m1373, m1374, m1375, m1376,
+// m1377, m1378, m1379, m1380, m1381, m1382, m1383, m1384, m1385, m1386, m1387, m1388 (lane 159W, R2E-04 listing private terms).
+// 7 + 29 = 36, the exact count, every file named. It drops by one as the owner applies each and restamps its first line
+// `-- OWNER APPROVED AND APPLIED …`. The packet register is docs/operations/WAVE159-OWNER-SQL-PACKETS.md.
+// 36 → 44 (wave 159 round Y — owner SQL packets, NOT APPLIED; the OWNER runs them; summed by the integrator): the tree at
+// 697aa7fc0 holds 36. Lane Y5: m1398-a-coordinator-reads-only-the-deals-assigned-to-it.sql and
+// m1399-the-coordinator-roster-and-deal-assignments-are-written-by-admins.sql. Lane Y6:
+// m1400-a-compliance-correction-is-appended-in-jurisdiction-and-never-rewrites-a-signed-original.sql and
+// m1401-a-platform-write-to-a-tenants-seller-decisions-needs-an-independently-approved-grant.sql. Lane Y7A:
+// m1402-a-website-runs-the-live-agent-only-after-its-owner-proves-it.sql (a proof needs its person and evidence, one session per
+// embed credential, the legacy embed inventory) and m1403-one-active-row-per-phone-number.sql. Lane Y7B (owner ruling Q3/Q5,
+// addendum DG-03/DG-05): m1404-an-sso-domain-routes-logins-only-once-its-tenant-proves-it-by-dns.sql and
+// m1405-a-legacy-sso-connection-is-quarantined-until-its-domain-is-proven.sql. 36 + 8 = 44, the exact count, every file named.
+// 44 → 45 (round Y follow-up, lane Y5, owner ruling §2C): m1415-a-reassigned-coordinators-assignment-is-ended-not-deleted.sql
+// (ended_at / ended_by on transaction_assignments; the code fails closed without it). 44 + 1 = 45, every file named.
+// 45 → 46 (round Y follow-up, lane Y12, R-8 / OI-08): m1414-signed-in-and-anonymous-seats-can-no-longer-truncate-a-table.sql
+// (anon and authenticated lose TRUNCATE on public tables; Step 7 of the owner sheet). 45 + 1 = 46, every file named.
+// 46 → 48 (round Y, lane Y8, addendum DG-02): m1406-a-twin-is-used-only-within-the-grant-its-owner-gave.sql and
+// m1407-a-twin-grant-is-never-rewritten-and-its-evidence-is-not-read-tenant-wide.sql. 46 + 2 = 48, every file named.
+// 48 → 49 (round Y, lane Y9, addendum DG-04): m1408-legal-acceptance-receipts-are-append-only.sql. 48 + 1 = 49, every file named.
+// 49 → 50 (round Z, lane ZA2, team-transfer reach): m1465-a-team-lead-reads-a-contact-by-the-team-its-agent-is-on-now.sql. 49 + 1 = 50, every file named.
+// 50 → 52 (round Z, lane ZV — professional video posts and ads; owner SQL packets, NOT APPLIED; the OWNER runs them):
+// m1470-a-real-person-on-camera-is-filmed-only-with-a-recorded-release.sql (on_camera_releases — the versioned on-camera
+// release, guardian for a minor, append-only once signed) and m1471-a-video-ads-hook-and-hold-are-counted-not-guessed.sql
+// (ad_performance video_plays_3s / video_thruplays / link_clicks). 50 + 2 = 52, every file named.
+// 52 → 53 (wave 159 final round, lane QS, 2026-12-15, integrator decision): m1472-a-browser-role-reads-a-listings-private-terms-only-
+// through-the-door.sql — m1388's former Part B (the column revoke on listings' private terms), moved into its own NOT APPLIED file so
+// m1388 can be applied and stamped while this one waits for its code census. 52 + 1 = 53, every file named.
+// 53 → 55 (round QZ, lane QM2 — membership transfer, closed-deal history; owner SQL packets, NOT APPLIED; the OWNER runs them):
+// m1510-a-roster-row-left-behind-by-a-team-move-is-ended-not-deleted.sql (stale active team_members rows ended, split terms kept,
+// rollback evidence in a service-only table) and m1511-a-closed-deal-stays-with-the-brokerage-it-closed-in.sql (a trigger refuses
+// re-homing a closed or funded deal). 53 + 2 = 55, every file named.
+// 55 → 56 (round QZ, lane QP — QZ06 support view; owner SQL packet, NOT APPLIED; the OWNER runs it):
+// m1500-a-support-view-of-a-customers-business-is-on-the-record-and-the-record-is-history.sql (the tenant_access.* and
+// tenant_directory.view audit rows are honest and append-only). 55 + 1 = 56, every file named. Sibling round-QZ lanes bump
+// this line for their own packets — the integrator sums them.
+// 56 → 60 (round QZ, lane QM1 — the lead↔contact field dictionary, gate QZ10; owner SQL packets, NOT APPLIED; the OWNER runs
+// them): m1505-a-lead-keeps-each-telephone-lines-facts-the-way-a-contact-does.sql (eleven per-line telephone columns on leads),
+// m1506-a-contact-keeps-the-device-its-consent-was-given-from.sql (contacts.tcpa_consent_user_agent),
+// m1507-a-contact-keeps-where-it-came-from-the-way-its-lead-did.sql (eight provenance / intent / map columns on contacts) and
+// m1508-a-lead-keeps-how-a-person-likes-to-be-reached-the-way-a-contact-does.sql (five preference columns on leads).
+// 56 + 4 = 60, every file named.
+// 60 → 61 (round QZ, lane QC2 — QZ08 office telephone numbers; owner SQL packet, NOT APPLIED; the OWNER runs it):
+// m1495-an-office-number-names-its-office.sql (tenant_phone_numbers.location_id and a CHECK that only a brokerage line
+// may name an office). 60 + 1 = 61, every file named.
+// 61 → 62 (wave 159 round QZ, lane QN — gate QZ18, the newsletter edition takeover; owner SQL packet, NOT APPLIED; the OWNER
+// runs it): m1535-a-compliance-written-newsletter-is-sent-only-once-a-named-seat-takes-it-over.sql (newsletter_campaigns
+// edition_owner_user_id / edition_takeover, written only by the server action). 61 + 1 = 62, every file named. Sibling QZ lanes
+// bump this line for their own packets — the integrator sums them.
+// 62 → 10 (wave 159 round QZ, 2026-12-16 — the integrator applied the reviewed owner SQL packets live under the owner's
+// §10 authorization of 2026-12-15 and stamped each applied file's first line `-- OWNER APPROVED AND APPLIED …` only after
+// its readback; 52 files left the NOT APPLIED census that way). DERIVED, not chosen: claimOf() over supabase/migrations
+// counts exactly these 10 — the five round-QZ packets HELD (m1353 counsel approval of the legal document set;
+// m1369 its readers are not moved; m1472 = m1388 Part B, after every reader migration; m1500 the owner's call;
+// m1510 team_members holds 0 rows) and the five owner storage / retired-index packets from earlier waves
+// (m739, m771, m795, m855, m875). 62 − 52 = 10, every file named.
+// 10 → 11 (wave 159 round QZ, the live-SQL lane, 2026-12-16 — the P0 its N28 AFTER run found; owner SQL packet, NOT APPLIED,
+// proven only inside one rolled-back transaction and held for independent review before any apply):
+// m1565-a-signed-in-read-of-users-asks-one-definer-helper-and-never-loops.sql (users_same_brokerage_select reads a vendor
+// seat's counterparts through one SECURITY DEFINER helper, so a signed-in read of users no longer recurses, 42P17).
+// 10 + 1 = 11, every file named.
+// 11 → 10 (wave 159 round QZ, 2026-12-16): m1565 APPLIED live after its independent review (APPLY AS IS) — ledger 20261216064022,
+// line 1 stamped OWNER APPROVED AND APPLIED; round QZ evidence 06-m1565-applied.md. The ten left are the ten named above.
+// 10 → 8 (wave 159 round QZ, 2026-12-16): m1472 and m1369 left HOLD once their code precondition read 0 on the integration head
+// (test:wave159-b §H "PART B is READY"; test:wave159-qr §A 0 SESSION of 21, §B 0 SESSION of 69) and were APPLIED live — ledger
+// 20261216144833 m1472_… and 20261216145025 m1369_…, each line 1 stamped OWNER APPROVED AND APPLIED after its readback; round QZ
+// evidence 08-m1472-m1369-applied.md. The eight left: m1353, m1500, m1510, m739, m771, m795, m855, m875.
+// 8 → 11 (wave 159 round QZ, lane SQ-ST, 2026-12-16 — the storage-policy packets for N28's 45 open storage rows; owner SQL
+// packets, NOT APPLIED, each proven only inside one rolled-back transaction; the OWNER runs them):
+// m1570-a-signed-in-seat-reaches-brokerage-forms-only-under-its-own-form-paths.sql (supersedes the staged m855),
+// m1571-a-private-document-is-reached-only-through-the-deal-contact-or-license-it-belongs-to.sql (supersedes the staged m875),
+// m1572-a-signed-in-seat-writes-public-media-only-into-its-own-tenant-listing-or-seat-folder.sql (OWNER-SQL §L3 / §M.1).
+// 8 + 3 = 11, every file named. When the integrator retires m855 and m875 in favor of m1570 and m1571, this drops by two.
+// 8 → 14 (wave 159 round QZ, lane SQ-RS, 2026-12-16 — six owner SQL packets, NOT APPLIED, each proven only inside a rolled-back
+// transaction; the OWNER runs them): m1580-a-signed-in-seat-never-reads-an-on-camera-release-the-render-check-reads-it-behind-its-gate.sql,
+// m1581-a-newsletter-row-stays-in-the-tenant-of-the-seat-that-writes-it.sql,
+// m1582-an-office-admin-reaches-the-contacts-and-listings-of-its-office-and-never-a-listings-private-terms.sql,
+// m1583-a-vendor-seat-reads-only-the-bookings-of-its-own-tenant.sql,
+// m1584-a-vendor-seat-reaches-a-deal-or-a-contact-only-in-its-own-tenant.sql,
+// m1585-a-vendor-seat-reads-no-agents-row-and-still-sees-the-agent-who-assigned-it.sql. 8 + 6 = 14, every file named. Sibling QZ
+// lanes bump this line for their own packets — the integrator sums them.
+// 11 + 6 = 17 after the integrator merged both lanes (SQ-ST m1570-m1572, SQ-RS m1580-m1585), every file named above.
+// 17 → 12 (wave 159 round QZ, the integrator, 2026-12-16): m1570, m1571 and m1572 were applied live after an independent review and
+// stamped (register rows 56–58, round QZ evidence 11-storage-applied.md); m855 and m875 now read APPLIED LIVE THROUGH ITS SUCCESSOR —
+// m1570 and m1571 ran their CREATE POLICY statements word for word — so 17 − 3 − 2 = 12, every remaining file named by the census.
+// 12 → 4 (wave 159 round QZ, the integrator, 2026-12-16): m1580, m1581, m1582, m1583, m1584 and m1585 were applied live after the
+// independent review (sqrs/REVIEW-independent.md) and stamped OWNER APPROVED AND APPLIED (register rows 59–64); m739 and m771, the
+// older owner-held DDL, were applied behind precondition blocks and their line 1 now reads APPLIED LIVE (round QZ evidence
+// 12-policy-residue-applied.md). 12 − 6 − 2 = 4, every file named: m795 (the tenant-safety decision), m1353 (counsel's approval),
+// m1500 (the owner's call), m1510 (team_members holds 0 rows).
+// 4 → 5 (wave 159 round QZ, the integrator merging lane SQ-FL, 2026-12-16): the lane wrote 12 → 13 against the tree before the
+// applies above; on this tree it is 4 + 1: m1573-a-filled-offer-copy-is-reached-only-by-a-seat-that-may-read-its-offer.sql, an owner
+// SQL packet, NOT APPLIED, proven only inside a rolled-back transaction. Every file named: m795, m1353, m1500, m1510, m1573.
+// 5 → 4 (wave 159 round QZ, the integrator, 2026-12-16): m1573 was applied live after its independent review (P1-1, P2-3 fixed),
+// ledger 20261216180942, register row 65, and its line 1 now reads OWNER APPROVED AND APPLIED; the rolled-back two-tenant probe
+// against the live rule read 33/33 (round QZ evidence 13-m1573-applied.md). Every file named: m795, m1353, m1500, m1510.
+// 4 → 5 (wave 159 Dec 22–23, the integrator merging lanes SP and FX-A/B/C): lane SP wrote
+// m1590-a-scanned-card-can-say-it-became-a-partner.sql, an owner SQL packet, WRITTEN, NOT APPLIED, held deliberately: the code
+// works against the live CHECK without it (it writes routed_entity_type 'none' and names the partner in extracted_data), and
+// applying it changes nothing until a follow-up code change writes the typed column. m1591 (sphere partner kind) and m1595
+// (vendor ratings and reviews written only by the server) were written and applied live in the same round, so neither counts.
+// 4 + 1 = 5, every file named: m795, m1353, m1500, m1510, m1590.
+// 5 → 6 (wave 159 Dec 23, lane AU — gate N25): m1596-no-ai-seat-may-approve-a-support-grant.sql, an owner SQL packet, NOT
+// APPLIED, proven only inside one rolled-back transaction on the live database (BEFORE: a machine's approval is ACCEPTED; AFTER:
+// refused for every machine shape, a human approval still accepted; the rollback text restores m1401's md5). Lanes write, the
+// integrator applies; applying it brings this back to 5. Every file named: m795, m1353, m1500, m1510, m1590, m1596.
+// 6 → 7 (wave 159 Dec 23, lane MD2c — owner ruling 2026-12-23, an agent can withdraw their own on-camera consent):
+// m1597-photo-presenter-consent-can-be-withdrawn.sql, an owner SQL packet, NOT APPLIED — two nullable columns mirroring
+// agent_voice_consents' revoked_at / revoked_by_user_id, a shape CHECK and the one-live-verified index; proven only inside one
+// rolled-back live transaction (docs/operations/WAVE159-OWNER-SQL-PACKETS.md, "Packet — m1597"). The coordinator applies it;
+// applying it brings this back to 6. Every file named: m795, m1353, m1500, m1510, m1590, m1596, m1597.
+// 7 → 6 (wave 159 Dec 23, integrator): m1597 APPLIED 2026-12-23 on the owner's ruling (ledger 20261223180125, header stamped,
+// BEFORE/AFTER readback in its header and in WAVE159-OWNER-SQL-PACKETS.md). Every file named: m795, m1353, m1500, m1510, m1590, m1596.
+const NOT_APPLIED_BASELINE = 6 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

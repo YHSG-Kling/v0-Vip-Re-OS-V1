@@ -92,11 +92,17 @@ console.log("\n═══ 3. topByValue dedupes BEFORE it ranks ═══")
 {
   // The exact defect: contact 'a' has a huge historical row. Rank-then-limit
   // puts 'a' at the top three times over and starves everyone else.
+  //
+  // Wave 159, lane 159C follow-up 4: a row's dollar figure counts only with the basis the scorer now writes beside it
+  // (one `signals` entry: the agent's own recorded commissions over 3+ closed deals — storedNpvValue in
+  // lib/lifetime-customer-npv/current.ts). These rows are PRICED rows, so each carries that basis; a row without it is
+  // "not estimated" and is held by the extra check at the end of this section.
+  const priced = <T extends object>(r: T) => ({ ...r, signals: [{ label: "Referral value based on your 3 closed deals", weight: 0, basis: "own_history", deals: 3 }] })
   const ledger = [
-    { contact_id: "a", npv_dollars: 10_000, computed_at: "2026-07-01T00:00:00Z" },
-    { contact_id: "a", npv_dollars: 99_000, computed_at: "2026-05-01T00:00:00Z" },
-    { contact_id: "a", npv_dollars: 98_000, computed_at: "2026-04-01T00:00:00Z" },
-    { contact_id: "b", npv_dollars: 40_000, computed_at: "2026-07-01T00:00:00Z" },
+    priced({ contact_id: "a", npv_dollars: 10_000, computed_at: "2026-07-01T00:00:00Z" }),
+    priced({ contact_id: "a", npv_dollars: 99_000, computed_at: "2026-05-01T00:00:00Z" }),
+    priced({ contact_id: "a", npv_dollars: 98_000, computed_at: "2026-04-01T00:00:00Z" }),
+    priced({ contact_id: "b", npv_dollars: 40_000, computed_at: "2026-07-01T00:00:00Z" }),
   ]
   const top = topByValue(ledger, 2)
   ok("no contact appears twice", new Set(top.map((r) => r.contact_id)).size === top.length)
@@ -107,6 +113,14 @@ console.log("\n═══ 3. topByValue dedupes BEFORE it ranks ═══")
     top[1].contact_id === "a" && top[1].npv_dollars === 10_000)
   ok("the limit counts CONTACTS, not ledger rows — history cannot starve the\n    list", top.length === 2)
   ok("a limit of 0 returns nothing rather than everything", topByValue(ledger, 0).length === 0)
+  // A current row with NO basis (priced before follow-up 4 at an assumed $8,500 per referral) is not money: however
+  // large its stored figure, it ranks after every priced contact — and its history still never ranks.
+  const mixed = topByValue([
+    { contact_id: "legacy", npv_dollars: 500_000, computed_at: "2026-07-01T00:00:00Z" },
+    ...ledger,
+  ], 3)
+  ok("...a current row with no basis (an assumed figure) ranks AFTER every priced\n    contact, never at its stored $500,000",
+    mixed.map((r) => r.contact_id).join(",") === "b,a,legacy", mixed.map((r) => r.contact_id).join(","))
 }
 
 console.log("\n═══ 4. Every reader uses the one implementation ═══")

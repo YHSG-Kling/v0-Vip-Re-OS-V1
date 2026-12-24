@@ -4,6 +4,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { createClient } from "@/lib/supabase/server"
 import { generateTextRouted } from "@/lib/ai/models"
 import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -37,7 +38,7 @@ export async function generateMarketInsights(): Promise<{
   error?: string
 }> {
   try {
-    const context = await getAgentContext()
+    const context = await getStaffAgentContext()
 
     if (!context.isAuthenticated) {
       return { insights: null, error: "Not authenticated" }

@@ -8,19 +8,19 @@ import { getBuyerPortalMatches } from "@/app/actions/buyer-portal-matches"
 import { CompareHomesCard } from "./CompareHomesCard"
 import { TopMatchesPanel } from "@/app/portal/[contactId]/components/TopMatchesPanel"
 import { buildPortalShowingFeed } from "@/lib/portal/portal-showing-feed"
+import { buyerCriteria } from "@/app/components/features/portal/portal-facts"
+import { resolveContactOwnerAgent } from "@/lib/identity/resolve-contact-owner"
+import { resolveBrandContext } from "@/lib/branding/resolve-brand-context"
+import { tenantMarkFrom } from "@/lib/platform/product-brand"
 
 export default async function PropertiesPage({ params }: { params: Promise<{ contactId: string }> }) {
   const { contactId } = await params
   const supabase = await createClient()
-
-  // Fetch contact with all details
   const { data: contact } = await supabase.from("contacts").select("*").eq("id", contactId).single()
 
   if (!contact) {
     redirect("/")
   }
-
-  // Get persona config for personalization
   const persona = contact.contact_persona || contact.persona || "first_time_buyer"
   const personaConfig = getPersonaConfig(persona)
 
@@ -42,10 +42,13 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     .eq("contact_id", contactId)
     .order("created_at", { ascending: false })
 
-  // Fetch offers
+  // Fetch offers — THE BUYER'S OWN COLUMNS ONLY. WAVE 159 round Z (lane ZP, measured on the running app): this read was
+  // `select("*")`, and the whole row went to the browser in the page payload — the offer row also carries the SELLER's side
+  // (seller_net_estimate, seller_presentation_note, the seller's response documents), so the seller's figures reached the
+  // buyer's browser on every load. Rendered nowhere, but sent. The projection now names only what a buyer may see.
   const { data: offers } = await supabase
     .from("offers")
-    .select("*")
+    .select("id, listing_id, property_address, offer_price, offer_type, status, submitted_at, response_deadline, closing_date, created_at")
     .eq("contact_id", contactId)
     .order("created_at", { ascending: false })
 
@@ -217,6 +220,8 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     ? await getRecommendedProperties({ contactId, limit: 6 }).catch(() => ({ success: false, properties: [] }))
     : { success: false, properties: [] }
   const recommendedProperties = recommendedResult.properties ?? []
+  // The persona's order and its ONE next step (lib/portal/persona-config.ts planPersonaRecommendations, wave 159 ZD3 P11).
+  const recommendationPlan = ("plan" in recommendedResult ? recommendedResult.plan : null) ?? null
 
   // Buyer's cached AI property matches (property_matches upserts). Resolved via
   // the unified property-facts resolver so external-MLS matches surface too.
@@ -233,23 +238,49 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     ? (() => { try { return JSON.parse(contact.metadata || "{}") } catch { return {} } })()
     : contact.metadata || {}
 
+  // THE BUYER'S OWN CRITERIA (wave 159 round QZ, lane FQ3) — the budget and areas from their saved searches, else what was
+  // learned (portal-facts.ts buyerCriteria). The reviewer read a $758,000 home crowned "Best fit for you" under the page's
+  // own "$380,000 – $640,000" budget card. The compare card and the top matches get THIS object; the dashboard is handed the
+  // same two inputs and reads them through the same function, so the budget card, every fit badge and the Coming Soon row
+  // agree.
+  const criteria = buyerCriteria({ smartSearches: buyerSmartSearches, inferredPrefs: buyerInferredPrefs })
+
+  // THE TENANT'S MARK for a home with no photo (a titled cover — HomeCover.tsx): the one brand cascade, called with the
+  // same arguments the portal layout uses (the contact's OWN brokerage, read through the session above; the contact's own
+  // agent for a multi-office tenant). A brand read that fails leaves the cover in the neutral color with no mark — never
+  // another tenant's.
+  const ownerAgent = contact.agent_id ? await resolveContactOwnerAgent(supabase, contact.agent_id).catch(() => null) : null
+  const brand = contact.brokerage_id
+    ? tenantMarkFrom(await resolveBrandContext({ brokerageId: contact.brokerage_id as string, agentUserId: ownerAgent?.user_id ?? null }).catch(() => null))
+    : null
+
   return (
     <>
-      {topMatches.length > 0 && (
-        <div className="max-w-6xl mx-auto px-4 pt-6">
-          <TopMatchesPanel contactId={contactId} matches={topMatches} />
-        </div>
-      )}
+      {/* WAVE 159 round QZ (lane FE, measured on the running app): the Properties page had no heading of its own — it opened
+          on "Your top matches" and its only h1-sized title, "Property Search", sat three cards down. Every other portal page
+          names itself (My Tours, Your Offers, Home Search); this one now does too, and the dashboard's title is an h2.
+          Lane FQ3: no second container. The page already sits in the portal layout's <main className="container mx-auto
+          px-4">; a max-w-6xl wrapper inside it put the heading and the compare card 64 px right of the header and the
+          dashboard at 1440 (three left edges). Everything below now shares the layout's one edge and one gap. */}
+      <div className="space-y-6">
+      <header data-portal-page-heading="">
+        <h1 className="text-3xl font-bold">Properties</h1>
+        <p className="text-muted-foreground mt-1">Homes picked for you, the homes you saved, and your showings in one place.</p>
+      </header>
+      {topMatches.length > 0 && <TopMatchesPanel contactId={contactId} matches={topMatches} criteria={criteria} brand={brand} />}
       {showsBuyer && (savedProperties?.length ?? 0) >= 2 && (
-        <div className="max-w-6xl mx-auto px-4 pt-6">
-          <CompareHomesCard contactId={contactId} savedHomes={(savedProperties || []) as any} />
-        </div>
+        <CompareHomesCard contactId={contactId} savedHomes={(savedProperties || []) as any} criteria={criteria} />
       )}
       <PersonaPropertiesDashboard
         contact={contact}
       customFields={customFields}
       persona={persona}
-      personaConfig={personaConfig}
+      // WAVE 159 round Z (lane ZP, measured on the running app): the WHOLE PersonaConfig used to cross here, and it 500ed this
+      // page for every buyer — it carries LucideIcon components (icon, quickActions, tabs…), and a component cannot be passed
+      // into a "use client" component ("Functions cannot be passed directly to Client Components … render: function House").
+      // Only plain strings cross now. The dashboard reads propertySearchTitle / propertySearchDescription, keys PersonaConfig
+      // has never had, so its header shows its own "Property Search" default either way (listed for the integrator).
+      personaConfig={{ id: personaConfig.id, label: personaConfig.label, title: personaConfig.title }}
       savedProperties={savedProperties || []}
       showings={showings}
       offers={offers || []}
@@ -258,11 +289,15 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
       contactId={contactId}
       comingSoonListings={comingSoonAlertResults || []}
       recommendedProperties={recommendedProperties}
+      recommendationPlan={recommendationPlan}
       portalView={portalLayouts.primary}
       buyerSmartSearches={buyerSmartSearches}
       buyerInferredPrefs={buyerInferredPrefs}
       sellerListing={sellerListing}
+      brand={brand}
+      agentFirstName={ownerAgent?.full_name?.trim().split(/\s+/)[0] || null}
       />
+      </div>
     </>
   )
 }

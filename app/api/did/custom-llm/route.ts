@@ -70,6 +70,7 @@
  */
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
+import { secretsEqual } from "@/lib/security/constant-time"
 import "server-only"
 import { NextResponse, type NextRequest } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -85,6 +86,7 @@ import { loadContactMemoryForPrompt, contactMemoryPromptSection, type ContactMem
 import { loadBrandPlaybookContext, type BrandPlaybookContext } from "@/lib/ai-isa/brand-playbook-context"
 import { resolvePlatformLiveSession } from "@/lib/did/platform-live-agent"
 import { CONTACT_CTX_RE, EMBED_CTX_RE, PLATFORM_LIVE_CTX_RE } from "@/lib/did/context-markers"
+import { STALE_AFTER_MS } from "@/lib/did/live-session-metering"
 import { resolvePlatformReceptionContext, buildPlatformReceptionPrompt, platformReceptionTools } from "@/lib/voice/platform-reception"
 import { PLATFORM_PROSPECT_TOOL_GUIDANCE } from "@/lib/platform/prospect-agent-tools"
 
@@ -104,14 +106,19 @@ function checkAuth(request: NextRequest): boolean {
     try {
       const decoded = Buffer.from(header.slice(6), "base64").toString("utf-8")
       // Accept either "<key>" or "<key>:" or "user:<key>"
-      const candidate = decoded.includes(":") ? decoded.split(":").pop() : decoded
-      return candidate === expected
+      // WAVE 159 round Z (lane ZB): `split(":").pop()` read "<key>:" as an EMPTY password, so the Simli relay
+      // (app/api/live-agent/simli-turn sends `<key>:`, the shape this comment promises) was refused 401 on every turn since
+      // wave 62. HTTP Basic is `user:password` split at the FIRST colon: the password when there is one, else the user.
+      const colon = decoded.indexOf(":")
+      const candidate = colon < 0 ? decoded : decoded.slice(colon + 1) || decoded.slice(0, colon)
+      // Constant time (wave 158): `===` on a shared key returns at the first differing byte. SURVIVOR: lib/security/constant-time.ts:22 secretsEqual.
+      return secretsEqual(candidate, expected)
     } catch {
       return false
     }
   }
   if (header.startsWith("Bearer ")) {
-    return header.slice(7) === expected
+    return secretsEqual(header.slice(7), expected)
   }
   return false
 }
@@ -121,38 +128,74 @@ function checkAuth(request: NextRequest): boolean {
 // while the widget spelt the same markers by hand — the regexes now live beside
 // their builders in lib/did/context-markers.ts:31-48 (one grammar, §6).
 
-function extractMarkers(messages: any[]): { contactId: string | null; embedSessionId: string | null; platformLiveSessionId: string | null; cleaned: any[] } {
-  let contactId: string | null = null
-  let embedSessionId: string | null = null
-  let platformLiveSessionId: string | null = null
+/**
+ * WAVE 159 (159F4 — R2C-02). Markers were scanned ANYWHERE in EVERY message, and a contact marker outranked the embed session,
+ * so a visitor who typed `[[CTX:contactId=<uuid>]]` got another tenant's contact name and deal details, metered to the victim.
+ * Now: (1) only the LEADING run of markers on a user message counts — the shape our widgets and relays write (a marker typed
+ * mid-text, or on any other role, is stripped and ignored); (2) every distinct value is collected, and two different values of
+ * one kind are a conflict the handler refuses; (3) the handler then binds each marker to a SERVER record — an embed marker to
+ * its embed_sessions row (whose own contact_id is the only contact it can reach; a contact marker beside it is ignored), a
+ * contact marker alone to an open, fresh PORTAL live_agent_sessions row the authenticated portal door minted for that contact —
+ * and the tenant is that record's, never the contact row's.
+ */
+const LEADING_CTX_RE = /^\s*\[\[CTX:(contactId|embedSessionId|platformLiveSessionId)=([0-9a-f-]{36})\]\]\s*/i
+function extractMarkers(messages: any[]): { contactIds: string[]; embedSessionIds: string[]; platformLiveSessionIds: string[]; cleaned: any[] } {
+  const contactIds = new Set<string>(), embedSessionIds = new Set<string>(), platformLiveSessionIds = new Set<string>()
   const cleaned = messages.map((m) => {
     if (typeof m?.content !== "string") return m
-    let content = m.content
-    const cMatch = CONTACT_CTX_RE.exec(content)
-    CONTACT_CTX_RE.lastIndex = 0
-    if (cMatch) contactId = contactId ?? cMatch[1]
-    const eMatch = EMBED_CTX_RE.exec(content)
-    EMBED_CTX_RE.lastIndex = 0
-    if (eMatch) embedSessionId = embedSessionId ?? eMatch[1]
-    const pMatch = PLATFORM_LIVE_CTX_RE.exec(content)
-    PLATFORM_LIVE_CTX_RE.lastIndex = 0
-    if (pMatch) platformLiveSessionId = platformLiveSessionId ?? pMatch[1]
+    let content: string = m.content
+    if (m.role === "user") {
+      let match: RegExpExecArray | null
+      while ((match = LEADING_CTX_RE.exec(content)) !== null) {
+        const kind = match[1].toLowerCase(), value = match[2].toLowerCase()
+        if (kind === "contactid") contactIds.add(value)
+        else if (kind === "embedsessionid") embedSessionIds.add(value)
+        else platformLiveSessionIds.add(value)
+        content = content.slice(match[0].length)
+      }
+    }
     content = content.replace(CONTACT_CTX_RE, "").replace(EMBED_CTX_RE, "").replace(PLATFORM_LIVE_CTX_RE, "").trim() || "(continue)"
     return { ...m, content }
   })
-  return { contactId, embedSessionId, platformLiveSessionId, cleaned }
+  return { contactIds: [...contactIds], embedSessionIds: [...embedSessionIds], platformLiveSessionIds: [...platformLiveSessionIds], cleaned }
+}
+
+/** The open, fresh PORTAL live session the authenticated portal door minted for this contact (its tenant), or null. Z16 (wave
+ *  159 round Z): its id and agent are returned too — the agent whose face the door opened is the one re-asked every turn, and the
+ *  id is the row a withdrawn grant closes. */
+async function portalLiveSessionForContact(contactId: string): Promise<{ id: string; brokerageId: string; agentId: string | null; provider: string | null } | null> {
+  const supabase = createServiceClient()
+  const { data: row, error } = await supabase
+    .from("live_agent_sessions")
+    .select("id, brokerage_id, agent_id, last_seen_at, provider")
+    .eq("contact_id", contactId)
+    .eq("surface", "portal")
+    .eq("status", "active")
+    .order("last_seen_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error || !row?.brokerage_id) return null
+  const seen = new Date(String(row.last_seen_at ?? "")).getTime()
+  if (!Number.isFinite(seen) || Date.now() - seen > STALE_AFTER_MS) return null
+  // `provider` (lane MD2d, P1-1): a Simli session's face is made from the agent's photo — every turn then asks their on-camera consent.
+  return { id: row.id as string, brokerageId: row.brokerage_id as string, agentId: (row.agent_id as string | null) ?? null, provider: (row.provider as string | null) ?? null }
 }
 
 // ─── OpenAI-format SSE wrap — ONE writer for both deployments ─────────────────
 
-function streamAsOpenAiSse(result: Awaited<ReturnType<typeof streamTextRouted>>, modelLabel: string): Response {
+// `onSpoken` (wave 157, 157G round 2) receives the FULL text we returned — exactly what D-ID will speak — once the stream
+// ends (also after an error mid-stream: whatever was sent was spoken). It books the reply's ElevenLabs characters when the
+// live agent speaks through our key; it never changes what is streamed.
+function streamAsOpenAiSse(result: Awaited<ReturnType<typeof streamTextRouted>>, modelLabel: string, onSpoken?: (text: string) => Promise<unknown>): Response {
   const encoder = new TextEncoder()
   const chunkId = `chatcmpl-${Date.now().toString(36)}`
   const created = Math.floor(Date.now() / 1000)
   const out = new ReadableStream({
     async start(controller) {
+      let spoken = ""
       try {
         for await (const delta of result.textStream) {
+          spoken += delta
           const chunk = {
             id: chunkId,
             object: "chat.completion.chunk",
@@ -176,6 +219,7 @@ function streamAsOpenAiSse(result: Awaited<ReturnType<typeof streamTextRouted>>,
           encoder.encode(`data: ${JSON.stringify({ error: String(e) })}\n\n`),
         )
       } finally {
+        if (onSpoken && spoken.length > 0) await onSpoken(spoken).catch(() => {})
         controller.close()
       }
     },
@@ -317,29 +361,59 @@ interface EmbedContext {
    *  contact context on their VERY NEXT turn without the client having to
    *  resend a marker. */
   contactId: string | null
+  /** Z16 (wave 159 round Z): the session the door minted, as it recorded it — ended or not, which twin it showed, on which site,
+   *  and the metering row a withdrawn grant closes. */
+  endedAt: string | null
+  twinId: string | null
+  grantDomain: string | null
+  liveSessionId: string | null
+  metadata: Record<string, unknown>
+}
+
+/** PURE — the website a session's grant must name, derived exactly as the embed door derived it at mint (app/api/embed/session:
+ *  a verified-domain proof names its host; the platform's own site names the judged origin's hostname). */
+function embedGrantDomain(metadata: Record<string, unknown>, origin: string | null): string | null {
+  const proof = typeof metadata.origin_proof === "string" ? metadata.origin_proof : ""
+  if (proof.startsWith("verified:") && proof.length > "verified:".length) return proof.slice("verified:".length)
+  if (!origin) return null
+  try { return new URL(origin).hostname } catch { return null }
 }
 
 async function loadEmbedContext(embedSessionId: string): Promise<EmbedContext | null> {
   const supabase = createServiceClient()
   const { data: session } = await supabase
     .from("embed_sessions")
-    .select("brokerage_id, contact_id, embed_widget_id")
+    .select("brokerage_id, contact_id, embed_widget_id, ended_at, origin, metadata")
     .eq("id", embedSessionId)
     .maybeSingle()
   if (!session?.brokerage_id) return null
+  const metadata = session.metadata && typeof session.metadata === "object" && !Array.isArray(session.metadata) ? (session.metadata as Record<string, unknown>) : {}
 
   let agentId: string | null = null
+  let widgetTwinId: string | null = null
   if (session.embed_widget_id) {
     const { data: w } = await supabase
-      .from("embed_widgets").select("agent_id").eq("id", session.embed_widget_id).maybeSingle()
+      .from("embed_widgets").select("agent_id, default_twin_id").eq("id", session.embed_widget_id).eq("brokerage_id", session.brokerage_id).maybeSingle()
     agentId = w?.agent_id ?? null
+    widgetTwinId = w?.default_twin_id ?? null
   }
   let agentUserId: string | null = null
   if (agentId) {
     const { data: a } = await supabase.from("agents").select("user_id").eq("id", agentId).maybeSingle()
     agentUserId = a?.user_id ?? null
   }
-  return { brokerageId: session.brokerage_id, agentId, agentUserId, contactId: session.contact_id ?? null }
+  const recordedTwin = typeof metadata.twin_id === "string" && metadata.twin_id ? metadata.twin_id : null
+  const liveSessionId = typeof metadata.live_session_id === "string" && metadata.live_session_id ? metadata.live_session_id : null
+  return {
+    brokerageId: session.brokerage_id, agentId, agentUserId, contactId: session.contact_id ?? null,
+    endedAt: (session.ended_at as string | null) ?? null,
+    // The twin the door recorded at mint; a session minted before it recorded one falls back to the door's own rule (the pinned
+    // twin, else the agent's default twin — read by decideLiveAgentSpeech's faceOfSessionTwin).
+    twinId: recordedTwin ?? widgetTwinId,
+    grantDomain: embedGrantDomain(metadata, (session.origin as string | null) ?? null),
+    liveSessionId,
+    metadata,
+  }
 }
 
 // ─── System prompt ──────────────────────────────────────────────────────────
@@ -446,20 +520,31 @@ export async function POST(request: NextRequest) {
   if (!gatewayKey) return NextResponse.json({ error: "AI_GATEWAY_API_KEY not configured" }, { status: 503 })
 
   const body = await request.json().catch(() => null) as
-    | { model?: string; messages?: any[]; stream?: boolean }
+    | { model?: string; messages?: any[]; stream?: boolean; speech_leg?: string }
     | null
 
   if (!body?.messages?.length) {
     return NextResponse.json({ error: "messages required" }, { status: 400 })
   }
 
-  const { contactId: markerContactId, embedSessionId, platformLiveSessionId, cleaned } = extractMarkers(body.messages)
+  const markers = extractMarkers(body.messages)
+  const { cleaned } = markers
+  // R2C-02: one value per kind; two different contacts / sessions in one conversation is refused, never guessed at.
+  if (markers.contactIds.length > 1 || markers.embedSessionIds.length > 1 || markers.platformLiveSessionIds.length > 1) {
+    return NextResponse.json({ error: "conflicting context markers" }, { status: 400 })
+  }
+  const embedSessionId: string | null = markers.embedSessionIds[0] ?? null
+  const platformLiveSessionId: string | null = markers.platformLiveSessionIds[0] ?? null
+  // With an embed session, the ONLY contact reachable is that session's own (embed_sessions.contact_id, written by
+  // /api/embed/capture) — a contact marker beside it is ignored, whoever typed it.
+  const markerContactId: string | null = embedSessionId ? null : (markers.contactIds[0] ?? null)
+  const anyContactMarker = markers.contactIds.length > 0
 
   // PLATFORM deployment (lane 77B) — its own marker, and ONLY its own: a
   // payload that mixes a platform marker with a tenant marker is refused
   // rather than guessed at.
   if (platformLiveSessionId) {
-    if (markerContactId || embedSessionId) {
+    if (anyContactMarker || embedSessionId) {
       return NextResponse.json({ error: "conflicting context markers" }, { status: 400 })
     }
     return handlePlatformTurn({ liveSessionId: platformLiveSessionId, cleaned, modelLabel: body.model })
@@ -476,28 +561,79 @@ export async function POST(request: NextRequest) {
   let ctx: ContactContext | null = null
   let embedCtx: EmbedContext | null = null
   let resolvedContactId = markerContactId
+  // The contact an embed session's capture linked — used ONLY to tell the agent who escalated (below), never to load a byte
+  // about that contact into the conversation.
+  let embedLinkedContactId: string | null = null
 
   if (embedSessionId) {
     embedCtx = await loadEmbedContext(embedSessionId)
     if (!embedCtx) return NextResponse.json({ error: "unresolvable session" }, { status: 403 })
-    // Authoritative contact link written by /api/embed/capture, when the
-    // client's own marker hasn't caught up yet (e.g. this is the very next
-    // turn right after capture and the widget hasn't re-sent one).
-    resolvedContactId = resolvedContactId ?? embedCtx.contactId
+    // Z16 (wave 159 round Z): an ENDED session takes no turn — a withdrawn grant ends it (endLiveSessionOnRefusal below), and an
+    // end is sticky. The door stamps ended_at only on a mint that failed, so no live conversation is ever refused by this.
+    if (embedCtx.endedAt) return liveTurnEndedResponse("session_ended")
+    // WAVE 159 round Y (lane Y7A — G159-N16 "a forged public key cannot read client data"). An embed session is a PUBLIC door:
+    // its contact link is written by /api/embed/capture, which dedups a visitor-CLAIMED email or phone onto an existing
+    // contact. Loading that contact here (as this used to — resolvedContactId = embedCtx.contactId) recited the claimed
+    // person's open transaction (address, status, closing date), milestones and active listing, and scoped the brand
+    // notes, the playbook and the free tools to them — to whoever typed their email on a public website. The embed visitor
+    // now talks as ANONYMOUS on every turn: no contact context, no contact-scoped notes, tools or memory. A known client gets
+    // their own data through the authenticated portal door (the contact marker + its server-minted live session, below).
+    embedLinkedContactId = embedCtx.contactId
+    resolvedContactId = null
+  }
+
+  // R2C-02: a contact marker with no embed session is honoured only beside the server record the authenticated portal door
+  // minted for that contact (an open, fresh portal live session). Its tenant is the session's.
+  let sessionTenant: string | null = embedCtx?.brokerageId ?? null
+  let portalSession: { id: string; brokerageId: string; agentId: string | null; provider: string | null } | null = null
+  if (!embedSessionId && markerContactId) {
+    const portal = await portalLiveSessionForContact(markerContactId)
+    if (!portal) return NextResponse.json({ error: "unresolvable session" }, { status: 403 })
+    portalSession = portal
+    sessionTenant = portal.brokerageId
   }
 
   if (resolvedContactId) {
     ctx = await loadContactContext(resolvedContactId)
   }
 
-  const brokerageId = ctx?.brokerageId ?? embedCtx?.brokerageId ?? null
-  if (!brokerageId) {
+  // THE TENANT IS THE SESSION'S (R2C-02), never the contact row's; a contact in another tenant is refused.
+  const brokerageId = sessionTenant
+  if (!brokerageId || (ctx && ctx.brokerageId !== brokerageId)) {
     return NextResponse.json({ error: "unresolvable tenant" }, { status: 403 })
   }
   const agentId = ctx?.agentId ?? embedCtx?.agentId ?? null
   const agentUserId = ctx?.agentUserId ?? embedCtx?.agentUserId ?? null
   const contactName = ctx?.contactName ?? "there"
   const isAnonymous = !ctx
+
+  // ── THE FACE AND THE VOICE, RE-ASKED AT THIS OUTPUT BOUNDARY (wave 157 157G round 2; wave 159 round Z, lane ZB — Z16) ─────
+  // A clone speaks only under its owner's recorded, un-withdrawn consent, and a twin's FACE appears only under its owner's live
+  // grant for `live_avatar_agent` in this place (lib/did/speech-route.ts decideLiveAgentSpeech — the same rules as a render).
+  // Until Z16 this turn asked the VOICE only: a withdrawn face grant kept an open session talking until the visitor left. Both
+  // are asked now, on EVERY turn (each D-ID Agents turn and each Simli relay turn reaches this one brain), BEFORE any context,
+  // memory, tool or model is touched. Portal: the face the portal door opened for the session's agent (faceOfSessionTwin).
+  // Website: the twin the embed door recorded, on the site the session was minted for. A refusal speaks NOTHING — any text
+  // returned here would be spoken in that voice over that face — and closes the session (endLiveSessionOnRefusal).
+  // WAVE 159 round Z (lane ZRA, A6): except a refusal that only says a record could not be READ right now (isSpeechReadUnavailable
+  // — an ownership read, a consent or grant ledger read). That turn speaks nothing too, but the session stays OPEN: a transient
+  // read error is not the owner's withdrawal, and ending the session for good on one punished the visitor for an outage.
+  // WAVE 159 Dec 23 round B (lane MD2d, P1-1): a SIMLI session shows a face made from the agent's photo, so every turn also asks
+  // the agent's on-camera consent (decideLiveAgentSpeech requireOnCameraConsent) — a withdrawal stops it at this boundary. Simli
+  // is read from the session's own record (the portal row's provider; the website session's face_render_provider stamp, written
+  // by app/api/embed/session) and from the Simli relay's turn marker — any one of them is enough.
+  const simliFace = portalSession?.provider === "simli" || embedCtx?.metadata?.face_render_provider === "simli" || body.speech_leg === "self_tts"
+  const { decideLiveAgentSpeech, honestPromptForVoice, isSpeechReadUnavailable } = await import("@/lib/did/speech-route")
+  const speech = embedCtx
+    ? await decideEmbedTurnSpeech(embedCtx, brokerageId, { simliFace })
+    : await decideLiveAgentSpeech(createServiceClient(), { agentId: portalSession?.agentId ?? agentId ?? null, tenantId: brokerageId, faceOfSessionTwin: true, ...(simliFace ? { requireOnCameraConsent: true } : {}) })
+  if (!speech.ok) {
+    if (isSpeechReadUnavailable(speech.code)) return liveTurnHeldResponse(speech.code)
+    return endLiveSessionOnRefusal({
+      brokerageId, code: speech.code, detail: speech.tenantMessage,
+      portalSessionId: portalSession?.id ?? null, embedSessionId, embedCtx,
+    })
+  }
 
   const latestUserText = [...cleaned].reverse()
     .find((m) => m.role === "user")?.content ?? ""
@@ -550,7 +686,7 @@ export async function POST(request: NextRequest) {
 
   if (latestUserText && detectsEscalation(latestUserText)) {
     notifyAgentOfEscalation({
-      agentUserId, brokerageId, contactId: resolvedContactId, contactName,
+      agentUserId, brokerageId, contactId: resolvedContactId ?? embedLinkedContactId, contactName,
       latestText: latestUserText, source: isAnonymous ? "embed" : "portal",
     }).catch(() => {})
   }
@@ -589,13 +725,38 @@ export async function POST(request: NextRequest) {
     persona: toolPersona,
   })
 
+  // ── THE VOICE THIS REPLY WILL BE SPOKEN IN (wave 157, lane 157G round 2) ─
+  // Decided above, at the top of the turn (Z16: face and voice together). When the agent speaks through OUR ElevenLabs key, the
+  // budget is asked BEFORE the reply is written and the reply's characters are booked once per turn
+  // (lib/did/live-session-metering.ts bookLiveAgentSpokenReply); a voice D-ID speaks from its own catalogue books nothing.
+  // WAVE 159 (Y8, DG-02): a STOCK voice discloses automation and never speaks AS the agent — the "never say you're an AI / you
+  // are the agent" line is removed from this turn's prompt and the honest lines added (lib/did/speech-route.ts
+  // honestPromptForVoice). A clone its owner granted keeps the prompt unchanged.
+  const turnSystemPrompt = honestPromptForVoice(systemPrompt, { mayPresentAsAgent: speech.presentation?.mayPresentAsAgent === true, agentName: null })
+  let onSpoken: ((text: string) => Promise<unknown>) | undefined
+  // WAVE 159 (159M): `speech_leg: "self_tts"` is sent ONLY by our own Simli relay (app/api/live-agent/simli-turn — it holds the
+  // same key this door just checked). On that leg D-ID never speaks the reply: the browser has it synthesized by
+  // /api/internal/voice-tts, whose paid door books the characters actually spoken. Booking them here too charged every Simli
+  // turn in a cloned voice twice. The consent gate above still ran; only the phantom D-ID booking (and its pre-flight) is
+  // skipped.
+  const speaksThroughDid = body.speech_leg !== "self_tts"
+  if (speech.speaksThroughOurKey && speaksThroughDid) {
+    const { preflightLiveAgentSpeech, bookLiveAgentSpokenReply } = await import("@/lib/did/live-session-metering")
+    const budget = await preflightLiveAgentSpeech(brokerageId)
+    if (!budget.allowed) return NextResponse.json({ error: "This month's vendor budget is used up — the live agent's voice is paused.", budgetExceeded: true }, { status: 402 })
+    const { createHash } = await import("node:crypto")
+    // ONE booking per turn: the turn is its conversation plus its exact history (a D-ID retry resends the same payload).
+    const turnKey = `did_live_turn:${brokerageId}:${createHash("sha256").update(JSON.stringify([conversationKey, speech.voiceId, cleaned.map((m) => [m.role, String(m.content ?? "")])])).digest("hex").slice(0, 40)}`
+    onSpoken = (text) => bookLiveAgentSpokenReply({ brokerageId, text, voiceId: speech.voiceId, idempotencyKey: turnKey, surface: "tenant", preflight: budget })
+  }
+
   // ── Stream via the routed entry ─────────────────────────────────────────
   const { model: routedModel } = selectModelForTask("live_avatar_conversation")
   let result: Awaited<ReturnType<typeof streamTextRouted>>
   try {
     result = await streamTextRouted({
       feature: "live_avatar_conversation",
-      system: systemPrompt,
+      system: turnSystemPrompt,
       messages: cleaned
         .filter((m) => m.role !== "system")
         .map((m) => ({ role: m.role, content: String(m.content ?? "") })),
@@ -624,7 +785,82 @@ export async function POST(request: NextRequest) {
   }
 
   // ── Wrap AI SDK text deltas in OpenAI chat-completion SSE format ────────
-  return streamAsOpenAiSse(result, body.model ?? routedModel)
+  return streamAsOpenAiSse(result, body.model ?? routedModel, onSpoken)
+}
+
+// ─── Z16 (wave 159 round Z, lane ZB): the per-turn grant decision for a WEBSITE session, and the end a refusal makes ─────────
+
+/** What a visitor's client receives when a turn is refused: no speech, no persona, no reason that belongs to the twin's owner. */
+const LIVE_TURN_ENDED_MESSAGE = "This live conversation has ended. You can keep chatting by text, or contact the office directly."
+
+function liveTurnEndedResponse(code: string): Response {
+  return NextResponse.json({ error: LIVE_TURN_ENDED_MESSAGE, refused: code, terminated: true }, { status: 403 })
+}
+
+/** A6 (wave 159 round Z, lane ZRA): what a visitor's client receives when a turn is held on a read that could not be made. */
+const LIVE_TURN_HELD_MESSAGE = "The live agent couldn't confirm its voice and face just now, so it said nothing. Please try again in a moment."
+
+/**
+ * A6: the turn speaks NOTHING (no model, no tool, no memory was touched — this returns before them) and the session is NOT
+ * closed: no row is stamped ended, nothing is billed to now. The response is the route's refusal shape with `terminated: false`,
+ * so the Simli relay (app/api/live-agent/simli-turn) does not close its row either (it closes only on `terminated: true`).
+ */
+function liveTurnHeldResponse(code: string): Response {
+  console.warn(`[custom-llm] A6 live turn held (${code}) — a record could not be read; nothing spoken, the session stays open`)
+  return NextResponse.json({ error: LIVE_TURN_HELD_MESSAGE, refused: code, terminated: false }, { status: 403 })
+}
+
+/**
+ * The face and voice a WEBSITE session shows, re-asked exactly as the embed door asked them at mint (app/api/embed/session): the
+ * twin it recorded (else the widget's pinned twin), its voice and its D-ID face, judged for `live_avatar_agent` on the site the
+ * session was minted for, for the public. The twin row is read IN THE SESSION'S TENANT — another tenant's twin (or its grant)
+ * never satisfies; a twin that is gone refuses. A session with no twin named falls back to the agent's default twin, read by
+ * decideLiveAgentSpeech itself (faceOfSessionTwin), never re-derived here.
+ */
+async function decideEmbedTurnSpeech(embedCtx: EmbedContext, brokerageId: string, o: { simliFace?: boolean } = {}) {
+  const svc = createServiceClient()
+  const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
+  const context = { channel: "website_embed" as const, domain: embedCtx.grantDomain, recipientClass: "public" as const }
+  const onCamera = o.simliFace ? { requireOnCameraConsent: true } : {}
+  if (embedCtx.twinId) {
+    const { data: twin, error } = await svc
+      .from("agent_avatar_assets").select("agent_id, did_avatar_id, voice_id").eq("id", embedCtx.twinId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { ok: false as const, code: "voice_ownership_unreadable" as const, tenantMessage: "The live agent's twin couldn't be confirmed right now, so it said nothing this turn. Please try again in a moment." }
+    if (!twin?.did_avatar_id) return { ok: false as const, code: "likeness_not_allowed" as const, tenantMessage: "This website chat's twin is no longer set up (it was removed or moved), so the live session stopped. Nothing more was spoken or charged." }
+    return decideLiveAgentSpeech(svc, { agentId: twin.agent_id ?? null, tenantId: brokerageId, voiceId: twin.voice_id ?? null, likenessId: twin.did_avatar_id, context, ...onCamera })
+  }
+  return decideLiveAgentSpeech(svc, { agentId: embedCtx.agentId, tenantId: brokerageId, context, faceOfSessionTwin: true, ...onCamera })
+}
+
+/**
+ * A refused turn ENDS its session (Z16): the portal row, or the website session plus the metering row the door recorded on it,
+ * closed through lib/did/live-session-metering.ts terminateLiveAgentSession (billing to now, the reason on the row). Every
+ * close is tenant-pinned and counted; a close that cannot be written is said, and the turn is refused all the same — the
+ * refusal never depends on the close.
+ */
+async function endLiveSessionOnRefusal(input: {
+  brokerageId: string; code: string; detail: string
+  portalSessionId: string | null; embedSessionId: string | null; embedCtx: EmbedContext | null
+}): Promise<Response> {
+  const reason = { code: input.code, detail: input.detail }
+  const { terminateLiveAgentSession } = await import("@/lib/did/live-session-metering")
+  const svc = createServiceClient()
+  const closeRow = async (id: string | null) => {
+    if (!id) return
+    const r = await terminateLiveAgentSession(id, reason, svc).catch((e) => ({ ok: false as const, terminated: false, error: String(e) }))
+    if (!r.ok) console.error(`[custom-llm] Z16 live session ${id} refused on a withdrawn grant but NOT closed: ${r.error}`)
+  }
+  await closeRow(input.portalSessionId)
+  if (input.embedSessionId && input.embedCtx) {
+    const { data, error } = await svc.from("embed_sessions")
+      .update({ ended_at: new Date().toISOString(), metadata: { ...input.embedCtx.metadata, terminated_reason: input.code, terminated_detail: input.detail.slice(0, 300), terminated_at: new Date().toISOString() } })
+      .eq("id", input.embedSessionId).eq("brokerage_id", input.brokerageId).is("ended_at", null).select("id")
+    if (error) console.error(`[custom-llm] Z16 website session ${input.embedSessionId} refused on a withdrawn grant but NOT ended: ${error.message}`)
+    else if (!data?.length) console.warn(`[custom-llm] Z16 website session ${input.embedSessionId} was already ended`)
+    await closeRow(input.embedCtx.liveSessionId)
+  }
+  console.warn(`[custom-llm] Z16 live turn refused (${input.code}) — session ended, nothing spoken`)
+  return liveTurnEndedResponse(input.code)
 }
 
 // ─── PLATFORM deployment (lane 77B) ─────────────────────────────────────────
@@ -695,5 +931,17 @@ async function handlePlatformTurn(params: { liveSessionId: string; cleaned: any[
     if (err instanceof AIFairUseError) return NextResponse.json({ error: err.message }, { status: 429 })
     throw err
   }
-  return streamAsOpenAiSse(result, params.modelLabel ?? routedModel)
+  // The PLATFORM's own live agent (its voice is the platform brand kit's): booked platform-paid, no tenant ceiling, under
+  // the same predicate — a clone handed our key books its characters, a catalogue voice books nothing (wave 157, 157G).
+  const { liveAgentSpeaksThroughOurKey } = await import("@/lib/did/speech-route")
+  const { loadPlatformLiveAgentConfig } = await import("@/lib/did/platform-live-agent")
+  const platformVoice = (await loadPlatformLiveAgentConfig(supabase).catch(() => null))?.voiceId ?? null
+  let onSpoken: ((text: string) => Promise<unknown>) | undefined
+  if (liveAgentSpeaksThroughOurKey(platformVoice)) {
+    const { bookLiveAgentSpokenReply } = await import("@/lib/did/live-session-metering")
+    const { createHash } = await import("node:crypto")
+    const turnKey = `did_live_turn:platform:${createHash("sha256").update(JSON.stringify([params.liveSessionId, platformVoice, params.cleaned.map((m) => [m.role, String(m.content ?? "")])])).digest("hex").slice(0, 40)}`
+    onSpoken = (text) => bookLiveAgentSpokenReply({ brokerageId: null, text, voiceId: platformVoice, idempotencyKey: turnKey, surface: "platform" })
+  }
+  return streamAsOpenAiSse(result, params.modelLabel ?? routedModel, onSpoken)
 }

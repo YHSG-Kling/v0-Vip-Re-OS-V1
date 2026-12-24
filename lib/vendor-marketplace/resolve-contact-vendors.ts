@@ -40,7 +40,11 @@ export interface VendorDirectoryEntry {
   phone:            string | null
   email:            string | null
   website:          string | null
+  /** The AVERAGE OF RECORDED REVIEWS (vendor_ratings.review_avg, in this brokerage) — null when none is on record or the rollup
+   *  read was refused. Wave 159 Dec 22 (lane SP2): never vendors.rating, which has no product writer. */
   rating:           number | null
+  /** How many approved reviews `rating` averages (vendor_ratings.review_count); 0 with a null rating. */
+  review_count:     number
   notes:            string | null
   preferred:        boolean | null
   brokerage_id:     string | null
@@ -87,7 +91,7 @@ export async function resolveContactVendors(
   // is. Portal bookings FK to vendors(id) and the AfBA config matches on it.
   const { data, error } = await supabase
     .from("vendors")
-    .select("id, name, category, phone, email, website, rating, notes, brokerage_id, team_id, preferred, audience_tags, stage_tags, display_priority, visible_in_portal, platform_vendor_id")
+    .select("id, name, category, phone, email, website, notes, brokerage_id, team_id, preferred, audience_tags, stage_tags, display_priority, visible_in_portal, platform_vendor_id")
     .eq("brokerage_id", ctx.brokerageId)
     .eq("status", "active")
     .neq("visible_in_portal", false)
@@ -129,6 +133,26 @@ export async function resolveContactVendors(
     return surfacingByProfileId.get(pvId) === true
   })
 
+  // RATINGS FROM RECORDED REVIEWS ONLY (wave 159 Dec 22, lane SP2 — the pattern of app/components/portal/ContactVendorToolkitCard.tsx,
+  // lane FR-D). `rating` used to be vendors.rating, a column no product code writes — the portal printed a star nobody earned.
+  // It is now the review rollup (vendor_ratings.review_avg / review_count, kept by app/actions/vendor-marketplace.ts from approved
+  // vendor_reviews) in this brokerage; no review on record, or a refused read, is a null rating — never an invented one.
+  // TOMBSTONE: the vendors read above selected `rating` and this mapping copied it through.
+  const reviews = new Map<string, { avg: number; count: number }>()
+  if (surfaceable.length > 0) {
+    const { data: rollRows, error: rollErr } = await supabase
+      .from("vendor_ratings")
+      .select("vendor_id, review_avg, review_count")
+      .eq("brokerage_id", ctx.brokerageId)
+      .in("vendor_id", surfaceable.map((r) => r.id as string))
+    if (!rollErr) {
+      for (const r of (rollRows ?? []) as Array<{ vendor_id: string; review_avg: number | null; review_count: number | null }>) {
+        const avg = Number(r.review_avg), count = Number(r.review_count)
+        if (Number.isFinite(avg) && avg > 0 && Number.isFinite(count) && count > 0) reviews.set(r.vendor_id, { avg, count })
+      }
+    }
+  }
+
   const rows: VendorDirectoryEntry[] = surfaceable.map((r): VendorDirectoryEntry => ({
     id:       r.id as string,
     name:     r.name as string | null,
@@ -136,7 +160,8 @@ export async function resolveContactVendors(
     phone:    r.phone as string | null,
     email:    r.email as string | null,
     website:  r.website as string | null,
-    rating:   r.rating as number | null,
+    rating:   reviews.get(r.id as string)?.avg ?? null,
+    review_count: reviews.get(r.id as string)?.count ?? 0,
     notes:    r.notes as string | null,
     brokerage_id: r.brokerage_id as string | null,
     // curation — columns on the vendor row since m355

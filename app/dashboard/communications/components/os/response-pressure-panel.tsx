@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import Link from "next/link"
 import { 
   Clock, 
   AlertTriangle, 
@@ -27,11 +28,19 @@ interface PressureItem {
   conversationId: string
 }
 
+/** What an empty panel says: the cause in words and the one next step (wave 159 QZ, lane R5 — "All caught up!" was said
+ *  identically to an agent with a busy inbox and to a tenant with no mailbox connected at all). */
+export interface PanelEmptyState {
+  line: string
+  action?: { label: string; href: string }
+}
+
 interface ResponsePressurePanelProps {
   items: PressureItem[]
   onReply: (item: PressureItem) => void
   onGenerateResponse: (item: PressureItem) => void
   onMarkRead: (item: PressureItem) => void
+  empty?: PanelEmptyState
 }
 
 export function ResponsePressurePanel({
@@ -39,6 +48,7 @@ export function ResponsePressurePanel({
   onReply,
   onGenerateResponse,
   onMarkRead,
+  empty,
 }: ResponsePressurePanelProps) {
   const getUrgencyColor = (urgency: string) => {
     switch (urgency) {
@@ -88,14 +98,19 @@ export function ResponsePressurePanel({
         </div>
       </CardHeader>
       <CardContent>
+        {sortedItems.length === 0 ? (
+          <div className="text-center py-4 text-sm text-muted-foreground space-y-3" data-panel-empty="response-pressure">
+            <p>{empty?.line ?? "No message is waiting on your reply."}</p>
+            {empty?.action && (
+              <Button asChild size="sm" variant="outline" className="min-h-11">
+                <Link href={empty.action.href}>{empty.action.label}</Link>
+              </Button>
+            )}
+          </div>
+        ) : (
         <ScrollArea className="h-[400px]">
           <div className="space-y-3">
-            {sortedItems.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <Clock className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                <p>All caught up! No pending responses.</p>
-              </div>
-            ) : (
+            {(
               sortedItems.map((item) => (
                 <div
                   key={item.id}
@@ -150,6 +165,7 @@ export function ResponsePressurePanel({
             )}
           </div>
         </ScrollArea>
+        )}
       </CardContent>
     </Card>
   )

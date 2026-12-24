@@ -2,7 +2,8 @@ import { permanentRedirect } from "next/navigation"
 import { cleanCarriedZip } from "@/lib/platform/territory-marketplace"
 
 export const dynamic = "force-dynamic"
-export const metadata = { title: "Start your free trial — VIP RE OS" }
+// WAVE 159 (159I, owner OC-27): the product has no name yet — no retired product name in the platform signup title.
+export const metadata = { title: "Start your free trial" }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TWO PUBLIC SIGNUP FUNNELS → ONE. /signup now redirects to /get-started.

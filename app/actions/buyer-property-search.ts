@@ -14,46 +14,24 @@ import { inferBuyerPersona } from '@/lib/buyer-search/persona-inference'
 
 import { isValidUUID } from '@/lib/validations'
 import { handleError } from '@/lib/errors'
-import { createClient } from '@/lib/supabase/server'
 import { createServiceClient } from '@/lib/supabase/service'
+import { requireContactAccess as requirePortalContactAccess } from '@/lib/portal/require-contact-access'
 
-// Search actions burn paid AI inference + read contact context. Was
-// unauthenticated previously — any caller could probe contacts by UUID.
+// TOMBSTONE (wave 159, lane 159F3 — orphan doctrine §1.1, R2B-10 + R2E-07): a LOCAL COPY of the portal gate lived here
+// ("the contact themselves, or staff in the same brokerage" — the same six-seat roster, retyped). It was a duplicate of
+// lib/portal/require-contact-access.ts:114 requireContactAccess, and narrower than it (no accepted-invite branch, refused reads
+// read as "not found"). What it had that the survivor lacked — the uuid check before any read, and the { brokerageId, userId }
+// answer these three doors use — is kept in the thin adapter below; the decision itself is the survivor's, whose staff branch now
+// asks the ONE contact reach rule (lib/auth/contact-access.ts assertCanActOnContact). Search actions burn paid AI inference and
+// read contact context, so they take the "write" intent (the survivor's default): a compliance officer reviews, never spends.
 async function requireContactAccess(contactId: string): Promise<
   | { ok: true; brokerageId: string; userId: string }
   | { ok: false; error: string }
 > {
   if (!isValidUUID(contactId)) return { ok: false, error: 'Invalid contact ID' }
-  const authClient = await createClient()
-  const { data: { user } } = await authClient.auth.getUser()
-  if (!user) return { ok: false, error: 'Unauthorized' }
-  const svc = createServiceClient()
-  const { data: contact } = await svc
-    .from('contacts')
-    .select('brokerage_id, contact_user_id, email')
-    .eq('id', contactId)
-    .maybeSingle()
-  if (!contact?.brokerage_id) return { ok: false, error: 'Contact not found' }
-  // The contact viewing their own portal.
-  const isSelf =
-    contact.contact_user_id === user.id ||
-    !!(contact.email && user.email && contact.email.toLowerCase() === user.email.toLowerCase())
-  if (isSelf) return { ok: true, brokerageId: contact.brokerage_id, userId: user.id }
-  // Otherwise must be staff in the same brokerage (matches the portal layout whitelist).
-  const { data: callerRow } = await svc
-    .from('users')
-    .select('brokerage_id, user_type')
-    .eq('id', user.id)
-    .maybeSingle()
-  if (
-    callerRow?.brokerage_id === contact.brokerage_id &&
-    // SCOPE LADDER (staff roster): 'superadmin' removed — dead as users.user_type
-    // (0 live rows); broker_owner added — storable same-tenant seat that owns the brokerage.
-    ["agent","team_lead","tc","admin","broker","broker_owner"].includes(((callerRow as any)?.user_type) ?? "")
-  ) {
-    return { ok: true, brokerageId: contact.brokerage_id, userId: user.id }
-  }
-  return { ok: false, error: 'Forbidden' }
+  const gate = await requirePortalContactAccess(contactId)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  return { ok: true, brokerageId: gate.brokerageId, userId: gate.userId }
 }
 
 /**
@@ -76,7 +54,7 @@ export async function searchPropertiesWithNaturalLanguage(params: {
   if (!gate.ok) return { success: false, error: gate.error }
   // WAVE 155 (lane 155R19): the search writes (signals on the contact, the comp cache, the model's cost row) — ONE receipt, session user, the contact's tenant.
   const { ledgerSessionAction, resultFamily } = await import('@/lib/kernel/action-ledger')
-  return resultFamily(await ledgerSessionAction({ brokerageId: gate.brokerageId, action: 'buyer.property_search.run', actor: { type: 'user', userId: gate.userId }, subject: { type: 'contact', id: params.contactId }, riskClass: 'LOW_RISK_WRITE', reasonCode: 'HUMAN_REQUESTED' }, async () => searchPropertiesCore(params)))
+  return resultFamily(await ledgerSessionAction({ brokerageId: gate.brokerageId, action: 'buyer.property_search.run', actor: { type: 'user', userId: gate.userId }, subject: { type: 'contact', id: params.contactId }, riskClass: 'LOW_RISK_WRITE', reasonCode: 'HUMAN_REQUESTED' }, async () => searchPropertiesCore({ ...params, brokerageId: gate.brokerageId })))
 }
 
 export async function explainPropertyMatchForBuyer(params: {

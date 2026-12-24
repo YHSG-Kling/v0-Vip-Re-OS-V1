@@ -539,6 +539,27 @@ export const REFERRAL_EMITTERS: Record<string, ReferralEmitterInfo> = {
     sourceFile: "lib/campaign-sequences/step-executor.ts",
     marker: 'collabDomain: "sequence_touch_cadence"',
   },
+  // WAVE 158 (lane 158B, registered by the integrator). Until this wave neither of these two domains had a raiser: the registry's
+  // own comments said so, and a permit or a person's own public words reached the manager that acts on them only as a row another
+  // manager happened to read. data_steward classifies the evidence (topic / property / person) and refers — it never sends.
+  evidence_property_prep_hook: {
+    key: "evidence_property_prep_hook",
+    collabDomain: "seller_signal_education_routing",
+    from: "data_steward",
+    kind: "hook",
+    what: "A permit linked at or above the person-link threshold to a person the tenant holds (with marketing consent) — the property-prep guide referred to listing_concierge; data_steward sends nothing",
+    sourceFile: "lib/intent/movement-signals.ts",
+    marker: 'collabDomain: "seller_signal_education_routing"',
+  },
+  evidence_first_person_review_hook: {
+    key: "evidence_first_person_review_hook",
+    collabDomain: "public_records_seller_signals",
+    from: "data_steward",
+    kind: "hook",
+    what: "A person's own first-party words on a contact the tenant holds — a qualified-person review referred to ai_isa; data_steward sends nothing",
+    sourceFile: "lib/intent/movement-signals.ts",
+    marker: 'collabDomain: "public_records_seller_signals"',
+  },
 }
 
 /** PURE: the emitters declared for a collaboration domain (simulator + governance surface). */

@@ -235,8 +235,18 @@ console.log("\n═══ 4. The sites fixed in this pass stay fixed ═══")
   ok("lifetime-customers no longer substitutes the auth user id for the agents id —\n    it fed six agents-class consumers, none of which tolerate a users id",
     /setCurrentAgentId\(agentRow\?\.id \?\? ""\)/.test(ltc) &&
     !/setCurrentAgentId\(agentRow\?\.id \?\? authUser\.id\)/.test(ltc))
-  ok("...while still passing the USERS id to the NPV ledger, which is users-class —\n    the page keeps both ids rather than collapsing them",
-    /getAgentLifetimeNpvRanked\(\{\s*agentId:\s*authUser\.id/.test(ltc))
+  // WAYPOINT RETIRED (wave 159, lane 159C follow-up 4). This check REQUIRED the page to pass `authUser.id` to
+  // getAgentLifetimeNpvRanked, "because the NPV ledger is users-class". It is not: lifetime_customer_npv_scores.agent_id
+  // FKs agents(id) (scripts/schema-fk-map.ts), so the users id the page passed filtered an agents-class column and
+  // matched nothing — the panel was always empty, and this check held it that way. The RULE: the page hands the NPV read
+  // NO id of either class; the action takes the agent seat and the tenant from the session (app/actions/lifetime-npv.ts,
+  // driven on the in-memory database by scripts/wave159-c-guard.ts FU4b).
+  const npvReadTakesAnId = (src: string) => /getAgentLifetimeNpvRanked\(\s*\{[^}]*\bagentId\b/.test(src)
+  ok("...and hands the NPV read NO id of either class — the action takes the agent seat\n    from the session (the ledger's agent_id is agents-class; the users id once passed\n    here matched nothing)",
+    /getAgentLifetimeNpvRanked\(/.test(ltc) && !npvReadTakesAnId(ltc))
+  ok("   POSITIVE CONTROL: that finder sees the retired users-id call, and passes the\n    call that hands over no id",
+    npvReadTakesAnId("getAgentLifetimeNpvRanked({ agentId: authUser.id, limit: 100 })") &&
+    !npvReadTakesAnId("getAgentLifetimeNpvRanked({ limit: 100 })"))
 
   const rev = code(read("app/actions/ai-review-automation.ts"))
   // Lane 86E: the review-request WRITER moved to the server-only core
@@ -433,7 +443,9 @@ console.log("\n═══ 5. The last eight — where the fix and the bug were on
   const onb = code(read("app/dashboard/onboarding/page.tsx"))
   ok("onboarding passes the agents id or refuses — the old fallback fired ONLY\n    for the non-agent roles that have no agent curriculum, so it substituted a\n    users id precisely when there was nothing to show",
     /agentId,\n/.test(onb) && !/agentId: agentId \?\? user\.id/.test(onb) &&
-    /does not have an agent curriculum/.test(onb))
+    // Re-pinned (wave 159 QZ, lane R5): the refusal's sentence changed from "Your role (<raw key>) does not have an agent
+    // curriculum" to the plain "has no curriculum of its own" — same honest notice, no fallback, role shown in words.
+    /has no curriculum of its own/.test(onb))
 }
 
 console.log("\n═══ 6. The site that exposed the false zero ═══")
@@ -660,12 +672,18 @@ console.log("\n═══ 12. The last three sites — and the surface behind one
   // agent_id FKs agents(id), user_id FKs auth.users(id). The destination,
   // notifications.user_id, FKs public.users — whose id is set to the auth uid
   // on insert. So user_id is the usable one and the order was backwards.
+  // PIN MOVED (lane FX-C, wave 159): since lane SP, referral_partners.user_id is the PARTNER's OWN platform seat (the person the
+  // partner IS — lib/referrals/referral-record.ts fileRelationshipPartner `userId`), so "prefer user_id" addressed the internal
+  // nudge about a partner to that partner. The rule this check holds is unchanged — the nudge goes to a users.id, resolved
+  // through agents (never an agents.id into notifications.user_id) — and its subject is now the KEEPING agent only.
   const r = code(read("lib/referrals/referral-reciprocity-runner.ts"))
-  ok("the reciprocity nudge prefers referral_partners.user_id and resolves\n    agent_id through agents when it is absent — the order was reversed, so the\n    insert was rejected on exactly the partners that HAVE an assigned agent",
-    /notifyUserId: string \| null = \(p\.user_id as string \| null\) \?\? null/.test(r) &&
-    /resolveUserIdForAgentRecord\(svc as any, p\.agent_id as string\)/.test(r))
+  ok("the referral nudge is addressed to the KEEPING agent's users.id — referral_partners.agent_id resolved\n    through agents (never an agents.id, which notifications.user_id rejects), and never the partner's own\n    user_id seat",
+    /keeperUser\.set\(p\.id, p\.agent_id \? await resolveUserIdForAgentRecord\(svc as any, p\.agent_id as string\) : null\)/.test(r) &&
+    !/p\.user_id/.test(r))
   ok("...and the insert error is SURFACED, not swallowed by `.then(() => {}, () => {})`",
     !/\}\)\.then\(\(\) => \{\}, \(\) => \{\}\)/.test(r) && /if \(nudgeErr\) console\.error/.test(r))
+  ok("POSITIVE CONTROL (lane FX-C): the finder still sees the old partner-seat addressing it refuses",
+    /p\.user_id/.test("let notifyUserId: string | null = (p.user_id as string | null) ?? null"))
   ok("...and `escalated` reflects whether the nudge actually landed, not merely\n    whether an id existed to address it to",
     /escalated = sig\.ok \|\| nudged/.test(r) && !/escalated = sig\.ok \|\| !!args\./.test(r))
 

@@ -17,6 +17,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { siteUrl } from "@/lib/platform/site-url"
 import { serializeJsonLd } from "@/lib/geo/video-landing"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 300
@@ -52,9 +53,10 @@ async function loadTeamSite(slug: string) {
 export async function generateMetadata({ params }: PageProps) {
   const { slug } = await params
   const data = await loadTeamSite(slug)
-  if (!data) return { title: "Real Estate Team" }
+  // The team's own tab (wave 159 round QZ, lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): never the platform's.
+  if (!data) return tenantPageMetadata("Real Estate Team", null)
   const desc = (data.t.tagline ?? data.t.bio_text ?? `${data.t.name} — real estate team.`).slice(0, 160)
-  return { title: data.t.name, description: desc, openGraph: { title: data.t.name, description: desc, type: "website" } }
+  return { ...tenantPageMetadata(data.t.name, (data.b as { name?: string | null } | null)?.name ?? null, desc), openGraph: { title: data.t.name, description: desc, type: "website" } }
 }
 
 const money = (n: number | null) => (n ? `$${Number(n).toLocaleString("en-US")}` : "")
@@ -101,7 +103,7 @@ export default async function TeamSitePage({ params }: PageProps) {
           <h2 className="text-2xl font-bold mb-8">Our listings</h2>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {listings.map((l: any) => (
-              <Link key={l.id} href={`/listing/${l.mls_number ?? l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow">
+              <Link key={l.id} href={`/listings/${l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow">
                 <div className="aspect-[4/3] bg-muted overflow-hidden">
                   {l.primary_photo_url && (
                     // eslint-disable-next-line @next/next/no-img-element

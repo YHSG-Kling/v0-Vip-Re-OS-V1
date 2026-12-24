@@ -35,6 +35,7 @@ import {
 import { computeAndPersistGapAction } from "@/app/actions/income-engine"
 import { sendEmail } from "@/lib/providers/messaging"
 import { verifyCronAuth } from "@/lib/cron-auth"
+import { storedImpact } from "@/lib/finance/commission-leak-policy"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 600   // 10 minutes — many agents possible
@@ -77,6 +78,12 @@ function buildDigestHtml(params: {
   weighted30:     number
   weighted90:     number
   weighted180:    number
+  /** What the projection leaves out (sphere contacts with no referral value estimated), or null. */
+  projectionNote: string | null
+  /** What the sphere dollars inside the 180-day figure and the projection are based on (the agent's own recorded
+   *  commissions, "based on your N closed deals"), or null when none are counted — then the 180-day figure is the
+   *  pipeline only and says so. */
+  projectionBasisNote: string | null
   actions:        Array<{
     rank: number
     title: string
@@ -98,17 +105,19 @@ function buildDigestHtml(params: {
   const actionsHtml = params.actions.length === 0
     ? `<p style="color:#64748b;">No specific actions surfaced this week. Add contacts and listings to your pipeline to generate recommendations.</p>`
     : `<table style="width:100%;border-collapse:collapse;margin-top:12px;">
-         ${params.actions.map(a => `
+         ${params.actions.map(a => ({ ...a, impact: storedImpact(a.impactCents, a.description) })).map(a => `
            <tr>
              <td style="vertical-align:top;padding:12px 8px;border-bottom:1px solid #e2e8f0;width:30px;font-weight:bold;color:#1e40af;">#${a.rank}</td>
              <td style="vertical-align:top;padding:12px 8px;border-bottom:1px solid #e2e8f0;">
                <div style="font-weight:600;font-size:14px;">${a.title}</div>
                <div style="color:#64748b;font-size:12px;margin-top:4px;">
                  <span style="background:#e0f2fe;color:#075985;padding:2px 6px;border-radius:4px;margin-right:6px;">${CATEGORY_LABELS[a.category] ?? a.category}</span>
-                 ${a.description ?? ""}
+                 ${a.impact.description ?? ""}
                </div>
                <div style="font-size:12px;margin-top:6px;">
-                 <span style="color:#15803d;font-weight:600;">+${fmtCents(a.impactCents)} expected</span>
+                 ${a.impact.dollars != null
+                   ? `<span style="color:#15803d;font-weight:600;">Impact ${a.impact.words}</span>`
+                   : `<span style="color:#b45309;font-weight:600;">${a.impact.words}</span>`}
                  <span style="color:#64748b;margin-left:12px;">${a.effortHours}h effort</span>
                  ${a.dueBy ? `<span style="color:#b45309;margin-left:12px;">Due ${new Date(a.dueBy).toLocaleDateString()}</span>` : ""}
                </div>
@@ -144,8 +153,10 @@ function buildDigestHtml(params: {
       &nbsp;·&nbsp;
       <strong>90d:</strong> ${fmtCents(params.weighted90)}
       &nbsp;·&nbsp;
-      <strong>180d (incl. sphere):</strong> ${fmtCents(params.weighted180)}
+      <strong>180d (${params.projectionBasisNote ? "incl. sphere referrals" : "pipeline only"}):</strong> ${fmtCents(params.weighted180)}
     </div>
+    ${params.projectionBasisNote ? `<p style="color:#475569;font-size:12px;margin:6px 0 0 0;">${params.projectionBasisNote}</p>` : ""}
+    ${params.projectionNote ? `<p style="color:#b45309;font-size:12px;margin:6px 0 0 0;">${params.projectionNote}</p>` : ""}
 
     <h2 style="font-size:16px;margin:24px 0 4px 0;">Your ${params.actions.length} actions for this week</h2>
     ${actionsHtml}
@@ -242,6 +253,8 @@ export async function GET(request: NextRequest) {
           weighted30:            g.weighted_30_cents,
           weighted90:            g.weighted_90_cents,
           weighted180:           g.weighted_180_cents,
+          projectionNote:        g.projection_note,
+          projectionBasisNote:   g.projection_basis_note,
           actions: g.actions.map(a => ({
             rank:        a.action_rank,
             title:       a.action_title,

@@ -3,6 +3,7 @@ import type { ManagerOutcome } from "@/lib/kernel/outcome-learning"
 import { MIN_DECISIONS, TRUST_THRESHOLD } from "@/lib/kernel/outcome-learning"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
 
 /**
  * THE TRUST METER — outcome learning, visible. Per-manager human-approval rates from
@@ -28,7 +29,7 @@ export function TrustMeter({
     return (
       <Card className="p-4 mb-4">
         <h2 className="text-sm font-semibold">Manager trust — your decisions, counted</h2>
-        <p className="mt-1 text-xs text-muted-foreground">No approvals or rejections counted yet — every decision you make on the queue below builds each manager&apos;s record.</p>
+        <p className="mt-1 text-xs text-muted-foreground">No approvals or rejections counted yet — every decision you make in the approval queue builds each manager&apos;s record.</p>
       </Card>
     )
   }
@@ -63,7 +64,7 @@ export function TrustMeter({
                 />
               </div>
               <div className="mt-1 text-xs text-muted-foreground">
-                {o!.approved} approved · {o!.rejected} rejected ({o!.decisions} decisions)
+                {`${o!.approved} approved · ${o!.rejected} rejected (${pluralize(o!.decisions, "decision")})`}
               </div>
               {fb.length > 0 && (
                 <div className="mt-2 text-xs text-muted-foreground italic">

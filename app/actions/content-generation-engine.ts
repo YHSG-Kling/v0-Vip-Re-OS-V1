@@ -18,8 +18,8 @@ import { logContentGeneration, logOmnipresentGeneration, getContentGenerationHis
 
 
 import { v4 as uuidv4 } from "uuid"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { createServiceClient } from "@/lib/supabase/service"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   buildComplianceSystemBlocks,
   precheckBriefForFairHousing,
@@ -86,7 +86,7 @@ async function resolveAuthorizedAgentId(): Promise<
   | { ok: true; agentId: string | null; brokerageId: string; userId: string }
   | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { ok: false, error: "Unauthorized" }
   }

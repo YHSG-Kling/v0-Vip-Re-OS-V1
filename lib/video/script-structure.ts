@@ -693,6 +693,24 @@ export function shortFormStructureDirective(args: { durationSeconds: number; per
   ].join("\n")
 }
 
+/**
+ * PURE. The excerpt a script CARD shows in the video library (wave 159 round QZ, lane FQ6). The card printed the first 150
+ * characters plus "..." — and a script that opens by restating its title showed the title twice and only then its hook, so
+ * every card read alike. The excerpt now starts at the script's own opening: a first sentence that only restates the title
+ * is skipped (compared on letters and digits; sentences are the one splitter, spokenSentences, above). It is cut at a word
+ * boundary and carries "…" only when something was cut.
+ */
+export function scriptCardExcerpt(title: string | null | undefined, script: string | null | undefined, maxChars = 150): string {
+  const norm = (t: string | null | undefined) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+  const sentences = spokenSentences(script)
+  const t = norm(title)
+  const body = (sentences.length > 1 && t && norm(sentences[0]) === t ? sentences.slice(1) : sentences).join(" ")
+  if (body.length <= maxChars) return body
+  const cut = body.slice(0, maxChars)
+  const space = cut.lastIndexOf(" ")
+  return `${(space > maxChars * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.—–-]+$/, "")}…`
+}
+
 /** What the screen shows for a script: a short on-screen hook, a title, three beats. */
 export interface OnScreenCopy { script: string; title: string; hook: string; bullets: string[] }
 
@@ -771,4 +789,317 @@ export function hookStingFrames(args: {
   }
   // The host pace is the caller's (duration-model hostWordsPerMinute — one number, §6).
   return { frames: clamp((hookWords / Math.max(1, args.wordsPerMinute)) * 60 * fps), source: "estimate" }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// § VIDEO AD BEAT SHEET — Hook → Hold → Proof → Ask (wave 159, lane ZV)
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// The owner asked for professional video posts and ads — the format and the
+// quality bar of a produced local-interest spot, never its name, people,
+// footage or look. That bar is a BEAT SHEET, and it lives here, inside the one
+// script-structure module, because it is the same short-form shape above with
+// two things added: several hooks per creative (so the platform can tell which
+// one stops people) and a PROOF beat whose every claim carries where it came
+// from. The spoken hook still obeys SHORT_FORM_HOOK_MAX_SECONDS; the hook BEAT
+// is the first VIDEO_AD_HOOK_WINDOW_SECONDS, where the on-screen hook holds.
+//
+// THE PROOF RULE. A figure carries its source and its date; a result names
+// the record it came from; a person's words name the person and their recorded
+// on-camera release; a listing fact names the listing. A beat sheet that
+// cannot say where its proof came from is HELD, not softened — the product
+// never invents a statistic, a testimonial or a result (CLAUDE.md §5).
+//
+// PURE. No I/O. Fair Housing is judged by the writer's caller
+// (lib/video/video-director.ts planVideoAd → detectFairHousingRedFlags), which
+// escalates a hard finding to a person; this module never imports the
+// compliance stack, because Remotion bundles it (caption-plan imports it).
+
+/** The four beats, in order. */
+export const VIDEO_AD_BEATS = ["hook", "hold", "proof", "ask"] as const
+export type VideoAdBeat = (typeof VIDEO_AD_BEATS)[number]
+
+/** The hook BEAT — what the screen holds before the viewer decides to stay. */
+export const VIDEO_AD_HOOK_WINDOW_SECONDS = 3
+
+/** Alternative hooks every creative carries, so the winner is measured, not guessed. */
+export const VIDEO_AD_MIN_HOOKS = 3
+
+export const VIDEO_AD_FORMATS = [
+  "local_voices", "client_testimonial", "market_update", "listing_tour", "myth_or_tip", "neighborhood_spotlight", "just_sold",
+] as const
+export type VideoAdFormat = (typeof VIDEO_AD_FORMATS)[number]
+
+/** Where a proof beat's claim comes from. */
+export type VideoAdProofKind = "sourced_figure" | "recorded_result" | "own_words" | "listing_record"
+/** Who appears on camera. A third party needs a recorded on-camera release before ANY render or post. */
+export type VideoAdOnCamera = "none" | "agent" | "third_party"
+
+export interface VideoAdFormatSpec {
+  format: VideoAdFormat
+  /** What a person reads. */
+  label: string
+  /** The director's situation (lib/video/video-director.ts SituationKind) this format is commissioned as. */
+  situation: string
+  /** The registered composition the master renders through — one composition, every placement. */
+  compositionId: string
+  onCamera: VideoAdOnCamera
+  proofKinds: readonly VideoAdProofKind[]
+  durationSeconds: 15 | 30
+  /** The writer's brief, beat by beat. */
+  beats: Record<VideoAdBeat, string>
+}
+
+export const VIDEO_AD_FORMAT_SPECS: Record<VideoAdFormat, VideoAdFormatSpec> = {
+  local_voices: {
+    format: "local_voices", label: "Local voices interview", situation: "testimonial", compositionId: "TestimonialReel",
+    onCamera: "third_party", proofKinds: ["own_words"], durationSeconds: 30,
+    beats: {
+      hook: "A real local's most surprising line about the place, shown before anyone is introduced.",
+      hold: "The question they were asked, in plain words, so the viewer knows what they are about to hear.",
+      proof: "Their own recorded words — named, released on camera, never re-written or voiced by anyone else.",
+      ask: "One no-pressure next step about the area (a guide, a question to send).",
+    },
+  },
+  client_testimonial: {
+    format: "client_testimonial", label: "Client testimonial", situation: "testimonial", compositionId: "TestimonialReel",
+    onCamera: "third_party", proofKinds: ["own_words"], durationSeconds: 30,
+    beats: {
+      hook: "The client's own strongest sentence, first.",
+      hold: "What they were trying to do (sell, buy, move) — the situation, never who they are.",
+      proof: "Their recorded words, named, with their on-camera release on record.",
+      ask: "One next step for someone in the same situation.",
+    },
+  },
+  market_update: {
+    format: "market_update", label: "Market update", situation: "market_update", compositionId: "MarketUpdateReel",
+    onCamera: "agent", proofKinds: ["sourced_figure"], durationSeconds: 30,
+    beats: {
+      hook: "The one number that changed, as a question or a plain fact.",
+      hold: "Why that number matters to someone deciding this season.",
+      proof: "The figure with its source and its date, on screen.",
+      ask: "One next step (ask for the full report, a quick call about their plans).",
+    },
+  },
+  listing_tour: {
+    // JustListedReelSquare, not PhotoWalkthroughReel: the walkthrough's 3 s end card is longer than the 2 s brand outro an ad
+    // allows (lib/video/media-variant-contract.ts planPlacementSet refuses it); the square listing reel's bookends are 2 s each.
+    format: "listing_tour", label: "Listing tour", situation: "new_listing", compositionId: "JustListedReelSquare",
+    onCamera: "none", proofKinds: ["listing_record"], durationSeconds: 30,
+    beats: {
+      hook: "The home's single most specific feature, before the address.",
+      hold: "Three rooms, one detail each — the property, never who should live there.",
+      proof: "The facts from the listing record (price, beds, baths, square feet) and nothing beyond it.",
+      ask: "Book a showing or ask a question.",
+    },
+  },
+  myth_or_tip: {
+    format: "myth_or_tip", label: "Myth or tip explainer", situation: "explainer", compositionId: "AgentTalkingHeadReel",
+    onCamera: "agent", proofKinds: ["sourced_figure"], durationSeconds: 30,
+    beats: {
+      hook: "The myth stated plainly, or the mistake named.",
+      hold: "What actually happens, in one or two sentences.",
+      proof: "The rule or figure with where it comes from and its date.",
+      ask: "One question the viewer can send.",
+    },
+  },
+  neighborhood_spotlight: {
+    format: "neighborhood_spotlight", label: "Neighborhood spotlight", situation: "neighborhood", compositionId: "NeighborhoodSpotlightReel",
+    onCamera: "none", proofKinds: ["sourced_figure"], durationSeconds: 30,
+    beats: {
+      hook: "A specific place or fact about the area, never a claim about who lives there.",
+      hold: "Two or three places worth knowing — parks, transit, the market.",
+      proof: "A sourced figure about the housing (median price, days on market) with its source and date.",
+      ask: "Ask for the area guide or the homes available now.",
+    },
+  },
+  just_sold: {
+    format: "just_sold", label: "Just sold proof", situation: "just_sold", compositionId: "JustSoldReelSquare",
+    onCamera: "none", proofKinds: ["recorded_result"], durationSeconds: 15,
+    beats: {
+      hook: "The result in one line (sold, how it went) — only what the closed record shows.",
+      hold: "The home in two or three photos.",
+      proof: "The recorded result (the closed transaction it came from).",
+      ask: "One next step for a homeowner thinking about their plans.",
+    },
+  },
+}
+
+export function isVideoAdFormat(raw: unknown): raw is VideoAdFormat {
+  return typeof raw === "string" && (VIDEO_AD_FORMATS as readonly string[]).includes(raw)
+}
+
+export interface VideoAdProof {
+  kind: VideoAdProofKind
+  /** What the screen / voice says. */
+  text: string
+  /** A sourced figure: who published it ("county recorder", "the MLS"). */
+  source?: string | null
+  /** A sourced figure: the date the figure is as of (ISO date). */
+  asOf?: string | null
+  /** A recorded result or a listing fact: the record id it came from. */
+  recordId?: string | null
+  /** A person's own words: their recorded on-camera release (lib/video/video-staging.ts verifyOnCameraReleases). */
+  releaseId?: string | null
+  speakerName?: string | null
+}
+
+export interface VideoAdBeatSheetInput {
+  format: VideoAdFormat
+  durationSeconds?: number
+  hooks: string[]
+  hold: string
+  proof: VideoAdProof
+  ask: string
+}
+
+export interface VideoAdBeatSlot { beat: VideoAdBeat; fromSeconds: number; toSeconds: number; text: string }
+
+export interface VideoAdBeatSheet {
+  format: VideoAdFormat
+  durationSeconds: number
+  /** The distinct hooks, in the order given. */
+  hooks: string[]
+  beats: VideoAdBeatSlot[]
+  /** HARD reasons this sheet may not be produced (missing provenance, fewer than three hooks, urgency in the ask). */
+  held: string[]
+  /** ADVISORY — passed through, never a hold (CLAUDE.md §5). */
+  warnings: string[]
+  ready: boolean
+}
+
+/** The beat windows for a runtime: the hook beat is fixed; the rest split the remainder. PURE. */
+function videoAdBeatWindows(durationSeconds: number): Record<VideoAdBeat, { from: number; to: number }> {
+  const total = Math.max(VIDEO_AD_HOOK_WINDOW_SECONDS + 3, Math.round(durationSeconds))
+  const rest = total - VIDEO_AD_HOOK_WINDOW_SECONDS
+  const holdTo = VIDEO_AD_HOOK_WINDOW_SECONDS + Math.round(rest * 0.35)
+  const proofTo = VIDEO_AD_HOOK_WINDOW_SECONDS + Math.round(rest * 0.8)
+  return {
+    hook: { from: 0, to: VIDEO_AD_HOOK_WINDOW_SECONDS },
+    hold: { from: VIDEO_AD_HOOK_WINDOW_SECONDS, to: holdTo },
+    proof: { from: holdTo, to: proofTo },
+    ask: { from: proofTo, to: total },
+  }
+}
+
+const normHook = (h: string) => h.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim()
+
+/**
+ * Numbers that read as a CLAIM: a money amount, a percentage, or any figure of
+ * 10 or more ("3 things buyers miss" counts items; "$412,000" and "12%" claim).
+ */
+function claimNumbers(text: string): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(/\$\s?\d[\d,]*(?:\.\d+)?\s?[kKmM]?|\d[\d,]*(?:\.\d+)?\s?%|\b\d[\d,]*(?:\.\d+)?\b/g)) {
+    const raw = m[0]
+    const n = Number(raw.replace(/[^\d.]/g, ""))
+    if (raw.includes("$") || raw.includes("%") || (Number.isFinite(n) && n >= 10)) out.push(raw.replace(/\s+/g, ""))
+  }
+  return out
+}
+const digitsOf = (s: string) => s.replace(/[^\d.]/g, "")
+
+/** Urgency, scarcity and guarantees — never in an ask (no fake scarcity; a guarantee is a regulated promise). */
+const PRESSURE_ASK = /\b(act now|hurry|last chance|only \d+ (left|spots?)|limited time|don'?t miss|before it'?s gone|guarantee[ds]?|risk[- ]free)\b/i
+/** A superlative nobody substantiated. */
+const UNSUBSTANTIATED_SUPERLATIVE = /(#\s?1\b|\bnumber one\b|\bbest agent\b|\btop[- ]rated\b|\beveryone (wants|is)\b|\bthe best in\b)/i
+
+/**
+ * PURE. Judge a video ad's beat sheet: ≥ VIDEO_AD_MIN_HOOKS different hooks,
+ * a proof whose provenance is on record for its kind, no claim-number the proof
+ * does not carry, one restrained ask. HARD findings hold the sheet; structure
+ * advice passes through as warnings.
+ */
+export function assessVideoAdBeatSheet(input: VideoAdBeatSheetInput): VideoAdBeatSheet {
+  const spec = VIDEO_AD_FORMAT_SPECS[input.format]
+  const durationSeconds = Math.round(input.durationSeconds ?? spec?.durationSeconds ?? 30)
+  const held: string[] = []
+  const warnings: string[] = []
+  if (!spec) {
+    return { format: input.format, durationSeconds, hooks: [], beats: [], held: [`"${String(input.format)}" is not a video ad format`], warnings, ready: false }
+  }
+
+  // HOOKS — distinct after normalisation; each short enough to land in the hook beat.
+  const seen = new Set<string>()
+  const hooks: string[] = []
+  for (const h of input.hooks ?? []) {
+    const t = (h ?? "").trim()
+    const k = normHook(t)
+    if (!k || seen.has(k)) continue
+    seen.add(k)
+    hooks.push(t)
+  }
+  if (hooks.length < VIDEO_AD_MIN_HOOKS) held.push(`a video ad carries at least ${VIDEO_AD_MIN_HOOKS} different hooks so the one that stops people can be measured — this one has ${hooks.length}`)
+  const hookBudget = hookWordBudget(VIDEO_AD_HOOK_WINDOW_SECONDS)
+  for (const h of hooks) {
+    const n = spokenWords(h).length
+    if (n > hookBudget) warnings.push(`structure: the hook "${h}" is ${n} words — ${hookBudget} or fewer lands inside the first ${VIDEO_AD_HOOK_WINDOW_SECONDS} seconds`)
+  }
+
+  // PROOF — provenance by kind, and the kind must belong to the format.
+  const proof = input.proof ?? ({ kind: "sourced_figure", text: "" } as VideoAdProof)
+  if (!spec.proofKinds.includes(proof.kind)) held.push(`a ${spec.label.toLowerCase()} proves itself with ${spec.proofKinds.map((k) => k.replace(/_/g, " ")).join(" or ")}, not ${proof.kind.replace(/_/g, " ")}`)
+  if (!proof.text?.trim()) held.push("the proof beat is empty — a video ad proves what its hook says")
+  if (proof.kind === "sourced_figure") {
+    if (claimNumbers(proof.text ?? "").length === 0 && !/\d/.test(proof.text ?? "")) held.push("a sourced-figure proof shows a figure — there is no number in it")
+    if (!proof.source?.trim()) held.push("the figure on screen has no source — say who published it")
+    if (!proof.asOf?.trim() || Number.isNaN(Date.parse(proof.asOf))) held.push("the figure on screen has no as-of date — a figure without its date is not shown")
+  }
+  if (proof.kind === "recorded_result" && !proof.recordId?.trim()) held.push("a result is shown only from the closed record it came from — no record is named, so this result would be invented")
+  if (proof.kind === "listing_record" && !proof.recordId?.trim()) held.push("listing facts come from the listing record — no listing is named")
+  if (proof.kind === "own_words") {
+    if (!proof.speakerName?.trim()) held.push("a real person's words name the person who said them")
+    if (!proof.releaseId?.trim()) held.push("a real person on camera needs their recorded on-camera release before anything is rendered or posted — no release is on this sheet")
+  }
+
+  // NO INVENTED STATISTIC — a claim-number anywhere must be one the proof carries.
+  const proofDigits = new Set(claimNumbers(proof.text ?? "").map(digitsOf))
+  for (const [beat, text] of [["hook", hooks.join(" | ")], ["hold", input.hold ?? ""], ["ask", input.ask ?? ""]] as const) {
+    for (const n of claimNumbers(text)) {
+      if (!proofDigits.has(digitsOf(n))) held.push(`the ${beat} says "${n}", which the proof does not carry — a number that is not sourced is not shown`)
+    }
+  }
+  for (const [beat, text] of [["hook", hooks.join(" | ")], ["hold", input.hold ?? ""], ["proof", proof.text ?? ""], ["ask", input.ask ?? ""]] as const) {
+    const m = UNSUBSTANTIATED_SUPERLATIVE.exec(text)
+    if (m) held.push(`the ${beat} claims "${m[0]}" — a superlative needs a record behind it, and none is on this sheet`)
+  }
+
+  // ASK — one, restrained.
+  const ask = (input.ask ?? "").trim()
+  if (!ask) held.push("the ask is empty — end on one specific next step")
+  else {
+    const p = PRESSURE_ASK.exec(ask)
+    if (p) held.push(`the ask uses "${p[0]}" — no urgency, scarcity or guarantees; one calm next step`)
+    if (spokenSentences(ask).length > 1) warnings.push("structure: the ask is more than one sentence — one ask only")
+    const shape = assessScriptStructure(`${hooks[0] ?? "Hook."} ${input.hold ?? ""} ${ask}`)
+    if (!shape.ctaPresent) warnings.push("structure: the ask does not ask for anything — name the one next step")
+  }
+  if (!(input.hold ?? "").trim()) warnings.push("structure: the hold beat is empty — say why the hook matters before the proof")
+
+  const w = videoAdBeatWindows(durationSeconds)
+  const beats: VideoAdBeatSlot[] = [
+    { beat: "hook", fromSeconds: w.hook.from, toSeconds: w.hook.to, text: hooks[0] ?? "" },
+    { beat: "hold", fromSeconds: w.hold.from, toSeconds: w.hold.to, text: (input.hold ?? "").trim() },
+    { beat: "proof", fromSeconds: w.proof.from, toSeconds: w.proof.to, text: (proof.text ?? "").trim() },
+    { beat: "ask", fromSeconds: w.ask.from, toSeconds: w.ask.to, text: ask },
+  ]
+  return { format: input.format, durationSeconds, hooks, beats, held, warnings, ready: held.length === 0 }
+}
+
+/**
+ * The writer's prompt block for a video ad — COMPLIANCE FIRST: the Fair Housing
+ * rule is in the writing instruction, not only in the scan afterwards
+ * (CLAUDE.md §5). The writer returns several hooks and a proof it can source.
+ */
+export function videoAdWritingDirective(args: { format: VideoAdFormat; durationSeconds?: number }): string {
+  const spec = VIDEO_AD_FORMAT_SPECS[args.format]
+  const seconds = Math.round(args.durationSeconds ?? spec.durationSeconds)
+  return [
+    `VIDEO AD BEAT SHEET — ${spec.label} (${seconds} seconds):`,
+    "FAIR HOUSING FIRST: describe the property, the market and the place — never the people who live there or who \"should\" buy; no wording about race, color, religion, sex, disability, familial status, national origin or any group; no schools-as-demographics, no \"safe\" or \"exclusive\" neighborhood language.",
+    `1. HOOK (first ${VIDEO_AD_HOOK_WINDOW_SECONDS} seconds) — write ${VIDEO_AD_MIN_HOOKS} DIFFERENT hooks of ${hookWordBudget(VIDEO_AD_HOOK_WINDOW_SECONDS)} words or fewer, each from a different angle (a question, a specific fact, a myth). ${spec.beats.hook}`,
+    `2. HOLD — ${spec.beats.hold}`,
+    `3. PROOF — ${spec.beats.proof} Use ONLY the figures, results and quotes you were given, each with its source and date; never invent a number, a result or a testimonial.`,
+    `4. ASK — ${spec.beats.ask} One ask, calm: no urgency, no scarcity, no guarantees.`,
+  ].join("\n")
 }

@@ -15,6 +15,7 @@ import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import { PROVIDER_METADATA, type ProviderName } from "@/lib/onboarding/integration-tester"
 import { isIntegrationConnected } from "@/lib/integrations/integration-status"
 import type { IntegrationStatus } from "@/lib/integrations/integration-status"
+import { maskStaffSecret, isSecretFieldName } from "@/lib/platform/staff-action-gate"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -414,13 +415,18 @@ export async function getMaskedCredentials(
     const metadata = PROVIDER_METADATA[provider]
     const masked: Record<string, string> = {}
 
-    // Mask all credential values
+    // Mask all credential values. WAVE 159 (lane 159A4 — one masker): a secret goes through THE masker
+    // (lib/platform/staff-action-gate.ts maskStaffSecret) — a password-typed field in its configured form (no character of
+    // the value), and a field whose NAME is a secret but is typed "text" (a partner key, an integration key) in its last-four
+    // form, never its first four as this loop used to show. Every masked form carries "•", which is how the client knows an
+    // untouched field is not a new value.
     for (const field of metadata.credentialFields) {
       const value = config[field.key]
       if (value) {
         if (field.type === "password") {
-          // Fully mask sensitive fields
-          masked[field.key] = "••••••••"
+          masked[field.key] = maskStaffSecret(String(value), { tail: false })
+        } else if (isSecretFieldName(field.key)) {
+          masked[field.key] = maskStaffSecret(String(value))
         } else if (field.type === "email") {
           // Show partial email
           const [local, domain] = value.split("@")

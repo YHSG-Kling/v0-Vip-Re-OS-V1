@@ -13,7 +13,7 @@
 
 import { documentOpenHref } from "@/lib/storage/signed-doc-url"
 import { revalidatePath } from "next/cache"
-import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { isBrokerageFinanceAdmin, booksReachUserType } from "@/lib/auth/resolve-user-role"
 import { resolveSessionActor } from "@/lib/agreements/session-actor"
 import type { SetupStatusLine, TermsProposal } from "@/lib/commission/agreement-onboarding"
 import type { StartDateProposal } from "@/lib/agreements/agent-agreements"
@@ -69,9 +69,17 @@ export async function listAgentAgreementGovernanceAction(): Promise<ActionResult
   if (!agreements.ok) return { success: false, error: agreements.error }
   if (profilesRes.error) return { success: false, error: `Could not read the commission terms: ${profilesRes.error.message}` }
   if (scansRes.error) return { success: false, error: `Could not read the stored agreement scans: ${scansRes.error.message}` }
+  // WAVE 159 (lane 159A1, row 29 — report Q33 "owners tenant wide, brokers per location"): the finance roster says WHO keeps the
+  // agreements, not WHOSE. Every agent's executed agreements, commission terms and start date went to every finance seat; an office
+  // broker of a multi-office tenant now sees the agents their reach covers (lib/auth/agent-work-oversight.ts, the list form, the
+  // seat judged through booksReachUserType as the agreement writers judge it), and the tenant's unowned scans only tenant-wide.
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(db as never, { userId: s.actor.userId, brokerageId: s.actor.brokerageId, userType: booksReachUserType(s.actor) })
+  if (!ls.ok) return { success: false, error: ls.error }
   const today = new Date().toISOString().slice(0, 10)
   const profiles = new Map<string, Record<string, unknown>>(((profilesRes.data ?? []) as Array<Record<string, unknown>>).map((p) => [String(p.agent_id), p]))
-  const views: AgentAgreementGovernanceView[] = ((agentsRes.data ?? []) as Array<Record<string, any>>).map((a) => {
+  const reached = ((agentsRes.data ?? []) as Array<Record<string, any>>).filter((a) => agentWorkInListScope(ls.scope, { brokerageId: (a.brokerage_id as string | null) ?? null, agentId: String(a.id) }))
+  const views: AgentAgreementGovernanceView[] = reached.map((a) => {
     const mine = agreements.rows.filter((r) => r.agent_id === a.id)
     const commission = mine.filter((r) => r.contract_type === "commission_agreement")
     const inForce = agreementInForce(commission.length ? commission : mine, commission.length ? ["commission_agreement"] : [...TERMS_AGREEMENT_TYPES], today)
@@ -101,7 +109,7 @@ export async function listAgentAgreementGovernanceAction(): Promise<ActionResult
       setup: commissionSetupStatus({ profile, agreementInForceId: inForce?.row.id ?? null }),
     }
   }).sort((x, y) => x.name.localeCompare(y.name))
-  const scans: AgreementScanView[] = ((scansRes.data ?? []) as Array<Record<string, any>>).map((d) => ({
+  const scans: AgreementScanView[] = (ls.scope.kind === "tenant" ? (scansRes.data ?? []) as Array<Record<string, any>> : []).map((d) => ({
     id: String(d.id), scannedAt: (d.scanned_at as string | null) ?? null, summary: (d.summary as string | null) ?? null, confidence: (d.classification_confidence as string | null) ?? null,
   }))
   return { success: true, agents: views, scans }
@@ -164,6 +172,11 @@ export async function proposeAgreementTermsAction(input: { contractSignatureId: 
   const { data, error } = await db.from("contract_signatures").select("*").eq("id", input.contractSignatureId).eq("brokerage_id", s.actor.brokerageId).maybeSingle()
   if (error) return { success: false, error: `Could not read the agreement: ${error.message}` }
   if (!data) return { success: false, error: "agreement_not_found" }
+  // WAVE 159 (159A1, row 33): reading the terms an executed agreement supports is reading that agent's money — the agreement's
+  // agent must be inside the seat's reach (the writers' own rule, lib/agreements/agent-agreements.ts assertAgreementAgentReach).
+  const { assertAgreementAgentReach } = await import("@/lib/agreements/agent-agreements")
+  const reach = await assertAgreementAgentReach(db as never, s.actor, (data as { agent_id?: string | null }).agent_id ?? null, "agreement")
+  if (!reach.ok) return { success: false, error: reach.error }
   const { proposeTermsFromAgreement, loadAgreementExtraction } = await import("@/lib/commission/agreement-onboarding")
   let extraction = null
   if (input.documentId) {
@@ -207,10 +220,15 @@ export async function listDealReferralAgreementsAction(input: { transactionId: s
   if (!s.ok) return { success: false, error: s.error }
   if (!isBrokerageFinanceAdmin({ user_type: s.actor.userType, is_tenant_principal: s.actor.isTenantPrincipal })) return { success: false, error: "forbidden" }
   const db = await svc() as unknown as { from: (t: string) => any }
-  const { data: txn, error: tErr } = await db.from("transactions").select("id, contact_id, buyer_contact_id, seller_contact_id").eq("id", input.transactionId).eq("brokerage_id", s.actor.brokerageId).maybeSingle()
+  const { data: txn, error: tErr } = await db.from("transactions").select("id, contact_id, buyer_contact_id, seller_contact_id, agent_id, buyer_agent_id, seller_agent_id").eq("id", input.transactionId).eq("brokerage_id", s.actor.brokerageId).maybeSingle()
   if (tErr) return { success: false, error: `Could not read the transaction: ${tErr.message}` }
   if (!txn) return { success: false, error: "transaction_not_found" }
   const t = txn as Record<string, string | null>
+  // WAVE 159 (159A1, row 35): one deal's referral fees and payees are that deal's money — its agent (the primary, as the deal
+  // desk reads it) must be inside the seat's reach before anything else is read.
+  const { assertAgreementAgentReach } = await import("@/lib/agreements/agent-agreements")
+  const reach = await assertAgreementAgentReach(db as never, s.actor, t.agent_id ?? t.buyer_agent_id ?? t.seller_agent_id ?? null, "deal")
+  if (!reach.ok) return { success: false, error: reach.error }
   const contactIds = [t.contact_id, t.buyer_contact_id, t.seller_contact_id].filter((x): x is string => !!x)
   const { data: linked, error: lErr } = await db.from("referrals").select("*").eq("brokerage_id", s.actor.brokerageId).eq("transaction_id", input.transactionId)
   if (lErr) return { success: false, error: `Could not read the referrals: ${lErr.message}` }

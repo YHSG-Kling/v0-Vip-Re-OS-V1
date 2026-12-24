@@ -27,6 +27,7 @@
  * generation, and raises gated proposals. ads_manager owns the loop.
  */
 import { publishManagerSignal } from "@/lib/kernel/manager-signals"
+import { readingProvenanceOf } from "./ad-engagement-decay"
 
 export interface CreativeArmSample {
   arm: string
@@ -83,14 +84,17 @@ export async function learnedCreativeEmphasis(
 
     const creativeIds = Array.from(new Set(rows.map((r) => r.ad_creative_id)))
     const campaignIds = Array.from(new Set(rows.map((r) => r.ad_campaign_id).filter(Boolean))) as string[]
-    const [{ data: creatives }, { data: campaigns }] = await Promise.all([
+    // WAVE 159 round QZ (lane QV, RA07) — the campaigns are read INSIDE this tenant (they were read by id alone), and a refused
+    // read is no winner (it used to leave every scoped rung empty and fall through to a brokerage-wide claim).
+    const [{ data: creatives, error: creativesErr }, { data: campaigns, error: campaignsErr }] = await Promise.all([
       svc.from("ad_creative_variations")
         .select("id, variation_name, headline, primary_text")
         .in("id", creativeIds),
       campaignIds.length
-        ? svc.from("ad_campaigns").select("id, agent_user_id, team_id").in("id", campaignIds)
+        ? svc.from("ad_campaigns").select("id, agent_user_id, team_id").eq("brokerage_id", brokerageId).in("id", campaignIds)
         : Promise.resolve({ data: [] }),
     ])
+    if (creativesErr || campaignsErr) { console.error("[ad-outcome-loop] creative evidence unreadable:", (creativesErr ?? campaignsErr)?.message); return null }
     const byId = new Map(((creatives ?? []) as Array<{ id: string; variation_name: string | null; headline: string | null; primary_text: string | null }>).map((c) => [c.id, c]))
     const campById = new Map(((campaigns ?? []) as Array<{ id: string; agent_user_id: string | null; team_id: string | null }>).map((c) => [c.id, c]))
 
@@ -194,14 +198,21 @@ export function decideBudgetRebalance(rows: CampaignCplRow[]): { fromCampaignId:
 // Module-private since 2026-09-08 — no importer outside this file (category B tranche).
 async function proposeBudgetRebalance(svc: any, brokerageId: string): Promise<{ proposed: boolean; shifted?: boolean }> {
   const since = new Date(Date.now() - 30 * 86_400_000).toISOString()
-  const { data: campaigns } = await svc.from("ad_campaigns")
-    .select("id, campaign_name, daily_budget")
+  // WAVE 159 round QZ (lane QV, RA07) — a refused campaign read is SAID (it used to read as "no live campaigns"), and money
+  // follows only readings the ad platform reported: a campaign with a person's imported report inside the 30-day window is
+  // left out of the comparison (lib/ads/ad-engagement-decay.ts readingProvenanceOf) — never a budget shift on a CSV.
+  const { data: campaigns, error: campaignsErr } = await svc.from("ad_campaigns")
+    .select("id, campaign_name, daily_budget, targeting_config")
     .eq("brokerage_id", brokerageId).eq("status", "live").limit(50)
+  if (campaignsErr) { console.error("[ad-outcome-loop] live campaigns unreadable:", campaignsErr.message); return { proposed: false } }
   const rows: CampaignCplRow[] = []
-  for (const c of ((campaigns ?? []) as Array<{ id: string; campaign_name: string | null; daily_budget: number | null }>)) {
-    const { data: perf } = await svc.from("ad_performance")
+  for (const c of ((campaigns ?? []) as Array<{ id: string; campaign_name: string | null; daily_budget: number | null; targeting_config?: unknown }>)) {
+    if (!readingProvenanceOf(c.targeting_config).verifiedSince(since)) continue
+    const { data: perf, error: perfErr } = await svc.from("ad_performance")
       .select("spend, leads, clicks")
       .eq("ad_campaign_id", c.id).eq("brokerage_id", brokerageId).gte("captured_at", since).limit(200)
+    // A refused reading is not a campaign with no spend — no comparison is made on a partial set.
+    if (perfErr) { console.error("[ad-outcome-loop] readings unreadable:", perfErr.message); return { proposed: false } }
     const spend = ((perf ?? []) as any[]).reduce((s, p) => s + (Number(p.spend) || 0), 0)
     const leads = ((perf ?? []) as any[]).reduce((s, p) => s + (Number(p.leads) || 0), 0)
     const clicks = ((perf ?? []) as any[]).reduce((s, p) => s + (Number(p.clicks) || 0), 0)

@@ -107,7 +107,7 @@ export function VideoPagesClient({ renders: initial }: { renders: PublishableRen
                     </button>
                   </div>
                 ) : (
-                  <div className="mt-1 text-xs text-gray-400">
+                  <div className="mt-1 text-xs text-gray-500">
                     {r.completed_at ? new Date(r.completed_at).toLocaleDateString() : "Ready to publish"}
                   </div>
                 )}

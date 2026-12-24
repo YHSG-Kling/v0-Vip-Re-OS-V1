@@ -40,10 +40,13 @@ export async function run() {
       { id: TX2, brokerage_id: B, agent_id: AG, status: "closed", stage: "CLOSED", property_address: `2 ${CANARY_TAG} Way`, sales_price: 400_000, close_date: nowIso().slice(0, 10) },
       { id: TX3, brokerage_id: B, agent_id: AG, status: "closed", stage: "CLOSED", property_address: `3 ${CANARY_TAG} Way`, sales_price: 400_000, close_date: nowIso().slice(0, 10) },
     ],
+    // The commission rows carry the live columns (gross_commission, agent_commission, net_to_agent — scripts/schema-snapshot.ts);
+    // there is no `amount` column. A closed deal whose payable records no commission is frozen for review by the leak judge
+    // (lib/finance/commission-leak-policy.ts commission_zero_unexplained), which is right for a real row of that shape.
     agent_commissions: [
-      { id: C3, brokerage_id: B, agent_id: AG, transaction_id: TX3, status: "approved", amount: 16_800, net_to_agent: 16_800, paid_at: null, payment_method: null, deposit_received_at: null, payment_initiated_at: null, created_at: nowIso(), updated_at: nowIso() },
-      { id: C1, brokerage_id: B, agent_id: AG, transaction_id: TX, status: "approved", amount: 16_800, paid_at: null, payment_method: null, deposit_received_at: nowIso(), created_at: nowIso(), updated_at: nowIso() },
-      { id: C2, brokerage_id: B, agent_id: AG, transaction_id: TX2, status: "approved", amount: 16_800, net_to_agent: 16_800, paid_at: null, payment_method: null, deposit_received_at: nowIso(), payment_initiated_at: null, payment_received_at: null, payment_received_by: null, payment_received_attestation: null, reconciled_at: null, reconciled_by: null, reconciled_via: null, reconciled_reference: null, quickbooks_synced_at: null, quickbooks_export_id: null, created_at: nowIso(), updated_at: nowIso() },
+      { id: C3, brokerage_id: B, agent_id: AG, transaction_id: TX3, status: "approved", gross_commission: 24_000, agent_commission: 16_800, net_to_agent: 16_800, paid_at: null, payment_method: null, deposit_received_at: null, payment_initiated_at: null, created_at: nowIso(), updated_at: nowIso() },
+      { id: C1, brokerage_id: B, agent_id: AG, transaction_id: TX, status: "approved", gross_commission: 24_000, agent_commission: 16_800, net_to_agent: 16_800, paid_at: null, payment_method: null, deposit_received_at: nowIso(), created_at: nowIso(), updated_at: nowIso() },
+      { id: C2, brokerage_id: B, agent_id: AG, transaction_id: TX2, status: "approved", gross_commission: 24_000, agent_commission: 16_800, net_to_agent: 16_800, paid_at: null, payment_method: null, deposit_received_at: nowIso(), payment_initiated_at: null, payment_received_at: null, payment_received_by: null, payment_received_attestation: null, reconciled_at: null, reconciled_by: null, reconciled_via: null, reconciled_reference: null, quickbooks_synced_at: null, quickbooks_export_id: null, created_at: nowIso(), updated_at: nowIso() },
     ],
     commission_splits: [
       { id: SPLIT, brokerage_id: B, commission_id: C1, status: "approved", amount: 16_800, paid_at: null },

@@ -54,6 +54,7 @@ export function FinancialCommandStrip({
     low: <CheckCircle2 className="h-5 w-5 text-green-600" />,
   }
 
+  // A figure the caller did not supply is unknown, not zero (wave 159 QZ, lane FG): "—", never an invented "$0".
   const formatCurrency = (val?: number) =>
     val != null
       ? new Intl.NumberFormat("en-US", {
@@ -61,7 +62,7 @@ export function FinancialCommandStrip({
           currency: "USD",
           maximumFractionDigits: 0,
         }).format(val)
-      : "$0"
+      : "—"
 
   return (
     <Card className="border-2 border-violet-200 bg-gradient-to-r from-violet-50 to-white">
@@ -93,7 +94,7 @@ export function FinancialCommandStrip({
                     {priority.urgency}
                   </Badge>
                 </div>
-                <p className="text-sm text-muted-foreground line-clamp-1">
+                <p className="text-sm text-muted-foreground line-clamp-2">
                   {priority.description}
                 </p>
                 {priority.metric && (

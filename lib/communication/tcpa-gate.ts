@@ -18,7 +18,7 @@
 import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
-import { checkQuietHours, stateFromPhone } from "@/lib/communication/call-compliance"
+import { checkQuietHours, recipientLocationEvidence, stateFromPhone } from "@/lib/communication/call-compliance"
 // PURE, no I/O (lib/compliance/phone-scrub.ts carries no server-only import) — reused here
 // rather than re-deriving the ten-digit normalization BatchData's DNC/TCPA tools expect.
 import { toTenDigits as toTenDigitsForScrub } from "@/lib/compliance/phone-scrub"
@@ -113,7 +113,26 @@ export interface TCPAGateInput {
    *  bypass marketing consent (e.g. an in-progress transaction confirmation
    *  to an existing client). DNC and quiet hours STILL apply. */
   transactional?: boolean
+  /** Wave 158 (158J): the send says it is PROMOTIONAL ('campaign') — the recorded consent must then cover a marketing purpose
+   *  (lib/kernel/compliance/require-contact-consent.ts decidePromotionalContact). Any other value, or none, runs the revocation
+   *  half only: a withdrawal stops every non-transactional text or call whatever its purpose. */
+  channelPurpose?: string | null
+  /** Wave 158 (158J): this call speaks in an AI or cloned voice — an "artificial voice" call (FCC 24-17). Set by the AI outbound
+   *  call stack (lib/voice/outbound-call-gates.ts); the consent must name an artificial or prerecorded voice. */
+  artificialVoice?: boolean
+  /** Wave 159 (159E1, bridge-call P0): a LIVE HUMAN places this call by hand (the agent's whisper bridge). Calls only. It lifts
+   *  exactly one rule — prior express written consent, which governs autodialed and artificial-voice calls — and nothing else:
+   *  the contact's tenant, do-not-call (stored or freshly scrubbed), a withdrawal of consent, a global or channel opt-out, the
+   *  privacy revocation, phone status and quiet hours in the CONSUMER's zone all still refuse. Never set it for an AI voice. */
+  liveHumanCall?: boolean
 }
+
+/**
+ * Wave 159 Dec 23 (lane ID): the system sources whose `conversation` send IS the reply inside the person's own thread — the AI ISA
+ * answering the text the person just sent (lib/communications/inbound-reply-executors.ts sendInboundSmsReply) and a person's reply
+ * in the inbox thread (lib/kernel/communications.ts). Only these may rest on a direct-inquiry record without express written consent.
+ */
+export const IN_THREAD_REPLY_SOURCES: ReadonlySet<string> = new Set(["ai_isa_inbound_reply", "inbox_reply"])
 
 export interface TCPAGateResult {
   allowed:        boolean
@@ -123,6 +142,31 @@ export interface TCPAGateResult {
   recipientLocalHour?: number | null
   /** ID of the compliance-log row written for this decision. */
   logEntryId?:    string
+}
+
+/**
+ * The states a tenant works in — its own state / license state and its ACTIVE offices' states. Plausible-location evidence for
+ * the conservative quiet-hours window, never proof of where one person is. A refused read answers [] — which makes the window
+ * MORE conservative (every continental zone), never less.
+ */
+async function tenantTerritoryStates(brokerageId: string | null): Promise<string[]> {
+  if (!brokerageId) return []
+  try {
+    const svc = createServiceClient()
+    const [brk, offices] = await Promise.all([
+      svc.from("brokerages").select("state, license_state").eq("id", brokerageId).maybeSingle(),
+      svc.from("locations").select("state").eq("brokerage_id", brokerageId).eq("status", "active"),
+    ])
+    if (brk.error || offices.error) return []
+    const out = new Set<string>()
+    for (const v of [(brk.data as any)?.state, (brk.data as any)?.license_state, ...((offices.data ?? []) as any[]).map((o) => o?.state)]) {
+      const st = String(v ?? "").trim().toUpperCase()
+      if (/^[A-Z]{2}$/.test(st)) out.add(st)
+    }
+    return [...out]
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -149,6 +193,18 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
     }
   }
 
+  // The consent readback the ALLOWED log row carries (wave 158, 158J): which consent row, which wording version, which privacy
+  // notice version the send rested on — "we have proof every message passed compliance" now names WHAT it passed on.
+  let consentReadback: Record<string, unknown> = {}
+  // A person's own call (never an AI voice: a caller that says both is judged as the AI voice).
+  const live = input.liveHumanCall === true && input.channel === "call" && input.artificialVoice !== true
+
+  // Wave 159 lane TW: where the person is, as far as their record PROVES it (an explicit time zone, a verified address) —
+  // read with the consent row below, never inferred from the area code.
+  type LocationRow = { time_zone?: string | null; mailing_state?: string | null; mailing_address_verified?: boolean | null }
+  let locationRow: LocationRow | null = null
+  let territoryTenant: string | null = input.brokerageId ?? null
+
   // 1. Look up contact compliance state (when contactId provided — most paths have it)
   if (input.contactId) {
     const svc = createServiceClient()
@@ -166,7 +222,7 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
     // The caller supplied the id; a missing row is a data fault, not consent.
     const { data: contact, error: contactError } = await svc
       .from("contacts")
-      .select("dnc_status, tcpa_consent, tcpa_consent_date, sms_opt_out, phone_status, phone_validated_at, email_opt_out, dnc_verified_at")
+      .select("brokerage_id, dnc_status, tcpa_consent, tcpa_consent_date, sms_opt_out, phone_status, phone_validated_at, email_opt_out, dnc_verified_at, time_zone, mailing_state, mailing_address_verified")
       .eq("id", input.contactId)
       .maybeSingle()
 
@@ -195,6 +251,15 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
         logEntryId: log,
       }
     }
+    // WAVE 158 (158J) — THE CONTACT'S OWN TENANT. The read above is by id; a caller naming another tenant's contact used to be
+    // judged on that contact's flags. A mismatch is refused — one tenant's send never rides another tenant's consent.
+    const contactTenant = (contact as { brokerage_id?: string | null }).brokerage_id ?? null
+    if (input.brokerageId && contactTenant && contactTenant !== input.brokerageId) {
+      const log = await writeLog(input, "blocked", "other", { reason: "contact_in_another_tenant", contact_id: input.contactId })
+      return { allowed: false, blockReason: "other", message: "That contact belongs to another brokerage — nothing was sent.", logEntryId: log }
+    }
+    locationRow = contact as LocationRow
+    territoryTenant = territoryTenant ?? contactTenant
 
     {
       // FRESH DNC/TCPA SCRUB — see the header. A fresh stored verdict is trusted as-is
@@ -263,10 +328,66 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
         const log = await writeLog(input, "blocked", "opted_out", { sms_opt_out: true })
         return { allowed: false, blockReason: "opted_out", message: "Contact texted STOP — opted out", logEntryId: log }
       }
-      // EWC required for non-transactional (marketing) outbound auto-dialer/SMS
-      if (!input.transactional && contact.tcpa_consent !== true) {
+      // EWC required for non-transactional (marketing) outbound auto-dialer/SMS. A person dialling by hand is neither (wave 159).
+      // WAVE 159 DEC 23 (lane ID, owner §5 — "a direct inquiry records INQUIRY-SCOPED permission, never blanket marketing consent;
+      // do not incorrectly label a real direct inquiry as having no communication permission"): a person who texted or called the
+      // office in has NO express written consent (tcpa_consent stays false) and a recorded direct-inquiry scope instead. The REPLY
+      // inside their own thread may go on that record alone — and only that: the send must be a conversation reply from a
+      // thread-reply source (IN_THREAD_REPLY_SOURCES), and the decision below must rest on the person's own direct-inquiry row for
+      // THIS channel and THIS number (decision.inquiryScoped). A campaign, a nurture touch or any other source still needs the flag
+      // AND a marketing-purpose record, exactly as before.
+      const inquiryReply = input.transactional !== true && !live && contact.tcpa_consent !== true
+        && input.channelPurpose === "conversation" && IN_THREAD_REPLY_SOURCES.has(String(input.systemSource ?? ""))
+      if (!input.transactional && !live && contact.tcpa_consent !== true && !inquiryReply) {
         const log = await writeLog(input, "blocked", "no_consent", { tcpa_consent: false })
         return { allowed: false, blockReason: "no_consent", message: "No TCPA express written consent on file", logEntryId: log }
+      }
+      // WAVE 158 (158J, Wave 157 open item #8) — THE RECORD AND THE PRIVACY ACCEPTANCE. The flag above is one boolean any phone
+      // grant sets; the consent ledger and privacy_acceptances say more. A withdrawal of consent to texts and calls (privacy
+      // `tcpa_consent` revoked), a global opt-out, a withdrawn consent row, an AI voice the consent does not cover, or — for a send
+      // that says it is promotional — a consent that does not cover marketing, stops the send here, for every caller of this gate.
+      // An unreadable record refuses. Transactional (recipient-initiated) sends keep their own contract, as before.
+      if (!input.transactional) {
+        const tenant = input.brokerageId ?? contactTenant
+        const { readPromotionalContactDecision } = await import("@/lib/kernel/compliance/require-contact-consent")
+        const decision = tenant
+          ? await readPromotionalContactDecision(svc, {
+              brokerageId: tenant, contactId: input.contactId, channel: input.channel === "call" ? "voice" : "sms",
+              promotional: input.channelPurpose === "campaign", artificialVoice: input.artificialVoice === true && input.channel === "call",
+              phone: input.phone,
+            })
+          : null
+        if (!decision || !decision.allowed) {
+          // Wave 159 (159E1, R2D-01): 'no_scope_recorded' (a legacy row that names no channel or purpose) and 'staff_attestation' (only
+          // a staff member's statement is on file) are a missing consent, never an opt-out.
+          const reason: TCPABlockReason = !decision || decision.basis === "unreadable" ? "other" : decision.basis === "purpose_not_covered" || decision.basis === "artificial_voice_not_consented" || decision.basis === "no_evidence" || decision.basis === "no_scope_recorded" || decision.basis === "staff_attestation" ? "no_consent" : "opted_out"
+          const log = await writeLog(input, "blocked", reason, { reason: decision?.basis ?? "no_tenant", consent_decision: decision ?? null })
+          return { allowed: false, blockReason: reason, message: decision ? `Not sent: ${decision.reason}` : "The contact has no tenant on record, so its consent cannot be read — nothing was sent.", logEntryId: log }
+        }
+        // WAVE 159 (159E1, gate G159-14, owner canary 56) — THE FLAG IS NOT EVIDENCE. `contacts.tcpa_consent` is one Boolean that
+        // imports, older forms and a service box have all set; by itself it authorizes nothing. Every non-transactional text or call
+        // — promotional or not, from every caller of this gate — goes only when the decision names a record: a consent row for the
+        // channel that covers this number, or a standing privacy acceptance for texts and calls.
+        // Wave 159 (159E1): a live human's call needs no written consent — the revocation half above has already refused a
+        // withdrawn, opted-out or privacy-revoked person, and the allowed log says the call rested on being a person's own call.
+        if (live) {
+          consentReadback = { live_human_call: true, consent_decision: { basis: decision.basis, evidence: decision.evidence, consent_event_id: decision.consentEventId, privacy: decision.privacy } }
+        } else {
+          // The in-thread reply is asked FIRST: it rests on the person's own direct-inquiry row (inquiryScoped implies evidence), and
+          // its refusal must say what is missing — the person is NOT flagged as consenting, so the flag sentence below is not theirs.
+          if (inquiryReply && decision.inquiryScoped !== true) {
+            const log = await writeLog(input, "blocked", "no_consent", { tcpa_consent: false, reason: "no_direct_inquiry_on_this_channel", consent_decision: decision })
+            return { allowed: false, blockReason: "no_consent", message: "No TCPA express written consent on file, and no direct inquiry from this person on this channel and number — nothing was sent.", logEntryId: log }
+          }
+          if (!decision.evidence) {
+            const log = await writeLog(input, "blocked", "no_consent", { reason: "no_evidence", tcpa_consent: true, consent_decision: decision })
+            return {
+              allowed: false, blockReason: "no_consent", logEntryId: log,
+              message: "Not sent: the contact is flagged as consenting, but no consent record for this number is on file (what they agreed to, when and where) — the flag alone authorizes nothing.",
+            }
+          }
+          consentReadback = { consent_decision: { basis: decision.basis, evidence: decision.evidence, consent_event_id: decision.consentEventId, consent_text_version: decision.consentTextVersion, consent_text_hash: decision.consentTextHash, privacy: decision.privacy }, ...(inquiryReply ? { in_thread_reply_on_direct_inquiry: true } : {}) }
+        }
       }
       // Phone-status guard
       if (contact.phone_status === "invalid") {
@@ -293,12 +414,18 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
     }
   }
 
-  // 2. Quiet hours check (independent of contact — area-code resolves state)
-  const qh = checkQuietHours(input.phone)
+  // 2. Quiet hours — judged where the person PROVABLY is (explicit time zone → verified address), else conservatively across
+  //    every plausible zone: the tenant's territory (its own state and its active offices' states) and the area code's zone, or
+  //    every continental zone when the territory is unknown. The area code never names the person's state (wave 159 lane TW).
+  const qh = checkQuietHours(input.phone, new Date(), recipientLocationEvidence(locationRow, await tenantTerritoryStates(territoryTenant)))
+  // Kept as EVIDENCE beside the decision, labeled for what it is — the number's area code, not where the person is — so a
+  // reviewer can see a (512) number judged on a verified Florida address, or held conservatively for want of one.
+  const quietHoursEvidence = { quiet_hours_basis: qh.basis, quiet_hours_zones: qh.zonesChecked, area_code_state: stateFromPhone(input.phone) }
   if (!qh.allowed) {
     const log = await writeLog(input, "blocked", "quiet_hours", {
       local_hour: qh.recipientLocalHour,
       timezone:   qh.recipientTimezone,
+      ...quietHoursEvidence,
     }, qh.recipientState, qh.recipientLocalHour)
     return {
       allowed:            false,
@@ -312,8 +439,9 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
 
   // 3. Allowed — log success too (for inventory + plaintiff defense
   //    "we have proof every message passed compliance")
-  const state  = stateFromPhone(input.phone)
-  const logId  = await writeLog(input, "allowed", null, {}, state, qh.recipientLocalHour)
+  // The state logged is the one the evidence ESTABLISHED (a verified address) — never the area code's guess.
+  const state  = qh.recipientState
+  const logId  = await writeLog(input, "allowed", null, { ...consentReadback, ...quietHoursEvidence }, state, qh.recipientLocalHour)
   return {
     allowed:            true,
     recipientState:     state,
@@ -377,7 +505,7 @@ async function writeLog(
         phone:                input.phone,
         decision,
         block_reason:         reason,
-        details:              { ...details, transactional: input.transactional ?? false, ...(isaActor?.onBehalfOfUserId ? { on_behalf_of_user_id: isaActor.onBehalfOfUserId } : {}) },
+        details:              { ...details, transactional: input.transactional ?? false, ...(input.liveHumanCall === true ? { live_human_call: true } : {}), ...(isaActor?.onBehalfOfUserId ? { on_behalf_of_user_id: isaActor.onBehalfOfUserId } : {}) },
         recipient_state:      state ?? null,
         recipient_local_hour: localHour ?? null,
       })

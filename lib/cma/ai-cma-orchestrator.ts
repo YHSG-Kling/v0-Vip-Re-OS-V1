@@ -380,7 +380,10 @@ export async function runAiCma(input: AiCmaInput): Promise<AiCmaResult> {
   }
 
   // ── 6. AI narrative — the ASSIST. Explains the number; never sources it ──
-  const aiNarrative = await generateValuationNarrative({
+  // No closed comp → no range → no narrative to explain it (wave 157, 157M.2, F13): the model is not paid to describe a refusal.
+  const aiNarrative = adjustClosed.length === 0
+    ? "No closed comparable sales could be sourced for this property, so no valuation narrative was written and no value is stated."
+    : await generateValuationNarrative({
     input,
     rates: stateGuidelinesText,
     rateVintage: resolvedRates,

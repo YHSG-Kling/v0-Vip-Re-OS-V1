@@ -72,7 +72,16 @@ type ContentClient = ReturnType<typeof createServiceClient>
 type FeatureClient = Parameters<typeof canAccessFeature>[3]
 
 /** Refusal shape shared by every creator here. */
-interface ContentRefusal { success: false; error: string; complianceWarnings?: string[] }
+/** A writer's seat (users.user_type) → the compliance gate's actor role (lib/kernel/types.ts ActorRole). An unmapped seat is
+ *  refused, never judged as an agent (wave 159 round QZ, QN). */
+const WRITER_ACTOR_ROLE: Readonly<Record<string, import("@/lib/kernel/types").ActorRole>> = { agent: "agent", broker: "broker", broker_owner: "broker", broker_admin: "broker", admin: "admin", team_lead: "team_lead", isa: "isa", tc: "tc", transaction_coordinator: "tc", compliance_officer: "compliance_officer" }
+/** tasks.source of the newsletter's "gather this month's local facts" task (wave 159 round QZ, QN — the substance hold). */
+const NEWSLETTER_GATHER_TASK_SOURCE = "newsletter_gather_request"
+
+interface ContentRefusal { success: false; error: string; complianceWarnings?: string[]; /** The newsletter editorial review refused the draft (its words are the error). */ editorialRefusal?: true
+  /** WAVE 159 round QZ (QN): the issue was HELD for want of substance — the reason (machine words, for staff), one gathering
+   *  step per missing local rung, and the task recorded for the agent (null when no task could be recorded, and why). */
+  substanceHold?: { reason: string; gather: string[]; taskId: string | null; taskError: string | null } }
 
 // ─── shared gates ─────────────────────────────────────────────────────────────
 
@@ -254,6 +263,11 @@ export async function authorNewsletterContent(input: AuthorNewsletterContentInpu
       sectionPlan?: import("@/lib/kernel/newsletter/section-planner").SectionPlan
       /** Modules omitted for want of a verified fact, and sections the model wrote anyway that were dropped. */
       sectionsOmitted?: string[]
+      /** WAVE 159 (ZN): the issue's thesis (why, the alternatives considered, what to ask the agent) and the arbiter's rubric. */
+      thesis?: import("@/lib/kernel/newsletter/section-planner").IssueThesis
+      editorialReview?: import("@/lib/kernel/newsletter/section-planner").EditorialReview
+      /** A structural rubric failure: the draft is kept for editing, in words why, and no sender delivers it until it passes. */
+      editorialHold?: string
     }
 > {
   const { ctx } = input
@@ -388,28 +402,57 @@ export async function authorNewsletterContent(input: AuthorNewsletterContentInpu
   // Client-supplied featuredListings / marketStats are no longer stated (unverifiable); a featured listing's id only
   // PREFERS that listing when it passes the same checks. The Insider Edit keeps its own authored direction (blind spot).
   const planner = await import("@/lib/kernel/newsletter/section-planner")
-  const sectionPlan = isInsiderTemplate ? null : planner.selectNewsletterSections(
-    (await planner.gatherSectionCandidates(supabase as never, {
-      brokerageId, agentId: agentId ?? null, localFacts: localRead.error ? [] : localRead.facts, topics,
-      audienceCities: [...locationCounts.values()].map((l) => l.city),
-      preferredListingIds: (input.featuredListings ?? []).map((l: { id?: unknown }) => (typeof l?.id === "string" ? l.id : "")).filter(Boolean),
-    })).candidates,
-    { recentModules: await planner.recentPlanModules(supabase as never, { brokerageId, agentId: agentId ?? null }) },
-  )
+  // WAVE 159 (round Z, lane ZN — PUNCHLIST P10, gates Z07 / Z17): THE ISSUE THESIS. Two tenants with no local facts used to get
+  // byte-identical prompts (the month's evergreen subject), and with facts the plan was a score order with no idea holding it
+  // together. The thesis is now chosen from the audience's personas and cities, the agent's goal for this issue (the topic
+  // they typed), the last issue (its thesis and engagement), the sender's voice brief and the edition; only modules that
+  // serve it are planned, and a missing or stale reading is HELD visibly (planner.chooseIssueThesis / selectNewsletterSections).
+  // WAVE 159 round QZ (lane QN): EVERY template is planned here, the Insider Edit included (TOMBSTONE: `isInsiderTemplate ? null :`
+  // — the Insider bypassed the thesis, the plan, the enforcement and the rubric; SURVIVOR: this one planner call).
+  const gathered = await planner.gatherSectionCandidates(supabase as never, {
+    brokerageId, agentId: agentId ?? null, localFacts: localRead.error ? [] : localRead.facts, topics,
+    audienceCities: [...locationCounts.values()].map((l) => l.city),
+    preferredListingIds: (input.featuredListings ?? []).map((l: { id?: unknown }) => (typeof l?.id === "string" ? l.id : "")).filter(Boolean),
+  })
+  const [recentModules, prior] = await Promise.all([
+    planner.recentPlanModules(supabase as never, { brokerageId, agentId: agentId ?? null }),
+    planner.priorIssueSignal(supabase as never, { brokerageId, agentId: agentId ?? null }),
+  ])
+  const thesis = gathered ? planner.chooseIssueThesis({
+    personas: [...personaCounts.entries()].map(([persona, count]) => ({ persona, count })),
+    cities: [...locationCounts.values()], goal: input.topic, prior: { thesisKey: prior.thesisKey, openRate: prior.openRate, clickRate: prior.clickRate },
+    hasVoiceBrief: !!senderVoiceBlock, edition: agentId ? "agent" : "brokerage", candidates: gathered.candidates, held: gathered.held, now: new Date(),
+  }) : null
+  const sectionPlan = gathered && thesis ? planner.selectNewsletterSections(gathered.candidates, { recentModules, thesis, held: gathered.held }) : null
   // The planned event / resource joins the topic → asset lineage, so lib/newsletter/local-events.ts correctEvent holds this
   // draft when the event is canceled or rescheduled (content_topic_uses is the lineage it walks).
   for (const s of sectionPlan?.selected ?? []) if (s.provenance && (s.provenance.kind === "local_event" || s.provenance.kind === "topic")) allTopicIds.add(s.provenance.topicId)
-  const insiderBlock = isInsiderTemplate
-    ? `\n═══ THE INSIDER EDIT — SECTION DIRECTION ═══
-This issue is a curated "deal of the week" newsletter, NOT a property blast.
-Author exactly these sections, in this order, with these titles:
-${template.sections.map((s) => `• ${s} — titled "${insider.INSIDER_SECTION_TITLES[s] ?? s}": ${insider.INSIDER_SECTION_PROMPTS[s] ?? ""}`).join("\n")}
-Each section is 150-200 words, specific, and free of hard-sell language.
-GROUNDING OVERRIDE: "Curated Events", "Development Watch" and "Community & Eats" may name an event,
-date, civic decision or business ONLY from VERIFIED LOCAL FACTS above. With fewer verified items
-than the direction asks for, write fewer — and with none, write the section without naming any
-(invite readers to ask the agent what is coming up). Never invent one.\n`
-    : ""
+
+  // WAVE 159 round QZ (lane QN — DIRECTIVE §7): NOT ENOUGH FOR AN ISSUE → HELD, with the reason and a task to gather it. The
+  // Insider Edit is local curation; with no local rung carrying new, sourced, dated evidence it is held before a word is written
+  // (no model call, nothing stored, usage not counted) and the agent gets one gathering step per missing rung on their task list.
+  const substance = sectionPlan ? planner.decideIssueSubstance(sectionPlan, { requireLocal: isInsiderTemplate, area: thesis?.locality ?? topLocations[0]?.replace(/\s*\(\d+\)$/, "") ?? null }) : null
+  if (substance && !substance.ok) {
+    let taskId: string | null = null, taskError: string | null = null
+    if (!agentId) taskError = "this seat has no agent task list; the steps are listed here instead"
+    else {
+      // One open gathering task per agent (re-drafting does not stack duplicates); every error is READ (CLAUDE.md §3).
+      const { data: open, error: openErr } = await supabase.from("tasks").select("id").eq("brokerage_id", brokerageId).eq("assigned_to_agent_id", agentId).eq("source", NEWSLETTER_GATHER_TASK_SOURCE).eq("status", "pending").limit(1)
+      if (openErr) taskError = `the task list could not be read (${openErr.message})`
+      else if (((open ?? []) as Array<{ id: string }>).length) taskId = (open as Array<{ id: string }>)[0].id
+      else {
+        const { data: ins, error: insErr } = await supabase.from("tasks").insert({ brokerage_id: brokerageId, assigned_to_agent_id: agentId, assignee_type: "agent", title: "Gather this month's local facts for your newsletter", description: substance.gather.join("\n"), priority: "medium", status: "pending", source: NEWSLETTER_GATHER_TASK_SOURCE, auto_generated: true, tags: ["newsletter"] }).select("id")
+        const rows = (ins ?? []) as Array<{ id: string }>
+        if (insErr || rows.length !== 1) taskError = `the gathering task was not recorded (${insErr?.message ?? `${rows.length} rows`})`
+        else taskId = rows[0].id
+      }
+    }
+    return { success: false, error: `${substance.words}${taskId ? " These steps are on your task list." : taskError ? ` (The steps could not be added to your task list: ${taskError}.)` : ""}`, substanceHold: { reason: substance.reason, gather: substance.gather, taskId, taskError } }
+  }
+  // TOMBSTONE (wave 159 round QZ, lane QN): the Insider's fixed five-section direction and its "with none, write the section
+  // without naming any (invite readers to ask the agent what is coming up)" — filler in every empty slot. SURVIVOR: the plan's
+  // own sections, in the Insider's titles and voice (lib/newsletter/insider-edit.ts insiderDirectionForPlan).
+  const insiderBlock = isInsiderTemplate && sectionPlan ? insider.insiderDirectionForPlan(sectionPlan.selected.map((s) => s.module)) : ""
 
   // COMPLIANCE-FIRST: the rules are an INPUT to the writer (§5), read for THIS tenant through
   // THIS client (the webhook has no session for the phrase catalogue's RLS to evaluate).
@@ -418,6 +461,17 @@ than the direction asks for, write fewer — and with none, write the section wi
   const complianceBlocks = await compliance.buildComplianceSystemBlocks(brokerageId, undefined, supabase, { agentId: ctx.agentId ?? null, agentUserId: userId, teamId: ctx.teamId ?? null })
   const system = [isInsiderTemplate ? insider.INSIDER_CURATOR_SYSTEM_PROMPT : "", ...complianceBlocks]
     .filter(Boolean).join("\n\n")
+
+  // WAVE 159 round QZ (lane QN — ZN "still short"): the writer's brand-voice and compliance calls carried role "agent" for every
+  // writer, a broker or an admin included. The ACTOR's own seat now: the users row, pinned to this tenant (the record wins over
+  // anything the caller carried); with no users row, the door's session role; an unreadable seat refuses (fail closed — the
+  // gate never judges a guessed role).
+  const { data: seat, error: seatErr } = await supabase.from("users").select("user_type").eq("id", userId).eq("brokerage_id", brokerageId).limit(1)
+  if (seatErr) return { success: false, error: "Your role could not be confirmed, so the compliance check could not run and nothing was written. Try again shortly." }
+  // No users row: the door's session role, else a tenant-verified agents row (resolveActorAgentId above) — that agent's seat.
+  const seatType = String(((seat ?? []) as Array<{ user_type: string | null }>)[0]?.user_type ?? "").trim() || String(ctx.userRole ?? "").trim() || (agentId ? "agent" : "")
+  const actorRole = WRITER_ACTOR_ROLE[seatType]
+  if (!actorRole) return { success: false, error: "Your seat in this workspace could not be confirmed as one that writes newsletters, so nothing was written." }
 
   const { object: content } = await generateObject({
     model: resolveModel("openai/gpt-4o"),
@@ -511,7 +565,7 @@ ${insiderBlock}`,
       }
       const seedPersona = Array.isArray(section.target_personas) && section.target_personas[0] ? section.target_personas[0] : "seller"
       const branded = await applyTenantBrandVoice({
-        brokerageId, actorUserId: userId, actorRole: "agent", journeyType: "seller",
+        brokerageId, actorUserId: userId, actorRole, journeyType: "seller",
         persona: seedPersona, messageType: "email", content: section.content,
       })
       return { ...section, content: branded.content || section.content }
@@ -526,7 +580,7 @@ ${insiderBlock}`,
     let verdict: { allowed: boolean; violations: string[] }
     try {
       verdict = await evaluateTenantOutbound({
-        actorContext: { userId, role: "agent", brokerageId },
+        actorContext: { userId, role: actorRole, brokerageId },
         journeyType: "buyer", persona: "first_time", messageType: "email", content: section.content,
       })
     } catch (err) {
@@ -567,6 +621,24 @@ ${insiderBlock}`,
       plainText = brandedSections.map((s: any) => `${s.title}\n${s.content}`).join("\n\n")
     }
   }
+
+  // WAVE 159 (ZN, Z07 / Z17): THE EDITORIAL ARBITER'S RUBRIC on what was written (0–5 in eight categories). UNSAFE content —
+  // a figure the reading does not hold, a figure in the lead, a hard fair-housing flag, an identifiable consumer in the Q&A —
+  // is never STORED: the draft is refused (nothing kept, nothing counted), so no other channel can pick it up. A STRUCTURAL
+  // failure (no lead story, an off-thesis module, a maintenance dump, an image without alt text) is kept for the editor with
+  // the review recorded as blocked; both senders re-score at send with the tenant's brand frame and refuse to deliver it.
+  const editorialReview = sectionPlan?.thesis ? planner.scoreEditorialIssue({
+    sections: brandedSections as never, editorial: planner.editorialRecordFromPlan(sectionPlan), stage: "draft", tenantId: brokerageId,
+    fairHousingFlags: compliance.detectFairHousingRedFlags(plainText, "buyer"), priorThesisKey: prior.thesisKey,
+  }) : null
+  const { editorialReviewInWords: inWords } = await import("@/lib/kernel/newsletter/section-types"), reviewWords = (list: ReadonlyArray<{ category: string; reason: string }>) => inWords(list).join(" ") // plain words + next step, never a code
+  const unsafe = (editorialReview?.critical ?? []).filter((c) => c.category === "source_fidelity" || c.category === "legal_compliance")
+  if (unsafe.length) {
+    return { success: false, editorialRefusal: true, error: `The drafted newsletter failed the editorial review and was not kept. ${reviewWords(unsafe)}` }
+  }
+  const editorialHold = editorialReview?.blocked
+    ? `Kept for editing, and it will not be sent until the editorial review passes. ${reviewWords(editorialReview.critical)}`
+    : null
 
   const usage = await incrementFeatureUsage(userId, "newsletter_engine", featureClient)
   if (!usage.success) console.error("[content-creators] newsletter_engine usage NOT counted:", usage.error)
@@ -611,6 +683,7 @@ ${insiderBlock}`,
         // WAVE 155 (155G2): the SERVER's record of which verified facts the issue was written from. The creator stamps
         // provenance from THIS row (by contentId), never from what the browser sends back.
         ...(sectionPlan ? { section_plan: sectionPlan, sections_omitted_unverified: enforced?.dropped ?? [] } : {}),
+        ...(editorialReview ? { editorial_review: editorialReview } : {}),
       },
     })
     .select("id")
@@ -629,6 +702,9 @@ ${insiderBlock}`,
     seedTopicIds: [...allTopicIds],
     ...(complianceWarnings.length > 0 ? { complianceWarnings } : {}),
     ...(sectionPlan ? { sectionPlan, sectionsOmitted: [...sectionPlan.omitted.map((o) => `${o.module}: ${o.reason}`), ...(enforced?.dropped ?? []).map((d) => `${d.sectionType} "${d.title}": ${d.reason}`)] } : {}),
+    ...(thesis ? { thesis } : {}),
+    ...(editorialReview ? { editorialReview } : {}),
+    ...(editorialHold ? { editorialHold } : {}),
   }
 }
 

@@ -32,7 +32,8 @@
 // bounded (probe caps, page sizes) so one sweep is a handful of API calls,
 // not a fan-out storm. All egress via the connector gateway.
 
-import { callConnector, deriveProviderHealth, type ProviderHealthState, type ProviderOutcome } from "@/lib/agentic-os/connector-gateway"
+import { callConnector, deriveProviderHealth, PROVIDER_HEALTH_POLICY, type ProviderHealthState, type ProviderOutcome } from "@/lib/agentic-os/connector-gateway"
+import { connectionTruthOfCredential, type ConnectionTruth } from "@/lib/connections/connection-truth"
 import { canonicalWebhookUrl, findWebhookContractEntry } from "@/lib/providers/webhook-contract"
 import type { A2pState } from "@/lib/voice/a2p-registration"
 import { nextA2pStep } from "@/lib/voice/a2p-registration"
@@ -1173,7 +1174,8 @@ export async function getFullProviderPosture(svc: any): Promise<FullProviderPost
 // posture uses, scoped to one brokerage, so the two surfaces cannot drift.
 
 export type BrokerageReadinessState =
-  | "live_connected"   // this brokerage's own active credentials
+  | "live_connected"   // this brokerage's own credentials, CONFIRMED by the provider (a check passed / an OAuth grant completed)
+  | "saved_unverified" // wave 157 (lane 157L): a credential is SAVED but no provider check has confirmed it — never "Connected"
   | "live_platform"    // provided by the platform (env key present), zero tenant setup
   | "keyless"          // free lane, always on, no key at all
   | "needs_connection" // tenant-BYO provider the brokerage has not connected yet
@@ -1184,8 +1186,14 @@ export interface BrokerageReadinessInput {
   scope: ProviderScope
   /** Platform env key present for this provider. null when it has no env home. */
   envConfigured: boolean | null
-  /** This brokerage has an active credential/connection row for this provider. */
+  /** This brokerage has an active credential/connection row for this provider that the PROVIDER CONFIRMED. */
   tenantConnected: boolean
+  /**
+   * WAVE 157 (lane 157L) — this brokerage has an active credential SAVED for this provider that no provider check has
+   * confirmed (a key string typed in, a check never run or still pending). A configured string is not a connection: it
+   * reads `saved_unverified` (not ready, "Waiting for confirmation"), never `live_connected`. Optional; absent = false.
+   */
+  tenantSavedUnverified?: boolean
   /**
    * Can THIS TENANT actually go and turn the lane on themselves?
    *
@@ -1217,6 +1225,8 @@ export function resolveBrokerageReadinessState(
   if (input.envConfigured === true && (input.scope === "platform" || input.scope === "both")) {
     return { state: "live_platform", ready: true }
   }
+  // A saved credential nobody confirmed is the tenant's to finish — not connected, not ready (wave 157, lane 157L).
+  if (input.tenantSavedUnverified === true) return { state: "saved_unverified", ready: false }
   // BYO lanes the tenant can still turn on themselves.
   if ((input.scope === "tenant_byo" || input.scope === "both") && input.tenantActionable !== false) {
     return { state: "needs_connection", ready: false }
@@ -1275,6 +1285,10 @@ function readinessNote(state: BrokerageReadinessState, provider: string, label: 
   }
   switch (state) {
     case "live_connected": return note("connected", "this_account")
+    case "saved_unverified": {
+      const v = presentTenantConnection({ provider: label, availability: "degraded", cause: "not_verified", credentials: "this_account" })
+      return [v.message.text, v.costLine].filter(Boolean).join(" ")
+    }
     case "live_platform": return note("platform_configured", "platform", "platform_internal")
     case "keyless": return note("platform_configured", "platform")
     case "needs_connection":
@@ -1296,7 +1310,13 @@ export interface BrokerageProviderReadinessRow {
   state: BrokerageReadinessState
   ready: boolean
   note: string
+  /** wave 157 (lane 157L): ONLY on a `live_platform` ("Included") row — the health of the platform's key, kept apart from
+   *  the entitlement. "failing" makes the row not ready. */
+  platformHealth?: PlatformLaneHealth
 }
+
+/** The health of an included (platform-provided) lane, separate from the entitlement (wave 157, lane 157L). */
+export type PlatformLaneHealth = "no_failure_reported" | "failing" | "unknown"
 
 export interface BrokerageProviderReadiness {
   generatedAt: string
@@ -1342,42 +1362,82 @@ export async function getBrokerageProviderReadiness(
 
   const [intCreds, agentCreds, platCreds, brokIntegrations] = await Promise.all([
     svc.from("integration_credentials").select("provider_name").eq("is_active", true).eq("brokerage_id", brokerageId),
-    svc.from("agent_api_credentials").select("service_name").eq("is_active", true).eq("brokerage_id", brokerageId),
+    svc.from("agent_api_credentials").select("service_name, is_verified").eq("is_active", true).eq("brokerage_id", brokerageId),
     svc.from("platform_credentials").select("platform, test_status").eq("is_active", true).eq("brokerage_id", brokerageId),
     svc.from("brokerage_integrations").select("provider_type, provider_name, status").eq("brokerage_id", brokerageId),
   ])
 
   const connected = new Set<string>()
+  const saved = new Set<string>()
   const markConnected = (name: string | null | undefined) => {
     const canon = canonOf(name)
     if (canon) connected.add(canon)
   }
-  for (const r of ((intCreds.data ?? []) as any[])) markConnected(r.provider_name)
-  for (const r of ((agentCreds.data ?? []) as any[])) markConnected(r.service_name)
-  // Wave 152 (lane 152A): a credential row whose last provider check FAILED (test_status 'fail' — the provider refused
-  // the key, the connect-time check failed) is not "Connected": the tenant view must never say Connected for a provider
-  // action that failed. The row stays where it is; its own panel (Settings → Integrations → Lead sources) says what to do.
-  for (const r of ((platCreds.data ?? []) as any[])) if (r.test_status !== "fail") markConnected(r.platform)
-  for (const r of ((brokIntegrations.data ?? []) as any[])) {
-    if (r.status === "connected") { markConnected(r.provider_type); markConnected(r.provider_name) }
+  // WAVE 157 (lane 157L) — PROVIDER TRUTH: a stored key string is not a connection. Only a row a provider CONFIRMED counts
+  // as Connected: platform_credentials.test_status = 'pass', agent_api_credentials.is_verified = true, or a
+  // brokerage_integrations row the OAuth callback wrote 'connected' after the token exchange. integration_credentials has
+  // no verification column, so its rows are SAVED, never confirmed. A saved-but-unconfirmed row reads saved_unverified
+  // ("Waiting for confirmation"); a refused check (test_status 'fail') reads as nothing saved, as before.
+  const markSaved = (name: string | null | undefined) => {
+    const canon = canonOf(name)
+    if (canon) saved.add(canon)
   }
+  // ONE RULE (lib/connections/connection-truth.ts connectionTruthOfCredential): confirmed → connected, saved_unconfirmed →
+  // saved, not_configured (none / a refused check, wave 152 lane 152A) → nothing. The rows were read with is_active = true.
+  const mark = (truth: ConnectionTruth, ...names: Array<string | null | undefined>) => {
+    for (const n of names) { if (truth === "confirmed") markConnected(n); else if (truth === "saved_unconfirmed") markSaved(n) }
+  }
+  for (const r of ((intCreds.data ?? []) as any[])) mark(connectionTruthOfCredential({ is_active: true }), r.provider_name)
+  for (const r of ((agentCreds.data ?? []) as any[])) mark(connectionTruthOfCredential({ is_active: true, is_verified: r.is_verified }), r.service_name)
+  for (const r of ((platCreds.data ?? []) as any[])) mark(connectionTruthOfCredential({ is_active: true, test_status: r.test_status }), r.platform)
+  for (const r of ((brokIntegrations.data ?? []) as any[])) {
+    const t = connectionTruthOfCredential({ is_active: true, status: r.status })
+    if (t === "confirmed") mark(t, r.provider_type, r.provider_name)
+  }
+
+  // WAVE 157 (lane 157L) — ENTITLEMENT IS NOT HEALTH. `live_platform` ("Included") says the lane is part of the plan because
+  // the platform holds a key; it says nothing about whether that key WORKS. The platform's own live probe
+  // (app/api/cron/connector-health/route.ts) ledgers every FAILED check as self_heal_events action 'provider_probe',
+  // subject 'platform_provider:<provider>', brokerage_id null — the same rows the router folds (connector-gateway
+  // foldProbeVerdict). A failure inside the router's cool-down makes an included lane `platformHealth: "failing"` and NOT
+  // ready, with a note that says so. Successes are not ledgered, so the best a quiet ledger can say is
+  // "no_failure_reported" — never "working". An unreadable ledger is "unknown" (never "no failure").
+  const platformFailing = new Set<string>()
+  let platformHealthReadable = true
+  try {
+    const since = new Date(Date.now() - PROVIDER_HEALTH_POLICY.cooldownMs).toISOString()
+    const { data, error } = await svc.from("self_heal_events").select("subject, brokerage_id, created_at").eq("action", "provider_probe").gte("created_at", since)
+    if (error) platformHealthReadable = false
+    else for (const r of ((data ?? []) as Array<{ subject: string | null; brokerage_id: string | null }>)) {
+      const m = /^platform_provider:(.+)$/.exec(r.subject ?? "")
+      const canon = m && r.brokerage_id == null ? canonOf(m[1]) : null
+      if (canon) platformFailing.add(canon)
+    }
+  } catch { platformHealthReadable = false }
 
   const rows: BrokerageProviderReadinessRow[] = registry.map((e) => {
     const envConfigured = platformEnvConfigured(e.provider)
-    const { state, ready } = resolveBrokerageReadinessState({
+    const resolved = resolveBrokerageReadinessState({
       keyless: e.keyless,
       scope: e.scope,
       envConfigured,
       tenantConnected: connected.has(e.provider),
+      tenantSavedUnverified: saved.has(e.provider),
       // The tenancy matrix's own ruling, not the registry's platform/tenant fold.
       tenantActionable: tenantActionableFor(e.provider),
     })
-    return { provider: e.provider, label: e.label, category: e.category, scope: e.scope, state, ready, note: readinessNote(state, e.provider, e.label) }
+    const { state } = resolved
+    if (state !== "live_platform") return { provider: e.provider, label: e.label, category: e.category, scope: e.scope, state, ready: resolved.ready, note: readinessNote(state, e.provider, e.label) }
+    const platformHealth: PlatformLaneHealth = !platformHealthReadable ? "unknown" : platformFailing.has(e.provider) ? "failing" : "no_failure_reported"
+    const note = platformHealth === "failing"
+      ? `${readinessNote(state, e.provider, e.label)} It isn't working right now — the platform's last check of ${e.label} failed. The platform team is repairing it; there's nothing for you to do.`
+      : platformHealth === "unknown" ? `${readinessNote(state, e.provider, e.label)} Its current health couldn't be checked.` : readinessNote(state, e.provider, e.label)
+    return { provider: e.provider, label: e.label, category: e.category, scope: e.scope, state, ready: platformHealth !== "failing", note, platformHealth }
   })
 
   // Ready first, then needs-connection (tenant-actionable) ahead of platform-dark, then by category.
   const stateRank: Record<BrokerageReadinessState, number> = {
-    live_connected: 0, live_platform: 0, keyless: 0, needs_connection: 1, platform_dark: 2,
+    live_connected: 0, live_platform: 0, keyless: 0, saved_unverified: 1, needs_connection: 1, platform_dark: 2,
   }
   rows.sort((a, b) =>
     stateRank[a.state] - stateRank[b.state] ||

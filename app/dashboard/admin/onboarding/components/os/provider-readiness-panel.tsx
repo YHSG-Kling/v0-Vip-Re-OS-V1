@@ -16,6 +16,7 @@ const STATE_META: Record<
   live_connected: { label: 'Connected', className: 'text-green-700', Icon: CheckCircle2 },
   live_platform: { label: 'Included', className: 'text-blue-600', Icon: Cloud },
   keyless: { label: 'Included', className: 'text-emerald-700', Icon: Gift },
+  saved_unverified: { label: 'Waiting for confirmation', className: 'text-amber-700', Icon: CircleDashed },
   needs_connection: { label: 'Connect', className: 'text-amber-700', Icon: PlugZap },
   platform_dark: { label: 'Pending', className: 'text-muted-foreground', Icon: CircleDashed },
 }
@@ -53,7 +54,7 @@ export function ProviderReadinessPanel({ readiness }: ProviderReadinessPanelProp
                 <span className="text-sm font-medium">{r.label}</span>
                 <div className="flex items-center gap-2">
                   <Icon className={`h-4 w-4 ${meta.className}`} />
-                  <span className={`text-xs ${meta.className}`}>{meta.label}</span>
+                  <span className={`text-xs ${meta.className}`}>{meta.label}{r.platformHealth === "failing" ? " · not working right now" : ""}</span>
                 </div>
               </div>
             )

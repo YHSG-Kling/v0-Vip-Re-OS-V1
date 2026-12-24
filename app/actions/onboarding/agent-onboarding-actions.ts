@@ -2,7 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { completeAISessionStep } from "@/lib/kernel"
+import { completeAISessionStep } from "@/lib/kernel/agent-onboarding"
 
 // TOMBSTONE (orphan tranche 3): fetchMyOnboardingDashboard deleted — a wrapper
 // no surface called. The live survivor is app/dashboard/onboarding/page.tsx,

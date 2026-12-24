@@ -123,22 +123,21 @@ export async function handleLeadCaptured(params: {
   //
   // MERGED, not deleted: the capability — "a captured lead gets enriched" — is
   // exactly what the survivor does, and it does it with every guard.
-  // Survivor: lib/enrichment/lead-enrichment-core.ts:queueLeadEnrichment.
   //
-  // Awaited (not voided) because this handler is already the async lifecycle
-  // path and the writer never throws; the SLA row below must still be written
-  // whatever the queue decides.
-  try {
-    const { queueLeadEnrichment } = await import('@/lib/enrichment/lead-enrichment-core')
-    await queueLeadEnrichment({
-      leadId,
-      brokerageId,
-      triggerType: 'lead_captured',
-      supabase,
-    })
-  } catch (err) {
-    console.error('[lead-acquisition] lead enrichment enqueue failed:', err)
-  }
+  // TOMBSTONE (wave 159, lane 159T, R-06 item 2): this handler then ALSO called
+  // queueLeadEnrichment({ triggerType: 'lead_captured' }) directly AND emitted
+  // LEAD_CAPTURED below, which the reactor enqueues a second time — two entry
+  // points for one "a new lead is enriched". The direct call is removed; the ONE
+  // entry point is the reactor's LEAD_CREATE_EVENTS branch, under withActionLedger
+  // (manager ai_isa): SURVIVOR lib/kernel/event-reactor.ts:524
+  // (`queueLeadEnrichment({ … triggerType: "lead_captured" … })`), reached through
+  // processKernelEvent → dispatchKernelEvent from the emit below.
+  //
+  // When the reactor is skipped (a platform halt / tenant pause stops
+  // dispatchKernelEvent, or it throws and is swallowed) nothing is enqueued HERE;
+  // lead creation does not depend on it — every write above and the SLA row below
+  // happen first, unconditionally — and the cron net (lead-enrichment-core.ts
+  // listLeadsNeedingEnrichment, trigger `lead_net`) collects the un-enriched lead.
 
   const targetAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
   await sentinelWrite(supabase, supabase.from('lead_sla_tracking').insert({
@@ -364,6 +363,19 @@ export async function handleLeadReadyForAssignment(params: {
   })
 }
 
+/**
+ * RA04 (wave 159, round Z, lane ZL) — the lead's claim was lost to a concurrent run: another assignment set leads.agent_id
+ * between this run's read and its write. Thrown BEFORE the assignment row, the SLA stamps and the contact are written, so the
+ * losing run leaves no second assignment and no second contact. `code` is what callers test (tier-routing autoAssignLead).
+ */
+export class LeadClaimLostError extends Error {
+  readonly code = "LEAD_CLAIM_LOST" as const
+  constructor(leadId: string) {
+    super(`handleLeadAssigned: lead ${leadId} was assigned by another run first — nothing written`)
+    this.name = "LeadClaimLostError"
+  }
+}
+
 // ─── HANDLER 6: handleLeadAssigned ───────────────────────────────────────────
 // AUTO-CREATES contact on assignment.
 // tcpa_consent = TRUE only for 'web_form' and 'qr_scan' sources.
@@ -380,14 +392,20 @@ export async function handleLeadAssigned(params: {
 
   await assertValidTransition('consented', 'assigned', leadId)
 
+  // Z10/Z11 (wave 159, round Z, lane ZL): the receiving agent must be an ACTIVE agent of THIS brokerage. The read was bare
+  // (`.eq('id', agentId)`), so a caller holding another tenant's agents.id — or a departed agent's — converted this tenant's
+  // lead into a contact owned by them. Pinned and active-filtered; nothing below runs for an agent who fails it.
   const { data: agentRow, error: agentError } = await supabase
     .from('agents')
     .select('user_id')
     .eq('id', agentId)
-    .single()
+    .eq('brokerage_id', brokerageId)
+    .eq('is_active', true)
+    .maybeSingle()
 
-  if (agentError || !agentRow) {
-    throw new Error(`handleLeadAssigned: agent not found: ${agentId}`)
+  if (agentError) throw new Error(`handleLeadAssigned: agent read refused: ${agentError.message}`)
+  if (!agentRow) {
+    throw new Error(`handleLeadAssigned: agent ${agentId} is not an active agent of this brokerage — nothing assigned`)
   }
   const agentUserId: string = agentRow.user_id
 
@@ -398,6 +416,7 @@ export async function handleLeadAssigned(params: {
     .from('leads')
     .select('*')
     .eq('id', leadId)
+    .eq('brokerage_id', brokerageId) // Z10: a lead belongs to ITS brokerage — another tenant's lead id reads as absent
     .single()
 
   if (leadError || !leadData) {
@@ -414,7 +433,13 @@ export async function handleLeadAssigned(params: {
   // makes the normal one — reached an agent with the column still null, and the
   // lead-lineage console (app/dashboard/admin/lead-lineage) rendered "Handed at: —"
   // for exactly the assignments it exists to audit.
-  const { error: assignLeadErr } = await supabase
+  //
+  // RA04 (wave 159, round Z, lane ZL) — THE CLAIM IS A COMPARE-AND-SET. Every caller checks `lead.agent_id` is null before it
+  // calls, but that read and this write were two steps: two concurrent runs both saw null, both wrote, and BOTH went on to
+  // write an assignment row and convert the lead — two contacts for one person. The write now only lands on a lead that is
+  // still unowned in this brokerage, and is counted: zero rows means another run won, and this one stops HERE, before the log,
+  // the SLA stamps or the contact (LeadClaimLostError).
+  const { data: claimed, error: assignLeadErr } = await supabase
     .from('leads')
     .update({
       lifecycle_state: 'assigned',
@@ -424,7 +449,11 @@ export async function handleLeadAssigned(params: {
       updated_at: new Date().toISOString(),
     })
     .eq('id', leadId)
+    .eq('brokerage_id', brokerageId)
+    .is('agent_id', null)
+    .select('id')
   if (assignLeadErr) throw new Error(`handleLeadAssigned: lead assignment write refused: ${assignLeadErr.message}`)
+  if (!Array.isArray(claimed) || claimed.length === 0) throw new LeadClaimLostError(leadId)
 
   await sentinelWrite(supabase, supabase.from('assignment_log').insert({
     lead_id: leadId,
@@ -488,6 +517,13 @@ export async function handleLeadAssigned(params: {
     throw new Error(`handleLeadAssigned: failed to create contact: ${conversion.error ?? 'no data'}`)
   }
   const contact = { id: conversion.contactId }
+  // NO NEW CONTACT, NO NEW-CONTACT STEPS (wave 159 round QZ, integration — independent review B, P1-1; the rule lib/kernel/crm.ts
+  // convertLeadToContact already keeps as `isDuplicate`). The converter may link this lead to a contact that ALREADY exists in the
+  // brokerage (matched by email or phone — `linkedExisting`) or find it already converted (`reused`); that contact may be another
+  // agent's. It gets no action plan, no audience promotion, no newsletter re-key, no paid enrichment and no welcome (portal, paid
+  // personal video, email) from this assignment. The history carry, the deactivation, the lifecycle row and the kernel events run.
+  const newContact = !(conversion.reused === true || !!conversion.linkedExisting)
+  if (!newContact) console.warn(`[lead-acquisition] lead ${leadId} was linked to existing contact ${contact.id} — no welcome, plan, audience, newsletter or enrichment started for it`)
   const contactType =
     motivationToContactType(lead.motivation_type) ??
     motivationToContactType(lead.lead_type) ??
@@ -583,7 +619,7 @@ export async function handleLeadAssigned(params: {
       // The MODULE, not the barrel (see lib/contact-promotion/promote-lead-to-contact.ts — proxy-graph budget, wave 149).
       const { generateAgentActionPlan, persistAgentActionPlan } =
         await import('@/lib/agent-orchestration/action-plan-generator')
-      const planned = await generateAgentActionPlan(contact.id, agentId, brokerageId, supabase)
+      const planned = newContact ? await generateAgentActionPlan(contact.id, agentId, brokerageId, supabase) : { ok: false as const, reason: "the lead was linked to a contact that already existed — no new plan" }
       if (!planned.ok) {
         console.warn(
           `[lead-acquisition] agent action plan NOT generated for contact ${contact.id}: ${planned.reason}`,
@@ -626,7 +662,7 @@ export async function handleLeadAssigned(params: {
 
   // Wave 38 — promote audience membership to the AGENT's FB
   // retargeting audience too (brokerage row stays). Non-blocking.
-  try {
+  if (newContact) try {
     const { onLeadConvertedForAudience } = await import('@/lib/audiences/audience-sync')
     void onLeadConvertedForAudience({
       contactId:   contact.id,
@@ -640,7 +676,7 @@ export async function handleLeadAssigned(params: {
 
   // Content channel — RE-KEY the newsletter subscription from brokerage/team/solo scope to
   // the ASSIGNED AGENT now that the lead is a contact (owner's scoping rule). Best-effort.
-  try {
+  if (newContact) try {
     const { enrollContactInNewsletter } = await import('@/lib/content/newsletter-enrollment')
     void enrollContactInNewsletter({ contactId: contact.id, brokerageId, tier: 'contact' })
       .catch((e) => console.error('[lead-acquisition] newsletter enroll failed:', e))
@@ -649,7 +685,7 @@ export async function handleLeadAssigned(params: {
   // ── Post-conversion side-effects ──────────────────────────────────────
   // 1. Queue scoring + enrichment so the new contact has fresh data.
   // 2. THE WELCOME — portal access, the personal video, and the ONE email.
-  try {
+  if (newContact) try {
     const { queueContactEnrichmentAndScore } = await import(
       '@/lib/contact-pipeline/contact-capture'
     )
@@ -698,7 +734,7 @@ export async function handleLeadAssigned(params: {
   //    reactor BEFORE the model is called, and ensureClientWelcome refuses a second
   //    welcome on its rationale tag, so a retried assignment spends nothing and
   //    mails nothing twice.
-  {
+  if (newContact) {
     const { deliverConversionWelcome } = await import('@/lib/contact-promotion/conversion-welcome')
     const welcome = await deliverConversionWelcome(supabase, {
       contactId:   contact.id,

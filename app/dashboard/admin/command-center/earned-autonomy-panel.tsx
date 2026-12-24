@@ -16,14 +16,18 @@ import { Button } from "@/components/ui/button"
 import { ShieldCheck, Loader2, Undo2 } from "lucide-react"
 import { MANAGERS, type ManagerKey } from "@/lib/kernel/manager-registry"
 import { revokeAutonomyGrantAction, type EarnedGrant } from "@/app/actions/document-kernel-review"
+import { plainLabel } from "@/app/components/layout/plain-label"
 
+// WAVE 159 (159K1): the part after the colon is a stored key (a platform, a deadline type) — said in words via the shell's one
+// display vocabulary (plainLabel), never with its underscores swapped for spaces.
+const words = (key: string | undefined) => plainLabel({}, key, "this").toLowerCase()
 function describeShape(shape: string): string {
-  if (shape.startsWith("social_post:")) return `Publish ${shape.split(":")[1]?.replace(/_/g, " ")} social posts on schedule`
+  if (shape.startsWith("social_post:")) return `Publish ${words(shape.split(":")[1])} social posts on schedule`
   if (shape.startsWith("newsletter:")) return "Send AI newsletters on schedule"
   if (shape.startsWith("blog:")) return "Publish AI blog posts on schedule"
-  if (shape.startsWith("deadline_correction:")) return `Correct the ${shape.split(":")[1]?.replace(/_/g, " ")} deadline from scanned documents`
-  if (shape.startsWith("deadline_propose:")) return `Track the ${shape.split(":")[1]?.replace(/_/g, " ")} deadline from scanned documents`
-  return shape.replace(/_/g, " ")
+  if (shape.startsWith("deadline_correction:")) return `Correct the ${words(shape.split(":")[1])} deadline from scanned documents`
+  if (shape.startsWith("deadline_propose:")) return `Track the ${words(shape.split(":")[1])} deadline from scanned documents`
+  return plainLabel({}, shape.replace(/:/g, " "))
 }
 
 export function EarnedAutonomyPanel({ grants: initial }: { grants: EarnedGrant[] }) {
@@ -43,17 +47,28 @@ export function EarnedAutonomyPanel({ grants: initial }: { grants: EarnedGrant[]
     })
   }
 
+  // Nothing granted collapses to ONE line (wave 159 round QZ, fix lane FQ1 — "if there is nothing new, then dont show those
+  // sections"; at 390 the empty card's icon shrank to a dot beside its description).
+  if (grants.length === 0) {
+    return (
+      <p className="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm text-muted-foreground" data-earned-autonomy-empty="">
+        <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+        <span><span className="font-medium text-foreground">Earned autonomy:</span> nothing granted yet. When the team earns a move (10 straight deal-file approvals, 20 straight marketing approvals — zero declines), it proposes the grant on the feed.</span>
+      </p>
+    )
+  }
+
   return (
     <Card className="border-l-4 border-l-emerald-500">
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <CardTitle className="text-lg">Earned autonomy</CardTitle>
             <CardDescription>
               Standing moves you granted from your own approval history — every act stays on the policy ledger; revoke any time
             </CardDescription>
           </div>
-          <ShieldCheck className="h-5 w-5 text-emerald-600" />
+          <ShieldCheck aria-hidden="true" className="h-5 w-5 shrink-0 text-emerald-600" />
         </div>
       </CardHeader>
       <CardContent>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useEffect, useState, useTransition } from "react"
 import { GitBranch, PlusCircle, Gift, ChevronDown, Loader2 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -21,7 +21,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { createReferral } from "@/app/actions/referrals/referral-actions"
+import { createReferral, listReferrerChoices } from "@/app/actions/referrals/referral-actions"
 import { format } from "date-fns"
 import {
   REFERRAL_STATUSES,
@@ -82,6 +82,14 @@ export function ReferralPipelinePanel({
   const [isPending, startTransition] = useTransition()
   const [uncontrolledCreateOpen, setUncontrolledCreateOpen] = useState(false)
   const createOpen = controlledCreateOpen ?? uncontrolledCreateOpen
+  // Owner, 2026-12-21: a referral comes FROM a current customer, or from a referral partner (an outside agent on a
+  // commission split) — so the dialog asks who gave the name. "c:<contacts.id>" or "p:<referral_partners.id>".
+  const [referrer, setReferrer] = useState("")
+  const [referrerChoices, setReferrerChoices] = useState<{ customers: Array<{ id: string; name: string }>; partners: Array<{ id: string; name: string }> } | null>(null)
+  useEffect(() => {
+    if (!createOpen || referrerChoices) return
+    listReferrerChoices().then(setReferrerChoices).catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load who can refer"))
+  }, [createOpen, referrerChoices])
   const setCreateOpen = onCreateOpenChange ?? setUncontrolledCreateOpen
   // The create flow used to swallow every failure in a bare `catch {}` — the
   // dialog just sat there and the agent had no idea the referral was not saved.
@@ -127,12 +135,14 @@ export function ReferralPipelinePanel({
     //
     // The name itself was also being dropped on the floor — the field is
     // required in this dialog and went nowhere. It now feeds referredPerson,
-    // which is what captureContact() and referrals.referral_name are fed from.
+    // which is what landReferredPerson() and referrals.referral_name are fed from.
     const trimmedName = formData.referred_name.trim()
     const [firstName, ...restName] = trimmedName.split(/\s+/)
 
     try {
+      if (!referrer) { setError("Choose the referrer: the customer or partner who gave you the name."); return }
       await createReferral({
+        ...(referrer.startsWith("c:") ? { referrerContactId: referrer.slice(2) } : { partnerId: referrer.slice(2) }),
         referredPerson: {
           firstName: firstName || undefined,
           lastName: restName.length ? restName.join(" ") : undefined,
@@ -144,6 +154,7 @@ export function ReferralPipelinePanel({
       })
       setCreateOpen(false)
       setFormData({ referred_name: "", referred_email: "", referred_phone: "", notes: "", potential_value: "" })
+      setReferrer("")
       // The row was written and the board kept showing the pre-create list until
       // the agent reloaded by hand, which reads as "it didn't save".
       onCreated?.()
@@ -260,7 +271,32 @@ export function ReferralPipelinePanel({
           </DialogHeader>
           <form onSubmit={handleCreateSubmit} className="space-y-4">
             <div>
-              <Label htmlFor="referred_name">Name *</Label>
+              <Label htmlFor="referred_by">Referred by *</Label>
+              <select
+                id="referred_by"
+                required
+                value={referrer}
+                onChange={(e) => setReferrer(e.target.value)}
+                className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              >
+                <option value="">{referrerChoices ? "Choose a customer or partner…" : "Loading…"}</option>
+                {referrerChoices && referrerChoices.customers.length > 0 && (
+                  <optgroup label="Current customers">
+                    {referrerChoices.customers.map((c) => <option key={c.id} value={`c:${c.id}`}>{c.name}</option>)}
+                  </optgroup>
+                )}
+                {referrerChoices && referrerChoices.partners.length > 0 && (
+                  <optgroup label="Referral partners">
+                    {referrerChoices.partners.map((r) => <option key={r.id} value={`p:${r.id}`}>{r.name}</option>)}
+                  </optgroup>
+                )}
+              </select>
+              <p className="mt-1 text-xs text-muted-foreground">
+                The person they refer starts as a lead and becomes a contact when they reach out to you.
+              </p>
+            </div>
+            <div>
+              <Label htmlFor="referred_name">Name of the person referred *</Label>
               <Input
                 id="referred_name"
                 value={formData.referred_name}

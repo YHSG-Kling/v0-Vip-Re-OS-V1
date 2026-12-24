@@ -304,7 +304,7 @@ export const PROVIDER_FIELD_SCORECARD: readonly ScorecardRow[] = Object.freeze([
   // BatchData — dormant survivor (R9).
   { provider: "batchdata", capability: "owner_contact", field: "owner_phone", vendorField: "skip-trace v3", documented: true, unitUsd: 0.07, unit: "per_match", source: "batchdata.io/pricing; BATCHDATA_SKIP_TRACE_COST_USD", grain: "property", matchingKey: "property address (owner resolved by the vendor; LLC / corporate owners included)", recency: UNPUBLISHED, consumer: "lib/ai-isa/property-lookup-rail.ts owner_contact rung 2 → lib/external/batchdata-client.ts (dormant doors wait on the owner)" },
   { provider: "batchdata", capability: "owner_contact", field: "owner_email", vendorField: "skip-trace v3", documented: true, unitUsd: 0.07, unit: "per_match", source: "batchdata.io/pricing", grain: "property", matchingKey: "property address", recency: UNPUBLISHED, consumer: "lib/ai-isa/property-lookup-rail.ts owner_contact rung 2" },
-  { provider: "batchdata", capability: "dnc_tcpa", field: "dnc_status", vendorField: "check_dnc_status (MCP)", documented: true, unitUsd: 0.05, unit: "per_request", source: "MCP_TOOL_CALL_COST_USD", grain: "phone", matchingKey: "phone number", recency: "at check", consumer: "lib/external/batchdata-mcp.ts via the dnc_tcpa route; lib/communication/tcpa-gate.ts decides what may be dialled" },
+  { provider: "batchdata", capability: "dnc_tcpa", field: "dnc_status", vendorField: "check_dnc_status (MCP)", documented: true, unitUsd: 0.05, unit: "per_request", source: "MCP_TOOL_CALL_COST_USD", grain: "phone", matchingKey: "phone number", recency: "at check", consumer: "lib/external/batchdata-mcp.ts via the dnc_tcpa route; lib/communication/tcpa-gate.ts decides what may be dialed" },
   { provider: "batchdata", capability: "motivated_seller_list", field: "distress_signal", vendorField: "quickLists", documented: true, unitUsd: 0.05, unit: "per_record", source: "BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD", grain: "property", matchingKey: "geography + quicklist filters (pre-foreclosure, absentee, vacant …)", recency: "list pull date; Smart Search push events carry their own date", consumer: "lib/lead-pipeline/pooled-pull.ts runPooledBatchDataLane → THE RawData producer" },
   { provider: "batchdata", capability: "seller_signal_score", field: "seller_signal", vendorField: "intel.salePropensity", documented: true, unitUsd: null, unit: "per_record", source: "lib/external/batchdata-client.ts (BatchRank add-on, $2,500/mo plan — comparison §10.4)", grain: "property", matchingKey: "property", recency: "add-on not on the platform account", consumer: "none — the BatchRank add-on is not held (labelled through labelSellerSignal if it ever arrives)" },
   // PeopleData — dormant survivor (R9).
@@ -548,9 +548,12 @@ export function planProviderWaterfall(req: {
   if (missing.size === 0) { out.noCallReason = "nothing is missing — no provider is asked"; return out }
   const rowsFor = (p: ScorecardProvider) => PROVIDER_FIELD_SCORECARD.filter((r) => r.provider === p && r.capability === req.capability && missing.has(r.field))
   const routed = new Set<string>()
+  // Wave 159 (lane QD): a provider the router already skipped WITH its reason (Datafiniti: licensing pending) is not skipped a
+  // second time below in live mode; offline it still appears as a dormant candidate.
+  const routeSkipped = new Set<string>()
   if (req.capability in CONTACT_PROVIDER_ROUTES) {
     const route = routeCapability(req.capability as ProviderCapability, req.health ?? {})
-    for (const s of route.skipped) out.skipped.push(s)
+    for (const s of route.skipped) { out.skipped.push(s); routeSkipped.add(s.provider) }
     for (const p of route.providers) {
       routed.add(p)
       const a = (PROVIDER_ACTIVATION as Partial<Record<string, ProviderActivation>>)[p]
@@ -571,7 +574,7 @@ export function planProviderWaterfall(req: {
     if (rows.length === 0) continue
     const a = PROVIDER_ACTIVATION[p]
     if (a.state !== "dormant_pending_rights") { out.skipped.push({ provider: p, reason: `${a.state} — not in this capability's route row (reached through its own door, e.g. the property-lookup rungs)` }); continue }
-    if (req.mode === "live") { out.skipped.push({ provider: p, reason: `${a.state} — not in the route table; license / rights unverified blocks activation` }); continue }
+    if (req.mode === "live") { if (!routeSkipped.has(p)) out.skipped.push({ provider: p, reason: `${a.state} — not in the route table; license / rights unverified blocks activation` }); continue }
     out.steps.push({ provider: p, fields: rows.map((r) => r.field), unitUsd: rows[0].unitUsd, unit: rows[0].unit, source: "dormant_candidate", mayCallLive: false, why: `${a.state} — offline simulation only (no transport, no spend)` })
   }
   if (out.steps.length === 0) out.noCallReason = req.mode === "live" ? "no active, licensed provider sells the missing fields" : "no provider sells the missing fields"

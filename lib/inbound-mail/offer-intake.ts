@@ -400,9 +400,25 @@ async function intakeOutsideAgentOffer(svc: Svc, ctx: InboundOfferContext): Prom
     .eq("link_role", OUTSIDE_AGENT_BUYER_LINK_ROLE)
     .limit(1)
   if (linkReadErr) return { handled: false, errors: [`buyer link lookup refused: ${linkReadErr.message}`] }
-  let buyerContactId = ((links ?? []) as Array<{ contact_id: string }>)[0]?.contact_id ?? null
+  let buyerContactId: string | null = ((links ?? []) as Array<{ contact_id: string }>)[0]?.contact_id ?? null
+  const named = splitPersonName(parseBuyerNameFromEmail(input.bodyText))
+  // WAVE 159 DEC 23 (lane ID, owner: "correct the remaining household identity-matching defect"; §6). TOMBSTONE — what stood here
+  // filed a buyer contact with NO identity decision, and reused this agent's earlier buyer on this listing by the link alone (an
+  // agent writing for a SECOND buyer on the same house had that offer filed under the first buyer). The survivor is THE identity
+  // verdict (lib/contact-pipeline/contact-capture.ts bestCaptureMatch / identityNamesConflict): the linked buyer is reused unless
+  // the email names a buyer whose first name CONFLICTS with theirs; a new buyer is judged on the keys this intake HOLDS — and it
+  // holds none: the From address and the signature are the OUTSIDE AGENT's, never the buyer's, so nothing is asked and the
+  // verdict is `new` (a name alone never identifies a person). The verdict rides the record (metadata.identity).
+  const { bestCaptureMatch, identityNamesConflict } = await import("@/lib/contact-pipeline/contact-capture")
+  const incoming = { first_name: named.first || null, last_name: named.last || null, email: null, phone: null }
+  if (buyerContactId && named.first) {
+    const { data: held, error: heldErr } = await svc.from("contacts").select("id, first_name, last_name")
+      .eq("id", buyerContactId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (heldErr) return { handled: false, errors: [`linked buyer read refused: ${heldErr.message}`] }
+    if (held && identityNamesConflict(incoming, held as Record<string, unknown>)) buyerContactId = null // another buyer of the same agent
+  }
   if (!buyerContactId) {
-    const named = splitPersonName(parseBuyerNameFromEmail(input.bodyText))
+    const verdict = bestCaptureMatch([], incoming)
     const agentLabel = fields.fullName ?? fields.email ?? "outside agent"
     const { data: buyer, error: buyerErr } = await svc.from("contacts").insert({
       brokerage_id: input.brokerageId,
@@ -410,7 +426,9 @@ async function intakeOutsideAgentOffer(svc: Svc, ctx: InboundOfferContext): Prom
       // '' not a "(via …)" label: the seller portal redacts a buyer to first
       // name + last INITIAL, and a label's first character is not an initial.
       last_name:    named.last,
-      contact_type: "other",
+      // WAVE 159 (lane 159T, OC-14): was `contact_type: "other"` — not one of the four types. An outside
+      // agent's buyer is not our Buyer/Seller; the honest value is NOT SET (NULL reads as "Type not set").
+      contact_type: null,
       status:       "inactive",
       source:       OUTSIDE_BUYER_INTAKE_SOURCE,
       notes:        `Buyer on an emailed offer for ${match.address}, represented by ${agentLabel}${fields.brokerageName ? ` (${fields.brokerageName})` : ""}. Not our client — an intake record for the paperwork; contact goes through their agent.`,
@@ -419,6 +437,7 @@ async function intakeOutsideAgentOffer(svc: Svc, ctx: InboundOfferContext): Prom
         [REPRESENTED_BY_OUTSIDE_AGENT_KEY]: record.id,
         listing_id: match.id,
         name_source: named.first ? "email_body" : "placeholder",
+        identity: { verdict: verdict.verdict, reasons: verdict.reasons, keys: "none — the sender is the outside agent" },
       },
       // 102D — PROVENANCE (wave 101C still-open): the buyer's name came off an outside agent's email
       // (source inbound_email, purpose acquisition); a placeholder "Buyer" is confidence LOW so the

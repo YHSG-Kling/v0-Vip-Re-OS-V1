@@ -16,7 +16,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import {
   FileText,
-  Plus,
   Search,
   Grid,
   List,
@@ -54,7 +53,7 @@ import {
   recordVideoEngagementEvent,
 } from "@/app/actions/video-generation"
 import { VideoGenerationButtons } from "@/app/components/video/VideoGenerationButtons"
-import { VideosDashboard } from "@/app/components/features/video/VideosDashboard"
+import { VideosDashboard, VideoLibraryHeader, VideoLibraryEmptyState } from "@/app/components/features/video/VideosDashboard"
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 //
@@ -72,6 +71,7 @@ import { VideosDashboard } from "@/app/components/features/video/VideosDashboard
 // this page is typed without a second import. Naming it as well would be a dead
 // import, which is the census category this edit came out of.
 import type { VideoScript } from "@/app/types/video-generation"
+import { scriptCardExcerpt } from "@/lib/video/script-structure"
 
 // ─── CONSTANTS ───────────────────────────────────────────────────────────────
 
@@ -507,28 +507,16 @@ function VideoLibraryContent() {
   return (
     <div className="min-h-screen bg-background">
       <div className="container mx-auto py-8 px-4">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-3xl font-bold text-foreground">My Videos</h1>
-            <p className="text-muted-foreground mt-1">
-              Manage your scripts, pipeline, and video analytics
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => { void handleQueueYouTube() }}>
-              <Share2 className="h-4 w-4 mr-2" />
-              Send approved videos to YouTube
-            </Button>
-            <Button onClick={() => router.push("/dashboard/videos/create")}>
-              <Plus className="h-4 w-4 mr-2" />
-              Create Video
-            </Button>
-          </div>
-        </div>
+        {/* Header — wraps below sm, "Create video" first; the YouTube queue is disabled until a video is approved
+            (VideoLibraryHeader in app/components/features/video/VideosDashboard.tsx, wave 159 QZ lane FG). */}
+        <VideoLibraryHeader
+          approvedCount={stats.approved}
+          onCreate={() => router.push("/dashboard/videos/create")}
+          onQueueYouTube={() => { void handleQueueYouTube() }}
+        />
 
         {/* Tab Navigation */}
-        <div className="flex gap-1 border-b mb-8">
+        <div className="flex gap-1 border-b mb-8 overflow-x-auto">
           <Link
             href="/dashboard/videos/library"
             className="flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 border-primary text-primary"
@@ -552,9 +540,12 @@ function VideoLibraryContent() {
           </Link>
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-          <Card>
+        {/* Stats beside the AI Videos snapshot — one row at lg, so the snapshot no longer sits alone in a max-w-md column
+            with a ~640px blank block beside it (wave 159 QZ, lane FG). */}
+        {/* items-start (QZ FQ6): the AI Videos card is as tall as its own rows, not stretched to the 2×2 stats block. */}
+        <div className="mb-8 grid items-start gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-4 lg:col-span-2">
+          <Card className="py-0">
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-blue-100">
@@ -567,7 +558,7 @@ function VideoLibraryContent() {
               </div>
             </CardContent>
           </Card>
-          <Card>
+          <Card className="py-0">
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-green-100">
@@ -580,7 +571,7 @@ function VideoLibraryContent() {
               </div>
             </CardContent>
           </Card>
-          <Card>
+          <Card className="py-0">
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-amber-100">
@@ -593,7 +584,7 @@ function VideoLibraryContent() {
               </div>
             </CardContent>
           </Card>
-          <Card>
+          <Card className="py-0">
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-slate-100">
@@ -616,15 +607,18 @@ function VideoLibraryContent() {
             This is the page the /dashboard/video redirect chain actually
             lands on, and the natural place for an at-a-glance summary above
             the full script grid below. */}
-        <div className="mb-6 max-w-md">
-          <VideosDashboard />
+        <VideosDashboard approvedScripts={stats.approved} />
         </div>
 
-        {/* Filters */}
-        <Card className="mb-6">
+        {/* Filters — only when there is something to filter: at 0 scripts the card offered a search and three
+            filters over nothing (wave 159 QZ, lane FG). */}
+        {scripts.length > 0 && (
+        <Card className="mb-6 py-0">
           <CardContent className="p-4">
-            <div className="flex flex-col md:flex-row gap-4">
-              <div className="flex-1 relative">
+            {/* QZ FQ6: no dead band above the inputs (Card's own py-6 around p-4), and below md the selects fill a two-column
+                grid — search on its own row, then Type | Status, then Source | view — instead of half-width stacked boxes. */}
+            <div className="grid grid-cols-2 gap-3 md:flex md:flex-row md:gap-4">
+              <div className="relative col-span-2 md:flex-1">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
                   value={searchQuery}
@@ -634,7 +628,7 @@ function VideoLibraryContent() {
                 />
               </div>
               <Select value={typeFilter} onValueChange={setTypeFilter}>
-                <SelectTrigger className="w-[180px]">
+                <SelectTrigger className="w-full md:w-[180px]">
                   <SelectValue placeholder="Script Type" />
                 </SelectTrigger>
                 <SelectContent>
@@ -647,7 +641,7 @@ function VideoLibraryContent() {
                 </SelectContent>
               </Select>
               <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-[180px]">
+                <SelectTrigger className="w-full md:w-[180px]">
                   <SelectValue placeholder="Status" />
                 </SelectTrigger>
                 <SelectContent>
@@ -659,7 +653,7 @@ function VideoLibraryContent() {
                 </SelectContent>
               </Select>
               <Select value={templateFilter} onValueChange={setTemplateFilter}>
-                <SelectTrigger className="w-[180px]">
+                <SelectTrigger className="w-full md:w-[180px]">
                   <SelectValue placeholder="Source" />
                 </SelectTrigger>
                 <SelectContent>
@@ -668,7 +662,7 @@ function VideoLibraryContent() {
                   <SelectItem value="custom">Custom</SelectItem>
                 </SelectContent>
               </Select>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-end gap-2">
                 <Button
                   variant={viewMode === "grid" ? "default" : "outline"}
                   size="icon"
@@ -687,21 +681,24 @@ function VideoLibraryContent() {
             </div>
           </CardContent>
         </Card>
+        )}
 
         {/* Script Grid/List */}
         {loading ? (
           <Loading />
+        ) : scripts.length === 0 ? (
+          // THE empty state — one message, one button (VideoLibraryEmptyState, beside VideoLibraryHeader).
+          <VideoLibraryEmptyState onCreate={() => router.push("/dashboard/videos/create")} />
         ) : filteredScripts.length === 0 ? (
+          // Scripts exist; the search or a filter matched none of them. Not "no scripts" — a search did run.
           <Card>
-            <CardContent className="p-16 text-center">
-              <FileText className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-              <h3 className="text-lg font-medium text-foreground mb-2">No scripts found</h3>
-              <p className="text-muted-foreground mb-4">
-                Create your first AI-generated script
-              </p>
-              <Button onClick={() => router.push("/dashboard/videos/create")}>
-                <Plus className="h-4 w-4 mr-2" />
-                Create Script
+            <CardContent className="p-10 text-center">
+              <p className="text-muted-foreground mb-3">No scripts match your search or filters.</p>
+              <Button
+                variant="outline"
+                onClick={() => { setSearchQuery(""); setTypeFilter("all"); setStatusFilter("all"); setTemplateFilter("all") }}
+              >
+                Clear search and filters
               </Button>
             </CardContent>
           </Card>
@@ -780,12 +777,14 @@ function VideoLibraryContent() {
                       </DropdownMenu>
                     </div>
 
-                    <h3 className="font-medium text-foreground mb-2 line-clamp-1">
+                    {/* The title wraps (QZ FQ6: "December in Port Wren: what buyers are…" was cut at both widths); the excerpt is
+                        the script's own opening, after a first sentence that only restates the title (scriptCardExcerpt). */}
+                    <h3 className="font-medium text-foreground mb-2 leading-snug">
                       {script.title}
                     </h3>
 
                     <p className="text-sm text-muted-foreground line-clamp-3 mb-4">
-                      {script.script_content.slice(0, 150)}...
+                      {scriptCardExcerpt(script.title, script.script_content, 150)}
                     </p>
 
                     <div className="flex items-center justify-between pt-3 border-t">
@@ -827,7 +826,7 @@ function VideoLibraryContent() {
                   >
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
-                        <h3 className="font-medium text-foreground truncate">
+                        <h3 className="font-medium text-foreground leading-snug">
                           {script.title}
                         </h3>
                         {script.ai_generated && (
@@ -837,8 +836,8 @@ function VideoLibraryContent() {
                           </Badge>
                         )}
                       </div>
-                      <p className="text-sm text-muted-foreground truncate">
-                        {script.script_content.slice(0, 100)}...
+                      <p className="text-sm text-muted-foreground line-clamp-2">
+                        {scriptCardExcerpt(script.title, script.script_content, 100)}
                       </p>
                     </div>
                     <Badge className={cn("text-xs shrink-0", typeConfig?.color)}>

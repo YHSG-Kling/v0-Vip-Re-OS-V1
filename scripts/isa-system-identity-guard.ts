@@ -169,7 +169,8 @@ async function main() {
   const MENUS: Record<string, RegExp> = {
     "app/actions/superadmin/tenant-users.ts": /TENANT_CREATABLE_ROLES = new Set<string>\(\[([^\]]*)\]/,
     "app/dashboard/superadmin/brokerages/[id]/tenant-users-panel.tsx": /CREATABLE_ROLES = \[([^\]]*)\]/,
-    "app/actions/admin/invite-user.ts": /BROKERAGE_ASSIGNABLE_ROLES = new Set\(\[([^\]]*)\]/,
+    // 159X3: the invite doors' role menu moved, unchanged, to the ONE rule both doors ask (tier-role-matrix.ts inviteRoleRefusal).
+    "lib/kernel/tier-role-matrix.ts": /BROKERAGE_ASSIGNABLE_ROLES = new Set(?:<string>)?\(\[([^\]]*)\]/,
     "app/dashboard/admin/users/[userId]/user-edit-form.tsx": /USER_TYPE_OPTIONS = \[([\s\S]*?)\n\]/,
     "app/api/internal/voice-command/route.ts": /"role": one of \[([^\]]*)\]/,
   }

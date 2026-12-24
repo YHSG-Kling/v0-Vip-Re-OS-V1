@@ -7,7 +7,7 @@
  * plugins: policy, authority, capability access, usage metering, audit, evaluation."
  *
  * EXTENDS THE EXISTING REGISTRY, REPLACES NOTHING (audit in the lane notes). A manager's skills already
- * existed as the capability catalogue: APP_CAPABILITY_REGISTRY (what each operation is, its inputs, whether it
+ * existed as the capability catalog: APP_CAPABILITY_REGISTRY (what each operation is, its inputs, whether it
  * mutates, what it needs) + CAPABILITY_MANAGER (whose skill it is). They had no version, no risk class, no
  * authority rung, no cost, no entitlement and no evaluation suite in ONE declaration. This file is that
  * declaration — every field DERIVED from the survivor that already answers it:
@@ -97,7 +97,7 @@ export interface SkillDeclaration {
   external_write?: SkillExternalWrite
 }
 
-/** External-write behaviour in escalating order: reads only → writes the tenant's own rows → sends a message
+/** External-write behavior in escalating order: reads only → writes the tenant's own rows → sends a message
  *  outside the OS → spends money / moves funds. Derived per capability (APP_CAPABILITY_REGISTRY.mutates +
  *  capabilityRiskClass), never chosen. */
 export const SKILL_EXTERNAL_WRITES = ["none", "internal_write", "external_message", "external_spend"] as const
@@ -109,7 +109,7 @@ export const BASE_PLAN_ENTITLEMENT = "app.access"
 /** Risk classes in escalating order (the ladder's MIN_AUTHORITY_FOR_RISK keys). */
 export const SKILL_RISK_ORDER: readonly ToolRiskClass[] = ["READ", "LOW_RISK_WRITE", "COMMUNICATION", "FINANCIAL", "LEGAL", "IRREVERSIBLE"]
 
-/** The run receipt every skill returns — the capability catalogue declares no per-capability output shape,
+/** The run receipt every skill returns — the capability catalog declares no per-capability output shape,
  *  so a skill's output IS the kernel receipt: which delegations were opened and the ledger row. */
 export const SKILL_RUN_RECEIPT_SCHEMA: SkillSchema = Object.freeze({
   fields: Object.freeze([
@@ -157,7 +157,7 @@ function budgetLaneFor(cap: AppCapability): SkillCostBudget {
   return lanes.includes("comms.send") && APP_CAPABILITY_REGISTRY[cap].mutates ? "vendor_spend" : "none"
 }
 
-/** PURE — the declaration a catalogue capability already implies (version 1). */
+/** PURE — the declaration a catalog capability already implies (version 1). */
 function deriveCapabilitySkill(cap: AppCapability): SkillDeclaration {
   const def = APP_CAPABILITY_REGISTRY[cap]
   const risk = capabilityRiskClass(cap)
@@ -240,7 +240,7 @@ export function capabilityCallRefusal(declared: readonly string[], owner: Manage
   return null
 }
 
-/** THE BUILT-IN MANAGER SKILLS — one per catalogue capability, derived (never restated). */
+/** THE BUILT-IN MANAGER SKILLS — one per catalog capability, derived (never restated). */
 export const MANAGER_SKILLS: readonly SkillDeclaration[] = Object.freeze(
   (Object.keys(APP_CAPABILITY_REGISTRY) as AppCapability[]).map(deriveCapabilitySkill),
 )
@@ -620,7 +620,7 @@ export const PLATFORM_ONLY_EXTENSION_KINDS: ReadonlySet<ExtensionKind> = new Set
 // survivor — never a second copy of its rules: strategy → lib/kernel/strategy-library.ts (StrategyDefinition,
 // CAPABILITY_MANAGER ownership, the library's own market vocabulary); provider_adapter → lib/kernel/provider-adapters.ts
 // validateProviderAdapter + the route table (routedProviders / adapterFor); webhook_app → lib/platform/
-// tenant-webhooks-core.ts (the APPROVED event catalogue + its allow-list payload projection).
+// tenant-webhooks-core.ts (the APPROVED event catalog + its allow-list payload projection).
 const EXT_NAME_RE = /^[a-z][a-z0-9_]{2,63}$/
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
 function envelopeErrors(d: unknown, keys: ReadonlySet<string>): string[] {
@@ -665,7 +665,7 @@ export function validateStrategyExtension(d: unknown): SkillValidation {
   for (const st of steps) {
     if (!isObj(st) || !(typeof st.manager === "string" && st.manager in MANAGERS)) { errors.push(`unknown_step_manager:${String((st as { manager?: unknown })?.manager)}`); continue }
     const caps: readonly string[] = Array.isArray(st.capabilities) ? st.capabilities : []
-    // Composed ONLY of registered capabilities: a step that names a gap (no catalogue key) cannot be executed.
+    // Composed ONLY of registered capabilities: a step that names a gap (no catalog key) cannot be executed.
     if (!caps.length || st.gap) errors.push(`step_not_composable:${st.manager}`)
     for (const c of caps) {
       if (!(c in APP_CAPABILITY_REGISTRY)) { errors.push(`unregistered_capability:${c}`); continue }
@@ -722,7 +722,7 @@ export function validateProviderAdapterExtension(d: unknown): SkillValidation {
   return { ok: errors.length === 0, errors }
 }
 
-/** A WEBHOOK APP extension: an external subscriber bounded by the APPROVED event catalogue and its allow-list
+/** A WEBHOOK APP extension: an external subscriber bounded by the APPROVED event catalog and its allow-list
  *  projection (it may NARROW a projection, never widen it). No secret, no tenant id, no wildcard. */
 export interface WebhookAppDeclaration { name: string; version: number; purpose: string; events: readonly string[]; payload_fields?: Readonly<Record<string, readonly string[]>>; endpoint_url: string; evaluation_suite: string }
 const WEBHOOK_APP_KEYS: ReadonlySet<string> = new Set(["name", "version", "purpose", "events", "payload_fields", "endpoint_url", "evaluation_suite"])
@@ -866,7 +866,7 @@ export function extensionEnablementChecks(row: { extension_kind: ExtensionKind; 
   } else if (row.extension_kind === "webhook_app") {
     const w = row.declaration as WebhookAppDeclaration | null
     const events: readonly string[] = Array.isArray(w?.events) ? w.events : []
-    checks.push({ name: "risk_classified", ok: events.length > 0 && !events.includes("*"), detail: "external_message — catalogue events, allow-list projection" })
+    checks.push({ name: "risk_classified", ok: events.length > 0 && !events.includes("*"), detail: "external_message — catalog events, allow-list projection" })
     checks.push({ name: "dependencies_available", ok: events.length > 0 && events.every((e) => WEBHOOK_EVENT_CATALOG.some((x) => x.event === e)) })
   } else {
     checks.push({ name: "risk_classified", ok: false, detail: `no contract registered for ${String(row.extension_kind)}` })

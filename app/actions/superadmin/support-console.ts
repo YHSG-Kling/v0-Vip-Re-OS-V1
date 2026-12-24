@@ -10,7 +10,7 @@
 import { headers } from "next/headers"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { postTicketReply, loadTicketThread, awaitingFirstResponse, type TicketThread } from "@/lib/support/support-thread"
 import { evaluateTicketSla, rollupCsat, type SlaBreachKind } from "@/lib/support/support-sla"
 

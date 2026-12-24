@@ -19,9 +19,11 @@ function samePhoneLine(a: string | null | undefined, b: string | null | undefine
 import {
   peopleDataProfileToContactColumns, peopleDataProfileToLeadColumns, buildPeopleDataProfile,
   batchDataPropertyEnrichmentToLeadColumns, batchDataPropertyEnrichmentToContactColumns,
+  versiumMortgageFactsToColumns,
   carryForwardHouseholdFinancials,
   stampFieldProvenance, withFieldProvenance, fieldProvenanceOf, peopleDataContactPointProvenance,
 } from '@/lib/lead-pipeline/enrichment-column-map'
+import { inferredIdentityStamps } from '@/lib/lead-pipeline/social-identity-resolve'
 // Wave 151 (lane 151C): the MODULE, not the barrel (lib/vendor-governance/index.ts) — the crm page graph sits at its
 // 1300-module budget and the barrel was one of its modules; lib/enrichment/contact-enrichment-core.ts:66 is the other
 // importer of that barrel (lane 151C notes, Outside-lane).
@@ -76,6 +78,11 @@ const BATCH_SIZE = 10
  */
 const PEOPLEDATA_UNIT_COST = PEOPLEDATA_MATCH_COST_USD
 
+/** WAVE 159 (lane 159T, R-06 round 2) — the figure RESERVED on the queue row before the first paid leg is called: the drain's own
+ *  pre-flight figure (the dearest single leg), never a new estimate. It is evidence of possible spend, overwritten by the real
+ *  charge as each leg answers and by the settled total at Step 6/7; left in place by a throw, it reads as SPENT. */
+const ENRICHMENT_CHARGE_RESERVATION_USD = PEOPLEDATA_UNIT_COST
+
 type EntityType = 'lead' | 'contact'
 
 /** Lane 87F — every paid enrichment booking names the person it was for (lead → vendor_usage_tracking.lead_id,
@@ -102,6 +109,18 @@ function contactPointProvenance(
     capability: leg.via === 'versium' ? 'person.enrich_contact' : 'person.skip_trace',
     purpose: leg.via === 'versium' ? 'enrichment' : 'skip_trace',
   })
+}
+
+/** Wave 159 (159G) — the stamp a re-match of an INFERRED identity lands under: the prior inference's source, capability
+ *  (`person.identity_inferred`) and confidence, retrieved now. */
+function inferredRestamp(prior: Record<string, Record<string, unknown>>): { source: string; capability: string; purpose: 'enrichment'; matchConfidence: string | null } {
+  const first = Object.values(prior)[0] ?? {}
+  return {
+    source: typeof first.source === 'string' ? first.source : 'peopledata',
+    capability: String(first.capability),
+    purpose: 'enrichment',
+    matchConfidence: typeof first.matchConfidence === 'string' ? first.matchConfidence : null,
+  }
 }
 
 function personAttribution(entityType: EntityType, entityId: string): { leadId?: string; contactId?: string } {
@@ -240,6 +259,8 @@ export async function processEnrichmentQueue(
     return result
   }
   if (!entries || entries.length === 0) return result
+  // WAVE 159 round Z (ZD1, P20): THIS brokerage's measured contact-provider yield, read at most once per drain (Step 5).
+  let contactYieldMemo: Promise<import('@/lib/ai-isa/property-lookup-rail').ContactYieldReading> | null = null
 
   for (const entry of entries as QueueEntry[]) {
     result.processed++
@@ -352,6 +373,23 @@ export async function processEnrichmentQueue(
       continue
     }
 
+    // WAVE 159 (lane 159T, R-06 round 2) — CHARGE EVIDENCE A LATER THROW CANNOT SKIP. Declared OUTSIDE the try so the catch
+    // below sees them. `chargeReserved`: a reservation was written on this queue row BEFORE the first paid leg was called
+    // (reserveChargeOnRow). `chargedSoFar`: what the paid legs have reported, written to the row as each one answers
+    // (recordChargeOnRow) — before any result processing. A throw anywhere after the reservation leaves `enrichment_cost > 0` on
+    // the row, which the queue writers (identifier-guard.ts) read as SPENT: an abandoned reservation counts as bought until proven
+    // otherwise, and the catch makes it terminal and operator-visible, never a silent retry that buys again.
+    let chargeReserved = false
+    let chargedSoFar = 0
+    const recordChargeOnRow = async (amount: number, leg: string): Promise<void> => {
+      if (!(amount > 0)) return
+      chargedSoFar = Math.round((chargedSoFar + amount) * 10000) / 10000
+      const { error: chargeErr } = await supabase.from('lead_enrichment_queue')
+        .update({ enrichment_cost: chargedSoFar, enrichment_results: { charge: 'recorded', leg, recorded_usd: chargedSoFar } }).eq('id', entry.id)
+      // The reservation already on the row keeps it counted as spent; the refusal is SAID.
+      if (chargeErr) console.error(`[enrichment-orchestrator] queue ${entry.id} charge evidence (${leg} $${amount}) refused — the reservation stands:`, chargeErr.message)
+    }
+
     try {
       // Step 3: Fetch entity
       const table = entityType === 'lead' ? 'leads' : 'contacts'
@@ -384,10 +422,12 @@ export async function processEnrichmentQueue(
       // checkVendorBudget is imported DYNAMICALLY for the reason stated at the
       // top of this file: lib/vendor-governance/budget-gate.ts is `server-only`
       // and a static import here would crash the plain-tsx guard simulators that
-      // reach this module. It fails OPEN (a ledger read error returns allowed)
-      // so a broken budget system never stops enrichment.
+      // reach this module. WAVE 159 (round QZ, lane QD — EV-SPEND-01): it is asked
+      // FAIL CLOSED here (failClosed): this verdict opens the PAID lanes only, so an
+      // unreadable tier or spend ledger, or a tenant with no approved cap, means no
+      // paid call — the FREE lane below still runs, so enrichment is never stopped.
       const { checkVendorBudget } = await import('@/lib/vendor-governance/budget-gate')
-      const budget = await checkVendorBudget({ brokerageId, addCost: PEOPLEDATA_UNIT_COST })
+      const budget = await checkVendorBudget({ brokerageId, addCost: PEOPLEDATA_UNIT_COST, failClosed: true })
 
       const freeInput = freeLaneInputFor(entity)
       const plan = planEnrichmentLane({
@@ -396,7 +436,9 @@ export async function processEnrichmentQueue(
         paidAllowed: budget.allowed,
         paidBlockedReason: budget.allowed
           ? null
-          : `brokerage vendor budget exhausted ($${budget.spent.toFixed(2)} of $${budget.budget.toFixed(2)} this month)`,
+          : budget.refusal
+            ? `paid enrichment held — ${budget.refusal}`
+            : `brokerage vendor budget exhausted ($${budget.spent.toFixed(2)} of $${budget.budget.toFixed(2)} this month)`,
       })
 
       // Step 4a: FREE LANE — zero cost, no key, runs before any spend.
@@ -580,18 +622,46 @@ export async function processEnrichmentQueue(
       // the persona builder without demographics for every address-bearing lead. REVERSED in lane
       // 83A (owner verbatim, wave 83: "we need the richer demographics for raw leads and leads,
       // etc") — see DEMOGRAPHICS_AFTER_CONTACT_MATCH at Step 5b below.
-      const { resolveBatchDataAccess, resolveContactProviderRoute, runVersiumContactLeg, licensedContactRoute } = await import('@/lib/ai-isa/property-lookup-rail')
+      // DEDUP FIRST (wave 159 round Z, ZD1 — moved above the route so the measured-yield read below is never made for a
+      // record that buys nothing). Wave 93 (lane 93D2 — found live): a CONTACT that already carries an email buys no
+      // contact point — no Versium phone append, no BatchData skip/reverse trace. The walk saw an
+      // email-only buyer queued for a phone lookup. Same rule the queue writer records
+      // (contactPointsToBuy). Leads keep their own route (93B2: Versium asks a lead for email only).
+      // PeopleData demographics below are not contact points and are unaffected.
+      // THE MISSING-FIELD FILTER on the live owner_contact ladder (wave 150, lane 150Z — lane 150HIAB Still open 1; the
+      // rule lib/providers/provider-scorecard.ts planProviderWaterfall states: "nothing is missing — no provider is asked").
+      // A LEAD needs only an email (email + direct mail, never SMS/voice — 93B2), so a lead that already holds one buys
+      // no contact point either: before this, every lead was traced (BatchData / PeopleData phones it never uses).
+      const leadMissingEmail = !String(entity.email ?? '').trim()
+      const contactPointLegs = entityType === 'lead' ? leadMissingEmail : contactPointsToBuy({ email: entity.email, phone: entity.phone }).length > 0
+      if (!contactPointLegs) console.info('[enrichment-orchestrator] contact already has an email — no contact-point purchase')
+      const { resolveBatchDataAccess, resolveContactProviderRoute, runVersiumContactLeg, licensedContactRoute, measureContactProviderYield, rankContactRouteByMeasuredYield } = await import('@/lib/ai-isa/property-lookup-rail')
       const propertyStreet = (entity.address as string | null) ?? (entity.mailing_address as string | null) ?? null
       const entityCity = (entity.city as string | null) ?? (entity.mailing_city as string | null) ?? null
       const entityState = (entity.state as string | null) ?? (entity.mailing_state as string | null) ?? null
       const entityZip = (entity.zip_code as string | null) ?? (entity.mailing_zip as string | null) ?? null
-      const route = licensedContactRoute(resolveContactProviderRoute({ // wave 156 (156G): the platform-paid route walks LICENSED providers only (dormant survivors are never a failover target)
+      const licensedRoute = licensedContactRoute(resolveContactProviderRoute({ // wave 156 (156G): the platform-paid route walks LICENSED providers only (dormant survivors are never a failover target)
         hasName: !!(entity.first_name || entity.last_name),
         hasPropertyAddress: !!propertyStreet,
         hasEmailOrPhone: !!(entity.email || entity.phone),
         hasProfileUrl: false,
         hasLocation: !!((entityCity && entityState) || entityZip),
       }))
+      // WAVE 159 round Z (ZD1, PUNCHLIST P20 — the lead half): the SAME licensed route, its Versium / BatchData overlap ordered
+      // by THIS brokerage's measured yield — cost per verified field, then per converted Contact, from its own provider-cost
+      // ledger (vendor_usage_tracking) and the leads that ledger names (property-lookup-rail.ts rankContactRouteByMeasuredYield).
+      // Read once per drain, only when a contact point is being bought and both overlapping providers are licensed on the route;
+      // below the sample floor or on a refused read the documented price order stands, and the reason says which.
+      // Wave 159 (round QZ, lane QD): the measurement is read whenever TWO OR MORE of the overlapping paid providers (Versium,
+      // Datafiniti once licensed, BatchData) are on the licensed route — the ranking reorders only among them.
+      const rankable = licensedRoute.providers.filter((p) => p === 'versium' || p === 'datafiniti' || p === 'batchdata').length
+      const routeByYield = rankContactRouteByMeasuredYield(
+        licensedRoute,
+        contactPointLegs && rankable >= 2
+          ? await (contactYieldMemo = contactYieldMemo ?? measureContactProviderYield(supabase, brokerageId))
+          : null,
+      )
+      const route = routeByYield.route
       console.info('[enrichment-orchestrator] owner-contact route:', route.providers.join(' → ') || 'none', '—', route.reason)
 
       // The CONTACT-POINTS answer, whichever provider gave it (the name is historical — BatchData was
@@ -609,18 +679,21 @@ export async function processEnrichmentQueue(
       // Wave 96 (lane 96B): provenance per field the Versium leg returned (source, retrievedAt,
       // matchConfidence) — written into enrichment_profile.field_provenance beside the values.
       let versiumFieldProvenance: Record<string, unknown> = {}
-      // Wave 93 (lane 93D2 — found live): a CONTACT that already carries an email buys no
-      // contact point — no Versium phone append, no BatchData skip/reverse trace. The walk saw an
-      // email-only buyer queued for a phone lookup. Same rule the queue writer records
-      // (contactPointsToBuy). Leads keep their own route (93B2: Versium asks a lead for email only).
-      // PeopleData demographics below are not contact points and are unaffected.
-      // THE MISSING-FIELD FILTER on the live owner_contact ladder (wave 150, lane 150Z — lane 150HIAB Still open 1; the
-      // rule lib/providers/provider-scorecard.ts planProviderWaterfall states: "nothing is missing — no provider is asked").
-      // A LEAD needs only an email (email + direct mail, never SMS/voice — 93B2), so a lead that already holds one buys
-      // no contact point either: before this, every lead was traced (BatchData / PeopleData phones it never uses).
-      const leadMissingEmail = !String(entity.email ?? '').trim()
-      const contactPointLegs = entityType === 'lead' ? leadMissingEmail : contactPointsToBuy({ email: entity.email, phone: entity.phone }).length > 0
-      if (!contactPointLegs) console.info('[enrichment-orchestrator] contact already has an email — no contact-point purchase')
+
+      // WAVE 159 (R-06 round 2) — RESERVE BEFORE ANY PAID LEG IS CALLED. Evidence first, money second: the row says
+      // "a charge may be made" before the provider is asked, so no throw after this point can leave a charged row reading $0.
+      // A reservation that cannot be written means NO paid call (a paid call that cannot leave its evidence is not made) —
+      // thrown into the catch below, which retries on the ladder because nothing was reserved or charged.
+      if (route.providers.length > 0) {
+        const { error: reserveErr } = await supabase.from('lead_enrichment_queue')
+          // Wave 159 (round QZ, lane QD): the SOURCE DECISION is persisted whole — the order walked, whether measurement or the
+          // owner order decided it and why, and every provider the route table named but skipped with its reason (Datafiniti
+          // while its licensing is pending) — so the outcome written later sits beside the decision that produced it.
+          .update({ enrichment_cost: ENRICHMENT_CHARGE_RESERVATION_USD, enrichment_results: { charge: 'reserved', reserved_usd: ENRICHMENT_CHARGE_RESERVATION_USD, route: route.providers.join('>'), route_order: routeByYield.measured ? 'measured_yield' : 'documented_price', route_why: routeByYield.why, route_skipped: (licensedRoute.skipped ?? []).map((x) => ({ provider: x.provider, reason: x.reason })) } })
+          .eq('id', entry.id)
+        if (reserveErr) throw new Error(`charge reservation refused — no paid call made: ${reserveErr.message}`)
+        chargeReserved = true
+      }
 
       // ── Step 5-pre: VERSIUM FIRST (wave 93, lane 93B2 — owner cost decision: "Versium first for
       // owner/person email+phone append, People Data Labs only when Versium misses"). The route names
@@ -643,6 +716,7 @@ export async function processEnrichmentQueue(
           existingProfile: (entity.enrichment_profile as Record<string, unknown> | null) ?? null,
         })
         batchDataFallbackCost += v.cost
+        await recordChargeOnRow(v.cost, 'versium') // R-06: evidence as the provider answers, before its result is processed
         versiumDemographics = v.demographicsProfile
         versiumFieldProvenance = v.fieldProvenance
         if (v.answered) batchDataFallback = { phones: v.phones, emails: v.emails, via: 'versium' }
@@ -680,6 +754,7 @@ export async function processEnrichmentQueue(
           state: (entity.state as string | null) ?? (entity.mailing_state as string | null) ?? null,
         }, { access: skipTraceAccess, peopleData: null, metadata: { entityType, entityId, queueEntryId: entry.id }, attribution: personAttribution(entityType, entityId) })
         batchDataFallbackCost += rev.costUsd
+        await recordChargeOnRow(rev.costUsd, 'batchdata_reverse')
         if (rev.status === 'matched' && rev.provider === 'batchdata') {
           batchDataFallback = { phones: rev.phones, emails: rev.emails, person: rev.person, via: 'reverse' }
         } else if (rev.status !== 'matched') {
@@ -700,6 +775,7 @@ export async function processEnrichmentQueue(
           }])
           v3Cost = btCost
           batchDataFallbackCost += btCost
+          await recordChargeOnRow(btCost, 'batchdata_v3')
           const m = matches[0]
           if (m?.matched) batchDataFallback = { phones: m.phones, emails: m.emails, via: 'v3' }
         } catch (e) {
@@ -722,6 +798,33 @@ export async function processEnrichmentQueue(
         }
       }
 
+      // ── Step 5-post: VERSIUM AS THE FALLBACK (wave 159 round Z, ZD1, P20). Reached only when THIS brokerage's measured yield put
+      // BatchData first (routeByYield above) and BatchData returned nothing — a miss, its monthly cap refused, no key, or a failed
+      // call. The SAME leg and request as Step 5-pre, inside its own budget gate (runVersiumContactLeg → checkVendorBudget); on the
+      // documented order Versium already ran first and this block is never reached.
+      if (contactPointLegs && !batchDataFallback && route.providers[0] !== 'versium' && route.providers.includes('versium')) {
+        const v = await runVersiumContactLeg({ // the same request as Step 5-pre (the leg asks only for what this person is missing)
+          brokerageId, stage: entityType === 'lead' ? 'lead' : 'contact',
+          identity: {
+            firstName: (entity.first_name as string | null) ?? null, lastName: (entity.last_name as string | null) ?? null,
+            email: (entity.email as string | null) ?? null, phone: (entity.phone as string | null) ?? null,
+            address: propertyStreet, city: entityCity, state: entityState, zip: entityZip,
+          },
+          hasEmail: !!entity.email, hasPhone: !!entity.phone,
+          systemSource: 'skip_trace',
+          metadata: { entityType, entityId, queueEntryId: entry.id, route: route.providers.join('>') },
+          attribution: personAttribution(entityType, entityId),
+          // Wave 93 (93B3): the categories this person's profile already carries are not re-bought.
+          existingProfile: (entity.enrichment_profile as Record<string, unknown> | null) ?? null,
+        })
+        batchDataFallbackCost += v.cost
+        await recordChargeOnRow(v.cost, 'versium')
+        versiumDemographics = v.demographicsProfile
+        versiumFieldProvenance = v.fieldProvenance
+        if (v.answered) batchDataFallback = { phones: v.phones, emails: v.emails, via: 'versium' }
+        else if (v.skipped) console.info('[enrichment-orchestrator] versium contact append (fallback) skipped:', v.skipped)
+      }
+
       // Step 5b: PeopleData. Two jobs, one call:
       //   • CONTACT POINTS when BatchData found nothing (or could not be asked) — as before;
       //   • the DEMOGRAPHIC PROFILE (age / cohort, gender, household, occupation, salary band,
@@ -742,6 +845,7 @@ export async function processEnrichmentQueue(
         && (!batchDataFallback || (DEMOGRAPHICS_AFTER_CONTACT_MATCH && batchDataFallback.via !== 'versium'))
       const { data: enriched, cost } = askPeopleData
         ? await skipTraceWithPeopleData({
+            capability: 'owner_contact', // wave 157 (157K, D04): the drain's contact failover (reached only on a licensed route) — redundant (Versium)
             name,
             phone: (entity.phone ?? batchDataFallback?.phones[0]) ?? undefined,
             email: (entity.email ?? batchDataFallback?.emails[0]) ?? undefined,
@@ -755,6 +859,7 @@ export async function processEnrichmentQueue(
             throw e
           })
         : { data: null, cost: 0 }
+      await recordChargeOnRow(cost, 'peopledata')
 
       // Contact points: BatchData's matched (cheaper, DNC/TCPA-flagged) lines lead; PeopleData's
       // extras follow; the same scrub below elects the clean primary. The reverse leg was asked with
@@ -823,8 +928,14 @@ export async function processEnrichmentQueue(
         // was retired in lane 84C: the wave-84 gate admits phone/email only; the real Lob verdict is
         // bought at the direct-mail send — lib/providers/dispatch.ts needsCassCheck.)
         const mvRaw = (enriched as any).mailingAddressVerified
-        const mailingVerified: boolean = mvRaw === true
-        const emailFlagVerified: boolean = (enriched as any).emailVerified === true
+        // Wave 159 (159G, F7) — INFERRED IS NOT VERIFIED. A record whose identity was INFERRED through a public handle
+        // (lib/lead-pipeline/social-identity-resolve.ts) is re-asked here by that inferred name / e-mail, and PeopleData then
+        // matches its own record: its likelihood confirms the provider, not the person. So the flags stay false, and the
+        // inferred stamps are layered LAST below (every field the re-match lands keeps "inferred", never an ordinary stamp).
+        const priorInferred = inferredIdentityStamps(entity.enrichment_profile)
+        const identityInferred = Object.keys(priorInferred).length > 0
+        const mailingVerified: boolean = mvRaw === true && !identityInferred
+        const emailFlagVerified: boolean = (enriched as any).emailVerified === true && !identityInferred
 
         // NAME BACKFILL (wave 66, owner ruling 2026-09-15 verbatim: "we need to get
         // rid of the fair housing and anything else that is preventing from getting
@@ -847,6 +958,9 @@ export async function processEnrichmentQueue(
         // THE ONE profile builder (enrichment-column-map.ts::buildPeopleDataProfile) — the raw-record
         // path (pipeline-processor.ts) builds the same blob, so scraped and drained leads match.
         const profile: Record<string, any> = buildPeopleDataProfile(enriched)
+        // 159G: the fields THIS PeopleData answer stamps (before any block is carried forward) — re-stamped as inferred below
+        // when the identity was inferred, exactly as the pipeline writer stamps them.
+        const pdlProfileFields = Object.keys(fieldProvenanceOf(profile))
         if (contactPointsProvider) profile.contact_points_provider = contactPointsProvider
 
         // WHICH LANE PRODUCED WHAT — carried on the profile itself, because the
@@ -924,6 +1038,11 @@ export async function processEnrichmentQueue(
             peopleDataContactPointProvenance(enriched, pdlLanded, profile.captured_at),
             batchDataFallback ? contactPointProvenance(batchDataFallback, entity) : null,
             batchDataFallback?.via === 'versium' ? versiumFieldProvenance : null,
+            // 159G: an inferred identity's re-match lands as inferred too — every field it lands, the profile's own mapped
+            // columns included (as the pipeline writer stamps them) — and the prior inferred stamps are never overwritten.
+            identityInferred
+              ? { ...stampFieldProvenance([...pdlLanded, ...pdlProfileFields], inferredRestamp(priorInferred)), ...priorInferred }
+              : null,
           ).field_provenance
         }
 
@@ -1090,6 +1209,9 @@ export async function processEnrichmentQueue(
               free_osint: free ? freeLaneProfileBlock(free) : null,
               ...(free && free.unavailable.length ? { free_osint_note: describeFreeLane(free) } : {}),
               peopledata: enriched as unknown as Record<string, unknown>,
+              // ZD1 (P20): why the contact providers were asked in this order — measured yield or the documented price.
+              route_order: routeByYield.measured ? 'measured_yield' : 'documented_price', route_why: routeByYield.why,
+              route_skipped: (licensedRoute.skipped ?? []).map((x) => ({ provider: x.provider, reason: x.reason })), // QZ13 (lane QD): the decision beside its outcome
             },
             completed_at: new Date().toISOString(),
           })
@@ -1260,73 +1382,83 @@ export async function processEnrichmentQueue(
           }
         }
 
-        // ── Step 6f: BATCHDATA PROPERTY-ENRICHMENT (additive, BatchData-origin only) ──
-        // Task 4 (wave 65): valuation/mortgage-liens/foreclosure/deed/owner datasets,
-        // mapped onto EXISTING leads/contacts columns by enrichment-column-map.ts.
-        // Gated to BatchData-origin rows (isBatchDataOrigin) so this never spends on the
-        // huge non-BatchData majority of the enrichment queue — PeopleData above already
-        // answered the PERSON question for every row; this answers the PROPERTY question
-        // only where BatchData's own property facts are what the row is about. Runs
-        // AFTER a successful person-match so a failed/no-match row (which retries or
-        // terminates below) is never charged for a property lookup it may not need.
-        // Best-effort: never overturns the person-enrichment result above.
-        // THE ONE BATCHDATA GATE (wave 80 lane B): a billed per-tenant property pull is
-        // purpose "acquisition" — lib/ai-isa/property-lookup-rail.ts::resolveBatchDataAccess
-        // (tier ≠ off AND the platform-staff opt-in). Refused → this step is skipped with
-        // the reason logged; the person-enrichment result above stands.
-        const propertyAccess = isBatchDataOrigin(entity) && process.env.BATCHDATA_API_KEY
-          ? await resolveBatchDataAccess({ brokerageId, purpose: 'acquisition' })
-          : null
-        if (propertyAccess && !propertyAccess.allowed) {
-          console.info('[enrichment-orchestrator] batchdata property-enrichment skipped:', propertyAccess.reason)
-        }
-        if (propertyAccess?.allowed) {
+        // ── Step 6f: PROPERTY LIEN-STATUS FACTS, decided PER FIELD (wave 158, lane 158C) ──
+        // Was (wave 65 → 157K): "BatchData by default" — every BatchData-origin row bought one BatchData property record with the
+        // valuation / deed / demographic ADD-ON datasets. Owner, 2026-12-03: "the capability that batchdata had should be using
+        // versium or datafiniti … the providers should be ranked on capability and cost". Now the row's MISSING lien-status fields
+        // each go through lib/ai-isa/property-lookup-rail.ts::decideFieldProvider (catalog × license × activation × cost per
+        // usable record) inside runPropertyLienStatusLeg: Versium buys the mortgage / LTV fields it documents; BatchData is asked
+        // ONLY for a field no active provider documents, ONLY once its license and a sample proof are on record, ONLY with the
+        // INCLUDED datasets, and never twice for one subject in 30 days. Same population as before (BatchData-origin rows) — no
+        // spend is widened. Best-effort: never overturns the person-enrichment result above.
+        // THE ONE BATCHDATA GATE (wave 80 lane B) still runs first, verbatim, and its verdict is one input to the arbiter: a
+        // refusal removes BatchData from every field's candidates; it no longer skips the step.
+        if (isBatchDataOrigin(entity)) {
+          const propertyAccess = process.env.BATCHDATA_API_KEY
+            ? await resolveBatchDataAccess({ brokerageId, purpose: 'acquisition', capability: 'property_lien_status' }) // wave 157 (157K, D04) — judged per field since 158C
+            : { allowed: false, reason: 'BATCHDATA_API_KEY is not configured' }
           try {
             const propertyAddress = (entity.address as string | null) ?? (entity.mailing_address as string | null) ?? null
-            if (propertyAddress) {
+            const { runPropertyLienStatusLeg, lienStatusFieldsMissing } = await import('@/lib/ai-isa/property-lookup-rail')
+            const missingFields = lienStatusFieldsMissing(entityType, entity as Record<string, unknown>)
+            if (propertyAddress && missingFields.length > 0) {
               const { enrichPropertyDatasetsBatchData } = await import('@/lib/external/batchdata-client')
-              const propEnrichment = await enrichPropertyDatasetsBatchData(propertyAddress)
-              if (propEnrichment.ok) {
-                const patch = entityType === 'lead'
+              const leg = await runPropertyLienStatusLeg({
+                brokerageId, subjectTenantId: brokerageId,
+                entity: { type: entityType, id: entityId },
+                address: { line: propertyAddress, address: propertyAddress, city: (entity.city as string | null) ?? null, state: (entity.state as string | null) ?? null, zip: (entity.zip as string | null) ?? (entity.zip_code as string | null) ?? null },
+                owner: { first: (entity.first_name as string | null) ?? null, last: (entity.last_name as string | null) ?? null },
+                missingFields, batchDataGate: propertyAccess, systemSource: 'property_enrichment',
+              }, { batchDataEnrich: (address, datasets) => enrichPropertyDatasetsBatchData(address, datasets) })
+              const propEnrichment = (leg.batchdata?.enrichment ?? null) as Parameters<typeof batchDataPropertyEnrichmentToContactColumns>[0] | null
+              let patch: Record<string, unknown> = {}
+              if (propEnrichment?.ok) {
+                patch = entityType === 'lead'
                   ? batchDataPropertyEnrichmentToLeadColumns(propEnrichment, profile)
                   // Wave 100 (lane 100C): `profile` (just written) comes back with the BatchData
                   // provenance stamped — contacts keep the property facts in property_records.
                   : batchDataPropertyEnrichmentToContactColumns(propEnrichment, (entity.property_records as Record<string, unknown> | null) ?? null, profile)
-                if (Object.keys(patch).length > 0) {
-                  const { error: propWriteError } = await supabase.from(table).update(patch).eq('id', entityId)
-                  if (propWriteError) {
-                    console.warn('[enrichment-orchestrator] batchdata property-enrichment write failed:', propWriteError.message)
-                  } else {
-                    // RELATIONSHIP GRAPH (wave 102.1, lane 102F): the owner block's SECOND name is a
-                    // co_owner when it is a contact of this tenant in the same zip
-                    // (lib/kernel/relationship-graph.ts deriveCoOwnerEdges). Contacts only — a lead has
-                    // no property_records and belongs to the person layer. Additive; a lost edge is logged.
-                    if (entityType === 'contact' && Array.isArray(propEnrichment.ownerNames) && propEnrichment.ownerNames.length > 1) {
-                      try {
-                        const { deriveCoOwnerEdges } = await import('@/lib/kernel/relationship-graph')
-                        const co = await deriveCoOwnerEdges(supabase, { brokerageId, contactId: entityId, ownerNames: propEnrichment.ownerNames })
-                        if (co.errors.length > 0 && !co.degraded) console.warn(`[enrichment-orchestrator] co_owner edges for ${entityId}: ${co.errors.join('; ')}`)
-                      } catch (e) {
-                        console.warn('[enrichment-orchestrator] co_owner edge derivation failed (non-blocking):', e)
-                      }
-                    }
-                    // PLATFORM LEDGER at the client's reported cost (lane 81B — was a
-                    // unitCount:1 priced at the $0.50 motivated-seller rate).
-                    await meterVendorSpend({
-                      vendorName: 'batchdata',
-                      usageType: 'property_enrichment',
-                      cost: propEnrichment.cost,
-                      brokerageId,
-                      systemSource: 'property_enrichment',
-                      metadata: { entityType, entityId, queueEntryId: entry.id, cost: propEnrichment.cost },
-                      attribution: personAttribution(entityType, entityId),
-                    })
+              }
+              if (leg.versium?.facts) {
+                Object.assign(patch, versiumMortgageFactsToColumns(entityType, leg.versium.facts, leg.versium.matchLevel, {
+                  profile: (patch.enrichment_profile as Record<string, unknown> | undefined) ?? profile,
+                  propertyRecords: (patch.property_records as Record<string, unknown> | undefined) ?? (entity.property_records as Record<string, unknown> | null) ?? null,
+                }, new Date().toISOString()))
+              }
+              if (leg.outcomeUnknown.length > 0) console.warn(`[enrichment-orchestrator] lien-status call outcome unknown for ${entityId} — reconcile before any retry: ${leg.outcomeUnknown.join('; ')}`)
+              if (Object.keys(patch).length > 0) {
+                // Tenant predicate on the write, and COUNT what came back (CLAUDE.md §3: an unmatched update also resolves).
+                const { data: propWritten, error: propWriteError } = await supabase.from(table).update(patch).eq('id', entityId).eq('brokerage_id', brokerageId).select('id')
+                if (propWriteError || (propWritten ?? []).length !== 1) {
+                  console.warn('[enrichment-orchestrator] lien-status facts write failed:', propWriteError?.message ?? `matched ${(propWritten ?? []).length} rows`)
+                } else if (entityType === 'contact' && propEnrichment && Array.isArray(propEnrichment.ownerNames) && propEnrichment.ownerNames.length > 1) {
+                  // RELATIONSHIP GRAPH (wave 102.1, lane 102F): the owner block's SECOND name is a
+                  // co_owner when it is a contact of this tenant in the same zip
+                  // (lib/kernel/relationship-graph.ts deriveCoOwnerEdges). Contacts only. Additive; a lost edge is logged.
+                  try {
+                    const { deriveCoOwnerEdges } = await import('@/lib/kernel/relationship-graph')
+                    const co = await deriveCoOwnerEdges(supabase, { brokerageId, contactId: entityId, ownerNames: propEnrichment.ownerNames })
+                    if (co.errors.length > 0 && !co.degraded) console.warn(`[enrichment-orchestrator] co_owner edges for ${entityId}: ${co.errors.join('; ')}`)
+                  } catch (e) {
+                    console.warn('[enrichment-orchestrator] co_owner edge derivation failed (non-blocking):', e)
                   }
                 }
               }
+              // PLATFORM LEDGER: the leg books every paid call itself (meterVendorSpend with the arbitration block — candidate
+              // price + version, actual charge, per-usable cost, license basis, provenance, fallbacks) under its idempotency key.
+              // The meterVendorSpend this step used to make (lane 81B) is retired: survivor runPropertyLienStatusLeg in
+              // lib/ai-isa/property-lookup-rail.ts (its BatchData meterFn call) — one booking per paid call, never two.
+              // The tenant-safe decision summary joins the queue row's enrichment_results (never a provider, price or license).
+              const { data: qRow, error: qReadErr } = await supabase.from('lead_enrichment_queue').select('enrichment_results').eq('id', entry.id).eq('brokerage_id', brokerageId).maybeSingle()
+              if (qReadErr || !qRow) console.warn('[enrichment-orchestrator] lien-status decision summary not stored:', qReadErr?.message ?? 'queue row not found for this tenant')
+              else {
+                const prior = ((qRow as { enrichment_results?: Record<string, unknown> | null }).enrichment_results ?? {}) as Record<string, unknown>
+                const { error: sumErr } = await supabase.from('lead_enrichment_queue').update({ enrichment_results: { ...prior, lien_status_decisions: leg.tenantSummary } }).eq('id', entry.id).eq('brokerage_id', brokerageId)
+                if (sumErr) console.warn('[enrichment-orchestrator] lien-status decision summary not stored:', sumErr.message)
+              }
             }
           } catch (e) {
-            console.warn('[enrichment-orchestrator] batchdata property-enrichment step failed (non-blocking):', e)
+            console.warn('[enrichment-orchestrator] lien-status facts step failed (non-blocking):', e)
           }
         }
 
@@ -1420,6 +1552,9 @@ export async function processEnrichmentQueue(
                 person_enrichment: batchDataFallback.via === 'versium' ? (demographicProfile ? 'versium_demographics' : 'versium_match') : 'batchdata_match',
                 free_osint: free ? freeLaneProfileBlock(free) : null,
                 note: `${batchDataFallback.via === 'versium' ? 'Versium contact append' : `BatchData ${batchDataFallback.via === 'reverse' ? 'REVERSE' : 'V3'} skip trace`} (cheapest adequate provider, route ${route.providers.join('>')}) found a contact point; PeopleData ${askPeopleData ? 'demographics: no match ($0)' : 'not asked'}`,
+                // ZD1 (P20): why the contact providers were asked in this order — measured yield or the documented price.
+                route_order: routeByYield.measured ? 'measured_yield' : 'documented_price', route_why: routeByYield.why,
+                route_skipped: (licensedRoute.skipped ?? []).map((x) => ({ provider: x.provider, reason: x.reason })), // QZ13 (lane QD)
               },
               completed_at: new Date().toISOString(),
             })
@@ -1447,12 +1582,27 @@ export async function processEnrichmentQueue(
             errorMessage: batchDataFallbackErrorMessage!,
           })
         }
-        const { nextRetry, isFinal, status } = enrichmentRetryOutcome(entry.retry_count, entry.max_retries ?? MAX_RETRIES, step7Fault)
+        // WAVE 159 (lane 159T, R-06) — A CHARGED NO-MATCH IS NOT RETRIED AUTOMATICALLY, AND ITS CHARGE IS RECORDED.
+        // `cost` is the PeopleData leg only; the Versium / reverse / BatchData legs above add to
+        // batchDataFallbackCost. The row recorded `cost` alone, so a no-match bought from a paid contact leg read
+        // $0 here and the queue writers (identifier-guard.ts enrichmentRepurchaseRefusal, which judges a purchase by
+        // `enrichment_cost > 0`) could not see it had been bought. The row now carries the WHOLE charge. And a no-match
+        // that COST money is terminal on this attempt: the same identifiers asked of the same providers again buys the
+        // same answer again, so each automatic retry would be a fresh charge for nothing. Only a $0 no-match (the
+        // free lane, or a paid leg that was not configured / did not charge) keeps the MAX_RETRIES ladder — its retry
+        // costs $0 unless a paid leg is configured by then, and that first paid answer then terminalizes the row.
+        // A person may still re-buy on purpose: manual_request with a named, commerce-tier requester.
+        const chargedTotal = cost + batchDataFallbackCost
+        const charged = chargedTotal > 0
+        const ladder = enrichmentRetryOutcome(entry.retry_count, entry.max_retries ?? MAX_RETRIES, step7Fault)
+        const { nextRetry, isFinal, status } = charged
+          ? { nextRetry: (entry.retry_count ?? 0) + 1, isFinal: true, status: 'failed' as const }
+          : ladder
         const { error: noMatchMarkErr } = await supabase
           .from('lead_enrichment_queue')
           .update({
             retry_count: nextRetry,
-            enrichment_cost: cost,
+            enrichment_cost: chargedTotal,
             status,
             // The free lane may still have answered its own (place-keyed) questions
             // on this row. Recording that here is NOT a claim the person lookup
@@ -1462,7 +1612,8 @@ export async function processEnrichmentQueue(
               person_enrichment: 'no_match',
               free_osint: free ? freeLaneProfileBlock(free) : null,
             },
-            error_message: `No match found (owner-contact route ${route.providers.join(' → ') || 'none'}: ${route.reason})`
+            error_message: (charged ? `Charged no-match ($${chargedTotal.toFixed(2)}) — not retried automatically. ` : '')
+              + `No match found (owner-contact route ${route.providers.join(' → ') || 'none'}: ${route.reason})`
               + (free ? ` — ${describeFreeLane(free)}` : ''),
           })
           .eq('id', entry.id)
@@ -1474,8 +1625,10 @@ export async function processEnrichmentQueue(
             brokerage_id: brokerageId,
             workflow_name: 'enrichment_processor',
             lead_id: entityType === 'lead' ? entityId : null,
-            error_message: 'No match found in PeopleData after max retries',
-            context_json: JSON.stringify({ entityType, entityId, queueEntryId: entry.id, reason: 'no_match' }),
+            error_message: charged
+              ? 'Charged no-match — terminal on first paid attempt, not retried automatically'
+              : 'No match found in PeopleData after max retries',
+            context_json: JSON.stringify({ entityType, entityId, queueEntryId: entry.id, reason: charged ? 'charged_no_match' : 'no_match', charged_usd: chargedTotal }),
             status: 'open',
             severity: 'low',
           }), { table: 'automation_errors', flow: 'enrichment_final_retry_escalation', brokerageId, reason: 'ops escalation row; the queue row already carries the terminal status and message' })
@@ -1508,14 +1661,27 @@ export async function processEnrichmentQueue(
       if (fault === "config") {
         await escalateConfigFaultOnce(supabase, { brokerageId: entry.brokerage_id ?? null, vendor: "batchdata", errorMessage: message })
       }
-      const { nextRetry, isFinal, status } = enrichmentRetryOutcome(entry.retry_count, entry.max_retries ?? MAX_RETRIES, fault)
+      // WAVE 159 (R-06 round 2) — A THROW AFTER THE RESERVATION IS NOT A FREE RETRY. Money may have been spent (a provider
+      // that charged and then threw, or result processing that threw after a charge was recorded). The row keeps its
+      // `enrichment_cost` evidence (the reservation, or the charges recorded as each leg answered) — this update does not touch
+      // it — and is made TERMINAL: an automatic retry would buy the same person again on uncertainty. An operator sees it.
+      const spentOrUncertain = chargeReserved || chargedSoFar > 0
+      const ladder = enrichmentRetryOutcome(entry.retry_count, entry.max_retries ?? MAX_RETRIES, fault)
+      const { nextRetry, isFinal, status } = spentOrUncertain
+        ? { nextRetry: (entry.retry_count ?? 0) + 1, isFinal: true, status: 'failed' as const }
+        : ladder
+      const chargeNote = spentOrUncertain
+        ? (chargedSoFar > 0
+            ? `Charged $${chargedSoFar.toFixed(2)} then failed — counted as SPENT, not retried automatically. `
+            : `Charge reserved ($${ENRICHMENT_CHARGE_RESERVATION_USD.toFixed(2)}) and not settled — counted as SPENT until an operator proves otherwise, not retried automatically. `)
+        : ''
 
       const { error: failMarkErr } = await supabase
         .from('lead_enrichment_queue')
         .update({
           retry_count: nextRetry,
           status,
-          error_message: message,
+          error_message: chargeNote + message,
         })
         .eq('id', entry.id)
       if (failMarkErr) console.error(`[enrichment-orchestrator] queue ${entry.id} retry-mark refused (row left processing):`, failMarkErr.message)
@@ -1526,10 +1692,10 @@ export async function processEnrichmentQueue(
           brokerage_id: brokerageId,
           workflow_name: 'enrichment_processor',
           lead_id: entityType === 'lead' ? entityId : null,
-          error_message: message,
-          context_json: JSON.stringify({ entityType, entityId, queueEntryId: entry.id }),
+          error_message: chargeNote + message,
+          context_json: JSON.stringify({ entityType, entityId, queueEntryId: entry.id, ...(spentOrUncertain ? { reason: chargedSoFar > 0 ? 'charged_then_threw' : 'unsettled_charge_reservation', charged_usd: chargedSoFar, reserved: chargeReserved } : {}) }),
           status: 'open',
-          severity: 'medium',
+          severity: spentOrUncertain ? 'high' : 'medium',
         }), { table: 'automation_errors', flow: 'enrichment_final_retry_escalation', brokerageId, reason: 'ops escalation row; the queue row already carries the terminal status and message' })
       }
 

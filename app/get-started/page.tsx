@@ -3,7 +3,8 @@ import { Suspense } from "react"
 import { GetStartedForm } from "./get-started-form"
 import { ProspectChat } from "./prospect-chat"
 import { PlatformLiveAgent } from "./platform-live-agent"
-import { TrialFunnelForm, type FunnelSnapshotMap } from "./trial-funnel-form"
+import { TrialFunnelForm, type FunnelSnapshotMap, type SignupLegalPlanView } from "./trial-funnel-form"
+import { getPlatformMarketingConsent } from "@/app/actions/superadmin/platform-growth"
 import { createServiceClient } from "@/lib/supabase/service"
 import { loadProductBrand } from "@/lib/platform/product-brand"
 import { resolvePlatformLiveAgentBrokerageId } from "@/lib/did/platform-live-agent"
@@ -108,13 +109,31 @@ export default async function GetStartedPage({ searchParams }: { searchParams: P
 // The service client is passed from the page (server → server, never serialised).
 
 async function TierGrid({ svc, requestedTier, initialZip }: { svc: ReturnType<typeof createServiceClient>; requestedTier?: string; initialZip: string | null }) {
-  const [tiers, snapshotsByTier] = await Promise.all([loadPublicTiers(svc), liveFunnelSnapshots(svc)])
+  const [tiers, snapshotsByTier, legal, marketing] = await Promise.all([loadPublicTiers(svc), liveFunnelSnapshots(svc), signupLegalPlan(svc), getPlatformMarketingConsent()])
   // Only id + name cross to the client — snapshot payloads never ship to a public page.
   const funnelSnapshots: FunnelSnapshotMap = Object.fromEntries(
     Object.entries(snapshotsByTier).map(([tier, s]) => [tier, { id: s.id, name: s.name }]),
   )
   const initialTier = tiers.some((t) => t.tierName === requestedTier) ? requestedTier! : null
-  return <TrialFunnelForm tiers={tiers} funnelSnapshots={funnelSnapshots} initialTier={initialTier} initialZip={initialZip} />
+  return <TrialFunnelForm tiers={tiers} funnelSnapshots={funnelSnapshots} initialTier={initialTier} initialZip={initialZip} legal={legal} marketing={marketing} />
+}
+
+/** WAVE 159 (lane 159L resumed) — the sign-up's legal boxes, planned on the server from the verified documents and their approval
+ *  state (lib/legal/subscription-agreement.ts planSignupClickwrap). Only plain data crosses to the form; null when the documents
+ *  cannot be verified (the form then cannot be submitted, and says why). */
+async function signupLegalPlan(svc: ReturnType<typeof createServiceClient>): Promise<SignupLegalPlanView | null> {
+  try {
+    const { loadLegalDocumentState, planSignupClickwrap } = await import("@/lib/legal/subscription-agreement")
+    const state = await loadLegalDocumentState(svc)
+    if (!state.ok) return null
+    const plan = planSignupClickwrap(state)
+    return {
+      bindingRequired: plan.bindingRequired, allBinding: plan.allBinding, heldNotice: plan.heldNotice,
+      groups: plan.groups.map((g) => ({ group: g.group, shortName: g.shortName, label: g.label, documents: g.documents.map((d) => ({ key: d.key, title: d.title, versionLabel: d.versionLabel, documentId: d.documentId, href: d.href, binding: d.binding, statusLabel: d.statusLabel })) })),
+    }
+  } catch {
+    return null
+  }
 }
 
 function TierGridSkeleton() {

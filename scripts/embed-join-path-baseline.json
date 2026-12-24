@@ -1,0 +1,4 @@
+{
+  "_doc": "Shrink-only baseline for scripts/embed-join-path-census.ts. Each entry: key (file|table|path|select-fingerprint), file, klass, select, reason. Empty = every NO_PATH / AMBIGUOUS embed in the repository was fixed.",
+  "entries": []
+}

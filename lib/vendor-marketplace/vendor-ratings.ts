@@ -17,8 +17,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 
 /**
  * Recompute the vendor_ratings aggregate row for one (vendor, brokerage) from
- * the vendor_bookings ratings, and mirror the agent average onto
- * vendors.rating. Callers pass the client whose privileges fit their door:
+ * the vendor_bookings ratings. Callers pass the client whose privileges fit their door:
  * session client for agent-side actions, service client for the portal action
  * (which gates on isContactSelf BEFORE calling — gate first, then service
  * client, per lib/kernel/manager-registry.ts).
@@ -59,6 +58,23 @@ export async function recalculateVendorRatingsCore(
     ? clientRatings.reduce((a, b) => a + b, 0) / clientRatings.length
     : null
 
+  // vendor_ratings is unique on vendor_id ALONE, and the upsert below rewrites brokerage_id. A row that already belongs to
+  // ANOTHER tenant (a vendor booked from two brokerages) is never moved or overwritten from here: refused and logged, so
+  // one brokerage's ratings can neither take over nor read back another's star (m1595 independent review, P2).
+  const { data: held, error: heldError } = await supabase
+    .from("vendor_ratings")
+    .select("brokerage_id")
+    .eq("vendor_id", vendorId)
+    .maybeSingle()
+  if (heldError) {
+    console.error(`[vendor-ratings] vendor_ratings read refused for vendor ${vendorId}:`, heldError.message)
+    return
+  }
+  if (held && (held as { brokerage_id: string | null }).brokerage_id !== brokerageId) {
+    console.error(`[vendor-ratings] vendor ${vendorId}'s rollup belongs to another brokerage — not moved, not overwritten`)
+    return
+  }
+
   // Upsert vendor_ratings
   const { error } = await supabase
     .from("vendor_ratings")
@@ -95,20 +111,7 @@ export async function recalculateVendorRatingsCore(
     }
   }
 
-  // Also update the main vendors table rating. vendors.rating carries a CHECK
-  // (0 <= rating <= 5) — an out-of-range average is refused outright, and a
-  // silent write here kept the directory showing the previous star rating with
-  // no sign the recompute had been rejected.
-  if (avgAgentRating) {
-    const { error: ratingError } = await supabase
-      .from("vendors")
-      .update({ rating: avgAgentRating })
-      .eq("id", vendorId)
-    if (ratingError) {
-      console.error(
-        `[vendor-ratings] vendors.rating update REFUSED for vendor ${vendorId} (value ${avgAgentRating}):`,
-        ratingError.message,
-      )
-    }
-  }
+  // TOMBSTONE (wave 159, lane VR): this mirrored avgAgentRating onto vendors.rating. No reader is left on that column;
+  // the booking average lives in vendor_ratings.avg_agent_rating (upserted above) and the displayed star is
+  // lib/kernel/vendor-rating-governance.ts withReviewRatings.
 }

@@ -35,6 +35,8 @@ import {
   FileText,
   Star,
 } from "lucide-react"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
+import { plainLabel } from "@/app/components/layout/plain-label"; import { VENDOR_CATEGORY_LABELS } from "@/lib/kernel/vendor-categories" // QZ FL: the one vendor-category map
 
 interface LifetimeHomeProps {
   contactId: string
@@ -159,7 +161,7 @@ export default async function LifetimeHome({ contactId }: LifetimeHomeProps) {
       {/* Milestone-gated education for post-close contacts. Lifetime
           customers see wealth + home-care lessons (set_refi_alerts,
           home_value_tracking, annual_market_update, etc.). Hides on empty. */}
-      <MilestoneEducationPanel contactId={contactId} />
+      <MilestoneEducationPanel contactId={contactId} view="lifetime" />
         <EducationTutorCard contactId={contactId} />
 
       {/* Header */}
@@ -346,17 +348,19 @@ export default async function LifetimeHome({ contactId }: LifetimeHomeProps) {
                         {v.name}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {v.category}
+                        {plainLabel(VENDOR_CATEGORY_LABELS, v.category)}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      {v.rating && (
-                        <div className="flex items-center gap-1">
+                      {/* The average of RECORDED reviews (lib/vendor-marketplace/resolve-contact-vendors.ts — vendor_ratings rollup,
+                          lane SP2), shown beside how many; none on record → no number. */}
+                      {v.rating != null && v.review_count > 0 && (
+                        <div className="flex items-center gap-1" title={`Average of ${v.review_count} recorded review${v.review_count === 1 ? "" : "s"}`}>
                           <Star className="h-3.5 w-3.5 fill-yellow-400 text-yellow-700" />
-                          <span className="text-xs">{v.rating}</span>
+                          <span className="text-xs">{Number(v.rating).toFixed(1)} ({v.review_count})</span>
                         </div>
                       )}
-                      {v.preferred && !v.rating && (
+                      {v.preferred && !(v.rating != null && v.review_count > 0) && (
                         <Star className="h-4 w-4 text-yellow-700 fill-yellow-500" />
                       )}
                     </div>

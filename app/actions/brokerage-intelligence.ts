@@ -192,15 +192,26 @@ export async function adoptInsightAction(params: {
 
   // Load insight + verify it's in this brokerage. median_outcome rides along as
   // the adoption's baseline_metric (see the stamp below).
-  const { data: insight } = await supabase
+  const { data: insight, error: insightErr } = await supabase
     .from("brokerage_intelligence_insights")
     .select("id, brokerage_id, playbook_actions, pattern_key, median_outcome")
     .eq("id", params.insightId)
     .maybeSingle()
+  if (insightErr) return { success: false, error: "The insight could not be read right now." }
   if (!insight) return { success: false, error: "Insight not found" }
   if (insight.brokerage_id !== auth.brokerageId) {
     return { success: false, error: "Insight is not in your brokerage" }
   }
+
+  // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead or an office broker adopted a playbook onto any
+  // agent of the tenant — an empty list meant EVERY agent — flipping AI outreach autonomy on other teams' and offices' books.
+  // The targets are now the ONE list scope's (lib/auth/agent-work-oversight.ts), with write reach: a named agent outside it
+  // refuses the whole request; an empty list means every agent the scope holds. Decided before the ledger and every write.
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!listed.ok) return { success: false, error: listed.error }
+  if (!listed.scope.canWrite) return { success: false, error: "Your seat can review insights but cannot adopt them." }
+  const adoptScope = listed.scope
 
   // Resolve target agent list — if empty, broadcast to all agents
   // NAMED agentUserIds, not agentIds (m352). These are `users.id` — the query
@@ -209,12 +220,15 @@ export async function adoptInsightAction(params: {
   // update inside applyAction) is agents-class and must resolve first.
   let agentUserIds = (params.agentUserIds ?? params.agentIds ?? []).filter(Boolean)
   if (agentUserIds.length === 0) {
-    const { data: allAgents } = await svc
+    const { data: allAgents, error: allAgentsErr } = await svc
       .from("users")
       .select("id")
       .eq("brokerage_id", auth.brokerageId)
       .eq("user_type", "agent")
-    agentUserIds = ((allAgents ?? []) as Array<{ id: string }>).map((a) => a.id)
+    if (allAgentsErr) return { success: false, error: "Your brokerage's agents could not be read right now." }
+    agentUserIds = ((allAgents ?? []) as Array<{ id: string }>).map((a) => a.id).filter((id) => agentWorkInListScope(adoptScope, { userId: id }))
+  } else if (agentUserIds.some((id) => !agentWorkInListScope(adoptScope, { userId: id }))) {
+    return { success: false, error: "One or more of those agents are outside the teams or offices you oversee." }
   }
 
   // WAVE 155 (lane 155R12): one receipt per session write (ledgerSessionAction, no key).

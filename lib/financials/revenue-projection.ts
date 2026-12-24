@@ -4,6 +4,8 @@
 // weighting/windowing is unit-testable — the action is now a thin DB wrapper around
 // projectPipeline(). The action and the simulator compute identical numbers.
 
+import { dealCommissionFigure } from "@/lib/finance/commission-leak-policy"
+
 /** Stage → probability of close. Tuned to typical residential US flow. */
 export const STAGE_PROBABILITY: Record<string, number> = {
   lead: 0.05, prospect: 0.08, consultation_scheduled: 0.12, consultation_completed: 0.18,
@@ -41,6 +43,9 @@ export interface ProjectionWindow {
   weightedGci: number
   rawGci: number
   dealCount: number
+  /** Open deals expected to close in this window with NO commission recorded or entered (estimateGci 0): not in the
+   *  GCI above, counted so the page says so in words (closedWithoutCommissionNote(n, "open")). */
+  unpricedCount: number
   byStage: Array<{ stage: string; count: number; weightedGci: number }>
 }
 
@@ -55,15 +60,22 @@ export interface PerAgentProjection {
   activeBuyerCount: number
 }
 
-/** Estimated GCI for a deal, in priority order. */
+/**
+ * The GCI a deal's OWN records support, in priority order: the recorded commission, the entered estimate, the recorded
+ * percentage × price. 0 when nothing was recorded — NEVER an assumed rate (owner ruling: no figure nobody entered).
+ * projectPipeline counts those deals per window (unpricedCount) so the forecast says, in words, what it leaves out.
+ * `commission_amount` is DEFAULT 0, so 0 is "nothing recorded" (recordedCommission), not a $0 commission.
+ * TOMBSTONE (wave 159, lane 159C follow-up 2): the last fallback priced an unrecorded commission as purchase_price × 0.025.
+ * The three rungs live in ONE place since follow-up 3: lib/finance/commission-leak-policy.ts dealCommissionFigure (the
+ * agent-facing impact ladder adds the agent's own history on top; a brokerage forecast does not).
+ */
 export function estimateGci(txn: ProjectionTxnRow): number {
-  const pct = txn.commission_percentage != null ? Number(txn.commission_percentage) / 100 : null
-  return Number(
-    txn.commission_amount ??
-      txn.estimated_commission ??
-      (txn.purchase_price && pct ? Number(txn.purchase_price) * pct : null) ??
-      (txn.purchase_price ? Number(txn.purchase_price) * 0.025 : 0),
-  )
+  return dealCommissionFigure({
+    commission_amount: txn.commission_amount,
+    estimated_commission: txn.estimated_commission,
+    commission_percent: txn.commission_percentage,
+    price: txn.purchase_price,
+  })?.amount ?? 0
 }
 
 /** PURE: project a set of open transactions into weighted 30/60/90-day GCI windows + per-agent rollup. */
@@ -73,9 +85,9 @@ export function projectPipeline(
 ): { windows: ProjectionWindow[]; perAgent: PerAgentProjection[] } {
   const horizon = new Date(now.getTime() + 95 * 86_400_000)
   const windows: Record<30 | 60 | 90, ProjectionWindow> = {
-    30: { windowDays: 30, weightedGci: 0, rawGci: 0, dealCount: 0, byStage: [] },
-    60: { windowDays: 60, weightedGci: 0, rawGci: 0, dealCount: 0, byStage: [] },
-    90: { windowDays: 90, weightedGci: 0, rawGci: 0, dealCount: 0, byStage: [] },
+    30: { windowDays: 30, weightedGci: 0, rawGci: 0, dealCount: 0, unpricedCount: 0, byStage: [] },
+    60: { windowDays: 60, weightedGci: 0, rawGci: 0, dealCount: 0, unpricedCount: 0, byStage: [] },
+    90: { windowDays: 90, weightedGci: 0, rawGci: 0, dealCount: 0, unpricedCount: 0, byStage: [] },
   }
   const stageBuckets: Record<30 | 60 | 90, Map<string, { count: number; weightedGci: number }>> = {
     30: new Map(), 60: new Map(), 90: new Map(),
@@ -98,11 +110,15 @@ export function projectPipeline(
     const daysToClose = Math.max(0, Math.ceil((estClose.getTime() - now.getTime()) / 86_400_000))
     if (daysToClose > 90 || estClose > horizon) continue
 
-    const rawGci = estimateGci(txn)
-    if (!rawGci) continue
-    const weighted = rawGci * probability
     const targetWindows: Array<30 | 60 | 90> =
       daysToClose <= 30 ? [30, 60, 90] : daysToClose <= 60 ? [60, 90] : [90]
+    const rawGci = estimateGci(txn)
+    if (!rawGci) {
+      // Nothing recorded or entered: no figure is invented, and the deal is COUNTED so the window says what it leaves out.
+      for (const w of targetWindows) windows[w].unpricedCount += 1
+      continue
+    }
+    const weighted = rawGci * probability
 
     for (const w of targetWindows) {
       windows[w].weightedGci += weighted

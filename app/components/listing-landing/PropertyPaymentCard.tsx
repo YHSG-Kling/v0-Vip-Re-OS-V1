@@ -11,8 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button"
 import { Calculator, Loader2 } from "lucide-react"
 import { calculatePropertyPayment } from "@/app/actions/calculators"
-import { calculatorNeeds } from "@/lib/calculators/buyer-payment"
-import { LoanAssumptionsFields, useLoanAssumptions } from "@/app/components/calculators/LoanAssumptionsFields"
+import { LoanAssumptionsFields, loanAssumptionsHint, useLoanAssumptions } from "@/app/components/calculators/LoanAssumptionsFields"
 
 type PaymentResult = Awaited<ReturnType<typeof calculatePropertyPayment>>
 
@@ -37,7 +36,7 @@ export function PropertyPaymentCard({ listingSlug }: { listingSlug: string }) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2"><Calculator className="h-5 w-5" /> Estimate your monthly payment</CardTitle>
-        <CardDescription>Uses this home&apos;s own property-tax bill and HOA dues from public records when available; the loan figures are yours.</CardDescription>
+        <CardDescription>Uses this home&apos;s list price, and its property-tax bill and HOA dues where they are already on file; the loan figures are yours.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <LoanAssumptionsFields values={loan.values} set={loan.set} idPrefix={`pp-${listingSlug}`} />
@@ -45,7 +44,13 @@ export function PropertyPaymentCard({ listingSlug }: { listingSlug: string }) {
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Calculate"}
         </Button>
         {result && !result.success && <p className="text-sm text-destructive">{result.error}</p>}
-        {o && !o.ok && <ul className="list-disc pl-5 text-sm text-muted-foreground">{calculatorNeeds(o).map((n) => <li key={n}>{n}</li>)}</ul>}
+        {/* WAVE 159 QZ (lane FL): the hint names THIS form's fields and units. calculatorNeeds printed the engine's
+            "Enter a value: Down payment ($)" under the field labelled "Down payment (%)" — buyerPaymentFor turns the
+            percent into dollars before the engine sees it. One wording with every other card that mounts this form. */}
+        {result?.success && !result.facts?.annualPropertyTax && (
+          <p className="text-sm text-muted-foreground">No property-tax bill is on file for this home, so enter a tax rate above (the county tax office publishes it).</p>
+        )}
+        {o && !o.ok && <p className="text-sm text-muted-foreground">{loanAssumptionsHint(o, "see this home's monthly payment")}</p>}
         {o && o.ok && (
           <div className="space-y-2 text-sm">
             <p className="text-2xl font-semibold">{usd(Number(o.outputs.monthlyTotal))}<span className="text-sm font-normal text-muted-foreground"> / month</span></p>

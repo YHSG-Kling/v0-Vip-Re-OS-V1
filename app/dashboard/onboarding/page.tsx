@@ -16,8 +16,121 @@ import {
   normalizeCriticalRole,
   type CriticalSetupReadiness,
 } from '@/lib/onboarding/critical-setup'
+import Link from 'next/link'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { SurfaceState } from '@/app/components/shared/role-gate-notice'
+import { isAdminOrBroker } from '@/lib/auth/resolve-user-role'
+import { userTypeLabel } from '@/lib/kernel/tier-role-matrix'
+import { loadOnboardingRoster } from '@/lib/onboarding/onboarding-roster'
+import { pluralize } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
+
+/** The onboarding page for a seat that has no agent curriculum of its own (see the call site in OnboardingPage). */
+async function nonAgentOnboarding(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  brokerageId: string,
+  userType: string,
+) {
+  const roleWords = userTypeLabel(userType)
+  if (!isAdminOrBroker({ user_type: userType })) {
+    return (
+      <div className="p-4 sm:p-6 space-y-4 max-w-2xl">
+        <h1 className="text-2xl font-semibold">Agent onboarding</h1>
+        <SurfaceState
+          kind="empty"
+          title="Onboarding is the training curriculum agents complete"
+          detail={`Your seat (${roleWords}) has no curriculum of its own. Your brokerage's admin tracks agent onboarding.`}
+          next={{ label: 'Back to your dashboard', href: '/dashboard' }}
+        />
+      </div>
+    )
+  }
+
+  const [{ data: brokerage, error: brokerageError }, agentsCount, roster] = await Promise.all([
+    supabase.from('brokerages').select('name').eq('id', brokerageId).maybeSingle(),
+    supabase.from('agents').select('id', { count: 'exact', head: true }).eq('brokerage_id', brokerageId),
+    loadOnboardingRoster(supabase, brokerageId),
+  ])
+  if (brokerageError) console.error('[Onboarding] brokerage name read failed:', brokerageError.message)
+  if (agentsCount.error) console.error('[Onboarding] agent count read failed:', agentsCount.error.message)
+  const brokerageName = (brokerage as { name?: string | null } | null)?.name || 'Your brokerage'
+  const totalAgents = agentsCount.error ? null : agentsCount.count ?? 0
+  const shown = roster.agents.slice(0, 8)
+
+  return (
+    <div className="p-4 sm:p-6 space-y-6 max-w-4xl">
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold">Agent onboarding</h1>
+        <p className="text-sm text-muted-foreground">{brokerageName} · {roleWords}</p>
+      </div>
+      <p className="text-sm">
+        Onboarding is the curriculum your agents complete. As {roleWords.toLowerCase()} you track their progress here.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button asChild className="min-h-11">
+          <Link href="/dashboard/onboarding/admin/agents">See agent onboarding progress</Link>
+        </Button>
+        <Button asChild variant="outline" className="min-h-11">
+          <Link href="/dashboard/education">Manage curriculum</Link>
+        </Button>
+      </div>
+
+      {roster.readFailed || totalAgents === null ? (
+        <SurfaceState
+          kind="unknown"
+          title="Agent onboarding could not be read just now"
+          detail="No progress is shown because the read failed — not because your agents have none."
+          next={{ label: 'Open the full onboarding table', href: '/dashboard/onboarding/admin/agents' }}
+        />
+      ) : totalAgents === 0 ? (
+        <SurfaceState
+          kind="empty"
+          title="No agents yet"
+          detail="Invite your first agent to start their onboarding. Their progress appears here as they work through it."
+          next={{ label: 'Invite agent', href: '/dashboard/admin/users' }}
+        />
+      ) : roster.totalAgents === 0 ? (
+        <SurfaceState
+          kind="empty"
+          title={`${pluralize(totalAgents, 'agent')}, none with an onboarding record yet`}
+          detail="An agent's onboarding record is created with their seat. Open the onboarding table to see who is missing one."
+          next={{ label: 'See agent onboarding progress', href: '/dashboard/onboarding/admin/agents' }}
+        />
+      ) : (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Your agents</CardTitle>
+            <CardDescription>
+              {pluralize(roster.totalAgents, 'agent')} onboarding · {roster.completedCount} complete · {roster.stalledCount} stalled
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="divide-y" data-onboarding-roster="rows">
+              {shown.map((a) => (
+                <li key={a.agentId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span className="font-medium">{a.agentName === 'Unknown' ? 'Unnamed agent' : a.agentName}</span>
+                  <span className="text-muted-foreground">
+                    {a.percentComplete}% complete · day {a.currentDay}
+                    {a.isStalled
+                      ? ` · stalled${a.daysSinceLastActivity !== null ? ` ${pluralize(a.daysSinceLastActivity, 'day')}` : ', no step completed yet'}`
+                      : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {roster.totalAgents > shown.length && (
+              <p className="pt-2 text-xs text-muted-foreground">
+                Showing {shown.length} of {roster.totalAgents} — the full table lists everyone.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  )
+}
 
 export default async function OnboardingPage() {
   const supabase = await createClient()
@@ -109,11 +222,12 @@ export default async function OnboardingPage() {
     )
   }
   if (!agentId) {
-    return (
-      <div className="p-8 text-center text-muted-foreground">
-        Onboarding is agent-scoped. Your role ({userType}) does not have an agent curriculum.
-      </div>
-    )
+    // A SEAT WITHOUT A CURRICULUM (wave 159 round QZ, lane R5). This used to print "Onboarding is agent-scoped. Your role
+    // (broker_owner) does not have an agent curriculum." — a raw role key, no heading, no next step — to the very person
+    // who runs onboarding. The tenant's admin class (TENANT_ADMIN_USER_TYPES) gets the page they came for: their agents'
+    // progress from THE ONE roster (lib/onboarding/onboarding-roster.ts), and the doors to the full table and the
+    // curriculum. Every other seat gets a plain sentence and its way back. The role is shown in words (userTypeLabel).
+    return await nonAgentOnboarding(supabase, brokerageId, userType)
   }
 
   let dashboard

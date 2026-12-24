@@ -722,14 +722,17 @@ function hookForAngle(kind: SituationKind, angle: HookAngle): string {
         default:              return `Take A Look: ${base}`
       }
     case "social_proof":
+      // WAVE 159 (lane ZV): social proof only from a RECORD the situation itself carries — a closed sale, a client's own
+      // words. "Buyers Are Already Asking", "Everyone Wants In Here", "People Are Talking" asserted a crowd nobody had
+      // counted (a fabricated result, CLAUDE.md §5; assessVideoAdBeatSheet holds that shape). The angle stays; the claim went.
       switch (kind) {
-        case "new_listing":   return "Buyers Are Already Asking"
-        case "price_drop":    return "Buyers Are Watching This"
+        case "new_listing":   return "The Details Buyers Check First"
+        case "price_drop":    return "What Changed On This Home"
         case "just_sold":     return "Another One Closed"
-        case "open_house":    return "Everyone's Stopping By"
-        case "testimonial":   return "Clients Keep Saying This"
-        case "neighborhood":  return "Everyone Wants In Here"
-        default:              return `People Are Talking: ${base}`
+        case "open_house":    return "Come See It In Person"
+        case "testimonial":   return "In Our Client's Own Words"
+        case "neighborhood":  return "The Places Worth Knowing Here"
+        default:              return `From The Record: ${base}`
       }
     case "urgency":
       switch (kind) {
@@ -1179,7 +1182,8 @@ export async function commissionVideo(
   // OPTIONAL compositions the SITUATION nonetheless prefers (EquityReportReel
   // via anniversary's needsAvatar:true) only request one when the agent's twin
   // is actually ready right now — reusing the same readiness check.
-  const requiresAvatar = await resolveAvatarRequirement(format, registryRequiresAvatar, opts.agentUserId, opts.brokerageId)
+  let requiresAvatar = await resolveAvatarRequirement(format, registryRequiresAvatar, opts.agentUserId, opts.brokerageId)
+  if (stagedPresenterOf(situation).presenter?.mode === "ai_stock") requiresAvatar = registryRequiresAvatar || format.needsAvatar // lane VT: a stock presenter needs no twin
 
   // 3. Idempotency key — one commission per (entity, situation kind). The entity
   //    is the listing (most kinds), then the contact (anniversary), then the
@@ -1376,7 +1380,7 @@ export async function commissionVideo(
     sentiment: sentimentForSituation(situation.kind),
     composition_id: format.compositionId,
     supports_bookends: supportsBookends,
-    needs_avatar: requiresAvatar,
+    needs_avatar: requiresAvatar, ...stagedPresenterOf(situation), // lane VT: WHO is on camera (a described video's twin or AI stock presenter)
     needs_charts: format.needsCharts,
     needs_slides: format.needsSlides,
     aspect: format.aspect,
@@ -2316,4 +2320,67 @@ export async function commissionCustomVideo(
     mls = await commissionVideo(situation, { ...base, cut: "mls" }, client)
   }
   return { ...ads, plan, mls }
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// § VIDEO ADS — the beat sheet, judged compliance-first (wave 159, lane ZV)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface VideoAdPlan {
+  /** ready → produce; held → a provenance / structure rule refused it (fix the sheet); escalated → a person owns it. */
+  status: "ready" | "held" | "escalated"
+  spec: import("@/lib/video/script-structure").VideoAdFormatSpec
+  sheet: import("@/lib/video/script-structure").VideoAdBeatSheet
+  /** HARD Fair Housing findings — never auto-cleared; a person reviews them. */
+  fairHousingFlags: string[]
+  /** Advisory — passed through, never a hold (CLAUDE.md §5). */
+  warnings: string[]
+  /** The escalation row filed for a person, when one was. */
+  escalation: { ok: boolean; reason?: string } | null
+  /** The writing prompt block the writer was (or will be) given — compliance first. */
+  writingDirective: string
+}
+
+/**
+ * Judge one video ad's beat sheet the way every script in this product is judged: the deterministic Fair Housing pass over
+ * EVERY word the ad says or shows (all hooks, the hold, the proof, the ask); a hard finding escalates to a person through the
+ * ONE escalation door (escalateScriptToHumanReview) and the ad is not produced; advisory findings pass through. The beat
+ * sheet's own provenance rules (no invented figure, result or testimonial; three hooks; one calm ask) HOLD it.
+ */
+export async function planVideoAd(input: {
+  actor: import("@/lib/video/script-compliance").ScriptComplianceActor
+  format: import("@/lib/video/script-structure").VideoAdFormat
+  sheet: Omit<import("@/lib/video/script-structure").VideoAdBeatSheetInput, "format">
+  journeyType?: "buyer" | "seller"
+  title?: string
+  /** The caller's client (a service-client caller files the escalation under it; the tenancy is then proven, never trusted). */
+  client?: import("@/lib/video/script-compliance").QueryableClient
+}, deps: {
+  escalate?: (p: Parameters<typeof import("@/lib/video/script-compliance").escalateScriptToHumanReview>[0]) => Promise<{ ok: boolean; reason?: string; error?: string }>
+} = {}): Promise<VideoAdPlan> {
+  const { assessVideoAdBeatSheet, videoAdWritingDirective, VIDEO_AD_FORMAT_SPECS } = await import("@/lib/video/script-structure")
+  const { detectFairHousingRedFlags, escalateScriptToHumanReview } = await import("@/lib/video/script-compliance")
+  const spec = VIDEO_AD_FORMAT_SPECS[input.format]
+  const sheet = assessVideoAdBeatSheet({ ...input.sheet, format: input.format })
+  const spoken = [...sheet.hooks, input.sheet.hold ?? "", input.sheet.proof?.text ?? "", input.sheet.ask ?? ""].filter((x) => x.trim()).join("\n")
+  const fairHousingFlags = detectFairHousingRedFlags(spoken, input.journeyType ?? (spec?.situation === "just_sold" ? "seller" : "buyer"))
+  const writingDirective = spec ? videoAdWritingDirective({ format: input.format, durationSeconds: sheet.durationSeconds }) : ""
+  if (fairHousingFlags.length > 0) {
+    const escalate = deps.escalate ?? (escalateScriptToHumanReview as unknown as NonNullable<typeof deps.escalate>)
+    const r = await escalate({
+      actor: input.actor, script: spoken, videoType: spec?.situation ?? "custom", title: input.title ?? `Video ad — ${spec?.label ?? input.format}`,
+      redFlags: fairHousingFlags, warnings: sheet.warnings, durationTargetSeconds: sheet.durationSeconds,
+      ...(input.client ? { client: input.client as never } : {}),
+    }).catch((e: unknown) => ({ ok: false, reason: e instanceof Error ? e.message : String(e) }))
+    return { status: "escalated", spec, sheet, fairHousingFlags, warnings: sheet.warnings, escalation: { ok: !!r.ok, reason: (r as { reason?: string; error?: string }).reason ?? (r as { error?: string }).error }, writingDirective }
+  }
+  return { status: sheet.ready ? "ready" : "held", spec, sheet, fairHousingFlags, warnings: sheet.warnings, escalation: null, writingDirective }
+}
+
+/** Wave 159 round QZ (lane VT): the presenter a described video's plan chose, stamped as video_metadata.presenter for the render
+ *  worker (app/api/cron/director-reel-render) — `{}` for every other video, so their rows are unchanged. */
+function stagedPresenterOf(situation: VideoSituation): { presenter?: import("./media-variant-contract").StagedPresenter } {
+  const mode = situation.kind === "custom" ? customPlanOf(situation)?.presenter ?? null : null
+  return mode ? { presenter: { mode } } : {}
 }

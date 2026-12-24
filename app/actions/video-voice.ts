@@ -549,6 +549,8 @@ export async function getVoiceOptionsForGeneration(agentId: string): Promise<{
   standardVoices: GenerationVoiceOption[]
   voiceClones: GenerationVoiceOption[]
   defaultVoiceClone: GenerationVoiceOption | null
+  /** Wave 159 (Y8, DG-02): the caller's ready clones its grant does NOT let narrate a video, each with the reason in words. */
+  blockedClones?: Array<{ id: string; name: string; reason: string }>
 }> {
   // ElevenLabs premade voices ONLY (the platform's single TTS vendor — the
   // old list here was Azure Neural ids that no renderer could speak).
@@ -564,12 +566,20 @@ export async function getVoiceOptionsForGeneration(agentId: string): Promise<{
     return { standardVoices, voiceClones: [], defaultVoiceClone: null }
   }
 
+  // Wave 159 (Y8, DG-02): the clones listed are the SESSION agent's own, in the session tenant — never a caller-supplied
+  // agent's (the id the page passes is checked against the session, not trusted). A licensed stock voice needs no grant.
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.agentId || ctx.agentId !== agentId) {
+    return { standardVoices, voiceClones: [], defaultVoiceClone: null }
+  }
+
   const supabase = await createClient()
 
   const { data: voiceClones, error: clonesError } = await supabase
     .from("agent_voice_profiles")
     .select("id, profile_name, elevenlabs_voice_id, is_default, quality_score")
-    .eq("agent_id", agentId)
+    .eq("agent_id", ctx.agentId)
+    .eq("brokerage_id", ctx.brokerageId)
     .eq("training_status", "ready")
     .not("elevenlabs_voice_id", "is", null)
     .order("is_default", { ascending: false })
@@ -589,11 +599,25 @@ export async function getVoiceOptionsForGeneration(agentId: string): Promise<{
     qualityScore: vc.quality_score,
   }))
 
-  const defaultClone = mappedClones.find(vc => vc.isDefault) ?? null
+  // THE GRANT LEDGER decides which clones may narrate a video (the same gate the render asks at render time — offered here
+  // only so the picker never offers a voice the render will refuse). A check that cannot run offers none (fail closed).
+  const { gateClonedVoice } = await import("@/lib/did/speech-route")
+  const svc = createServiceClient()
+  const usable: GenerationVoiceOption[] = []
+  const blockedClones: Array<{ id: string; name: string; reason: string }> = []
+  for (const c of mappedClones) {
+    const d = await gateClonedVoice(svc, { voiceId: c.id, tenantId: ctx.brokerageId, speakerUserId: ctx.userId, use: "video_narration", context: { phase: "render" } })
+      .catch(() => ({ allowed: false as const, tenantMessage: "We couldn't confirm this voice's grant right now." }))
+    if (d.allowed) usable.push(c)
+    else blockedClones.push({ id: c.id, name: c.name, reason: d.tenantMessage })
+  }
+
+  const defaultClone = usable.find(vc => vc.isDefault) ?? null
 
   return {
     standardVoices,
-    voiceClones: mappedClones,
+    voiceClones: usable,
     defaultVoiceClone: defaultClone,
+    blockedClones,
   }
 }

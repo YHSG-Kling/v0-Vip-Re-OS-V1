@@ -212,6 +212,21 @@ export async function recordInboundCommunication(
       canonical = p.type === "contact" ? { kind: "contact", id: p.id } : { kind: "lead", id: p.id }
     }
 
+    // A REFERRED lead reaching out to the agent directly is the moment a general referral becomes a contact (owner §5 step 4,
+    // 2026-12-22, superseding "a contact with no consent"): the inquiry and its scope are recorded on THIS channel only — never
+    // blanket marketing consent, never "no permission". The party here is the one the door already resolved (its own match);
+    // input.agentId is agents.id. Any other lead, or a capture that refuses, is recorded on the lead exactly as before.
+    if (canonical?.kind === "lead") {
+      const { promoteReferralLeadOnDirectContact } = await import("@/lib/referrals/referral-record")
+      const promoted = await promoteReferralLeadOnDirectContact(svc, {
+        brokerageId: brokerageId!, leadId: canonical.id, agentIdHint: input.agentId ?? null,
+        channel: input.channel === "email" || input.channel === "sms" || input.channel === "voice" ? input.channel : null,
+        providerRef: input.providerRef ?? null,
+      })
+      warnings.push(...promoted.warnings)
+      if (promoted.contactId) canonical = { kind: "contact", id: promoted.contactId }
+    }
+
     if (canonical?.kind === "lead") {
       return await recordOnLeadHistory(svc, { ...input, provider, body, receivedAt }, brokerageId!, canonical.id, ref, derived)
     }
@@ -452,7 +467,10 @@ export async function processInboundCommunication(
       const duplicate = r.outcome === "duplicate"
       const recorded = !duplicate && r.outcome !== "skipped"
       const party: InboundParty = r.contactId && r.outcome !== "duplicate" ? { kind: "contact", id: r.contactId } : { kind: "lead", id: input.party.id }
-      return out(emptyResult({ recorded, duplicate, store: "lead_conversation_history", party, providerRef: ref, providerRefDerived: derived, error: r.error ?? (r.outcome === "skipped" ? `lead door skipped (${r.reason ?? "no reason"})` : null) }), { lead: { outcome: r.outcome, reason: r.reason } })
+      // WAVE 159 round Z (ZD3 phase 2): the lead's message OPENS ITS OBLIGATION too (it returned here with none, so a lead thread
+      // could never say whether it was answered) — settled by what the door decided (leadDoorSettlement below).
+      const completion = await openLeadObligation(input.brokerageId, input.party.id, input.channel, input.provider ?? "", ref, derived, iso(input.receivedAt), r, deps, blindSpots)
+      return out(emptyResult({ recorded, duplicate, store: "lead_conversation_history", party, providerRef: ref, providerRefDerived: derived, error: r.error ?? (r.outcome === "skipped" ? `lead door skipped (${r.reason ?? "no reason"})` : null) }), { lead: { outcome: r.outcome, reason: r.reason }, completion })
     } catch (e) {
       return out(emptyResult({ error: `lead door threw: ${e instanceof Error ? e.message : String(e)}`, store: "lead_conversation_history", party: input.party, providerRef: ref, providerRefDerived: derived }))
     }
@@ -639,6 +657,99 @@ export async function processInboundCommunication(
   return out(record, { optOut, sequencesStopped, intent, response, promise, completion, preferences })
 }
 
+// ── LANE FX-C — A KNOWN SPHERE PARTNER WHO WRITES IN IS NOT AN UNKNOWN SENDER ────────────────────────────────────────────────
+// SP2 follow-up (integrator's queue): "inbound recorder recognises a known partner (THE verdict over referral_partners) instead of
+// treating them as unknown, and proposes the intent action to the keeping agent". A sender no door matched to a contact or a lead
+// is checked here against the tenant's ACTIVE SPHERE partners (lib/referrals/referral-record.ts matchSpherePartnerInTenant — THE
+// identity verdict, bestCaptureMatch; tenant-scoped; read only). On a confident match whose keeping agent has an ACTIVE seat, the
+// message is kept on the PARTNER's timeline (activities, entity referral_partner) and the keeping agent is told and offered the
+// existing action — the partner card's "In your sphere. They want to…" (recordSpherePartnerIntentAction). It PROPOSES only: no
+// contact, no lead, no intent, no consent and no reply is written or sent. Anything less than that — no match, an ambiguous
+// match, an unreadable read, no keeping agent, an inactive seat, a refused write — proposes nothing and the door proceeds exactly
+// as before (the unknown-sender path; an inactive keeper's person lands as a brokerage lead, the inactive-seat rule).
+
+/** What a door saw of a sender it could NOT match — identity keys only (never a party). */
+export interface InboundSenderKeys { email?: string | null; phone?: string | null; name?: string | null }
+
+/** notifications.type and activities.activity_type of the proposal (one spelling — the dedupe and the proof read it). */
+export const SPHERE_PARTNER_INBOUND_TYPE = "sphere_partner_wrote_in"
+
+export interface SpherePartnerInboundProposal {
+  /** THE verdict over the tenant's sphere partners ("unread" = the read refused; nothing proposed). */
+  verdict: import("@/lib/contact-pipeline/contact-capture").IdentityVerdict | "unread" | "not_checked"
+  /** A confident match to an active sphere partner. */
+  recognized: boolean
+  /** The keeping agent was told and offered the action — the door must NOT also land this sender as unknown. */
+  proposed: boolean
+  /** The same message (provider ref) was already proposed — a provider retry. */
+  duplicate: boolean
+  partnerId: string | null
+  keeperUserId: string | null
+  warnings: string[]
+}
+
+export async function proposeSpherePartnerIntentOnInbound(
+  svc: Client,
+  p: { brokerageId: string | null; sender: InboundSenderKeys; channel: InboundChannel; providerRef: string | null; subject?: string | null; body: string; receivedAt?: string | Date | null },
+): Promise<SpherePartnerInboundProposal> {
+  const out: SpherePartnerInboundProposal = { verdict: "not_checked", recognized: false, proposed: false, duplicate: false, partnerId: null, keeperUserId: null, warnings: [] }
+  const brokerageId = String(p.brokerageId ?? "").trim()
+  const email = String(p.sender?.email ?? "").trim().toLowerCase() || null
+  const phone = String(p.sender?.phone ?? "").trim() || null
+  if (!brokerageId || (!email && !phone)) return out
+  const nameParts = String(p.sender?.name ?? "").trim().split(/\s+/).filter(Boolean)
+  let m: Awaited<ReturnType<typeof import("@/lib/referrals/referral-record").matchSpherePartnerInTenant>>
+  try {
+    const { matchSpherePartnerInTenant } = await import("@/lib/referrals/referral-record")
+    m = await matchSpherePartnerInTenant(svc as never, brokerageId, { first_name: nameParts[0] ?? null, last_name: nameParts.slice(1).join(" ") || null, email, phone })
+  } catch (e) {
+    out.verdict = "unread"
+    out.warnings.push(`the sphere-partner check could not run (${e instanceof Error ? e.message : String(e)}) — nothing proposed; the sender is handled as before`)
+    return out
+  }
+  out.verdict = m.verdict
+  if (m.verdict === "ambiguous" || m.verdict === "unresolved") { out.warnings.push(`${m.candidateIds.length} sphere partner(s) could be this sender (${m.verdict}) — nothing proposed; the sender is handled as before`); return out }
+  if (m.verdict !== "match" || !m.partner) return out
+  out.recognized = true
+  out.partnerId = m.partner.id
+  const partnerName = m.partner.partner_name?.trim() || "A sphere partner"
+  if (!m.partner.agent_id) { out.warnings.push(`sphere partner ${m.partner.id} has no keeping agent — nothing proposed; the sender is handled as before`); return out }
+  const { data: seat, error: seatErr } = await svc.from("agents").select("id, user_id, is_active").eq("id", m.partner.agent_id).eq("brokerage_id", brokerageId).maybeSingle()
+  const keeper = seat as { id?: string; user_id?: string | null; is_active?: boolean | null } | null
+  if (seatErr || !keeper || keeper.is_active !== true || !keeper.user_id) {
+    out.warnings.push(`the agent who keeps sphere partner ${m.partner.id} has no active seat${seatErr ? ` (read refused: ${seatErr.message})` : ""} — nothing proposed; the sender is handled as before`)
+    return out
+  }
+  out.keeperUserId = keeper.user_id
+  const body = (p.body ?? "").trim()
+  const ref = (p.providerRef ?? "").trim() || `derived:${createHash("sha256").update([p.channel, email ?? "", phone ?? "", body].join("\u00a7")).digest("hex").slice(0, 32)}`
+  // A provider RETRY proposes once: the partner's timeline already holds this message.
+  const { data: prior, error: priorErr } = await svc.from("activities").select("id, metadata").eq("brokerage_id", brokerageId)
+    .eq("entity_type", "referral_partner").eq("entity_id", m.partner.id).eq("activity_type", SPHERE_PARTNER_INBOUND_TYPE).limit(200)
+  if (priorErr) { out.warnings.push(`the partner timeline could not be read (${priorErr.message}) — nothing proposed; the sender is handled as before`); return out }
+  if (((prior ?? []) as Array<{ metadata?: Record<string, unknown> | null }>).some((r) => r.metadata?.provider_ref === ref)) { out.proposed = true; out.duplicate = true; return out }
+  const nowIso = new Date().toISOString()
+  const channelWords = p.channel.replace(/_/g, " ")
+  const { data: kept, error: keptErr } = await svc.from("activities").insert({
+    brokerage_id: brokerageId, agent_id: keeper.id, agent_user_id: keeper.user_id, entity_type: "referral_partner", entity_id: m.partner.id,
+    activity_type: SPHERE_PARTNER_INBOUND_TYPE, title: `${partnerName} wrote in by ${channelWords}`, description: body.slice(0, MAX_BODY),
+    status: "completed", completed_at: iso(p.receivedAt), channel: p.channel, created_at: nowIso, updated_at: nowIso,
+    metadata: { provider_ref: ref, subject: p.subject ?? null, sender_email: email, sender_phone: phone, source: "inbound" },
+  }).select("id")
+  if (keptErr || !Array.isArray(kept) || kept.length !== 1) { out.warnings.push(`the message was not kept on the partner's timeline (${keptErr?.message ?? "no row came back"}) — nothing proposed; the sender is handled as before`); return out }
+  const excerpt = body.length > 240 ? `${body.slice(0, 237)}…` : body
+  const { data: told, error: toldErr } = await svc.from("notifications").insert({
+    user_id: keeper.user_id, brokerage_id: brokerageId, type: SPHERE_PARTNER_INBOUND_TYPE, channel: "in_app", priority: "medium", is_read: false,
+    entity_type: "referral_partner", entity_id: m.partner.id,
+    title: `Your sphere partner ${partnerName} wrote in`,
+    body: `By ${channelWords}${p.subject ? ` ("${String(p.subject).slice(0, 120)}")` : ""}: "${excerpt}". If they said they want to buy or sell, record it on their partner card (In your sphere — They want to…). Nothing was recorded for them, answered or sent automatically.`,
+    created_at: nowIso,
+  }).select("id")
+  if (toldErr || !Array.isArray(told) || told.length !== 1) { out.warnings.push(`the keeping agent was not told (${toldErr?.message ?? "no row came back"}) — the sender is handled as before`); return out }
+  out.proposed = true
+  return out
+}
+
 /** The completion's source key for an inbound record (one obligation per messages row). */
 const inboundSourceRef = (recordId: string) => `inbound:${recordId}`
 
@@ -807,5 +918,76 @@ async function promiseContractFor(svc: Client): Promise<import("@/lib/ai-isa/fol
       const r = (await send(svc, { brokerageId: p.brokerageId, promiseId: p.promiseId })) as { ok?: boolean; status?: string; reason?: string; error?: string } | null
       return { delivered: !!(r && r.ok === true && r.status === "delivered"), status: r?.status ?? null, reason: r?.reason ?? r?.error ?? null }
     },
+  }
+}
+
+// ── WAVE 159 ROUND Z (lane ZD3 phase 2): A LEAD'S MESSAGE OPENS ITS OBLIGATION ────────────────────────────────────────────────
+//
+// MEASURED AT BASE 7a93ed824: a contact's inbound opened a manager_completions row (kind inbound_response, owner ai_isa) and the
+// inbox read its outcome from it; a LEAD's inbound went to the lead door and returned with NO obligation — so a lead's text could
+// not be shown answered, owed or overdue, and a lead nobody answered was invisible to the supervisor. The missing half, BUILT
+// (CLAUDE.md §1): the same kind, owner and due rule, subject `lead`, keyed per (lead, provider reference) — the key m488 already
+// makes unique — and settled by what the door DECIDED, never by a clock:
+//   · it acted and the person's own words settled it (opted out, converted, reopened, said no) → closed on that decision;
+//   · it held the message for a person (a possible opt-out, a do-not-contact lead, a write that failed, an existing contact) →
+//     awaiting a person;
+//   · it read the message as ambiguous and kept nurturing → still OWED an answer (nobody replied), awaiting the decision;
+//   · nothing was recorded (a retry, an empty body, no such lead) → no obligation.
+// The evidence is the door's verdict (source: the lead's recorded message); ids and channel keys only, never the body.
+
+type LeadSettlement = { kind: "closed" | "human" | "open"; why: string } | null
+
+/** PURE. What the lead door's verdict does to the obligation it opened. */
+function leadDoorSettlement(r: { outcome: string; reason?: string }): LeadSettlement {
+  switch (r.outcome) {
+    case "opted_out": return { kind: "closed", why: "the lead asked to stop — the suppression is the answer, and nothing is sent to them" }
+    case "converted": return { kind: "closed", why: "the lead's reply showed positive intent — they became a contact and were handed to an agent, whose thread carries the answer" }
+    case "reopened": return { kind: "closed", why: "an opted-out lead came back with clear positive intent — the stop was lifted on the record and they became a contact" }
+    case "halted": return { kind: "closed", why: "the lead said no — automated engagement stopped" }
+    case "held_for_review": return { kind: "human", why: "held for a person: the message may be a request to stop, or the lead is on do-not-contact" }
+    case "already_converted": return { kind: "human", why: "this person is already a contact — their agent answers on the contact's thread" }
+    case "nurtured": return { kind: "open", why: "the reply was ambiguous — the lead keeps being nurtured, and the message is still owed an answer" }
+    case "skipped":
+      if (r.reason === "empty_body" || r.reason === "lead_not_found" || r.reason === "lead_read_refused") return null
+      return { kind: "human", why: "the lead door could not finish with this message — a person checks it" }
+    default: return null // duplicate (a retry of a recorded message) and anything unrecognised: no new obligation
+  }
+}
+
+async function openLeadObligation(
+  brokerageId: string, leadId: string, channel: InboundChannel, provider: string, ref: string, derived: boolean, receivedAt: string,
+  r: { outcome: string; reason?: string }, deps: InboundProcessDeps, blindSpots: string[],
+): Promise<InboundProcessResult["completion"]> {
+  const settle = leadDoorSettlement(r)
+  if (!settle || deps.completions === false) return null
+  try {
+    const svc = deps.client ?? await defaultClient()
+    const ct = await import("@/lib/kernel/completion-tracking")
+    const cdeps = deps.completions ?? {}
+    const now = (cdeps.now ?? (() => new Date()))()
+    const sourceRef = `inbound_lead:${leadId}:${ref}`
+    const opened = await ct.openCompletion(svc, {
+      brokerageId, kind: "inbound_response", ownerManager: "ai_isa", subject: { type: "lead", id: leadId }, sourceRef,
+      what: `Answer the ${channel.replace(/_/g, " ")} the lead sent ${receivedAt.slice(0, 16).replace("T", " ")} UTC`,
+      stage: "awaiting_decision", expectedEvidence: ["decision"],
+      dueAt: new Date(Date.parse(receivedAt) + (ct.DECISION_DUE_MINUTES[channel] ?? 60) * 60_000),
+      context: { lead_id: leadId, channel, provider: provider.trim().toLowerCase(), received_at: receivedAt, provider_ref_derived: derived, lead_door: r.outcome },
+    }, cdeps)
+    if (!opened.ok) { blindSpots.push(`lead obligation not opened (${opened.reason}) — the supervisor cannot see this lead's message`); return null }
+    let row = opened.completion
+    if (!opened.duplicate && settle.kind !== "open") {
+      const w = await ct.recordCompletionEvidence(svc, {
+        brokerageId, completionId: row.id,
+        evidence: { kind: "decision", at: now.toISOString(), source: "lead_conversation_history:lead_door", ref: `lead_door:${leadId}:${ref}`, outcome: r.outcome, detail: { reason: settle.why } },
+        advanceTo: settle.kind === "human" ? { stage: "awaiting_human", expected: ["human_action"], dueAt: new Date(now.getTime() + ct.HUMAN_DUE_MINUTES * 60_000) } : null,
+        terminal: settle.kind === "closed",
+      }, cdeps)
+      if (w.ok) row = w.completion
+      else blindSpots.push(`lead obligation opened but the door's decision was not recorded on it (${w.reason})`)
+    }
+    return { id: row.id, status: row.status, stage: row.stage }
+  } catch (e) {
+    blindSpots.push(`lead obligation not opened (${e instanceof Error ? e.message : String(e)})`)
+    return null
   }
 }

@@ -469,14 +469,40 @@ function consentUntouchedSection() {
 
   // CONTROL: lib/did/consent.ts's WRITE path is untouched too — same sweep,
   // different file, same guarantee.
+  // RE-ANCHORED (wave 159 Dec 23, lane MD2c — owner ruling 2026-12-23: an agent can withdraw their own on-camera consent). The
+  // pin was the WHOLE file byte-identical; the owner's ruling changes the consent READ (a withdrawn consent is no consent:
+  // findVerifiedConsent became the "verified" projection of readOnCameraConsent — test:wave159-md2 "MD2c CONSENT"), so the
+  // contract is scoped to what it named, the WRITE path: every byte but that one read region (its JSDoc through the end of
+  // findVerifiedConsent) must still equal the lane base, and the regression control below says the read did move.
   try {
     const baseline = execFileSync("git", ["show", `${LANE_BASE_SHA}:lib/did/consent.ts`], { cwd: root, encoding: "utf8" })
     const current = readRaw("lib/did/consent.ts")
-    check("lib/did/consent.ts is BYTE-IDENTICAL to its content at the lane base commit (the consent WRITE path, untouched)",
-      baseline === current)
+    const base = consentWritePathOf(baseline), cur = consentWritePathOf(current)
+    check("the consent READ region (its JSDoc through the end of findVerifiedConsent) is FOUND in both the base and the current lib/did/consent.ts",
+      base !== null && cur !== null)
+    check("lib/did/consent.ts's WRITE path (every byte but the one consent read) is BYTE-IDENTICAL to the lane base commit",
+      base !== null && base === cur)
+    check("[regression control] the whole file is NO LONGER byte-identical — the read moved under the owner's 2026-12-23 ruling (the old whole-file pin now fails)",
+      baseline !== current)
+    const touched = baseline.replace("export async function mintConsent(", "export async function mintConsent( /* edited */")
+    check("[control] a change in the WRITE path (mintConsent) IS flagged by the re-anchored check",
+      touched !== baseline && consentWritePathOf(touched) !== base)
   } catch (e) {
-    check(`lib/did/consent.ts is BYTE-IDENTICAL to its content at the lane base commit (git show failed: ${e instanceof Error ? e.message : String(e)})`, false)
+    check(`lib/did/consent.ts's WRITE path is BYTE-IDENTICAL to the lane base commit (git show failed: ${e instanceof Error ? e.message : String(e)})`, false)
   }
+}
+
+/** lib/did/consent.ts without its one consent READ region: from the JSDoc above the first of `export type OnCameraConsentRead` /
+ *  `export async function findVerifiedConsent` through the closing brace of findVerifiedConsent. Null when it is not found. */
+function consentWritePathOf(text: string): string | null {
+  const decl = [text.indexOf("export type OnCameraConsentRead"), text.indexOf("export async function findVerifiedConsent(")].filter((i) => i >= 0)
+  if (decl.length === 0) return null
+  const first = Math.min(...decl)
+  const start = text.lastIndexOf("/**", first)
+  const fv = text.indexOf("export async function findVerifiedConsent(")
+  const end = fv < 0 ? -1 : text.indexOf("\n}\n", fv)
+  if (start < 0 || end < 0) return null
+  return text.slice(0, start) + text.slice(end + 3)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

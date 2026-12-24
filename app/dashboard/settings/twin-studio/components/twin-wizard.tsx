@@ -15,6 +15,7 @@ import { checkUpload } from "@/lib/storage/file-limits"
 import { createTwinDraft, finalizeTwin } from "@/app/actions/twin-studio"
 import { uploadTwinAvatar } from "@/app/actions/twin-studio-upload"
 import { TwinVoiceStep } from "./twin-voice-step"
+import type { VoiceConsentWording } from "@/lib/did/contract"
 import { ConsentRecorder } from "./consent-recorder"
 
 type Step = "look" | "consent" | "voice" | "personality" | "done"
@@ -40,9 +41,9 @@ interface AvatarApiFailure {
 
 /**
  * POST /api/did/create-avatar and normalize the result — ONE call site for
- * all three places in this wizard that submit a source (photo-immediate,
- * video-after-consent-verified, video-after-consent-skipped) so the failure
- * envelope can never drift between them (CLAUDE.md §6).
+ * both places in this wizard that submit a source (after consent is verified,
+ * or after it was found already on file), for photo and video alike, so the
+ * failure envelope can never drift between them (CLAUDE.md §6).
  */
 async function postCreateAvatar(payload: {
   source_url: string
@@ -107,6 +108,8 @@ function reportAvatarFailure(failure: AvatarApiFailure, opts?: { onRetry?: () =>
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The ONE consent wording (lib/did/contract.ts VOICE_CONSENT_WORDING), handed down from the server page. */
+  consentWording: VoiceConsentWording
 }
 
 /**
@@ -128,15 +131,17 @@ const PERSONALITY_PRESETS = [
   { label: "Professional & brief", text: "Professional and concise. Confident, no filler, respectful of time." },
 ]
 
-export function TwinWizard({ open, onOpenChange }: Props) {
+export function TwinWizard({ open, onOpenChange, consentWording }: Props) {
   const [step, setStep] = useState<Step>("look")
   const [twinId, setTwinId] = useState<string | null>(null)
-  // Which source the agent chose. A VIDEO twin is a V3 Instant Avatar and D-ID
-  // requires a recorded consent for those; a PHOTO twin does not, so the step
-  // is skipped rather than shown-and-auto-passed.
+  // Which source the agent chose. EVERY twin kind goes through the consent step
+  // (wave 159 round QZ, lane VT — owner: "a twin needs the provider's spoken
+  // consent first"; lib/did/contract.ts consentRequiredFor is true for photo
+  // and video alike, and app/api/did/create-avatar refuses either without it).
   const [sourceKind, setSourceKind] = useState<"photo" | "video" | null>(null)
-  // The uploaded source, held back for a VIDEO twin so the D-ID submit can
-  // happen AFTER consent is verified rather than being refused before it.
+  // The uploaded source, held back so the D-ID submit happens AFTER consent is
+  // verified rather than being refused before it. Until then the twin row stays
+  // 'pending' — stored as NOT ready, so twinPresenterReadiness refuses every use.
   const [sourceUrl, setSourceUrl] = useState<string | null>(null)
   const [label, setLabel] = useState("My Twin")
   const [personality, setPersonality] = useState("")
@@ -168,11 +173,11 @@ export function TwinWizard({ open, onOpenChange }: Props) {
         <DialogHeader>
           <DialogTitle>Create a New Twin</DialogTitle>
           <DialogDescription>
-            Three steps. Takes about 5 minutes total.
+            Four steps, starting with your look and your recorded consent. Takes about 5 minutes total.
           </DialogDescription>
         </DialogHeader>
 
-        <Steps current={step} showConsent={sourceKind === "video"} />
+        <Steps current={step} />
 
         {step === "look" && (
           <LookStep
@@ -182,23 +187,23 @@ export function TwinWizard({ open, onOpenChange }: Props) {
               setTwinId(id)
               setSourceKind(kind)
               setSourceUrl(url)
-              // Consent only stands between a VIDEO twin and D-ID.
-              setStep(kind === "video" ? "consent" : "voice")
+              // Consent stands between EVERY twin and D-ID — photo and video alike.
+              setStep("consent")
             }}
           />
         )}
 
         {step === "consent" && (
           <ConsentRecorder
-            // Consent verified → NOW submit the video to D-ID. This is the
-            // deferred hand-off from the look step: a V3 Instant Avatar cannot
-            // be created without the consent that just completed.
+            // Consent verified → NOW submit the source to D-ID. This is the
+            // deferred hand-off from the look step: no twin is built without
+            // the consent that just completed.
             onVerified={async () => {
-              if (!twinId || !sourceUrl) { setStep("voice"); return }
+              if (!twinId || !sourceUrl || !sourceKind) { setStep("voice"); return }
               const submit = async () => {
                 const result = await postCreateAvatar({
                   source_url: sourceUrl,
-                  source_type: "video",
+                  source_type: sourceKind,
                   twin_id: twinId,
                   label: label.trim() || "My Twin",
                 })
@@ -217,11 +222,11 @@ export function TwinWizard({ open, onOpenChange }: Props) {
             onSkip={async () => {
               // Consent was ALREADY on file from a previous twin, so the submit
               // that the look step deferred still has to happen.
-              if (!twinId || !sourceUrl) { setStep("voice"); return }
+              if (!twinId || !sourceUrl || !sourceKind) { setStep("voice"); return }
               const submit = async () => {
                 const result = await postCreateAvatar({
                   source_url: sourceUrl,
-                  source_type: "video",
+                  source_type: sourceKind,
                   twin_id: twinId,
                   label: label.trim() || "My Twin",
                 })
@@ -243,6 +248,7 @@ export function TwinWizard({ open, onOpenChange }: Props) {
           <TwinVoiceStep
             twinId={twinId}
             label={label}
+            consentWording={consentWording}
             onSkip={() => setStep("personality")}
             onComplete={() => setStep("personality")}
           />
@@ -336,35 +342,11 @@ function LookStep({
         return
       }
 
-      // ORDER MATTERS. A VIDEO twin is a V3 Instant Avatar and D-ID refuses one
-      // without a verified consent, so submitting here would 428 before the
-      // agent has had any chance to record it — they would see a failure for
-      // something they were never offered. Video therefore defers the D-ID
-      // hand-off until AFTER the consent step; photo submits immediately,
-      // because a photo twin needs no consent at all.
-      if (kind === "video") {
-        onComplete(draft.twinId, "video", upload.url)
-        return
-      }
-
-      // kind is "photo" here (video already returned above) — no consent
-      // gate applies, but capExceeded/budgetExceeded/retryable still can.
-      const submitPhoto = () => postCreateAvatar({
-        source_url: upload.url!,
-        source_type: "photo",
-        twin_id: draft.twinId!,
-        label: label.trim() || "My Twin",
-      })
-      const result = await submitPhoto()
-      if (!result.ok) {
-        reportAvatarFailure(result.failure, { onRetry: async () => {
-          const retryResult = await submitPhoto()
-          if (!retryResult.ok) { reportAvatarFailure(retryResult.failure); return }
-          onComplete(draft.twinId!, kind!, upload.url!)
-        } })
-        return
-      }
-
+      // ORDER MATTERS. No twin is built without a verified consent (photo or
+      // video — wave 159 round QZ, lane VT), so submitting here would 428 before
+      // the agent has had any chance to record it. EVERY kind therefore defers
+      // the D-ID hand-off until AFTER the consent step; the draft row stays
+      // 'pending' (not ready) until then.
       onComplete(draft.twinId, kind!, upload.url)
     } finally {
       setUploading(false)
@@ -593,11 +575,11 @@ function DoneStep({ label, onClose }: { label: string; onClose: () => void }) {
 
 // ─── Steps indicator ──────────────────────────────────────────────────────
 
-function Steps({ current, showConsent }: { current: Step; showConsent: boolean }) {
+function Steps({ current }: { current: Step }) {
   const steps: { key: Step; label: string }[] = [
     { key: "look", label: "Look" },
-    // Shown only once the agent has chosen video — a photo twin never sees it.
-    ...(showConsent ? [{ key: "consent" as Step, label: "Consent" }] : []),
+    // Every twin kind records consent before it is built (wave 159 round QZ, lane VT).
+    { key: "consent", label: "Consent" },
     { key: "voice", label: "Voice" },
     { key: "personality", label: "Personality" },
   ]

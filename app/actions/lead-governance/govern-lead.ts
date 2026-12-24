@@ -26,13 +26,13 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { createServiceClient } from '@/lib/supabase/service'
-import {
-  calculateLeadScore,
-  evaluateRoutingEligibility,
-  evaluateSLA,
-  logEscalation,
-  evaluatePromotionReadiness,
-} from '@/lib/lead-governance'
+// Each name from the module that defines it, not the lib/lead-governance barrel (wave 157, lane 157P): the barrel edge also made
+// sla-escalation part of every page that reaches this action (scripts/proxy-graph-budget-guard.ts). The barrel stays for callers
+// that want the whole surface; every line below this block keeps its number.
+import { calculateLeadScore } from '@/lib/lead-governance/multi-factor-scorer'
+import { evaluateRoutingEligibility } from '@/lib/lead-governance/routing-evaluator'
+import { evaluateSLA, logEscalation } from '@/lib/lead-governance/sla-monitor'
+import { evaluatePromotionReadiness } from '@/lib/lead-governance/promotion-readiness'
 // The agent PICK comes from the canonical assignment spine, not from a private
 // selector. lib/lead-governance/agent-selector.ts used to own it: it never
 // queried assignment_rules at all, so the broker's configured method — round

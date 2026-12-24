@@ -217,6 +217,11 @@ export const CONTENT_CONTRACT: Record<string, CompositionContentContract> = {
     cosmetic: [...CHROME, "kind", "slideNumber", "totalSlides", "avatarEndFrame"],
     why: "Buyer-side twin of ListingPresentationSlide.",
   },
+  FullListingPresentation: {
+    required: ["chapters", "cta", "agentName"],
+    cosmetic: [...CHROME, "frontCard", "backCard", "chapterRenderIds", "chapterTimeline", "presentationBuiltAt"],
+    why: "Wave 159 (159V): the whole pre-listing presentation. Its chapters are the approved, probed clips in deck order (lib/video/full-presentation-composition.ts planFullPresentation); defaulted, it is an empty film with no call to action and no brand.",
+  },
   ListingSectionReel: {
     required: ["title", "bullets", "agentName"],
     cosmetic: [...CHROME, "sectionKey", "slideNumber", "totalSlides", "voiceoverUrl"],

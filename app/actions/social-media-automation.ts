@@ -408,6 +408,7 @@ export async function scheduleSocialPost(params: {
  * Approve a social post
  */
 export async function approveSocialPost(postId: string, _approverUserId?: string) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   // The result family is restored at the export's boundary (lib/kernel/action-ledger.ts resultFamily): this export's refusals come
   // from two scopes, so its callers could no longer read the fields of its result. The body below is unchanged.
   const { resultFamily: familyOf } = await import("@/lib/kernel/action-ledger")
@@ -1254,8 +1255,8 @@ export async function retryFailedPost(postId: string, userId: string) {
   if (!auth.ok) return { success: false, error: auth.error }
   if (userId && userId !== auth.userId) return { success: false, error: "Forbidden" }
 
+  { const gate = await (await import("@/lib/social/coordinated-posting")).reconcileBeforeResend(createServiceClient(), auth.brokerageId, postId); if (!gate.resend) { revalidatePath("/dashboard/social"); return { success: false, error: gate.why } } } // WAVE 157 (157C, D17 ruling 4): an UNKNOWN publish outcome is reconciled with the provider BEFORE a person's retry — already live → recorded, not re-sent; unaskable → held for a person; proven absent → retried once (lib/social/coordinated-posting.ts reconcileBeforeResend). One line: the file:line pins below stay true.
   const supabase = await createClient()
-
   try {
     const { data: post, error } = await supabase
       .from("social_posts")

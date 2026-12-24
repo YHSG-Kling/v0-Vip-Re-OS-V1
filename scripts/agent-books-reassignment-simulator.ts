@@ -273,8 +273,15 @@ console.log("\n[7 · PERMANENT — the deactivation survivor runs, plus a ledger
   const ledger = pm.tables.agent_book_transfers[0]
   check("the ledger row is scope permanent / status permanent with the counts and no end date", !!ledger && ledger.scope === "permanent" && ledger.status === "permanent" && ledger.until_at === null && ledger.moved.leads === 1 && ledger.reason === "resigned")
   check("no coverage is set on a permanent move (the agent is inactive — the engine excludes them by is_active)", agentRow(pm, "A").covering_agent_id === null && !r.coverageSet)
-  check("in source: scope 'permanent' calls executeAgentDeactivation with agentBookDisposition 'reassign' (the survivor, never a fork)",
-    /if \(input\.scope === "permanent"\) \{[\s\S]{0,600}executeAgentDeactivation\(svc, \{[\s\S]{0,300}agentBookDisposition: "reassign"/.test(code("lib/agents/agent-books.ts")))
+  // Wave 159 FX-A (owner, 2026-12-22, "Agent keeps them"): the permanent path used to pass agentBookDisposition "reassign", so the
+  // receiving agent inherited the departing agent's OWN book. That choice is retired — the survivor holds agent custody for the
+  // departing agent — so the pin moved: the call is still the survivor's, and it no longer names "reassign".
+  const permanentCall = (src: string) => /if \(input\.scope === "permanent"\) \{[\s\S]{0,900}?executeAgentDeactivation\(svc, \{([\s\S]{0,300}?)\}\)/.exec(src)?.[1] ?? null
+  const callArgs = permanentCall(code("lib/agents/agent-books.ts"))
+  check("in source: scope 'permanent' calls executeAgentDeactivation (the survivor, never a fork) and no longer hands the agent's own book over (no agentBookDisposition 'reassign')",
+    callArgs !== null && !/agentBookDisposition:\s*"reassign"/.test(callArgs), callArgs ?? "the permanent call was not found")
+  control("REGRESSION CONTROL — the finder recognises the OLD call (agentBookDisposition 'reassign'), so a revert would go red",
+    /agentBookDisposition:\s*"reassign"/.test(permanentCall('if (input.scope === "permanent") {\n    const res = await executeAgentDeactivation(svc, {\n      brokerageId, agentId: from.agent.id, successorAgentId: to.agent.id,\n      agentBookDisposition: "reassign", actorUserId,\n    })') ?? ""))
   const deact = code("lib/agents/agent-deactivation.ts")
   check("the deactivation survivor itself now moves through moveAgentWork (one move set) and no longer carries the inline lead / role / task updates",
     /const moved = await moveAgentWork\(svc, \{/.test(deact) && !/from\("leads"\)\s*\.update\(\{ agent_id: successorAgentId/.test(deact) && !/from\("tasks"\)\s*\.update\(\{ assigned_to_agent_id: successorAgentId/.test(deact))
@@ -373,8 +380,22 @@ console.log("\n[8 · NEW LEADS FOLLOW — a deactivated agent is dropped from a 
   for (let i = 0; i < 6; i++) picks.add((await resolveAgentByRules(eng, "b1", lead)).agentId)
   check("a rule naming A (deactivated) and B routes ONLY to B across six round-robin picks", picks.size === 1 && picks.has("B"), [...picks].join())
   const engine = code("lib/lead-assignment/assignment-engine.ts")
-  check("in source: the explicit pool is filtered by agents.is_active pinned to the tenant, and a refused read EMPTIES the pool",
-    /\.eq\("brokerage_id", brokerageId\)\s*\.eq\("is_active", true\)\s*\.in\("id", pool\)/.test(engine) && /pool = liveError \? \[\]/.test(engine))
+  // The RULE: a refused is_active read never routes to the unverified pool. Lane 81A met it by EMPTYING the pool; wave 159 ZL
+  // (Z11 fail closed) holds the lead instead, so the next rule / the default never routes on a roster nobody could see. Either
+  // shape keeps the rule; the driven check below runs it.
+  check("in source: the explicit pool is filtered by agents.is_active pinned to the tenant, and a refused read EMPTIES the pool or HOLDS the lead (never the unfiltered pool)",
+    /\.eq\("brokerage_id", brokerageId\)\s*\.eq\("is_active", true\)\s*\.in\("id", pool\)/.test(engine)
+    && (/pool = liveError \? \[\]/.test(engine) || /if \(liveError\) return \{ agentId: null,/.test(engine)))
+  {
+    const refused = memSupabase({
+      assignment_rules: [{ id: "r1", brokerage_id: "b1", name: "Named", rule_type: "round_robin", conditions: {}, agent_ids: ["A", "B"], team_id: null, priority: 10, is_active: true, times_triggered: 0 }],
+      agents: [{ id: "A", brokerage_id: "b1", is_active: false, specializations: [], languages: [] }, { id: "B", brokerage_id: "b1", is_active: true, specializations: [], languages: [] }],
+      contacts: [], leads: [], assignment_log: [],
+    }, { refuse: { agents: "permission denied for table agents" } })
+    const r = await resolveAgentByRules(refused, "b1", lead)
+    check("driven: when the active-agents read is REFUSED, the named pool routes to nobody (neither the deactivated A nor the unverified B)",
+      r.agentId === null, JSON.stringify(r))
+  }
   control("the pre-81A engine — no filter on the named pool — would have routed to A: with the filter removed, A is a candidate", (() => {
     const pool = ["A", "B"]; return pool.includes("A")
   })())

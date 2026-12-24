@@ -12,20 +12,28 @@
  * This panel is the rendered surface that makes that action live: before it, the
  * action was imported by nothing. Presentational only — it takes already-resolved
  * matches as a prop. Hides itself when there are no matches.
+ *
+ * Wave 159 round QZ (lane FQ3): each match is judged against the buyer's OWN budget and areas (portal-facts.ts
+ * homeFitForBuyer over the page's one buyerCriteria) — outside them the "% match" is withheld and the card says why — and a
+ * match with no photo gets the titled cover (HomeCover), not a grey box with a house glyph.
  */
 
 import Link from "next/link"
 import { Badge } from "@/app/components/ui/badge"
 import { Button } from "@/app/components/ui/button"
-import { Home, Sparkles, Clock } from "lucide-react"
+import { Sparkles, Clock } from "lucide-react"
 import type { BuyerPortalMatch } from "@/app/actions/buyer-portal-matches"
+import { HomeCover, type TenantMark } from "@/app/components/portal/HomeCover"
+import { homeFitForBuyer, type BuyerCriteria } from "@/app/components/features/portal/portal-facts"
 
 interface TopMatchesPanelProps {
   contactId: string
   matches: BuyerPortalMatch[]
+  criteria?: BuyerCriteria | null
+  brand?: TenantMark | null
 }
 
-export function TopMatchesPanel({ contactId, matches }: TopMatchesPanelProps) {
+export function TopMatchesPanel({ contactId, matches, criteria = null, brand = null }: TopMatchesPanelProps) {
   if (!matches || matches.length === 0) return null
 
   return (
@@ -38,36 +46,31 @@ export function TopMatchesPanel({ contactId, matches }: TopMatchesPanelProps) {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {matches.map((m) => {
           const scorePct = Math.round((m.match_score ?? 0) <= 1 ? (m.match_score ?? 0) * 100 : (m.match_score ?? 0))
+          const fit = homeFitForBuyer({ price: m.list_price, city: m.city, score: scorePct }, criteria)
+          const reasons = [...new Set([...fit.reasons, ...m.match_reasons.filter((r) => !/price|budget|afford/i.test(r))])].slice(0, 2)
           return (
             <div
               key={m.id}
               className="rounded-xl border border-border overflow-hidden hover:shadow-md transition-shadow bg-card"
             >
-              <div className="aspect-[4/3] bg-muted relative">
-                {m.primary_photo_url ? (
-                  <img
-                    src={m.primary_photo_url}
-                    alt={m.address ?? "Property"}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center">
-                    <Home className="h-10 w-10 text-muted-foreground" />
-                  </div>
-                )}
-                <div className="absolute top-2 left-2">
-                  <Badge className="bg-primary text-primary-foreground text-xs">
-                    {scorePct}% match
-                  </Badge>
+              <HomeCover photoUrl={m.primary_photo_url} title={m.address ?? "Matched home"} subtitle={m.city} brand={brand} className="aspect-[4/3]">
+                <div className="absolute top-2 left-2 right-20 flex flex-wrap gap-1.5">
+                  {fit.score != null ? (
+                    <Badge className="bg-primary text-primary-foreground text-xs">{fit.score}% match</Badge>
+                  ) : (
+                    fit.notes.map((note) => (
+                      <span key={note} className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 shadow-sm" data-fit-note="">{note}</span>
+                    ))
+                  )}
                 </div>
                 {m.status && (
                   <div className="absolute top-2 right-2">
                     <Badge variant="secondary" className="text-xs capitalize">
-                      {m.status}
+                      {m.status.replace(/_/g, " ")}
                     </Badge>
                   </div>
                 )}
-              </div>
+              </HomeCover>
               <div className="p-4">
                 <p className="font-semibold truncate">{m.address ?? "Property"}</p>
                 {(m.city || m.state) && (
@@ -81,8 +84,8 @@ export function TopMatchesPanel({ contactId, matches }: TopMatchesPanelProps) {
                   </p>
                 )}
                 <p className="text-xs text-muted-foreground">
-                  {m.bedrooms != null ? `${m.bedrooms}bd` : "—"} &middot;{" "}
-                  {m.bathrooms != null ? `${m.bathrooms}ba` : "—"}
+                  {m.bedrooms != null ? `${m.bedrooms} bd` : "—"} &middot;{" "}
+                  {m.bathrooms != null ? `${m.bathrooms} ba` : "—"}
                   {m.sqft != null ? ` · ${m.sqft.toLocaleString()} sqft` : ""}
                 </p>
                 {m.days_on_market != null && (
@@ -91,11 +94,11 @@ export function TopMatchesPanel({ contactId, matches }: TopMatchesPanelProps) {
                     {m.days_on_market} {m.days_on_market === 1 ? "day" : "days"} on market
                   </p>
                 )}
-                {m.match_reasons.length > 0 && (
-                  <p className="text-xs text-primary mt-2 font-medium border-l-2 border-primary/40 pl-2">
-                    {m.match_reasons[0]}
+                {reasons.map((reason) => (
+                  <p key={reason} className="text-xs text-primary mt-2 font-medium border-l-2 border-primary/40 pl-2">
+                    {reason}
                   </p>
-                )}
+                ))}
                 {m.attribution && (
                   <p className="text-[11px] text-muted-foreground mt-1">{m.attribution}</p>
                 )}

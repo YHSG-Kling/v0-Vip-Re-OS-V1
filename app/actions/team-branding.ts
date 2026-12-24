@@ -396,7 +396,7 @@ function normalizeHex(raw: string, label: string): FieldResult {
   if (!t) return { ok: true, value: null }
   const withHash = t.startsWith("#") ? t : `#${t}`
   if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(withHash)) {
-    return { ok: false, error: `${label} must be a hex colour like #1d4ed8 — "${t}" is not one.` }
+    return { ok: false, error: `${label} must be a hex color like #1d4ed8 — "${t}" is not one.` }
   }
   return { ok: true, value: withHash.toLowerCase() }
 }
@@ -511,7 +511,7 @@ function normalizeDate(raw: string, label: string): FieldResult {
 //     is refused BY NAME so the author can fix it.
 //
 // Deliberately NOT allowed, and the panel says so: `style` and `class` (inline
-// style is a real vector in older mail clients and a team's colours are set on
+// style is a real vector in older mail clients and a team's colors are set on
 // this same screen), `<table>` layout, comments and conditional comments,
 // `data:` URLs, and every `on*` handler.
 
@@ -625,7 +625,7 @@ function normalizeSignatureHtml(raw: string): FieldResult {
         if (name === "style" || name === "class") {
           return {
             ok: false,
-            error: `Inline ${name} is not allowed in a signature. Set your team's colours in Team Brand above; mail clients rewrite inline styling anyway.`,
+            error: `Inline ${name} is not allowed in a signature. Set your team's colors in Team Brand above; mail clients rewrite inline styling anyway.`,
           }
         }
         if (!allowedAttrs.includes(name)) {
@@ -669,6 +669,8 @@ interface Gate {
   admin: boolean
   access: TeamBrandAccess
   supabase: Awaited<ReturnType<typeof createClient>>
+  /** The session seat's user_type — the admin arm's list scope is resolved from it (wave 159, lane 159A4). */
+  userType: string
 }
 
 async function gate(): Promise<Gate | { ok: false; error: string }> {
@@ -686,7 +688,7 @@ async function gate(): Promise<Gate | { ok: false; error: string }> {
   const ledTeamId = led.teamId
   const admin = isBrokerageAdmin(ctx.userType ?? ctx.role ?? "")
   const access: TeamBrandAccess = ledTeamId ? "lead" : admin ? "admin" : "none"
-  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, ledTeamId, admin, access, supabase }
+  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, ledTeamId, admin, access, supabase, userType: ctx.userType ?? ctx.role ?? "" }
 }
 
 // ── Read ─────────────────────────────────────────────────────────────────────
@@ -814,14 +816,25 @@ async function resolveWritableTeamId(
   if (g.admin && wireTeamId) {
     const { data: row, error: rowErr } = await g.supabase
       .from("teams")
-      .select("id, brokerage_id, deleted_at")
+      .select("id, brokerage_id, deleted_at, location_id")
       .eq("id", wireTeamId)
       .maybeSingle()
     if (rowErr) return { ok: false, error: `Could not verify that team: ${rowErr.message}` }
-    const team = row as { id: string; brokerage_id: string | null; deleted_at: string | null } | null
+    const team = row as { id: string; brokerage_id: string | null; deleted_at: string | null; location_id?: string | null } | null
     if (!team) return { ok: false, error: "That team does not exist in your brokerage." }
     if (team.brokerage_id !== g.brokerageId) return { ok: false, error: "That team belongs to another brokerage." }
     if (team.deleted_at) return { ok: false, error: "That team has been deleted." }
+    // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. isAdminOrBroker let any roster seat — another office's broker,
+    // a team_lead seat that leads no team, the compliance officer — set (and read) ANY team's brand, splits, signature and
+    // revenue goal. The admin arm now needs the ONE list scope (lib/auth/agent-work-oversight.ts) with write reach, and the
+    // team (or its office) inside it: the owner's tenant, an office broker's own office. Every caller of this gate inherits it.
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: g.userId, brokerageId: g.brokerageId, userType: g.userType })
+    if (!listed.ok) return { ok: false, error: listed.error }
+    if (!listed.scope.canWrite || !agentWorkInListScope(listed.scope, { teamId: team.id, locationId: team.location_id ?? null })) {
+      return { ok: false, error: `You can only ${noun} a team in the offices you oversee.` }
+    }
     return { ok: true, teamId: team.id }
   }
   if (g.ledTeamId) {
@@ -914,8 +927,8 @@ export async function saveTeamBranding(input: TeamBrandingInput): Promise<SaveTe
   const checks: Array<[(typeof TEAM_BRAND_COLUMNS)[number], FieldResult]> = []
   checks.push(["logo_url", normalizeUrl(input.logoUrl ?? "", "Team logo URL")])
   checks.push(["website", normalizeUrl(input.website ?? "", "Team website")])
-  checks.push(["primary_color", normalizeHex(input.primaryColor ?? "", "Primary colour")])
-  checks.push(["accent_color", normalizeHex(input.accentColor ?? "", "Accent colour")])
+  checks.push(["primary_color", normalizeHex(input.primaryColor ?? "", "Primary color")])
+  checks.push(["accent_color", normalizeHex(input.accentColor ?? "", "Accent color")])
   checks.push(["tagline", normalizeText(input.tagline ?? "", "Tagline", 160)])
   checks.push(["phone", normalizeText(input.phone ?? "", "Team phone", 32)])
   checks.push(["bio_text", normalizeParagraph(input.bioText ?? "", "Team bio", 2000)])
@@ -930,7 +943,7 @@ export async function saveTeamBranding(input: TeamBrandingInput): Promise<SaveTe
   if (!wrote.ok) return { success: false, error: wrote.error }
 
   // Every surface that reads the cascade: the panel itself, the settings control
-  // centre (setup readiness counts hasTeamBrand), and the public team site.
+  // center (setup readiness counts hasTeamBrand), and the public team site.
   revalidatePath("/dashboard/settings/teams")
   revalidatePath("/dashboard/settings")
 
@@ -1252,7 +1265,7 @@ export interface SaveTeamRevenueGoalResult {
  *
  * `team_performance.goal_amount` is read in four places — the team P&L report
  * (lib/kernel/reporting.ts:747, which divides by it to produce `attainment_pct`),
- * the team financials page (app/dashboard/financials/team/page.tsx:285, whose
+ * the team financials page (app/dashboard/financials/team/page.tsx:337, whose
  * "Team Below Revenue Target" priority card is gated on `goalAmount > 0`), the
  * reports client (app/dashboard/reports/reports-client.tsx:870) and the AI tools
  * hub summary (app/actions/ai-tools-hub.ts:1567) — and NOTHING has ever written

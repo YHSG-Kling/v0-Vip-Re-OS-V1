@@ -195,6 +195,60 @@ export const CHANNEL_OPT_OUT_COLUMNS: Record<
   social_dm:   [],
 }
 
+/**
+ * ═══ THE ONE `opt_out_channels` VOCABULARY (CLAUDE.md §6) — wave 159 Dec 23, lane ID ═══
+ *
+ * `contacts.opt_out_channels` / `leads.opt_out_channels` (text[], no CHECK) hold the channels a person opted out of. CANONICAL
+ * entries — what every writer writes: lib/lead-intent/lead-opt-out.ts (CHANNEL_FLAG_COLUMN: `email`, `sms`, `phone`,
+ * `direct_mail`; a global opt-out writes all four), the m488 / m493 backfills (the same four), and `all` — the global opt-out
+ * every reader honours. Live read 2026-12-23 (project hrvaqgvukzxfskkcrwbt): contacts hold direct_mail ×2, email ×1, phone ×1;
+ * leads hold none; no other spelling is stored. The telephone opt-out is spelled `phone` — it stops a call, a voicemail and a
+ * voice drop alike (CHANNEL_OPT_OUT_COLUMNS above already rules the three are one fact).
+ *
+ * LEGACY / READER SPELLINGS are mapped HERE AND NOWHERE ELSE. lib/compliance/contact-channel-gate.ts asked for `voice` /
+ * `voice_drop` — spellings no writer writes — so a stored `phone` opt-out never stopped a voice drop (lane AL's finding, a TCPA
+ * defect). Other readers each kept a private list (`voice`, `call`, `calls`, `text`, `mail`). Every reader now asks
+ * optOutListStops / optOutChannelEntries; an entry that is not a channel (`website_tracking`, the visitor resolver's marker;
+ * `gift`) is not a send channel and is left to the reader that owns it.
+ */
+export type OptOutChannelEntry = "email" | "sms" | "phone" | "direct_mail" | "all"
+/** The send families a stored list can stop (every canonical entry but the global `all`). */
+export type OptOutFamily = Exclude<OptOutChannelEntry, "all">
+const CANONICAL_OPT_OUT_ENTRIES: ReadonlySet<string> = new Set<OptOutChannelEntry>(["email", "sms", "phone", "direct_mail", "all"])
+const LEGACY_OPT_OUT_SPELLINGS: Readonly<Record<string, OptOutChannelEntry>> = {
+  text: "sms", texts: "sms", voice: "phone", voice_drop: "phone", voicemail: "phone", call: "phone", calls: "phone", mail: "direct_mail",
+}
+
+/** PURE — the canonical entries a stored list names (case and spacing folded; a legacy spelling mapped; a non-channel marker dropped). */
+export function optOutChannelEntries(stored: unknown): Set<OptOutChannelEntry> {
+  const out = new Set<OptOutChannelEntry>()
+  if (!Array.isArray(stored)) return out
+  for (const raw of stored) {
+    const s = String(raw ?? "").trim().toLowerCase()
+    if (CANONICAL_OPT_OUT_ENTRIES.has(s)) out.add(s as OptOutChannelEntry)
+    else if (LEGACY_OPT_OUT_SPELLINGS[s]) out.add(LEGACY_OPT_OUT_SPELLINGS[s])
+  }
+  return out
+}
+
+/** PURE — does the stored list stop this send family? The global `all` stops every family. */
+export function optOutListStops(stored: unknown, family: OptOutFamily): boolean {
+  const entries = optOutChannelEntries(stored)
+  return entries.has("all") || entries.has(family)
+}
+
+/** The send family of an outbound channel (a voicemail is a telephone call nobody answered); social DM has none. */
+const FAMILY_OF_CHANNEL: Readonly<Record<OutboundChannel, OptOutFamily | null>> = {
+  email: "email", sms: "sms", phone: "phone", voicemail: "phone", direct_mail: "direct_mail", social_dm: null,
+}
+
+/** PURE — does the stored list stop this outbound channel? (social DM: only an exact `social_dm` entry or `all`). */
+export function optOutListStopsChannel(stored: unknown, channel: OutboundChannel): boolean {
+  const family = FAMILY_OF_CHANNEL[channel]
+  if (family) return optOutListStops(stored, family)
+  return optOutChannelEntries(stored).has("all") || (Array.isArray(stored) && stored.some((e) => String(e ?? "").trim().toLowerCase() === channel))
+}
+
 /** Every per-channel opt-out column, deduped — the "any channel" arm. */
 const ALL_OPT_OUT_COLUMNS: ReadonlyArray<keyof OutboundSuppressionFields> = [
   ...new Set(Object.values(CHANNEL_OPT_OUT_COLUMNS).flat()),
@@ -227,11 +281,10 @@ function arraySuppresses(
 ): boolean {
   const entries = contact.opt_out_channels ?? []
   if (!channel) return entries.length > 0
-  // Exact match, the same comparison the master gate's RULE 5 makes. Voicemail
-  // additionally honours a 'phone' entry, because CHANNEL_OPT_OUT_COLUMNS already
-  // rules that the two channels are one fact — leaving the array arm to disagree
-  // with the column arm is how the next spelling gets created.
-  return entries.includes(channel) || (channel === "voicemail" && entries.includes("phone"))
+  // Wave 159 Dec 23 (lane ID): THE ONE vocabulary (optOutListStopsChannel above) — the same reading the master gate's RULE 5,
+  // the dispatch gate and the consent reader make. TOMBSTONE: the exact-match + "voicemail also honours phone" rule that lived
+  // here is that reading's FAMILY_OF_CHANNEL (outbound-predicates.ts, optOutListStopsChannel); `all` now stops every channel.
+  return optOutListStopsChannel(entries, channel)
 }
 
 /**
@@ -329,7 +382,7 @@ export function getSuppressionReasons(
   for (const entry of contact.opt_out_channels ?? []) {
     // Same narrowing the predicate applies, so the reasons list never claims a
     // block the predicate does not make.
-    if (!channel || entry === channel || (channel === "voicemail" && entry === "phone")) {
+    if (!channel || optOutListStopsChannel([entry], channel)) {
       reasons.push(`Channel Opt-Out (${entry})`)
     }
   }

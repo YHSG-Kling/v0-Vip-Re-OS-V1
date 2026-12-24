@@ -27,7 +27,7 @@
  */
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { qrOwnerKind, normalizeOrigin, type QrOwnerKind } from "@/lib/marketing/tracked-qr"
 import { summarizeQrRegistry } from "@/lib/marketing/qr-registry-board"

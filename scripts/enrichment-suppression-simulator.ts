@@ -60,7 +60,7 @@ import {
   isTransactionLive,
   leadDealLinkage,
 } from "../lib/enrichment/deal-vocabulary"
-import { hasUsableIdentifier } from "../lib/enrichment/identifier-guard"
+import { hasUsableIdentifier, enrichmentRepurchaseRefusal } from "../lib/enrichment/identifier-guard"
 import {
   LEAD_ENRICHMENT_FRESHNESS_DAYS,
   leadEnrichmentIsFresh,
@@ -329,8 +329,13 @@ function sourceLayer() {
     /CONTACT_CREATED[\s\S]{0,400}?CONTACT_CAPTURED[\s\S]{0,800}?queueContactEnrichment/.test(reactor))
   check("criterion 2 — the reactor re-checks when a deal ENDS",
     /DEAL_END_EVENTS[\s\S]{0,900}?queueContactLifeChangeRecheck/.test(reactor))
+  // WAVE 159 (lane 159T, R-06 round 3) — RE-POINTED to the rule, not loosened: the enqueue now rides the action-ledger receipt
+  // (withActionLedger, law 5), so the call and its catch are further apart than the 400-character window that pinned the old
+  // layout. The rule held now: the create branch OPENS a try before the enqueue (within 300 chars) and that try's catch closes
+  // the branch before the next reaction (DEAL_END_EVENTS) — the call cannot escape the guard.
+  const createHook = (reactor.match(/CONTACT_CREATED \|\| params\.event === KernelEvent\.CONTACT_CAPTURED[\s\S]*?DEAL_END_EVENTS/) ?? [""])[0]
   check("the create hook cannot fail contact creation (guarded)",
-    /queueContactEnrichment\([\s\S]{0,400}?\}\s*catch/.test(reactor))
+    /try \{[\s\S]{0,300}?queueContactEnrichment\(/.test(createHook) && /queueContactEnrichment\([\s\S]*\}\s*catch \(err\) \{[\s\S]{0,200}?console\.error/.test(createHook))
 
   // EVERY DIRECTLY-HOOKED DOOR, BY NAME.
   //
@@ -450,10 +455,20 @@ function leadSourceLayer() {
     !/last_enriched_at[\s\S]{0,80}?new Date\([\s\S]{0,40}?\)\.getTime\(\)\s*<\s*fresh/.test(leadCore))
   check("it applies the owner's suppression BEFORE writing the row",
     /isLeadInLiveDeal\([\s\S]{0,200}?\)[\s\S]{0,200}?reason:\s*"live_deal"/.test(leadCore))
+  // WAVE 159 (lane 159T, R-06): the pending/processing probe moved, unchanged in rule, into the ONE history read both queue
+  // writers share (lib/enrichment/identifier-guard.ts readEnrichmentPurchaseHistory → enrichmentRepurchaseRefusal), which also
+  // answers "already BOUGHT" on cost evidence. The same two facts are asserted where they now live — the writer asks it keyed
+  // on lead_id and returns its refusal; the reader treats pending/processing as live and a refused read as an error — and
+  // driven once on the pure verdict (scripts/wave159-t-guard.ts drives it through the real drain).
+  const idGuard = code("lib/enrichment/identifier-guard.ts")
   check("it has the pending/processing idempotency guard",
-    /\.eq\("lead_id",\s*leadId\)[\s\S]{0,200}?\.in\("status",\s*\["pending",\s*"processing"\]\)/.test(leadCore))
+    /readEnrichmentPurchaseHistory\(supabase,\s*\{[\s\S]{0,80}?column:\s*"lead_id",\s*subjectId:\s*leadId/.test(leadCore) &&
+    /if\s*\(refusal\)\s*return\s*\{\s*queued:\s*false,\s*reason:\s*refusal\.reason/.test(leadCore) &&
+    /r\.status\s*===\s*"pending"\s*\|\|\s*r\.status\s*===\s*"processing"/.test(idGuard) &&
+    enrichmentRepurchaseRefusal({ kind: "read", live: true, bought: [], lastBoughtAt: null }, { triggerType: "lead_captured" })?.reason === "already_queued")
   check("...and a refused idempotency read is an error, not 'nothing pending'",
-    /if\s*\(existingError\)\s*return\s*\{\s*queued:\s*false,\s*reason:\s*"error"/.test(leadCore))
+    /if\s*\(error\)\s*return\s*\{\s*kind:\s*"unreadable"/.test(idGuard) &&
+    enrichmentRepurchaseRefusal({ kind: "unreadable", error: "permission denied" }, { triggerType: "lead_captured" })?.reason === "error")
   check("it writes contact_id: null so the drain routes the row to the LEAD path",
     /lead_id:\s*leadId,\s*\n\s*contact_id:\s*null/.test(leadCore))
   check("the queued enrichment_type is one the CHECK admits",
@@ -554,8 +569,16 @@ function leadSourceLayer() {
   console.log("\n[source · one lead-queue writer, not two]")
   check("lib/kernel/lead-acquisition-handlers.ts no longer writes lead_enrichment_queue directly",
     !/from\((["'])lead_enrichment_queue\1\)[\s\S]{0,160}?\.insert\(/.test(code(LEAD_HANDLERS)))
-  check("...it routes through the guarded survivor instead",
-    /queueLeadEnrichment\(/.test(code(LEAD_HANDLERS)))
+  // WAVE 159 (lane 159T, R-06 item 2): the handler routed through the guarded survivor TWICE — a direct
+  // queueLeadEnrichment call AND the LEAD_CAPTURED emit the reactor enqueues on. The rule is unchanged (a captured lead
+  // reaches the guarded survivor); it now holds through ONE door: the handler emits LEAD_CAPTURED via processKernelEvent,
+  // and the reactor's LEAD_CAPTURED branch calls queueLeadEnrichment. The driven proof (one row, one purchase, a replay
+  // buys nothing) is scripts/wave159-t-guard.ts T20-E.
+  check("...it routes through the guarded survivor instead (ONE door: LEAD_CAPTURED → the reactor → queueLeadEnrichment)",
+    /processKernelEvent\(\{[\s\S]{0,80}?KernelEvent\.LEAD_CAPTURED/.test(code(LEAD_HANDLERS)) &&
+    /KernelEvent\.LEAD_CAPTURED[\s\S]{0,1600}?queueLeadEnrichment\(/.test(code(REACTOR)))
+  check("...and the handler no longer ALSO calls the writer directly (one entry point, not two)",
+    !/queueLeadEnrichment\(/.test(code(LEAD_HANDLERS)))
 
   console.log("\n[source · the lead net is an UNATTENDED door, bounded, tenant never from the request]")
   const leadCron = code(LEAD_CRON)

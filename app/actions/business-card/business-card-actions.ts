@@ -3,12 +3,12 @@
 import { createHash } from "node:crypto"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
-import { captureContact } from "@/lib/contact-pipeline/contact-capture"
+import { captureContact, findCaptureCandidates, bestCaptureMatch } from "@/lib/contact-pipeline/contact-capture"
 import { gatewayChat } from "@/lib/ai/gateway-chat"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { VENDOR_CATEGORY_OTHER } from "@/lib/kernel/vendor-categories"
-import { requireCallerWithAgent as requireCaller } from "@/lib/auth/require-caller"
+import { requireCallerWithAgent as requireCaller, requireStaffCallerWithAgent } from "@/lib/auth/require-caller"
 import {
   CARD_FIELDS,
   CARD_FIELD_TO_CONTACT_COLUMN,
@@ -81,6 +81,14 @@ type ScanResultShape = {
    *  unclassified card that produced NO contacts row, which is exactly the "saved as a contactid"
    *  reading the owner refused. A card that became nothing says `none`. */
   entity: ScanEntity
+  /** Wave 159 Dec 22 (lane SP): the referral_partners row the card filed (or found) — every card that is not an existing contact. */
+  partnerId?: string | null
+  /** Lane FX-C (owner ruling 4, "Link and flag owner"): open brokerage leads this card's person confidently IS — linked by a
+   *  lead-timeline fact, the owner flagged; the lead itself untouched. */
+  linkedLeadIds?: string[]
+  /** Lane FX-C: an AMBIGUOUS open-lead verdict links nothing — the candidates are named here (ids only) for a person to resolve. */
+  openLeadCandidates?: string[]
+  openLeadNote?: string
   /** Wave 143 (143D): set when the "agent" card is a colleague who already has a seat in THIS tenant — nothing was filed
    *  (entity `none`); the review surface can say "already on your team" instead of a bare "no record". */
   existingUserId?: string | null
@@ -121,7 +129,7 @@ export async function uploadBusinessCard(params: {
    *  mirrored was merged onto CardSubjectType, lib/contacts/card-classifier.ts:38. */
   target?: "contact" | "vendor" | "recruit"
 }): Promise<ScanResultShape> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   // NOT `?? auth.userId` (m361) — business_card_scans.agent_id FKs agents.
@@ -430,7 +438,6 @@ async function routeClassifiedCard(args: {
   // Priority 4 — the explicit pick (pre-scan, or on confirm) wins outright.
   if (args.subjectTypePick) { cardSubjectType = args.subjectTypePick; classifiedBy = "picker" }
 
-  const category = cardSubjectType === "vendor" ? (detected.category ?? VENDOR_CATEGORY_OTHER) : null
   const classificationColumns = {
     card_subject_type: cardSubjectType,
     subject_user_id: subjectUserId,
@@ -439,160 +446,124 @@ async function routeClassifiedCard(args: {
   }
   const resultBase = { ...base, cardSubjectType, subjectUserId, viable: true, needsConfirmation: false, needsTypeConfirmation: false, suggestedSubjectType: null }
 
-  if (cardSubjectType === "vendor") {
+  // ── WAVE 159 DEC 22 (lane SP) — A SCANNED CARD IS A PARTNER, UNLESS IT IS AN EXISTING CONTACT ─────────────────────────────
+  // Owner, verbatim: "a lead is what becomes a contact and a partner is a partner that may help us with a transaction or could
+  // become a customer. There are many partners including when a busienss card is scanned"; "a partner can become a vendor and
+  // part of the vendor marketplace and a user of the platform"; "sphere is only a contact if they buy or sell with us, otherwise
+  // they are a partner". So a card files ONE thing: a PARTNER in public.referral_partners (THE survivor — lib/referrals/
+  // referral-record.ts fileRelationshipPartner, idempotent on THE identity verdict), with the profession the card names mapped
+  // onto partner_type (lib/referrals/partner-vocabulary.ts partnerTypeForCardProfession) so a later promotion can use it. The
+  // ONE exception: the card IS a contact already (THE identity verdict over the tenant's contacts says `match`) — it stays that
+  // contact (captureContact below merges fill-if-empty: no duplicate, no downgrade). A refused contact read THROWS (fail closed —
+  // "nobody checked" never files a partner over a contact).
+  //
+  // TOMBSTONE (lane SP, owner 2026-12-22): three branches stood here and are retired onto that survivor —
+  //   • VENDOR card → a pending vendors row. Becoming a vendor is now a PROMOTION of the partner through the existing vendor door,
+  //     lib/kernel/vendors.ts createVendorRecord (its `fromPartnerId` links referral_partners.vendor_id), not a side effect of a scan.
+  //   • AGENT card → a recruits row (or, for a colleague already in this tenant, nothing). An agent's card is now a partner of
+  //     type real_estate_agent (a colleague's partner row carries their users.id in user_id); a recruiter files a recruiting
+  //     prospect through the recruiting pipeline's own door.
+  //   • SPHERE / UNKNOWN card → nothing (routed 'none'). Now a partner (a sphere member is the KIND partner_type 'sphere' — lane
+  //     FX-B, lib/contact-types.ts isSpherePartner; it was agreement 'informal', which every professional may carry).
+  // business_card_scans.routed_entity_type's live CHECK admits contact / vendor / recruit / none — not partner — so the typed
+  // column says 'none' and extracted_data names the partner (routed_to 'referral_partner', referral_partner_id) until
+  // supabase/migrations/m1590-a-scanned-card-can-say-it-became-a-partner.sql (WRITTEN, NOT APPLIED) widens it.
+  const cardPerson = { first_name: confident.first_name ?? null, last_name: confident.last_name ?? null, email: confident.email ?? null, phone: confident.phone ?? null }
+  const contactCandidates = cardPerson.email || cardPerson.phone ? await findCaptureCandidates(supabase, brokerageId, cardPerson) : []
+  const contactIdentity = bestCaptureMatch(contactCandidates, cardPerson)
+  const isExistingContact = contactIdentity.verdict === "match" && !!contactIdentity.id
+
+  if (!isExistingContact) {
+    const existingMember = isExistingTenantMember(cardSubjectType, subjectUserId, subjectUserType)
+    // IDENTITY / DEDUP (wave 142): a professional's card is a BUSINESS identity — the B2B2C crosswalk (the business_identity
+    // capability) leaves evidence on the scan of whether this person is also a consumer contact here. Evidence only.
+    const crosswalk = cardSubjectType === "vendor" || cardSubjectType === "agent"
+      ? await crosswalkBusinessIdentity({ supabase, brokerageId, scanId: scanRef.id, actorUserId: args.actorUserId, agentId, confident, entityKind: cardSubjectType })
+      : null
+    const profession = cardSubjectType === "vendor" ? (detected.category ?? VENDOR_CATEGORY_OTHER) : detected.category
+    const { fileRelationshipPartner } = await import("@/lib/referrals/referral-record")
+    const { partnerTypeForCardProfession } = await import("@/lib/referrals/partner-vocabulary")
+    const { SPHERE_PARTNER_TYPE, SPHERE_PARTNER_WRITTEN_AGREEMENT } = await import("@/lib/contact-types")
+    // Lane FX-B (review P3-1): a CONSUMER-class card — sphere, contact, potential contact, or unknown — is a PERSON, not a business:
+    // it files the sphere KIND under the scanning agent (per-agent dedupe, carried onto the contact at a close, never a fee). Before
+    // this, contact / potential contact / unknown filed partner_type 'other' with no agreement — the brokerage's professional bench
+    // (tenant-wide dedupe, refused by the stated-intent path, never retired at a close).
+    const sphereCard = cardSubjectType === "sphere" || cardSubjectType === "contact" || cardSubjectType === "potential_contact" || cardSubjectType === "unknown"
     const fullName = [confident.first_name, confident.last_name].filter(Boolean).join(" ").trim()
-    // vendors.category/status CHECK vocabularies verified live; a scanned
-    // vendor lands PENDING — the vendor verification rail vets it before use.
-    const { data: vendor, error: vendorError } = await supabase.from("vendors").insert({
-      brokerage_id: brokerageId,
-      name: (confident.company ?? "").trim() || fullName || "Scanned vendor",
-      category,
-      email: confident.email ?? null,
-      phone: confident.phone ?? null,
-      website: confident.website ?? null,
-      status: "pending",
+    const partner = await fileRelationshipPartner(supabase, {
+      brokerageId, agentId,
+      firstName: confident.first_name ?? null, lastName: confident.last_name ?? null,
+      email: confident.email ?? null, phone: confident.phone ?? null,
+      companyName: confident.company ?? null, address: confident.address ?? null,
+      userId: subjectUserId,
+      // Lane FX-B: a sphere card files THE sphere KIND (partner_type 'sphere' — personal to the scanning agent, carried onto the
+      // contact at a close, never a fee); a professional card files the profession it names (partnerTypeForCardProfession never
+      // returns 'sphere'). A sphere partner has no standing arrangement ('informal'); every other card states none, so none is
+      // recorded. Never a fee, never an agreement date.
+      // Lane FX-B (review P3-2): the HUMAN pick wins — cardSubjectType already IS the pick when there is one (and the reader's
+      // class when there is not), so the reader's own "agent" no longer overrides a person who picked vendor.
+      partnerType: sphereCard ? SPHERE_PARTNER_TYPE : partnerTypeForCardProfession({ vendorCategory: detected.category, realEstateAgent: cardSubjectType === "agent" }),
+      agreementType: sphereCard ? SPHERE_PARTNER_WRITTEN_AGREEMENT : null,
       notes: [
-        `Scanned from a business card.`,
-        fullName ? `Contact person: ${fullName}${confident.title ? ` (${confident.title})` : ""}.` : null,
-        confident.address ? `Address on card: ${confident.address}.` : null,
-        unconfirmedNote || null,
-      ].filter(Boolean).join(" "),
-    }).select("id").single()
-    if (vendorError || !vendor) throw new Error(`Vendor create failed: ${vendorError?.message ?? "no data"}`)
-
-    // IDENTITY / DEDUP (wave 142): a vendor's card is a BUSINESS identity — the B2B2C crosswalk (the
-    // business_identity capability) answers whether this person already exists in the tenant's contacts.
-    const crosswalk = await crosswalkBusinessIdentity({ supabase, brokerageId, scanId: scanRef.id, actorUserId: args.actorUserId, agentId, confident, entityKind: "vendor" })
-
-    // Classification rides the typed m617 columns (card_subject_type/
-    // subject_user_id/subject_notes/classified_by); the ENTITY the scan became rides the typed m789
-    // columns (vendor_id + routed_entity_type) — the jsonb routed_to/vendor_id keys stay one wave as
-    // the backfill source and for older readers, never as the only truth.
-    const { error: scanUpdateVendorError } = await supabase.from("business_card_scans").update({
-      extracted_data: { ...extracted, field_confidence: extraction.confidence, routed_to: "vendor", vendor_id: vendor.id, ...(crosswalk ? { identity_crosswalk: crosswalk } : {}) },
-      ...classificationColumns,
-      vendor_id: vendor.id,
-      routed_entity_type: "vendor",
-    }).eq("id", scanRef.id)
-    if (scanUpdateVendorError) console.error("[businessCardUpload] scan classification update (vendor) failed:", scanUpdateVendorError)
-
-    // Wave 102C (owner ruling: one emit where the row metadata is a SUPERSET the reactor reads by named
-    // key). The 101C census kept this pair apart because the row stored `category ?? VENDOR_CATEGORY_OTHER`
-    // and the payload the raw `category` — but in this branch `category` is ALREADY
-    // `detected.category ?? VENDOR_CATEGORY_OTHER` (line ~240), so the two were the same value. One emit:
-    // the row carries the whole routing payload (subject_user_type per the 2026-09-10 ruling — the
-    // reactor forwards `metadata` as the manager-signal payload, the handler reads `scanId`).
-    await sentinelWrite(supabase, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
-      brokerageId: brokerageId,
-      entityType: "vendor",
-      entityId: vendor.id,
-      event: KernelEvent.BUSINESS_CARD_APPROVED,
-      metadata: { scanId: scanRef.id, routed_to: "vendor", category, card_subject_type: cardSubjectType, subject_user_id: subjectUserId, subject_user_type: subjectUserType, classified_by: classifiedBy, human_confirmed: args.human },
-      agentUserId: null,
-    }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
-
-    return { ...resultBase, contactId: null, vendorId: vendor.id, recruitId: null, entity: { kind: "vendor", id: vendor.id } }
-  }
-
-  // Wave 143 (lane 143D) — BROKERAGE AFFILIATION: a card whose email / phone is ALREADY a user of THIS tenant in an internal seat
-  // (agent, broker, team lead, admin, ISA, TC …) is a colleague, not a recruit. A recruits row is a prospect from OUTSIDE the
-  // brokerage; filing a teammate as one pollutes the recruiting funnel and makes a recruiter "recruit" their own team. A matched
-  // portal CONTACT or VENDOR seat does not count (that person is a client / a vendor who may also be a fellow agent elsewhere).
-  // The scan keeps `subject_user_id`, files nothing, and says why — never an account, never a recruit.
-  const existingMember = isExistingTenantMember(cardSubjectType, subjectUserId, subjectUserType)
-
-  if (cardSubjectType === "agent") {
-    if (existingMember) {
-      // A colleague already in this tenant: nothing is filed (no recruit, no account). Same typed-column answer as a
-      // sphere card — routed_entity_type 'none' — with the extracted_data saying WHICH user it already is.
-      const { error: scanUpdateMemberError } = await supabase.from("business_card_scans").update({
-        extracted_data: { ...extracted, field_confidence: extraction.confidence, routed_to: "existing_member", existing_user_id: subjectUserId, existing_user_type: subjectUserType },
-        ...classificationColumns,
-        routed_entity_type: "none",
-      }).eq("id", scanRef.id)
-      if (scanUpdateMemberError) console.error("[businessCardUpload] scan classification update (existing member) failed:", scanUpdateMemberError)
-      await sentinelWrite(supabase, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
-        brokerageId: brokerageId,
-        entityType: "business_card",
-        entityId: scanRef.id,
-        event: KernelEvent.BUSINESS_CARD_APPROVED,
-        metadata: { scanId: scanRef.id, routed_to: "existing_member", card_subject_type: cardSubjectType, subject_user_id: subjectUserId, subject_user_type: subjectUserType, classified_by: classifiedBy, human_confirmed: args.human },
-      }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
-      return { ...resultBase, contactId: null, vendorId: null, recruitId: null, entity: { kind: "none", id: null }, existingUserId: subjectUserId }
-    }
-    // A fellow agent's card = a RECRUITING prospect (agents are platform
-    // users, owner rule) — NEVER a CRM contact. recruits.status CHECK
-    // vocabulary verified live.
-    const { data: recruit, error: recruitError } = await supabase.from("recruits").insert({
-      brokerage_id: brokerageId,
-      recruiter_agent_id: agentId,
-      first_name: confident.first_name ?? null,
-      last_name: confident.last_name ?? null,
-      email: confident.email ?? null,
-      phone: confident.phone ?? null,
-      current_brokerage: confident.company ?? null,
-      status: "prospect",
-      referral_source: "business_card",
-      notes: [
-        `Scanned from a business card.`,
-        confident.title ? `Title on card: ${confident.title}.` : null,
+        `Scanned from a business card (${cardSubjectType.replace(/_/g, " ")}).`,
+        confident.title || confident.company ? `From their card: ${[confident.title, confident.company].filter(Boolean).join(" @ ")}.` : null,
+        profession ? `Profession on the card: ${String(profession).replace(/_/g, " ")}.` : null,
+        !fullName && confident.company ? "The card names no person — filed under the company." : null,
         confident.website ? `Website: ${confident.website}` : null,
+        existingMember ? "Already a member of your brokerage on the platform." : null,
+        // Possibly a contact already, but THE identity verdict could not say which (or whether): nothing is merged by a machine.
+        contactIdentity.verdict === "ambiguous" ? `Possibly the same person as contact ${contactIdentity.candidateIds.join(", ")} — a person resolves it; nothing was merged.` : null,
         unconfirmedNote || null,
         args.notes ? `Agent notes: ${args.notes}` : null,
-      ].filter(Boolean).join(" "),
-    }).select("id").single()
-    if (recruitError || !recruit) throw new Error(`Recruit create failed: ${recruitError?.message ?? "no data"}`)
+      ].filter(Boolean).join(" ") || null,
+    })
 
-    // IDENTITY / DEDUP (wave 142): a fellow agent's card is a BUSINESS identity — the crosswalk's consumer
-    // email says whether this person is already a contact here (a sphere relationship, say). Evidence on
-    // the scan only: a recruit is NEVER written a consumer contact point to be messaged on (consent).
-    const crosswalk = await crosswalkBusinessIdentity({ supabase, brokerageId, scanId: scanRef.id, actorUserId: args.actorUserId, agentId, confident, entityKind: "recruit" })
+    // LANE FX-C (owner ruling 4, verbatim: "Link and flag owner") — the card's person may be an OPEN brokerage lead. THE identity
+    // verdict over the open leads decides (lib/referrals/referral-record.ts linkScannedCardToOpenLeads): a confident match links the
+    // partner to the lead (a lead-timeline fact: "Met in person by <agent> on <date> (business card scan)") and flags the lead's
+    // owner once per (lead, scanner) — the lead is never closed, converted, reassigned or rescheduled; an ambiguous verdict links
+    // nothing and names the candidates. Confident readings only; the scanner's notes never reach the flag.
+    const { linkScannedCardToOpenLeads } = await import("@/lib/referrals/referral-record")
+    const leadLink = await linkScannedCardToOpenLeads(supabase, {
+      brokerageId, scanId: scanRef.id, scannerAgentId: agentId, partnerId: partner.partnerId,
+      person: { first_name: confident.first_name ?? null, last_name: confident.last_name ?? null, email: confident.email ?? null, phone: confident.phone ?? null },
+    })
+    if (leadLink.warnings.length) console.warn("[businessCardUpload] open-lead link:", leadLink.warnings.join(" | "))
 
-    const { error: scanUpdateAgentError } = await supabase.from("business_card_scans").update({
-      extracted_data: { ...extracted, field_confidence: extraction.confidence, routed_to: "recruit", recruit_id: recruit.id, ...(crosswalk ? { identity_crosswalk: crosswalk } : {}) },
-      ...classificationColumns,
-      recruit_id: recruit.id,
-      routed_entity_type: "recruit",
-    }).eq("id", scanRef.id)
-    if (scanUpdateAgentError) console.error("[businessCardUpload] scan classification update (agent) failed:", scanUpdateAgentError)
-
-    // ONE EMIT (wave 101C): the audit row + its fan-out are one emitKernelEvent; the metadata is the
-    // fan-out's (a superset of the row's old keys, same values), so the reactor input is unchanged.
-    await sentinelWrite(supabase, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
-      brokerageId: brokerageId,
-      entityType: "recruit",
-      entityId: recruit.id,
-      event: KernelEvent.BUSINESS_CARD_APPROVED,
-      metadata: { scanId: scanRef.id, routed_to: "recruit", card_subject_type: cardSubjectType, subject_user_id: subjectUserId, subject_user_type: subjectUserType, classified_by: classifiedBy, human_confirmed: args.human },
-    }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
-
-    return { ...resultBase, contactId: null, vendorId: null, recruitId: recruit.id, entity: { kind: "recruit", id: recruit.id } }
-  }
-
-  if (cardSubjectType === "sphere" || cardSubjectType === "unknown") {
-    // NEVER auto-create a contact for sphere/unknown — the owner ruling's
-    // whole point. The card stays a business_card_scans row; the warm-intro
-    // (sphere) / classify-me (unknown) handler reads it directly off the scan.
-    // routed_entity_type 'none' says so in a typed column (m789) — "nothing" is an answer, not an absence.
-    const { error: scanUpdateSphereError } = await supabase.from("business_card_scans").update({
-      extracted_data: { ...extracted, field_confidence: extraction.confidence },
+    const { error: scanUpdatePartnerError } = await supabase.from("business_card_scans").update({
+      extracted_data: {
+        ...extracted, field_confidence: extraction.confidence, routed_to: "referral_partner", referral_partner_id: partner.partnerId, partner_action: partner.action,
+        ...(leadLink.linked.length ? { linked_lead_ids: leadLink.linked } : {}),
+        ...(leadLink.ambiguous.length ? { open_lead_candidates: leadLink.ambiguous } : {}),
+        ...(profession ? { profession } : {}),
+        ...(existingMember ? { existing_user_id: subjectUserId, existing_user_type: subjectUserType } : {}),
+        ...(crosswalk ? { identity_crosswalk: crosswalk } : {}),
+      },
       ...classificationColumns,
       routed_entity_type: "none",
     }).eq("id", scanRef.id)
-    if (scanUpdateSphereError) console.error("[businessCardUpload] scan classification update (sphere/unknown) failed:", scanUpdateSphereError)
+    if (scanUpdatePartnerError) console.error("[businessCardUpload] scan classification update (partner) failed:", scanUpdatePartnerError)
 
-    // ONE EMIT (wave 101C) — same rule as the recruit branch above.
+    // ONE EMIT (wave 101C) — the audit row + its fan-out; the reactor reads `scanId` from the metadata.
     await sentinelWrite(supabase, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
       brokerageId: brokerageId,
-      entityType: "business_card",
-      entityId: scanRef.id,
+      entityType: "referral_partner",
+      entityId: partner.partnerId,
       event: KernelEvent.BUSINESS_CARD_APPROVED,
-      metadata: { scanId: scanRef.id, card_subject_type: cardSubjectType, subject_user_id: subjectUserId, subject_user_type: subjectUserType, classified_by: classifiedBy, human_confirmed: args.human },
+      metadata: { scanId: scanRef.id, routed_to: "referral_partner", referral_partner_id: partner.partnerId, partner_action: partner.action, profession: profession ?? null, card_subject_type: cardSubjectType, subject_user_id: subjectUserId, subject_user_type: subjectUserType, classified_by: classifiedBy, human_confirmed: args.human },
+      agentUserId: null,
     }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
 
-    return { ...resultBase, contactId: null, vendorId: null, recruitId: null, entity: { kind: "none", id: null } }
+    // The entity rides on the return's FIRST line (scripts/entity-types-guard.ts reads each return of the routing body line by line).
+    return { ...resultBase, contactId: null, vendorId: null, recruitId: null, partnerId: partner.partnerId, entity: { kind: "partner", id: partner.partnerId }, ...(existingMember ? { existingUserId: subjectUserId } : {}),
+      ...(leadLink.linked.length ? { linkedLeadIds: leadLink.linked } : {}),
+      ...(leadLink.ambiguous.length || leadLink.unresolved ? { openLeadCandidates: leadLink.ambiguous, openLeadNote: leadLink.unresolved ? "Whether this person is an open lead could not be checked (a read was refused) — nothing was linked." : `Possibly the same person as open lead ${leadLink.ambiguous.join(", ")} — a person resolves it; nothing was linked.` } : {}),
+    }
   }
 
+  // THE EXCEPTION (lane SP): the card IS an existing contact (verdict `match` above) — whatever class it was picked as, it stays
+  // that contact: captureContact merges onto it (fill-if-empty, conflicts kept in notes) and creates nothing new. The comment
+  // below predates the ruling; the merge rules it names are unchanged.
   // cardSubjectType is 'contact' or 'potential_contact' — the only two classes
   // the owner ruling permits to auto-create a contacts row. tcpa_consent=false
   // always (a physical card is not TCPA digital consent). Owner agent resolves
@@ -645,7 +616,7 @@ async function routeClassifiedCard(args: {
   // never over an existing stamp (a provider match or a staff edit outranks a card).
   await stampCardProvenance(supabase, { brokerageId, contactId, extraction, human: args.human, actor: args.actorUserId })
 
-  // ONE EMIT (wave 101C) — same rule as the recruit branch above.
+  // ONE EMIT (wave 101C) — same rule as the partner branch above.
   await sentinelWrite(supabase, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
     brokerageId: brokerageId,
     entityType: "contact",
@@ -686,7 +657,8 @@ async function crosswalkBusinessIdentity(args: {
   actorUserId: string | null
   agentId: string
   confident: Partial<Record<CardField, string>>
-  entityKind: "vendor" | "recruit"
+  /** Lane SP: the card's professional class (the partner a vendor's or an agent's card now files). */
+  entityKind: "vendor" | "agent"
 }): Promise<IdentityCrosswalkEvidence | null> {
   const { supabase, brokerageId, scanId, confident } = args
   const website = (confident.website ?? "").trim()
@@ -806,7 +778,7 @@ export async function confirmBusinessCardScan(params: {
   notes?: string | null
   subjectType?: CardSubjectType
 }): Promise<ConfirmBusinessCardResult> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { ok: false, error: auth.error }
   const brokerageId = auth.brokerageId
   const agentId = auth.agentId
@@ -824,7 +796,7 @@ export async function confirmBusinessCardScan(params: {
   if (!scan) return { ok: false, error: "That scan is not in your brokerage." }
   const row = scan as { id: string; agent_id: string | null; contact_id: string | null; review_status: string | null; extracted_data: Record<string, unknown> | null; subject_notes: string | null; card_subject_type: CardSubjectType | null; classified_by: string | null }
   if (row.review_status !== "pending" && !row.contact_id) {
-    return { ok: false, error: "This scan was already routed (to a vendor, a recruiting prospect, or left unfiled) — there is nothing to confirm on it." }
+    return { ok: false, error: "This scan was already filed (as a partner — or, before 2026-12-22, as a vendor, a recruiting prospect, or left unfiled) — there is nothing to confirm on it." }
   }
 
   // THE TYPE IS THE HUMAN'S (wave 142): a held scan routes only under a type a person chose — the one
@@ -1040,12 +1012,14 @@ export async function getRecentScans(params: {
 
   return ((data ?? []) as any[]).map((s) => {
     const ed = (s.extracted_data ?? {}) as Record<string, unknown>
-    const { field_confidence, needs_confirmation: _nc, needs_type_confirmation: _ntc, identity_crosswalk: _ic, routed_to: _rt, vendor_id: _vid, recruit_id: _rid, ...rest } = ed
+    const { field_confidence, needs_confirmation: _nc, needs_type_confirmation: _ntc, identity_crosswalk: _ic, routed_to: _rt, vendor_id: _vid, recruit_id: _rid, referral_partner_id: _pid, partner_action: _pa, profession: _prof, existing_user_id: _eu, existing_user_type: _eut, ...rest } = ed
     const fieldConfidence = (field_confidence && typeof field_confidence === "object" ? field_confidence : {}) as Partial<Record<CardField, number | null>>
     const routed = (s.routed_entity_type as ScanEntity["kind"] | null | undefined) ?? null
     const entity: ScanEntity | null = routed === "contact" ? { kind: "contact", id: (s.contact_id as string | null) ?? null }
       : routed === "vendor" ? { kind: "vendor", id: (s.vendor_id as string | null) ?? null }
       : routed === "recruit" ? { kind: "recruit", id: (s.recruit_id as string | null) ?? null }
+      // Lane SP: the typed column cannot say 'partner' until m1590 is applied — the card's partner is read off extracted_data.
+      : routed === "none" && ed.routed_to === "referral_partner" && typeof ed.referral_partner_id === "string" ? { kind: "partner", id: ed.referral_partner_id }
       : routed === "none" ? { kind: "none", id: null }
       // Pre-m789 rows: a contact link is the one typed link that existed; everything else is unknown, not "contact".
       : s.contact_id ? { kind: "contact", id: s.contact_id as string } : null

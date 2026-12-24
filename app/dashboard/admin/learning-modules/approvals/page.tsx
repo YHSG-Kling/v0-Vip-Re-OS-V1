@@ -9,8 +9,8 @@ import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 export const dynamic = "force-dynamic"
 
 export const metadata = {
-  title: "AI Learning Module Approvals | Admin",
-  description: "Review AI-generated learning modules. Brokerage brand voice + bio applied during generation; admin approves before publish.",
+  title: "Learning Module Approvals | Admin",
+  description: "Review courses and articles before anyone is assigned them or a customer reads them.",
 }
 
 async function ApprovalsData() {
@@ -51,12 +51,14 @@ export default async function ApprovalsPage() {
   return (
     <div className="flex flex-col gap-6 p-6">
       <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold text-foreground">AI Module Approvals</h1>
+        {/* WAVE 159 round QZ (lane QE): this queue is no longer AI-only — the coaching managers' courses (written from a measured
+            need, not by a model) and agents' own articles wait here too, so the page says what it holds. */}
+        <h1 className="text-2xl font-semibold text-foreground">Learning Module Approvals</h1>
         <p className="text-muted-foreground max-w-3xl">
-          AI-generated learning modules wait here before they reach customers and agents.
-          Each draft was flavored with your brokerage&apos;s about text, team bio, and brand
-          voice. Approve to publish, or reject with a reason — the kernel records who
-          decided and when.
+          Courses and articles wait here until someone in your brokerage approves them: drafts written by AI from a
+          recurring question, courses your coaching managers prepared for a need they measured, and articles your agents
+          wrote. Nobody is assigned one and no customer sees one until it is approved. Approve to publish, or decline
+          with a reason; who decided and when is listed under Recent decisions.
         </p>
       </div>
 

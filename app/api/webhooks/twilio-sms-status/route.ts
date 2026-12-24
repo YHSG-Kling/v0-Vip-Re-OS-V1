@@ -28,6 +28,7 @@
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { NextRequest, NextResponse } from "next/server"
+import { secretsEqual } from "@/lib/security/constant-time"
 import { createServiceClient } from "@/lib/supabase/service"
 import { ingestProviderTruth } from "@/lib/outcomes/reconciliation-ledger"
 import { recordProviderEventOnLog } from "@/lib/outcomes/provider-event-fanout"
@@ -48,7 +49,8 @@ export async function POST(request: NextRequest) {
   const secret = process.env.TWILIO_STATUS_WEBHOOK_SECRET
   if (!secret) return NextResponse.json({ error: "not found" }, { status: 404 })
   const given = request.nextUrl.searchParams.get("secret") ?? request.headers.get("x-webhook-secret")
-  if (given !== secret) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
+  // Wave 158 (158D): constant-time compare — `!==` leaked the length of a correct prefix (lib/security/constant-time.ts).
+  if (!secretsEqual(given, secret)) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
 
   let sid = ""
   let status = ""

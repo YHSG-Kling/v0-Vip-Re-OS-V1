@@ -6,16 +6,21 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Loader2, Play } from "lucide-react"
 import { runJobAction } from "@/app/actions/jobs"
 import type { JobKey, JobSpec } from "@/lib/kernel/jobs"
-import type { SphereAction } from "@/lib/sphere/next-best-actions"
+import type { SphereAction, SpherePartnerTouch } from "@/lib/sphere/next-best-actions"
 
 export function JobsClient({
   catalog,
   listings,
   sphereActions,
+  spherePartners = [],
+  spherePartnersError = null,
 }: {
   catalog: JobSpec[]
   listings: Array<{ id: string; label: string }>
   sphereActions: SphereAction[]
+  /** Wave 159 Dec 22 (lane SP): sphere members with no business — partners, not contacts (listSpherePartners). */
+  spherePartners?: SpherePartnerTouch[]
+  spherePartnersError?: string | null
 }) {
   const [listingId, setListingId] = useState<string>(listings[0]?.id ?? "")
   const [runningJob, setRunningJob] = useState<JobKey | null>(null)
@@ -64,6 +69,25 @@ export function JobsClient({
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+              {job.key === "sphere_pass" && (spherePartners.length > 0 || spherePartnersError) && (
+                <div className="rounded-md border border-dashed p-3">
+                  <div className="text-xs font-semibold mb-1">Sphere partners — not contacts</div>
+                  <p className="text-xs text-muted-foreground mb-2">People you know who have not bought or sold with you yet. They become contacts when they do.</p>
+                  {spherePartnersError ? (
+                    <p className="text-xs text-destructive">Sphere partners could not be loaded: {spherePartnersError}</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {spherePartners.map((p) => (
+                        <li key={p.partnerId} className="text-xs">
+                          <span className="font-medium">{p.name}</span>
+                          <span className="text-muted-foreground"> — {p.why}</span>
+                          <div className="text-muted-foreground/80 italic">{p.action}</div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
               {job.needsListing && (

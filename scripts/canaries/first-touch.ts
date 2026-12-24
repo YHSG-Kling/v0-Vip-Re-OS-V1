@@ -67,10 +67,10 @@ export async function run() {
   const otpCalls = () => (svc.canary.authCalls ?? []).length
   c.rule("144F", "RAW LEADS NEVER GET THE PORTAL INVITE (green — preserve): a captured lead (brokerage-owned, unqualified) has no portal_contact_invites row and no invite email", !insErr && invites().length === 0, `lead ${L}; invites ${invites().length}`)
   const { convertLeadToContact } = await import("../../lib/kernel/crm")
-  const early = await convertLeadToContact({ leadId: L, brokerageId: B, agentId: AG, tcpaConsent: true, consentSource: CANARY_TAG })
+  const early = await convertLeadToContact({ leadId: L, brokerageId: B, agentId: AG })
   c.rule("144B", "THE PROMOTION IS GUARDED AT ITS WRITE (green — preserve): an unqualified lead is refused at the conversion door — no contact, no invite", !early.success && invites().length === 0, early.error ?? "converted")
   await svc.from("leads").update({ lead_stage: "qualified", lead_score: 80, lead_temperature: "hot", updated_at: nowIso() }).eq("id", L).eq("brokerage_id", B).select("id")
-  const conv = await convertLeadToContact({ leadId: L, brokerageId: B, agentId: AG, tcpaConsent: true, consentSource: CANARY_TAG })
+  const conv = await convertLeadToContact({ leadId: L, brokerageId: B, agentId: AG })
   const contact = (svc.tables.contacts ?? []).find((x) => x.id === conv.contactId)
   const inv = invites().filter((r) => r.contact_id === conv.contactId)
   // The welcome rides the agent → client rail (agent_client_messages.recipient_contact_id — the live column); the provider is the
@@ -81,7 +81,7 @@ export async function run() {
   c.rule("144F", "CONTACT → PORTAL INVITATION with the correct identity: the converted contact holds exactly ONE portal_contact_invites row under ITS tenant (brokerage_id) for ITS agent's contact — the access exists before (and regardless of) any video", conv.success && !!contact && inv.length === 1 && inv[0].brokerage_id === B, `${conv.error ?? ""} invites ${inv.length}${inv[0] ? ` (brokerage ${inv[0].brokerage_id === B ? "ok" : inv[0].brokerage_id})` : ""}`)
   c.rule("144F", "CONTACT → THE WELCOME IS SENT NOW EVEN THOUGH NO VIDEO CAN RIDE IT (the agent has no avatar — today's live default; ruling 6): ONE welcome record on the agent → client rail (the harness refuses the provider, so it reads its honest refusal — never 'sent' on a guess) and NO human-approved exception is filed in its place", welcomes().length === 1 && exceptions().length === 0, `welcome rows ${welcomes().length}; exceptions ${exceptions().map((a) => a.status).join(",") || "none"}; intro video ${(svc.tables.agent_intro_videos ?? []).map((v) => `${v.status}${v.error_message ? ` — ${String(v.error_message).slice(0, 50)}` : ""}`).join(",") || "none"}`)
   const before = { inv: invites().length, welcomes: welcomes().length, otp: otpCalls(), exceptions: exceptions().length }
-  const again = await convertLeadToContact({ leadId: L, brokerageId: B, agentId: AG, tcpaConsent: true, consentSource: CANARY_TAG })
+  const again = await convertLeadToContact({ leadId: L, brokerageId: B, agentId: AG })
   c.rule("144F", "NO DUPLICATE INVITE OR FIRST TOUCH ON A RETRIED EVENT (green — preserve): converting the same lead again returns the same contact and adds no invite, no welcome, no auth call — and (wave 146) no exception at all", again.success && again.contactId === conv.contactId && invites().length === before.inv && welcomes().length === before.welcomes && otpCalls() === before.otp && exceptions().length === before.exceptions, JSON.stringify({ before, after: { inv: invites().length, welcomes: welcomes().length, otp: otpCalls(), exceptions: exceptions().length } }))
 
   c.blind("The welcome's email provider is not reached (the harness refuses OTP / provider calls), so 'dispatched' is the welcome RECORD on the agent → client rail, not a delivered email; the video render (D-ID / Remotion) is never commissioned for real — agent_voice_profiles is not seeded, which is today's live default (0 rows). Form-input → contact (captureFormSubmission) reaches the same converter tail and is the lead-magnet canary's chain.")

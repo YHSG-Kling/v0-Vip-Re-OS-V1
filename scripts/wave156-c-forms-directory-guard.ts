@@ -589,6 +589,11 @@ async function main() {
     db.tables.contacts = [{ id: BUYER, brokerage_id: B, first_name: "Bea", last_name: "Buyer", email: "bea.buyer@mail.example" }, { id: SELLER, brokerage_id: B, first_name: "Sam", last_name: "Seller", email: "sam.seller@mail.example" }]
     db.tables.offers = [{ id: OFFER, brokerage_id: B, agent_id: AG_DEAL, contact_id: BUYER, listing_id: null, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "accepted", property_address: "12 Oak St", transaction_id: TXN, metadata: {}, created_at: "2026-10-01T00:00:00Z" }]
     db.tables.transactions = [{ id: TXN, brokerage_id: B, agent_id: AG_DEAL, buyer_agent_id: null, seller_agent_id: null, offer_id: OFFER, buyer_contact_id: BUYER, seller_contact_id: SELLER, property_address: "12 Oak St", property_state: "TX", contract_date: "2026-10-01", contract_closing_date: "2026-12-01", stage: "under_contract" }]
+    // WAVE 159 RESUME (lane 159A0, owner ruling OC-5): a coordinator works only the deals ASSIGNED to it — this deal names the
+    // TC's transaction_coordinators row (the coordinator id is not a users.id).
+    db.tables.transaction_coordinators = [{ id: "f0000000-0000-4000-8000-0000000000c5", brokerage_id: B, user_id: U_TC, is_active: true }]
+    db.tables.transaction_assignments = []
+    db.tables.transactions[0].coordinator_id = "f0000000-0000-4000-8000-0000000000c5"
     db.tables.transaction_participants = []
     db.tables.contract_term_versions = [{ id: "ctv-offer-1", brokerage_id: B, root_offer_id: OFFER, transaction_id: TXN, offer_id: OFFER, document_id: null, version_no: 1, source: "offer", status: "executed", terms: { purchase_price: 500000, closing_date: "2026-12-01" }, executed_at: "2026-10-01T12:00:00Z", recorded_by: U_DEALAG, evidence: {}, created_at: "2026-10-01T12:00:00Z" }]
     db.tables.documents = []; db.tables.signature_requests = []; db.tables.notifications = []; db.tables.document_field_extractions = []
@@ -612,7 +617,11 @@ async function main() {
     const notMine = await quiet(() => intake.stageLibraryFormOnDeal(db, agS.actor, { packetId: master.id, transactionId: TXN }, fileDep))
     check("an agent NOT on the deal is refused by the deal desk (nothing staged)", !notMine.ok && db.tables.documents.length === 1)
     // the existing door is asked — first by the TC (its own rule decides), then by the deal's agent with the TC-staged document
+    // WAVE 159 RESUME (OC-5): staging above needs the TC ASSIGNED to the deal; this ask keeps its premise — a TC the deal is NOT
+    // assigned to — so the coordinator is unassigned around it (the D01 door admits only the assigned coordinator) and restored.
+    const keepCoordinator = db.tables.transactions[0].coordinator_id; db.tables.transactions[0].coordinator_id = null
     const tcAsk = await quiet(() => C.proposeContractAddendumVersion(db, { userId: U_TC, brokerageId: B, userType: "tc", teamId: null }, { ref: { transactionId: TXN }, kind: "addendum", documentId: staged.documentId, terms: { closing_date: "2026-12-20" }, effectiveOn: "2026-11-30", termEvidence: null }))
+    db.tables.transactions[0].coordinator_id = keepCoordinator
     check("the addendum door is ASKED by the TC and answers by its own rule (the contract's agent or a brokerage admin proposes) — refused by name, nothing recorded",
       !tcAsk.ok && /contract's agent or a brokerage admin/.test(tcAsk.reason ?? tcAsk.error ?? JSON.stringify(tcAsk)) && db.tables.contract_term_versions.length === 1, JSON.stringify(tcAsk))
     const agent = { userId: U_DEALAG, brokerageId: B, userType: "agent", teamId: null }

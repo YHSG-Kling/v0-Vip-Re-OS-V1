@@ -60,6 +60,7 @@ export function SteerMyDayCard() {
             <div className="flex items-center gap-4 text-xs text-muted-foreground pt-1">
               <span className="flex items-center gap-1"><Send className="h-3 w-3" />{data.planned.willSend} planned today</span>
               {data.planned.blocked > 0 && <span className="flex items-center gap-1"><ShieldAlert className="h-3 w-3" />{data.planned.blocked} held by the gates</span>}
+              {data.planned.notLoaded > 0 && <span className="flex items-center gap-1">{data.planned.notLoaded} consent not loaded</span>}
             </div>
           </>
         ) : (

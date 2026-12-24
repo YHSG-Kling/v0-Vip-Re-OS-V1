@@ -302,10 +302,22 @@ async function main() {
   await blocked("a book whose TITLE claims age-qualified housing with NO verified exemption (55+) is NOT packaged — the fair-housing gate names it", seed(project({ title: "Selling in a 55+ community", subtitle: null })), (r) => !r.ok && !!r.blockers?.fairHousing?.some((f) => /55\+/.test(f)))
   {
     hosted.length = 0
-    const verified = { community_name: "Sun Palms", basis: "55_plus", governing_rules: "CC&Rs", occupied_units: 200, qualifying_units: 172, survey_completed_on: "2026-03-01", policies_published: true, policies_reference: "handbook", age_verification_procedures: true, program_name: null, program_determination_ref: null, sworn_certification_on_file: true, certifying_representative: "A. Manager", certification_date: "2026-03-05", state: "FL", state_law_reviewed: true }
+    // THE SURVEY IS DATED FROM THE RUN, NOT ON A CALENDAR DAY, and this block's package clock is the run's too. The
+    // package's fair-housing gate judges the exemption's two-year survey clock (24 CFR 100.307) on the REAL clock — the
+    // `now` in deps reaches the package's own timestamps, not that gate. The survey was "2026-03-01": measured with a
+    // shifted clock this check went red on 2028-03-02, the day after it lapsed, and would have stayed red. Thirty days
+    // before the run is current on any day; the two-year rule on this path is asserted below, with its control.
+    const surveyDay = (yearsAgo: number, daysAgo: number) => { const t = new Date(); return new Date(Date.UTC(t.getUTCFullYear() - yearsAgo, t.getUTCMonth(), t.getUTCDate() - daysAgo)).toISOString().slice(0, 10) }
+    const verified = { community_name: "Sun Palms", basis: "55_plus", governing_rules: "CC&Rs", occupied_units: 200, qualifying_units: 172, survey_completed_on: surveyDay(0, 30), policies_published: true, policies_reference: "handbook", age_verification_procedures: true, program_name: null, program_determination_ref: null, sworn_certification_on_file: true, certifying_representative: "A. Manager", certification_date: surveyDay(0, 25), state: "FL", state_law_reviewed: true }
     const db = seed(project({ title: "Selling in Sun Palms, a 55+ community", subtitle: null }))
-    const r = await buildKdpPackage({ brokerageId: B1, magnetId: MAGNET, actorUserId: U1 }, { client: db as never, ...deps({ olderPersons: [verified] }) } as never)
+    const r = await buildKdpPackage({ brokerageId: B1, magnetId: MAGNET, actorUserId: U1 }, { client: db as never, ...deps({ olderPersons: [verified], now: new Date() }) } as never)
     check("…the SAME title passes when the tenant has a VERIFIED exemption for the community it names (the claim is verified, not forbidden)", r.ok, JSON.stringify(r).slice(0, 200))
+    // Two days past the two-year line, not one: the evaluator adds calendar years, and a survey dated Feb 29 comes due on
+    // Mar 1, so "two years and one day" is still current on that one date.
+    const { OLDER_PERSONS_SURVEY_MAX_AGE_YEARS } = await import("../lib/compliance/fair-housing-older-persons")
+    await blocked("THE TWO-YEAR RULE ON THE PACKAGE'S OWN CLOCK: the same record with a survey completed more than two years before the run is NOT a verified exemption — the same title is NOT packaged, and the fair-housing gate names it",
+      seed(project({ title: "Selling in Sun Palms, a 55+ community", subtitle: null })), (x) => !x.ok && !!x.blockers?.fairHousing?.some((f) => /55\+/.test(f)), { olderPersons: [{ ...verified, survey_completed_on: surveyDay(OLDER_PERSONS_SURVEY_MAX_AGE_YEARS, 2) }], now: new Date() })
+    check("POSITIVE CONTROL: the record surveyed 30 days before the run DID package the same title (the gate reads the survey's age, it does not block every 55+ title)", r.ok)
   }
   await blocked("a magnet with no book project is not a book", memSupabase({ book_projects: [], lead_capture_forms: [{ id: MAGNET, brokerage_id: B1, name: "x", slug: "x", settings: {}, landing_content: null }], agent_action_ledger: [] }, { uuidIds: true }) as never, (r) => !r.ok && /no book project/.test(r.error))
 
@@ -314,7 +326,9 @@ async function main() {
   const produce = code("lib/lead-magnets/book-publishing-produce.ts"), pubMod = code("lib/lead-magnets/book-publishing.ts"), coverMod = code("lib/lead-magnets/book-cover.ts")
   const actions = code("app/actions/lead-magnets-actions.ts")
   const kdpActions = ["getKdpPackageAction", "buildKdpPackageAction", "approveKdpPackageAction", "getKdpDownloadsAction"]
-  check("the four KDP actions are async exports in the lead-magnet actions file, tenant + actor from getAgentContext (no tenant parameter)", kdpActions.every((a) => new RegExp(`export async function ${a}\\((magnetId: string|magnetId: string, attested: string\\[\\])\\)`).test(actions)) && kdpActions.every((a) => { const body = actions.slice(actions.indexOf(`export async function ${a}`)); return /getAgentContext\(\)/.test(body.slice(0, 700)) }))
+  check("the four KDP actions are async exports in the lead-magnet actions file, tenant + actor from getAgentContext (no tenant parameter)", kdpActions.every((a) => new RegExp(`export async function ${a}\\((magnetId: string|magnetId: string, attested: string\\[\\])\\)`).test(actions)) && kdpActions.every((a) => { const body = actions.slice(actions.indexOf(`export async function ${a}`)); return /getAgentContext\(\)|magnetWriteReach\(/.test(body.slice(0, 700)) })
+    // 159F5 (R2D-07): magnetWriteReach is the one magnet reach helper; it must itself resolve the session (getAgentContext()).
+    && (!/magnetWriteReach\(/.test(actions) || /async function magnetWriteReach\([\s\S]{0,600}?getAgentContext\(\)/.test(actions)))
   check("no KDP / Amazon API call, login, credential or upload exists in the package code (KDP has no publishing API; a person uploads)", !/(kdp\.amazon\.com|amazon\.com\/|fetch\([^)]*amazon|signIn|password|api[_-]?key|client[_-]?secret)/i.test(produce + pubMod + coverMod))
   check("the package code NEVER writes a publication fact (no 'published_to_kdp', no status 'published' write) — approval means 'approved for upload'", !/published_to_kdp|kdp_published|status:\s*"published"/.test(produce))
   check("no 'bestseller' TEMPLATE: the only rank words in the package modules are inside the claim guard's patterns and the prose that forbids them", (() => { const noPatterns = pubMod.replace(/const RANK_PATTERNS[\s\S]*?\n\]\n/, ""); const lines = (noPatterns + produce + coverMod).split("\n").filter((l) => /best[\s-]?sell|#\s?1\b|number[\s-]?one/i.test(l)); return lines.every((l) => /(never|no |not |refus|prohibit|guarantee|imply|claim)/i.test(l)) })())

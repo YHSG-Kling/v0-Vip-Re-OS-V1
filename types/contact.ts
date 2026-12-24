@@ -5,9 +5,9 @@ import type { ContactType as CanonicalContactType } from "@/lib/contact-types"
 /**
  * REPOINTED (§1/§6, 2026-09-01) onto the ONE contact_type vocabulary —
  * lib/contact-types.ts CONTACT_TYPES / ContactType, the roster the live
- * contacts_contact_type_check enforces (m593, APPLIED: lead, prospect,
- * lifetime_customer, sphere, vendor, referral_partner, buyer, seller, both,
- * other) — the same alias treatment ContactPersona / ContactStatus /
+ * contacts_contact_type_check enforces (m1361, APPLIED 2026-12-16: buyer, seller,
+ * both, lifetime_customer — sphere / referral_partner are contacts.tags TAGS now,
+ * a vendor is refused, other is NULL) — the same alias treatment ContactPersona / ContactStatus /
  * ContactTimeline below already have.
  *
  * The eight-member union that stood here (buyer | seller | lender | commercial |
@@ -19,7 +19,7 @@ import type { ContactType as CanonicalContactType } from "@/lib/contact-types"
  *                referral_partners.partner_type='mortgage_broker'
  *   commercial → contacts.property_type='commercial' (a property attribute,
  *                not a transaction side)
- *   agent      → contacts.contact_type='referral_partner' as a contact;
+ *   agent      → the contacts.tags TAG 'referral_partner' (m1361) as a contact;
  *                internal agents are agents-table rows
  *   TC         → users.user_type='tc' (m036) + contacts.tc_user_id
  */

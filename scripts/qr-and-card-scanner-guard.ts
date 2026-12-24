@@ -232,9 +232,17 @@ async function main() {
     // marketing boxes) instead of its own tcpa_checked box — RULE re-asserted on the rendered markup.
     check("renders: the capture form with first/last/email/phone, the consent checkbox and the submit button",
       /name="first_name"/.test(html) && /name="last_name"/.test(html) && /type="email"/.test(html) && /type="tel"/.test(html)
-      && (/name="tcpa_checked"/.test(html) || (/data-consent-component="c15:/.test(html) && /id="qr-consent-service"[^>]*type="checkbox"|type="checkbox"[^>]*id="qr-consent-service"/.test(html))) && /Get in Touch/.test(html))
-    check("every input is 16 px (text-base — no iOS focus zoom) with a 44 px minimum height; the submit is ≥ 44 px",
-      (html.match(/<input[^>]*type="(text|email|tel)"[^>]*>/g) ?? []).every((tag) => /text-base/.test(tag) && /min-h-\[44px\]/.test(tag)) && /<button[^>]*min-h-\[44px\][^>]*type="submit"|<button[^>]*type="submit"[^>]*min-h-\[44px\]/.test(html))
+      && (/name="tcpa_checked"/.test(html) || (/data-consent-component="c15:/.test(html) && (/id="qr-consent-service"[^>]*type="checkbox"|type="checkbox"[^>]*id="qr-consent-service"/.test(html)
+        // wave 159 (159E1, owner ruling — addendum §J): from c15:2026-12-07 the service line is a plain NOTICE (no box for
+        // being contacted about the request) beside the separate, unchecked, optional channel boxes — the rule is "the one
+        // component renders its service line AND its own checkboxes", whichever version is current.
+        // wave 159 (lane Y9, c15:2026-12-09): the optional boxes are Box A / Box B / marketing email, whose ids carry hyphens
+        // (qr-consent-box-a, qr-consent-box-b, qr-consent-marketing-email) — the id character class admits "-".
+        || (/data-consent-service-notice="c15:/.test(html) && /id="qr-consent-[a-z_-]+"[^>]*type="checkbox"|type="checkbox"[^>]*id="qr-consent-[a-z_-]+"/.test(html))))) && /Get in Touch/.test(html))
+    // wave 158 (lane 158K): the 44 px minimum is now the design token `min-h-touch` (--spacing-touch: var(--touch-target) = 44px,
+    // app/globals.css — its value is measured by scripts/wave158-k-guard.ts §D); a hard-coded [44px] is the defect that guard refuses.
+    check("every input is 16 px (text-base — no iOS focus zoom) with a 44 px minimum height (min-h-touch); the submit is ≥ 44 px",
+      (html.match(/<input[^>]*type="(text|email|tel)"[^>]*>/g) ?? []).every((tag) => /text-base/.test(tag) && /min-h-touch/.test(tag)) && /<button[^>]*min-h-touch[^>]*type="submit"|<button[^>]*type="submit"[^>]*min-h-touch/.test(html))
     const ext = renderToStaticMarkup(React.createElement(Landing, { ...base, continueTo: { href: "https://video.example/tour", label: "Watch the video tour (video.example)", external: true } }))
     check("an external https offer renders as a tap-through link with rel=\"noopener noreferrer\", never auto-followed", /<a href="https:\/\/video\.example\/tour"[^>]*target="_blank"[^>]*rel="noopener noreferrer"|<a href="https:\/\/video\.example\/tour"[^>]*rel="noopener noreferrer"[^>]*target="_blank"/.test(ext) && !/http-equiv="refresh"|window\.location/.test(ext))
     const inApp = renderToStaticMarkup(React.createElement(Landing, { ...base, continueTo: { href: "/listings/L1?qr=s-1", label: "View the listing", external: false } }))
@@ -327,7 +335,11 @@ async function main() {
     check("source: the confirmed scan stamps reviewed_by (the human) + reviewed_at; a confirmed HELD scan is routed through the SAME routing body as a confident scan", /reviewed_by: auth\.userId/.test(confirm) && /routeClassifiedCard\(\{/.test(confirm) && /human: true/.test(confirm))
     check("source: exactly ONE captureContact call site (the identity/dedup layer), source business_card, only confident readings reach its columns",
       (actions.match(/\bcaptureContact\s*\(/g) ?? []).length === 1 && /source: "business_card"/.test(actions) && /first_name: confident\.first_name \?\? null/.test(actions) && /stampCardProvenance\(supabase, \{ brokerageId, contactId, extraction/.test(actions))
-    check("source: the BUSINESS_CARD_APPROVED emits carry human_confirmed (evidence of who decided)", (actions.match(/human_confirmed: args\.human/g) ?? []).length >= 4)
+    // RE-ASSERTED (wave 159 Dec 22, lane SP): pinned as a COUNT (≥ 4) while five routing branches stood; a scan now files a partner
+    // or merges an existing contact (two emits). The RULE, derived: EVERY BUSINESS_CARD_APPROVED emit carries human_confirmed.
+    const approvedEmits = actions.split(/emitKernelEvent\(\{/).slice(1).map((b) => b.slice(0, b.indexOf("}).then(") > 0 ? b.indexOf("}).then(") : 900)).filter((b) => /event: KernelEvent\.BUSINESS_CARD_APPROVED\b/.test(b))
+    check(`source: every BUSINESS_CARD_APPROVED emit (${approvedEmits.length}) carries human_confirmed (evidence of who decided)`, approvedEmits.length >= 2 && approvedEmits.every((b) => /human_confirmed: args\.human/.test(b)))
+    check("POSITIVE CONTROL: an approved emit without human_confirmed is caught", !["event: KernelEvent.BUSINESS_CARD_APPROVED,\n metadata: { scanId }"].every((b) => /human_confirmed: args\.human/.test(b)))
     const page = stripped(CARD_PAGE)
     check("surface: 'Report extraction error' is WIRED to the correction form (confirmBusinessCardScan), not a toast that flags nothing",
       /confirmBusinessCardScan\(/.test(page) && !/toast\(\{ title: "Feedback received"/.test(page) && /Report extraction error/.test(page) && /setConfirmTarget\(\{ scanId: result\.scanId/.test(page))

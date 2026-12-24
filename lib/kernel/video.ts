@@ -27,7 +27,7 @@ import { generateTextRouted } from "@/lib/ai/models"
 // TOMBSTONE (dead-import tranche): `callConnector` was imported here and never
 // called — and this file's own header (line 4) is the reason it must not be:
 // "No escape paths for direct provider calls". Survivor:
-// lib/providers/dispatch.ts:1246 / :1296, reached through `dispatchVideo`
+// lib/providers/dispatch.ts:1260 / :1310, reached through `dispatchVideo`
 // (imported above, used at :816), which is where the ElevenLabs and D-ID
 // requests actually go out. Removing the import removes the escape hatch the
 // header forbids.
@@ -360,12 +360,17 @@ export async function submitVideoGenerationJob(
     }
     const { evaluateVideoRenderHold, stampProjectComplianceHold, holdErrorMessage } =
       await import("@/lib/video/video-render-hold")
+    // Owner packet m1580 (wave 159 round QZ, lane SQ-RS): no signed-in role reads on_camera_releases, so the release check reads
+    // through the service client — after the session gate above (a signed-in actor, and a project the SESSION client could read,
+    // so `brokerageId` is the session's own tenant), pinned to that tenant and this project.
+    const { createServiceClient: releaseReaderFor } = await import("@/lib/supabase/service")
     const hold = await evaluateVideoRenderHold({
       supabase,
       actor: { userId: actorUserId, brokerageId },
       script: input.scriptText ?? "",
       projectId: input.projectId,
       title: "Held video script (render blocked)",
+      releaseReader: releaseReaderFor(),
     })
     if (hold.hold) {
       const stamped = await stampProjectComplianceHold(supabase, input.projectId, hold)

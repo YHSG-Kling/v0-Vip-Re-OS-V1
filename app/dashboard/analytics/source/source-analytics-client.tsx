@@ -63,6 +63,7 @@ import {
   type SourceMetrics,
   type SourceFamily,
 } from "@/app/actions/source-analytics"
+import { closedWithoutCommissionNote } from "@/lib/finance/commission-leak-policy"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Props
@@ -80,6 +81,8 @@ interface Props {
     total_raw_records: number
     total_transactions: number
     total_revenue: number
+    /** Closed deals with no commission recorded (not in total_revenue) — shown in words under Revenue. */
+    closed_without_commission?: number
     top_roi_source: string | null
     top_volume_source: string | null
     top_direct_source: string | null
@@ -231,6 +234,9 @@ function SourceRow({
       </TableCell>
       <TableCell className="text-sm font-medium">
         ${source.revenue_attributed > 0 ? (source.revenue_attributed / 1000).toFixed(0) + "k" : "—"}
+        {closedWithoutCommissionNote(source.closed_without_commission) && (
+          <p className="text-xs font-normal text-amber-700 max-w-[12rem]">{closedWithoutCommissionNote(source.closed_without_commission)}</p>
+        )}
       </TableCell>
       <TableCell>
         <Button
@@ -272,7 +278,8 @@ function CompareDialog({
     { label: "Close Rate", fn: s => `${s.close_rate}%` },
     { label: "Appt Rate", fn: s => `${s.contact_to_appt_rate}%` },
     { label: "Total Spend", fn: s => `$${s.total_spend.toFixed(0)}` },
-    { label: "Revenue", fn: s => `$${s.revenue_attributed.toFixed(0)}` },
+    { label: "Revenue (recorded commission)", fn: s => `$${s.revenue_attributed.toFixed(0)}` },
+    { label: "Closed, no commission recorded", fn: s => (s.closed_without_commission ?? 0).toLocaleString() },
     { label: "ROI", fn: s => s.roi_multiple > 0 ? `${s.roi_multiple}x` : "—" },
     { label: "Cost / Contact", fn: s => s.cost_per_contact > 0 ? `$${s.cost_per_contact.toFixed(0)}` : "—" },
     { label: "Top Agent", fn: s => s.top_agent_name ?? "—" },
@@ -559,7 +566,7 @@ export function SourceAnalyticsClient({
         <MetricCard label="Total Leads" value={summary.total_leads.toLocaleString()} icon={Zap} color="text-amber-700" />
         <MetricCard label="Raw Records" value={summary.total_raw_records.toLocaleString()} icon={Database} color="text-orange-700" />
         <MetricCard label="Transactions" value={summary.total_transactions.toLocaleString()} icon={TrendingUp} color="text-emerald-700" />
-        <MetricCard label="Revenue" value={`$${(summary.total_revenue / 1000).toFixed(0)}k`} icon={DollarSign} color="text-emerald-700" />
+        <MetricCard label="Revenue (recorded commission)" value={`$${(summary.total_revenue / 1000).toFixed(0)}k`} sub={closedWithoutCommissionNote(summary.closed_without_commission) ?? undefined} icon={DollarSign} color="text-emerald-700" />
       </div>
 
       {/* Controls */}

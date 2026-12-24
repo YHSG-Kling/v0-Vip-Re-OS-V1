@@ -333,7 +333,8 @@ function actorLayer() {
     (() => {
       const b = fnBody(src, "requireContentActor")
       return (
-        b.includes("getAgentContext()") &&
+        // wave 159 (159F6): getStaffAgentContext() is getAgentContext() behind the staff-seat floor (same shape)
+        /\bget(?:Staff)?AgentContext\(\)/.test(b) &&
         b.includes("ctx.agentId") &&
         b.includes("ctx.userId") &&
         b.includes("ctx.brokerageId") &&

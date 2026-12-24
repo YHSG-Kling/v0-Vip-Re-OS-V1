@@ -10,6 +10,7 @@
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
+import { HOME_VALUE_PUBLIC_CAP, decidePublicDoor, publicCallerIp } from "@/lib/security/public-rate-limit"
 import { captureConsentedContact, consentGrantsFromComponent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
 
 export interface HomeValueLeadInput {
@@ -52,15 +53,28 @@ export async function captureHomeValueLead(input: HomeValueLeadInput): Promise<{
   // brokerage_id off ONE row). They are a CONSISTENCY KEY, not a grant: before any write
   // they must still name ONE agent of ONE brokerage, or a forged body could file a contact
   // into one tenant under another tenant's agent, or notify a user of a different tenant.
-  const { data: agentRow, error: agentErr } = await svc
-    .from("agents")
-    .select("id")
-    .eq("id", input.agentId)
-    .eq("brokerage_id", input.brokerageId)
-    .eq("user_id", input.agentUserId)
-    .maybeSingle()
-  if (agentErr) return { success: false, error: `Could not verify the agent for this home value request: ${agentErr.message}` }
-  if (!agentRow) return { success: false, error: "That agent is not part of that brokerage — the home value request was not recorded" }
+  // Wave 159 (lane SC3e): the public-door cap, before the read and every write. The tenant is the verified agents row's.
+  let refusedRead: string | null = null
+  const door = await decidePublicDoor({
+    surface: "home-value-lead",
+    callerKey: await publicCallerIp(),
+    cap: HOME_VALUE_PUBLIC_CAP,
+    optIn: async () => {
+      const { data: agentRow, error: agentErr } = await svc
+        .from("agents")
+        .select("id")
+        .eq("id", input.agentId)
+        .eq("brokerage_id", input.brokerageId)
+        .eq("user_id", input.agentUserId)
+        .maybeSingle()
+      if (agentErr) refusedRead = agentErr.message
+      return !agentErr && agentRow ? { brokerageId: input.brokerageId, basis: "agents row (id, brokerage_id, user_id)" } : null
+    },
+  })
+  if (refusedRead) return { success: false, error: `Could not verify the agent for this home value request: ${refusedRead}` }
+  if (!door.allowed) {
+    return { success: false, error: door.reason === "rate_limited" ? "Too many requests from this connection. Please try again in a few minutes." : "That agent is not part of that brokerage — the home value request was not recorded" }
+  }
 
   // Split name
   const nameParts = input.fullName.trim().split(/\s+/)

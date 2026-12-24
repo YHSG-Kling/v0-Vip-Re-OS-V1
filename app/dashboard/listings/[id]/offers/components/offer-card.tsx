@@ -90,11 +90,12 @@ export function OfferCard({ offer, listPrice, canApprove, isPending, userId, onA
 
   async function handleNetSheet() {
     setNetSheetLoading(true)
+    // WAVE 158 (158F): the hard-coded `closing_costs: 0.02` (2% of the price) that stood here is gone — the action reads this offer's
+    // listing (state, executed agreement) and prints a closing cost only from a dated quote or a cited statute.
     const result = await calculateNetSheet({
+      offer_id: offer.id,
       purchase_price: offer.offer_price,
       earnest_money: offer.earnest_money ?? 0,
-      agent_commission: 0.06,
-      closing_costs: 0.02,
       seller_concessions: offer.closing_cost_contribution ?? 0,
     }).catch(() => null)
     if (result) setNetSheet(result)
@@ -258,14 +259,18 @@ export function OfferCard({ offer, listPrice, canApprove, isPending, userId, onA
           </div>
         )}
 
-        {netSheet && (
+        {netSheet && netSheet.success === false && (
+          <p className="mt-2 text-xs text-amber-800">{netSheet.error}</p>
+        )}
+        {netSheet && netSheet.success !== false && (
           <div className="mt-2 rounded-md bg-green-50 border border-green-200 p-3 text-xs space-y-1">
             <p className="font-semibold text-green-800">Seller Net Sheet</p>
             <p>Purchase Price: <span className="font-medium">${netSheet.purchase_price.toLocaleString()}</span></p>
-            <p>Agent Commission: <span className="text-red-600">-${netSheet.deductions.agent_commission.toLocaleString()}</span></p>
-            <p>Closing Costs: <span className="text-red-600">-${netSheet.deductions.closing_costs.toLocaleString()}</span></p>
+            <p>Commission: <span className="text-red-600">{netSheet.deductions.agent_commission == null ? "not provided" : `-$${netSheet.deductions.agent_commission.toLocaleString()}`}</span> <span className="text-muted-foreground">({netSheet.commission_label})</span></p>
+            <p>Closing Costs: <span className="text-red-600">{netSheet.deductions.closing_costs == null ? "not provided" : `-$${netSheet.deductions.closing_costs.toLocaleString()}`}</span></p>
             {netSheet.deductions.seller_concessions > 0 && <p>Seller Concessions: <span className="text-red-600">-${netSheet.deductions.seller_concessions.toLocaleString()}</span></p>}
-            <p className="font-bold text-green-700 border-t border-green-200 pt-1">Net to Seller: ${netSheet.net_to_seller.toLocaleString()}</p>
+            <p className="font-bold text-green-700 border-t border-green-200 pt-1">${netSheet.net_to_seller.toLocaleString()}</p>
+            <p className="text-muted-foreground">{netSheet.proceeds_label}</p>
           </div>
         )}
 

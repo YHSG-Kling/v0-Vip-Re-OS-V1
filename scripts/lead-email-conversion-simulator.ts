@@ -108,14 +108,27 @@ function testSourceWiring() {
 
   const route = stripped("app/api/providers/inbound/route.ts")
 
-  const contactMatchIdx = route.indexOf('from("contacts")')
-  const leadMatchIdx = route.indexOf('from("leads")\n      .select("id")')
-  check("route.ts: the CONTACT match query appears BEFORE the LEAD match query",
-    contactMatchIdx > -1 && leadMatchIdx > -1 && contactMatchIdx < leadMatchIdx,
-    `contactIdx=${contactMatchIdx} leadIdx=${leadMatchIdx}`)
-
-  check("route.ts: the lead match is gated on 'no contact matched yet' (!entityType)",
-    /if \(!entityType && \(emailNorm \|\| phoneDigits\)\)/.test(route))
+  // Wave 159 Dec 23 (lane ID) — PINS MOVED. The router no longer runs its own contact read and then its own lead read: both are
+  // THE identity verdict's tiers (lib/contact-pipeline/contact-capture.ts resolveSenderIdentity → findIdentityTiers →
+  // judgeIdentityTiers), asked contacts FIRST, and the lead tier is reached only when the contact tier said "nobody" — an
+  // ambiguous or refused contact tier holds the identity and the lead is never asked. The rules held are unchanged; the
+  // order and the gate are now judged where they live (stripped source here, DRIVEN in testTierOrderDriven below).
+  const capture = stripped("lib/contact-pipeline/contact-capture.ts")
+  const tiersFn = capture.slice(capture.indexOf("export async function findIdentityTiers("), capture.indexOf("export async function resolveSenderIdentity("))
+  const contactTierIdx = tiersFn.indexOf("type: 'contact'")
+  const leadTierIdx = tiersFn.indexOf("type: 'lead'")
+  check("route.ts → the verdict: the router asks resolveSenderIdentity for THIS tenant (inbound.brokerageId) and open active leads, and the CONTACT tier is built BEFORE the LEAD tier",
+    /resolveSenderIdentity\(supabase as never, \{\s*brokerageId: inbound\.brokerageId, email: emailNorm, phone: inbound\.fromPhone \?\? null, leads: "open_active"/.test(route)
+    && tiersFn.length > 200 && contactTierIdx > -1 && leadTierIdx > contactTierIdx,
+    `contactTier=${contactTierIdx} leadTier=${leadTierIdx}`)
+  const ownContactRead = /from\("contacts"\)\s*\.select\([^)]*\)\s*\.eq\("brokerage_id", inbound\.brokerageId\)/
+  const ownLeadRead = /from\("leads"\)\s*\.select\("id"\)/
+  check("REGRESSION CONTROL: the router keeps no contact read and no lead read of its own (the old inline pair is gone) — and the finders still see that pair in a specimen",
+    !ownContactRead.test(route) && !ownLeadRead.test(route)
+    && ownContactRead.test('supabase.from("contacts").select("id, agent_id").eq("brokerage_id", inbound.brokerageId)') && ownLeadRead.test('supabase.from("leads")\n      .select("id")'.replace("\n      ", "")))
+  const judge = capture.slice(capture.indexOf("export function judgeIdentityTiers("), capture.indexOf("export async function findIdentityTiers("))
+  check("the verdict: a tier that MATCHES, is AMBIGUOUS or is REFUSED returns at once — the next tier (the lead) is asked only after the contact tier said 'nobody'",
+    /if \(v\.verdict === 'unresolved'\) return/.test(judge) && /if \(v\.verdict === 'match' && v\.id\) \{[\s\S]*?return \{ kind: 'match'/.test(judge) && /if \(v\.verdict === 'ambiguous'\) \{\s*return/.test(judge))
 
   check("route.ts: both matches scope on inbound.brokerageId (server-resolved, never a request body)",
     (route.match(/\.eq\("brokerage_id", inbound\.brokerageId\)/g) ?? []).length >= 2)
@@ -146,8 +159,12 @@ function testSourceWiring() {
   check("handle-inbound-email.ts: a NON-converted outcome (ambiguous/nurtured/halted-elsewhere) falls through to the AI reply + dispatch — the ISA-reply-only path",
     /await checkMaxTouches\(/.test(handler) && /await dispatchEmail\(/.test(handler))
 
-  check("handle-inbound-email.ts: trusted-internal auth gate (CRON_SECRET) OR an authenticated session — never an open door",
-    /params\.internalSecret === cronSecret/.test(handler) && /getAgentContext\(\)/.test(handler))
+  // Wave 159 (159X3, R2C-14): the CRON_SECRET compare is the ONE constant-time compare (lib/security/constant-time.ts
+  // secretsEqual); a plain `===` is the timing-leak shape X3 retired, so it no longer satisfies this check.
+  check("handle-inbound-email.ts: trusted-internal auth gate (CRON_SECRET, constant-time) OR an authenticated session — never an open door",
+    /secretsEqual\(params\.internalSecret, cronSecret\)/.test(handler) && /getAgentContext\(\)/.test(handler))
+  check("POSITIVE CONTROL: the plain `===` compare X3 retired does NOT satisfy the gate check",
+    !/secretsEqual\(params\.internalSecret, cronSecret\)/.test("params.internalSecret === cronSecret"))
 
   const classifier = stripped("lib/ai-isa/inbound-intent-classifier.ts")
   check("inbound-intent-classifier.ts: positive route calls the CANONICAL converters (never a second conversion path)",
@@ -1157,11 +1174,29 @@ async function testUnknownSenderRoutingFixture() {
     true)
 }
 
+/** Wave 159 Dec 23 (lane ID) — the contact-before-lead rule, DRIVEN through the pure verdict (no I/O). */
+async function testTierOrderDriven() {
+  console.log("\n[1b · THE VERDICT'S TIER ORDER — contact first, the lead only after 'nobody' (driven, pure)]")
+  const { judgeIdentityTiers } = await import("../lib/contact-pipeline/contact-capture")
+  const person = { email: "sam@guard-mail.test", phone: null }
+  const contact = { id: "c-sam", first_name: "Sam", last_name: "Lee", email: "sam@guard-mail.test" }
+  const lead = { id: "l-sam", first_name: "Sam", last_name: "Lee", email: "sam@guard-mail.test" }
+  const both = judgeIdentityTiers([{ type: "contact", rows: [contact] }, { type: "lead", rows: [lead] }], person)
+  const leadOnly = judgeIdentityTiers([{ type: "contact", rows: [] }, { type: "lead", rows: [lead] }], person)
+  const twoContacts = judgeIdentityTiers([{ type: "contact", rows: [contact, { ...contact, id: "c-sam-2" }] }, { type: "lead", rows: [lead] }], person)
+  const refused = judgeIdentityTiers([{ type: "contact", rows: null, refusal: "permission denied" }, { type: "lead", rows: [lead] }], person)
+  check("DRIVEN: a sender who is both a contact and a lead is the CONTACT (the lead path never runs for a contact)", both.kind === "match" && both.type === "contact" && both.id === "c-sam", JSON.stringify(both))
+  check("DRIVEN: a sender who is no contact but an open lead is the LEAD", leadOnly.kind === "match" && leadOnly.type === "lead" && leadOnly.id === "l-sam", JSON.stringify(leadOnly))
+  check("DRIVEN: two contacts on the key HOLD the identity — the lead is not asked (two contacts are not 'no contact')", twoContacts.kind === "held" && twoContacts.verdict === "ambiguous" && !JSON.stringify(twoContacts).includes("l-sam"), JSON.stringify(twoContacts))
+  check("DRIVEN: a refused contact read HOLDS (unresolved) — never 'no contact', the lead is not asked", refused.kind === "held" && refused.verdict === "unresolved", JSON.stringify(refused))
+}
+
 async function main() {
   console.log("══════════════════════════════════════════════════")
   console.log(" Lead-email conversion simulator")
   console.log("══════════════════════════════════════════════════")
   testSourceWiring()
+  await testTierOrderDriven()
   await testLive()
   testHubSpotSyncOutOnly()
   await testUnknownSenderIdentification()

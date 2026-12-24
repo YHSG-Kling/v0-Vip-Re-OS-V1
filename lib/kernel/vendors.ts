@@ -82,6 +82,8 @@ export interface KernelVendorResult<T = void> {
   success:  boolean
   data?:    T
   error?:   string
+  /** Lane SP: the record was written but a follow-on link was not (said, never silent). */
+  warning?: string
 }
 
 // loadVendorWorkspace output
@@ -167,6 +169,13 @@ export interface CreateVendorRecordInput {
   email?:       string
   website?:     string
   notes?:       string
+  /**
+   * Wave 159 Dec 22 (lane SP — owner: "a partner can become a vendor and part of the vendor marketplace and a user of the
+   * platform"). The PARTNER this vendor is promoted from (referral_partners.id, same tenant): the new vendor's id is written to
+   * that partner's vendor_id — the existing link column — so the partner and the bench row stay one person. Promotion is this
+   * existing door, never a side effect of a scan. Becoming a vendor never makes anyone a Contact.
+   */
+  fromPartnerId?: string | null
 }
 
 export interface UpdateVendorRecordInput {
@@ -323,10 +332,10 @@ export async function loadVendorWorkspace(
   ] = await Promise.all([
     supabase
       .from("vendors")
-      .select("id, name, email, phone, website, category, notes, rating, brokerage_id")
+      .select("id, name, email, phone, website, category, notes, brokerage_id")
       .or(`brokerage_id.eq.${brokerageId},brokerage_id.is.null`)
-      .order("rating", { ascending: false, nullsFirst: false })
-      .limit(limit),
+      .order("name")
+      .limit(1000),
     supabase
       .from("vendor_assignments")
       .select(`
@@ -344,7 +353,7 @@ export async function loadVendorWorkspace(
         id, vendor_id, transaction_id, listing_id, contact_id, brokerage_id,
         service_type, scheduled_date, cost, status, booked_by, completed_at,
         agent_rating, notes,
-        vendors ( id, name, category, rating ),
+        vendors ( id, name, category ),
         transactions ( id, property_address )
       `)
       .eq("brokerage_id", brokerageId)
@@ -353,16 +362,16 @@ export async function loadVendorWorkspace(
     // ONE vendor table since m355 — curation lives on these rows.
     supabase
       .from("vendors")
-      .select("id, name, category, phone, email, website, notes, rating, brokerage_id")
+      .select("id, name, category, phone, email, website, notes, brokerage_id")
       .eq("brokerage_id", brokerageId)
-      .order("rating", { ascending: false, nullsFirst: false }),
+      .order("name"),
     supabase
       .from("vendor_bookings")
       .select(`
         id, vendor_id, transaction_id, listing_id, brokerage_id,
         service_type, scheduled_date, cost, status, completed_at,
         agent_rating, notes,
-        vendors ( id, name, category, rating ),
+        vendors ( id, name, category ),
         transactions ( id, property_address )
       `)
       .eq("brokerage_id", brokerageId)
@@ -372,14 +381,19 @@ export async function loadVendorWorkspace(
       .limit(20),
   ])
 
+  // TOMBSTONE: these reads selected and ordered by vendors.rating. Survivor: withReviewRatings / withEmbeddedReviewRatings
+  // (lib/kernel/vendor-rating-governance.ts) — the star and the order come from the vendor_ratings review rollup, in memory.
+  const { withReviewRatings, withEmbeddedReviewRatings, byReviewRating } = await import("@/lib/kernel/vendor-rating-governance")
+  const rate = async (rows: any) => (await withReviewRatings(supabase, brokerageId, rows as Array<{ id: string }> | null)).sort(byReviewRating)
+
   return {
     success: true,
     data: {
-      vendors:        (vendorsRes.data ?? []) as VendorRow[],
+      vendors:        (await rate(vendorsRes.data)).slice(0, limit) as unknown as VendorRow[],
       assignments:    (assignmentsRes.data ?? []) as unknown as VendorAssignmentRow[],
-      recentBookings: (bookingsRes.data ?? []) as unknown as VendorBookingRow[],
-      directory:      (directoryRes.data ?? []) as VendorDirectoryRow[],
-      pendingRatings: (pendingRes.data ?? []) as unknown as VendorBookingRow[],
+      recentBookings: (await withEmbeddedReviewRatings(supabase, brokerageId, bookingsRes.data, "vendors")) as VendorBookingRow[],
+      directory:      (await rate(directoryRes.data)) as unknown as VendorDirectoryRow[],
+      pendingRatings: (await withEmbeddedReviewRatings(supabase, brokerageId, pendingRes.data, "vendors")) as VendorBookingRow[],
     },
   }
 }
@@ -395,21 +409,54 @@ export async function loadVendorWorkspace(
 
 export async function createVendorRecord(
   input: CreateVendorRecordInput
-): Promise<KernelVendorResult<{ vendorId: string }>> {
+): Promise<KernelVendorResult<{ vendorId: string; alreadyLinked?: boolean; linkOffer?: { vendorId: string; vendorName: string } }>> {
   const { brokerageId, agentUserId, name, category, phone, email, website, notes } = input
   if (!name.trim()) return { success: false, error: "Vendor name is required." }
 
   const supabase = createServiceClient()
 
-  // Rule: case-insensitive name dedup per brokerage
-  const { data: existing } = await supabase
+  // PROMOTED FROM A PARTNER — checked BEFORE anything is written (wave 159 Dec 22, lane SP2). The partner is read in THIS tenant:
+  // another tenant's (or a missing) partner is refused and NO vendor is created; a partner already linked to a vendor returns that
+  // vendor (alreadyLinked) and no second vendor is created. A refused read refuses (fail closed). TOMBSTONE: the door used to
+  // create the vendor first and only WARN when the link then matched nothing — a promotion of another tenant's partner, or a
+  // second promotion, still left a new vendors row behind.
+  if (input.fromPartnerId) {
+    const { data: partner, error: partnerErr } = await supabase
+      .from("referral_partners")
+      .select("id, vendor_id")
+      .eq("id", input.fromPartnerId)
+      .eq("brokerage_id", brokerageId)
+      .maybeSingle()
+    if (partnerErr) return { success: false, error: `The partner could not be read (${partnerErr.message}) — no vendor was created.` }
+    if (!partner) return { success: false, error: "That partner is not in your brokerage — no vendor was created." }
+    const linkedVendorId = (partner as { vendor_id?: string | null }).vendor_id ?? null
+    if (linkedVendorId) return { success: false, data: { vendorId: linkedVendorId, alreadyLinked: true }, error: "This partner is already a vendor — no second vendor was created." }
+  }
+
+  // Rule: case-insensitive name dedup per brokerage. FAIL CLOSED (lane SP2): a refused read — or two rows already sharing the
+  // name (maybeSingle's PGRST116) — refuses; "nobody checked" never reads as "no duplicate".
+  const { data: existing, error: existingErr } = await supabase
     .from("vendors")
     .select("id, name")
     .eq("brokerage_id", brokerageId)
     .ilike("name", name.trim())
     .maybeSingle()
 
+  if (existingErr) {
+    return { success: false, error: `The vendor directory could not be checked for "${name.trim()}" (${existingErr.message}) — nothing was created.` }
+  }
   if (existing) {
+    // LANE FX-C — A PARTNER WHOSE NAME MATCHES A VENDOR IS OFFERED THE LINK, NOT REFUSED. Promoting a partner whose name is already
+    // in the directory is most often the SAME business: nothing is created and nothing is linked here — the existing vendor is
+    // OFFERED (linkOffer) for staff to confirm through linkPartnerToVendor below. A hand-added vendor with a duplicate name is
+    // still refused as before.
+    if (input.fromPartnerId) {
+      return {
+        success: false,
+        data: { vendorId: existing.id, linkOffer: { vendorId: existing.id, vendorName: String(existing.name) } },
+        error: `A vendor named "${existing.name}" already exists in your directory — if it is this partner's business, link the partner to it. Nothing was created.`,
+      }
+    }
     return {
       success: false,
       error: `A vendor named "${existing.name}" already exists in your directory.`,
@@ -425,7 +472,7 @@ export async function createVendorRecord(
   if (category?.trim() && !resolvedCategory) {
     return {
       success: false,
-      error: `"${category.trim()}" is not a service type we recognise. Choose one of: ${VENDOR_CATEGORIES.map((c) => VENDOR_CATEGORY_LABELS[c]).join(", ")}.`,
+      error: `"${category.trim()}" is not a service type we recognize. Choose one of: ${VENDOR_CATEGORIES.map((c) => VENDOR_CATEGORY_LABELS[c]).join(", ")}.`,
     }
   }
 
@@ -447,16 +494,64 @@ export async function createVendorRecord(
     return { success: false, error: insertError?.message ?? "Failed to create vendor." }
   }
 
+  // PROMOTED FROM A PARTNER (lane SP): link the partner to this bench row through referral_partners.vendor_id — tenant-pinned,
+  // only onto an unlinked partner, and COUNTED (an UPDATE that matches nothing resolves like one that landed — CLAUDE.md §3).
+  let partnerLinkWarning: string | null = null
+  if (input.fromPartnerId) {
+    const { data: linked, error: linkErr } = await supabase
+      .from("referral_partners")
+      .update({ vendor_id: vendor.id, updated_at: new Date().toISOString() })
+      .eq("id", input.fromPartnerId)
+      .eq("brokerage_id", brokerageId)
+      .is("vendor_id", null)
+      .select("id")
+    if (linkErr) partnerLinkWarning = `The vendor was created, but linking it to the partner was refused: ${linkErr.message}`
+    else if ((linked ?? []).length !== 1) partnerLinkWarning = "The vendor was created, but the partner was not linked — it is not in your brokerage or is already linked to a vendor."
+    if (partnerLinkWarning) console.error(`[vendors] createVendorRecord partner link (${input.fromPartnerId}): ${partnerLinkWarning}`)
+  }
+
   await emitLifecycleEvent(supabase, {
     brokerageId,
     actorUserId:  agentUserId,
     entityType:   "vendor",
     entityId:     vendor.id,
     event:        KernelEvent.VENDOR_RECORD_CREATED,
-    metadata:     { name, category },
+    metadata:     { name, category, ...(input.fromPartnerId ? { from_partner_id: input.fromPartnerId, partner_linked: partnerLinkWarning === null } : {}) },
   })
 
-  return { success: true, data: { vendorId: vendor.id } }
+  return { success: true, data: { vendorId: vendor.id }, ...(partnerLinkWarning ? { warning: partnerLinkWarning } : {}) }
+}
+
+/**
+ * LINK A PARTNER TO AN EXISTING VENDOR (lane FX-C) — the staff-CONFIRMED half of the name-match offer above (and of the referral
+ * runner's suggestion). Tenant-pinned on BOTH rows: the vendor must be this brokerage's, the partner this brokerage's and not yet
+ * linked; the UPDATE is counted (an update that matches nothing resolves like one that landed — CLAUDE.md §3). Writes only
+ * referral_partners.vendor_id — no vendor is created or changed. The caller has already run the vendor RESPA gates against the
+ * vendor's category (app/actions/referrals/referral-actions.ts promotePartnerToVendor).
+ */
+export async function linkPartnerToVendor(input: { brokerageId: string; agentUserId: string; partnerId: string; vendorId: string }): Promise<KernelVendorResult<{ vendorId: string }>> {
+  const supabase = createServiceClient()
+  const { data: vendor, error: vendorErr } = await supabase.from("vendors").select("id, name, category").eq("id", input.vendorId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (vendorErr) return { success: false, error: `The vendor could not be read (${vendorErr.message}) — nothing was linked.` }
+  if (!vendor) return { success: false, error: "That vendor is not in your brokerage — nothing was linked." }
+  const { data: linked, error: linkErr } = await supabase
+    .from("referral_partners")
+    .update({ vendor_id: input.vendorId, updated_at: new Date().toISOString() })
+    .eq("id", input.partnerId)
+    .eq("brokerage_id", input.brokerageId)
+    .is("vendor_id", null)
+    .select("id")
+  if (linkErr) return { success: false, error: `The link was refused (${linkErr.message}) — nothing was linked.` }
+  if ((linked ?? []).length !== 1) return { success: false, error: "The partner was not linked — it is not in your brokerage, or it is already linked to a vendor." }
+  await emitLifecycleEvent(supabase, {
+    brokerageId: input.brokerageId,
+    actorUserId: input.agentUserId,
+    entityType: "vendor",
+    entityId: input.vendorId,
+    event: KernelEvent.VENDOR_RECORD_UPDATED,
+    metadata: { linked_partner_id: input.partnerId, how: "staff_confirmed_name_match" },
+  })
+  return { success: true, data: { vendorId: input.vendorId } }
 }
 
 // ─── COMMAND 3: updateVendorRecord ───────────────────────────────────────────
@@ -494,7 +589,7 @@ export async function updateVendorRecord(
     if (!resolved) {
       return {
         success: false,
-        error: `"${nextPatch.category}" is not a service type we recognise. Choose one of: ${VENDOR_CATEGORIES.map((c) => VENDOR_CATEGORY_LABELS[c]).join(", ")}.`,
+        error: `"${nextPatch.category}" is not a service type we recognize. Choose one of: ${VENDOR_CATEGORIES.map((c) => VENDOR_CATEGORY_LABELS[c]).join(", ")}.`,
       }
     }
     nextPatch.category = resolved
@@ -957,15 +1052,15 @@ export async function loadPartnerDirectory(
     // ONE vendor table since m355 — curation lives on these rows.
     supabase
       .from("vendors")
-      .select("id, name, category, phone, email, website, notes, rating, brokerage_id")
+      .select("id, name, category, phone, email, website, notes, brokerage_id")
       .eq("brokerage_id", brokerageId)
-      .order("rating", { ascending: false, nullsFirst: false }),
+      .order("name"),
     supabase
       .from("vendors")
-      .select("id, name, email, phone, website, category, notes, rating, brokerage_id")
+      .select("id, name, email, phone, website, category, notes, brokerage_id")
       .eq("brokerage_id", brokerageId)
-      .order("rating", { ascending: false, nullsFirst: false })
-      .limit(50),
+      .order("name")
+      .limit(1000),
     supabase
       .from("referral_partners")
       // No contact_name/contact_email/contact_phone/status columns: name→company_name,
@@ -975,11 +1070,15 @@ export async function loadPartnerDirectory(
       .order("partner_name"),
   ])
 
+  // TOMBSTONE: both vendors reads ordered by vendors.rating; survivor lib/kernel/vendor-rating-governance.ts withReviewRatings.
+  const { withReviewRatings, byReviewRating } = await import("@/lib/kernel/vendor-rating-governance")
+  const rate = async (rows: any) => (await withReviewRatings(supabase, brokerageId, rows as Array<{ id: string }> | null)).sort(byReviewRating)
+
   return {
     success: true,
     data: {
-      directory:        (directoryRes.data ?? []) as VendorDirectoryRow[],
-      preferredVendors: (preferredRes.data ?? []) as VendorRow[],
+      directory:        (await rate(directoryRes.data)) as unknown as VendorDirectoryRow[],
+      preferredVendors: (await rate(preferredRes.data)).slice(0, 50) as unknown as VendorRow[],
       referralPartners: (referralRes.data ?? []) as ReferralPartnerRow[],
     },
   }

@@ -153,7 +153,7 @@ async function main() {
   const lk = stripped("app/actions/listings-kernel.ts")
   check("intake AND launch call ensureListingSlug with the session's brokerage", (lk.match(/ensureListingSlug\((createServiceClient\(\)|svc), \{ listingId: (newListingId|params\.listingId), brokerageId: ctx\.brokerageId \}\)/g) ?? []).length === 2)
   check("the geo tick runs the listing-page sweep and reports it", /ensureMissingListingSlugs\(svc, 100\)/.test(stripped("app/api/cron/geo-reel-autopublish/route.ts")))
-  check("app/listing/[slug] resolves the page by listings.slug (getListingBySlug)", /getListingBySlug\(slug\)/.test(stripped("app/listing/[slug]/page.tsx")) && /\.eq\("slug", slug\)/.test(stripped("app/actions/listing-landing.ts")))
+  check("app/listing/[slug] resolves the page by listings.slug (resolvePublicListing)", /resolvePublicListing\(createServiceClient\(\)/.test(stripped("app/listing/[slug]/page.tsx")) && /\["slug", "mls_number"\]/.test(stripped("lib/listings/listing-slug.ts")))
 
   console.log("\n[4 · phone purchase/port → business registration → test feature]")
   check("isTollFreeNumber: 8xx is toll-free (E.164 or 11 digits), a local number is not, garbage is not", isTollFreeNumber("+18005551212") && isTollFreeNumber("18885551212") && isTollFreeNumber("+18335551212") && !isTollFreeNumber("+15125551212") && !isTollFreeNumber("") && !isTollFreeNumber("800555"))

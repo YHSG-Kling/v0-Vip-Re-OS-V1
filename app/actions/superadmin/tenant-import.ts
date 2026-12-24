@@ -12,6 +12,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { gateStaffAction, auditStaffAction } from "@/lib/platform/staff-action-gate"
+import { requireTenantSupportGrant } from "@/lib/auth/platform-guard"
 import { importContacts, importListings, type ImportDedupeMode, type TenantImportResult } from "@/lib/platform/tenant-import"
 import { revalidatePath } from "next/cache"
 
@@ -45,6 +46,8 @@ export async function importTenantContactsAction(params: {
   dedupe: ImportDedupeMode
   /** Optional agents.id to anchor rows to; defaults to the tenant's owner agent. */
   agentId?: string | null
+  /** The support view's recorded grant (QZ06): an import is a write under the case, with step-up. */
+  grantId: string
 }): Promise<TenantImportActionResult> {
   const fail = (error: string): TenantImportActionResult =>
     ({ ok: false, error, inserted: 0, skippedDuplicates: 0, errors: [], totalDataRows: 0 })
@@ -52,6 +55,8 @@ export async function importTenantContactsAction(params: {
   const auth = await gate()
   if (!auth.ok) return fail(auth.error)
   if (!params.brokerageId) return fail("Target brokerage required")
+  const access = await requireTenantSupportGrant(auth, { brokerageId: params.brokerageId, grantId: params.grantId, door: "import.contacts", write: true })
+  if (!access.ok) return fail(access.error)
   if (!params.csvText?.trim()) return fail("CSV text required")
   if (params.csvText.length > MAX_CSV_BYTES) return fail("CSV too large (5MB max) — split the file")
   if (params.dedupe !== "email_phone" && params.dedupe !== "none") return fail("Invalid dedupe mode")
@@ -87,6 +92,7 @@ export async function importTenantListingsAction(params: {
   brokerageId: string
   csvText: string
   agentId?: string | null
+  grantId: string
 }): Promise<TenantImportActionResult> {
   const fail = (error: string): TenantImportActionResult =>
     ({ ok: false, error, inserted: 0, skippedDuplicates: 0, errors: [], totalDataRows: 0 })
@@ -94,6 +100,8 @@ export async function importTenantListingsAction(params: {
   const auth = await gate()
   if (!auth.ok) return fail(auth.error)
   if (!params.brokerageId) return fail("Target brokerage required")
+  const access = await requireTenantSupportGrant(auth, { brokerageId: params.brokerageId, grantId: params.grantId, door: "import.listings", write: true })
+  if (!access.ok) return fail(access.error)
   if (!params.csvText?.trim()) return fail("CSV text required")
   if (params.csvText.length > MAX_CSV_BYTES) return fail("CSV too large (5MB max) — split the file")
 

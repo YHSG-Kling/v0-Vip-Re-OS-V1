@@ -286,11 +286,14 @@ export const WEBHOOK_CONTRACT: WebhookContractEntry[] = [
     routeFile: "app/api/voice/twilio/whisper/route.ts",
     scheme: "query-token",
     verificationHeaders: ["token"],
-    secretEnv: ["RELAY_SHARED_SECRET", "CRON_SECRET"],
-    implementedIn: ["lib/voice/warm-transfer.ts"],
-    consoleField: "Not console-pasted — the whisper/join/fallback URLs lib/voice/warm-transfer.ts authors at bridge start (?token=…)",
+    // Wave 159 (159E1, review R-07): a PER-CALL token (signWarmTransferToken → lib/security/secret-crypto.ts signPurposeToken),
+    // bound to the tenant, the caller's call, its conference, its ledger row and the number the agent leg rings; single-purpose,
+    // ten minutes. It replaced RELAY_SHARED_SECRET ?? CRON_SECRET, a platform-wide secret that sat in a tenant's Twilio log.
+    secretEnv: ["SECRETS_ENCRYPTION_KEY"],
+    implementedIn: ["lib/voice/warm-transfer.ts", "lib/security/secret-crypto.ts"],
+    consoleField: "Not console-pasted — the whisper/join/fallback URLs lib/voice/warm-transfer.ts authors at bridge start (?token=<per-call signed token>)",
     failureVisibility: "the caller hears the honest call-back fallback and the agent a missed-bridge notification",
-    notes: "404-silent on a missing/wrong token by design (the URL is ours; nothing else may drive it).",
+    notes: "404-silent on a missing, forged, expired, wrong-purpose or wrong-number token by design (the URL is ours; nothing else may drive it). No signing key → no bridge (fail closed), never a shared secret.",
   },
   // Wave 139 (lane 139G, readiness R-4): the click-to-call whisper bridge was the one
   // Twilio-called route with no row (it lives under /api/twiml, outside the derived
@@ -301,12 +304,15 @@ export const WEBHOOK_CONTRACT: WebhookContractEntry[] = [
     path: "/api/twiml/whisper-bridge",
     routeFile: "app/api/twiml/whisper-bridge/route.ts",
     scheme: "twilio-url-hmac-sha1",
-    verificationHeaders: ["x-twilio-signature"],
-    secretEnv: ["TWILIO_AUTH_TOKEN"],
-    implementedIn: ["lib/voice/twilio-voice.ts"],
-    consoleField: "Not console-pasted — the Url placeCall (lib/providers/messaging/index.ts) passes when app/actions/voice-call-bridge.ts dials the agent",
+    verificationHeaders: ["x-twilio-signature", "token"],
+    // Wave 159 (159E1, bridge-call P0): the leg is placed on the TENANT's own connection (lib/voice/twilio-tenancy.ts — its
+    // subaccount or bring-your-own token, the master token only on the documented legacy tier), so the signature is checked with
+    // that tenant's token; the answer step also requires the per-call signed token (lib/voice/whisper-bridge-status.ts).
+    secretEnv: ["TWILIO_AUTH_TOKEN", "SECRETS_ENCRYPTION_KEY"],
+    implementedIn: ["lib/voice/twilio-voice.ts", "lib/voice/twilio-tenancy.ts", "lib/voice/whisper-bridge-status.ts", "lib/security/secret-crypto.ts"],
+    consoleField: "Not console-pasted — the Url and StatusCallback lib/voice/twilio-outbound.ts placeWhisperBridgeCall passes when it rings the agent (?step=answer&token=… / ?step=status&b=…)",
     failureVisibility: "voice_calls stays 'initiated' and call_whisper_logs.agent_heard unstamped for the bridged call",
-    notes: "Platform TWILIO_AUTH_TOKEN (placeCall dials from the platform account). Unset token, missing or wrong signature → 401 (fail closed).",
+    notes: "Tenant Twilio auth token (the call's own account). No tenant connection, missing or wrong signature, or a missing / forged / expired answer token → 401 (fail closed); the consumer's number is never read from the URL.",
   },
   {
     provider: "twilio",
@@ -330,6 +336,22 @@ export const WEBHOOK_CONTRACT: WebhookContractEntry[] = [
     secretEnv: ["TWILIO_STATUS_WEBHOOK_SECRET"],
     consoleField: "Twilio Console → Messaging Service / message StatusCallback URL (append ?secret=…)",
     failureVisibility: "delivery statuses land on the message ledger this route writes",
+  },
+  // Wave 159 · round QZ · lane TW — Twilio CONNECT (an agent's, a team's or a brokerage's own Twilio account). Twilio calls the
+  // Connect App's Deauthorize Callback URL server-to-server (GET or POST, AccountSid + ConnectAppSid) when a person removes the
+  // app; the request is signed X-Twilio-Signature with the PLATFORM token (the platform owns the Connect App). Unsigned, wrongly
+  // signed, or naming another Connect App → 403, nothing changes.
+  {
+    provider: "twilio",
+    eventKind: "connect-deauthorize",
+    path: "/api/webhooks/twilio-connect-deauthorize",
+    routeFile: "app/api/webhooks/twilio-connect-deauthorize/route.ts",
+    scheme: "twilio-url-hmac-sha1",
+    verificationHeaders: ["x-twilio-signature"],
+    secretEnv: ["TWILIO_AUTH_TOKEN", "TWILIO_CONNECT_APP_SID"],
+    implementedIn: ["lib/voice/twilio-voice.ts", "lib/voice/twilio-tenancy.ts"],
+    consoleField: "Twilio Console → Account → Connect apps → the platform's Connect App → Deauthorize Callback URL",
+    failureVisibility: "the connection row turns is_active=false with config.revoked_at; the Telephone card shows Disconnected; a refused write answers 500 so Twilio retries",
   },
 
   // ── Email engagement / suppression ─────────────────────────────────────────

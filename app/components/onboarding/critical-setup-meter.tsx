@@ -15,6 +15,9 @@
  * that only hides its ROW. The category math and overall % come from the
  * server-composed readiness and are NEVER recomputed around dismissals, so a
  * dismissed-but-unconfigured item still counts against the meter.
+ *
+ * Wave 159 round QZ (lane FA — the reviewer read "5 of 15critical"): every count-and-words line is ONE template string, so no
+ * line break or element boundary can swallow a space; every link names where it goes (the item's settingLabel).
  */
 
 import { useEffect, useState } from "react"
@@ -24,9 +27,14 @@ import type { CriticalSetupReadiness, CriticalCategory } from "@/lib/onboarding/
 const DISMISS_KEY = "critical-setup-dismissed:v1"
 
 const CATEGORY_LABELS: Record<CriticalCategory, string> = {
-  territory: "Territory", routing: "Lead routing", voice: "Brand & voice",
-  connections: "Connections", egress: "Autonomy & egress", seats: "Seats & team",
-  billing: "Billing", profile: "Profile & inventory",
+  territory: "Where to find leads", routing: "Who gets leads", voice: "Brand and voice",
+  connections: "Connections", egress: "What the AI may send", seats: "People",
+  billing: "Billing", profile: "Profile and listings",
+}
+
+/** PURE — the meter's count line, one string ("5 of 15 setup steps done"). */
+function setupCountLine(done: number, total: number): string {
+  return `${done} of ${total} setup ${total === 1 ? "step" : "steps"} done`
 }
 
 function loadDismissed(): Set<string> {
@@ -45,10 +53,15 @@ export function CriticalSetupMeter({
   readiness,
   variant = "full",
   heading,
+  foldSteps = false,
 }: {
   readiness: CriticalSetupReadiness
   variant?: "full" | "compact"
   heading?: string
+  /** The open steps sit behind "Show the N open setup steps", the progress tiles stay in view (wave 159 round QZ, lane FR-A —
+   *  the review: on the Command Center ten setup rows sat between the hero and the decisions; at 390 the first decision card
+   *  started about 2,500 px down). */
+  foldSteps?: boolean
 }) {
   const [dismissed, setDismissed] = useState<Set<string>>(new Set())
   useEffect(() => { setDismissed(loadDismissed()) }, [])
@@ -60,7 +73,7 @@ export function CriticalSetupMeter({
     return (
       <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 text-sm text-emerald-800">
         <span className="font-semibold">Setup complete</span>
-        <span> — all {readiness.totalItems} critical items are configured. Every engine has what it needs.</span>
+        <span>{` — all ${readiness.totalItems} setup ${readiness.totalItems === 1 ? "step is" : "steps are"} done.`}</span>
       </div>
     )
   }
@@ -82,8 +95,8 @@ export function CriticalSetupMeter({
       <div className="rounded-lg border bg-card p-3 text-sm" data-testid="critical-setup-meter-compact">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <span className="font-semibold">Critical setup — {readiness.overallPct}%</span>
-            <span className="text-muted-foreground"> · {readiness.configuredItems}/{readiness.totalItems} configured</span>
+            <span className="font-semibold">{`Setup — ${readiness.overallPct}%`}</span>
+            <span className="text-muted-foreground">{` · ${setupCountLine(readiness.configuredItems, readiness.totalItems)}`}</span>
             {next && (
               <p className="mt-1 truncate text-muted-foreground" title={next.why}>
                 Next: {next.title} — {next.why}
@@ -95,7 +108,7 @@ export function CriticalSetupMeter({
               href={next.settingHref}
               className="shrink-0 rounded-md border px-2 py-1 text-xs font-medium hover:bg-accent"
             >
-              Set up
+              {next.settingLabel ?? "Set up"}
             </Link>
           )}
         </div>
@@ -111,9 +124,8 @@ export function CriticalSetupMeter({
       <div className="flex items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold">{heading ?? "Finish your setup"}</h3>
-          <p className="text-xs text-muted-foreground">
-            {readiness.configuredItems} of {readiness.totalItems} critical items configured — each gap below names
-            exactly what stays dead until it&apos;s done.
+          <p className="text-xs text-muted-foreground" data-setup-count>
+            {`${setupCountLine(readiness.configuredItems, readiness.totalItems)} — each step below says what does not work until it is done.`}
           </p>
         </div>
         <span className="text-lg font-semibold tabular-nums">{readiness.overallPct}%</span>
@@ -125,7 +137,7 @@ export function CriticalSetupMeter({
           <div key={c.category} className="rounded-md border p-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium">{CATEGORY_LABELS[c.category]}</span>
-              <span className="tabular-nums text-muted-foreground">{c.done}/{c.total}</span>
+              <span className="tabular-nums text-muted-foreground">{`${c.done} of ${c.total}`}</span>
             </div>
             <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
               <div
@@ -138,39 +150,22 @@ export function CriticalSetupMeter({
       </div>
 
       {/* gap rows with the honest why-lines */}
-      {visibleGaps.length > 0 && (
-        <ul className="mt-3 space-y-2">
-          {visibleGaps.map((g) => (
-            <li key={g.key} className="flex items-start justify-between gap-3 rounded-md border border-amber-200/60 bg-amber-50/40 p-2 dark:border-amber-900/40 dark:bg-amber-950/20">
-              <div className="min-w-0">
-                <p className="text-sm font-medium">{g.title}</p>
-                <p className="text-xs text-muted-foreground">{g.why}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <Link href={g.settingHref} className="rounded-md border px-2 py-1 text-xs font-medium hover:bg-accent">
-                  Set up
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => dismiss(g.key)}
-                  className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent"
-                  title="Hide this row (it still counts against the meter until configured)"
-                  aria-label={`Dismiss ${g.title}`}
-                >
-                  ×
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+      {visibleGaps.length > 0 && foldSteps ? (
+        <details className="mt-3" data-setup-steps-folded="">
+          <summary className="inline-flex min-h-touch cursor-pointer items-center text-sm font-medium text-primary underline underline-offset-4">
+            {`Show the ${visibleGaps.length} open setup ${visibleGaps.length === 1 ? "step" : "steps"}`}
+          </summary>
+          <SetupGapRows gaps={visibleGaps} onDismiss={dismiss} />
+        </details>
+      ) : visibleGaps.length > 0 && (
+        <SetupGapRows gaps={visibleGaps} onDismiss={dismiss} />
       )}
       {hiddenCount > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
-          {hiddenCount} dismissed item{hiddenCount === 1 ? "" : "s"} still count{hiddenCount === 1 ? "s" : ""} against
-          the meter until configured.{" "}
+          {`${hiddenCount} hidden ${hiddenCount === 1 ? "step still counts" : "steps still count"} until ${hiddenCount === 1 ? "it is" : "they are"} done. `}
           <button
             type="button"
-            className="underline"
+            className="inline-flex min-h-touch items-center underline"
             onClick={() => { setDismissed(new Set()); saveDismissed(new Set()) }}
           >
             Show all
@@ -178,5 +173,38 @@ export function CriticalSetupMeter({
         </p>
       )}
     </div>
+  )
+}
+
+/** The open setup steps, each with its why-line, its door and a dismiss — one rendering, folded or not. */
+function SetupGapRows({ gaps, onDismiss }: {
+  gaps: ReadonlyArray<{ key: string; title: string; why: string; settingHref: string; settingLabel?: string | null }>
+  onDismiss: (key: string) => void
+}) {
+  return (
+    <ul className="mt-3 space-y-2">
+      {gaps.map((g) => (
+        <li key={g.key} className="flex flex-col gap-2 rounded-md border border-amber-200/60 bg-amber-50/40 p-2 dark:border-amber-900/40 dark:bg-amber-950/20 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">{g.title}</p>
+            <p className="text-xs text-muted-foreground">{g.why}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <Link href={g.settingHref} className="inline-flex min-h-touch items-center rounded-md border px-3 text-xs font-medium hover:bg-accent">
+              {g.settingLabel ?? "Set up"}
+            </Link>
+            <button
+              type="button"
+              onClick={() => onDismiss(g.key)}
+              className="inline-flex min-h-touch min-w-touch items-center justify-center rounded-md text-base text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              title="Hide this row (it still counts against the meter until configured)"
+              aria-label={`Dismiss ${g.title}`}
+            >
+              ×
+            </button>
+          </div>
+        </li>
+      ))}
+    </ul>
   )
 }

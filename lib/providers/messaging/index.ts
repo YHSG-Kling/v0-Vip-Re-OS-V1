@@ -67,6 +67,10 @@ async function recordProviderLog(row: {
 // ─── TWILIO SMS ────────────────────────────────────────────────────────────────
 
 export interface SendSMSParams {
+  /** WHOSE LINE this text is sent from (lane TR2): the seat (users.id) and team the send is attributed to. Kept apart from
+   *  initiatedBy, which is who PRESSED SEND (the TCPA log). Absent → initiatedBy, as before. */
+  senderUserId?: string | null
+  senderTeamId?: string | null
   to: string
   message: string
   contactId?: string
@@ -80,6 +84,9 @@ export interface SendSMSParams {
   humanApproved?: boolean
   /** Bypass EWC (still enforces DNC + quiet hours + opt-out + RND staleness) */
   transactional?: boolean
+  /** Wave 159 (159E1, G159-14 follow-up): the send's stated purpose, forwarded to the ONE gate — 'campaign' is promotional, and
+   *  then the consent must cover a marketing purpose on top of the evidence every non-transactional text needs. */
+  channelPurpose?: string | null
   /** Caller can opt out of the gate ONLY for system-internal flows where TCPA
    *  doesn't apply (e.g. carrier-to-carrier 2FA via SendGrid email-to-SMS).
    *  Logged + flagged for audit when used. */
@@ -95,6 +102,8 @@ export interface SendSMSResult {
   blocked?: boolean
   blockReason?: string
   complianceLogId?: string
+  /** The tenant sender decision refused (no line / no account / inactive seat …): its reason. */
+  senderRefused?: string
 }
 
 export async function sendSMS(params: SendSMSParams): Promise<SendSMSResult> {
@@ -110,6 +119,7 @@ export async function sendSMS(params: SendSMSParams): Promise<SendSMSResult> {
       systemSource:  params.systemSource ?? null,
       humanApproved: params.humanApproved === true,
       transactional: params.transactional ?? false,
+      channelPurpose: params.channelPurpose ?? null,
     })
     if (!gate.allowed) {
       return {
@@ -128,10 +138,13 @@ export async function sendSMS(params: SendSMSParams): Promise<SendSMSResult> {
   try {
     resolved = await resolveSMSProviderForActor({
       brokerageId: params.brokerageId ?? null,
-      userId:      params.initiatedBy ?? null,
+      userId:      params.senderUserId !== undefined ? params.senderUserId : params.initiatedBy ?? null,
+      teamId:      params.senderTeamId ?? null,
+      // Lane TR: only a listed platform source (resolve-sms-provider.ts PLATFORM_SMS_SOURCES) may leave from the platform's number.
+      systemSource: params.systemSource ?? null,
     })
   } catch (err: any) {
-    return { success: false, error: err?.message ?? "No SMS provider configured" }
+    return { success: false, error: err?.message ?? "No SMS provider configured", senderRefused: err?.name === "TenantSmsSenderRefused" ? err.reason : undefined }
   }
 
   const adapter = SMS_ADAPTERS[resolved.providerName]

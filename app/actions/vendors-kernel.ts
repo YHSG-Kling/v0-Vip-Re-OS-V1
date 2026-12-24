@@ -6,8 +6,8 @@
 // These are thin wrappers — all business logic lives in lib/kernel/vendors.ts.
 // No direct DB calls here. Every mutation goes through the kernel.
 
-import { getAgentContext } from "@/lib/identity"
 import { redirect } from "next/navigation"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   createVendorRecord,
   updateVendorRecord,
@@ -27,7 +27,7 @@ import {
 
 async function resolveActor(): Promise<{ userId: string; brokerageId: string }> {
   // Kernel OS: getAgentContext — canonical identity, fully typed, never raw auth
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) redirect("/login")
   if (!ctx.brokerageId) redirect("/dashboard/onboarding")
   // After redirect guards, TypeScript knows brokerageId is non-null

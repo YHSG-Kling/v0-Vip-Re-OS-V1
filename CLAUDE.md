@@ -253,3 +253,10 @@ chain runs WITH the database credentials — 301 of its 1,028 steps read them (c
 them and 6 only set a stub) — so its halves wait for the live flows and run one at a time (`max-parallel: 1`): one live
 database, never two jobs in it at once. No job in any workflow may run `npm run guard` whole; `test:guard-chain-shards`
 reads every workflow file and fails if one does.
+
+The jobs that run a chain half check out FULL history (`fetch-depth: 0`, measured 2026-12-01). `test:wave157-l` judges the
+owner sheet's CODE GREEN row against git: it diffs the commit the row certifies against the tree. That row is written in a
+later, sheet-only commit, so a depth-1 checkout of that commit does not hold the certified one, the rule cannot check it and
+refuses, and the half goes red on a row that is true (in a depth-1 clone: 93 passed, 2 failed; with history: 95 passed). It
+passes locally either way, because a working clone has the history — a green local chain says nothing about this.
+`test:guard-chain-shards` fails if a half checks out shallow.

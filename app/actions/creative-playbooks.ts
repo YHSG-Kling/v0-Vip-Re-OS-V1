@@ -21,6 +21,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getPlaybook, type PlaybookStep } from "@/lib/marketing/creative-playbooks"
 import { revalidatePath } from "next/cache"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ─── listCreativePlaybooks — DELETED (orphan burn-down lane C) ────────────────
 //
@@ -112,7 +113,7 @@ export async function installCreativePlaybook(
    *  listing's address it is captured for. Tenant is the SESSION's, never here. */
   opts: { estimateSource?: string | null; listingId?: string | null } = {},
 ): Promise<InstallPlaybookResult> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
   const playbook = getPlaybook(playbookKey)
   if (!playbook) return { success: false, error: "unknown_playbook" }
@@ -620,6 +621,9 @@ async function createPlaybookVideo(args: {
       // it when this clip is composited into a composition.
       input_props: { screenshotUrls: args.screenshotUrls ?? [] },
     },
+    // updated_at moves with provider_metadata (wave 159 round QZ, fix lane FP3 — FP1 note 3): the Video Studio's cut save and
+    // every other compare-and-set on ai_video_projects.updated_at (lib/video/video-staging.ts saveVideoStudioCut) see this write.
+    updated_at: new Date().toISOString(),
   }).eq("id", (project as any).id)
   if (linkErr) { notes.push(`${args.videoStep.label}: render submitted but the D-ID job could not be linked (${linkErr.message}) — it will not be collected.`); return null }
 

@@ -15,7 +15,7 @@ import { resolveAgenticCaller } from "@/lib/agentic-os/agent-credentials"
 import { recordInvocation } from "@/lib/agentic-os/invocation-log"
 
 const PROTOCOL_VERSION = "2025-06-18"
-const SERVER_INFO = { name: "vip-re-os-agentic", version: "1.0.0" }
+const SERVER_INFO = { name: "agentic-os", version: "1.0.0" } // 159I (OC-27): informational (MCP Implementation.name) — no retired product name
 
 function rpcResult(id: unknown, result: unknown) {
   return NextResponse.json({ jsonrpc: "2.0", id, result })
@@ -51,6 +51,7 @@ const READ_EXECUTORS: Record<string, (args: any, ctx: { brokerageId: string }) =
   lead_skip_trace: async (args) => {
     const { skipTraceWithPeopleData } = await import("@/lib/external/peopledata-client")
     return skipTraceWithPeopleData({
+      capability: "owner_contact", // wave 157 (157K, D04): a skip trace — redundant (Versium)
       name: args.name != null ? String(args.name) : undefined,
       phone: args.phone != null ? String(args.phone) : undefined,
       email: args.email != null ? String(args.email) : undefined,

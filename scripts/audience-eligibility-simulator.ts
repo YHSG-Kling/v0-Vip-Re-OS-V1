@@ -22,7 +22,10 @@ check("clean contact (email reachable) → ELIGIBLE",
 check("WITHDRAWN relationship → excluded (hard block)",
   isAudienceUploadEligible({ nurture_status: "withdrawn", tcpa_consent: true }) === false)
 check("email opted out BUT sms-consented → still eligible (reachable via sms)",
-  isAudienceUploadEligible({ email_opt_out: true, tcpa_consent: true }) === true)
+  // Wave 159 (159E1, owner addendum §J): sms-consented means the flag AND the evidence-backed answer — the flag alone is no consent.
+  isAudienceUploadEligible({ email_opt_out: true, tcpa_consent: true, phone_consent_evidence: { sms: true, voice: true } }) === true)
+check("email opted out AND only the tcpa_consent flag (no consent record) → excluded (the flag alone is no lawful channel)",
+  isAudienceUploadEligible({ email_opt_out: true, tcpa_consent: true }) === false)
 check("email opted out AND no sms consent → excluded (no lawful marketing channel)",
   isAudienceUploadEligible({ email_opt_out: true, tcpa_consent: false }) === false)
 check("email unsubscribed AND sms opted out (tcpa true) → excluded (both channels revoked)",

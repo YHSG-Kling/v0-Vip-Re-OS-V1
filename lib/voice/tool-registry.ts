@@ -67,6 +67,15 @@ export interface VoiceTool {
   is_nar_regulated: boolean
   /** Human-readable summary for ops / docs. */
   description: string
+  /**
+   * WAVE 159 (lane 159A3, review R-11 — owner rule: a model never performs a legal or money act on its own). Marks the
+   * DEAL-DECISION group: an accept / counter / reject / withdraw of a purchase offer. Every member is held at the tool boundary
+   * (app/api/agent-assistant/tool-call/route.ts governSpokenConfirm) — the first call resolves the exact offer and reads it back;
+   * only a second call carrying that hold's own token, same session and seat, inside the window, goes on — and what it does is
+   * RECORD the speaker's decision (lib/voice/deal-decision.ts). The binding transition stays on its human click. The group is
+   * read per call (isDealDecisionTool), never restated as a list of names.
+   */
+  deal_decision?: true
 }
 
 /**
@@ -194,7 +203,7 @@ export const voiceTools: Record<string, VoiceTool> = {
     is_outbound: false,
     is_telco_initiating: false,
     is_nar_regulated: true,
-    description: "Fill a single field on a staged offer or listing packet. Pass value='default' to apply the field's suggested_default (e.g. closingDate='+45d', commissionPercentage=2.5). Only the contact's assigned agent (or broker/admin) can edit; refuses once the packet is pending_signature or beyond.",
+    description: "Fill a single field on a staged offer or listing packet. Pass value='default' to apply the field's suggested_default (e.g. closingDate='+45d'; commission fields have no default — the agent states them). Only the contact's assigned agent (or broker/admin) can edit; refuses once the packet is pending_signature or beyond.",
   },
   dispatch_transaction_packet: {
     name: "dispatch_transaction_packet",
@@ -216,64 +225,61 @@ export const voiceTools: Record<string, VoiceTool> = {
     is_nar_regulated: true,
     description: "Stage a listing-agreement packet from voice intake. Voice → conversation → intake → forms → email agent with review link.",
   },
+  // ── THE DEAL-DECISION GROUP (deal_decision: true) — accept / reject / counter / withdraw of a purchase offer.
+  //    WAVE 159 (lane 159A3, review R-11): each used to run its kernel transition on ONE model tool call, picking the offer by
+  //    a fuzzy name/address match. Now: the tool boundary HOLDS every member (governSpokenConfirm); the first call resolves the
+  //    exact offer and reads it back; a second call with that hold's token RECORDS the speaker's decision
+  //    (lib/voice/deal-decision.ts). The binding transition — which marks a deal under contract and notifies the parties
+  //    (accept), or copies the other side's agent (counter, reject), or fans out to the clients' portals (withdraw) — runs only
+  //    on its human click. The guard behind each: tenant + reach over the offer's agent + inbound-only + not-a-counter + open.
   accept_offer: {
     name: "accept_offer",
     category: "stage",
     authority: "agent",
-    gates: ["service_role"],  // Backend validates brokerage_id + agent scope manually
-                              // (lib/voice/deal-decision.ts mirrors the approvals-queue
-                              // loadInboundOfferForDecision guard). The transition itself is
-                              // the canonical acceptOfferConditionally — the System-7.1B
-                              // compliance gate is ABSOLUTE inside the kernel command and
-                              // records an explicit HOLD when compliance hasn't passed.
+    gates: ["service_role"],  // Backend validates brokerage_id + reach over the offer's agent (lib/voice/deal-decision.ts
+                              // mirrors the approvals-queue loadInboundOfferForDecision guard). It RECORDS the decision;
+                              // the canonical acceptOfferConditionally runs only on the compliance-bridge click.
     is_outbound: false,
     is_telco_initiating: false,
     is_nar_regulated: true,
-    description: "Accept an inbound offer on one of our listings by voice — the SAME kernel transition as the compliance-bridge click (acceptOfferConditionally): compliance gate absolute, transaction created through the canonical bridge, competing-winner flags handled by the kernel. Guarded by the approvals-queue rule set (tenant + agent scope + inbound-only + not-a-counter + still-open).",
+    deal_decision: true,
+    description: "Record the speaker's decision to accept an inbound offer on one of our listings. The first call reads the exact offer back (buyer, property, price) and returns a confirm_token; call again with that confirm_token after the speaker says confirm. Nothing about the offer changes by voice: the acceptance itself is the Accept click on the offer, which runs the compliance gate, opens the deal and notifies the parties.",
   },
-  // ── Round 36 — the rest of the deal-decision family. Each rides the SAME
-  //    kernel transition the click path calls (lib/kernel/offers.ts reject/
-  //    counter/withdraw via the client-param overload) behind the SAME mirrored
-  //    guard as accept_offer (lib/voice/deal-decision.ts). ──
   reject_offer: {
     name: "reject_offer",
     category: "stage",
     authority: "agent",
-    gates: ["service_role"],  // Backend mirrors the approvals-queue decision guard
-                              // (tenant + agent scope + inbound-only + not-a-counter +
-                              // still-open) then runs kernel rejectOffer with the
-                              // injected service client — same OFFER_OS_REJECTED event,
-                              // spoken reason in offers.notes like the cascade lane.
+    gates: ["service_role"],  // Same mirrored guard as accept_offer; RECORDS the decision — kernel rejectOffer (which copies the
+                              // other side's agent) runs only on the offer-workspace / approvals-queue click.
     is_outbound: false,
     is_telco_initiating: false,
     is_nar_regulated: true,
-    description: "Reject an inbound offer on one of our listings by voice — SAME kernel transition as the offer-workspace click and the approvals-queue 'of:' reject cascade (lib/kernel/offers.rejectOffer). Optional spoken reason lands in offers.notes. Guarded by the approvals-queue rule set.",
+    deal_decision: true,
+    description: "Record the speaker's decision to reject an inbound offer (optional spoken reason). The first call reads the exact offer back and returns a confirm_token; call again with it after the speaker confirms. The rejection itself is the Reject click on the offer.",
   },
   counter_offer: {
     name: "counter_offer",
     category: "stage",
     authority: "agent",
-    gates: ["service_role"],  // Same mirrored guard as reject_offer; the backend REQUIRES
-                              // an explicit spoken price (never invents terms) then runs
-                              // kernel issueCounterOffer — same counter row (parent_offer_id
-                              // + round), same OFFER_OS_COUNTERED event as the slide-over.
+    gates: ["service_role"],  // Same mirrored guard as reject_offer; an explicit spoken price is REQUIRED (never invents terms).
+                              // RECORDS the decision and its terms — kernel issueCounterOffer runs only on the slide-over click.
     is_outbound: false,
     is_telco_initiating: false,
     is_nar_regulated: true,
-    description: "Counter an inbound offer by voice at an explicit price — SAME kernel transition as the seller counter slide-over and the approvals-queue cascadeCounterOffer lane (lib/kernel/offers.issueCounterOffer). Refuses without a price. Guarded by the approvals-queue rule set.",
+    deal_decision: true,
+    description: "Record the speaker's decision to counter an inbound offer at an explicit price. The first call reads back the exact offer and the counter terms and returns a confirm_token; call again with it after the speaker confirms — a changed price needs a new read-back. The counter itself is sent from the offer's Counter click.",
   },
   withdraw_offer: {
     name: "withdraw_offer",
     category: "stage",
     authority: "agent",
-    gates: ["service_role"],  // Backend guard: tenant + agent self-scope (broker/team_lead
-                              // override) + still-open status — equivalent-or-stricter than
-                              // the click path (session RLS, no extra role rule) — then runs
-                              // kernel withdrawOffer with the injected service client.
+    gates: ["service_role"],  // Backend guard: tenant + reach over the offer's agent + still-open status. RECORDS the decision —
+                              // kernel withdrawOffer runs only on the offer-workspace withdraw click.
     is_outbound: false,
     is_telco_initiating: false,
     is_nar_regulated: true,
-    description: "Withdraw a still-open offer by voice — SAME kernel transition as the offer-workspace withdraw click (lib/kernel/offers.withdrawOffer), spoken reason in offers.notes. Counters are excluded from fuzzy matching so a chain row is never picked by guess.",
+    deal_decision: true,
+    description: "Record the speaker's decision to withdraw a still-open offer (optional spoken reason). The first call reads the exact offer back and returns a confirm_token; call again with it after the speaker confirms. The withdrawal itself is the Withdraw click on the offer. Counters are excluded from fuzzy matching.",
   },
   stage_showing: {
     name: "stage_showing",
@@ -763,15 +769,20 @@ export const voiceTools: Record<string, VoiceTool> = {
   // ── The whole team, 24/7 (wave 138E — lib/voice-admin/assistant-reach.ts) ──
   //    Each backend re-checks the tenant-admin roster ITSELF (resolveTenantAdmin) — the
   //    run_team_command bridge reaches these without this row's authority check.
+  // WAVE 159 RESUME (lane 159A0b — owner ruling OC-8, 2026-12-07): the board is open to every seat the voice assistant
+  // serves (the voice session is the voice-access gate — app/actions/voice-access.ts), and the backend cuts it to the
+  // speaker's reach with the ONE list rule. It was "admin" (tenant-admin roster) and the backend then demanded tenant-wide
+  // reach, so an office broker, a team lead and an agent lost it. A read ("report"), so any_authenticated is allowed by
+  // lib/voice/voice-coverage.ts (only an ACTING tool may not be).
   manager_status: {
     name: "manager_status",
     category: "report",
-    authority: "admin",
+    authority: "any_authenticated",
     gates: [],
     is_outbound: false,
     is_telco_initiating: false,
     is_nar_regulated: false,
-    description: "'What is the ads manager working on — and why?' One manager's open delegations (pendingDelegationsFor) and its latest completed work WITH the rationale (loadManagerActivity), plus what you may ask it; no manager named → the whole bench's open work. Brokerage-wide, so tenant-admin only. Read-only.",
+    description: "'What is the ads manager working on — and why?' One manager's open delegations (pendingDelegationsFor) and its latest completed work WITH the rationale (loadManagerActivity), plus what you may ask it; no manager named → the whole bench's open work. Cut to the speaker's reach (lib/auth/agent-work-oversight.ts): the owner hears the whole tenant, an office broker their office, a team lead their team, an agent their own; a seat that oversees nobody's work is refused. Read-only.",
   },
   broker_objective: {
     name: "broker_objective",
@@ -912,6 +923,15 @@ export function voiceToolOwnerForCall(
  */
 export function getVoiceTool(name: string): VoiceTool | undefined {
   return voiceTools[name]
+}
+
+/**
+ * WAVE 159 (lane 159A3, R-11): is this tool a member of the DEAL-DECISION group (an accept / counter / reject / withdraw of a
+ * purchase offer)? Read from the registry row PER CALL, so the hold at the tool boundary and every guard derive the group from
+ * one place and never restate four names.
+ */
+export function isDealDecisionTool(name: string): boolean {
+  return voiceTools[name]?.deal_decision === true
 }
 
 /**

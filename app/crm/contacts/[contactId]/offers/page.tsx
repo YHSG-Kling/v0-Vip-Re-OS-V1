@@ -55,8 +55,16 @@ export default async function BuyerOffersPage({ params }: PageProps) {
   // The users.id is resolved to the agents.id before the comparison.
   const callerAgentId = await resolveAgentId(supabase, user.id)
   const isOwner  = !!callerAgentId && contact.agent_id === callerAgentId
-  const isBroker = isAdminOrBroker({ user_type: agentProfile?.user_type ?? "" }) &&
-    agentProfile?.brokerage_id === contact.brokerage_id
+  let isBroker = isAdminOrBroker({ user_type: agentProfile?.user_type ?? "" }) &&
+    !!agentProfile?.brokerage_id && agentProfile.brokerage_id === contact.brokerage_id
+  // Wave 159 lane A2: a roster seat in the same tenant is not reach over THIS buyer. The ONE oversight rule over the buyer's
+  // agent (lib/auth/agent-work-oversight.ts — office-aware for a broker, team-bound for a team lead) decides; the page never
+  // renders a buyer outside it.
+  if (isBroker && !isOwner) {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(supabase, { userId: user.id, brokerageId: agentProfile!.brokerage_id as string, userType: agentProfile!.user_type as string | null }, { agentId: (contact.agent_id as string | null) ?? null }, "buyer")
+    isBroker = reach.ok
+  }
 
   if (!isOwner && !isBroker) redirect("/crm?contact_type=buyer")
 

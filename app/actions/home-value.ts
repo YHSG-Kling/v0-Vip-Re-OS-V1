@@ -13,12 +13,18 @@ import { autoEnrollContact } from "@/lib/campaign-sequences/auto-enroll"
 import { pushPortalValueCard } from "@/lib/kernel/portal-value"
 import {
   LISTING_APPOINTMENT_MIN_LEAD_DAYS,
-  LISTING_APPOINTMENT_TOO_SOON_ERROR,
+  LISTING_APPOINTMENT_RULE_PLAIN,
+  formatFirstEligibleListingDay,
   earliestListingAppointmentAt,
+  decideListingAppointmentBooking,
+  listingAppointmentPolicyStamp,
+  resolveListingAppointmentTimeZone,
 } from "@/lib/home-value/listing-appointment"
 import { composeHomeValueReportEmail } from "@/lib/home-value/report-email"
 import { bestEffort } from "@/lib/db/best-effort"
 import { usd } from "@/lib/format/money"
+import { HOME_VALUE_PUBLIC_CAP, decidePublicDoor, homeValuePageOptIn, publicCallerIp } from "@/lib/security/public-rate-limit"
+import { normalizeAddress } from "@/lib/kernel/compliance/representation-gate"
 
 // ============================================================================
 // WHY THIS FILE USES THE SERVICE CLIENT FOR THE PUBLIC LANE
@@ -66,7 +72,6 @@ interface HomeValueFormData {
   email: string
   phone: string
   agentSlug?: string
-  brokerageId?: string
   utmSource?: string
   /**
    * THE ONE CONSENT COMPONENT's submission (C15 — wave 148, lane 148B). The service-delivery box ("contact me about my home
@@ -304,7 +309,6 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       email,
       phone,
     agentSlug,
-    brokerageId,
     utmSource,
     tcpaConsent,
     tcpaConsentText,
@@ -312,74 +316,31 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
   } = formData
     const consentRaw = formData.consent
 
-    // Step 1: Resolve agent from slug if provided, else get default brokerage agent
-    let resolvedAgentId: string | null = null
-    let resolvedBrokerageId = brokerageId
-
-    if (agentSlug) {
-      const { data: agentData } = await supabase
-        .from("agents")
-        .select("id, brokerage_id")
-        .eq("public_slug", agentSlug)
-        .single()
-
-      if (agentData) {
-        resolvedAgentId = agentData.id
-        resolvedBrokerageId = agentData.brokerage_id
+    // Step 1: THE PUBLIC DOOR, before any write or paid call (wave 159, lane SC3e). Cap first; then the tenant comes ONLY
+    // from what that tenant published under the agent's public slug. TOMBSTONE (§1.1): the body `brokerageId` fallback (any
+    // caller could name the tenant that was billed and received the contact) and the "brokerage's earliest active agent"
+    // assignment that only served it. Survivor: lib/security/public-rate-limit.ts homeValuePageOptIn — the slug IS the agent.
+    let owner: Awaited<ReturnType<typeof homeValuePageOptIn>> = null
+    const door = await decidePublicDoor({
+      surface: "home-value-request",
+      callerKey: await publicCallerIp(),
+      cap: HOME_VALUE_PUBLIC_CAP,
+      optIn: async () => (owner = await homeValuePageOptIn(supabase, agentSlug)),
+    })
+    const opted = owner as Awaited<ReturnType<typeof homeValuePageOptIn>>
+    if (!door.allowed || !opted) {
+      return {
+        success: false,
+        error: !door.allowed && door.reason === "rate_limited"
+          ? "Too many requests from this connection. Please try again in a few minutes."
+          : "This home value page is not available. Please open it from your agent's link.",
       }
     }
-
-    // TENANT FROM THE PAGE'S OWNER, NEVER A DEFAULT (wave 148, lane 148B — CLAUDE.md §4). TOMBSTONE: with no agent slug and
-    // no brokerage this door used to file the homeowner into "the first active brokerage" in the database — a stranger's
-    // tenant. A submission whose page names no resolvable owner is refused. A body brokerage id (the page's ?brokerage=
-    // param) is accepted only when that brokerage exists and is not deleted.
-    if (!resolvedBrokerageId) {
-      return { success: false, error: "Unable to determine brokerage" }
-    }
-    if (!resolvedAgentId) {
-      const { data: brkRow, error: brkRowErr } = await supabase.from("brokerages").select("id").eq("id", resolvedBrokerageId).is("deleted_at", null).maybeSingle()
-      if (brkRowErr) return { success: false, error: "Failed to look up your record. Please try again." }
-      if (!brkRow) return { success: false, error: "Unable to determine brokerage" }
-    }
-
-    // Agent assignment fallback — if no agent resolved from slug, assign the
-    // brokerage's primary active agent (earliest-created active agent = owner/primary).
-    // This ensures every home value contact has an agent owner immediately.
-    if (!resolvedAgentId) {
-      const { data: primaryAgent, error: primaryAgentError } = await supabase
-        .from("agents")
-        .select("id")
-        .eq("brokerage_id", resolvedBrokerageId)
-        .eq("is_active", true)
-        .order("created_at", { ascending: true })
-        .limit(1)
-        .maybeSingle()
-
-      if (primaryAgentError) {
-        console.error("[home-value] primary agent lookup refused:", primaryAgentError.message)
-      } else if (primaryAgent?.id) {
-        resolvedAgentId = primaryAgent.id
-      }
-    }
-
-    // ID CLASS. Resolved ONCE, here, and reused by the portal invite, the agent
-    // notification and the report email's signature lookup. agents.id and
-    // users.id are different id spaces: the portal invite and the notification
-    // both take a USERS id, and valuation_requests.agent_id / contacts.agent_id
-    // are AGENTS ids. Neither substitutes for the other — this resolves it.
-    let resolvedAgentUserId: string | null = null
-    if (resolvedAgentId) {
-      const { data: agentRow, error: agentRowError } = await supabase
-        .from("agents")
-        .select("user_id")
-        .eq("id", resolvedAgentId)
-        .maybeSingle()
-      if (agentRowError) {
-        console.error("[home-value] agent user_id lookup refused:", agentRowError.message)
-      } else {
-        resolvedAgentUserId = agentRow?.user_id ?? null
-      }
-    }
+    const resolvedBrokerageId: string = opted.brokerageId
+    // ID CLASS. agents.id and users.id are different id spaces: the portal invite and the notification both take a USERS
+    // id; valuation_requests.agent_id / contacts.agent_id are AGENTS ids. Both come off the one agents row above.
+    const resolvedAgentId: string = opted.agentId
+    const resolvedAgentUserId: string | null = opted.agentUserId
 
     // Step 2–3: ONE DOOR, ONE CONSENT COMPONENT (wave 148, lane 148B — owner rulings 3, 4, 12).
     // TOMBSTONE (orphan doctrine §1.1): the `.or("email.eq.<raw>,phone.eq.<raw>")` dedupe (a public form's raw input
@@ -388,7 +349,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     // intake. Merged onto THE one survivor — captureConsentedContact (C8): captureContact's dedupe (fail-closed; exact email
     // = the same person) → the Contact (seller; the page's agent as owner AND creator — ruling 12) → every ticked box of the
     // ONE consent component recorded with the wording the SERVER re-renders → the welcome → enrichment → the AI ISA desk.
-    // Preserved: the phone is kept only with a consent that covers it; preferred channel follows it; a refused dedupe read
+    // Preserved: the phone is kept only with a consent that covers it; no preferred channel is derived from it; a refused dedupe read
     // refuses the submission (never a duplicate).
     const brandName = await homeValueConsentBrand(supabase, { agentId: resolvedAgentId, brokerageId: resolvedBrokerageId })
     let consents: import("@/lib/contact-pipeline/contact-capture").ConsentGrantInput[]
@@ -417,7 +378,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       email: email?.trim().toLowerCase() || null,
       // Only store phone if a consent covering it was given; otherwise omit to prevent calling
       phone: phoneConsented ? phone : null,
-      preferred_channel: phoneConsented ? "phone" : "email",
+      // preferred_channel: not written — this form asks no channel, and a consent is not a preference (stated only; Dec 23 review C, P2-3)
       contact_type: "seller",
       address: propertyAddress ?? null,
       city: city ?? null,
@@ -563,7 +524,12 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     // Step 5: Generate the estimate from adjusted comparable sales (runAiCma).
     // brokerageId is required — it is what meters the comp pull against the
     // tenant. contactId lets the CMA engine attribute the run to this seller.
-    const aiValuation = await generateAIValuation({
+    // NEVER PAY TWICE FOR ONE HOME (wave 159, lane SC3e): this tenant's own unexpired estimate for the same address is
+    // linked to the new request (a copy that keeps the ORIGINAL expiry, so the 30 days never roll). A refused lookup
+    // spends nothing.
+    const reusable = await findUnexpiredEstimate(supabase, resolvedBrokerageId, { propertyAddress, city, state, zipCode })
+    if (!reusable.ok) return { success: false, error: "We could not prepare your estimate just now. Please try again." }
+    const aiValuation: StoredValuation = reusable.estimate ?? await generateAIValuation({
       propertyAddress,
       city,
       state,
@@ -611,7 +577,8 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
         comps_json: aiValuation.comps,
         market_trend: aiValuation.market_trend,
         ai_narrative: aiValuation.ai_narrative,
-        expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(), // 30 days
+        ...(aiValuation.generated_at ? { generated_at: aiValuation.generated_at } : {}),
+        expires_at: aiValuation.expires_at ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(), // 30 days
       })
       .select(
         "id, property_address, estimated_value_low, estimated_value_mid, estimated_value_high, confidence_score, methodology, market_trend, ai_narrative, comps_json",
@@ -727,6 +694,66 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
 }
 
 // ============================================================================
+// findUnexpiredEstimate — the same home, inside its 30 days, for THIS tenant
+// ============================================================================
+
+type StoredValuation = AIValuationResponse & { generated_at?: string | null; expires_at?: string | null }
+
+/** Street (unit kept — two condos in one building are two homes) + ZIP5, else city + state. */
+function sameHomeKey(a: { address: unknown; city: unknown; state: unknown; zip: unknown }): string | null {
+  const street = normalizeAddress(a.address)
+  if (!street) return null
+  const zip5 = String(a.zip ?? "").replace(/\D/g, "").slice(0, 5)
+  return `${street}|${zip5.length === 5 ? zip5 : normalizeAddress(`${a.city ?? ""} ${a.state ?? ""}`) ?? ""}`
+}
+
+async function findUnexpiredEstimate(
+  svc: ReturnType<typeof createServiceClient>,
+  brokerageId: string,
+  home: { propertyAddress: string; city: string; state: string; zipCode: string },
+): Promise<{ ok: true; estimate: StoredValuation | null } | { ok: false }> {
+  const wanted = sameHomeKey({ address: home.propertyAddress, city: home.city, state: home.state, zip: home.zipCode })
+  if (!wanted) return { ok: true, estimate: null }
+  const houseNumber = /\d+/.exec(home.propertyAddress)?.[0]
+  let query = svc
+    .from("home_value_estimates")
+    .select("property_address, estimated_value_low, estimated_value_mid, estimated_value_high, confidence_score, methodology, comps_json, market_trend, ai_narrative, generated_at, expires_at, valuation_requests(city, state, zip_code)")
+    .eq("brokerage_id", brokerageId)
+    // Only a real valuation is reused. The sqft_regional_average fallback is the submitter's own square feet times a flat rate
+    // (written when the comps lookup fails or is budget-blocked): reusing it would serve one visitor's guess — or a hostile
+    // one — to the next person who asks about that home for 30 days.
+    .eq("methodology", "ai_cma")
+    .gt("expires_at", new Date().toISOString())
+  if (houseNumber) query = query.ilike("property_address", `%${houseNumber}%`)
+  const { data, error } = await query.order("generated_at", { ascending: false }).limit(200)
+  if (error) {
+    console.error("[home-value] unexpired estimate lookup refused:", error.message)
+    return { ok: false }
+  }
+  const row = ((data ?? []) as any[]).find((r) => {
+    const vr = Array.isArray(r.valuation_requests) ? r.valuation_requests[0] : r.valuation_requests
+    return sameHomeKey({ address: r.property_address, city: vr?.city, state: vr?.state, zip: vr?.zip_code }) === wanted
+      && typeof r.estimated_value_mid === "number"
+  })
+  if (!row) return { ok: true, estimate: null }
+  return {
+    ok: true,
+    estimate: {
+      estimated_value_low: row.estimated_value_low,
+      estimated_value_mid: row.estimated_value_mid,
+      estimated_value_high: row.estimated_value_high,
+      confidence_score: row.confidence_score,
+      market_trend: row.market_trend,
+      ai_narrative: row.ai_narrative,
+      comps: row.comps_json ?? [],
+      methodology: row.methodology,
+      generated_at: row.generated_at,
+      expires_at: row.expires_at,
+    },
+  }
+}
+
+// ============================================================================
 // deliverHomeValueReport — the report reaches the seller on BOTH surfaces
 //
 // "the report will show up in their portal and also an email will be sent with
@@ -783,6 +810,11 @@ async function deliverHomeValueReport(args: {
   }
 
   const address = estimate.property_address ?? "your home"
+  // The rule in the ONE plain phrase and the first eligible day, judged in the brokerage market's zone — the zone the
+  // booking door judges in (wave 157 round 2: this card said "at least 7 days out").
+  const { data: brkZoneRow, error: brkZoneErr } = await args.supabase.from("brokerages").select("state").eq("id", args.brokerageId).maybeSingle()
+  if (brkZoneErr) console.error(`[home-value] brokerage state unreadable for the first-eligible-day line: ${brkZoneErr.message}`)
+  const firstEligibleDay = formatFirstEligibleListingDay(new Date(), resolveListingAppointmentTimeZone({ brokerageState: (brkZoneRow as { state?: string | null } | null)?.state ?? null }).zone)
   const compsCount = Array.isArray(estimate.comps_json) ? estimate.comps_json.length : 0
   // TOMBSTONE (§1.1, 2026-09-08): local `usd` lived here; survivor lib/format/money.ts:usd
 
@@ -802,7 +834,7 @@ async function deliverHomeValueReport(args: {
       summary:
         `We estimate ${address} at ${usd(mid)} — a range of ${usd(low)} to ${usd(high)}. ` +
         `Open your portal to see how we got there, and to book a listing appointment when you're ready ` +
-        `(we schedule those at least ${LISTING_APPOINTMENT_MIN_LEAD_DAYS} days out).`,
+        `(we schedule those ${LISTING_APPOINTMENT_RULE_PLAIN} — the earliest is ${firstEligibleDay}).`,
       updateType: "home_value_report",
       metadata: {
         home_value_estimate_id: estimate.id,
@@ -856,6 +888,7 @@ async function deliverHomeValueReport(args: {
     compsCount,
     aiNarrative: estimate.ai_narrative,
     reportUrl,
+    firstEligibleDay,
     // Only offered when a portal login was actually issued — a "log in to your
     // portal" link for a contact with no invite is a dead end.
     portalUrl: args.portalInvited ? `${appUrl}/portal/${args.contactId}` : null,
@@ -1248,11 +1281,18 @@ export async function getListingAppointmentSlots(
   // agent session. Tenant scope is the explicit brokerage_id filter below.
   const supabase = createServiceClient()
 
-  // The floor is 7 days, so the window has to run past it to show anything —
-  // 7 days of lead time plus a fortnight of choices.
+  // The floor is seven FULL days in the appointment's zone (wave 157, lane 157M.1 — the one policy), so the window has to
+  // run past it to show anything — the lead time plus a fortnight of choices. The zone is the brokerage's market (its
+  // state), the SAME zone scheduleSellerListingAppointment judges the booking in, so an offered slot is never refused.
+  const { data: brkRow, error: brkErr } = await supabase.from("brokerages").select("state").eq("id", brokerageId).maybeSingle()
+  if (brkErr) {
+    console.error("[home-value] brokerage read refused:", brkErr.message)
+    return { success: false, error: "Scheduling is unavailable right now." }
+  }
+  const slotZone = resolveListingAppointmentTimeZone({ brokerageState: (brkRow as { state?: string | null } | null)?.state ?? null }).zone
   const opts = {
-    earliest: earliestListingAppointmentAt(),
-    windowDays: LISTING_APPOINTMENT_MIN_LEAD_DAYS + 14,
+    earliest: earliestListingAppointmentAt(new Date(), slotZone),
+    windowDays: LISTING_APPOINTMENT_MIN_LEAD_DAYS + 15,
   }
 
   // Fetch all active agents for this brokerage
@@ -1433,7 +1473,7 @@ export async function scheduleSellerListingAppointment(args: {
   endAt: string // ISO
   propertyAddress: string
   contactName: string
-}): Promise<{ success: boolean; calendarEventId?: string; error?: string }> {
+}): Promise<{ success: boolean; calendarEventId?: string; error?: string; sellerIntakeToken?: string | null }> {
   const eventTitle = `Listing Appointment — ${args.propertyAddress}`
 
   // PUBLIC lane: the caller is an unauthenticated seller (result page) or a
@@ -1448,9 +1488,19 @@ export async function scheduleSellerListingAppointment(args: {
 
   // ── THE LEAD-TIME FLOOR ────────────────────────────────────────────────────
   // The ONE appointment this lane books carries it. Unconditional: there is no
-  // second, floor-less kind of home-value booking any more.
-  if (start < earliestListingAppointmentAt()) {
-    return { success: false, error: LISTING_APPOINTMENT_TOO_SOON_ERROR }
+  // second, floor-less kind of home-value booking any more. WAVE 157 (157M.1): judged
+  // by THE policy (seven full local days, the brokerage market's zone — the same zone the
+  // offered slots use), and a seller can never grant themselves the short-notice exception:
+  // only the agent can, through the agent calendar.
+  const { data: brkRow, error: brkErr } = await supabase.from("brokerages").select("state").eq("id", args.brokerageId).maybeSingle()
+  if (brkErr) {
+    console.error("[home-value] brokerage read refused:", brkErr.message)
+    return { success: false, error: "Booking is unavailable right now. Please try again." }
+  }
+  const bookingZone = resolveListingAppointmentTimeZone({ brokerageState: (brkRow as { state?: string | null } | null)?.state ?? null })
+  const leadTime = decideListingAppointmentBooking({ startAt: args.startAt, timeZone: bookingZone.zone, zoneSource: bookingZone.source, allowException: false })
+  if (!leadTime.ok) {
+    return { success: false, error: leadTime.message }
   }
 
   // ── TENANCY. The service client bypasses RLS, so the ids in the payload are
@@ -1524,12 +1574,14 @@ export async function scheduleSellerListingAppointment(args: {
       // agent_user_id is the USERS id — the column downstream calendar sync and
       // the Zoom/transcript lanes read. agents.id lives in entity_id.
       agent_user_id: agentUserId,
+      ...(bookingZone.source === "fallback" ? {} : { timezone_name: bookingZone.zone }),
       metadata: {
         contact_id: args.contactId,
         agent_id: args.agentId,
         property_address: args.propertyAddress,
         contact_name: args.contactName,
         source: "home_value_page",
+        lead_time_policy: listingAppointmentPolicyStamp(leadTime, new Date(), "seller_self_booking"),
       },
     })
     .select("id")
@@ -1597,7 +1649,111 @@ export async function scheduleSellerListingAppointment(args: {
   })
   if (prep.status === "error") console.error("[home-value] listing prep did not start:", prep.reason)
 
-  return { success: true, calendarEventId: calEvent.id }
+  // WAVE 158 (158E): the ONE seller intake was opened by that trigger; the seller gets their bearer link token here, ONCE, so the
+  // booking card can ask the questions right after booking (null when the intake already existed — the agent can re-send a link).
+  const sellerIntakeToken = prep.intake && prep.intake.ok ? prep.intake.sellerToken : null
+  return { success: true, calendarEventId: calEvent.id, sellerIntakeToken }
+}
+
+// ============================================================================
+// THE SELLER INTAKE — the seller's half (WAVE 158, lane 158E)
+//
+// PUBLIC lane, like scheduleSellerListingAppointment above: the seller is not signed in. The token is an UNTRUSTED BEARER
+// capability minted at booking (lib/cma/seller-upgrades.ts openSellerIntakeForBooking; only its sha-256 is stored); the tenant,
+// the seller and the speaker all come from the intake row it resolves to, never from the request. A wrong, rotated or closed
+// token gets one neutral refusal. Every answer is optional; "I'll send this later" is a real answer.
+// ============================================================================
+
+const INTAKE_TOKEN_SHAPE = /^[A-Za-z0-9_-]{20,64}$/
+const INTAKE_LINK_INACTIVE = "This link is no longer active. Please contact your agent."
+
+type SellerIntakeScope = { intakeId: string; brokerageId: string; status: string }
+
+// THE DECISION ON THE SELLER'S LINK (integration, wave 158): these doors take a write from someone who is not signed in, so they
+// decide the way every other public door does — lib/security/public-rate-limit.ts decidePublicDoor. The per-connection cap comes
+// FIRST, so a flood or a run of guessed tokens never reaches the lookup; then the tenant's own opt-in, which here is the sealed
+// link the tenant issued: the open intake row the token's hash resolves to. The tenant the write uses is THAT row's. Fail closed.
+async function decideSellerIntakeDoor(svc: ReturnType<typeof createServiceClient>, token: string): Promise<{ ok: true; scope: SellerIntakeScope } | { ok: false; error: string }> {
+  const { decidePublicDoor, publicCallerIp } = await import("@/lib/security/public-rate-limit")
+  const { sellerIntakeScopeForToken } = await import("@/lib/cma/seller-upgrades")
+  const seen: { scope: SellerIntakeScope | null; reason: string | null } = { scope: null, reason: null }
+  const door = await decidePublicDoor({
+    surface: "seller-intake-link", callerKey: await publicCallerIp(), cap: { limit: 40, windowMs: 10 * 60_000 },
+    optIn: async () => {
+      const s = await sellerIntakeScopeForToken(svc, token)
+      if (!s.ok) { seen.reason = s.reason; return null }
+      seen.scope = { intakeId: s.intakeId, brokerageId: s.brokerageId, status: s.status }
+      return { brokerageId: s.brokerageId, basis: "seller_intakes.seller_token_hash — an open intake the tenant issued a link for" }
+    },
+  })
+  if (!door.allowed) return { ok: false, error: door.reason === "rate_limited" ? "Too many attempts from this connection. Please try again in a few minutes." : seen.reason ?? INTAKE_LINK_INACTIVE }
+  if (!seen.scope) return { ok: false, error: INTAKE_LINK_INACTIVE }
+  return { ok: true, scope: seen.scope }
+}
+
+export async function getSellerIntakeForm(token: string): Promise<{ success: boolean; error?: string; questions?: Array<{ key: string; ask: string; why: string; kind: string; choices?: readonly string[] }>; answered?: string[] }> {
+  if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
+  const { sellerIntakeFormForToken } = await import("@/lib/cma/seller-upgrades")
+  const svc = createServiceClient()
+  const door = await decideSellerIntakeDoor(svc, token)
+  if (!door.ok) return { success: false, error: door.error }
+  const r = await sellerIntakeFormForToken(svc, token)
+  return r.ok ? { success: true, questions: r.questions, answered: r.answered } : { success: false, error: r.reason }
+}
+
+// LAW 5 (158E second follow-up): both seller writes below leave ONE ledger receipt each — WHO is the token holder (actor `system`,
+// door `anonymous_public_request`, systemSource `seller_intake_link`: the seller is not a user, so no user id is invented), WHAT
+// changed (the question keys offered and the keys actually recorded, never the seller's words — those live on the intake row with
+// their own provenance), WHEN (the row's created/settled stamps). The tenant is the one the TOKEN proved
+// (sellerIntakeScopeForToken), never one from the request. No idempotency key: a corrected answer is a new answer and must run.
+export async function submitSellerIntakeAnswers(token: string, answers: Record<string, unknown>): Promise<{ success: boolean; error?: string; saved?: number }> {
+  if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
+  const { recordSellerIntakeAnswers } = await import("@/lib/cma/seller-upgrades")
+  const svc = createServiceClient()
+  const door = await decideSellerIntakeDoor(svc, token)
+  if (!door.ok) return { success: false, error: door.error }
+  const scope = door.scope
+  const offered = answers && typeof answers === "object" ? Object.keys(answers).slice(0, 20) : []
+  const { withActionLedger, doorTrust } = await import("@/lib/kernel/action-ledger")
+  type Saved = { success: boolean; error?: string; saved?: number; recorded?: string[] }
+  const out = await withActionLedger<Saved>({
+    brokerageId: scope.brokerageId, action: "listing.seller_intake.seller_answer", actor: { type: "system", userId: null }, ...doorTrust("anonymous_public_request"),
+    subject: { type: "seller_intake", id: scope.intakeId }, riskClass: "LOW_RISK_WRITE", reasonCode: "CONVERSATION_RESPONSE",
+    reasonDetail: "the seller answered the pre-meeting questions through their intake link", channel: "web", systemSource: "seller_intake_link",
+    detail: { via: "seller_token_link", said_by: "seller", door: "seller_self_booking", keys_offered: offered, status_before: scope.status },
+  }, async (): Promise<Saved> => {
+    const r = await recordSellerIntakeAnswers(svc, { target: { sellerToken: token }, speaker: "seller", speakerUserId: null, door: "seller_self_booking", answers })
+    return r.ok ? { success: true, saved: r.recorded.length, recorded: r.recorded } : { success: false, error: r.reason }
+  }, {
+    settle: (r) => r.success
+      ? { status: "executed", outcome: (r.saved ?? 0) > 0 ? `recorded:${(r.recorded ?? []).join(",")}`.slice(0, 200) : "nothing_new_recorded" }
+      : { status: "failed", outcome: "seller_answers_not_saved", error: r.error ?? null },
+    replay: (claim) => ({ success: false, error: claim.kind === "refused" ? "Your answers couldn't be saved just now. Please try again." : "Your answers are already being saved." }),
+  }, { client: svc })
+  return out.success ? { success: true, saved: out.saved } : { success: false, error: out.error }
+}
+
+export async function deferSellerIntakeAnswers(token: string): Promise<{ success: boolean; error?: string }> {
+  if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
+  const { deferSellerIntake } = await import("@/lib/cma/seller-upgrades")
+  const svc = createServiceClient()
+  const door = await decideSellerIntakeDoor(svc, token)
+  if (!door.ok) return { success: false, error: door.error }
+  const scope = door.scope
+  const { withActionLedger, doorTrust } = await import("@/lib/kernel/action-ledger")
+  type Deferred = { success: boolean; error?: string }
+  return await withActionLedger<Deferred>({
+    brokerageId: scope.brokerageId, action: "listing.seller_intake.seller_defer", actor: { type: "system", userId: null }, ...doorTrust("anonymous_public_request"),
+    subject: { type: "seller_intake", id: scope.intakeId }, riskClass: "LOW_RISK_WRITE", reasonCode: "CONVERSATION_RESPONSE",
+    reasonDetail: "the seller chose \"I'll send this later\" through their intake link", channel: "web", systemSource: "seller_intake_link",
+    detail: { via: "seller_token_link", said_by: "seller", status_before: scope.status },
+  }, async (): Promise<Deferred> => {
+    const r = await deferSellerIntake(svc, { target: { sellerToken: token } })
+    return r.ok ? { success: true } : { success: false, error: r.reason }
+  }, {
+    settle: (r) => r.success ? { status: "executed", outcome: "seller_deferred" } : { status: "failed", outcome: "seller_defer_not_saved", error: r.error ?? null },
+    replay: (claim) => ({ success: false, error: claim.kind === "refused" ? "That wasn't saved just now. Please try again." : "That is already being saved." }),
+  }, { client: svc })
 }
 
 // ============================================================================
@@ -1667,6 +1823,9 @@ export interface HomeValuePageConfig {
   labelBuyAfterSell: string | null
   workingHours: WorkingHourSlot[]
   showScheduler: boolean
+  /** Whether visitors may submit (home_value_page_configs.is_active, default on). Off pauses the page: the public doors refuse
+   *  it even when the tenant has a published site (homeValuePageOptIn, lib/security/public-rate-limit.ts). */
+  isActive?: boolean
 }
 
 // ============================================================================
@@ -1700,6 +1859,7 @@ export async function savePageConfig(config: HomeValuePageConfig): Promise<{ suc
     label_buy_after_sell: config.labelBuyAfterSell,
     working_hours: config.workingHours,
     show_scheduler: config.showScheduler,
+    is_active: config.isActive !== false,
     updated_at: new Date().toISOString(),
   }
 
@@ -1775,6 +1935,7 @@ export async function getPageConfig(agentId: string): Promise<HomeValuePageConfi
     labelBuyAfterSell: data.label_buy_after_sell,
     workingHours: (data.working_hours as WorkingHourSlot[]) ?? [],
     showScheduler: data.show_scheduler,
+    isActive: data.is_active !== false,
   }
 }
 

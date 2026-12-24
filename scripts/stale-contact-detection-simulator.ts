@@ -522,10 +522,28 @@ function sourceLayer() {
     /detectStaleContacts\(/.test(staleExec))
   check("the console asks for ISA-disabled rows, so 'Stop AI' is not a one-way door",
     /includeIsaDisabled\s*:\s*true/.test(staleExec))
-  check("…and a resume path exists that flips the switch back on",
-    /resumeReengagementForContact/.test(staleExec) && /toggleContactAIISA\(\s*\{[^}]*enabled:\s*true/.test(staleExec))
-  check("the console's disable path delegates to the fuller toggle rather than half-setting the switch",
-    /disableReengagementForContact[\s\S]{0,400}?toggleContactAIISA\(/.test(staleExec))
+  // Body-scoped (wave 159, integrator): the RULE is "the export's own body reaches the symmetric switch", not "the call sits within
+  // N characters of the name" — lane 159X2 (X2-02) put the reach gate and the ledger row in front of the call, and the resume leg
+  // now goes through the ONE re-arm door (app/actions/contacts/update-channel-controls.ts resumeAiIsaForSubject), which calls it.
+  const bodyOf = (src: string, name: string): string => {
+    const at = src.search(new RegExp(`export async function ${name}\\b`))
+    if (at < 0) return ""
+    const next = src.indexOf("\nexport ", at + 1)
+    return src.slice(at, next < 0 ? src.length : next)
+  }
+  const channelExec = executableCodeOnly(readFileSync(join(ROOT, "app/actions/contacts/update-channel-controls.ts"), "utf8"))
+  const togglesOn = (body: string): boolean => /toggleContactAIISA\(\s*\{[^}]*enabled:\s*true/.test(body)
+  const resumeReaches = (stale: string, channel: string): boolean => {
+    const resume = bodyOf(stale, "resumeReengagementForContact")
+    return togglesOn(resume) || (/\bresumeAiIsaForSubject\(/.test(resume) && togglesOn(bodyOf(channel, "resumeAiIsaForSubject")))
+  }
+  const disableReaches = (stale: string): boolean => /toggleContactAIISA\(\s*\{[^}]*enabled:\s*false/.test(bodyOf(stale, "disableReengagementForContact"))
+  check("…and a resume path exists that flips the switch back on (its own body, or the ONE re-arm door it delegates to)", resumeReaches(staleExec, channelExec))
+  check("the console's disable path delegates to the fuller toggle rather than half-setting the switch (inside its own body)", disableReaches(staleExec))
+  check("POSITIVE CONTROL — the resume finder fails when the re-arm door no longer turns the switch on",
+    !resumeReaches(staleExec, channelExec.replace(/toggleContactAIISA\(\s*\{([^}]*)enabled:\s*true/g, "toggleContactAIISA({$1enabled: false")))
+  check("POSITIVE CONTROL — the disable finder fails when the call leaves the export's body",
+    !disableReaches("export async function disableReengagementForContact() { return 1 }\nexport async function other() { toggleContactAIISA({ contactId, enabled: false }) }"))
 
   console.log("\n[the copy pipeline · source — the gateway half must be reachable]")
   // personalizeOutreach is the module's declared full pipeline; every caller

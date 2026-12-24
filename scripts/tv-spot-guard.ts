@@ -41,7 +41,7 @@ import { stripComments } from "./strip-comments"
 import { memSupabase } from "./in-memory-supabase"
 import { TV_SPOT_SPEC, evaluateTvSpot, captionCuesToSrt, captionCuesToWebVtt, parseFfmpegInfo, tvTrimGainDb, type TvSpotFacts } from "../lib/video/tv-spot"
 import { masterForTv } from "../lib/video/tv-spot-master"
-import { measureTvSpotFile } from "../lib/video/tv-spot-measure"
+import { measureTvSpotFile } from "../lib/remotion/music-mixer" // wave 159 (159P): the two ffmpeg meters merged onto the one ffmpeg-static runner
 import { produceTvSpotMaster, tvSpotOf } from "../lib/video/tv-spot-produce"
 import { buildCaptionPlan } from "../lib/video/caption-plan"
 import { MASTER_LOUDNESS } from "../lib/remotion/music-filter-graph"
@@ -199,9 +199,21 @@ async function main() {
   await refused("a source that is not 16:9 is refused by the master with its reason, nothing hosted", {}, /not 16:9 landscape/, { fetchBytes: async () => vertical })
   {
     const db = seed({ script_content: "Welcome to Sun Palms, a 55+ community with a clubhouse." })
-    const verified = { community_name: "Sun Palms", basis: "55_plus", governing_rules: "CC&Rs", occupied_units: 200, qualifying_units: 172, survey_completed_on: "2026-03-01", policies_published: true, policies_reference: "handbook", age_verification_procedures: true, program_name: null, program_determination_ref: null, sworn_certification_on_file: true, certifying_representative: "A. Manager", certification_date: "2026-03-05", state: "FL", state_law_reviewed: true }
-    const r = await produceTvSpotMaster(db as never, { brokerageId: B1, videoId: VID, actorUserId: U1 }, deps({ olderPersons: [verified] }) as never)
+    // THE SURVEY IS DATED FROM THE RUN, NOT ON A CALENDAR DAY, and this block's master clock is the run's too. The
+    // master's fair-housing review judges the exemption's two-year survey clock (24 CFR 100.307) on the REAL clock — the
+    // `now` in deps reaches the master's own timestamps, not that review. The survey was "2026-03-01": measured with a
+    // shifted clock this check went red on 2028-03-02, the day after it lapsed, and would have stayed red. Thirty days
+    // before the run is current on any day; the two-year rule on this path is asserted below, with its control.
+    const surveyDay = (yearsAgo: number, daysAgo: number) => { const t = new Date(); return new Date(Date.UTC(t.getUTCFullYear() - yearsAgo, t.getUTCMonth(), t.getUTCDate() - daysAgo)).toISOString().slice(0, 10) }
+    const verified = { community_name: "Sun Palms", basis: "55_plus", governing_rules: "CC&Rs", occupied_units: 200, qualifying_units: 172, survey_completed_on: surveyDay(0, 30), policies_published: true, policies_reference: "handbook", age_verification_procedures: true, program_name: null, program_determination_ref: null, sworn_certification_on_file: true, certifying_representative: "A. Manager", certification_date: surveyDay(0, 25), state: "FL", state_law_reviewed: true }
+    const r = await produceTvSpotMaster(db as never, { brokerageId: B1, videoId: VID, actorUserId: U1 }, deps({ olderPersons: [verified], now: new Date() }) as never)
     check("…the SAME script passes when the tenant has a VERIFIED exemption for the community it names", r.ok, r.ok ? "" : r.error)
+    // Two days past the two-year line, not one: the evaluator adds calendar years, and a survey dated Feb 29 comes due on
+    // Mar 1, so "two years and one day" is still current on that one date.
+    const { OLDER_PERSONS_SURVEY_MAX_AGE_YEARS } = await import("../lib/compliance/fair-housing-older-persons")
+    await refused("THE TWO-YEAR RULE ON THE MASTER'S OWN CLOCK: the same record with a survey completed more than two years before the run is NOT a verified exemption — the same script is refused by the fair-housing review, nothing hosted",
+      { script_content: "Welcome to Sun Palms, a 55+ community with a clubhouse." }, /Fair-housing review.*55\+/, { olderPersons: [{ ...verified, survey_completed_on: surveyDay(OLDER_PERSONS_SURVEY_MAX_AGE_YEARS, 2) }], now: new Date() })
+    check("POSITIVE CONTROL: the record surveyed 30 days before the run DID master the same script (the review reads the survey's age, it does not refuse every 55+ script)", r.ok)
   }
   {
     const db = seed({ video_url: "https://cdn.example/17.mp4" })
@@ -212,7 +224,11 @@ async function main() {
 
   // ═══════════════════ F · source rules ═══════════════════
   section("F · source rules")
-  const action = code("app/actions/tv-spot.ts"), master = `${code("lib/video/tv-spot-master.ts")}\n${code("lib/video/tv-spot-measure.ts")}`, produce = code("lib/video/tv-spot-produce.ts")
+  // wave 159 (159P): the meter moved onto lib/remotion/music-mixer.ts; the rule judges the master plus THAT meter (from ffmpegAvailable to
+  // the end of the file) — never the music mix above it, which is not the TV pass. A missing span fails the read, never passes it.
+  const mixerCode = code("lib/remotion/music-mixer.ts"), meterAt = mixerCode.indexOf("export function ffmpegAvailable")
+  check("the TV meter span is found in lib/remotion/music-mixer.ts (measureTvSpotFile lives in it)", meterAt >= 0 && mixerCode.slice(meterAt).includes("export async function measureTvSpotFile"))
+  const action = code("app/actions/tv-spot.ts"), master = `${code("lib/video/tv-spot-master.ts")}\n${meterAt >= 0 ? mixerCode.slice(meterAt) : ""}`, produce = code("lib/video/tv-spot-produce.ts")
   const exportsAll = [...action.matchAll(/^export\s+(async\s+)?(function|const)\s+(\w+)/gm)]
   check("app/actions/tv-spot.ts: every export is an async function; tenant + actor from getAgentContext; the video id is a uuid-checked argument and the ONLY one", exportsAll.length === 2 && exportsAll.every((m) => m[1] && m[2] === "function") && /getAgentContext\(\)/.test(action) && !/export async function \w+\([^)]*brokerage/i.test(action) && (action.match(/\[0-9a-f-\]\{36\}/g) ?? []).length === 2)
   check("the master NEVER trims or cuts: no -t / -ss / -to arguments and no trim/atrim filter (a wrong-length spot is reported, not edited)", !/"-(t|ss|to)"/.test(master) && !/\b(a?trim)\b\s*=/.test(master))
@@ -233,12 +249,15 @@ async function main() {
   const masterUrl = tvSpotOf(ready.meta)?.url ?? ""
   const CAMP = "33333333-3333-4333-8333-333333333333"
   const vrow = (over: Record<string, unknown> = {}) => ({ ...row({ video_url: "https://cdn.example/12-oak.mp4", duration_seconds: 15, format: "16:9", listing_id: null, video_metadata: ready.meta }), ...over })
+  // The staged row is targeted by CITY, the only shape a spot staged since 159F5 can carry (the stage() call below stages by
+  // city too). A row still holding `zips` is the legacy shape the same launch gate refuses FIRST (R2D-06, driven in
+  // wave159-f5 ADS-6), which would stop every launch check here before it reached the master it is written to test.
   const adWorld = (over: Record<string, unknown> = {}, o: { refuse?: Record<string, string>; campaign?: Record<string, unknown> | null } = {}) => memSupabase({
     ai_video_projects: [vrow(over)],
-    ad_campaigns: o.campaign === null ? [] : [{ id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", zips: ["33602"], video_project_id: VID, creative_video_url: "https://cdn.example/12-oak.mp4" }, ...(o.campaign ?? {}) }],
+    ad_campaigns: o.campaign === null ? [] : [{ id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", cities: ["Tampa"], video_project_id: VID, creative_video_url: "https://cdn.example/12-oak.mp4" }, ...(o.campaign ?? {}) }],
     agent_action_ledger: [],
   }, { uuidIds: true, refuse: o.refuse })
-  const stage = (db: ReturnType<typeof adWorld>) => stageCtvCampaign({ brokerageId: B1, agentUserId: U1, videoProjectId: VID, dailyBudgetCents: 2500, targeting: { zips: ["33602"] }, client: db as never })
+  const stage = (db: ReturnType<typeof adWorld>) => stageCtvCampaign({ brokerageId: B1, agentUserId: U1, videoProjectId: VID, dailyBudgetCents: 2500, targeting: { cities: ["Tampa"] }, client: db as never })
   {
     const db = adWorld({}, { campaign: null })
     const r = await stage(db)

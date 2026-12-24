@@ -108,8 +108,10 @@ export function NpsSurveyCard() {
               key={n}
               type="button"
               onClick={() => setScore(n)}
+              aria-pressed={score === n}
               className={
-                "h-8 w-8 rounded-md border text-sm font-medium tabular-nums transition-colors " +
+                // 44 px targets below md (wave 159 round QZ, lane FR-A — the review: about 32 × 32 px at 360 and 390).
+                "h-11 w-11 lg:h-8 lg:w-8 rounded-md border text-sm font-medium tabular-nums transition-colors " +
                 (score === n
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-input bg-background hover:bg-muted")

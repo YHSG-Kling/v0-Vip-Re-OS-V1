@@ -71,6 +71,18 @@ export function earnedTier(s: AgentTierStats): CareerTier {
 
 export const tierRank = (t: CareerTier): number => TIER_ORDER.indexOf(t)
 
+/**
+ * PURE: the tier an agent is SHOWN — the stored `agents.career_tier`, or the tier their stats already earn when that is
+ * higher. The stored column is written only by the weekly evaluation (runCareerTierEvaluation below), so between runs it
+ * lags: an agent who had earned Associate read "Rookie · Next: Associate 100%" (wave 159, lane FB). Never lower than the
+ * stored tier — tiers never downgrade. `earnedNotRecorded` says the record has not caught up yet.
+ */
+export function displayedCareerTier(stored: string | null | undefined, s: AgentTierStats): { tier: CareerTier; earnedNotRecorded: boolean } {
+  const base: CareerTier = TIER_ORDER.includes(stored as CareerTier) ? (stored as CareerTier) : "rookie"
+  const earned = earnedTier(s)
+  return tierRank(earned) > tierRank(base) ? { tier: earned, earnedNotRecorded: true } : { tier: base, earnedNotRecorded: false }
+}
+
 export interface TierProgress {
   currentTier: CareerTier
   nextTier: CareerTier | null

@@ -52,6 +52,9 @@ import {
   buildLoudnessMeasureStage, parseLoudnessMeasurement, masterTrimGainDb,
 } from "./music-filter-graph"
 import { MUSIC_SIDECHAIN_DUCK_SETTINGS } from "@/lib/video/realism-profile"
+// The two file meters at the end of this file (measurePodcastAudio, measureTvSpotFile) read the probe with these pure parsers.
+import { parseAudioInfo, type PodcastAudioFacts } from "@/lib/podcast/episode-audio-spec"
+import { parseFfmpegInfo, type TvSpotFacts } from "@/lib/video/tv-spot"
 
 // Re-exported unchanged so every existing caller of these names (including
 // this file's own mixBackgroundMusic below) is unaffected by the split —
@@ -347,4 +350,91 @@ async function trimToMasterTarget(videoBuffer: Buffer): Promise<{ buffer: Buffer
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
   }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE ONE FFMPEG METER — what a media file itself can say: its container and stream facts from `ffmpeg -i`'s own report, and
+// its integrated loudness and true peak from the EBU R128 meter (buildLoudnessMeasureStage / parseLoudnessMeasurement — the
+// SAME meter trimToMasterTarget above reads). ffmpeg-static ships no ffprobe, so the report IS the probe. Two passes read it:
+//   - the podcast assembly pass (lib/podcast/episode-audio.ts) measures an episode's audio: measurePodcastAudio;
+//   - the TV mastering pass (lib/video/tv-spot-master.ts) measures a spot against the TV spec: measureTvSpotFile.
+// Never throws: a failed read returns ok:false with the reason, and a runtime without the bundled binary says so by name.
+//
+// MERGED HERE (orphan doctrine §1.1, CLAUDE.md §6, architectural laws 1 "extend before replacing" and 2 "one canonical path";
+// wave 159, lane 159P). lib/podcast/episode-audio-measure.ts and lib/video/tv-spot-measure.ts were the same meter written twice
+// (wave 143, 143F), and each carried its OWN ffmpeg-static loader — the same createRequire block as FFMPEG_BIN at the top of
+// this file, which already loads the binary, spawns it and measures loudness. Both files are deleted; every name they
+// exported lives below and reads the one FFMPEG_BIN. Merged over from each, unchanged:
+//   - podcast: the probe parser (parseAudioInfo), the refusal when ffmpeg finds no audio stream, the loudness pass on every
+//     file, its temp prefix and in.mp3 input name;
+//   - TV: the probe parser (parseFfmpegInfo), loudness measured only when the file has audio and with the video dropped (-vn),
+//     the TvMeasuredFacts type, its temp prefix and in.mp4 input name;
+//   - both: "ffmpeg-static unavailable" and "empty file" refusals, the temp directory removed in every outcome.
+// One difference had to be settled: runFfmpeg's error kept the last 500 characters of stderr in the podcast copy and 600 in the
+// TV copy. It keeps 600 now, so a podcast failure carries more of ffmpeg's own reason, never less. The mixing passes above keep
+// their own spawn calls and messages untouched.
+// Parity: scripts/wave159-p-guard.ts §4 drives both measures through this file on real ffmpeg output; the existing
+// scripts/podcast-episode-audio-guard.ts and scripts/tv-spot-guard.ts import from here.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** Is the bundled ffmpeg binary present? (false on a runtime that did not trace it into the function — the caller refuses by name.) */
+export function ffmpegAvailable(): boolean {
+  return FFMPEG_BIN !== null
+}
+
+/** Run the bundled ffmpeg; resolves with stderr (where ffmpeg reports), rejects on a non-zero exit unless `allowNonZero`. */
+export function runFfmpeg(args: string[], opts: { allowNonZero?: boolean } = {}): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(FFMPEG_BIN as string, args, { stdio: ["ignore", "ignore", "pipe"] })
+    let stderr = ""
+    proc.stderr.on("data", (c) => { stderr += c.toString() })
+    proc.on("error", reject)
+    proc.on("close", (code) => (code === 0 || opts.allowNonZero ? resolve(stderr) : reject(new Error(`ffmpeg exit ${code}: ${stderr.slice(-600)}`))))
+  })
+}
+
+type Measured<T> = { ok: true; facts: T } | { ok: false; error: string }
+
+/** The shared pass: refuse without the binary or bytes, write the bytes to a private temp file, read it, always clean up. */
+async function measureFile<T>(buffer: Buffer, tempPrefix: string, inputName: string, read: (inPath: string) => Promise<Measured<T>>): Promise<Measured<T>> {
+  if (!FFMPEG_BIN) return { ok: false, error: "ffmpeg-static unavailable" }
+  if (buffer.length === 0) return { ok: false, error: "empty file" }
+  const dir = await fs.mkdtemp(join(tmpdir(), tempPrefix))
+  const inPath = join(dir, inputName)
+  try {
+    await fs.writeFile(inPath, buffer)
+    return await read(inPath)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/** Measure an audio file: duration, codec, rate, channels, bitrate, integrated loudness and true peak. Never throws. */
+export async function measurePodcastAudio(buffer: Buffer): Promise<Measured<PodcastAudioFacts>> {
+  return measureFile(buffer, "podcast-measure-", "in.mp3", async (inPath) => {
+    const info = parseAudioInfo(await runFfmpeg(["-hide_banner", "-i", inPath], { allowNonZero: true }))
+    if (info.codec === null) return { ok: false, error: "ffmpeg could not read an audio stream from the file" }
+    const m = parseLoudnessMeasurement(await runFfmpeg(["-hide_banner", "-i", inPath, "-af", buildLoudnessMeasureStage(), "-f", "null", "-"]))
+    return { ok: true, facts: { ...info, integratedLufs: m?.integratedLufs ?? null, truePeakDbtp: m?.truePeakDbtp ?? null } }
+  })
+}
+
+/** The facts the file itself can answer (captions are a sidecar the caller attaches). */
+export type TvMeasuredFacts = Omit<TvSpotFacts, "captions">
+
+/** Measure a file: container facts + (when it has audio) integrated loudness and true peak. Never throws. */
+export async function measureTvSpotFile(buffer: Buffer): Promise<Measured<TvMeasuredFacts>> {
+  return measureFile(buffer, "tv-spot-measure-", "in.mp4", async (inPath) => {
+    // `ffmpeg -i file` with no output prints the stream report and exits 1 — that is the probe.
+    const info = parseFfmpegInfo(await runFfmpeg(["-hide_banner", "-i", inPath], { allowNonZero: true }))
+    let integratedLufs: number | null = null, truePeakDbtp: number | null = null
+    if (info.hasAudio) {
+      const m = parseLoudnessMeasurement(await runFfmpeg(["-hide_banner", "-i", inPath, "-vn", "-af", buildLoudnessMeasureStage(), "-f", "null", "-"]))
+      integratedLufs = m?.integratedLufs ?? null
+      truePeakDbtp = m?.truePeakDbtp ?? null
+    }
+    return { ok: true, facts: { ...info, integratedLufs, truePeakDbtp } }
+  })
 }

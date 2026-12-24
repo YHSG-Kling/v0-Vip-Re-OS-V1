@@ -293,12 +293,20 @@ export async function voiceReassignContact(input: VoiceReassignContactInput, cli
   } else {
     const name = (input.personQuery ?? "").trim()
     if (name.length < 2) return { ok: false, spoken: "Which contact should I move? Give me their name." }
-    const { data: matches } = await svc
+    // WAVE 159 (lane 159A3): the spoken name is matched inside the speaker's REACH (lib/auth/agent-work-oversight.ts
+    // resolveAgentWorkListScope on contacts.agent_id), not the whole tenant — an office broker's "move the Garcias" never
+    // resolves to another office's client. The move itself re-asks the reach rule of BOTH agents in reassignContactAction.
+    // The name is filter text, never filter syntax (PostgREST separators dropped).
+    const term = name.replace(/[%,()*\\]/g, " ").trim()
+    const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listScope = await resolveAgentWorkListScope(svc as never, { userId: input.actorUserId, brokerageId: input.brokerageId, userType: actor.userType })
+    if (!listScope.ok) return { ok: false, spoken: "I couldn't confirm which contacts you oversee, so I won't move anyone — try again in a moment." }
+    const { data: matches, error: matchErr } = await applyAgentWorkListScope(svc
       .from("contacts")
-      .select("id, first_name, last_name")
-      .eq("brokerage_id", input.brokerageId)
-      .or(`first_name.ilike.%${name}%,last_name.ilike.%${name}%,first_name.ilike.%${name.split(/\s+/)[0]}%`)
+      .select("id, first_name, last_name"), listScope.scope, { agent: "agent_id" })
+      .or(`first_name.ilike.%${term}%,last_name.ilike.%${term}%,first_name.ilike.%${term.split(/\s+/)[0]}%`)
       .limit(5)
+    if (matchErr) return { ok: false, spoken: "I couldn't search your contacts right now — try again in a moment." }
     const rows = (matches ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>
     const scored = rows.filter((r) => {
       const full = `${r.first_name ?? ""} ${r.last_name ?? ""}`.toLowerCase()

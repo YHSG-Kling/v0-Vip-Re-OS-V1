@@ -66,7 +66,7 @@ export default function AgentTransactionDetailPage() {
   // AI contract reviews — latest review per document (contract_reviews, keyed by document_id)
   const [reviewsByDoc, setReviewsByDoc] = useState<Record<string, any>>({})
 
-  // Closing gift tracker — closing_gifts rows keyed by the transaction's listing
+  // Closing gift tracker — the deal's client_gifts rows from the closing-gift policy door (wave 157, 157N)
   const [closingGifts, setClosingGifts] = useState<any[]>([])
 
   useEffect(() => {
@@ -125,45 +125,33 @@ export default function AgentTransactionDetailPage() {
       })
   }, [transactionId])
 
-  // Load closing gifts — closing_gifts keys on listing_id/contact_id (no transaction_id),
-  // so resolve the transaction's listing first, then fetch its gifts.
+  // Load the deal's closing gift — WAVE 157 (lane 157N, D25 merge-before-retire): this card read closing_gifts by the deal's
+  // listing, a table only the retired transaction.closing_soon scheduler wrote (and it never ran). The gift is now recorded by
+  // the policy door on client_gifts for THIS deal (lib/gifting/closing-gift-handoff.ts requestPolicyGiftOrder), so the card reads
+  // it there — mapped onto the same render fields. client_gifts has one FK to contacts and one to agents (scripts/schema-fk-map.ts),
+  // so both embeds are unambiguous.
   useEffect(() => {
     const supabase = createClient()
     supabase
-      .from("transactions")
-      .select("listing_id")
-      .eq("id", transactionId)
-      .maybeSingle()
-      .then(({ data: txn }: { data: { listing_id: string | null } | null }) => {
-        if (!txn?.listing_id) return
-        // ORPHAN DOCTRINE §1.2 (2026-09-04) — `contact_id` and `agent_id` joined
-        // this select, through the embed so the names travel with them. Both are
-        // written by scheduleClosingGift (lib/application/listing-lifecycle.ts:524)
-        // and were read by NOBODY: this card — the only place a closing gift is
-        // shown — could say a basket was scheduled and neither WHO it is being
-        // sent to nor WHOSE gift it is. On a co-listed deal that is the whole
-        // question, and getting it wrong means a gift addressed to the wrong
-        // seller.
-        //
-        // closing_gifts has one FK to contacts and one to agents (the writer's
-        // own comment records that agent_id is AGENTS-class), so both embeds are
-        // unambiguous — a second FK to either table would earn PGRST201 and kill
-        // the query rather than degrade it.
-        supabase
-          .from("closing_gifts")
-          .select("id, gift_description, status, order_date, delivery_date, price_cents, created_at, contact_id, agent_id, contacts(first_name, last_name), agents(users(first_name, last_name))")
-          .eq("listing_id", txn.listing_id)
-          .order("created_at", { ascending: false })
-          .then(({ data: rows, error }: { data: any[] | null; error: any }) => {
-            // §3 — supabase-js RESOLVES refusals. A swallowed one here renders as
-            // "no closing gift scheduled", which is how a gift stops being sent.
-            if (error) {
-              console.error("[transaction] closing_gifts read refused:", error.message)
-              setClosingGifts([])
-              return
-            }
-            setClosingGifts(rows ?? [])
-          })
+      .from("client_gifts")
+      .select("id, gift_name, status, sent_at, scheduled_delivery, delivered_at, actual_cost, estimated_cost, created_at, contact_id, agent_id, contacts(first_name, last_name), agents(users(first_name, last_name))")
+      .eq("transaction_id", transactionId)
+      .eq("source", "closing_gift_policy")
+      .order("created_at", { ascending: false })
+      .then(({ data: rows, error }: { data: any[] | null; error: any }) => {
+        // §3 — supabase-js RESOLVES refusals. A swallowed one here renders as "no closing gift".
+        if (error) {
+          console.error("[transaction] client_gifts read refused:", error.message)
+          setClosingGifts([])
+          return
+        }
+        setClosingGifts((rows ?? []).map((g: any) => ({
+          ...g,
+          gift_description: g.gift_name,
+          order_date: g.sent_at,
+          delivery_date: g.delivered_at ?? g.scheduled_delivery,
+          price_cents: (g.actual_cost ?? g.estimated_cost) != null ? Math.round(Number(g.actual_cost ?? g.estimated_cost) * 100) : null,
+        })))
       })
   }, [transactionId])
 
@@ -481,12 +469,12 @@ export default function AgentTransactionDetailPage() {
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <div className="overflow-x-auto">
           <TabsList className="flex min-w-max sm:grid sm:w-full sm:grid-cols-6">
-            <TabsTrigger value="overview" className="min-h-[44px] sm:min-h-0 min-w-[90px] sm:min-w-0">Overview</TabsTrigger>
-            <TabsTrigger value="timeline" className="min-h-[44px] sm:min-h-0 min-w-[90px] sm:min-w-0">Timeline</TabsTrigger>
-            <TabsTrigger value="tasks" className="min-h-[44px] sm:min-h-0 min-w-[80px] sm:min-w-0">Tasks</TabsTrigger>
-            <TabsTrigger value="documents" className="min-h-[44px] sm:min-h-0 min-w-[100px] sm:min-w-0">Documents</TabsTrigger>
-            <TabsTrigger value="communications" className="min-h-[44px] sm:min-h-0 min-w-[80px] sm:min-w-0">Comms</TabsTrigger>
-            <TabsTrigger value="financials" className="min-h-[44px] sm:min-h-0 min-w-[90px] sm:min-w-0">Financials</TabsTrigger>
+            <TabsTrigger value="overview" className="min-h-touch sm:min-h-0 min-w-[90px] sm:min-w-0">Overview</TabsTrigger>
+            <TabsTrigger value="timeline" className="min-h-touch sm:min-h-0 min-w-[90px] sm:min-w-0">Timeline</TabsTrigger>
+            <TabsTrigger value="tasks" className="min-h-touch sm:min-h-0 min-w-[80px] sm:min-w-0">Tasks</TabsTrigger>
+            <TabsTrigger value="documents" className="min-h-touch sm:min-h-0 min-w-[100px] sm:min-w-0">Documents</TabsTrigger>
+            <TabsTrigger value="communications" className="min-h-touch sm:min-h-0 min-w-[80px] sm:min-w-0">Comms</TabsTrigger>
+            <TabsTrigger value="financials" className="min-h-touch sm:min-h-0 min-w-[90px] sm:min-w-0">Financials</TabsTrigger>
           </TabsList>
         </div>
 
@@ -723,7 +711,7 @@ export default function AgentTransactionDetailPage() {
             </Card>
           </div>
 
-          {/* Closing Gift Tracker — closing_gifts scheduled against this transaction's listing */}
+          {/* Closing Gift Tracker — the deal's closing gift (client_gifts, the policy door) */}
           {closingGifts.length > 0 && (
             <Card>
               <CardHeader>

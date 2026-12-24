@@ -97,7 +97,9 @@ async function main() {
 
   console.log("\n[D · the writer, the stamp call, the page, the migration]")
   const actions = code("app/actions/lead-import/import-actions.ts")
-  ok("processImportRows reads list_cost_usd + total_rows off the import row", /select\('brokerage_id, total_rows, list_cost_usd'\)/.test(actions))
+  // WAVE 159 (lane 159T, R2B-06) — RE-POINTED to the rule: the import row's read moved into runImport's gate (which also reads its
+  // owner, status and file name) and is handed to processImportRows; the assertion pinned the literal column list.
+  ok("the import reads list_cost_usd + total_rows off the import row", /select\('[^']*\btotal_rows\b[^']*\blist_cost_usd\b[^']*'\)/.test(actions) && /total_rows: importRow\.total_rows/.test(actions) && /list_cost_usd: importRow\.list_cost_usd/.test(actions))
   ok("…derives the share through purchasedListShareUsd (the ONE split, never a hand division)", /purchasedListShareUsd\(/.test(actions) && !/list_cost_usd\s*\/\s*total_rows/.test(actions))
   ok("…and stamps EVERY captured row through stampPurchasedListCost with the session tenant, merged by the capture verdict",
     /stampPurchasedListCost\(supabase,\s*\{\s*brokerageId,\s*contactId,\s*shareUsd:\s*listShareUsd,\s*merged:\s*action !== 'created'/.test(actions))

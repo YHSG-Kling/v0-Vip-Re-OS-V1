@@ -99,6 +99,7 @@ export async function investigateDeal(params: DealInvestigationParams): Promise<
   } else try {
     const { skipTraceWithPeopleData } = await import("@/lib/external/peopledata-client")
     const pdl = await skipTraceWithPeopleData({
+      capability: "person_profile", // wave 157 (157K, D04): the investigator buys the PERSON profile — unique to PeopleData
       name:  [contact.first_name, contact.last_name].filter(Boolean).join(" ") || undefined,
       email: contact.email ?? undefined,
       phone: contact.phone ?? undefined,

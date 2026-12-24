@@ -40,7 +40,9 @@
 //     FROM public.users u
 //     LEFT JOIN public.agents a ON a.user_id = u.id AND a.brokerage_id = b.id
 //                              AND a.is_active IS DISTINCT FROM false
-//    WHERE u.brokerage_id = b.id AND u.status IS DISTINCT FROM 'suspended'
+//    WHERE u.brokerage_id = b.id AND u.deleted_at IS NULL                  -- wave 159 QZ (QC1): a removed
+//      AND u.status IS DISTINCT FROM 'suspended'                          -- member and an inactive one
+//      AND u.status IS DISTINCT FROM 'inactive'                           -- hold no seat (sponsor graph rule)
 //      AND (   u.user_type IN ('agent', 'team_lead')                       -- PRODUCER_SEAT_ROLES
 //           OR (u.user_type IN ('broker', 'broker_owner')                  -- LICENSED_SEAT_ROLES
 //               AND (NOT COALESCE(b.billing_metadata->'non_producing_user_ids', '[]'::jsonb) ? u.id::text
@@ -54,12 +56,13 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 import {
-  isCanonicalTier, roleConsumesSeat, roleProducesOnTier, WORKSPACE_STAFF_ROLES, LICENSED_SEAT_ROLES,
+  isCanonicalTier, roleConsumesSeat, roleProducesOnTier, WORKSPACE_STAFF_ROLES, LICENSED_SEAT_ROLES, PARTNER_ROLES,
   seatDecision, seatDecisionMessage, parseSeatOverride, parseNonProducingUserIds,
   normalizeCatalogSeatLimit,
   type CatalogSeatLimits, type SeatDecision, type TenantSeatTerms,
 } from "./tier-role-matrix"
 import type { SeatPackageCatalog } from "@/lib/billing/plan-catalog"
+import { sponsorSeatExclusion } from "@/lib/kernel/sponsor-conversion"
 import type { UserDomainRole, CanonicalTier } from "./users"
 
 type Svc = SupabaseClient<any, any, any>
@@ -73,7 +76,7 @@ export interface SeatUsage {
    * must REFUSE on `ok: false`.
    */
   ok: boolean
-  /** Distinct non-suspended PRODUCERS (roleConsumesSeat with the agents-record fact). */
+  /** Distinct WORKING producers — not suspended, inactive or removed (holdsWorkingSeatStatus) — by roleConsumesSeat with the agents-record fact. */
   seatCount: number
   /** Their user ids — so a surface can show WHO, not just how many. */
   seatHolderIds: string[]
@@ -94,7 +97,7 @@ export interface SeatUsage {
    *  `nonProducingIds` no longer: the meter bills them. */
   managingBrokerIds: string[]
   /** true when the locations read was refused (or the m661 column is not yet
-   *  applied): no managing broker could be recognised, so the exemption list
+   *  applied): no managing broker could be recognized, so the exemption list
    *  was applied as written. Published rather than folded into `ok` because
    *  the seat GATE still ran on every fact it needs to refuse an add; the
    *  exemption WRITER (below) fails closed on the same refusal. */
@@ -112,12 +115,39 @@ export interface SeatUsage {
 }
 
 /**
+ * DOES THIS PERSON'S STATUS LET THEM HOLD A SEAT? (wave 159 round QZ, lane QC1.) Not removed (users.deleted_at), not suspended,
+ * not inactive. The ONE predicate the count (resolveSeatUsage), the office cap (locationSeatGate) and the seat ledger
+ * (resolveSeatLedger) read — the same three states lib/kernel/sponsor-conversion.ts drops from a sponsor's dependents.
+ */
+export function holdsWorkingSeatStatus(u: { status?: string | null; deleted_at?: string | null }): boolean {
+  return !u.deleted_at && u.status !== "suspended" && u.status !== "inactive"
+}
+
+/**
+ * THE SEAT A SEND IS ATTRIBUTED TO, when it must not leave at all (owner rulings 25 and 27): the named person, else the contact's
+ * own agent's. Null = it may go. An inactive seat refuses (never the brokerage line); an unread seat refuses. A person with no seat
+ * in this tenant (platform staff) has no line here. Read-only. Asked by the voice drop at send and by the AI ISA's release facts.
+ */
+export async function sendingSeatRefusal(svc: Svc, input: { brokerageId: string; agentId?: string | null; agentUserId?: string | null }): Promise<string | null> {
+  let userId = input.agentUserId ?? null
+  if (!userId && input.agentId) {
+    const { data, error } = await svc.from("agents").select("user_id").eq("id", input.agentId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (error) return `seat_unreadable: ${error.message}`
+    userId = (data?.user_id as string | null) ?? null
+  }
+  if (!userId) return null
+  const { data: seat, error } = await svc.from("users").select("brokerage_id, status, deleted_at").eq("id", userId).maybeSingle()
+  if (error) return `seat_unreadable: ${error.message}`
+  return seat?.brokerage_id === input.brokerageId && !holdsWorkingSeatStatus(seat) ? "seat_inactive: this seat is not active, so nothing was sent or dialed" : null
+}
+
+/**
  * Resolve a brokerage's seat usage. Never throws — a read failure returns zeroes
  * rather than a misleading number, and the caller renders an honest empty state.
  */
 export async function resolveSeatUsage(svc: Svc, brokerageId: string): Promise<SeatUsage> {
   const [usersRes, rolesRes, agentsRes, tenantRes, locationsRes] = await Promise.all([
-    svc.from("users").select("id, user_type, status").eq("brokerage_id", brokerageId),
+    svc.from("users").select("id, user_type, status, deleted_at").eq("brokerage_id", brokerageId),
     svc.from("user_role_assignments").select("user_id, role").eq("brokerage_id", brokerageId),
     // The PRODUCTION fact — an active agents record is what makes an admin a
     // seat. agents.user_id → users.id (the two id classes are disjoint,
@@ -138,14 +168,14 @@ export async function resolveSeatUsage(svc: Svc, brokerageId: string): Promise<S
   // exemption read, a bill for a seat the tenant said was free).
   const ok = !usersRes.error && !rolesRes.error && !agentsRes.error && !tenantRes.error
 
-  const users = (usersRes.data ?? []) as Array<{ id: string; user_type: string | null; status: string | null }>
+  const users = (usersRes.data ?? []) as Array<{ id: string; user_type: string | null; status: string | null; deleted_at?: string | null }>
   const assignments = (rolesRes.data ?? []) as Array<{ user_id: string | null; role: string | null }>
   const agentRows = (agentsRes.data ?? []) as Array<{ user_id: string | null; is_active: boolean | null }>
   const exempt = parseNonProducingUserIds((tenantRes.data as { billing_metadata?: unknown } | null)?.billing_metadata)
   // A refused locations read (RLS, or m661 not yet applied — 42703 undefined
-  // column) recognises nobody as managing broker. It does NOT flip `ok`: the
+  // column) recognizes nobody as managing broker. It does NOT flip `ok`: the
   // gate's refusal facts (users, grants, agents, exemption) were all read, and
-  // an unrecognised managing broker under-bills at worst — the direction the
+  // an unrecognized managing broker under-bills at worst — the direction the
   // exemption WRITER closes by refusing on the same read.
   const managingBrokerReadRefused = !!locationsRes.error
   const managingBrokers = new Set<string>()
@@ -175,7 +205,10 @@ export async function resolveSeatUsage(svc: Svc, brokerageId: string): Promise<S
   const rolesOf = (u: { id: string; user_type: string | null }): string[] =>
     [u.user_type ?? "", ...(assignedRoles.get(u.id) ?? [])].filter(Boolean)
 
-  const working = users.filter((u) => u.status !== "suspended")
+  // WHO IS WORKING (wave 159 round QZ, lane QC1 — gate QZ35: "counts each ACTIVE entitled revenue seat"). Suspended was the
+  // only exclusion, so a REMOVED member (users.deleted_at stamped) and an INACTIVE one went on holding a billed seat — the
+  // sponsor graph (lib/kernel/sponsor-conversion.ts) already reads both as out. ONE predicate: holdsWorkingSeatStatus.
+  const working = users.filter(holdsWorkingSeatStatus)
   const holders = working.filter((u) =>
     rolesOf(u).some((r) => roleConsumesSeat(r, seatOpts(u.id))),
   )
@@ -207,7 +240,7 @@ export async function resolveSeatUsage(svc: Svc, brokerageId: string): Promise<S
     ok,
     seatCount: holders.length,
     seatHolderIds: holders.map((u) => u.id),
-    peopleCount: users.length,
+    peopleCount: users.filter((u) => !u.deleted_at).length,
     freeStaffCount: freeStaff.length,
     nonProducingIds,
     managingBrokerIds,
@@ -289,10 +322,10 @@ export async function setLicensedProducerExemption(
   return { ok: true, nonProducing, nonProducingIds }
 }
 
-// ─── THE PLAN CATALOGUE IS WHERE THE SEAT NUMBER LIVES ───────────────────────
+// ─── THE PLAN CATALOG IS WHERE THE SEAT NUMBER LIVES ───────────────────────
 //
 // Seat caps are ADMINISTERED DATA, not a literal in a branch. The home is
-// `subscription_tiers.max_agents` — the column the superadmin plan catalogue
+// `subscription_tiers.max_agents` — the column the superadmin plan catalog
 // already edits (app/dashboard/superadmin/plans, through
 // app/actions/superadmin/plan-catalog.ts, validated by lib/billing/plan-catalog.ts
 // as `maxAgents`), and the same column the tenant's own billing page and the
@@ -306,19 +339,19 @@ export async function setLicensedProducerExemption(
 // withdrawn (m655 states this in a COMMENT ON COLUMN). What m655 DOES move is
 // the number: brokerage 50 → unlimited (NULL), matching TIER_SEAT_BANDS.
 //
-// UNLIMITED has two spellings in the catalogue — NULL and -1 (the upgrade modal
+// UNLIMITED has two spellings in the catalog — NULL and -1 (the upgrade modal
 // renders -1 as "Unlimited") — and both normalise to null here, because a raw -1
 // compared against a seat count would refuse every add on the biggest plan.
 
-/** Result of reading the per-tier seat caps out of the plan catalogue. */
+/** Result of reading the per-tier seat caps out of the plan catalog. */
 export interface CatalogSeatLimitRead {
-  /** False when the catalogue read was REFUSED — gates must fail closed on it. */
+  /** False when the catalog read was REFUSED — gates must fail closed on it. */
   ok: boolean
   /** Tier → cap (null = unlimited). Tiers with no active row are simply absent. */
   limits: CatalogSeatLimits
   /** Tier → seat-package facts (wave 79A; null = the tier sells none). Read
    *  from the SAME row so the cap and the package the door quotes cannot come
-   *  from two different catalogue reads. */
+   *  from two different catalog reads. */
   packages: SeatPackageCatalog
   error: string | null
 }
@@ -416,7 +449,7 @@ export async function resolveTenantSeatTerms(svc: Svc, brokerageId: string): Pro
 // IT FAILS CLOSED, in all four of the ways it can fail to know:
 //   · the tenant row cannot be read      ⇒ refuse
 //   · the seat count cannot be read      ⇒ refuse   (SeatUsage.ok)
-//   · the plan catalogue cannot be read  ⇒ refuse   (CatalogSeatLimitRead.ok)
+//   · the plan catalog cannot be read  ⇒ refuse   (CatalogSeatLimitRead.ok)
 //   · the tenant's seat terms (purchased packages / custom count) cannot be
 //     read                               ⇒ refuse   (TenantSeatTermsRead.ok)
 // and each refusal says WHICH, so an operator is never left reading "denied".
@@ -538,7 +571,7 @@ export async function seatGate(
       decision: null,
       seatCount: usage.seatCount,
       tier,
-      message: `Seat check could not run: the plan catalogue could not be read${catalog.error ? ` (${catalog.error})` : ""}. The seat was not added.`,
+      message: `Seat check could not run: the plan catalog could not be read${catalog.error ? ` (${catalog.error})` : ""}. The seat was not added.`,
     }
   }
 
@@ -599,9 +632,242 @@ export async function locationSeatGate(svc: Svc, brokerageId: string, locationId
   if ((row.status ?? "active") !== "active") return { allowed: false, reason: "office_archived", seatCap: row.seat_cap ?? null, seated: null, message: `The office "${row.name ?? locationId}" is archived. The seat was not placed.` }
   const cap = typeof row.seat_cap === "number" ? row.seat_cap : null
   if (cap === null) return { allowed: true, reason: "no_office_cap", seatCap: null, seated: null, message: null }
-  const { data: pinned, error: pinErr } = await svc.from("users").select("id, user_type").eq("brokerage_id", brokerageId).eq("location_id", locationId)
+  const { data: pinned, error: pinErr } = await svc.from("users").select("id, user_type, status, deleted_at").eq("brokerage_id", brokerageId).eq("location_id", locationId)
   if (pinErr) return { allowed: false, reason: "office_seats_unreadable", seatCap: cap, seated: null, message: `Office seat check could not run (${pinErr.message}). The seat was not placed.` }
-  const seated = ((pinned ?? []) as Array<{ id: string; user_type: string | null }>).filter((u) => u.id !== opts?.subjectUserId && roleConsumesSeat(String(u.user_type ?? ""), { produces: true })).length
+  // A suspended, inactive or removed member owns no office seat (wave 159 QZ, lane QC1 — the same predicate as the tenant count).
+  const seated = ((pinned ?? []) as Array<{ id: string; user_type: string | null; status?: string | null; deleted_at?: string | null }>).filter((u) => u.id !== opts?.subjectUserId && holdsWorkingSeatStatus(u) && roleConsumesSeat(String(u.user_type ?? ""), { produces: true })).length
   const allowed = seated + 1 <= cap
   return { allowed, reason: allowed ? "within_office_cap" : "over_office_cap", seatCap: cap, seated, message: allowed ? null : `The office "${row.name ?? locationId}" owns ${cap} seat${cap === 1 ? "" : "s"} and ${seated} ${seated === 1 ? "is" : "are"} in use. Raise the office's seat ownership or place the person in another office.` }
+}
+
+// ─── THE SEAT LEDGER (wave 159 round QZ, lane QC1 — gates QZ35 and QZ07) ────────────────────────────────────────────────
+//
+// WHO HOLDS WHICH SEAT, AND WHO PAYS FOR IT — one row per person, read from the ONE count above (resolveSeatUsage decides
+// who is a revenue seat; this never re-decides it), so the Business administration hub, the seat purchase preview and the
+// bill agree by construction (`usageAgrees`). What it adds is the CLASSIFICATION a person needs to read the bill:
+//
+//   state   active · invited (pending, not yet accepted) · invite_expired · invite_revoked (revoked before it was accepted:
+//           the revoke door releases the seat, so the row is normally NOT counted; when the seat was kept — the invitee
+//           signed in, or that could not be confirmed — it still counts and the hub says so) · suspended · inactive · removed
+//   seat    revenue (a billed producer seat, counted ONCE however many roles, offices, teams or responsibilities the person
+//           holds) · account (a solo or team plan's own account holder whom the count does not seat: the plan's price covers
+//           them — never shown as staff) · staff (a working role that is never billed) · partner (a vendor — no seat) · none
+//   payer   sponsored (the brokerage's subscription pays the seat for its producer — lib/kernel/sponsor-conversion.ts
+//           sponsorSeatExclusion, the ONE rule) · account_holder (the payer's own seat: a finance admin, or a solo / team
+//           plan's account holder) · billed (any other revenue seat)
+//
+// Staff and sponsored seats are DISTINCT numbers; extra role grants on a revenue seat are reported as ABSORBED, never added.
+// Fails closed: any refused read returns ok:false and names it — a ledger that could not read is never shown as "no seats".
+
+export const MEMBER_STATES = ["active", "invited", "invite_expired", "invite_revoked", "suspended", "inactive", "removed"] as const
+export type MemberState = (typeof MEMBER_STATES)[number]
+/** Listed, never counted: access removed, switched off, or an invitation revoked whose seat was released. The ONE rule the
+ *  ledger and its scoped view (app/actions/billing.ts getSeatLedgerAction) both count `notCounted` by. */
+export function isNotCountedRow(r: { state: MemberState; countsTowardLimit: boolean }): boolean {
+  if (r.countsTowardLimit) return false
+  return r.state === "suspended" || r.state === "inactive" || r.state === "removed" || r.state === "invite_revoked"
+}
+export const SEAT_CLASSES = ["revenue", "account", "staff", "partner", "none"] as const
+export type SeatClass = (typeof SEAT_CLASSES)[number]
+export type SeatPayer = "sponsored" | "account_holder" | "billed"
+
+export interface SeatLedgerRow {
+  userId: string
+  name: string
+  email: string | null
+  primaryRole: string | null
+  /** Every role the person holds (primary first, then role grants), each ONCE. */
+  roles: string[]
+  state: MemberState
+  seatClass: SeatClass
+  /** True exactly when resolveSeatUsage counts this person — the number the limit and the bill read. */
+  countsTowardLimit: boolean
+  payer: SeatPayer | null
+  invite: { status: "pending" | "expired" | "revoked"; expiresAt: string | null; sentAt: string | null } | null
+  /** An agents record switched off while the person still holds a revenue seat — billed until access is removed. */
+  deactivatedProducerStillSeated: boolean
+  locationId: string | null
+  teamId: string | null
+}
+
+export interface SeatLedger {
+  ok: boolean
+  error?: string
+  tier: string | null
+  rows: SeatLedgerRow[]
+  /** === resolveSeatUsage(...).seatCount — every counted revenue seat, once. */
+  revenueSeats: number
+  revenueActive: number
+  /** Revenue seats held by an invitation that has not been accepted (reserved against the limit; shown apart from active). */
+  revenueInvited: number
+  sponsoredSeats: number
+  accountHolderSeats: number
+  staffSeats: number
+  partners: number
+  /** Suspended, inactive or removed people, and revoked invitations whose seat was released — listed, never counted (isNotCountedRow). */
+  notCounted: number
+  /** Role grants beyond the first held by revenue-seat holders — each person is still ONE seat. */
+  extraAssignmentsAbsorbed: number
+  /** The ledger's revenue count equals the gate's count (the proof reads it; a false here is a defect, never hidden). */
+  usageAgrees: boolean
+  usage: SeatUsage
+}
+
+const nameOf = (u: { first_name?: string | null; last_name?: string | null; email?: string | null }): string =>
+  [u.first_name, u.last_name].filter(Boolean).join(" ").trim() || u.email || "Unnamed member"
+
+export async function resolveSeatLedger(svc: Svc, brokerageId: string, opts?: { now?: Date }): Promise<SeatLedger> {
+  const now = opts?.now ?? new Date()
+  const empty = (error: string, usage: SeatUsage): SeatLedger => ({ ok: false, error, tier: null, rows: [], revenueSeats: 0, revenueActive: 0, revenueInvited: 0, sponsoredSeats: 0, accountHolderSeats: 0, staffSeats: 0, partners: 0, notCounted: 0, extraAssignmentsAbsorbed: 0, usageAgrees: false, usage })
+  const usage = await resolveSeatUsage(svc, brokerageId)
+  if (!usage.ok) return empty("the seat count could not be read — no seat is shown until it can be", usage)
+  const [usersRes, rolesRes, agentsRes, invitesRes, tenantRes] = await Promise.all([
+    svc.from("users").select("id, first_name, last_name, email, user_type, status, deleted_at, location_id, team_id").eq("brokerage_id", brokerageId),
+    svc.from("user_role_assignments").select("user_id, role").eq("brokerage_id", brokerageId),
+    svc.from("agents").select("user_id, is_active").eq("brokerage_id", brokerageId),
+    svc.from("user_invitations").select("email, status, expires_at, created_at, accepted_user_id").eq("brokerage_id", brokerageId),
+    svc.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle(),
+  ])
+  for (const [what, r] of [["members", usersRes], ["role grants", rolesRes], ["agent records", agentsRes], ["invitations", invitesRes], ["plan", tenantRes]] as const) {
+    const e = (r as { error: { message?: string } | null }).error
+    if (e) return empty(`${what} could not be read (${e.message ?? "refused"})`, usage)
+  }
+  const tier = ((tenantRes.data ?? null) as { plan_tier?: string | null } | null)?.plan_tier ?? null
+  const grants = new Map<string, string[]>()
+  for (const g of (rolesRes.data ?? []) as Array<{ user_id: string | null; role: string | null }>) {
+    if (g.user_id && g.role) grants.set(g.user_id, [...(grants.get(g.user_id) ?? []), g.role])
+  }
+  const switchedOff = new Set<string>()
+  for (const a of (agentsRes.data ?? []) as Array<{ user_id: string | null; is_active: boolean | null }>) if (a.user_id && a.is_active === false) switchedOff.add(a.user_id)
+  const invitesByEmail = new Map<string, Array<{ status: string | null; expires_at: string | null; created_at: string | null; accepted_user_id: string | null }>>()
+  for (const i of (invitesRes.data ?? []) as Array<{ email: string | null; status: string | null; expires_at: string | null; created_at: string | null; accepted_user_id: string | null }>) {
+    const k = String(i.email ?? "").trim().toLowerCase()
+    if (k) invitesByEmail.set(k, [...(invitesByEmail.get(k) ?? []), i])
+  }
+  const holders = new Set(usage.seatHolderIds)
+  const staffRoles = new Set<string>(WORKSPACE_STAFF_ROLES as readonly string[])
+  const partnerRoles = new Set<string>(PARTNER_ROLES as readonly string[])
+  const rows: SeatLedgerRow[] = []
+  let extra = 0
+  for (const u of (usersRes.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; email: string | null; user_type: string | null; status: string | null; deleted_at: string | null; location_id: string | null; team_id: string | null }>) {
+    const roles = [...new Set([u.user_type ?? "", ...(grants.get(u.id) ?? [])].filter(Boolean))]
+    const invites = invitesByEmail.get(String(u.email ?? "").trim().toLowerCase()) ?? []
+    const accepted = invites.some((i) => i.status === "accepted")
+    const pending = invites.filter((i) => i.status === "pending").sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0] ?? null
+    const revoked = invites.find((i) => i.status === "revoked") ?? null
+    let invite: SeatLedgerRow["invite"] = null
+    let state: MemberState
+    if (u.deleted_at) state = "removed"
+    else if (u.status === "suspended") state = "suspended"
+    // A revoked, never-accepted invitation whose seat the revoke door released reads as what it is, not as a switched-off member.
+    else if (u.status === "inactive" && !(revoked && !accepted && !pending)) state = "inactive"
+    else if (!accepted && pending) {
+      const expired = !!pending.expires_at && Date.parse(pending.expires_at) < now.getTime()
+      state = expired ? "invite_expired" : "invited"
+      invite = { status: expired ? "expired" : "pending", expiresAt: pending.expires_at, sentAt: pending.created_at }
+    } else if (!accepted && revoked) {
+      state = "invite_revoked"
+      invite = { status: "revoked", expiresAt: revoked.expires_at, sentAt: revoked.created_at }
+    } else state = "active"
+    const counts = holders.has(u.id)
+    // The payer rule (sponsorSeatExclusion) also says who the ACCOUNT HOLDER of a solo or team plan is; when the count does not
+    // seat them (a solo plan's admin seat), the plan covers them — they are the account, not "staff never billed".
+    const exclusion = sponsorSeatExclusion(u.user_type, tier)
+    const holdsTheAccount = (tier === "solo_agent" || tier === "team") && !!exclusion && exclusion.kind !== "not_producer"
+    const seatClass: SeatClass = counts ? "revenue"
+      : !holdsWorkingSeatStatus(u) ? "none"
+      : holdsTheAccount ? "account"
+      : roles.some((r) => staffRoles.has(r)) ? "staff"
+      : roles.some((r) => partnerRoles.has(r)) ? "partner"
+      : "none"
+    let payer: SeatPayer | null = null
+    if (seatClass === "account") payer = "account_holder"
+    if (seatClass === "revenue") {
+      const x = exclusion
+      payer = !x ? "sponsored" : x.kind === "not_producer" ? "billed" : "account_holder"
+      extra += Math.max(0, roles.length - 1)
+    }
+    rows.push({
+      userId: u.id, name: nameOf(u), email: u.email ?? null, primaryRole: u.user_type ?? null, roles, state, seatClass,
+      countsTowardLimit: counts, payer, invite, deactivatedProducerStillSeated: counts && switchedOff.has(u.id),
+      locationId: u.location_id ?? null, teamId: u.team_id ?? null,
+    })
+  }
+  const order: Record<SeatClass, number> = { revenue: 0, account: 1, staff: 2, partner: 3, none: 4 }
+  rows.sort((a, b) => order[a.seatClass] - order[b.seatClass] || a.name.localeCompare(b.name))
+  const revenue = rows.filter((r) => r.seatClass === "revenue")
+  const revenueInvited = revenue.filter((r) => r.state === "invited" || r.state === "invite_expired").length
+  return {
+    ok: true, tier, rows,
+    revenueSeats: revenue.length,
+    revenueActive: revenue.length - revenueInvited,
+    revenueInvited,
+    sponsoredSeats: revenue.filter((r) => r.payer === "sponsored").length,
+    accountHolderSeats: revenue.filter((r) => r.payer === "account_holder").length,
+    staffSeats: rows.filter((r) => r.seatClass === "staff").length,
+    partners: rows.filter((r) => r.seatClass === "partner").length,
+    notCounted: rows.filter(isNotCountedRow).length,
+    extraAssignmentsAbsorbed: extra,
+    usageAgrees: revenue.length === usage.seatCount,
+    usage,
+  }
+}
+
+// ─── THE SEAT PURCHASE PREVIEW (wave 159 round QZ, lane QC1 — gate QZ07: "seat availability, purchase, proration and payer
+// before any charge") ────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// PURE. What changing the seat-package quantity costs, computed the way Stripe computes a `create_prorations` quantity change
+// (docs.stripe.com/billing/subscriptions/prorations): a CREDIT for the unused time on the old quantity and a CHARGE for the
+// remaining time on the new one, each `quantity × unit price × fraction of the period left`, rounded to the cent, both landing on
+// the NEXT invoice. The purchase passes the SAME `prorationAt` to Stripe as `proration_date`
+// (lib/billing/stripe-subscription-ops.ts stripeSetSeatPackages), so the charge is the one previewed. During a trial nothing is
+// prorated: the new quantity is billed when the trial ends.
+
+export interface SeatPackageChangePreview {
+  fromPackages: number
+  toPackages: number
+  deltaPackages: number
+  packageSize: number
+  packagePriceCents: number
+  /** Seats the change adds (negative: removes). */
+  seatDelta: number
+  /** Share of the current billing period left at `prorationAt` (0..1); null when the period is not known. */
+  fractionRemaining: number | null
+  creditCents: number
+  chargeCents: number
+  /** chargeCents − creditCents — what the next invoice gains now (negative = a credit). */
+  proratedNetCents: number
+  /** toPackages × price — the seat packages' line on every renewal. */
+  seatPackagesRenewalCents: number
+  /** plan + seat packages at renewal, when the plan's price is known and the period is monthly; else null (shown apart). */
+  renewalTotalCents: number | null
+  periodEnd: string | null
+  trialing: boolean
+  prorationAtUnix: number
+}
+
+export function previewSeatPackageChange(i: {
+  fromPackages: number; toPackages: number; packageSize: number; packagePriceCents: number
+  periodStart: string | null; periodEnd: string | null; prorationAt: Date; planMonthlyCents: number | null; trialing: boolean
+}): SeatPackageChangePreview {
+  const from = Math.max(0, Math.floor(i.fromPackages) || 0)
+  const to = Math.max(0, Math.floor(i.toPackages) || 0)
+  const price = Math.max(0, Math.round(i.packagePriceCents) || 0)
+  const size = Math.max(0, Math.floor(i.packageSize) || 0)
+  const start = i.periodStart ? Date.parse(i.periodStart) : NaN
+  const end = i.periodEnd ? Date.parse(i.periodEnd) : NaN
+  const at = i.prorationAt.getTime()
+  const known = Number.isFinite(start) && Number.isFinite(end) && end > start
+  const fraction = known ? Math.min(1, Math.max(0, (end - Math.min(Math.max(at, start), end)) / (end - start))) : null
+  const prorate = !i.trialing && fraction !== null
+  const creditCents = prorate ? Math.round(from * price * (fraction as number)) : 0
+  const chargeCents = prorate ? Math.round(to * price * (fraction as number)) : 0
+  const monthly = known && end - start <= 40 * 86_400_000
+  return {
+    fromPackages: from, toPackages: to, deltaPackages: to - from, packageSize: size, packagePriceCents: price,
+    seatDelta: (to - from) * size, fractionRemaining: fraction, creditCents, chargeCents, proratedNetCents: chargeCents - creditCents,
+    seatPackagesRenewalCents: to * price,
+    renewalTotalCents: monthly && i.planMonthlyCents !== null ? i.planMonthlyCents + to * price : null,
+    periodEnd: i.periodEnd, trialing: i.trialing, prorationAtUnix: Math.floor(at / 1000),
+  }
 }

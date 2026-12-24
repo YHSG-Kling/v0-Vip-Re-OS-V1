@@ -89,7 +89,16 @@ export async function GET(request: Request) {
   const meta = (row.provider_metadata ?? {}) as Record<string, any>
   const vmeta = (row.video_metadata ?? {}) as Record<string, any>
   const compositionId: string = meta.composition_id
-  const inputProps: Record<string, unknown> = (meta.input_props ?? {}) as Record<string, unknown>
+  // WAVE 159 Dec 23 round B (lane MD2, P1-2) — THE PRESENTER RIDES INTO THE FRAMES. The commission stamps WHO is on camera on
+  // video_metadata.presenter (lib/video/video-director.ts stagedPresenterOf); the compositions print the AI-presenter line from
+  // the RENDER's props (lib/remotion/composition-geometry.ts presenterDisclosureOf → AdPlacementChrome). It stayed on the project
+  // row, so a described video fronted by an AI stock presenter rendered with no disclosure in any frame. Carried here, once, into
+  // the props both the avatar hand-off and the direct render use. A props-level presenter (already staged) wins.
+  const stagedPresenter = vmeta.presenter && typeof vmeta.presenter === "object" ? (vmeta.presenter as Record<string, unknown>) : null
+  const inputProps: Record<string, unknown> = {
+    ...(stagedPresenter && typeof stagedPresenter.mode === "string" ? { presenter: stagedPresenter } : {}),
+    ...((meta.input_props ?? {}) as Record<string, unknown>),
+  }
   const needsAvatar: boolean = !!vmeta.needs_avatar
   // ai_video_projects.agent_id is agents-class since m366, but everything below
   // this line — the presenter/voice lookup, the D-ID submit, notifications.user_id,
@@ -122,12 +131,34 @@ export async function GET(request: Request) {
 
       const { resolveAgentPresenterMedia } = await import("@/lib/video/presenter-media")
       const { resolveVideoVoiceId } = await import("@/lib/video/module-voice")
-      const presenter = await resolveAgentPresenterMedia({ agentUserId, brokerageId }, svc)
+      const { stockPresenterFor, routePresenterClip } = await import("@/lib/video/media-variant-contract")
+      // WAVE 159 round QZ (lane VT) — WHO is on camera. A described video may be fronted by an AI STOCK presenter
+      // (video_metadata.presenter.mode === 'ai_stock', stamped at commission): a licensed stock face and voice from the
+      // catalog (stockPresenterFor — the ONE stock rule), never the agent. A stock row whose presenter cannot be had FAILS
+      // with the reason — it never falls back to the agent's twin, whose consent it never asked for.
+      const stockAsked = (vmeta.presenter as { mode?: string } | undefined)?.mode === "ai_stock"
+      const catalog = stockAsked ? await import("@/lib/video/assistant-options") : null
+      const stock = catalog ? stockPresenterFor({ faces: catalog.ASSISTANT_EXPRESSIVE_AVATARS, voices: catalog.ASSISTANT_VOICE_OPTIONS }, { broadcast: !row.contact_id }) : null
+      if (stock && !stock.ready) {
+        await fail(svc, row.id, `AI stock presenter not available: ${stock.reason}`)
+        return NextResponse.json({ ran_at: ranAt, processed: 1, render_id: row.id, result: "failed_stock_presenter" })
+      }
+      const presenter = stock?.ready
+        ? { actorId: stock.faceId, avatarImageUrl: null, voiceId: stock.voiceId, expression: undefined, canRender: true }
+        : await resolveAgentPresenterMedia({ agentUserId, brokerageId }, svc)
       // VOICE BY AUDIENCE — an agent-facing module (video_metadata.voice === 'assistant') renders in the
       // brokerage's assistant voice; a contact-facing one keeps the agent's own cloned voice.
       const renderVoiceId = await resolveVideoVoiceId(
         { voiceKind: (vmeta.voice as "agent_own" | "assistant" | undefined) ?? null, presenterVoiceId: presenter.voiceId, brokerageId }, svc,
       )
+      // A REFUSED READ HOLDS (lane MD2d, P2-5): it parked the reel as "finish your avatar" and told the agent so. The claim is handed
+      // back (generating → queued, counted) and the next tick asks again; nothing is parked, notified or submitted.
+      if ("unreadable" in presenter && presenter.unreadable) {
+        const { data: released, error: releaseErr } = await svc.from("ai_video_projects")
+          .update({ status: "queued", updated_at: new Date().toISOString() }).eq("id", row.id).eq("status", "generating").select("id")
+        if (releaseErr || !Array.isArray(released) || released.length !== 1) console.error(`[director-reel-render] ${row.id}: the presenter could not be read (${presenter.unreadable}) and the claim was not handed back (${releaseErr?.message ?? "no row matched"}) — the stuck-render watchdog reaps it`)
+        return NextResponse.json({ ran_at: ranAt, processed: 1, render_id: row.id, result: "held_presenter_unreadable", note: presenter.unreadable })
+      }
       if (!presenter.canRender) {
         // GRACEFUL DEGRADE — the agent hasn't finished their avatar setup. Park + notify them.
         await sentinelWrite(svc, svc.from("ai_video_projects")
@@ -143,18 +174,30 @@ export async function GET(request: Request) {
       }
 
       const { generateVideo } = await import("@/lib/did")
-      const r = await generateVideo({
-        script,
-        voiceId: renderVoiceId ?? undefined,
-        actorId: presenter.actorId,
-        avatarImageUrl: presenter.avatarImageUrl,
-        agentUserId, brokerageId,
-        // SENTIMENT-FROM-CONTENT: the situation decides the performance
-        // (celebratory for wins, steady for analysis); the agent's configured
-        // expression wins when they set one explicitly.
-        expression: presenter.expression ?? (await import("@/lib/video/video-director")).sentimentForSituation((vmeta.situation_kind as any) ?? "explainer"),
-        submitOnly: true,
+      // LAW 3 (lane VT) — capability → router → provider: the clip asks for the "video" CAPABILITY, the kernel registry
+      // ROUTES it (resolveTenantProvider — the sessionless door, this cron's tenant read from the staged row), and only a
+      // "did" answer reaches the PROVIDER. "upload" renders no presenter: the row fails with the reason, nothing is called.
+      const sentiment = presenter.expression ?? (await import("@/lib/video/video-director")).sentimentForSituation((vmeta.situation_kind as any) ?? "explainer")
+      const routed = await routePresenterClip({
+        route: async (capability) => (await (await import("@/lib/kernel/tenant-config-reads")).resolveTenantProvider({ providerType: capability, actorContext: { userId: agentUserId, brokerageId } }, svc)).providerKey,
+        render: () => generateVideo({
+          script,
+          voiceId: renderVoiceId ?? undefined,
+          actorId: presenter.actorId,
+          avatarImageUrl: presenter.avatarImageUrl,
+          agentUserId, brokerageId,
+          // SENTIMENT-FROM-CONTENT: the situation decides the performance
+          // (celebratory for wins, steady for analysis); the agent's configured
+          // expression wins when they set one explicitly.
+          expression: sentiment,
+          submitOnly: true,
+        }),
       })
+      if (!routed.ok) {
+        await fail(svc, row.id, routed.reason)
+        return NextResponse.json({ ran_at: ranAt, processed: 1, render_id: row.id, result: "video_provider_refused" })
+      }
+      const r = routed.result
       if (r.status === "error" || !r.videoId) {
         await fail(svc, row.id, r.note ?? "D-ID submit failed")
         return NextResponse.json({ ran_at: ranAt, processed: 1, render_id: row.id, result: "did_submit_failed" })
@@ -175,6 +218,10 @@ export async function GET(request: Request) {
           status: "generating",
           provider_job_id: r.videoId,
           provider_status: "processing",
+          // WHOSE face and voice the clip is (lane MD2, P0-1) — read by lib/video/avatar-render-orchestrator.ts, which asks that
+          // face's grant before the clip is queued into a render and stamps it on the render's props for the render door.
+          provider_avatar_id: presenter.actorId ?? null,
+          provider_voice_id: renderVoiceId ?? null,
           provider_metadata: {
             ...meta,
             provider: "did",
@@ -189,6 +236,10 @@ export async function GET(request: Request) {
             input_props: inputProps,
             entity_type: "video_project",
             entity_id: row.id,
+            // WHICH PHOTO a photo-sourced clip was made from (lane MD2c, P2-d) — see lib/video/avatar-track-submit.ts; a stock
+            // presenter always has a face id, so this is only ever the agent's own photo or video — recorded for a photo
+            // presenter, and written null otherwise so a stale value from an earlier attempt (spread from `meta`) cannot linger.
+            presenter_source: !presenter.actorId && presenter.avatarImageUrl ? (await import("@/lib/remotion/composition-geometry")).bareMediaUrl(presenter.avatarImageUrl) : null,
           },
           error_message: null,
           updated_at: new Date().toISOString(),

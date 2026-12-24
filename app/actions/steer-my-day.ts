@@ -22,7 +22,7 @@ export interface SteerMyDayItemView {
 
 export interface SteerMyDayView {
   headline: string
-  planned: { total: number; willSend: number; blocked: number }
+  planned: { total: number; willSend: number; blocked: number; notLoaded: number }
   items: SteerMyDayItemView[]
 }
 
@@ -52,8 +52,11 @@ export async function loadSteerMyDay(): Promise<{ success: boolean; data?: Steer
     }))
     // Contacts-only headline (the digest's mentions leads, which agents don't see).
     const n = items.length
-    const sendsPart = digest.planned.willSend > 0 || digest.planned.blocked > 0
-      ? ` · your team plans ${digest.planned.willSend} send${digest.planned.willSend === 1 ? "" : "s"} today${digest.planned.blocked > 0 ? ` (${digest.planned.blocked} held by the gates)` : ""}`
+    // Wave 159 (159E1 follow-up 3): a touch whose consent could not be read is said as such — never counted "held by the gates".
+    const { blocked, notLoaded } = digest.planned
+    const held = [blocked > 0 ? `${blocked} held by the gates` : null, notLoaded > 0 ? `${notLoaded} consent not loaded` : null].filter(Boolean).join(", ")
+    const sendsPart = digest.planned.willSend > 0 || blocked > 0 || notLoaded > 0
+      ? ` · your team plans ${digest.planned.willSend} send${digest.planned.willSend === 1 ? "" : "s"} today${held ? ` (${held})` : ""}`
       : ""
     const headline = (n > 0 ? `${n} client${n === 1 ? "" : "s"} slipping — work ${n === 1 ? "it" : "them"} first` : "no one slipping — you're on top of it") + sendsPart
     return { success: true, data: { headline, planned: digest.planned, items } }

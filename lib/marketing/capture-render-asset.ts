@@ -14,8 +14,17 @@
 import { createServiceClient } from "@/lib/supabase/service"
 
 export type CaptureResult =
-  | { ok: true; assetId: string }
+  | { ok: true; assetId: string; variant?: VariantLink }
   | { ok: false; skipped: string }
+
+/**
+ * A re-framed RENDITION of a master (wave 159 Dec 23, lane MD — Z14 / QZ24): the 9:16 version of a presentation chapter
+ * (lib/listing-presentation/section-render.ts queueVerticalChapterVersion stages `placement` + `vertical_of`). Its library row
+ * records the frame it was rendered to — from the ONE placement table (lib/remotion/composition-geometry.ts AD_PLACEMENTS, the
+ * same table the composition's calculateMetadata re-frames by) — and it is registered on the MASTER's library row as one of its
+ * `variants`, so the chapter's asset lists every frame it exists in. A master with no library row is SAID, never guessed.
+ */
+export type VariantLink = { linked: true; masterAssetId: string } | { linked: false; reason: string }
 
 const SOURCE_TABLE = "remotion_composition_renders"
 
@@ -69,12 +78,16 @@ export async function captureRenderAsMarketingAsset(
 
   const props = (render.input_props ?? {}) as Record<string, unknown>
   const sectionKey = (props.sectionKey as string | undefined) ?? null
+  const { adPlacementOf } = await import("@/lib/remotion/composition-geometry")
+  const placement = adPlacementOf(props)
+  const variantOf = typeof props.vertical_of === "string" && props.vertical_of ? props.vertical_of : null
   const tags = [
     "reusable",
     render.composition_id,
     render.entity_type ?? undefined,
     sectionKey ?? undefined,
     render.used_did_avatar ? "avatar" : undefined,
+    placement?.id,
   ].filter(Boolean) as string[]
 
   // Stills (flyers, hangers, carousel slides, thumbnails) upload as PNG/JPG —
@@ -102,12 +115,35 @@ export async function captureRenderAsMarketingAsset(
         entity_type:     render.entity_type ?? null,
         entity_id:       render.entity_id ?? null,
         captured_from:   "render_completion",
+        ...(placement ? { placement: placement.id, ratio: placement.ratio, width: placement.width, height: placement.height } : {}),
+        ...(variantOf ? { variant_of_render_id: variantOf } : {}),
       },
     })
     .select("id")
     .single()
   if (error || !inserted) return { ok: false, skipped: `insert failed: ${error?.message ?? "unknown"}` }
   const assetId = (inserted as { id: string }).id
+
+  // THE RENDITION, REGISTERED ON ITS MASTER (lane MD, Z14/QZ24). Tenant-pinned; the write is counted — a master that matched
+  // nothing, or a refused read or write, is said on the result (and logged), never reported as linked.
+  let variant: VariantLink | undefined
+  if (variantOf && placement) {
+    const { data: master, error: mErr } = await supabase.from("marketing_assets").select("id, variants")
+      .eq("source_table", SOURCE_TABLE).eq("source_id", variantOf).eq("brokerage_id", render.brokerage_id).maybeSingle()
+    if (mErr) variant = { linked: false, reason: `the master's library row could not be read (${mErr.message})` }
+    else if (!master) variant = { linked: false, reason: "the master chapter has no library row at this brokerage" }
+    else {
+      const m = master as { id: string; variants?: unknown }
+      const prior = Array.isArray(m.variants) ? (m.variants as Array<Record<string, unknown>>).filter((v) => v?.render_id !== renderId) : []
+      const entry = { placement: placement.id, ratio: placement.ratio, width: placement.width, height: placement.height, render_id: renderId, asset_id: assetId, url: render.output_url, thumbnail_url: render.thumbnail_url ?? null }
+      const { data: upd, error: uErr } = await supabase.from("marketing_assets").update({ variants: [...prior, entry] })
+        .eq("id", m.id).eq("brokerage_id", render.brokerage_id).select("id")
+      if (uErr) variant = { linked: false, reason: `the master's variants could not be written (${uErr.message})` }
+      else if (!Array.isArray(upd) || upd.length !== 1) variant = { linked: false, reason: "the master's library row matched nothing on write" }
+      else variant = { linked: true, masterAssetId: m.id }
+    }
+    if (!variant.linked) console.error(`[capture-render-asset] rendition ${renderId} (${placement.ratio}) not registered on its master ${variantOf}: ${variant.reason}`)
+  }
 
   // Wave 106 (106C) — CREATIVE LINEAGE: a captured render names the library assets it was built from.
   // The sources are what the Director's bucket-first readiness ladder REUSED for this video
@@ -129,5 +165,5 @@ export async function captureRenderAsMarketingAsset(
       if (!lin.ok) console.error("[capture-render-asset] lineage not recorded:", lin.error)
     }
   } catch (e) { console.error("[capture-render-asset] lineage failed:", (e as Error).message) }
-  return { ok: true, assetId }
+  return { ok: true, assetId, ...(variant ? { variant } : {}) }
 }

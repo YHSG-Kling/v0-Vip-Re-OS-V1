@@ -7,6 +7,7 @@ import { useState, useTransition } from "react"
 import { Button } from "@/components/ui/button"
 import { simulateTwinScenario, promoteTwinScenarioToMission } from "@/app/actions/twin-scenario"
 import type { ScenarioProjection } from "@/lib/kernel/twin-scenario"
+import { plainLabel } from "@/app/components/layout/plain-label"
 
 const PCT_LEVERS = [
   ["seller_lead_acquisition_pct", "Seller lead acquisition %"],
@@ -16,6 +17,17 @@ const PCT_LEVERS = [
   ["isa_capacity_pct", "AI ISA capacity %"],
 ] as const
 const HEADCOUNT = ["listing", "buyer", "luxury", "investor", "general"] as const
+// WAVE 159 (159K1, COPY-AUDIT): the chain stages (lib/kernel/twin-scenario.ts stage()), the coefficient keys, their source and
+// the owning manager in words — the manager by its registry name (plainLabel resolves MANAGERS), never the key. A coefficient's
+// source is a code path (the evidence lives in the engine and the ledgered run), so the person reads where it came from.
+const STAGE_LABEL: Record<string, string> = {
+  seller_demand: "Seller demand", buyer_demand: "Buyer demand", ai_isa_capacity: "AI ISA capacity", agent_capacity: "Agent capacity",
+  competency_coverage: "Skill coverage", territories: "Territories", campaign_and_ads: "Campaigns and ads", media: "Listing media",
+  transaction_capacity: "Deal desk capacity", revenue: "Revenue", fatigue: "Contact fatigue",
+}
+const LEVER_LABEL: Record<string, string> = Object.fromEntries(PCT_LEVERS.map(([k, label]) => [k, label.replace(/ %$/, "")]))
+const CONFIDENCE_LABEL: Record<string, string> = { high: "high confidence", medium: "medium confidence", low: "low confidence", assumed: "assumed" }
+const sourceWords = (confidence: string) => (confidence === "assumed" ? "an assumption, not yet measured" : "measured from your records")
 const usd = (c: number) => `$${Math.round(c / 100).toLocaleString("en-US")}`
 
 export function TwinScenarioPanel({ territories }: { territories: string[] }) {
@@ -94,8 +106,8 @@ export function TwinScenarioPanel({ territories }: { territories: string[] }) {
           <ul className="text-xs space-y-0.5">
             {p.chain.map((s) => (
               <li key={s.stage} className={s.saturated ? "text-red-600" : ""}>
-                {s.stage.replace(/_/g, " ")} — {s.utilization === null ? (s.note ?? "unbounded") : `${Math.round(s.utilization * 100)}% of capacity (${s.unit})`}
-                {p.staffingConstraint.saturationPoints[s.stage] != null ? ` · saturates at ${p.staffingConstraint.lever ?? "lever"} ${p.staffingConstraint.saturationPoints[s.stage]}%` : ""}
+                {plainLabel(STAGE_LABEL, s.stage)} — {s.utilization === null ? (s.note ?? "unbounded") : `${Math.round(s.utilization * 100)}% of capacity (${s.unit})`}
+                {p.staffingConstraint.saturationPoints[s.stage] != null ? ` · saturates at ${plainLabel(LEVER_LABEL, p.staffingConstraint.lever, "the lever").toLowerCase()} ${p.staffingConstraint.saturationPoints[s.stage]}%` : ""}
               </li>
             ))}
           </ul>
@@ -104,7 +116,7 @@ export function TwinScenarioPanel({ territories }: { territories: string[] }) {
           <details className="text-xs">
             <summary className="cursor-pointer">Assumptions & coefficients ({p.assumptions.length} assumed / low confidence of {p.coefficients.length})</summary>
             <ul className="mt-1 space-y-0.5">
-              {p.coefficients.map((k) => <li key={k.key}><span className="font-mono">{k.key}</span> = {Math.round(k.value * 1000) / 1000} {k.unit} — {k.source} [{k.confidence}, {k.manager}]</li>)}
+              {p.coefficients.map((k) => <li key={k.key}><span className="font-medium">{plainLabel({}, k.key)}</span> = {Math.round(k.value * 1000) / 1000} {k.unit} — {sourceWords(k.confidence)} ({plainLabel(CONFIDENCE_LABEL, k.confidence)}, {plainLabel({}, k.manager)})</li>)}
             </ul>
           </details>
         </div>

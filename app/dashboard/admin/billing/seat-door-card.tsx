@@ -26,11 +26,14 @@ import {
   buySeatPackagesAction,
   changePlanTierAction,
   getSeatDoorAction,
+  previewSeatPurchaseAction,
   setLicensedProducerAction,
   type SeatDoor,
+  type SeatPurchasePreview,
 } from "@/app/actions/billing"
 import { listManagingBrokerSlotsAction, setManagingBrokerAction } from "@/app/actions/managing-broker"
 import type { ManagingBrokerRoster } from "@/lib/kernel/managing-broker"
+import { TIER_LABELS, isCanonicalTier, userTypeLabel } from "@/lib/kernel/tier-role-matrix"
 
 export function SeatDoorCard() {
   const [door, setDoor] = useState<SeatDoor | null>(null)
@@ -61,30 +64,35 @@ export function SeatDoorCard() {
   return (
     <section className="rounded-lg border p-4 space-y-3">
       <div>
-        <h2 className="text-sm font-semibold">Producer seats</h2>
-        <p className="text-xs text-muted-foreground">
-          {door.seatCount ?? 0} producer{door.seatCount === 1 ? "" : "s"} seated on the {door.tier ?? "current"} plan
-          {d ? ` · band ${d.bandLimit ?? "custom"}${d.extraSeats ? ` + ${d.extraSeats} purchased` : ""}${d.remaining !== null ? ` · ${d.remaining} remaining` : ""}` : ""}.
-          Agents, team leads, brokers and broker owners are producer seats; staff never take one.
+        {/* WAVE 159 round QZ (lane FQ7): ONE seat term across the three billing surfaces — "revenue seats", the words
+            /settings/billing and Business administration print for the same 9 (this card said "producers seated"). */}
+        <h2 className="text-base font-semibold">Revenue seats</h2>
+        <p className="text-sm text-muted-foreground">
+          {/* WAVE 159 round QZ (lane FJ): the plan is named in words (it printed "multi_location" and "band custom"). */}
+          {door.seatCount ?? 0} revenue seat{door.seatCount === 1 ? "" : "s"} in use on the {isCanonicalTier(door.tier) ? TIER_LABELS[door.tier] : "current"} plan
+          {d ? (d.limit === null
+            ? " · no seat cap on this plan"
+            : ` · ${d.bandLimit === null || d.overridden ? `${d.limit - d.extraSeats} on your agreed terms` : `${d.bandLimit} included`}${d.extraSeats ? ` + ${d.extraSeats} purchased` : ""}${d.remaining !== null ? ` · ${d.remaining} remaining` : ""}`) : ""}.
+          Agents, team leads, brokers and broker owners are producer seats — the revenue seats your plan counts; staff never take one.
           A broker who runs the shop and does not sell can be marked non-producing below — except an office&apos;s managing broker, who manages that office&apos;s agents and always holds a producing seat.
         </p>
         {door.message && <p className="text-xs mt-1">{door.message}</p>}
       </div>
       {door.licensed.length > 0 && (
         <div className="space-y-1">
-          <h3 className="text-xs font-medium">Licensed brokers</h3>
+          <h3 className="text-sm font-medium">Licensed brokers</h3>
           <ul className="space-y-1">
             {door.licensed.map((p) => (
-              <li key={p.userId} className="flex items-center justify-between gap-2 text-xs">
+              <li key={p.userId} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>
-                  {p.label} <span className="text-muted-foreground">({p.role.replace("_", " ")})</span>
+                  {p.label} <span className="text-muted-foreground">({userTypeLabel(p.role)})</span>
                   {" — "}
                   {p.managingBrokerOf.length > 0
                     ? <span className="font-medium">managing broker · {p.managingBrokerOf.join(", ")} (seat)</span>
                     : p.producing ? "producing (seat)" : "non-producing (free)"}
                 </span>
                 {p.managingBrokerOf.length === 0 && (
-                  <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={pending}
+                  <Button size="sm" variant="outline" className="min-h-touch" disabled={pending}
                     onClick={() => act(() => setLicensedProducerAction(p.userId, !p.producing), p.producing ? `${p.label} marked non-producing` : `${p.label} marked producing`)}>
                     {p.producing ? "Mark non-producing" : "Mark producing"}
                   </Button>
@@ -96,7 +104,7 @@ export function SeatDoorCard() {
       )}
       {offices && (
         <div className="space-y-1">
-          <h3 className="text-xs font-medium">Managing broker per office</h3>
+          <h3 className="text-sm font-medium">Managing broker per office</h3>
           {!offices.ok && <p className="text-xs text-destructive">{offices.error ?? "Offices unavailable"}</p>}
           {offices.ok && offices.eligible.length === 0 && (
             <p className="text-xs text-muted-foreground">No broker or broker owner is seated yet — invite one to name an office&apos;s managing broker.</p>
@@ -104,7 +112,7 @@ export function SeatDoorCard() {
           {offices.ok && (
             <ul className="space-y-1">
               {offices.slots.map((s) => (
-                <li key={s.locationId ?? "principal"} className="flex items-center justify-between gap-2 text-xs">
+                <li key={s.locationId ?? "principal"} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <span>
                     {s.locationName}
                     {s.locationId === null && <span className="text-muted-foreground"> (principal office)</span>}
@@ -112,7 +120,8 @@ export function SeatDoorCard() {
                     {s.managingBrokerLabel ? <span>{s.managingBrokerLabel}{s.assignedAt ? <span className="text-muted-foreground"> · since {s.assignedAt.slice(0, 10)}{s.assignedBy ? " (assigned by an admin)" : ""}</span> : null}</span> : <span className="text-amber-700">no managing broker assigned</span>}
                   </span>
                   <select
-                    className="h-6 rounded border bg-background px-1 text-xs"
+                    aria-label={`Managing broker for ${s.locationName}`}
+                    className="min-h-touch max-w-full rounded border bg-background px-2 text-sm"
                     disabled={pending || offices.eligible.length === 0}
                     value={s.managingBrokerUserId ?? ""}
                     onChange={(e) => {
@@ -121,7 +130,7 @@ export function SeatDoorCard() {
                     }}
                   >
                     <option value="">— none —</option>
-                    {offices.eligible.map((p) => <option key={p.userId} value={p.userId}>{p.label} ({p.role.replace("_", " ")})</option>)}
+                    {offices.eligible.map((p) => <option key={p.userId} value={p.userId}>{p.label} ({userTypeLabel(p.role)})</option>)}
                   </select>
                 </li>
               ))}
@@ -142,15 +151,80 @@ export function SeatDoorCard() {
                 Downgrade to {p.tier}{p.seats !== null ? ` (${p.seats} seats)` : ""}
               </Button>
             )
+            // WAVE 159 QZ (QC1): a buy is PREVIEWED first (proration, renewal, payer, mode, cap) and confirmed against that
+            // preview. `packages` is how many MORE the door needs; the purchase takes the new TOTAL (it was sent as the total).
             if (p.kind === "buy_seats") return (
-              <Button key={i} size="sm" disabled={pending} onClick={() => act(() => buySeatPackagesAction(p.packages), `Added ${p.seatsAdded} seats`)}>
-                Buy {p.packages} seat package{p.packages === 1 ? "" : "s"} ({p.seatsAdded} seats · ${(p.priceCents / 100).toFixed(0)}/mo each)
-              </Button>
+              <SeatPurchasePanel key={i} currentPackages={d?.extraSeats && p.size ? Math.round(d.extraSeats / p.size) : 0} suggestedAdd={p.packages}
+                packageSize={p.size} priceCents={p.priceCents} onDone={load} />
             )
             return <span key={i} className="text-xs text-muted-foreground self-center">Contact us for custom seating</span>
           })}
         </div>
       )}
     </section>
+  )
+}
+
+const money = (cents: number | null | undefined) => (typeof cents === "number" ? `${cents < 0 ? "−" : ""}$${(Math.abs(cents) / 100).toFixed(2)}` : "—")
+const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—")
+
+/**
+ * BUY SEATS — PREVIEW, THEN CONFIRM (wave 159 round QZ, lane QC1 — gate QZ07). The tenant picks how many seat packages they
+ * want in TOTAL; "Preview" asks the server what that costs (previewSeatPurchaseAction: the proration on the next invoice, the
+ * renewal, the seats it adds, who pays, test or live, the cap); "Confirm" sends back the preview's seal and nothing else — the
+ * server re-checks every fact and refuses when anything moved. One call to action at a time.
+ */
+export function SeatPurchasePanel({ currentPackages, suggestedAdd = 1, packageSize, priceCents, onDone }: {
+  currentPackages: number; suggestedAdd?: number; packageSize: number; priceCents: number; onDone?: () => void | Promise<void>
+}) {
+  const [target, setTarget] = useState(currentPackages + Math.max(1, suggestedAdd))
+  const [preview, setPreview] = useState<SeatPurchasePreview | null>(null)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [pending, start] = useTransition()
+  const p = preview?.preview ?? null
+  const blocked = !!preview && (!preview.ok || preview.blockers.length > 0)
+  return (
+    <div className="w-full rounded-md border border-vip-sand bg-white p-3 space-y-2" data-testid="seat-purchase-panel">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="text-xs font-medium" htmlFor="seat-packages-total">Seat packages in total</label>
+        <input id="seat-packages-total" type="number" min={0} max={500} value={target} disabled={pending}
+          onChange={(e) => { setTarget(Math.max(0, Math.min(500, Math.floor(Number(e.target.value) || 0)))); setPreview(null); setReceipt(null) }}
+          className="h-9 w-20 rounded border px-2 text-sm" />
+        <span className="text-xs text-muted-foreground">You have {currentPackages} now · {packageSize} seats each · {money(priceCents)} a month per package</span>
+        <Button size="sm" variant="outline" disabled={pending || target === currentPackages}
+          onClick={() => start(async () => { setError(null); setReceipt(null); setPreview(await previewSeatPurchaseAction(target)) })}>
+          Preview the charge
+        </Button>
+      </div>
+      {preview && !preview.ok && <p role="alert" className="text-xs text-destructive">{preview.error ?? "The change could not be priced."}</p>}
+      {preview?.ok && p && (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4" aria-label="What this change costs">
+          <div><dt className="text-muted-foreground">Seats</dt><dd className="font-medium">{p.seatDelta >= 0 ? "+" : ""}{p.seatDelta} ({preview.limitBefore ?? "custom"} → {preview.limitAfter ?? "custom"})</dd></div>
+          <div><dt className="text-muted-foreground">{p.trialing ? "Charged when the trial ends" : "On your next invoice"}</dt><dd className="font-medium">{p.trialing ? money(p.seatPackagesRenewalCents) : money(p.proratedNetCents)}</dd></div>
+          <div><dt className="text-muted-foreground">Seat packages at renewal</dt><dd className="font-medium">{money(p.seatPackagesRenewalCents)} / period · {day(p.periodEnd)}</dd></div>
+          <div><dt className="text-muted-foreground">Paid by</dt><dd className="font-medium">{preview.payerName ?? "This account"}</dd></div>
+          <div><dt className="text-muted-foreground">Payment mode</dt><dd className="font-medium">{preview.mode === "sandbox" ? "Test (sandbox) — no money moves" : preview.mode === "live" ? "Live" : "Off in this environment — nothing can be bought"}</dd></div>
+          <div><dt className="text-muted-foreground">Monthly seat-spend cap</dt><dd className="font-medium">{preview.capCents === null ? "None recorded" : money(preview.capCents)}</dd></div>
+          {p.renewalTotalCents !== null && <div><dt className="text-muted-foreground">Plan + seats at renewal</dt><dd className="font-medium">{money(p.renewalTotalCents)}</dd></div>}
+          {p.fractionRemaining !== null && !p.trialing && <div><dt className="text-muted-foreground">Period left</dt><dd className="font-medium">{Math.round(p.fractionRemaining * 100)}%</dd></div>}
+        </dl>
+      )}
+      {preview?.ok && preview.blockers.length > 0 && (
+        <ul className="list-disc pl-4 text-xs text-vip-caution">{preview.blockers.map((b) => <li key={b}>{b}</li>)}</ul>
+      )}
+      {preview?.ok && !blocked && (
+        <Button size="sm" disabled={pending}
+          onClick={() => start(async () => {
+            const r = await buySeatPackagesAction(target, { digest: preview.digest, prorationAt: preview.prorationAt })
+            if (r.ok) { setReceipt(`Receipt ${r.receipt.reference ? r.receipt.reference.slice(0, 8).toUpperCase() : "not recorded"} · ${r.receipt.mode === "sandbox" ? "test purchase" : "live purchase"} · ${money(r.receipt.proratedNetCents)} on the next invoice`); setPreview(null); await onDone?.() }
+            else setError(r.error)
+          })}>
+          Confirm — {p && p.deltaPackages >= 0 ? `buy ${p.deltaPackages} package${p.deltaPackages === 1 ? "" : "s"}` : `remove ${Math.abs(p?.deltaPackages ?? 0)} package${Math.abs(p?.deltaPackages ?? 0) === 1 ? "" : "s"}`}
+        </Button>
+      )}
+      {receipt && <p role="status" className="text-xs text-vip-success">{receipt}</p>}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    </div>
   )
 }

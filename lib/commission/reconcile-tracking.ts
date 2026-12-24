@@ -77,7 +77,40 @@ export function aggregateLedgerStatus(rows: Array<{ status?: string | null; dist
 export async function finalizeCommissionAtClose(
   svc: Svc,
   params: { transactionId: string; brokerageId: string; actorUserId: string },
-): Promise<{ autoApproved: number; offersCda: boolean }> {
+): Promise<{ autoApproved: number; offersCda: boolean; frozen: boolean; reconciliation: CloseReconciliation | null }> {
+  // WAVE 159 (lane Y3 — owner addendum 2026-12-09 §2A, G159-N08): THE CLOSE IS RECONCILED, NEVER A SILENT SUCCESS. Both close
+  // doors reach this function (lib/transactions/stage-progression.ts advanceStage → CLOSED, and lib/kernel/transactions.ts
+  // closeTransactionCommand), so the closed-deal commission reconciler runs here, once per close: the verdict is JUDGED first
+  // (a frozen deal auto-approves NOTHING — a close is never recorded as a human approver of a payout the facts do not support),
+  // then RECORDED after any approval (the receipt carries the payable states as they stand; an exception is raised, tasked and
+  // alerted). A reconciler that throws is reported as such — the earnings stay pending for a person (fail closed).
+  const { reconcileClosedDealCommission, readClosedDealCommission } = await import("@/lib/finance/commission-leak-reaper")
+  let frozen = true
+  try {
+    const judged = await readClosedDealCommission(svc as never, params.brokerageId, params.transactionId)
+    frozen = judged.verdict.freeze
+  } catch (e) {
+    console.error(`[reconcile-tracking] the commission at close of ${params.transactionId} could not be reconciled — nothing auto-approved: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  const record = async (): Promise<CloseReconciliation | null> => {
+    try {
+      const r = await reconcileClosedDealCommission(svc as never, { brokerageId: params.brokerageId, transactionId: params.transactionId, trigger: "close" })
+      for (const p of r.problems) console.error(`[reconcile-tracking] commission reconciliation at close of ${params.transactionId}: ${p}`)
+      const findings = r.verdict.findings.map((x) => x.sentence)
+      // WAVE 159 · ROUND Z · LANE ZA2 (P6 / Z20 / RA12): an exception is in finance's payout review on THIS request when its record
+      // landed — the raise on the action ledger, or its task (listOpenCommissionExceptions reads both). The close says which.
+      const listed = r.verdict.verdict === "exception" && !!(r.exceptionId || r.taskId)
+      return {
+        state: r.verdict.state, label: r.verdict.label, findings, frozen: r.verdict.freeze, exceptionId: r.exceptionId, taskId: r.taskId, receiptId: r.receiptId,
+        listedForFinanceReview: listed,
+        message: closeCommissionMessage({ exception: r.verdict.verdict === "exception", label: r.verdict.label, findings, frozen: r.verdict.freeze, listed }),
+      }
+    } catch (e) {
+      console.error(`[reconcile-tracking] the commission reconciliation at close of ${params.transactionId} was not recorded: ${e instanceof Error ? e.message : String(e)}`)
+      return null
+    }
+  }
+
   const { data: brk, error: brkErr } = await svc
     .from("brokerages")
     .select("offers_cda, non_cda_payout_default")
@@ -97,12 +130,15 @@ export async function finalizeCommissionAtClose(
   const governing = effective && effective.ok ? effective.deals[params.transactionId]?.governing : undefined
   if (!governing) {
     console.error(`[reconcile-tracking] the CDA policy for ${params.transactionId} could not be read (${brkErr?.message ?? (effective && !effective.ok ? effective.error : "brokerage or deal not found")}) — nothing auto-approved at close`)
-    return { autoApproved: 0, offersCda: true }
+    return { autoApproved: 0, offersCda: true, frozen, reconciliation: await record() }
   }
   const offersCda = resolveCdaMode(governing).mode === "cda"
 
-  // Non-CDA: no CDA authorization step exists, so closing the deal authorizes the amount.
-  if (offersCda) return { autoApproved: 0, offersCda }
+  // CDA brokerages: the broker's CDA signature authorizes the amount, never the close.
+  if (offersCda) return { autoApproved: 0, offersCda, frozen, reconciliation: await record() }
+  // Non-CDA: no CDA authorization step exists, so closing the deal authorizes the amount — unless the commission is an
+  // exception (CLOSED — PAYOUT REVIEW), which holds every earnings record pending for the brokerage's finance admin.
+  if (frozen) return { autoApproved: 0, offersCda, frozen, reconciliation: await record() }
 
   const nowIso = new Date().toISOString()
   const { data: pending } = await svc
@@ -113,14 +149,47 @@ export async function finalizeCommissionAtClose(
     .eq("status", "pending")
   let autoApproved = 0
   for (const row of (pending ?? []) as Array<{ id: string }>) {
-    const { error } = await svc
+    // COUNTED (CLAUDE.md §3 — an UPDATE matching nothing resolves too): only a row that actually moved is reported approved.
+    const { data: moved, error } = await svc
       .from("agent_commissions")
       .update({ status: "approved", approved_at: nowIso, approved_by: params.actorUserId, updated_at: nowIso })
       .eq("id", row.id)
       .eq("status", "pending")
-    if (!error) autoApproved++
+      .select("id")
+    if (error) console.error(`[reconcile-tracking] auto-approval of ${row.id} at close refused: ${error.message}`)
+    else if (Array.isArray(moved) && moved.length === 1) autoApproved++
   }
-  return { autoApproved, offersCda }
+  return { autoApproved, offersCda, frozen: false, reconciliation: await record() }
+}
+
+/** What the close reports about its commission (wave 159, lane Y3) — plain English, never an amount. */
+interface CloseReconciliation {
+  state: string
+  label: string
+  findings: string[]
+  frozen: boolean
+  exceptionId: string | null
+  taskId: string | null
+  receiptId: string | null
+  /** Wave 159 round Z, lane ZA2: the exception is in finance's payout review on this same request (its record or its task landed). */
+  listedForFinanceReview: boolean
+  /** Wave 159 round Z, lane ZA2: the close-result message a person reads — the verdict, its findings, where it went. Never an amount. */
+  message: string
+}
+
+/**
+ * PURE (wave 159 · round Z · lane ZA2, punch list P6 / Z20 / RA12 — the Y3 cross-lane item "the close-result toast"): the sentence the
+ * close returns about its commission. An exception names its findings, says whether it is in finance's payout review NOW (or that
+ * the entry could not be recorded and who to tell), that payouts are held, and that no commission amount was filled in. It never
+ * carries a figure: the findings are the reconciler's own words, which name no amount.
+ */
+function closeCommissionMessage(i: { exception: boolean; label: string; findings: string[]; frozen: boolean; listed: boolean }): string {
+  if (!i.exception) return `Transaction closed — ${i.label}.`
+  const held = i.frozen ? " Every payout on this deal is held until finance resolves it." : ""
+  const where = i.listed
+    ? " It is listed in finance's payout review now."
+    : " Its payout review entry could not be recorded — tell the brokerage's finance admin."
+  return `Transaction closed — ${i.label}. ${i.findings.join(" ")}${where}${held} No commission amount was filled in.`.replace(/\s+/g, " ").trim()
 }
 
 /**

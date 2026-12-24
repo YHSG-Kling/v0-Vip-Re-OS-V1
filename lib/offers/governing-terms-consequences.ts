@@ -303,9 +303,11 @@ export async function afterExecutedContractChange(svc: Svc, input: ExecutedChang
     out.review.escalated = unresolved.length > 0 && (out.notified > 0 || out.complianceReReview.ran)
     const userIds = new Set<string>()
     if (tx?.coordinator_id) {
-      const { data: tc, error: tcErr } = await svc.from("transaction_coordinators").select("user_id").eq("id", tx.coordinator_id).eq("brokerage_id", input.brokerageId).maybeSingle()
-      if (tcErr) out.errors.push(`coordinator read refused: ${tcErr.message}`)
-      const u = (tc as { user_id?: string | null } | null)?.user_id
+      // the ONE coordinator crossing (lib/auth/agent-work-oversight.ts): tenant-pinned, ACTIVE rows only
+      const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+      const coordinator = await resolveUserIdsForCoordinatorRecords(svc, input.brokerageId, [tx.coordinator_id])
+      if (!coordinator.ok) out.errors.push(`coordinator read refused: ${coordinator.error}`)
+      const u = coordinator.ok ? coordinator.userIdByCoordinatorId.get(String(tx.coordinator_id)) : null
       if (u) userIds.add(u)
     }
     if (tx?.agent_id) {

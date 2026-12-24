@@ -39,7 +39,16 @@ export interface ProductLiveAgent {
 }
 
 export interface ProductBrand {
+  /**
+   * THE PRODUCT NAME (productName) — the ONE configurable name of the software (owner OC-27, 2026-12-07: "VIPAgents.ai is the
+   * software company; the product has no name yet"). Its default is a neutral placeholder until the owner chooses a name and checks
+   * trademarks and domains; staff set it on the growth board's brand card. Never a subscriber's brand (The Kling Group / AXEN Realty
+   * is ONE subscriber — never a platform default).
+   */
   name: string
+  // WAVE 159 (159I merge, owner OC-27) — TOMBSTONE: a `companyName` field lived here on lane 159I's branch. The COMPANY's name has
+  // ONE spelling, the consent kernel's PLATFORM_CONTROLLER_NAME (lib/kernel/compliance/consent-component.ts:504, which /legal and
+  // every form already read); the company's legal name on the platform's email is `legalName` below (159E2). Its callers moved there.
   tagline: string
   primaryColor: string
   accentColor: string
@@ -59,6 +68,16 @@ export interface ProductBrand {
   receptionGreeting: string
   /** The platform's own D-ID live agent (lane 77B). */
   liveAgent: ProductLiveAgent
+  /**
+   * WAVE 159 (lane 159E2, OC-21): the platform's OWN sender identity on its email to prospective subscribers. The legal business
+   * name (null → the COMPANY's one spelling, consent-component.ts PLATFORM_CONTROLLER_NAME — 159I merge, OC-27: the company sends,
+   * never the product), and a physical postal address with street, city, state and ZIP. Platform email never
+   * borrows a tenant's: the sales rep's home brokerage is only a delivery key (lib/platform/sales-rep.ts). With no address on
+   * file a platform MARKETING email is refused when it is assembled (lib/kernel/communications/assemble-email.ts, fail closed); a
+   * transactional one still goes. Set by platform marketing staff in the brand kit (the growth board's brand card).
+   */
+  legalName: string | null
+  postalAddress: string | null
 }
 
 export const DEFAULT_PRODUCT_LIVE_AGENT: ProductLiveAgent = {
@@ -71,9 +90,13 @@ export const DEFAULT_PRODUCT_LIVE_AGENT: ProductLiveAgent = {
   didAgentId: null,
 }
 
+// WAVE 159 (lane 159I, owner OC-27): the product has no name yet, so the default is a NEUTRAL placeholder ("VIP Agents" was the
+// company's name standing in for the product's). The company is VIPAgents.ai (consent-component.ts PLATFORM_CONTROLLER_NAME). The
+// tagline is the positioning the owner allows — built by people who work in real estate to end the switching between tools — with
+// no performance number.
 export const DEFAULT_PRODUCT_BRAND: ProductBrand = {
-  name: "VIP Agents",
-  tagline: "The AI team that runs the whole business",
+  name: "Real Estate OS",
+  tagline: "Built by people who work in real estate, so the whole business runs in one place instead of across disconnected tools",
   primaryColor: "#0F172A",
   accentColor: "#F59E0B",
   logoUrl: null,
@@ -81,6 +104,8 @@ export const DEFAULT_PRODUCT_BRAND: ProductBrand = {
   voicePitch: "an AI-powered operating system for real-estate brokerages, teams, and agents — an accountable AI team that handles reception, follow-up, marketing, and operations in one command center",
   receptionGreeting: "Are you calling to learn about the platform, or are you already a customer who needs support?",
   liveAgent: DEFAULT_PRODUCT_LIVE_AGENT,
+  legalName: null,
+  postalAddress: null,
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/
@@ -118,6 +143,9 @@ export function resolveProductBrand(raw: any): ProductBrand {
     voicePitch: (typeof r.voicePitch === "string" && r.voicePitch.trim()) ? r.voicePitch.trim().slice(0, 600) : DEFAULT_PRODUCT_BRAND.voicePitch,
     receptionGreeting: (typeof r.receptionGreeting === "string" && r.receptionGreeting.trim()) ? r.receptionGreeting.trim().slice(0, 300) : DEFAULT_PRODUCT_BRAND.receptionGreeting,
     liveAgent: resolveProductLiveAgent(r.liveAgent),
+    // Plain text, bounded, whitespace collapsed; anything else is "not on file" (never a guessed address).
+    legalName: (typeof r.legalName === "string" && r.legalName.trim()) ? r.legalName.trim().replace(/\s+/g, " ").slice(0, 120) : DEFAULT_PRODUCT_BRAND.legalName,
+    postalAddress: (typeof r.postalAddress === "string" && r.postalAddress.trim()) ? r.postalAddress.trim().replace(/\s+/g, " ").slice(0, 300) : DEFAULT_PRODUCT_BRAND.postalAddress,
   }
 }
 
@@ -133,6 +161,37 @@ export async function loadProductBrand(svc: any): Promise<ProductBrand> {
     return resolveProductBrand((data as any)?.product_brand)
   } catch {
     return DEFAULT_PRODUCT_BRAND
+  }
+}
+
+// ── THE TAB ON A TENANT'S PUBLIC PAGE (wave 159 round QZ, lane SC1d) ───────────────────────────────────────────────
+// The root layout's title template carries the PLATFORM's name ("%s · <platform>", app/layout.tsx) and its description is the
+// platform's pitch. A TENANT's public page — a brokerage's storefront, careers page, agent page, form, kiosk, open house, post,
+// video page — is the brokerage's, not ours (the review: a visitor read "… · <platform>" in the tab). Each such page returns
+// this from its OWN generateMetadata: an ABSOLUTE title (Next skips the parent template), its own description or none, and the
+// tenant's name as the home-screen title. The tenant's name comes from the page's existing public read under its public rule
+// (a draft, an inactive form or an unpublished post names nobody); with no tenant read the page's own words stand alone.
+// The root layout reads no request header for this — every app route keeps the platform's template and its rendering mode.
+
+/** The neutral word a tenant page's tab falls back to — the word those pages already used when their tenant was not found. */
+const TENANT_PAGE_FALLBACK_TITLE = "Real Estate"
+
+const tabWords = (v: string | null | undefined): string => String(v ?? "").replace(/\s+/g, " ").trim()
+
+/** PURE. The metadata a TENANT public page owns: "<page words> · <tenant>" as an ABSOLUTE title (the tenant alone when the
+ *  page names nothing, the words alone when no tenant was read — never the platform's name), the page's own description or
+ *  NONE (null overrides the platform's pitch inherited from the root), and the tenant as the home-screen title. */
+export function tenantPageMetadata(words: string | null | undefined, tenantName: string | null | undefined, description: string | null = null): {
+  title: { absolute: string }
+  description: string | null
+  appleWebApp: { capable: true; statusBarStyle: "default"; title: string }
+} {
+  const w = tabWords(words), n = tabWords(tenantName)
+  const absolute = w && n ? (w === n || w.endsWith(` · ${n}`) ? w : `${w} · ${n}`) : w || n || TENANT_PAGE_FALLBACK_TITLE
+  return {
+    title: { absolute },
+    description: tabWords(description) || null,
+    appleWebApp: { capable: true, statusBarStyle: "default", title: n || w || TENANT_PAGE_FALLBACK_TITLE },
   }
 }
 
@@ -168,4 +227,85 @@ export function topicToAngle(topic: string, brand: ProductBrand): { hook: string
     hook: `Everyone's talking about ${t}. Here's the part that matters.`,
     proof: `Features come and go — what compounds is an accountable AI TEAM: every handoff owned, every send compliance-gated at the wire, one command center from lead to lifetime client. That's what ${brand.name} is.`,
   }
+}
+
+/**
+ * The brand tile's letters: the tenant's own initials (first letters of its first two words, "Larkhaven Realty Group" →
+ * "LR"), or the product's initial when no tenant name was read — the reviewer saw the product's "R" on every tenant's rail.
+ * ONE rule for every surface that draws a tenant's mark without a logo: the navigation rail
+ * (app/components/layout/sidebar.tsx) and the Academy command strip (app/academy/components/os/academy-command-strip.tsx).
+ * Moved here from the sidebar (wave 159 round QZ, lane FQ6 integration) because the strip needed the same letters and a
+ * component module is not a library; this file was already imported by both.
+ */
+export function brandTileInitials(tenantName: string | null | undefined, productName: string): string {
+  const words = String(tenantName ?? "").trim().split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w))
+  if (!words.length) return productName.trim().charAt(0).toUpperCase()
+  return words.slice(0, 2).map((w) => w.replace(/[^A-Za-z0-9]/g, "").charAt(0).toUpperCase()).join("")
+}
+
+// ─── THE TENANT'S MARK — folded from lib/branding/tenant-mark.ts, wave 159 round QZ: one module per domain / import cap ─────────
+// TOMBSTONE: lib/branding/tenant-mark.ts is gone. Its whole body (the header below, TenantMark, tenantInitials, safeBrandColor,
+// readableTextOn, tenantMarkFrom and the private safeLogoUrl) moved here unchanged; its one import was brandTileInitials, which
+// is defined above in this file, so the import line was dropped and nothing else changed. Still PURE and client-safe — this
+// file has no imports. Readers: app/portal/[contactId]/layout.tsx, app/portal/[contactId]/properties/page.tsx and the client
+// card app/components/portal/HomeCover.tsx import it from this file.
+// lib/branding/tenant-mark.ts — WAVE 159 round QZ (lane FQ3).
+//
+// The tenant's MARK on a client-facing surface where no photo or logo was supplied: its logo when it has a safe one, else
+// its initials over its brand color. PURE and client-safe (its one import is the import-free lib/platform/product-brand.ts),
+// so the portal's server pages, its client cards and scripts/wave159-r1-fq13-guard.ts all call the same code.
+//
+// Why: every home card on the buyer portal drew an empty grey box with a house glyph where the photo belongs (the owner's
+// "incomplete placeholder art"), and the portal header named the brokerage in grey text with no mark at all. The owner's
+// rule for placeholder art: a real image, or a TITLED cover — the title over the brand color, plus the tenant logo or
+// initials — never a grey box with an icon.
+//
+// The initials are THE rail brand tile's rule (lib/platform/product-brand.ts brandTileInitials — the first letters of the
+// first two words), called, never restated: one rule for the rail, the Academy strip and every client-facing cover.
+
+/** What a cover or a header needs to draw the tenant's mark. Plain data — it crosses from a server page to a client card. */
+export interface TenantMark {
+  name: string
+  /** https or same-origin only, else null (a tenant-supplied URL is never trusted as a scheme). */
+  logoUrl: string | null
+  /** A #rgb / #rrggbb brand color; the neutral navy when none was set or the value is not a color. */
+  color: string
+}
+
+const DEFAULT_MARK_COLOR = "#0F172A"
+
+/** "Larkhaven Realty Group" → "LR"; "" → "" (no product letter stands in for a tenant here: a cover with no name draws no mark).
+ *  TOMBSTONE (lane R1): the restated body of brandTileInitials that lane FQ3 wrote here is gone — survivor
+ *  lib/platform/product-brand.ts brandTileInitials, called with an empty product name. */
+export function tenantInitials(name: string | null | undefined): string {
+  return brandTileInitials(name, "")
+}
+
+/** A logo URL the page may load: an https URL or a same-origin path — never another scheme. */
+function safeLogoUrl(url: unknown): string | null {
+  const s = typeof url === "string" ? url.trim() : ""
+  return /^https:\/\/\S+$/i.test(s) || /^\/(?!\/)\S*$/.test(s) ? s : null
+}
+
+/** A brand color the page may paint: #rgb or #rrggbb, else the neutral navy. */
+export function safeBrandColor(color: unknown): string {
+  const s = typeof color === "string" ? color.trim() : ""
+  return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(s) ? s : DEFAULT_MARK_COLOR
+}
+
+/** The text color that reads on `hex` (WCAG relative luminance): white on a dark brand color, near-black on a light one. */
+export function readableTextOn(hex: string): "#FFFFFF" | "#0F172A" {
+  const c = safeBrandColor(hex).slice(1)
+  const full = c.length === 3 ? c.split("").map((x) => x + x).join("") : c
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  // white wins when its contrast is at least the dark text's: (1.05)/(L+0.05) ≥ (L+0.05)/(0.0089+0.05)
+  return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.0589 ? "#FFFFFF" : "#0F172A"
+}
+
+/** The mark from the one brand cascade's answer (lib/branding/resolve-brand-context.ts) — null when there was none. */
+export function tenantMarkFrom(brand: { displayName?: string | null; visual?: { logoUrl?: string | null; primaryColor?: string | null } | null } | null | undefined): TenantMark | null {
+  const name = String(brand?.displayName ?? "").trim()
+  if (!brand || !name) return null
+  return { name, logoUrl: safeLogoUrl(brand.visual?.logoUrl), color: safeBrandColor(brand.visual?.primaryColor) }
 }

@@ -84,4 +84,10 @@ export interface SellerUpgrade {
   estimatedCost?: number | null
   /** When the seller says the work was done, as far as it is known. */
   completedOn?: string | null
+  /**
+   * WAVE 158 (lane 158E): WHO said it and through which door, in plain words — e.g. "the seller, through the booking
+   * intake, 2026-12-03". Present on intake-sourced upgrades (lib/cma/seller-upgrades.ts sellerStatedUpgradesFromIntake);
+   * a citation, never a value.
+   */
+  source?: string | null
 }

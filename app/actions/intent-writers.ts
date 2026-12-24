@@ -208,7 +208,11 @@ export async function logPropertyUpgrade(input: {
   listingId: string
   description: string
   estimatedCost?: number | null
-  roiEstimate?: number | null
+  // TOMBSTONE (wave 158, integrator): `roiEstimate` → `property_upgrades.roi_estimate` was accepted here and written, and no
+  // caller ever passed it. Its one reader (the "% ROI" on the seller CMA tab, app/actions/seller-cma.ts) was removed by lane
+  // 158E because a return-on-upgrade percentage is a value claim nobody sourced — the owner's rule is that no figure about a
+  // seller's home is invented. SURVIVOR for what the seller did to the home: lib/cma/seller-upgrades.ts readSellerIntakeFacts
+  // (the seller's own words, stated date and stated cost, each with who said it). The column stays; nothing writes it.
   status?: "suggested" | "approved" | "completed" | "declined"
 }): Promise<{ success: boolean; upgradeId?: string; receipt?: LedgerReceipt; error?: string }> {
   const ctx = await getAgentContext()
@@ -223,7 +227,6 @@ export async function logPropertyUpgrade(input: {
     brokerage_id: ctx.brokerageId,
     upgrade_description: input.description.trim(),
     estimated_cost: input.estimatedCost ?? null,
-    roi_estimate: input.roiEstimate ?? null,
     status: input.status ?? "completed", // sellers usually report work already done
   }).select("id").single()
   if (error) return { success: false, error: error.message }

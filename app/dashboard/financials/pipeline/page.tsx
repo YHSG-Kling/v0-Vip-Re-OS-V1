@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { TrendingUp } from "lucide-react"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 import { usd } from "@/lib/format/money"
+import { closedWithoutCommissionNote } from "@/lib/finance/commission-leak-policy"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 
 export const dynamic = "force-dynamic"
@@ -46,6 +47,9 @@ export default async function RevenuePipelinePage() {
             <CardContent>
               <p className="text-3xl font-bold">{usd(w.weightedGci)}</p>
               <p className="text-xs text-muted-foreground mt-1">weighted GCI · {usd(w.rawGci)} unweighted</p>
+              {closedWithoutCommissionNote(w.unpricedCount, "open") && (
+                <p className="text-xs text-amber-700 mt-1">{closedWithoutCommissionNote(w.unpricedCount, "open")}</p>
+              )}
               {w.byStage.length > 0 && (
                 <div className="mt-3 space-y-1">
                   {w.byStage.slice(0, 4).map((s) => (

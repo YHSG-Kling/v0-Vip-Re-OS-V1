@@ -78,6 +78,35 @@ export interface AssignmentRuleInput {
   restoredFrom?: { policyKey: string; version: number } | null
 }
 
+/**
+ * WAVE 159 (lane 159A4, reach audit — 3 rows; Q33 "routing configuration tenant-level for the authorized admin, team-specific
+ * where delegated"): the roster gate is a list of user types, not a reach. A team lead replaced another team's rule's agents
+ * with their own, deactivated it, or created a rule naming another team. A rule is in a seat's reach when it names a team the
+ * seat oversees (its lead; the broker of the team's office; the tenant owner) AND every agent it routes to is in that seat's
+ * reach; a rule with no team routes the TENANT's leads (leads belong to the brokerage), so only a tenant-wide seat that may
+ * write changes one. Judged on the row BEFORE a change and on the row it leaves. The ONE list scope
+ * (lib/auth/agent-work-oversight.ts).
+ */
+async function ruleReach(svc: ReturnType<typeof createServiceClient>, auth: { userId: string; brokerageId: string; userType: string }) {
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(svc, auth)
+  if (!ls.ok) return { ok: false as const, error: ls.error }
+  const { data: teams, error } = await svc.from("teams").select("id, location_id").eq("brokerage_id", auth.brokerageId)
+  if (error) return { ok: false as const, error: "Your brokerage's teams could not be read — routing is held until they can." }
+  const office = new Map(((teams ?? []) as Array<{ id: string; location_id: string | null }>).map((t) => [t.id, t.location_id ?? null]))
+  const scope = ls.scope
+  const allows = (rule: { team_id?: unknown; agent_ids?: unknown }): boolean => {
+    if (!scope.canWrite) return false
+    if (scope.kind === "tenant") return true
+    const teamId = typeof rule.team_id === "string" && rule.team_id ? rule.team_id : null
+    if (!teamId || !agentWorkInListScope(scope, { teamId, locationId: office.get(teamId) ?? null })) return false
+    const ids = Array.isArray(rule.agent_ids) ? (rule.agent_ids as unknown[]).filter((x): x is string => typeof x === "string") : []
+    return ids.every((a) => scope.agentIds.includes(a))
+  }
+  return { ok: true as const, allows }
+}
+const RULE_OUT_OF_REACH = "This routing rule reaches a team or agent outside your oversight — the tenant owner can change it"
+
 /** Verify a rule id belongs to the caller's brokerage before mutating it — and return the row it
  *  had (the `previous` of the version the write appends). */
 async function ruleBelongsToBrokerage(svc: ReturnType<typeof createServiceClient>, ruleId: string, brokerageId: string): Promise<Record<string, unknown> | null> {
@@ -99,6 +128,9 @@ export async function saveAssignmentRuleAction(
   const teamId = input.teamId?.trim() || null
 
   const svc = createServiceClient()
+  const reach = await ruleReach(svc, auth)
+  if (!reach.ok) return reach
+  if (!reach.allows({ team_id: teamId, agent_ids: agentIds })) return { ok: false, error: RULE_OUT_OF_REACH }
 
   // brokerage_id is ALWAYS pinned to the caller's own tenant — never trusted from
   // the client — so a rule can't be created/moved onto another brokerage.
@@ -118,6 +150,7 @@ export async function saveAssignmentRuleAction(
     if (!previous) {
       return { ok: false, error: "Rule not found for this brokerage" }
     }
+    if (!reach.allows(previous)) return { ok: false, error: RULE_OUT_OF_REACH }
     const { error } = await svc.from("assignment_rules").update(payload).eq("id", input.id)
     if (error) return { ok: false, error: error.message }
     await versionRule(svc, { brokerageId: auth.brokerageId, ruleId: input.id, previous, value: payload, userId: auth.userId, reason: "assignment rule saved" })
@@ -153,6 +186,9 @@ export async function toggleAssignmentRuleAction(
   if (!previous) {
     return { ok: false, error: "Rule not found for this brokerage" }
   }
+  const reach = await ruleReach(svc, auth)
+  if (!reach.ok) return reach
+  if (!reach.allows(previous)) return { ok: false, error: RULE_OUT_OF_REACH }
   const { error } = await svc.from("assignment_rules").update({ is_active: isActive }).eq("id", ruleId)
   if (error) return { ok: false, error: error.message }
   await versionRule(svc, { brokerageId: auth.brokerageId, ruleId, previous, value: { ...previous, is_active: isActive }, userId: auth.userId, reason: `assignment rule ${isActive ? "activated" : "deactivated"}` })
@@ -170,6 +206,9 @@ export async function deleteAssignmentRuleAction(
   if (!previous) {
     return { ok: false, error: "Rule not found for this brokerage" }
   }
+  const reach = await ruleReach(svc, auth)
+  if (!reach.ok) return reach
+  if (!reach.allows(previous)) return { ok: false, error: RULE_OUT_OF_REACH }
   // .select() + count: a DELETE matching nothing also resolves (CLAUDE.md §3).
   const { data: deleted, error } = await svc.from("assignment_rules").delete().eq("id", ruleId).eq("brokerage_id", auth.brokerageId).select("id")
   if (error) return { ok: false, error: error.message }
@@ -177,4 +216,47 @@ export async function deleteAssignmentRuleAction(
   await versionRule(svc, { brokerageId: auth.brokerageId, ruleId, previous, value: null, userId: auth.userId, reason: "assignment rule deleted" })
   revalidatePath("/dashboard/admin/assignment-rules")
   return { ok: true }
+}
+
+/**
+ * THE PREVIEW'S "NO RULE MATCHED" ANSWER, NAMED (wave 159 round QZ, lane FQ5 — the review: "Preview routing does not name the
+ * agent who would receive the test contact"). Asks the SAME resolver the assignment engine runs when no rule fires —
+ * lib/lead-assignment/default-assignment.ts assignByDefaultMethod (step 5 of resolveAgentForContact, over the tenant's active
+ * agents) — with the test contact's hints, and returns the agent it would pick, by name, with the resolver's own reason.
+ * READ ONLY: assignByDefaultMethod and the capacity pick it calls read the roster, the setting and the workload and write
+ * nothing. Tenant from the SESSION (requireAdmin); nothing about the tenant is taken from the caller.
+ */
+export async function previewFallbackAssigneeAction(input: {
+  leadScore?: number | null
+  zip?: string | null
+  source?: string | null
+  urgency?: string | null
+}): Promise<
+  | { ok: true; agentName: string | null; method: string; reason: string | null; held: boolean }
+  | { ok: false; error: string }
+> {
+  const auth = await requireAdmin()
+  if (!auth.ok) return auth
+  const svc = createServiceClient()
+  const clean = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 64) : null)
+  const { assignByDefaultMethod } = await import("@/lib/lead-assignment/default-assignment")
+  const r = await assignByDefaultMethod(svc, auth.brokerageId, {
+    lead_score: typeof input?.leadScore === "number" && Number.isFinite(input.leadScore) ? input.leadScore : null,
+    property_zip_code: clean(input?.zip),
+    source: clean(input?.source),
+    urgency_level: clean(input?.urgency),
+  })
+  if (r.error) return { ok: false, error: `The default assignment could not be worked out: ${r.error}` }
+  if (!r.agentId) return { ok: true, agentName: null, method: r.method, reason: r.reason ?? null, held: r.held }
+  // The agent's person, tenant-pinned (agents.id is not a users.id — CLAUDE.md §3: cross via agents.user_id).
+  const { data, error } = await svc
+    .from("agents")
+    .select("id, users!user_id ( first_name, last_name )")
+    .eq("id", r.agentId)
+    .eq("brokerage_id", auth.brokerageId)
+    .maybeSingle()
+  if (error) return { ok: false, error: "The chosen agent's name could not be read." }
+  const u = (data as { users?: { first_name?: string | null; last_name?: string | null } | null } | null)?.users
+  const name = [u?.first_name, u?.last_name].filter(Boolean).join(" ").trim()
+  return { ok: true, agentName: name || "an unnamed agent", method: r.method, reason: r.reason ?? null, held: r.held }
 }

@@ -135,7 +135,7 @@ async function productionDeps(): Promise<ExpiredPrefilterDeps> {
       filters: { city: q.city, state: q.state, status: "Inactive", limit: RENTCAST_MAX_LISTINGS_PER_REQUEST },
     }),
     lookupOwner: async (address) => {
-      const r = await bd.searchProperties(address, { take: 1 })
+      const r = await bd.searchProperties(address, { take: 1, use: "motivated_seller_list" }) // wave 157 (157K, D04): the owner record of an EXPIRED listing becomes an acquisition record — list building, UNIQUE
       const row = (r.matches ?? [])[0]
       return row ? bd.normalizeBatchDataProperty(row, "expired") : null
     },

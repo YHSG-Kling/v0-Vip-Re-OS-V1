@@ -191,8 +191,10 @@ export interface CompetencyEvidence {
   freshness: SkillSignal[]
   /** Objection simulator: completed sessions in the window, avg total_score, per-scenario breakdown. */
   objection: { sessions: number; avgScore: number | null; byScenario: Array<{ key: string; sessions: number; avgScore: number }> }
-  /** Voice coach insights in the window (call_coaching_insights): strengths vs the improvement kinds. */
-  coaching: { strengths: number; improvements: number }
+  /** Voice coach insights in the window (call_coaching_insights): strengths vs the improvement kinds. `windowDays` is the window
+   *  they were counted over — the evidence line names it, because the coaching page's Call Behavior card lists only the last
+   *  7 days and the two read as a contradiction without it (wave 159 round QZ, lane FQ6). */
+  coaching: { strengths: number; improvements: number; windowDays?: number }
   /** Outcomes in the window. closings = status 'closed' deals; activeDeals + avgHealth from the scorecard rail. */
   outcomes: {
     closings: number; activeDeals: number; avgHealthScore: number | null
@@ -279,7 +281,7 @@ export function scoreCompetency(ev: CompetencyEvidence): CompetencyProfile {
   const insights = c.strengths + c.improvements
   if (insights > 0) {
     add("buyer_consultation", 40 + 60 * (c.strengths / insights), conf(insights),
-      [`${c.strengths} strength${c.strengths === 1 ? "" : "s"} vs ${c.improvements} improvement note${c.improvements === 1 ? "" : "s"} from coached calls`])
+      [`${c.strengths} strength${c.strengths === 1 ? "" : "s"} vs ${c.improvements} improvement note${c.improvements === 1 ? "" : "s"} from coached calls${c.windowDays ? ` in the last ${c.windowDays} days` : ""}`])
   } else add("buyer_consultation", null, "none", ["No coached calls yet."])
 
   // Negotiation — the simulator's objection-drill scores, decayed by freshness.

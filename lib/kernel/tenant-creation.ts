@@ -103,6 +103,8 @@ import type { ActivationCheckoutInput, ActivationCheckoutResult } from "@/lib/bi
 import type { DeclaredAffiliationInput } from "@/lib/kernel/brokerage-identity"
 import { invitationLandingUrl } from "@/lib/platform/site-url"
 import { tierCarriesOffices } from "@/lib/kernel/tier-role-matrix"
+import { RESPONSIBILITY_ROLES, RESPONSIBILITY_STANDINGS, RESPONSIBILITIES_KEY, parseResponsibilities, type ResponsibilityRole, type ResponsibilityStanding, type ScopedResponsibility } from "@/lib/kernel/resolve-user-office"
+import type { TelephoneSpendVerdict } from "@/lib/billing/phone-plan-resolve"
 
 export type CanonicalTier = "solo_agent" | "team" | "brokerage" | "multi_location"
 export const CANONICAL_TIERS: readonly CanonicalTier[] = ["solo_agent", "team", "brokerage", "multi_location"]
@@ -226,6 +228,9 @@ export interface TenantProvisioningRecord {
   /** What the structure was asked to provision, kept only while it is incomplete so a resume finishes the SAME
    *  request (initial agents' names and emails are the tenant's own staff, on the tenant's own row). */
   structure_input?: TenantStructureInput | null
+  /** Wave 159 QZ (lane QC2 — QZ08): the website / telephone / domain plan recorded at subscription (planTenantPresence).
+   *  Not a step: it reads only, buys nothing and calls no provider; the live board derives the same lines on every read. */
+  presence?: TenantPresenceRecord
 }
 
 export interface TenantReadinessVerdict { ready: boolean; blockers: string[]; checkedAt: string }
@@ -403,6 +408,24 @@ export function buildSubscriptionRow(input: { brokerageId: string; tierId: strin
   }
 }
 
+/** R2C-11: does a sign-in (auth user) stand behind this users row? true / false, or null when the identity backend cannot be
+ *  asked (the caller refuses on null — fail closed). The same question lib/kernel/users.ts isAuthUser asks, read here so a refusal
+ *  is told apart from "no such user". */
+async function existingSignInHolds(service: any, userId: string): Promise<boolean | null> {
+  const admin = service?.auth?.admin
+  if (!admin || typeof admin.getUserById !== "function") return null
+  try {
+    const { data, error } = await admin.getUserById(userId)
+    if (data?.user) return true
+    const status = Number((error as { status?: number } | null)?.status ?? 0)
+    const msg = String((error as { message?: string } | null)?.message ?? "")
+    if (!error || status === 404 || /not.?found/i.test(msg)) return false
+    return null
+  } catch {
+    return null
+  }
+}
+
 function isValidEmail(e: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
 }
@@ -452,6 +475,18 @@ export async function createTenantCore(service: any, input: TenantCreationInput,
     const resumed = await resumeTenantProvisioning(service, ownedBrokerageId, { expectKey: provisioningKey, deps, snapshotId: input.snapshotId ?? null, redirectTo: input.redirectTo })
     if (resumed.resumable) return resumed.result
     return { ok: false, error: "An account with this email already exists. Sign in instead.", extrasSkipped }
+  }
+  // 2b. R2C-11 (wave 159, lane 159X3): AN EXISTING SIGN-IN WITH NO TENANT IS NOT RE-PINNED BY WHOEVER TYPES ITS E-MAIL. The guard
+  //     above refused only a holder that already has a brokerage; a tenant-less holder fell through to provisionTenantOwner, which
+  //     reuses the existing auth user (resolveEmailHolder) and pins it to the NEW tenant as its admin — with no proof the signer owns
+  //     that address. The one door that may anchor such a user is that user's own verified session: adoptExistingOwner, whose
+  //     callers (ensure-agent-brokerage, sponsor-conversion) take the id from the session. Anything else is told to sign in. A row
+  //     with no sign-in behind it (a stale seed / failed pre-invite orphan) carries no identity to protect and keeps its existing
+  //     path (resolveEmailHolder frees it). Fail closed: an identity check that cannot run refuses.
+  const existingId = (existingUser as { id?: string | null } | null)?.id ?? null
+  if (existingId && !(input.adoptExistingOwner && input.adoptExistingOwner.userId === existingId)) {
+    const holds = await existingSignInHolds(service, existingId)
+    if (holds !== false) return { ok: false, error: "An account with this email already exists. Sign in with it first — a new workspace is then created from your own session.", extrasSkipped }
   }
 
   // 3. The brokerage row.
@@ -958,6 +993,9 @@ async function runProvisioningSteps(ctx: ProvisioningCtx): Promise<StepOutputs> 
     record.readiness = { ready: false, blockers: [`readiness evaluation threw: ${(e as Error).message}`], checkedAt: nowIso() }
   }
   out.readiness = record.readiness
+  // 10b. THE PRESENCE PLAN (wave 159 QZ, lane QC2 — QZ08): the website the baseline just minted, the main number PENDING with
+  //      its owner and its spend, every office / team / agent line — recorded on the same write as the verdict. Reads only.
+  await planTenantPresence(service, brokerageId, record, extrasSkipped)
   if (provisioningComplete(record)) record.completed_at = nowIso()
   await persistProvisioningRecord(service, brokerageId, record)
 
@@ -1033,6 +1071,11 @@ export async function resumeTenantProvisioning(service: any, brokerageId: string
   if (ownerErr) return { resumable: false, reason: "read_refused", detail: ownerErr.message }
   const owner = ownerRow as { id: string; email: string | null; first_name: string | null; last_name: string | null } | null
   if (!owner) return { resumable: false, reason: "no_owner" }
+  // OC-1 (wave 159, lane 159A0): a resumed tenant's owner of record holds a RECORDED tenant leadership grant — idempotent; a
+  // refusal is logged and never blocks the resume (the owner is already tenant-wide on the record meanwhile — resolve-user-office).
+  const ownerGrant = await materializeOwnerLeadershipGrant(service, { brokerageId, userId: owner.id, actorUserId: owner.id })
+  // `no_evidence` is the expected answer for a solo / team owner (not an owner seat) — only a refused read or write is logged.
+  if (!ownerGrant.ok && ownerGrant.code !== "no_evidence") console.error(`[tenant-creation] resume: the owner's tenant leadership grant was not recorded (${ownerGrant.code}): ${ownerGrant.error}`)
 
   let tierId: string | null = null
   const { data: tierRow, error: tierErr } = await service
@@ -1296,6 +1339,44 @@ async function grantMembership(svc: Svc, row: { brokerageId: string; userId: str
 }
 
 /**
+ * RECORD THE OWNER'S TENANT LEADERSHIP GRANT for an EXISTING tenant (wave 159, lane 159A0 — owner ruling OC-1, ADDENDUM §E/§K:
+ * "materialize/record a verifiable owner leadership grant at creation/migration, keep audit history"). A new tenant gets it from
+ * provisionTenantStructure (the `owner tenant leadership` grant, source 'provisioning'); this records it for an owner whose
+ * tenant predates that, on the ONE piece of owner-of-record evidence the live schema holds — this tenant's own creation record
+ * (brokerages.billing_metadata.provisioning.owner_user_id, read by lib/kernel/resolve-user-office.ts ownerOfRecordFrom) — and
+ * only for a seat that is still a member of this tenant in an owner seat (isOwnerOfRecord). A seat that merely CLAIMS the type
+ * with no such record is refused `no_evidence`. Idempotent (grantMembership: an active row is reused, never duplicated);
+ * AUDITED in the grant row itself (source, granted_by_user_id, evidence naming the record, joined_at — a revocation stamps
+ * revoked_at, never deletes). Tenant-pinned on every read and the write; never another tenant's grant.
+ * Consumers: resumeTenantProvisioning (above — every resumed tenant's owner), and the OWNER SQL PACKET
+ * supabase/migrations/m1349-*.sql writes the same row for every owner of record at once (NOT APPLIED — owner-held).
+ * @proofSeam scripts/wave159-a0-guard.ts drives the grant directly (canary 1); the production caller is resumeTenantProvisioning in this file.
+ */
+export async function materializeOwnerLeadershipGrant(
+  svc: Svc,
+  p: { brokerageId: string; userId: string; actorUserId: string | null },
+): Promise<{ ok: true; created: boolean } | { ok: false; code: "no_evidence" | "unreadable" | "write_refused"; error: string }> {
+  if (!p.brokerageId || !p.userId) return { ok: false, code: "no_evidence", error: "No tenant or owner was named." }
+  const { ownerOfRecordFrom, isOwnerOfRecord } = await import("@/lib/kernel/resolve-user-office")
+  const [{ data: b, error: bErr }, { data: u, error: uErr }] = await Promise.all([
+    svc.from("brokerages").select("id, billing_metadata").eq("id", p.brokerageId).maybeSingle(),
+    svc.from("users").select("id, user_type").eq("id", p.userId).eq("brokerage_id", p.brokerageId).maybeSingle(),
+  ])
+  if (bErr || uErr) return { ok: false, code: "unreadable", error: `The owner-of-record evidence could not be read: ${(bErr ?? uErr)?.message}` }
+  if (!b || !u) return { ok: false, code: "no_evidence", error: "That person is not a member of this workspace." }
+  const recorded = ownerOfRecordFrom((b as { billing_metadata?: unknown }).billing_metadata)
+  if (!isOwnerOfRecord({ userId: p.userId, userType: (u as { user_type?: string | null }).user_type ?? null, ownerOfRecordUserId: recorded })) {
+    return { ok: false, code: "no_evidence", error: "This workspace's creation record does not name this person as its owner — the owner leadership grant is not recorded on a claim alone." }
+  }
+  const r = await grantMembership(svc, {
+    brokerageId: p.brokerageId, userId: p.userId, scope: "tenant", access: "leadership", source: "provisioning", grantedBy: p.actorUserId, role: "leadership",
+    evidence: { basis: "owner_of_record", record: "brokerages.billing_metadata.provisioning.owner_user_id", recorded_by: "materializeOwnerLeadershipGrant" },
+  })
+  if (!r.ok) return { ok: false, code: "write_refused", error: r.error }
+  return { ok: true, created: r.created }
+}
+
+/**
  * REVOKE a person's active scope memberships in ONE tenant (wave 151, lane 151A — owner: "seat reassignment, revocation
  * and membership changes must work"). The row is never deleted: revoked_at / revoked_by_user_id are stamped and the
  * evidence is merged (the audit stays; lib/kernel/resolve-user-office.ts reads only active rows). Every update is
@@ -1305,8 +1386,9 @@ async function grantMembership(svc: Svc, row: { brokerageId: string; userId: str
  * a team row whose team works out of another office (teams.location_id) goes with the old office. A team not placed
  * in any office is kept — it is not the old office's.
  *
- * Consumers: placeSeat below (a `reassign` move), app/actions/admin/locations.ts assignUserToLocationAction (unpin),
- * lib/kernel/brokerage-transfer.ts runBrokerageTransferMigration (the SOURCE tenant's memberships of an adopted seat).
+ * Consumers: placeSeat below (a `reassign` move — an office move, and a team move: moveSeatToTeam at the end of this file),
+ * app/actions/admin/locations.ts assignUserToLocationAction (unpin), lib/kernel/brokerage-transfer.ts
+ * runBrokerageTransferMigration (the SOURCE tenant's memberships of an adopted seat).
  */
 export async function revokeScopeMemberships(svc: Svc, p: {
   brokerageId: string
@@ -1349,11 +1431,133 @@ export async function revokeScopeMemberships(svc: Svc, p: {
       .update({ revoked_at: nowIso, revoked_by_user_id: p.actorUserId, evidence, updated_at: nowIso })
       .eq("id", r.id).eq("brokerage_id", p.brokerageId).is("revoked_at", null).select("id")
     if (upErr) return { ok: false, error: `membership revocation refused: ${upErr.message}` }
-    if ((up ?? []).length !== 1) return { ok: false, error: `membership revocation matched ${(up ?? []).length} rows for ${r.id} (expected 1)` }
+    if ((up ?? []).length !== 1) {
+      // A CONCURRENT move ended this row between the read above and this write (wave 159 round QZ, lane QM2 — two sessions
+      // making one team move): the row is already revoked, which is the outcome this call wanted — not counted, not an error.
+      // A row that is still active and still matched nothing is refused by name, as before.
+      const { data: again, error: againErr } = await svc.from("organization_members").select("revoked_at").eq("id", r.id).eq("brokerage_id", p.brokerageId).maybeSingle()
+      if (!againErr && (again as { revoked_at?: string | null } | null)?.revoked_at) continue
+      return { ok: false, error: `membership revocation matched ${(up ?? []).length} rows for ${r.id} (expected 1)` }
+    }
     ids.push(r.id)
   }
   return { ok: true, revoked: ids.length, ids }
 }
+
+// ── Scoped responsibilities (wave 159 round QZ, lane QC1 — gate QZ31) ──────────────────────────────────────────
+//
+// WHO COVERS WHICH DESK, WHERE — several people may hold the same role in the same office or team at once (a primary and a
+// backup TC, two compliance officers), each with effective dates. Roles ≠ memberships ≠ assignments: the ROLE is what the
+// person is (users.user_type / user_role_assignments — never changed here); the MEMBERSHIP is where they sit (this table's
+// active scope row); the RESPONSIBILITY is what they cover there. Stored on the membership's `permissions` under the sibling key
+// `responsibilities` — the same carry-bag the marketing grants use (lib/kernel/approval-authority.ts MARKETING_DELEGATION_KEY /
+// MARKETING_AGENT_GRANTS_KEY) — because the live active-scope key (m958 organization_members_active_scope_key) holds ONE row per
+// person per scope, so one person's several responsibilities in an office ride that one row. Nothing new is minted: no table, no
+// role, no user type, no manager. An entry is ENDED, never deleted (ended_at / ended_by / end_reason stay); revoking the
+// membership ends everything it carries. No reader here picks "the" holder — listResponsibilityHolders returns every holder;
+// choosing one (primary first, then backups) is the caller's rule (CROSS-LANE: lib/kernel/approval-authority.ts).
+// Record-level assignment keeps its own survivors: a deal's coordinator (transaction_coordinators / transactions.coordinator_id),
+// a contact's TC (contacts.tc_user_id) and a contact's human ISA (contacts.isa_user_id — owner packet m1350).
+
+// MOVED (wave 159 round QZ, lane QA): the responsibility vocabulary and its pure readers — RESPONSIBILITY_ROLES,
+// RESPONSIBILITY_STANDINGS, RESPONSIBILITIES_KEY, ScopedResponsibility, ResponsibilityHolder, parseResponsibilities,
+// responsibilityInForce — live in lib/kernel/resolve-user-office.ts (imported above; the reader of organization_members' active
+// scope rows), so the one actor selection (lib/kernel/approval-authority.ts loadAuthorityContext) reads holders without importing
+// this module.
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * ASSIGN a responsibility in a scope. The person must be a member of THIS tenant and must HOLD the role (users.user_type or a
+ * user_role_assignments grant) — an assignment never confers a role. The scope's office / team must be this tenant's. The person's
+ * active membership at that scope is reused or granted (grantMembership — source admin_grant); the entry is added, or the
+ * person's open entry for the same role is updated in place (idempotent). Every read's error read; the write COUNTED.
+ * Callers own authorization (app/dashboard/settings/offices/actions.ts assignResponsibilityAction — session tenant, granter scope).
+ */
+export async function assignScopedResponsibility(svc: Svc, p: {
+  brokerageId: string; userId: string; role: string; standing: string
+  scope: string; locationId?: string | null; teamId?: string | null
+  effectiveFrom?: string | null; effectiveTo?: string | null; actorUserId: string | null; now?: Date
+}): Promise<{ ok: true; membershipId: string; created: boolean } | { ok: false; error: string }> {
+  if (!(RESPONSIBILITY_ROLES as readonly string[]).includes(p.role)) return { ok: false, error: "That is not a responsibility an office or team assigns." }
+  if (!(RESPONSIBILITY_STANDINGS as readonly string[]).includes(p.standing)) return { ok: false, error: "Choose primary or backup." }
+  if (!(MEMBERSHIP_SCOPE_KINDS as readonly string[]).includes(p.scope)) return { ok: false, error: "Choose the whole brokerage, an office or a team." }
+  const scope = p.scope as MembershipScopeKind
+  const locationId = scope === "location" ? (p.locationId ?? null) : null
+  const teamId = scope === "team" ? (p.teamId ?? null) : null
+  if (scope === "location" && !locationId) return { ok: false, error: "Choose the office." }
+  if (scope === "team" && !teamId) return { ok: false, error: "Choose the team." }
+  const today = (p.now ?? new Date()).toISOString().slice(0, 10)
+  const from = (p.effectiveFrom ?? "").trim() || today
+  const to = (p.effectiveTo ?? "").trim() || null
+  if (!YMD.test(from) || (to !== null && !YMD.test(to))) return { ok: false, error: "Dates must be written as YYYY-MM-DD." }
+  if (to !== null && to < from) return { ok: false, error: "The end date is before the start date." }
+  const [{ data: person, error: pErr }, { data: grants, error: gErr }] = await Promise.all([
+    svc.from("users").select("id, user_type, status, deleted_at").eq("id", p.userId).eq("brokerage_id", p.brokerageId).maybeSingle(),
+    svc.from("user_role_assignments").select("role").eq("user_id", p.userId).eq("brokerage_id", p.brokerageId),
+  ])
+  if (pErr || gErr) return { ok: false, error: `The person could not be read (${(pErr ?? gErr)?.message}) — nothing was assigned.` }
+  const u = person as { user_type: string | null; status: string | null; deleted_at: string | null } | null
+  if (!u) return { ok: false, error: "That person is not a member of this workspace." }
+  if (u.deleted_at || u.status === "suspended" || u.status === "inactive") return { ok: false, error: "That person's access has been removed — restore it before assigning work." }
+  const held = new Set([u.user_type ?? "", ...((grants ?? []) as Array<{ role: string | null }>).map((g) => g.role ?? "")])
+  if (!held.has(p.role)) return { ok: false, error: "That person does not hold this role — change their role first; an assignment never grants one." }
+  if (locationId) {
+    const { data: loc, error } = await svc.from("locations").select("id").eq("id", locationId).eq("brokerage_id", p.brokerageId).maybeSingle()
+    if (error) return { ok: false, error: `The office could not be read (${error.message}) — nothing was assigned.` }
+    if (!loc) return { ok: false, error: "That office is not one of this workspace's offices." }
+  }
+  if (teamId) {
+    const { data: team, error } = await svc.from("teams").select("id").eq("id", teamId).eq("brokerage_id", p.brokerageId).is("deleted_at", null).maybeSingle()
+    if (error) return { ok: false, error: `The team could not be read (${error.message}) — nothing was assigned.` }
+    if (!team) return { ok: false, error: "That team is not one of this workspace's teams." }
+  }
+  const granted = await grantMembership(svc, { brokerageId: p.brokerageId, userId: p.userId, scope, locationId, teamId, access: "member", source: "admin_grant", grantedBy: p.actorUserId, evidence: { granted_via: "responsibility_assignment", role: p.role } })
+  if (!granted.ok) return { ok: false, error: granted.error }
+  let q = svc.from("organization_members").select("id, permissions").eq("brokerage_id", p.brokerageId).eq("user_id", p.userId).eq("scope_kind", scope).is("revoked_at", null)
+  q = locationId ? q.eq("location_id", locationId) : q.is("location_id", null)
+  q = teamId ? q.eq("team_id", teamId) : q.is("team_id", null)
+  const { data: rows, error: rErr } = await q
+  if (rErr) return { ok: false, error: `The membership could not be read back (${rErr.message}).` }
+  const row = ((rows ?? []) as Array<{ id: string; permissions: unknown }>)[0]
+  if (!row) return { ok: false, error: "The membership was not found after it was granted — nothing was assigned." }
+  const perms = row.permissions && typeof row.permissions === "object" && !Array.isArray(row.permissions) ? { ...(row.permissions as Record<string, unknown>) } : {}
+  const entries = parseResponsibilities(perms)
+  const nowIso = (p.now ?? new Date()).toISOString()
+  const open = entries.findIndex((e) => e.role === p.role && !e.ended_at)
+  const entry: ScopedResponsibility = { role: p.role as ResponsibilityRole, standing: p.standing as ResponsibilityStanding, effective_from: from, effective_to: to, granted_by: p.actorUserId, granted_at: nowIso }
+  const created = open < 0
+  if (created) entries.push(entry)
+  else entries[open] = { ...entries[open], standing: entry.standing, effective_from: from, effective_to: to, granted_by: p.actorUserId, granted_at: nowIso }
+  perms[RESPONSIBILITIES_KEY] = entries
+  const { data: up, error: upErr } = await svc.from("organization_members").update({ permissions: perms, updated_at: nowIso }).eq("id", row.id).eq("brokerage_id", p.brokerageId).is("revoked_at", null).select("id")
+  if (upErr) return { ok: false, error: `The assignment was refused (${upErr.message}).` }
+  if ((up ?? []).length !== 1) return { ok: false, error: "The assignment was not recorded (the membership changed underneath it)." }
+  return { ok: true, membershipId: row.id, created }
+}
+
+/** END a responsibility (stamps ended_at / ended_by / end_reason — the entry stays as evidence). COUNTED. */
+export async function endScopedResponsibility(svc: Svc, p: { brokerageId: string; membershipId: string; role: string; actorUserId: string | null; reason?: string | null; now?: Date }): Promise<{ ok: true; userId: string; scope: MembershipScopeKind; locationId: string | null; teamId: string | null } | { ok: false; error: string }> {
+  const { data, error } = await svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("id", p.membershipId).eq("brokerage_id", p.brokerageId).is("revoked_at", null).maybeSingle()
+  if (error) return { ok: false, error: `The assignment could not be read (${error.message}) — nothing was changed.` }
+  const row = data as { id: string; user_id: string; scope_kind: MembershipScopeKind; location_id: string | null; team_id: string | null; permissions: unknown } | null
+  if (!row) return { ok: false, error: "That assignment is not active in this workspace." }
+  const perms = row.permissions && typeof row.permissions === "object" && !Array.isArray(row.permissions) ? { ...(row.permissions as Record<string, unknown>) } : {}
+  const entries = parseResponsibilities(perms)
+  const i = entries.findIndex((e) => e.role === p.role && !e.ended_at)
+  if (i < 0) return { ok: false, error: "That responsibility is not open on this assignment." }
+  const nowIso = (p.now ?? new Date()).toISOString()
+  entries[i] = { ...entries[i], ended_at: nowIso, ended_by: p.actorUserId, end_reason: (p.reason ?? "").slice(0, 280) || null }
+  perms[RESPONSIBILITIES_KEY] = entries
+  const { data: up, error: upErr } = await svc.from("organization_members").update({ permissions: perms, updated_at: nowIso }).eq("id", row.id).eq("brokerage_id", p.brokerageId).is("revoked_at", null).select("id")
+  if (upErr) return { ok: false, error: `Ending the assignment was refused (${upErr.message}).` }
+  if ((up ?? []).length !== 1) return { ok: false, error: "Ending the assignment matched no row." }
+  return { ok: true, userId: row.user_id, scope: row.scope_kind, locationId: row.location_id, teamId: row.team_id }
+}
+
+// MOVED (wave 159 round QZ, lane QA): listResponsibilityHolders — every holder in force, primary first — is
+// lib/kernel/resolve-user-office.ts:633. Its callers read it there: app/dashboard/settings/offices/actions.ts
+// getResponsibilityBoardAction and lib/kernel/approval-authority.ts loadAuthorityContext.
 
 // ── Provisioning ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1507,13 +1711,31 @@ async function placeSeat(svc: Svc, p: ProvisionStructureParams, m: StructureMemb
 
   // A MOVE (reassign): end the person's other office placements in this tenant first — stamped with the actor and the
   // move as evidence, counted. Only for an existing user (a new invitee holds nothing to move).
-  if (m.reassign && locationId && m.existingUserId) {
-    const rv = await revokeScopeMemberships(svc, {
-      brokerageId: p.brokerageId, userId, actorUserId: p.actorUserId, scopes: ["location", "team"], keep: { locationId, teamId },
-      evidence: { ...(p.evidence ?? {}), reason: "reassigned", reassigned_to_location_id: locationId, reassigned_to_team_id: teamId, source: p.source },
-    })
-    if (!rv.ok) return { status: "failed", userId, locationId, teamId, error: `reassignment refused: ${rv.error}` }
-    rec.revoked = (rec.revoked ?? 0) + rv.revoked
+  if (m.reassign && m.existingUserId && (locationId || teamId)) {
+    if (locationId) {
+      const rv = await revokeScopeMemberships(svc, {
+        brokerageId: p.brokerageId, userId, actorUserId: p.actorUserId, scopes: ["location", "team"], keep: { locationId, teamId },
+        evidence: { ...(p.evidence ?? {}), reason: "reassigned", reassigned_to_location_id: locationId, reassigned_to_team_id: teamId, source: p.source },
+      })
+      if (!rv.ok) return { status: "failed", userId, locationId, teamId, error: `reassignment refused: ${rv.error}` }
+      rec.revoked = (rec.revoked ?? 0) + rv.revoked
+    }
+    // A TEAM MOVE (wave 159 round QZ, lane QM2 — QZ11) ends EVERY other team placement, whatever office it sits in. The office
+    // rule above keeps a team row whose team works out of the kept office (it is not the old office's), so a move between two
+    // teams of ONE office left the person active on both, and a move onto a team with no office revoked nothing at all. A person
+    // who LEADS another team is refused: the lead link outranks every other team fact (public.resolve_team_id), so moving them
+    // as a member would leave them that team's lead and end only their membership row.
+    if (teamId) {
+      const { data: led, error: ledErr } = await svc.from("teams").select("id").eq("brokerage_id", p.brokerageId).eq("team_lead_id", userId).is("deleted_at", null)
+      if (ledErr) return { status: "failed", userId, locationId, teamId, error: `team lead read refused (${ledErr.message})` }
+      if (((led ?? []) as Array<{ id: string }>).some((t) => t.id !== teamId)) return { status: "failed", userId, locationId, teamId, error: "that person leads another team — name a new lead for it before moving them" }
+      const rt = await revokeScopeMemberships(svc, {
+        brokerageId: p.brokerageId, userId, actorUserId: p.actorUserId, scopes: ["team"], keep: { teamId },
+        evidence: { ...(p.evidence ?? {}), reason: "reassigned_team", reassigned_to_location_id: locationId, reassigned_to_team_id: teamId, source: p.source },
+      })
+      if (!rt.ok) return { status: "failed", userId, locationId, teamId, error: `team reassignment refused: ${rt.error}` }
+      rec.revoked = (rec.revoked ?? 0) + rt.revoked
+    }
   }
 
   // Pin the office (the person's office of record, users.location_id m423) — COUNTED, pinned to this tenant.
@@ -1571,4 +1793,768 @@ async function routeStructureOutcome(svc: Svc, p: ProvisionStructureParams, rec:
     priority: "high", is_read: false,
   })
   if (nErr) console.warn("[tenant-structure] manager notification refused:", nErr.message)
+}
+
+// ── TEAM MOVE (wave 159, round QZ, lane QM2 — gates QZ11 / QZ36) ───────────────────────────────────────────────────
+
+export type TeamMoveRefusal = "not_member" | "team_not_found" | "leads_another_team" | "moved_concurrently" | "seat_refused" | "read_refused" | "write_refused" | "incomplete" | "not_recorded"
+/** What the move did to the work already queued around the person (lib/kernel/authority-reactions.ts reactToMembershipChange). */
+export interface TeamMoveObligations { recorded: boolean; postsReturned: number; tasksRerouted: number; error: string | null }
+export type TeamMoveResult =
+  | { ok: true; replay: boolean; fromTeamId: string | null; toTeamId: string | null; revoked: number; rosterEnded: number; obligations: TeamMoveObligations | null }
+  | { ok: false; code: TeamMoveRefusal; error: string; fromTeamId?: string | null }
+
+/**
+ * MOVE A SEAT TO ANOTHER TEAM OF THE SAME TENANT — or off every team (`toTeamId` null). THE ONE team-move writer (owner, wave 159
+ * round QZ: "a team move ends the old team membership exactly as the office move does"); every door that changes a person's team
+ * calls it: lib/kernel/users.ts assignUserToTeam, app/actions/admin/agent-profile.ts updateAgentProfileAction and
+ * app/actions/admin/update-user.ts updateUser. Before it, each door wrote users.team_id / agents.team_id on its own and none of
+ * them ended anything: the old team's scope membership (organization_members) and its commission-roster row (team_members) stayed
+ * ACTIVE, so every reader that asks the roster — the team lead's voice board, the lead-desk bell, the approval authority, a
+ * team-scoped staff grant — still answered "the old team", and the old lead kept working the person's book.
+ *
+ * In order, each step counted and tenant-pinned (`brokerageId` is the caller's SESSION tenant, never a body value):
+ *   1. read the person, their agent profile, the target team and the teams they lead — a refused read refuses the move;
+ *      a person who LEADS another team is refused (the lead link outranks every other team fact);
+ *   2. CONVERGED already (both team columns name the target, no other active team placement, no active roster row on another
+ *      team, the target's office placement in place) → `replay: true` with ZERO writes and no ledger row;
+ *   3. THE COMMIT POINT — users.team_id compare-and-set from the team read in step 1 (and from `expectedFromTeamId`, the team the
+ *      actor's screen showed, when the door has it). Two sessions moving one person at once: exactly one wins, the other is
+ *      refused `moved_concurrently` and writes nothing. From here every precedence reader (lib/kernel/resolve-user-team.ts,
+ *      public.resolve_team_id) already answers the new team;
+ *   4. agents.team_id; the placement through placeSeat (`reassign`, the office move's own path — the seat gate, every other team
+ *      placement revoked with the actor as evidence, the target's office pinned, the new membership granted); a clear revokes
+ *      every team placement instead;
+ *   5. the person's ACTIVE roster rows on any other team are ENDED (is_active false, effective_to today) — the split terms stay on
+ *      the row as history, exactly as removeTeamMember ends one (app/actions/admin/team-members.ts); no new roster row is written
+ *      (new split terms are an agreement, recorded through Team → Members);
+ *   6. the member_of_team edge follows (non-blocking), and the queued work is re-checked (reactToMembershipChange, the team-move
+ *      branch: delegated sends returned, the old lead's open tasks on the person's records rerouted).
+ * A failure after the commit point returns `incomplete` in words; running the same move again finishes it (every step converges).
+ * Ledgered as team.member.move (who, why, from, to, the roster rows it ended).
+ * @proofSeam scripts/wave159-qm2-guard.ts drives the doors above and this function over the in-memory client.
+ */
+export async function moveSeatToTeam(svc: Svc, p: {
+  brokerageId: string
+  userId: string
+  toTeamId: string | null
+  actorUserId: string | null
+  /** The team the actor's screen showed. undefined = the door has none (the compare-and-set still uses the team read here). */
+  expectedFromTeamId?: string | null
+  /** The door, recorded as evidence on every row this move writes. */
+  via: string
+}, deps: { now?: Date } = {}): Promise<TeamMoveResult> {
+  const now = deps.now ?? new Date()
+  const nowIso = now.toISOString()
+  const b = p.brokerageId
+  const to = p.toTeamId || null
+  if (!b || !p.userId) return { ok: false, code: "not_member", error: "No workspace or person was named — nothing was changed." }
+  const unread = (what: string, e: { message?: string }) => ({ ok: false as const, code: "read_refused" as const, error: `${what} could not be read (${e.message ?? "refused"}) — nothing was changed.` })
+
+  const { data: u, error: uErr } = await svc.from("users").select("id, user_type, team_id, location_id").eq("id", p.userId).eq("brokerage_id", b).maybeSingle()
+  if (uErr) return unread("The person's record", uErr)
+  const user = u as { id: string; user_type: string | null; team_id: string | null; location_id: string | null } | null
+  if (!user) return { ok: false, code: "not_member", error: "That person is not a member of this workspace — nothing was changed." }
+  const { data: a, error: aErr } = await svc.from("agents").select("id, team_id").eq("user_id", p.userId).eq("brokerage_id", b).maybeSingle()
+  if (aErr) return unread("The person's agent profile", aErr)
+  const agent = a as { id: string; team_id: string | null } | null
+  type TeamRow = { id: string; location_id: string | null; team_lead_id: string | null }
+  let team: TeamRow | null = null
+  if (to) {
+    const { data: t, error: tErr } = await svc.from("teams").select("id, location_id, team_lead_id").eq("id", to).eq("brokerage_id", b).is("deleted_at", null).maybeSingle()
+    if (tErr) return unread("The team", tErr)
+    team = t as TeamRow | null
+    if (!team) return { ok: false, code: "team_not_found", error: "That team is not a team of this workspace — nothing was changed." }
+  }
+  const { data: led, error: ledErr } = await svc.from("teams").select("id").eq("brokerage_id", b).eq("team_lead_id", p.userId).is("deleted_at", null)
+  if (ledErr) return unread("The teams this person leads", ledErr)
+  if (((led ?? []) as Array<{ id: string }>).some((t) => t.id !== to)) return { ok: false, code: "leads_another_team", error: "This person leads another team — name a new lead for that team before moving them. Nothing was changed." }
+
+  const from = user.team_id ?? null
+  const moved = (): TeamMoveResult => ({ ok: false, code: "moved_concurrently", fromTeamId: from, error: "Someone else changed this person's team a moment ago — reload and try again. Nothing was changed." })
+  if (p.expectedFromTeamId !== undefined && (p.expectedFromTeamId || null) !== from && from !== to) return moved()
+
+  const { data: mems, error: mErr } = await svc.from("organization_members").select("id, scope_kind, location_id, team_id").eq("brokerage_id", b).eq("user_id", p.userId).in("scope_kind", ["location", "team"]).is("revoked_at", null)
+  if (mErr) return unread("The person's placements", mErr)
+  const placements = (mems ?? []) as Array<{ id: string; scope_kind: string; location_id: string | null; team_id: string | null }>
+  let roster: Array<{ id: string; team_id: string | null }> = []
+  if (agent) {
+    const { data: tm, error: tmErr } = await svc.from("team_members").select("id, team_id").eq("brokerage_id", b).eq("agent_id", agent.id).eq("is_active", true)
+    if (tmErr) return unread("The person's team roster rows", tmErr)
+    roster = (tm ?? []) as typeof roster
+  }
+  const staleRoster = roster.filter((r) => (r.team_id ?? null) !== to)
+  const teamRows = placements.filter((m) => m.scope_kind === "team")
+  const officeRows = placements.filter((m) => m.scope_kind === "location")
+  const office = team?.location_id ?? null
+  const converged = from === to && (!agent || (agent.team_id ?? null) === to) && staleRoster.length === 0
+    && teamRows.every((m) => m.team_id === to) && (!to || teamRows.some((m) => m.team_id === to))
+    && (!office || (user.location_id === office && officeRows.length > 0 && officeRows.every((m) => m.location_id === office)))
+  if (converged) return { ok: true, replay: true, fromTeamId: from, toTeamId: to, revoked: 0, rosterEnded: 0, obligations: null }
+
+  // The office seat gate BEFORE the commit point: a move the target office cannot seat changes nothing.
+  if (office && user.location_id !== office) {
+    const { locationSeatGate } = await import("@/lib/kernel/seat-usage")
+    const seat = await locationSeatGate(svc, b, office, { subjectUserId: p.userId })
+    if (!seat.allowed) return { ok: false, code: "seat_refused", fromTeamId: from, error: `${seat.message ?? "The team's office has no seat for this person."} Nothing was changed.` }
+  }
+
+  const incomplete = (what: string): TeamMoveResult => ({ ok: false, code: "incomplete", fromTeamId: from, error: `The team change was saved, but ${what}. Save it again to finish — the steps already done are not repeated.` })
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger<TeamMoveResult>(
+    {
+      brokerageId: b, action: "team.member.move",
+      actor: p.actorUserId ? { type: "user", userId: p.actorUserId } : { type: "system" },
+      subject: { type: "user", id: p.userId },
+      reasonCode: "HUMAN_REQUESTED", reasonDetail: `${p.via}: team move`.slice(0, 300), riskClass: "LOW_RISK_WRITE", systemSource: "team_move",
+      detail: { via: p.via, from_team_id: from, to_team_id: to, expected_from_team_id: p.expectedFromTeamId ?? null, roster_rows_to_end: staleRoster.map((r) => r.id) },
+    },
+    async (): Promise<TeamMoveResult> => {
+      // 3. THE COMMIT POINT — compare-and-set on the team this move read.
+      if (from !== to) {
+        let q = svc.from("users").update({ team_id: to, updated_at: nowIso }).eq("id", p.userId).eq("brokerage_id", b)
+        q = from ? q.eq("team_id", from) : q.is("team_id", null)
+        const { data: cas, error: casErr } = await q.select("id")
+        if (casErr) return { ok: false, code: "write_refused", fromTeamId: from, error: `The team change was refused (${casErr.message}) — nothing was changed.` }
+        if ((cas ?? []).length !== 1) {
+          const { data: again, error: againErr } = await svc.from("users").select("team_id").eq("id", p.userId).eq("brokerage_id", b).maybeSingle()
+          // Another session made THIS same move: its remaining steps are finished here (each converges). Anything else: refused.
+          if (againErr || ((again as { team_id?: string | null } | null)?.team_id ?? null) !== to) return moved()
+        }
+      }
+      // 4. The agent profile, then the placement (the office move's own path) — or, for a clear, every team placement ends.
+      if (agent && (agent.team_id ?? null) !== to) {
+        const { data: ar, error: arErr } = await svc.from("agents").update({ team_id: to, updated_at: nowIso }).eq("id", agent.id).eq("brokerage_id", b).select("id")
+        if (arErr || (ar ?? []).length !== 1) return incomplete(`the agent profile's team was not updated (${arErr?.message ?? "it matched no row"})`)
+      }
+      let revoked = 0
+      const evidence = { granted_via: p.via, mode: "team_move", from_team_id: from }
+      if (to) {
+        const rec: TenantStructureRecord = { version: 1, complete: false, offices: [], teams: [], memberships: 0, members: [], errors: [], notes: [], at: nowIso }
+        const sp: ProvisionStructureParams = { brokerageId: b, tier: "team_move", ownerUserId: p.actorUserId ?? p.userId, brokerageName: "", actorUserId: p.actorUserId, source: "admin_grant", input: null, evidence }
+        const placed = await placeSeat(svc, sp, { existingUserId: p.userId, userType: user.user_type ?? "agent", teamId: to, reassign: true, leadsTeam: team?.team_lead_id === p.userId }, rec, {})
+        if (placed.status === "failed") return incomplete(`the new team placement was refused (${placed.error})`)
+        revoked = rec.revoked ?? 0
+      } else {
+        const rv = await revokeScopeMemberships(svc, { brokerageId: b, userId: p.userId, actorUserId: p.actorUserId, scopes: ["team"], evidence: { ...evidence, reason: "team_cleared" } })
+        if (!rv.ok) return incomplete(`the old team placement could not be ended (${rv.error})`)
+        revoked = rv.revoked
+      }
+      // 5. The old roster rows END — the split terms stay on them as history.
+      const today = nowIso.slice(0, 10)
+      let rosterEnded = 0
+      for (const r of staleRoster) {
+        const { data: ended, error: endErr } = await svc.from("team_members").update({ is_active: false, effective_to: today }).eq("id", r.id).eq("brokerage_id", b).eq("is_active", true).select("id")
+        if (endErr) return incomplete(`a roster row on the old team could not be ended (${endErr.message})`)
+        rosterEnded += (ended ?? []).length
+      }
+      // 6. The member_of_team edge (non-blocking — the graph is evidence, not authority), then the queued work.
+      try {
+        const { deriveTeamMembershipEdge, endRelationship, neighbors } = await import("@/lib/kernel/relationship-graph")
+        const open = await neighbors(svc, { brokerageId: b, entity: { type: "agent", id: p.userId }, types: ["member_of_team"], direction: "out" })
+        for (const e of open.edges) if (!e.effective_to && e.to_entity_id !== to) await endRelationship(svc, { brokerageId: b, from: { type: "agent", id: p.userId }, to: { type: "team", id: e.to_entity_id }, type: "member_of_team", effectiveTo: today })
+        if (to) await deriveTeamMembershipEdge(svc, { brokerageId: b, teamId: to, agentUserId: p.userId, source: p.via, actorUserId: p.actorUserId })
+      } catch (e) {
+        console.warn("[team-move] member_of_team edge not updated (non-blocking):", (e as Error)?.message)
+      }
+      let obligations: TeamMoveObligations
+      try {
+        const { reactToMembershipChange } = await import("@/lib/kernel/authority-reactions")
+        const { KernelEvent } = await import("@/lib/kernel/events")
+        const o = await reactToMembershipChange(svc, { event: KernelEvent.USER_TEAM_ASSIGNED, brokerageId: b, entityType: "user", entityId: p.userId, metadata: { teamId: to, fromTeamId: from, via: p.via } }, { now })
+        obligations = { recorded: o.recorded, postsReturned: o.queueReturned ?? 0, tasksRerouted: o.tasksRerouted ?? 0, error: o.error ?? null }
+      } catch (e) {
+        obligations = { recorded: false, postsReturned: 0, tasksRerouted: 0, error: String((e as Error)?.message ?? e).slice(0, 300) }
+      }
+      return { ok: true, replay: false, fromTeamId: from, toTeamId: to, revoked, rosterEnded, obligations }
+    },
+    {
+      settle: (r) => r.ok
+        ? { status: "executed", outcome: `moved:revoked=${r.revoked},roster_ended=${r.rosterEnded}` }
+        : r.code === "moved_concurrently" ? { status: "skipped", outcome: "moved_concurrently", error: r.error } : { status: "failed", outcome: r.code, error: r.error },
+      replay: () => ({ ok: false, code: "not_recorded", fromTeamId: from, error: "The team change could not be recorded, so it was not made — try again." }),
+    },
+    { client: svc as never },
+  )
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// ── WEBSITE AND TELEPHONE PRESENCE (wave 159 round QZ, lane QC2 — gate QZ08) ──────────────────────────────────────────
+// Owner, verbatim: "an area for their website that gets created when they purchase the subscription and numbers. their
+// users (agents or team leads) get websites and number options and each branch location too."
+//
+// Folded into the ONE provisioning core, like the structure above (the import budget's union is full — no new module).
+//   · ONE BOARD per tenant (readPresenceFacts → buildPresenceBoard): every OWNER — the brokerage, each office, each team, each agent — with its
+//     website, its telephone number and its domain, each line in one of four states (live / pending / on hold / not set up)
+//     with the exact next step, WHO owns that step (a role and a name, never an id) and what it costs. Derived from live rows on
+//     every read, never a cached "done":
+//       website    brokerage /site/<slug> (minted by the operating baseline at subscription); office /site/<slug>?office=<code>
+//                  (app/site/[slug], the same storefront narrowed to that office's agents); team /team/<public_slug>; agent
+//                  /p/<public_slug>. A team's or an agent's address is minted HERE (mintPresenceWebsite — agents.public_slug and
+//                  teams.public_slug had readers and no writer in the app), by the people who run that team or office.
+//       telephone  tenant_phone_numbers by owner (brokerage / team / agent). An OFFICE number is a 'brokerage' line that names
+//                  its office — owner packet m1495 (tenant_phone_numbers.location_id) — and is HELD in words until it is
+//                  applied, detected by a live probe.
+//       domain     the brokerage's tenant_custom_domains rows (connected through app/actions/custom-domains.ts) and, for an
+//                  office, team or agent, a RECORDED ownership proof (the TXT record a person checks — never assumed; a
+//                  verified one is held, because the website router serves brokerage domains only).
+//   · THE PROVISIONING RECORD (record.presence — not a step; the step vocabulary is the readiness contract's): every door
+//     reaches runProvisioningSteps, and right after the operating baseline mints the website the plan is stamped on
+//     brokerages.billing_metadata.provisioning — the website live or pending, the main number PENDING with its owner and its
+//     spend. Provisioning buys nothing, changes no DNS and calls no provider: `purchases: 0` and `provider_calls: 0` are
+//     recorded as the literal facts they are.
+//   · REQUESTS (brokerage_settings.settings.presence_requests, through THE ONE settings writer mergeBrokerageSettings): a
+//     number or a domain asked for an office, team or agent is RECORDED pending, never bought — the purchase is the existing
+//     door (app/actions/phone-provisioning.ts purchaseBrokerageNumberAction → lib/voice/number-provisioning.ts provisionNumber),
+//     which refuses a PAID number without a recorded monthly telephone spending cap it fits (judgeTelephoneSpend).
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** The owner of a website, number or domain. ONE spelling — organization_members.scope_kind's ("location" is an office). */
+export const PRESENCE_OWNER_KINDS = ["tenant", "location", "team", "agent"] as const
+export type PresenceOwnerKind = (typeof PRESENCE_OWNER_KINDS)[number]
+/** The board's heading for each owner kind — shipped to the screen as board.ownerLabels (the screen is a client component and
+ *  cannot import this module), so YourWebsiteCard prints these words and keeps no second spelling (wave 159 round QZ,
+ *  integration: its own PRESENCE_GROUPS label list was that second spelling; it now keeps only the ORDER). */
+const PRESENCE_OWNER_LABELS: Record<PresenceOwnerKind, string> = { tenant: "Brokerage", location: "Offices", team: "Teams", agent: "Agents" }
+export const PRESENCE_STATES = ["live", "pending", "held", "not_set_up"] as const
+export type PresenceState = (typeof PRESENCE_STATES)[number]
+export const PRESENCE_STATE_LABELS: Record<PresenceState, string> = { live: "Live", pending: "Pending", held: "On hold", not_set_up: "Not set up" }
+export type PresenceChannel = "website" | "telephone" | "domain"
+export type PresenceAction = "create_website" | "request_number" | "request_domain" | "check_domain"
+/** The owner packet an office telephone number waits on (tenant_phone_numbers.location_id — an office's number is a
+ *  'brokerage' line that names its office; scope_type is not widened). */
+const OFFICE_TELEPHONE_PACKET = "m1495"
+const OFFICE_NUMBER_HELD = `Office telephone numbers are not switched on yet (owner packet ${OFFICE_TELEPHONE_PACKET} is not applied).`
+const SUB_DOMAIN_HELD = "Connecting a domain to an office, team or agent website is not available yet — only the brokerage's own domain is routed today."
+
+export interface PresenceLine {
+  key: string
+  owner: PresenceOwnerKind
+  ownerId: string
+  ownerName: string
+  channel: PresenceChannel
+  state: PresenceState
+  /** What a person types or dials: a site path, a formatted number or a host. Null while there is none. */
+  address: string | null
+  /** One honest sentence about where it stands. */
+  status: string
+  nextStep: string | null
+  /** Who does the next step — a role, with the person's name when one is on record. */
+  stepOwner: string | null
+  /** Where the next step is done (an in-app path), when it has a screen. */
+  nextHref: string | null
+  /** What it costs, in words. */
+  spend: string
+  /** What THIS viewer may do on the line (decided here, never by the screen). */
+  actions: PresenceAction[]
+  /** The open request this line reflects, when there is one. */
+  requestId: string | null
+  /** A pending domain's TXT record — only to a viewer who may check it. */
+  proofRecord?: { name: string; value: string } | null
+}
+
+export interface PresenceRequest {
+  id: string
+  channel: "telephone" | "domain"
+  owner: PresenceOwnerKind
+  owner_id: string
+  state: "pending" | "held" | "verified" | "cancelled"
+  area_code?: string | null
+  domain?: string | null
+  /** lib/platform/custom-domains.ts DomainOwnershipRecord — the recorded proof challenge (domain requests). */
+  proof?: Record<string, unknown> | null
+  /** The TXT record to add, as the proof module spells it (domainProofRecordName / domainProofExpectedValue) at request time. */
+  proof_record?: { name: string; value: string } | null
+  hold_reason?: string | null
+  /** The spend the request would mean if bought now (telephone requests), recorded at request time. */
+  billing?: "included" | "paid" | "unknown"
+  requested_by_user_id: string
+  requested_at: string
+  updated_at?: string | null
+}
+
+export interface PresenceFacts {
+  brokerage: { id: string; name: string; slug: string | null; status: string | null; ownerUserId: string | null }
+  offices: Array<{ id: string; name: string; officeCode: string | null; status: string | null; headUserId: string | null }>
+  teams: Array<{ id: string; name: string; publicSlug: string | null; locationId: string | null; leadUserId: string | null }>
+  agents: Array<{ id: string; userId: string; name: string; publicSlug: string | null; locationId: string | null; teamId: string | null }>
+  names: Record<string, string>
+  numbers: Array<{ id: string; phone: string; scope: string; agentUserId: string | null; teamId: string | null; locationId: string | null }>
+  domains: Array<{ domain: string; status: string; siteRouting: boolean; errorDetail: string | null }>
+  requests: PresenceRequest[]
+  allowance: {
+    includedNumbers: number; activeNumbers: number; maxNumbers: number | null; overageNumberCents: number | null
+    /** ONE more number under the plan and the recorded cap, judged by THE purchase door's own rule (judgeTelephoneSpend). */
+    next: TelephoneSpendVerdict
+  } | null
+  capCents: number | null
+  /** m1495: true applied, false the column is absent (office numbers held), null not known. */
+  officeNumbersSwitchedOn: boolean | null
+}
+
+/** Who is looking — resolved from the SESSION's user id by the caller, never a body. */
+export interface PresenceActor {
+  userId: string
+  brokerageId: string
+  userType: string | null
+  scope: { kind: "tenant" | "offices" | "teams" | "own"; aggregate: boolean; locationIds: string[]; teamIds: string[] }
+  /** The tenant admin roster (TENANT_ADMIN_USER_TYPES). */
+  tenantAdmin: boolean
+  /** The brokerage's finance seat (BROKERAGE_FINANCE_ADMIN_USER_TYPES) — buys numbers, sets the spending cap. */
+  finance: boolean
+}
+
+export interface PresenceBoard {
+  brokerageId: string
+  brokerageName: string
+  lines: PresenceLine[]
+  telephone: {
+    includedNumbers: number | null; activeNumbers: number | null; overageNumberCents: number | null; capCents: number | null
+    /** One sentence about the plan's numbers and the cap. */
+    summary: string
+    officeNumbers: "switched_on" | "held" | "unknown"
+  }
+  counts: Record<PresenceState, number>
+  /** Wave 159 (lane R4): of counts.not_set_up, the lines that are OPTIONAL — a domain of its own, which every such line says
+   *  is optional. The owner's checklist shows required gaps and optional extras apart, never one number for both. */
+  optionalNotSetUp: number
+  /** The state words (PRESENCE_STATE_LABELS) — the screen prints these, never a second spelling of its own. */
+  stateLabels: Record<PresenceState, string>
+  /** The heading for each owner kind (PRESENCE_OWNER_LABELS) — the same rule as stateLabels. */
+  ownerLabels: Record<PresenceOwnerKind, string>
+  /** The viewer may set the telephone spending cap (the finance seat — the door's own rule). */
+  canSetCap: boolean
+  /** The viewer's reach, in words. */
+  reach: string
+}
+
+/** brokerages.billing_metadata.provisioning.presence — the plan recorded at subscription (not a step). */
+export interface TenantPresenceRecord {
+  version: 1
+  planned_at: string
+  state: "pending" | "live" | "unknown"
+  website: { path: string | null; state: PresenceState }
+  lines: Array<{ owner: PresenceOwnerKind; owner_id: string; channel: PresenceChannel; state: PresenceState; step_owner: string | null }>
+  spend: { telephone_cap_cents: number | null; included_numbers: number | null; overage_number_cents: number | null }
+  /** Literal facts: provisioning buys nothing and calls no provider. */
+  purchases: 0
+  provider_calls: 0
+  error?: string
+}
+
+const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
+
+/** PURE. "+15125550101" → "(512) 555-0101"; anything else as stored. */
+function formatPresenceNumber(raw: string): string {
+  const d = String(raw ?? "").replace(/\D/g, "")
+  const ten = d.length === 11 && d.startsWith("1") ? d.slice(1) : d
+  return ten.length === 10 ? `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}` : String(raw ?? "")
+}
+
+/** PURE. The requests as stored, malformed entries dropped. */
+function readPresenceRequests(raw: unknown): PresenceRequest[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((r): r is PresenceRequest => !!r && typeof r === "object"
+    && (r.channel === "telephone" || r.channel === "domain") && (PRESENCE_OWNER_KINDS as readonly string[]).includes(r.owner)
+    && typeof r.owner_id === "string" && typeof r.id === "string" && typeof r.requested_by_user_id === "string"
+    && ["pending", "held", "verified", "cancelled"].includes(r.state))
+}
+
+/** PURE. The spend sentence for ONE more number. The verdict is THE purchase door's (judgeTelephoneSpend, judged in
+ *  readPresenceFacts) — this only words it, so the board can never promise a number the door would refuse. */
+function presenceNumberSpend(f: Pick<PresenceFacts, "allowance">): { words: string; paid: boolean | null; blocked: boolean } {
+  const a = f.allowance
+  if (!a) return { words: "The plan's numbers could not be read — nothing is bought until they can be.", paid: null, blocked: true }
+  if (a.maxNumbers !== null && a.activeNumbers + 1 > a.maxNumbers) return { words: `Your plan allows ${a.maxNumbers} numbers and all are in use — another needs a plan upgrade.`, paid: true, blocked: true }
+  const v = a.next
+  if (!v.paid) return { words: `Included in your plan (${a.activeNumbers} of ${a.includedNumbers} included numbers in use).`, paid: false, blocked: false }
+  if (v.perNumberCents === null) return { words: "Beyond the numbers your plan includes, and no price is set yet — none can be bought.", paid: true, blocked: true }
+  if (v.capRequired || v.capCents === null) return { words: `${money(v.perNumberCents)} a month beyond your plan — needs a monthly telephone spending cap first.`, paid: true, blocked: true }
+  if (!v.allowed) return { words: `${money(v.perNumberCents)} a month beyond your plan — paid numbers would reach ${money(v.projectedMonthlyCents ?? 0)}, over your ${money(v.capCents)} cap.`, paid: true, blocked: true }
+  return { words: `${money(v.perNumberCents)} a month beyond your plan — fits your ${money(v.capCents)} monthly cap.`, paid: true, blocked: false }
+}
+
+/** PURE. May this viewer SEE / MANAGE an owner? Manage = the people who run it (tenant leadership, its office, its team lead). */
+function presenceReach(actor: PresenceActor | null, f: PresenceFacts, owner: PresenceOwnerKind, ownerId: string): { see: boolean; manage: boolean; own: boolean } {
+  if (!actor) return { see: true, manage: false, own: false } // the provisioning plan (system, read-only)
+  const s = actor.scope
+  if (owner === "tenant") return { see: true, manage: s.aggregate && actor.finance, own: false }
+  if (s.aggregate) return { see: true, manage: true, own: false }
+  const locs = new Set(s.locationIds), tms = new Set(s.teamIds)
+  if (owner === "location") { const m = s.kind === "offices" && locs.has(ownerId); return { see: m, manage: m, own: false } }
+  if (owner === "team") {
+    const t = f.teams.find((x) => x.id === ownerId)
+    const m = tms.has(ownerId) || (s.kind === "offices" && !!t?.locationId && locs.has(t.locationId))
+    return { see: m, manage: m, own: false }
+  }
+  const a = f.agents.find((x) => x.id === ownerId)
+  if (!a) return { see: false, manage: false, own: false }
+  const own = a.userId === actor.userId
+  const teamOffice = a.teamId ? f.teams.find((t) => t.id === a.teamId)?.locationId ?? null : null
+  const m = (!!a.teamId && tms.has(a.teamId)) || (s.kind === "offices" && ((!!a.locationId && locs.has(a.locationId)) || (!!teamOffice && locs.has(teamOffice))))
+  return { see: m || own, manage: m && !own, own }
+}
+
+/** PURE. THE BOARD — every owner the viewer may see, each channel one line (see the section header). */
+export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null): PresenceBoard {
+  const lines: PresenceLine[] = []
+  const nm = (userId: string | null | undefined, role: string) => (userId && f.names[userId] ? `${f.names[userId]} (${role})` : role)
+  const admin = nm(f.brokerage.ownerUserId, "brokerage owner") === "brokerage owner" ? "Brokerage owner or admin" : `${nm(f.brokerage.ownerUserId, "brokerage owner")} or an admin`
+  // Wave 159 (lane R4): a step whose role nobody holds still has an owner — the brokerage owner (named when on record), and
+  // the line says the role is vacant. A bare role ("— team lead") left the step with no one to do it.
+  const ownerOnRecord = nm(f.brokerage.ownerUserId, "brokerage owner")
+  const headOr = (userId: string | null | undefined, role: string) =>
+    userId && f.names[userId] ? `${f.names[userId]} (${role})` : `${ownerOnRecord === "brokerage owner" ? "Brokerage owner or admin" : ownerOnRecord}; no ${role} assigned`
+  const spendNext = presenceNumberSpend(f)
+  const openReq = (channel: "telephone" | "domain", owner: PresenceOwnerKind, ownerId: string) =>
+    f.requests.find((r) => r.channel === channel && r.owner === owner && r.owner_id === ownerId && r.state !== "cancelled") ?? null
+  const push = (l: Omit<PresenceLine, "key">) => lines.push({ key: `${l.owner}:${l.ownerId}:${l.channel}`, ...l })
+
+  const telephoneLine = (owner: PresenceOwnerKind, ownerId: string, ownerName: string, mine: PresenceFacts["numbers"], manage: boolean, own: boolean, stepOwner: string) => {
+    if (mine.length) {
+      push({ owner, ownerId, ownerName, channel: "telephone", state: "live", address: mine.map((n) => formatPresenceNumber(n.phone)).join(", "), status: mine.length === 1 ? "Answering calls and texts." : `${mine.length} numbers answering calls and texts.`, nextStep: null, stepOwner: null, nextHref: null, spend: "Counted in your plan's numbers.", actions: [], requestId: null })
+      return
+    }
+    const req = openReq("telephone", owner, ownerId)
+    if (owner === "location" && f.officeNumbersSwitchedOn !== true) {
+      push({ owner, ownerId, ownerName, channel: "telephone", state: "held", address: null, status: f.officeNumbersSwitchedOn === false ? OFFICE_NUMBER_HELD : "Whether office numbers are switched on could not be checked — nothing is bought until it can be.", nextStep: "Nothing to do yet — the office can be given a number once this is switched on.", stepOwner: "Platform support", nextHref: null, spend: spendNext.words, actions: [], requestId: req?.id ?? null })
+      return
+    }
+    if (req) {
+      push({ owner, ownerId, ownerName, channel: "telephone", state: req.state === "held" ? "held" : "pending", address: null, status: req.state === "held" ? (req.hold_reason ?? "Requested and on hold.") : `Requested${req.area_code ? ` in area code ${req.area_code}` : ""} — not bought yet.`, nextStep: spendNext.blocked ? (spendNext.paid ? "Set a monthly telephone spending cap, then buy the number on Telephone settings." : "Buy the number on Telephone settings once the plan can be read.") : "Buy the number on Telephone settings.", stepOwner: admin, nextHref: "/dashboard/admin/phone-settings", spend: spendNext.words, actions: [], requestId: req.id })
+      return
+    }
+    push({ owner, ownerId, ownerName, channel: "telephone", state: owner === "tenant" ? "pending" : "not_set_up", address: null, status: owner === "tenant" ? "Your main number is waiting to be picked — nothing has been bought." : "No number yet.", nextStep: owner === "tenant" ? "Pick a local number or bring the number you already have." : "Request a number; the brokerage admin buys it.", stepOwner: owner === "tenant" ? admin : stepOwner, nextHref: owner === "tenant" ? "/dashboard/admin/phone-settings" : null, spend: spendNext.words, actions: owner !== "tenant" && (manage || own) ? ["request_number"] : [], requestId: null })
+  }
+
+  const domainLine = (owner: Exclude<PresenceOwnerKind, "tenant">, ownerId: string, ownerName: string, manage: boolean, own: boolean, stepOwner: string) => {
+    const req = openReq("domain", owner, ownerId)
+    if (!req) {
+      push({ owner, ownerId, ownerName, channel: "domain", state: "not_set_up", address: null, status: "Uses the brokerage's address. A domain of its own is optional.", nextStep: manage || own ? "Optional: add a domain you own and prove it with a DNS record." : null, stepOwner: manage || own ? stepOwner : null, nextHref: null, spend: "No charge from us — the domain stays with your registrar.", actions: manage || own ? ["request_domain"] : [], requestId: null })
+      return
+    }
+    const proved = req.state === "verified"
+    push({ owner, ownerId, ownerName, channel: "domain", state: proved ? "held" : "pending", address: req.domain ?? null, status: proved ? `Ownership proved. ${SUB_DOMAIN_HELD}` : "Waiting for the DNS record that proves you own it — not assumed until a check finds it.", nextStep: proved ? "Nothing to do now — the website keeps its brokerage address meanwhile." : "Add the TXT record shown, then press Check.", stepOwner: proved ? "Platform support" : stepOwner, nextHref: null, spend: "No charge from us — the domain stays with your registrar.", actions: !proved && (manage || own) ? ["check_domain"] : [], requestId: req.id, proofRecord: !proved && (manage || own) ? req.proof_record ?? null : null })
+  }
+
+  // THE BROKERAGE
+  const t = presenceReach(actor, f, "tenant", f.brokerage.id)
+  const sitePath = f.brokerage.slug ? tenantWebsitePath(f.brokerage.slug) : null
+  push({ owner: "tenant", ownerId: f.brokerage.id, ownerName: f.brokerage.name, channel: "website", state: sitePath && f.brokerage.status !== "archived" ? "live" : "pending", address: sitePath, status: sitePath ? "Your brokerage website is live — created when you subscribed." : "The website address has not been minted yet.", nextStep: sitePath ? null : "The website is minted automatically; support finishes it if it is still missing.", stepOwner: sitePath ? null : "Platform support", nextHref: null, spend: "Included in your plan.", actions: [], requestId: null })
+  // The brokerage's own lines: brokerage-scoped and naming no office (an office's line is shown under that office).
+  telephoneLine("tenant", f.brokerage.id, f.brokerage.name, f.numbers.filter((n) => n.scope === "brokerage" && !n.locationId), t.manage, false, admin)
+  const site = f.domains.filter((d) => d.siteRouting)
+  if (!site.length) {
+    push({ owner: "tenant", ownerId: f.brokerage.id, ownerName: f.brokerage.name, channel: "domain", state: "not_set_up", address: null, status: sitePath ? `Served at your ${sitePath} address. A domain of your own is optional.` : "No domain connected.", nextStep: t.manage ? "Optional: connect a domain you own (for example homes.yourbrokerage.com)." : null, stepOwner: t.manage ? admin : null, nextHref: t.manage ? "/settings/branding" : null, spend: "No charge from us — the domain stays with your registrar.", actions: [], requestId: null })
+  }
+  for (const d of site) {
+    const state: PresenceState = d.status === "active" ? "live" : d.status === "error" ? "held" : "pending"
+    const status = d.status === "active" ? "Connected and serving your website." : d.status === "verifying" ? "Your DNS record was seen; the secure certificate is being issued." : d.status === "error" ? `The connection failed${d.errorDetail ? `: ${d.errorDetail}` : ""}.` : "Waiting for your DNS record — not assumed until a check finds it."
+    push({ owner: "tenant", ownerId: f.brokerage.id, ownerName: f.brokerage.name, channel: "domain", state, address: d.domain, status, nextStep: d.status === "active" ? null : d.status === "verifying" ? "Nothing to do — check again in a few minutes." : "Add the DNS record shown under Custom domain, then press Check status.", stepOwner: d.status === "active" || d.status === "verifying" ? null : admin, nextHref: d.status === "active" ? null : "/settings/branding", spend: "No charge from us — the domain stays with your registrar.", actions: [], requestId: null })
+  }
+
+  // OFFICES
+  for (const o of f.offices.filter((x) => (x.status ?? "active") === "active")) {
+    const r = presenceReach(actor, f, "location", o.id)
+    if (!r.see) continue
+    const head = headOr(o.headUserId, "office manager")
+    const path = sitePath && o.officeCode ? `${sitePath}?office=${encodeURIComponent(o.officeCode)}` : null
+    push({ owner: "location", ownerId: o.id, ownerName: o.name, channel: "website", state: path ? "live" : "pending", address: path, status: path ? "The brokerage website, showing this office and its agents." : !sitePath ? "Waits on the brokerage website." : "The office has no office code yet, so it has no page of its own.", nextStep: path ? null : sitePath ? "Give the office a code in Offices." : null, stepOwner: path ? null : sitePath ? admin : "Platform support", nextHref: path ? null : sitePath ? "/dashboard/settings/offices" : null, spend: "Included in your plan.", actions: [], requestId: null })
+    telephoneLine("location", o.id, o.name, f.numbers.filter((n) => n.scope === "brokerage" && n.locationId === o.id), r.manage, false, head)
+    domainLine("location", o.id, o.name, r.manage, false, head)
+  }
+
+  // TEAMS
+  for (const tm of f.teams) {
+    const r = presenceReach(actor, f, "team", tm.id)
+    if (!r.see) continue
+    const lead = headOr(tm.leadUserId, "team lead")
+    push({ owner: "team", ownerId: tm.id, ownerName: tm.name, channel: "website", state: tm.publicSlug ? "live" : "not_set_up", address: tm.publicSlug ? `/team/${tm.publicSlug}` : null, status: tm.publicSlug ? "The team's website is live." : "No team website yet.", nextStep: tm.publicSlug ? null : "Create the team website — one click, no charge.", stepOwner: tm.publicSlug ? null : lead, nextHref: null, spend: "Included in your plan.", actions: !tm.publicSlug && r.manage ? ["create_website"] : [], requestId: null })
+    telephoneLine("team", tm.id, tm.name, f.numbers.filter((n) => n.scope === "team" && n.teamId === tm.id), r.manage, false, lead)
+    domainLine("team", tm.id, tm.name, r.manage, false, lead)
+  }
+
+  // AGENTS
+  for (const a of f.agents) {
+    const r = presenceReach(actor, f, "agent", a.id)
+    if (!r.see) continue
+    const team = a.teamId ? f.teams.find((x) => x.id === a.teamId) ?? null : null
+    const office = a.locationId ? f.offices.find((x) => x.id === a.locationId) ?? null : null
+    const runner = team ? headOr(team.leadUserId, "team lead") : office ? headOr(office.headUserId, "office manager") : admin
+    push({ owner: "agent", ownerId: a.id, ownerName: a.name, channel: "website", state: a.publicSlug ? "live" : "not_set_up", address: a.publicSlug ? `/p/${a.publicSlug}` : null, status: a.publicSlug ? "The agent's profile website is live." : "No profile website yet.", nextStep: a.publicSlug ? null : "Create the profile website — one click, no charge.", stepOwner: a.publicSlug ? null : runner, nextHref: null, spend: "Included in your plan.", actions: !a.publicSlug && r.manage ? ["create_website"] : [], requestId: null })
+    telephoneLine("agent", a.id, a.name, f.numbers.filter((n) => n.scope === "agent" && n.agentUserId === a.userId), r.manage, r.own, r.own ? `${a.name} (agent)` : runner)
+    domainLine("agent", a.id, a.name, r.manage, r.own, r.own ? `${a.name} (agent)` : runner)
+  }
+
+  const counts = { live: 0, pending: 0, held: 0, not_set_up: 0 } as Record<PresenceState, number>
+  for (const l of lines) counts[l.state]++
+  const optionalNotSetUp = lines.filter((l) => l.channel === "domain" && l.state === "not_set_up").length
+  const a = f.allowance
+  const summary = !a
+    ? "Your plan's numbers could not be read — no number is bought until they can be."
+    : `${a.activeNumbers} of ${a.includedNumbers} included numbers in use. ${a.overageNumberCents === null ? "Numbers beyond those have no price set, so none can be bought." : `Each number beyond those is ${money(a.overageNumberCents)} a month.`} ${f.capCents === null ? "No monthly telephone spending cap is set, so a paid number is refused." : `Paid numbers are capped at ${money(f.capCents)} a month.`}`
+  const reach = !actor ? "Provisioning plan" : actor.scope.aggregate ? "The whole brokerage" : actor.scope.kind === "offices" ? "Your offices, their teams and agents" : actor.scope.kind === "teams" ? "Your team and its agents" : "Your own website and number"
+  return {
+    brokerageId: f.brokerage.id, brokerageName: f.brokerage.name, lines, counts, optionalNotSetUp, reach, stateLabels: { ...PRESENCE_STATE_LABELS }, ownerLabels: { ...PRESENCE_OWNER_LABELS },
+    // The same rule as the door (app/actions/phone-provisioning.ts setTelephoneSpendCapAction): the brokerage's finance seat.
+    canSetCap: !!actor && actor.finance,
+    telephone: { includedNumbers: a?.includedNumbers ?? null, activeNumbers: a?.activeNumbers ?? null, overageNumberCents: a?.overageNumberCents ?? null, capCents: f.capCents, summary, officeNumbers: f.officeNumbersSwitchedOn === true ? "switched_on" : f.officeNumbersSwitchedOn === false ? "held" : "unknown" },
+  }
+}
+
+const isMissingColumn = (e: { code?: string; message?: string } | null | undefined, col: string) =>
+  !!e && (e.code === "42703" || e.code === "PGRST204") && String(e.message ?? "").includes(col)
+
+/** The live rows the board is built from. Every read checks its error — a refused read is `ok:false`, never an empty board. */
+export async function readPresenceFacts(svc: Svc, brokerageId: string): Promise<{ ok: true; facts: PresenceFacts } | { ok: false; error: string }> {
+  const [bRes, oRes, tRes, aRes, dRes, sRes] = await Promise.all([
+    svc.from("brokerages").select("id, name, slug, status, billing_metadata").eq("id", brokerageId).maybeSingle(),
+    svc.from("locations").select("id, name, office_code, status, managing_broker_user_id").eq("brokerage_id", brokerageId),
+    svc.from("teams").select("id, name, public_slug, location_id, team_lead_id, deleted_at").eq("brokerage_id", brokerageId),
+    svc.from("agents").select("id, user_id, public_slug, location_id, team_id, is_active").eq("brokerage_id", brokerageId),
+    svc.from("tenant_custom_domains").select("domain, status, verification, error_detail").eq("brokerage_id", brokerageId),
+    svc.from("brokerage_settings").select("settings").eq("brokerage_id", brokerageId).maybeSingle(),
+  ])
+  for (const [what, r] of [["brokerage", bRes], ["offices", oRes], ["teams", tRes], ["agents", aRes], ["domains", dRes], ["settings", sRes]] as const) {
+    if (r.error) return { ok: false, error: `Your ${what} could not be read (${r.error.message}) — nothing is shown until it can be.` }
+  }
+  if (!bRes.data) return { ok: false, error: "Your brokerage was not found." }
+  // THE OFFICE-NUMBER PROBE (m1495): read location_id; an absent column is the packet not applied — re-read without it.
+  let officeNumbersSwitchedOn: boolean | null = true
+  let nRes = await svc.from("tenant_phone_numbers").select("id, phone_number, scope_type, agent_user_id, team_id, location_id").eq("brokerage_id", brokerageId).eq("is_active", true)
+  if (isMissingColumn(nRes.error, "location_id")) {
+    officeNumbersSwitchedOn = false
+    nRes = await svc.from("tenant_phone_numbers").select("id, phone_number, scope_type, agent_user_id, team_id").eq("brokerage_id", brokerageId).eq("is_active", true)
+  }
+  if (nRes.error) return { ok: false, error: `Your telephone numbers could not be read (${nRes.error.message}) — nothing is shown until they can be.` }
+  const b = bRes.data as { id: string; name: string | null; slug: string | null; status: string | null; billing_metadata?: Record<string, unknown> | null }
+  const agentRows = ((aRes.data ?? []) as Array<{ id: string; user_id: string | null; public_slug: string | null; location_id: string | null; team_id: string | null; is_active: boolean | null }>).filter((a) => a.user_id && a.is_active !== false)
+  const teamRows = ((tRes.data ?? []) as Array<{ id: string; name: string | null; public_slug: string | null; location_id: string | null; team_lead_id: string | null; deleted_at: string | null }>).filter((t) => !t.deleted_at)
+  const officeRows = (oRes.data ?? []) as Array<{ id: string; name: string | null; office_code: string | null; status: string | null; managing_broker_user_id: string | null }>
+  const ownerUserId = ((b.billing_metadata?.provisioning as { owner_user_id?: string } | undefined)?.owner_user_id) ?? null
+  const people = [...new Set([...agentRows.map((a) => a.user_id as string), ...teamRows.map((t) => t.team_lead_id), ...officeRows.map((o) => o.managing_broker_user_id), ownerUserId].filter((x): x is string => !!x))]
+  const names: Record<string, string> = {}
+  if (people.length) {
+    const { data: us, error: uErr } = await svc.from("users").select("id, first_name, last_name").eq("brokerage_id", brokerageId).in("id", people)
+    if (uErr) return { ok: false, error: `Names could not be read (${uErr.message}) — nothing is shown until they can be.` }
+    for (const u of (us ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
+      const n = [u.first_name, u.last_name].filter(Boolean).join(" ").trim()
+      if (n) names[u.id] = n
+    }
+  }
+  const { readTenantNumberProvisioning, parseTelephoneSpendCap, judgeTelephoneSpend } = await import("@/lib/billing/phone-plan-resolve")
+  const capCents = parseTelephoneSpendCap(b.billing_metadata)
+  let allowance: PresenceFacts["allowance"] = null
+  try {
+    const v = await readTenantNumberProvisioning(svc, brokerageId)
+    const activeNumbers = (nRes.data ?? []).length
+    allowance = { includedNumbers: v.includedNumbers, activeNumbers, maxNumbers: v.maxNumbers, overageNumberCents: v.allowance.overageNumberCents,
+      next: judgeTelephoneSpend({ activeNumbers, includedNumbers: v.includedNumbers, overageNumberCents: v.allowance.overageNumberCents, capCents }) }
+  } catch { allowance = null }
+  const settings = ((sRes.data as { settings?: Record<string, unknown> } | null)?.settings ?? {}) as Record<string, unknown>
+  return {
+    ok: true,
+    facts: {
+      brokerage: { id: b.id, name: b.name || "Your brokerage", slug: b.slug, status: b.status, ownerUserId },
+      offices: officeRows.map((o) => ({ id: o.id, name: o.name || "Unnamed office", officeCode: o.office_code, status: o.status, headUserId: o.managing_broker_user_id })),
+      teams: teamRows.map((t) => ({ id: t.id, name: t.name || "Unnamed team", publicSlug: t.public_slug, locationId: t.location_id, leadUserId: t.team_lead_id })),
+      agents: agentRows.map((a) => ({ id: a.id, userId: a.user_id as string, name: names[a.user_id as string] ?? "Unnamed agent", publicSlug: a.public_slug, locationId: a.location_id, teamId: a.team_id })),
+      names,
+      numbers: ((nRes.data ?? []) as Array<{ id: string; phone_number: string; scope_type: string; agent_user_id: string | null; team_id: string | null; location_id?: string | null }>).map((n) => ({ id: n.id, phone: n.phone_number, scope: n.scope_type, agentUserId: n.agent_user_id, teamId: n.team_id, locationId: n.location_id ?? null })),
+      domains: ((dRes.data ?? []) as Array<{ domain: string; status: string; verification: Record<string, unknown> | null; error_detail: string | null }>).filter((d) => d.status !== "removed").map((d) => ({ domain: d.domain, status: d.status, siteRouting: d.verification?.site_routing !== false, errorDetail: d.error_detail })),
+      requests: readPresenceRequests(settings.presence_requests),
+      allowance,
+      capCents,
+      officeNumbersSwitchedOn,
+    },
+  }
+}
+
+/** The viewer as the board judges them — from the SESSION's user id; the brokerage is the user's own row's. Fail closed. */
+export async function resolvePresenceActor(svc: Svc, userId: string): Promise<{ ok: true; actor: PresenceActor } | { ok: false; error: string }> {
+  const { data: me, error } = await svc.from("users").select("id, brokerage_id, user_type").eq("id", userId).maybeSingle()
+  if (error) return { ok: false, error: `Your account could not be read (${error.message}).` }
+  const row = me as { brokerage_id: string | null; user_type: string | null } | null
+  if (!row?.brokerage_id) return { ok: false, error: "You are not a member of a brokerage." }
+  const { resolveViewerHierarchy } = await import("@/lib/kernel/resolve-user-office")
+  const h = await resolveViewerHierarchy(svc, { userId, brokerageId: row.brokerage_id })
+  if (!h.ok) return { ok: false, error: `Your access could not be checked (${h.error}) — nothing is shown until it can be.` }
+  const { isAdminOrBroker, isAgentOrTenantAdmin, isBrokerageFinanceAdmin } = await import("@/lib/auth/resolve-user-role")
+  // The board is the brokerage's own people (agents and the tenant admin roster) — never a contact, vendor or lender seat.
+  if (!isAgentOrTenantAdmin({ user_type: row.user_type })) return { ok: false, error: "Websites and numbers are managed by your brokerage's agents and staff." }
+  return { ok: true, actor: {
+    userId, brokerageId: row.brokerage_id, userType: row.user_type,
+    scope: { kind: h.scope.kind, aggregate: h.scope.aggregate, locationIds: h.scope.locationIds, teamIds: h.scope.teamIds },
+    tenantAdmin: isAdminOrBroker({ user_type: row.user_type }), finance: isBrokerageFinanceAdmin({ user_type: row.user_type }),
+  } }
+}
+
+/** PURE. The plan recorded at subscription (record.presence), from the same facts the board reads. */
+function summarizePresencePlan(f: PresenceFacts, now: Date = new Date()): TenantPresenceRecord {
+  const board = buildPresenceBoard(f, null)
+  const site = board.lines.find((l) => l.owner === "tenant" && l.channel === "website")
+  return {
+    version: 1, planned_at: now.toISOString(),
+    state: board.lines.every((l) => l.state === "live" || l.state === "not_set_up") ? "live" : "pending",
+    website: { path: site?.address ?? null, state: site?.state ?? "pending" },
+    lines: board.lines.filter((l) => l.state !== "live" || l.channel === "website").map((l) => ({ owner: l.owner, owner_id: l.ownerId, channel: l.channel, state: l.state, step_owner: l.stepOwner })),
+    spend: { telephone_cap_cents: f.capCents, included_numbers: f.allowance?.includedNumbers ?? null, overage_number_cents: f.allowance?.overageNumberCents ?? null },
+    purchases: 0, provider_calls: 0,
+  }
+}
+
+/** Plan the tenant's presence at provisioning and keep it on the record. Best-effort: a refused read is RECORDED (state
+ *  'unknown' with the reason) and named in extrasSkipped — it never fails a tenant. Reads only; buys and calls nothing. */
+async function planTenantPresence(service: Svc, brokerageId: string, record: TenantProvisioningRecord, extrasSkipped: string[]): Promise<void> {
+  try {
+    const r = await readPresenceFacts(service, brokerageId)
+    record.presence = r.ok ? summarizePresencePlan(r.facts) : { version: 1, planned_at: new Date().toISOString(), state: "unknown", website: { path: null, state: "pending" }, lines: [], spend: { telephone_cap_cents: null, included_numbers: null, overage_number_cents: null }, purchases: 0, provider_calls: 0, error: r.error.slice(0, 300) }
+    if (!r.ok) extrasSkipped.push("presence_plan")
+  } catch (e) {
+    record.presence = { version: 1, planned_at: new Date().toISOString(), state: "unknown", website: { path: null, state: "pending" }, lines: [], spend: { telephone_cap_cents: null, included_numbers: null, overage_number_cents: null }, purchases: 0, provider_calls: 0, error: `presence plan threw: ${String((e as Error)?.message ?? e).slice(0, 280)}` }
+    extrasSkipped.push("presence_plan")
+  }
+}
+
+/** Find the owner on the facts and judge the viewer against it (a name for the words, refused when unseen). */
+function presenceOwnerFor(f: PresenceFacts, actor: PresenceActor, owner: PresenceOwnerKind, ownerId: string): { ok: true; name: string; manage: boolean; own: boolean } | { ok: false; error: string } {
+  if (!(PRESENCE_OWNER_KINDS as readonly string[]).includes(owner)) return { ok: false, error: "Choose the brokerage, an office, a team or an agent." }
+  const name = owner === "tenant" ? (ownerId === f.brokerage.id ? f.brokerage.name : null)
+    : owner === "location" ? f.offices.find((o) => o.id === ownerId)?.name ?? null
+    : owner === "team" ? f.teams.find((t) => t.id === ownerId)?.name ?? null
+    : f.agents.find((a) => a.id === ownerId)?.name ?? null
+  if (!name) return { ok: false, error: "That is not part of your brokerage." }
+  const r = presenceReach(actor, f, owner, ownerId)
+  if (!r.see) return { ok: false, error: "That is outside what you run." }
+  return { ok: true, name, manage: r.manage, own: r.own }
+}
+
+/** Append one request through THE ONE settings writer (a concurrent writer's keys are kept; a lost race retries). */
+async function savePresenceRequest(svc: Svc, brokerageId: string, mutate: (list: PresenceRequest[]) => PresenceRequest[] | { error: string }): Promise<{ ok: true; list: PresenceRequest[] } | { ok: false; error: string }> {
+  const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+  let refusal: string | null = null
+  let list: PresenceRequest[] = []
+  const w = await mergeBrokerageSettings(svc, brokerageId, (current) => {
+    const out = mutate(readPresenceRequests(current.presence_requests))
+    if ("error" in out) { refusal = out.error; return {} }
+    list = out.slice(-200)
+    return { presence_requests: list }
+  })
+  if (refusal) return { ok: false, error: refusal }
+  if (!w.ok) return { ok: false, error: `The request was not saved (${w.error}).` }
+  return { ok: true, list }
+}
+
+/**
+ * REQUEST A TELEPHONE NUMBER for an office, team or agent — RECORDED pending, never bought. The people who run that owner may
+ * ask, and an agent for themself. The spend it would mean NOW is recorded beside it (included / paid); an office request is
+ * recorded HELD until owner packet m1495 is applied. The brokerage's finance seat buys it on Telephone settings, under the cap.
+ */
+export async function requestPresenceNumber(svc: Svc, actor: PresenceActor, p: { owner: PresenceOwnerKind; ownerId: string; areaCode?: string | null; now?: Date }): Promise<{ ok: true; request: PresenceRequest; line: PresenceLine | null } | { ok: false; error: string }> {
+  if (p.owner === "tenant") return { ok: false, error: "The brokerage's main number is picked on Telephone settings." }
+  const area = (p.areaCode ?? "").trim()
+  if (area && !/^[2-9]\d{2}$/.test(area)) return { ok: false, error: "An area code is three digits, for example 512." }
+  const r = await readPresenceFacts(svc, actor.brokerageId)
+  if (!r.ok) return r
+  const who = presenceOwnerFor(r.facts, actor, p.owner, p.ownerId)
+  if (!who.ok) return who
+  if (!who.manage && !who.own) return { ok: false, error: `Only the people who run ${who.name} can ask for its number.` }
+  const already = p.owner === "agent" ? r.facts.numbers.some((n) => n.scope === "agent" && n.agentUserId === r.facts.agents.find((a) => a.id === p.ownerId)?.userId) : p.owner === "team" ? r.facts.numbers.some((n) => n.scope === "team" && n.teamId === p.ownerId) : r.facts.numbers.some((n) => n.scope === "brokerage" && n.locationId === p.ownerId)
+  if (already) return { ok: false, error: `${who.name} already has a number.` }
+  if (r.facts.requests.some((x) => x.channel === "telephone" && x.owner === p.owner && x.owner_id === p.ownerId && (x.state === "pending" || x.state === "held"))) return { ok: false, error: `A number for ${who.name} is already requested.` }
+  const spend = presenceNumberSpend(r.facts)
+  const at = (p.now ?? new Date()).toISOString()
+  const held = p.owner === "location" && r.facts.officeNumbersSwitchedOn !== true
+  const request: PresenceRequest = {
+    id: `pr_${randomPresenceId()}`, channel: "telephone", owner: p.owner, owner_id: p.ownerId, state: held ? "held" : "pending",
+    area_code: area || null, hold_reason: held ? OFFICE_NUMBER_HELD : null, billing: spend.paid === null ? "unknown" : spend.paid ? "paid" : "included",
+    requested_by_user_id: actor.userId, requested_at: at, updated_at: at,
+  }
+  const saved = await savePresenceRequest(svc, actor.brokerageId, (list) => list.some((x) => x.channel === "telephone" && x.owner === p.owner && x.owner_id === p.ownerId && (x.state === "pending" || x.state === "held")) ? { error: `A number for ${who.name} is already requested.` } : [...list, request])
+  if (!saved.ok) return saved
+  const board = buildPresenceBoard({ ...r.facts, requests: saved.list }, actor)
+  return { ok: true, request, line: board.lines.find((l) => l.requestId === request.id) ?? null }
+}
+
+/**
+ * RECORD A DOMAIN for an office, team or agent with its ownership challenge (minted by the caller —
+ * lib/platform/custom-domains.ts mintDomainOwnershipChallenge). Pending until a person's check finds the record; never assumed.
+ */
+export async function requestPresenceDomain(svc: Svc, actor: PresenceActor, p: { owner: Exclude<PresenceOwnerKind, "tenant">; ownerId: string; domain: string; proof: Record<string, unknown>; proofRecord: { name: string; value: string }; now?: Date }): Promise<{ ok: true; request: PresenceRequest } | { ok: false; error: string }> {
+  const r = await readPresenceFacts(svc, actor.brokerageId)
+  if (!r.ok) return r
+  const who = presenceOwnerFor(r.facts, actor, p.owner, p.ownerId)
+  if (!who.ok) return who
+  if (!who.manage && !who.own) return { ok: false, error: `Only the people who run ${who.name} can add its domain.` }
+  if (r.facts.domains.some((d) => d.domain === p.domain)) return { ok: false, error: `${p.domain} is already the brokerage's domain.` }
+  if (r.facts.requests.some((x) => x.channel === "domain" && x.domain === p.domain && x.state !== "cancelled")) return { ok: false, error: `${p.domain} is already recorded for your brokerage.` }
+  if (r.facts.requests.some((x) => x.channel === "domain" && x.owner === p.owner && x.owner_id === p.ownerId && x.state !== "cancelled")) return { ok: false, error: `${who.name} already has a domain recorded.` }
+  const at = (p.now ?? new Date()).toISOString()
+  const request: PresenceRequest = { id: `pr_${randomPresenceId()}`, channel: "domain", owner: p.owner, owner_id: p.ownerId, state: "pending", domain: p.domain, proof: p.proof, proof_record: p.proofRecord, requested_by_user_id: actor.userId, requested_at: at, updated_at: at }
+  const saved = await savePresenceRequest(svc, actor.brokerageId, (list) => {
+    if (list.some((x) => x.channel === "domain" && x.domain === p.domain && x.state !== "cancelled")) return { error: `${p.domain} is already recorded for your brokerage.` }
+    if (list.some((x) => x.channel === "domain" && x.owner === p.owner && x.owner_id === p.ownerId && x.state !== "cancelled")) return { error: `${who.name} already has a domain recorded.` }
+    return [...list, request]
+  })
+  return saved.ok ? { ok: true, request } : saved
+}
+
+/** The recorded domain request a person may check, read back from the live settings (the caller runs the DNS check). */
+export async function readPresenceDomainRequest(svc: Svc, actor: PresenceActor, requestId: string): Promise<{ ok: true; request: PresenceRequest } | { ok: false; error: string }> {
+  const r = await readPresenceFacts(svc, actor.brokerageId)
+  if (!r.ok) return r
+  const req = r.facts.requests.find((x) => x.id === requestId && x.channel === "domain")
+  if (!req) return { ok: false, error: "That domain request was not found." }
+  const who = presenceOwnerFor(r.facts, actor, req.owner, req.owner_id)
+  if (!who.ok) return who
+  if (!who.manage && !who.own) return { ok: false, error: `Only the people who run ${who.name} can check its domain.` }
+  return { ok: true, request: req }
+}
+
+/** Store a check's outcome on the request (the settled proof; 'verified' only when the caller's proof says proved). */
+export async function settlePresenceDomainRequest(svc: Svc, actor: PresenceActor, requestId: string, proof: Record<string, unknown>, proved: boolean, now: Date = new Date()): Promise<{ ok: true; request: PresenceRequest } | { ok: false; error: string }> {
+  let out: PresenceRequest | null = null
+  const saved = await savePresenceRequest(svc, actor.brokerageId, (list) => {
+    const i = list.findIndex((x) => x.id === requestId && x.channel === "domain")
+    if (i < 0) return { error: "That domain request was not found." }
+    out = { ...list[i], proof, state: proved ? "verified" : list[i].state, hold_reason: proved ? SUB_DOMAIN_HELD : list[i].hold_reason ?? null, updated_at: now.toISOString() }
+    return list.map((x, j) => (j === i ? (out as PresenceRequest) : x))
+  })
+  if (!saved.ok) return saved
+  return out ? { ok: true, request: out } : { ok: false, error: "That domain request was not found." }
+}
+
+/**
+ * CREATE A TEAM'S OR AN AGENT'S WEBSITE: mint its public address (teams.public_slug / agents.public_slug — read by /team/[slug]
+ * and /p/[slug], written by nothing in the app until now). The people who run it only (its team lead, its office, tenant
+ * leadership); an address already set is never replaced. The write is COUNTED and pinned to the tenant; a taken address is
+ * re-minted (the same slug builder as the brokerage's, buildTenantSlug).
+ */
+export async function mintPresenceWebsite(svc: Svc, actor: PresenceActor, p: { owner: "team" | "agent"; ownerId: string; suffixes?: string[] }): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+  if (p.owner !== "team" && p.owner !== "agent") return { ok: false, error: "Only a team or an agent website is created here." }
+  const r = await readPresenceFacts(svc, actor.brokerageId)
+  if (!r.ok) return r
+  const who = presenceOwnerFor(r.facts, actor, p.owner, p.ownerId)
+  if (!who.ok) return who
+  if (!who.manage) return { ok: false, error: `Only the people who run ${who.name} can create its website.` }
+  const existing = p.owner === "team" ? r.facts.teams.find((t) => t.id === p.ownerId)?.publicSlug : r.facts.agents.find((a) => a.id === p.ownerId)?.publicSlug
+  if (existing) return { ok: false, error: `${who.name} already has a website.` }
+  const table = p.owner === "team" ? "teams" : "agents"
+  for (let i = 0; i < 3; i++) {
+    const slug = buildTenantSlug(who.name, p.suffixes?.[i])
+    const { data: taken, error: tErr } = await svc.from(table).select("id").eq("public_slug", slug).limit(1)
+    if (tErr) return { ok: false, error: `The address could not be checked (${tErr.message}) — nothing was created.` }
+    if ((taken ?? []).length) continue
+    const { data: rows, error } = await svc.from(table).update({ public_slug: slug }).eq("id", p.ownerId).eq("brokerage_id", actor.brokerageId).is("public_slug", null).select("id")
+    if (error && (error as { code?: string }).code === "23505") continue
+    if (error) return { ok: false, error: `The website was not created (${error.message}).` }
+    if ((rows ?? []).length !== 1) return { ok: false, error: "The website was not created — it already has an address, or it is not part of your brokerage." }
+    return { ok: true, path: p.owner === "team" ? `/team/${slug}` : `/p/${slug}` }
+  }
+  return { ok: false, error: "No free address could be found — try again." }
+}
+
+function randomPresenceId(): string {
+  const g = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  return (g?.randomUUID ? g.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).replace(/-/g, "").slice(0, 16)
 }

@@ -2,17 +2,28 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { CoachingDashboardClient } from "./coaching-dashboard-client"
-import { getBuyerCoaching } from "@/lib/intelligence/coaching-engine"
+// WAVE 159 round Z (lane ZD3, punch list P14 — the CLAUDE.md §6 same-name pair). Two exports are called getBuyerCoaching: the
+// survivor engine (lib/intelligence/coaching-engine.ts:53, positional stage/persona/brokerage) and the session DOOR in front of it
+// (app/actions/buyer-coaching.ts:36, a contact id). They are one function in two layers, and this page was the only app/ caller that
+// skipped the door: it reached the engine directly, so a cache miss paid for a model call with no staff gate, no requesting user on
+// the AI cost row, and no receipt. TOMBSTONE: the direct engine import that stood here is removed; the page now goes through the
+// door (gate → receipt → survivor), the same path the CRM contact card takes. The engine is the survivor and keeps its name.
+import { getBuyerCoaching } from "@/app/actions/buyer-coaching"
 // Weekly Report card is now fed by the OUTCOME-BASED agent-coaching loop (single source
 // of truth). getAgentWeeklyReport returns the exact dashboard shape the retired
 // getLatestWeeklyReport did ({overall_score, headline, wins, gaps, ...id, created_at}).
-import { getAgentWeeklyReport } from "@/lib/kernel/agent-coaching"
+import { getAgentWeeklyReport, listMyCoachingMoments, listClientsSharedWithMe, listTeamCoachingMoments } from "@/lib/kernel/agent-coaching"
+import { MentorSharePanel, MyArticlesPanel, SharedWithMePanel } from "./coaching-extras"
+import { createServiceClient } from "@/lib/supabase/service"
 import { getSellerCoaching } from "@/lib/seller-coaching/coaching-generator"
 // Call-behaviour tips derived from the last 7 days of call_coaching_insights
 // (them-first score, talk/listen ratio). Distinct from the per-call insight list
 // on /dashboard/voice/isa: this is the aggregate pattern across the week.
 import { getCoachingTips } from "@/app/actions/assistant"
 import { byPriorityDesc } from "@/lib/kernel/priority-rank"
+// The ONE AI-off line and who can turn AI on (wave 159 round QZ, lane FR-C).
+import { aiOffNotice, AI_OFF_SUPPORT_HREF } from "@/lib/ai/ai-error"
+import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 
 export const dynamic = "force-dynamic"
 
@@ -89,13 +100,26 @@ export default async function CoachingPage() {
   const suggestions = [...(suggestionsResult.data || [])].sort(byPriorityDesc).slice(0, 5)
 
   // Fetch coaching content for each buyer and seller
+  // Through the session door (see the tombstone at the import): the tenant, the staff gate and the receipt are the door's. A card the
+  // door refuses is left off and COUNTED (buyerCoachingUnread below — a number, no name or id), never filled with a stand-in.
   const buyerCoachingPromises = buyerContacts.map(async (contact) => {
-    const coaching = await getBuyerCoaching(
-      contact.buyer_stage ?? "",
-      contact.contact_persona as any,
-      brokerageId
-    )
-    return { contact, coaching }
+    const r = await getBuyerCoaching({ contactId: contact.id })
+    if (!r.success || !r.coaching) {
+      console.error("[coaching] buyer card not loaded:", r.error ?? "no coaching returned")
+      return null
+    }
+    const c = r.coaching
+    return {
+      contact,
+      coaching: {
+        coaching_headline: c.coaching_headline,
+        suggested_talking_points: c.suggested_talking_points,
+        common_objections: c.common_objections,
+        next_action_prompt: c.next_action_prompt ?? "",
+        success_signals: c.success_signals,
+        risk_signals: c.risk_signals,
+      },
+    }
   })
 
   const sellerCoachingPromises = activeListings.map(async (listing) => {
@@ -104,30 +128,108 @@ export default async function CoachingPage() {
     const sellerEmbed = (listing as any).seller
     const sellerPersona = (Array.isArray(sellerEmbed) ? sellerEmbed[0] : sellerEmbed)?.contact_persona ?? null
     const { seller: _omit, ...listingRow } = listing as any
-    const coaching = await getSellerCoaching(
-      listingRow.lifecycle_stage ?? "pre_listing",
-      sellerPersona as any,
-      brokerageId
-    )
-    return { listing: listingRow, coaching }
+    // WAVE 159 round QZ (lane FR-C): a seller card that cannot be written (a model call that failed) is left off and COUNTED,
+    // as the buyer cards are — it used to THROW out of the page and take every section with it to the error screen.
+    try {
+      const coaching = await getSellerCoaching(
+        listingRow.lifecycle_stage ?? "pre_listing",
+        sellerPersona as any,
+        brokerageId
+      )
+      return { listing: listingRow, coaching }
+    } catch (err) {
+      console.error("[coaching] seller card not loaded:", (err as Error)?.message ?? err)
+      return null
+    }
   })
 
-  const [buyerCoachingResults, sellerCoachingResults] = await Promise.all([
+  // WAVE 159 (Y4, addendum §2B): this agent's own teachable moments — tenant and person from the SESSION above.
+  const moments = brokerageId
+    ? await listMyCoachingMoments(createServiceClient(), { brokerageId, userId: user.id })
+    : []
+  // WAVE 159 round QZ (lane QE, QZ20): a team lead sees the coaching of the agents on the teams they lead (topics and progress,
+  // never a client's detail) so they can step in. Anyone who leads no team gets nothing extra.
+  const teamCoaching = brokerageId ? await listTeamCoachingMoments(createServiceClient(), { brokerageId, leadUserId: user.id }) : null
+  const teamMoments = teamCoaching && (!teamCoaching.ok || teamCoaching.teams > 0) ? (teamCoaching.ok ? { rows: teamCoaching.rows, error: null } : { rows: [], error: teamCoaching.error }) : null
+
+  // The agent's own clients (for the mentor share), what is shared WITH them as a mentor, and their own articles. All three are
+  // read for the SESSION user in the SESSION tenant; none carries another person's record.
+  const service = createServiceClient()
+  type OwnContact = { id: string; first_name: string | null; last_name: string | null }
+  type OwnArticle = { id: string; title: string; summary: string | null; body: string | null; status: string; team_id: string | null }
+  let ownContactRows: OwnContact[] = []
+  let myArticleRows: OwnArticle[] = []
+  let sharedWithMe: Awaited<ReturnType<typeof listClientsSharedWithMe>> = []
+  if (brokerageId) {
+    if (agentId) {
+      const { data } = await service.from("contacts").select("id, first_name, last_name").eq("brokerage_id", brokerageId).eq("agent_id", agentId).is("deleted_at", null).order("updated_at", { ascending: false }).limit(25)
+      ownContactRows = (data ?? []) as OwnContact[]
+    }
+    sharedWithMe = await listClientsSharedWithMe(service, { brokerageId, mentorUserId: user.id })
+    const { data: arts } = await service.from("learning_modules").select("id, title, summary, body, status, team_id").eq("brokerage_id", brokerageId).eq("authored_by", user.id).order("updated_at", { ascending: false }).limit(20)
+    myArticleRows = (arts ?? []) as OwnArticle[]
+  }
+  const ownContacts = ownContactRows.map((c) => ({ id: c.id, name: [c.first_name, c.last_name].filter(Boolean).join(" ") || "Client" }))
+  const shareable = moments.filter((m) => m.state === "accepted" && m.mentor).map((m) => ({ momentId: m.momentId, label: m.label, mentorName: m.mentor!.name }))
+  // WAVE 159 round Z (ZD3, P14): the shares that are LIVE right now, so the agent who opened a look can close it early.
+  const contactName = new Map(ownContacts.map((c) => [c.id, c.name]))
+  const liveShares = moments.flatMap((m) => (m.sharedClients ?? []).map((g) => ({ momentId: m.momentId, contactId: g.contactId, contactName: contactName.get(g.contactId) ?? "A client", mentorName: m.mentor?.name ?? "your mentor", expiresAt: g.expiresAt })))
+  const myArticles = myArticleRows.map((a) => ({ id: a.id, title: a.title, summary: a.summary, body: a.body, status: a.status, teamScoped: !!a.team_id }))
+
+  const [buyerCoachingRows, sellerCoachingRows] = await Promise.all([
     Promise.all(buyerCoachingPromises),
     Promise.all(sellerCoachingPromises),
   ])
+  const sellerCoachingResults = sellerCoachingRows.filter((r): r is NonNullable<typeof r> => r !== null)
+  const sellerCoachingUnread = sellerCoachingRows.length - sellerCoachingResults.length
+  const buyerCoachingResults = buyerCoachingRows.filter((r): r is NonNullable<typeof r> => r !== null)
+  // round Z review (C6): the comment above promised a count and nothing counted — the cards the door refused, as a number only
+  const buyerCoachingUnread = buyerCoachingRows.length - buyerCoachingResults.length
+  // supabase-js RESOLVES a refused read (CLAUDE.md §3): a refused buyer list is said on the page, never shown as an empty pipeline
+  if (buyerContactsResult.error) console.error("[coaching] buyer list not read:", buyerContactsResult.error.message)
+  const buyerListUnread = !!buyerContactsResult.error
+
+  // AI OFF IS SAID, ONCE, AND THE PAGE STILL RENDERS (wave 159 round QZ, lane FR-C). With no AI provider the playbooks are the
+  // static ones (the coaching engines no longer call — or throw — without a provider) and the page says so in one plain line
+  // that names who can turn it on: an agent asks their broker; a tenant admin asks support. Role and brokerage name are the
+  // SESSION's own rows; a refused read only drops the name ("your brokerage") and the support link — never the notice.
+  let aiOff: { line: string; supportHref: string | null } | null = null
+  if (!process.env.AI_GATEWAY_API_KEY) {
+    const [{ data: me }, { data: firm }] = await Promise.all([
+      service.from("users").select("user_type").eq("id", user.id).maybeSingle(),
+      brokerageId ? service.from("brokerages").select("name").eq("id", brokerageId).maybeSingle() : Promise.resolve({ data: null }),
+    ])
+    const viewerIsTenantAdmin = TENANT_ADMIN_USER_TYPES.has(String((me as { user_type?: string | null } | null)?.user_type ?? "").toLowerCase())
+    aiOff = {
+      line: aiOffNotice("AI coaching", { brokerageName: (firm as { name?: string | null } | null)?.name ?? null, viewerIsTenantAdmin }),
+      supportHref: viewerIsTenantAdmin ? AI_OFF_SUPPORT_HREF : null,
+    }
+  }
 
   return (
+    <>
     <CoachingDashboardClient
       agentId={agentId}
       brokerageId={brokerageId}
       userId={user.id}
       weeklyReport={weeklyReportResult}
+      teamMoments={teamMoments}
       buyerCoaching={buyerCoachingResults}
+      buyerCoachingUnread={buyerCoachingUnread}
+      buyerListUnread={buyerListUnread}
       sellerCoaching={sellerCoachingResults}
+      sellerCoachingUnread={sellerCoachingUnread}
+      aiOff={aiOff}
       interventions={interventions}
       suggestions={suggestions}
       callCoachingTips={coachingTipsResult?.tips ?? []}
+      moments={moments}
     />
+    <div className="flex flex-col gap-6 px-6 pb-10">
+      <MentorSharePanel moments={shareable} contacts={ownContacts} liveShares={liveShares} />
+      <SharedWithMePanel items={sharedWithMe} />
+      <MyArticlesPanel articles={myArticles} />
+    </div>
+    </>
   )
 }

@@ -50,7 +50,7 @@ export function ListingsNewButton({ brokerageId, agentUserId, teamId }: Props) {
     <>
       <Button
         size="sm"
-        className="gap-2 min-h-[44px] sm:min-h-0"
+        className="gap-2 min-h-touch sm:min-h-0"
         onClick={() => {
           setDocumentId(undefined)
           setOpen(true)

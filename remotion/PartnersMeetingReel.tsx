@@ -23,6 +23,8 @@ import { compositionBookends } from "../lib/video/duration-model"
 import { SafeImg } from "./components/SafeImg"
 import { EndCard } from "./components/EndCard"
 import { CaptionLayer } from "./components/CaptionLayer"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 import { avatarFadeOutFrame } from "../lib/video/script-structure"
 import { cinemaBadgeSlot, cinemaFrame } from "../lib/video/cinema-finish"
 
@@ -73,6 +75,9 @@ export interface PartnersMeetingReelProps {
   /** WORD-SYNCED caption cues (built upstream from the real ElevenLabs
    *  alignment) — finish-spec: client-facing uses carry sound-off captions. */
   captionsCues?: Array<{ text: string; fromFrame: number; durationFrames: number }> | null
+  /** WAVE 159 Dec 23 round B (lane MD2b, P2-5): who presents it, staged by its producer (lib/intelligence/partners-meeting.ts) when a
+   *  D-ID clip presents it — the named AI assistant or the agent — an AI presenter's disclosure is printed IN THE FRAME (lib/remotion/composition-geometry.ts presenterDisclosureOf). */
+  presenter?: { mode?: string | null; disclosure?: string | null } | null
 }
 
 const KIND_ACCENT: Record<ReelCardKind, string> = {
@@ -273,7 +278,7 @@ const AskScene: React.FC<{ brand: Brand; oneAsk: string }> = ({ brand, oneAsk })
 // outros in this fleet now share. The OUTRO Sequence below keeps its 1.5 s.
 
 export const PartnersMeetingReel: React.FC<PartnersMeetingReelProps> = ({
-  weekLabel, cards, oneAsk, agentName, avatarVideoUrl, avatarDurationSeconds, agentPhotoUrl, brand, qrCodeDataUrl, qrCaption, captionsCues,
+  weekLabel, cards, oneAsk, agentName, avatarVideoUrl, avatarDurationSeconds, agentPhotoUrl, brand, qrCodeDataUrl, qrCaption, captionsCues, presenter,
 }) => {
   const { durationInFrames, fps, width, height } = useVideoConfig()
   const frame = useCurrentFrame()
@@ -387,6 +392,11 @@ export const PartnersMeetingReel: React.FC<PartnersMeetingReelProps> = ({
         <CaptionLayer cues={captionsCues} accentColor={brand.accentColor}
           hiddenFromFrame={durationInFrames - OUTRO} />
       )}
+
+      {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2b, P2-5): the presenter is a D-ID clip — the named AI assistant, or the
+          agent — said in the frame on every frame before the end card (remotion/components/AdPlacementChrome.tsx). */}
+      <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={showEho}
+        accentColor={brand.accentColor} hiddenFromFrame={durationInFrames - OUTRO} presenterDisclosure={presenterDisclosureOf({ presenter })} />
     </AbsoluteFill>
   )
 }

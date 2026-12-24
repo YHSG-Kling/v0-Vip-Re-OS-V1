@@ -1,6 +1,8 @@
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
+// THE ONE pre-C15 kiosk wording (the tombstone below names it).
+import { buildConsentText } from "@/lib/kernel/compliance/require-contact-consent"
 import { checkPublicRateLimit } from "@/lib/security/public-rate-limit"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { KernelEvent } from "@/lib/kernel/events"
@@ -15,10 +17,10 @@ import { stampFieldProvenance, withFieldProvenance } from "@/lib/lead-pipeline/e
 
 const KIOSK_PROVENANCE = { source: "kiosk", capability: "open_house.kiosk_signin", purpose: "self_service" as const, matchConfidence: "self_reported", actor: null }
 
-/** The consent wording the kiosk shows beside its box (app/open-house/[eventId]/signin/sign-in-kiosk.tsx TCPA_CONSENT_TEXT), verbatim —
- *  the C8 record hashes it. A change to the label is a new version here. */
-const KIOSK_CONSENT_TEXT = (brokerageName: string) =>
-  `By checking this box, you agree to receive calls, texts, emails, and direct mail from ${brokerageName} and its agents regarding your real estate needs. Consent is not a condition of purchase. You may unsubscribe or opt out at any time.`
+// TOMBSTONE (orphan doctrine §1.1, wave 159 lane 159E1): `KIOSK_CONSENT_TEXT(brokerageName)` — the wording a cached pre-C15 kiosk
+// prints beside its box — stood here as a byte-for-byte second spelling of the ONE template (CLAUDE.md §6). Merged onto the survivor,
+// lib/kernel/compliance/require-contact-consent.ts:147 buildConsentText (which gained the literal-name replacer this copy had by
+// being a template literal). The C8 record hashes it; a change to the label is a new version here.
 const KIOSK_CONSENT_VERSION = "open_house_kiosk:v1"
 
 /**
@@ -140,11 +142,11 @@ export async function POST(req: NextRequest) {
     // keeps isa_reengage_allowed = false (the event's agent follows up, not the ISA re-engagement loop), and everything after this
     // step (the attendee row, RSVP tracking, QR counters, the OPEN_HOUSE_ATTENDEE_CAPTURED fan-out with contactId / eventId, the
     // instant greeting and linkOpenHouseCheckInIdentity inside it) is unchanged.
-    // THE WORDING IS THE DOOR'S: the kiosk renders KIOSK_CONSENT_TEXT(brokerage name) beside the box (sign-in-kiosk.tsx). The
-    // server renders the same template from the event's own brokerage; the body's copy is evidence of a match, never the record.
+    // THE WORDING IS THE DOOR'S: a cached pre-C15 kiosk renders buildConsentText(brokerage name) beside the box. The server renders
+    // the same template from the event's own brokerage; the body's copy is evidence of a match, never the record.
     const { data: brk, error: brkErr } = await supabase.from("brokerages").select("name").eq("id", event.brokerage_id).maybeSingle()
     if (brkErr) console.error("[open-house/attend] brokerage name read refused — the consent wording names 'our brokerage':", brkErr.message)
-    const doorText = KIOSK_CONSENT_TEXT(((brk as { name?: string | null } | null)?.name ?? "").trim() || "our brokerage")
+    const doorText = buildConsentText(((brk as { name?: string | null } | null)?.name ?? "").trim() || "our brokerage")
     const { captureConsentedContact, consentGrantsFromComponent, resolveConsentBrand } = await import("@/lib/contact-pipeline/contact-capture")
     const kioskBrand = await resolveConsentBrand(supabase, { agentId: event.agent_id ?? null, brokerageId: event.brokerage_id })
     const kioskC15 = consentGrantsFromComponent(kioskC15Raw, { door: "open_house_kiosk", brandName: kioskBrand, provided: { email: !!email, phone: !!phone } })
@@ -208,7 +210,7 @@ export async function POST(req: NextRequest) {
     //
     // brokerage_id from the EVENT record — the same source the contact insert
     // and the attendee insert above already use, and the record-resolved tenant
-    // the worked example at app/actions/open-house.ts:481-498 argues for. There
+    // the worked example at app/actions/open-house.ts:482-499 argues for. There
     // is no caller identity to fall back on here anyway: this is a public,
     // unauthenticated sign-in route on the service client, so the event row is
     // the ONLY thing that knows which brokerage the walk-in belongs to.

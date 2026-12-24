@@ -4,7 +4,7 @@
 // This file contains ALL persona-specific configurations for the client portal
 // including journey stages, widgets, resources, messaging, and UI styling
 
-import { PERSONA_JOURNEY_TOOLS, type PersonaJourneyTool } from "@/lib/kernel/types"
+import { PERSONA_JOURNEY_TOOLS, type PersonaJourneyTool, type Persona } from "@/lib/kernel/types"
 import { Home, Shield, Sparkles, TrendingUp, Plane, Heart, Users, Building, ArrowUpRight, ArrowDownRight, Clock, FileText, Video, Calculator, DollarSign, MapPin, School, Briefcase, Key, Scale, Gavel, Camera, Package, Truck, Phone, Star, Award, Target, PiggyBank, CreditCard, Percent, BarChart3, LineChart, Type as type, LucideIcon } from "lucide-react"
 
 // ============================================================================
@@ -102,8 +102,13 @@ export interface PersonaConfig {
 // Both features are real and both stay — what merged is the ACCESS: the keys
 // are declared once below, the widget defs reference them, and
 // getInvestorCriteria() is the one accessor the dashboard's arithmetic reads.
-// Defaults (7% cap target, "Buy and Hold", 0 properties) moved here with it —
-// they are criteria semantics, not render semantics.
+// WAVE 159 round Z (lane ZD3, punch-list P11): THE DEFAULTS ARE GONE. They used to live here (`|| 7`, `|| "Buy and Hold"`,
+// `|| 0`), so an investor who had told us NOTHING was shown "7% Target Cap" and "Strategy: Buy and Hold" as their own goal —
+// an invented answer presented as the client's. A criterion the investor has not stated is now null and named in `missing`;
+// the dashboard ASKS it (INVESTOR_CRITERIA_ASKS) through the investment-criteria form the journey already carries
+// (app/actions/journey-tasks.ts getTaskFormFields "investment_criteria"), whose answers now land on these same keys
+// (statedInvestorCriteriaFromForm). Arithmetic that needs a target (meetsTarget, the deal analyzer's target line) runs only
+// when one was stated, and says "no target stated yet" otherwise.
 
 export const INVESTOR_CRITERIA_KEYS = {
   portfolioSize:      "portfolio_size",
@@ -111,21 +116,84 @@ export const INVESTOR_CRITERIA_KEYS = {
   investmentStrategy: "investment_strategy",
 } as const
 
-export interface InvestorCriteria {
-  /** % — the cap-rate bar a deal must clear (meetsTarget). */
-  targetCapRate: number
-  investmentStrategy: string
-  /** Properties currently owned. */
-  portfolioSize: number
+export type InvestorCriterion = keyof typeof INVESTOR_CRITERIA_KEYS
+
+/** The strategies an investor may state — ONE list (CLAUDE.md §6): the journey form's options read it too. */
+export const INVESTOR_STRATEGY_OPTIONS = ["Buy and Hold", "Fix and Flip", "BRRRR", "Wholesale", "House Hacking"] as const
+
+/** The question the portal asks for each criterion the investor has not stated (one question per missing criterion). */
+export const INVESTOR_CRITERIA_ASKS: Readonly<Record<InvestorCriterion, string>> = Object.freeze({
+  targetCapRate: "What cap rate does a deal need to clear for you?",
+  investmentStrategy: "Which strategy are you pursuing: buy and hold, fix and flip, BRRRR, wholesale or house hacking?",
+  portfolioSize: "How many investment properties do you own today?",
+})
+
+/**
+ * PURE. The questions for the criteria an investor has not stated, STRATEGY FIRST: the strategy decides how her homes are
+ * ordered (planPersonaRecommendations), so it is the first thing asked. The criteria card and the recommendation plan both
+ * read this, so the portal asks in one order.
+ */
+export function investorCriteriaAsks(missing: readonly InvestorCriterion[]): string[] {
+  const order: InvestorCriterion[] = ["investmentStrategy", "targetCapRate", "portfolioSize"]
+  return order.filter((m) => missing.includes(m)).map((m) => INVESTOR_CRITERIA_ASKS[m])
 }
 
-/** The ONE reader of the investor criteria off contacts.metadata (customFields). */
+/** A cap-rate target outside this band is not a target anyone states — it is a typo, and is read as not stated. */
+const CAP_RATE_STATED_MIN = 0
+const CAP_RATE_STATED_MAX = 30
+
+export interface InvestorCriteria {
+  /** % — the cap-rate bar a deal must clear (meetsTarget). null = NOT STATED: ask, never assume. */
+  targetCapRate: number | null
+  /** null = not stated. */
+  investmentStrategy: string | null
+  /** Properties currently owned. null = not stated (0 is a stated answer). */
+  portfolioSize: number | null
+  /** The criteria the investor has NOT stated, in the order the portal asks them. Empty = everything stated. */
+  missing: InvestorCriterion[]
+}
+
+function statedCapRate(v: unknown): number | null {
+  if (v === null || v === undefined || (typeof v === "string" && v.trim() === "")) return null
+  const n = Number(v)
+  return Number.isFinite(n) && n > CAP_RATE_STATED_MIN && n <= CAP_RATE_STATED_MAX ? n : null
+}
+function statedStrategy(v: unknown): string | null {
+  const t = typeof v === "string" ? v.trim() : ""
+  return t.length > 0 ? t : null
+}
+function statedCount(v: unknown): number | null {
+  if (v === null || v === undefined || (typeof v === "string" && v.trim() === "")) return null
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 && Number.isInteger(n) ? n : null
+}
+
+/** The ONE reader of the investor criteria off contacts.metadata (customFields). Nothing is defaulted. */
 export function getInvestorCriteria(customFields?: Record<string, any> | null): InvestorCriteria {
-  return {
-    targetCapRate: Number(customFields?.[INVESTOR_CRITERIA_KEYS.targetCapRate]) || 7,
-    investmentStrategy: (customFields?.[INVESTOR_CRITERIA_KEYS.investmentStrategy] as string) || "Buy and Hold",
-    portfolioSize: Number(customFields?.[INVESTOR_CRITERIA_KEYS.portfolioSize]) || 0,
-  }
+  const targetCapRate = statedCapRate(customFields?.[INVESTOR_CRITERIA_KEYS.targetCapRate])
+  const investmentStrategy = statedStrategy(customFields?.[INVESTOR_CRITERIA_KEYS.investmentStrategy])
+  const portfolioSize = statedCount(customFields?.[INVESTOR_CRITERIA_KEYS.portfolioSize])
+  const missing: InvestorCriterion[] = []
+  if (targetCapRate === null) missing.push("targetCapRate")
+  if (investmentStrategy === null) missing.push("investmentStrategy")
+  if (portfolioSize === null) missing.push("portfolioSize")
+  return { targetCapRate, investmentStrategy, portfolioSize, missing }
+}
+
+/**
+ * PURE. The investor criteria a submitted investment-criteria form STATES, keyed for contacts.metadata — only values that
+ * pass the same reading getInvestorCriteria applies (a cap rate in band, a strategy from the one list). Anything else is left
+ * out, so a blank or garbled field never overwrites a stated answer and never becomes one.
+ */
+export function statedInvestorCriteriaFromForm(form: Record<string, unknown> | null | undefined): Record<string, number | string> {
+  const out: Record<string, number | string> = {}
+  const cap = statedCapRate(form?.[INVESTOR_CRITERIA_KEYS.targetCapRate])
+  if (cap !== null) out[INVESTOR_CRITERIA_KEYS.targetCapRate] = cap
+  const strategy = statedStrategy(form?.[INVESTOR_CRITERIA_KEYS.investmentStrategy])
+  if (strategy !== null && (INVESTOR_STRATEGY_OPTIONS as readonly string[]).includes(strategy)) out[INVESTOR_CRITERIA_KEYS.investmentStrategy] = strategy
+  const owned = statedCount(form?.[INVESTOR_CRITERIA_KEYS.portfolioSize])
+  if (owned !== null) out[INVESTOR_CRITERIA_KEYS.portfolioSize] = owned
+  return out
 }
 
 // ============================================================================
@@ -700,6 +768,7 @@ export const PERSONA_CONFIGS: Record<string, PersonaConfig> = {
         icon: Building,
         dataKey: INVESTOR_CRITERIA_KEYS.portfolioSize,
         format: "number",
+        emptyMessage: INVESTOR_CRITERIA_ASKS.portfolioSize,
       },
       {
         id: "target_cap",
@@ -708,6 +777,7 @@ export const PERSONA_CONFIGS: Record<string, PersonaConfig> = {
         icon: Percent,
         dataKey: INVESTOR_CRITERIA_KEYS.targetCapRate,
         format: "percent",
+        emptyMessage: INVESTOR_CRITERIA_ASKS.targetCapRate,
       },
       {
         id: "strategy",
@@ -716,6 +786,7 @@ export const PERSONA_CONFIGS: Record<string, PersonaConfig> = {
         icon: Target,
         dataKey: INVESTOR_CRITERIA_KEYS.investmentStrategy,
         format: "text",
+        emptyMessage: INVESTOR_CRITERIA_ASKS.investmentStrategy,
       },
       {
         id: "budget",
@@ -2322,6 +2393,244 @@ export function getPersonaWidgets(persona: string, customFields?: Record<string,
   }))
 }
 
+// ============================================================================
+// PERSONA RECOMMENDATION PLAN (wave 159 round Z, lane ZD3 — punch-list P11; phase 2 item 4, gate PF)
+// ============================================================================
+// An investor and a first-time buyer looking in the SAME ZIP used to get the same homes in the same order (newest first) and
+// no next step: getRecommendedProperties (app/actions/ai-client-portal.ts) knew only the budget. The persona layouts here
+// already say what each one is shopping for, so the order and the next step are decided HERE, beside them — one persona
+// system, no second one.
+//
+// PHASE 2 (item 4, "ranked by the persona's STATED goals and constraints; ask when unknown; never a default goal"): the
+// phase-1 order still CHOSE a goal for a client who had stated none — an investor with no strategy was ranked as a bargain
+// hunter (lowest price per square foot) and a first-time buyer as a monthly-cost minimiser (lowest HOA dues first). Now:
+//   · the ORDER comes from what the client STATED — the investor's strategy (the one list, INVESTOR_STRATEGY_OPTIONS) picks
+//     the measure; a stated target cap rate and a stated budget / minimum are CONSTRAINTS that partition (meets / cannot
+//     tell / does not); nothing stated → newest first, said plainly, and the question that would order them is asked;
+//   · a CAP RATE is never computed here. It arrives per home as a CapRateFigure the caller built from a provider-sourced
+//     rent (lib/property/rent-estimate.ts — the one place a monthly rent may come from) or as HELD with the reason; a home
+//     with no figure is held as "not looked up". No rent is ever estimated, here or by the caller.
+//
+// FAIR HOUSING: the order reads PROPERTY facts (price, size, HOA dues, year built, time on market, a sourced rent) and the
+// client's OWN stated criteria — never a neighbourhood's people, schools or demographics.
+
+export type PersonaRecommendationLens = "investor_income" | "investor_value_add" | "investor_wholesale" | "first_home_fit" | "awaiting_goal" | "newest_first"
+
+export interface PersonaRecommendationListing {
+  id: string
+  list_price?: number | null
+  sqft?: number | null
+  bedrooms?: number | null
+  bathrooms?: number | null
+  hoa_dues?: number | null
+  year_built?: number | null
+  days_on_market?: number | null
+  last_price_change_at?: string | null
+  created_at?: string | null
+}
+
+/** A cap rate for ONE home, as the CALLER sourced it — the planner never computes one. `sourced` only from a provider rent
+ *  (lib/property/rent-estimate.ts capRateFromProviderRent); `held` carries the reason in words. */
+export type CapRateFigure =
+  | { status: "sourced"; percent: number; monthlyRent: number; sampleSize: number; basis: string; label: string }
+  | { status: "held"; reason: string }
+
+export interface PersonaRecommendationPlan {
+  lens: PersonaRecommendationLens
+  /** The goal the order serves, in words, as the client stated it. null = none stated (the order serves no goal). */
+  goal: string | null
+  /** True only when something the client STATED shaped the order (a strategy, a budget, a minimum). A newest-first list is
+   *  not personalized and must not be labelled so. */
+  personalized: boolean
+  /** One person-facing sentence: how these homes were ordered, and what was NOT estimated. */
+  orderedBy: string
+  /** The listings in order, each with the facts that put it there (person-facing, no codes) and, for an investor, its cap
+   *  rate as sourced or held (null for any other persona: no cap rate is shown to them). */
+  ranked: Array<{ id: string; reasons: string[]; capRate: CapRateFigure | null }>
+  /** True when the stated goal is measured by a cap rate (rental income): the caller may source rents for the homes shown. */
+  wantsCapRates: boolean
+  /** For an investor: how the cap rates on this list were sourced or why they are held (one sentence). null otherwise. */
+  capRateNote: string | null
+  /** ONE next step (one call to action), with why it is the next one. */
+  nextStep: { label: string; why: string; href: string | null }
+  /** What we would ask, because a criterion that changes the order has not been stated. */
+  asks: string[]
+}
+
+/** Days on market at or past which a listing is described as leaving room to negotiate. */
+const NEGOTIATING_ROOM_DAYS = 45
+/** The measure each stated strategy is ranked on — ONE map over the ONE strategy list (CLAUDE.md §6). */
+const STRATEGY_LENS: Readonly<Record<(typeof INVESTOR_STRATEGY_OPTIONS)[number], { lens: PersonaRecommendationLens; aim: string }>> = Object.freeze({
+  "Buy and Hold": { lens: "investor_income", aim: "rental income" },
+  "House Hacking": { lens: "investor_income", aim: "rental income from the part you do not live in" },
+  "Fix and Flip": { lens: "investor_value_add", aim: "buying below value and adding value" },
+  "BRRRR": { lens: "investor_value_add", aim: "buying below value, adding value, then renting and refinancing" },
+  "Wholesale": { lens: "investor_wholesale", aim: "a motivated seller and room between price and value" },
+})
+const NOT_LOOKED_UP = "Cap rate held. No rent was looked up for this home on this list, and none is estimated."
+const usd0 = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`
+const num = (v: unknown): number | null => { const n = Number(v); return v === null || v === undefined || v === "" || !Number.isFinite(n) ? null : n }
+const nullsLast = (a: number | null, b: number | null, dir: 1 | -1) => (a === null && b === null ? 0 : a === null ? 1 : b === null ? -1 : (a - b) * dir)
+const newestFirst = (a: { l: PersonaRecommendationListing }, b: { l: PersonaRecommendationListing }) =>
+  String(b.l.created_at ?? "").localeCompare(String(a.l.created_at ?? "")) || a.l.id.localeCompare(b.l.id)
+
+/**
+ * PURE + deterministic. Order a pool of listings for THIS persona by what the client STATED, and pick its one next step.
+ * The persona is resolved through resolvePortalPersonaKey (a stored "investor" / "first_time" and a layout key both
+ * resolve); anything that is neither an investor nor a first-time buyer keeps the newest-first order it had.
+ *
+ * `budgetMax`, `statedMinBeds` and `statedMinBaths` are passed ONLY when the client stated them (the caller reads the
+ * provenance); an inferred value is not a statement and must not be passed. `capRates` are the caller's sourced or held
+ * figures per listing id — never computed here.
+ */
+export function planPersonaRecommendations(input: {
+  persona: string | null | undefined
+  listings: readonly PersonaRecommendationListing[]
+  customFields?: Record<string, unknown> | null
+  budgetMax?: number | null
+  statedMinBeds?: number | null
+  statedMinBaths?: number | null
+  capRates?: Readonly<Record<string, CapRateFigure>> | null
+  contactId: string
+}): PersonaRecommendationPlan {
+  const key = resolvePortalPersonaKey(String(input.persona ?? ""), "buyer")
+  const journeyHref = `/portal/${input.contactId}/journey`
+  const searchHref = `/portal/${input.contactId}/search`
+  const homeHref = (id: string | undefined) => (id ? `/portal/${input.contactId}/properties/${id}` : null)
+  const rows = input.listings.map((l) => {
+    const price = num(l.list_price), sqft = num(l.sqft)
+    return { l, price, ppsf: price !== null && sqft !== null && sqft > 0 && price > 0 ? price / sqft : null, hoa: num(l.hoa_dues), built: num(l.year_built), dom: num(l.days_on_market), beds: num(l.bedrooms), baths: num(l.bathrooms) }
+  })
+  type Row = (typeof rows)[number]
+  const hoaReason = (hoa: number | null) => (hoa === null ? null : hoa === 0 ? "No HOA dues" : `HOA dues ${usd0(hoa)} a month`)
+  const ppsfReason = (r: Row, lowest: number | null) => r.ppsf !== null ? `${usd0(r.ppsf)} per square foot${lowest !== null && r.ppsf === lowest ? " (the lowest here)" : ""}` : "Price per square foot unknown (size not on file)"
+
+  if (key === "investor") {
+    const c = getInvestorCriteria(input.customFields as Record<string, any> | null)
+    const asks = investorCriteriaAsks(c.missing)
+    const lensOf = c.investmentStrategy ? (STRATEGY_LENS as Record<string, { lens: PersonaRecommendationLens; aim: string } | undefined>)[c.investmentStrategy] : undefined
+    if (!lensOf) {
+      // NO STATED GOAL (or one outside the list): no measure is chosen for her. Newest first, said, and the strategy asked.
+      rows.sort(newestFirst)
+      const strategyAsk = INVESTOR_CRITERIA_ASKS.investmentStrategy
+      return {
+        lens: "awaiting_goal", goal: null, personalized: false,
+        orderedBy: c.investmentStrategy
+          ? `Newest listings first. You told us "${c.investmentStrategy}", which is not one of the strategies we rank for, so these homes are not ranked for a goal and no cap rate is shown.`
+          : "Newest listings first. You have not told us your strategy yet, so these homes are not ranked for a goal and no cap rate is shown.",
+        ranked: rows.map((r) => ({ id: r.l.id, reasons: [hoaReason(r.hoa)].filter((x): x is string => !!x), capRate: { status: "held" as const, reason: "Cap rate held. Your strategy is not stated, so no rent was looked up, and none is estimated." } })),
+        wantsCapRates: false,
+        capRateNote: "No cap rate is shown: your strategy is not stated yet. A cap rate needs a sourced rent, and we look one up only when rental income is the goal.",
+        nextStep: { label: "Tell us your investment strategy", why: "The order depends on it: a rental is judged on its income, a flip on its purchase price. We will not assume one for you.", href: journeyHref },
+        asks: asks.includes(strategyAsk) ? asks : [strategyAsk, ...asks],
+      }
+    }
+    const strategy = c.investmentStrategy as string
+    const goal = `${strategy} (${lensOf.aim})`
+    const target = c.targetCapRate
+    const lowest = () => rows.reduce<number | null>((m, r) => (r.ppsf !== null && (m === null || r.ppsf < m) ? r.ppsf : m), null)
+    const nextStep = target === null
+      ? { label: "Tell us your target cap rate", why: "Without it we cannot say which of these deals clears your bar, and we will not assume one for you.", href: journeyHref }
+      : { label: `Run the numbers on the top deal against your ${target}% target`, why: "The deal analyzer compares the cap rate you work out, from your own rent and costs, to the target you stated.", href: homeHref(undefined) }
+
+    if (lensOf.lens === "investor_income") {
+      const cap = (r: Row): CapRateFigure => input.capRates?.[r.l.id] ?? { status: "held", reason: NOT_LOOKED_UP }
+      const capPct = (r: Row) => { const f = cap(r); return f.status === "sourced" ? f.percent : null }
+      // A stated target is a CONSTRAINT: 0 = clears it, 1 = cannot tell (held), 2 = below it. No target → no partition.
+      const fit = (r: Row) => { if (target === null) return 0; const p = capPct(r); return p === null ? 1 : p >= target ? 0 : 2 }
+      rows.sort((a, b) => fit(a) - fit(b) || nullsLast(capPct(a), capPct(b), -1) || nullsLast(a.hoa, b.hoa, 1) || nullsLast(a.ppsf, b.ppsf, 1) || a.l.id.localeCompare(b.l.id))
+      const lo = lowest()
+      const ranked = rows.map((r) => {
+        const f = cap(r)
+        // The cap rate itself rides on `capRate` (the card shows it on its own line, with its basis or its held reason).
+        const reasons: string[] = []
+        if (target !== null) reasons.push(f.status === "sourced" ? (f.percent >= target ? `Clears your ${target}% target` : `Below your ${target}% target`) : `Whether it clears your ${target}% target cannot be checked without a sourced rent`)
+        if (r.hoa !== null) reasons.push(r.hoa === 0 ? "No HOA dues coming out of the rent" : `HOA dues ${usd0(r.hoa)} a month, which come out of the rent`)
+        reasons.push(ppsfReason(r, lo))
+        return { id: r.l.id, reasons, capRate: f }
+      })
+      const sourced = ranked.filter((x) => x.capRate.status === "sourced").length
+      const label = ranked.map((x) => x.capRate).find((f): f is Extract<CapRateFigure, { status: "sourced" }> => f.status === "sourced")?.label ?? null
+      return {
+        lens: "investor_income", goal, personalized: true,
+        orderedBy: `Ordered for your stated strategy, ${goal}: ${target !== null ? `homes that clear your ${target}% target first, then ` : ""}the highest cap rate from a sourced rent, then the lowest HOA dues, then the lowest price per square foot. A cap rate is shown only where a provider-sourced rent was found; otherwise it is held with the reason. No rent is estimated.`,
+        ranked, wantsCapRates: true,
+        capRateNote: sourced > 0
+          ? `${sourced} of these homes ${sourced === 1 ? "has" : "have"} a cap rate from a sourced rent. ${label ?? ""}`.trim()
+          : "No home here has a sourced rent yet, so every cap rate is held with its reason. Nothing is estimated in its place.",
+        nextStep: target === null ? nextStep : { ...nextStep, href: homeHref(ranked[0]?.id) }, asks,
+      }
+    }
+
+    const heldWhy = `Cap rate not looked up: a ${strategy} is ranked on the purchase price and what you can add, not on today's rent.`
+    if (lensOf.lens === "investor_value_add") {
+      rows.sort((a, b) => nullsLast(a.ppsf, b.ppsf, 1) || nullsLast(a.built, b.built, 1) || nullsLast(a.dom, b.dom, -1) || a.l.id.localeCompare(b.l.id))
+    } else {
+      rows.sort((a, b) => nullsLast(a.dom, b.dom, -1) || (b.l.last_price_change_at ? 1 : 0) - (a.l.last_price_change_at ? 1 : 0) || nullsLast(a.ppsf, b.ppsf, 1) || a.l.id.localeCompare(b.l.id))
+    }
+    const lo = lowest()
+    const oldest = rows.reduce<number | null>((m, r) => (r.built !== null && (m === null || r.built < m) ? r.built : m), null)
+    const ranked = rows.map((r) => {
+      const reasons: string[] = []
+      if (lensOf.lens === "investor_value_add") {
+        reasons.push(ppsfReason(r, lo))
+        if (r.built !== null) reasons.push(r.built === oldest ? `Built ${r.built}: the oldest here, the most room to add value` : `Built ${r.built}`)
+        if (r.dom !== null && r.dom >= NEGOTIATING_ROOM_DAYS) reasons.push(`On the market ${r.dom} days, which leaves room to negotiate`)
+      } else {
+        if (r.dom !== null) reasons.push(r.dom >= NEGOTIATING_ROOM_DAYS ? `On the market ${r.dom} days: the seller may be motivated` : `On the market ${r.dom} days`)
+        if (r.l.last_price_change_at) reasons.push("The price has changed since it was listed")
+        reasons.push(ppsfReason(r, lo))
+      }
+      return { id: r.l.id, reasons, capRate: { status: "held" as const, reason: heldWhy } }
+    })
+    return {
+      lens: lensOf.lens, goal, personalized: true,
+      orderedBy: lensOf.lens === "investor_value_add"
+        ? `Ordered for your stated strategy, ${goal}: lowest price per square foot first, then the oldest construction (room to add value), then the longest time on the market.`
+        : `Ordered for your stated strategy, ${goal}: the longest time on the market first, then homes whose price has changed, then the lowest price per square foot.`,
+      ranked, wantsCapRates: false,
+      capRateNote: `No cap rate is looked up: a ${strategy} is not judged on today's rent, and none is estimated.`,
+      nextStep: target === null ? nextStep : { ...nextStep, href: homeHref(ranked[0]?.id) }, asks,
+    }
+  }
+
+  if (key === "first_time_buyer") {
+    const budget = num(input.budgetMax), minBeds = num(input.statedMinBeds), minBaths = num(input.statedMinBaths)
+    // STATED CONSTRAINTS ONLY, each a partition: 0 = meets it, 1 = cannot tell (not on the listing), 2 = does not.
+    const meets = (v: number | null, floor: number | null, ceiling = false) => (floor === null ? 0 : v === null ? 1 : (ceiling ? v <= floor : v >= floor) ? 0 : 2)
+    const misses = (r: Row) => Math.max(meets(r.price, budget, true), meets(r.beds, minBeds), meets(r.baths, minBaths))
+    rows.sort((a, b) => misses(a) - misses(b) || newestFirst(a, b))
+    const ranked = rows.map((r) => {
+      const reasons: string[] = []
+      if (budget !== null && r.price !== null) reasons.push(r.price <= budget ? `${usd0(budget - r.price)} under your ${usd0(budget)} budget` : `Over your ${usd0(budget)} budget by ${usd0(r.price - budget)}`)
+      const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`
+      if (minBeds !== null) reasons.push(r.beds === null ? "Bedrooms not on file" : r.beds >= minBeds ? `${count(r.beds, "bedroom")} (you asked for at least ${minBeds})` : `Only ${count(r.beds, "bedroom")} (you asked for at least ${minBeds})`)
+      if (minBaths !== null) reasons.push(r.baths === null ? "Bathrooms not on file" : r.baths >= minBaths ? `${count(r.baths, "bathroom")} (you asked for at least ${minBaths})` : `Only ${count(r.baths, "bathroom")} (you asked for at least ${minBaths})`)
+      const h = hoaReason(r.hoa); if (h) reasons.push(h)
+      return { id: r.l.id, reasons, capRate: null }
+    })
+    const stated = [budget !== null ? "your budget" : null, minBeds !== null ? "your minimum bedrooms" : null, minBaths !== null ? "your minimum bathrooms" : null].filter((x): x is string => !!x)
+    const orderedBy = stated.length > 0
+      ? `Homes that meet what you told us (${stated.join(", ")}) first, then the newest listings. Nothing else was assumed about what you want.`
+      : "Newest listings first. You have not told us your budget yet, so these homes are not checked against one, and nothing else was assumed about what you want."
+    const nextStep = budget === null
+      ? { label: "Tell us your budget", why: "Your budget decides which homes fit; until you tell us, none are checked against one. What you say in Search is saved as your own criteria.", href: searchHref }
+      : { label: "Schedule a tour of the top home", why: "It meets what you told us and is the newest listing that does.", href: homeHref(ranked[0]?.id) }
+    return { lens: "first_home_fit", goal: null, personalized: stated.length > 0, orderedBy, ranked, wantsCapRates: false, capRateNote: null, nextStep, asks: budget === null ? ["What is the most you want to spend? A lender pre-approval answers this."] : [] }
+  }
+
+  rows.sort(newestFirst)
+  const first = getPersonaJourneyStages(key)[0]?.tasks?.[0]
+  return {
+    lens: "newest_first", goal: null, personalized: false,
+    orderedBy: "Newest listings first.",
+    ranked: rows.map((r) => ({ id: r.l.id, reasons: [], capRate: null })),
+    wantsCapRates: false, capRateNote: null,
+    nextStep: first ? { label: first.title, why: "It is the first step of your journey.", href: journeyHref } : { label: "Tell your agent what matters most to you", why: "Nothing on file yet changes the order.", href: null },
+    asks: [],
+  }
+}
+
 export function getPersonaJourneyStages(persona: string): JourneyStage[] {
   const config = getPersonaConfig(persona)
   if (config.journeyStages.length > 0) {
@@ -2394,4 +2703,269 @@ export function personaAudienceLabels(): ReadonlySet<string> {
   for (const [key, spec] of Object.entries(MARKETING_NEEDS)) raw.push(key, spec.label)
   personaAudienceLabelsMemo = personaLabelSet(raw)
   return personaAudienceLabelsMemo
+}
+
+// ============================================================================
+// WAVE 159 (lane 159K3 — owner OC-19 / ADDENDUM §D, §K): THE CONTACT PORTAL'S LAYOUT AND EDUCATION, BY KERNEL PERSONA
+// ============================================================================
+// Owner, 2026-12-07: "make sure that the contact portals layout and education is by the kernel personas listed." A Contact has
+// exactly ONE type (Buyer · Seller · Buyer and Seller · Lifetime Customer — contacts.contact_type 'buyer' / 'seller' / 'both' /
+// 'lifetime_customer'); everything else (investor, military / PCS, relocation, first-time, senior, divorce …) is a PERSONA from the
+// kernel union (lib/kernel/types.ts Persona = contacts.contact_persona's CHECK vocabulary). This section EXTENDS that registry —
+// it adds no second persona list: PERSONA_PORTAL_GUIDE is a Record<Persona, …>, so the compiler owes every kernel persona a key
+// and refuses a persona the kernel does not have.
+//
+// A persona SHAPES what the portal shows and teaches; it NEVER WIDENS ACCESS. resolvePortalExperience returns words only —
+// a title, the person's situation needs and plain-English meanings of the jargon they will hear. It returns no layout list, no
+// module, no record scope and no data key: which layouts a contact sees stays the kernel's answer from the contact's TYPE and
+// deals (lib/kernel/portal.ts resolvePortalLayouts), which never reads a persona. (Proof: scripts/wave159-k3-guard.ts.)
+//
+// Nationwide (OC-26): every meaning is true in all states, and where the rule differs by state or county it says so and points
+// the person at their agent, never at one state's rule.
+
+/** The four contact types the owner names, as the portal speaks of them. */
+export const PORTAL_CONTACT_TYPES = ["buyer", "seller", "buyer_and_seller", "lifetime_customer"] as const
+export type PortalContactType = (typeof PORTAL_CONTACT_TYPES)[number]
+
+/** PURE. contacts.contact_type (stored vocabulary) → the portal's contact type; a non-consumer type (vendor, sphere, referral
+ *  partner, other) or an unknown value is null — it is not one of the four and gets no consumer journey from its type.
+ *
+ *  @proofSeam scripts/wave159-k3-guard.ts drives the four-contact-type mapping directly; the production callers are the portal persona resolvers in this file. */
+export function portalContactTypeOf(stored: string | null | undefined): PortalContactType | null {
+  const v = String(stored ?? "").trim().toLowerCase()
+  if (v === "buyer") return "buyer"
+  if (v === "seller") return "seller"
+  if (v === "both" || v === "buyer_and_seller") return "buyer_and_seller"
+  if (v === "lifetime_customer" || v === "lifetime") return "lifetime_customer"
+  return null
+}
+
+/** One piece of jargon and what it means, in plain words. */
+export interface PlainTerm { term: string; plain: string }
+
+interface JourneyGuide { title: string; intro: string; terms: readonly PlainTerm[] }
+
+/** The journey each contact TYPE is on — its welcome and the words that journey uses. */
+export const JOURNEY_PORTAL_GUIDE: Readonly<Record<PortalContactType, JourneyGuide>> = Object.freeze({
+  buyer: {
+    title: "Your home search",
+    intro: "Everything about finding and buying your next home, in one place — what is happening now and what comes next.",
+    terms: [
+      { term: "Pre-approval", plain: "A lender has checked your income and credit and says how much they would likely lend. Sellers take your offer more seriously with one." },
+      { term: "Earnest money", plain: "A good-faith deposit you make when your offer is accepted. It is held by a neutral party and counts toward your purchase at closing." },
+      { term: "Contingency", plain: "A condition in your contract — like a satisfactory inspection or loan approval — that lets you step back without losing your deposit if it is not met by its deadline." },
+      { term: "Appraisal", plain: "An independent estimate of the home's value that your lender orders to make sure the loan matches what the home is worth." },
+      { term: "Closing Disclosure", plain: "The final statement of your loan terms and costs. You get it at least three business days before closing so you can compare it with your estimate." },
+    ],
+  },
+  seller: {
+    title: "Your home sale",
+    intro: "Your plan to sell, step by step — what is happening now, what you need to do next, and what each step means.",
+    terms: [
+      { term: "CMA (comparative market analysis)", plain: "A look at similar nearby homes that sold, are for sale or did not sell, used to talk through where your home fits." },
+      { term: "Net proceeds", plain: "What you keep after the sale: the price, minus your mortgage payoff, closing costs and any agreed fees. Your agent's estimate is an estimate until closing." },
+      { term: "Listing agreement", plain: "Your written agreement with the brokerage to market your home — how long it lasts, what is included and what it costs." },
+      { term: "Seller disclosure", plain: "The form where you share what you know about the home's condition. What is required differs by state; your agent will give you the right form." },
+      { term: "Contingency", plain: "A condition in the buyer's offer, like an inspection or loan approval, with a deadline. Until those deadlines pass, the sale is not final." },
+    ],
+  },
+  buyer_and_seller: {
+    title: "Your sale and your next home",
+    intro: "Selling one home and buying the next, side by side — how the two timelines fit together and what each step means.",
+    terms: [
+      { term: "Sale contingency", plain: "A condition in your purchase offer that it depends on your current home selling first. It protects you, though some sellers accept it less readily." },
+      { term: "Bridge loan", plain: "A short-term loan that uses your current home's equity to help you buy before it sells. Ask your lender whether it fits your situation." },
+      { term: "Rent-back", plain: "An agreement to stay in the home you sold for a short time after closing, so you are not moving twice." },
+      { term: "Net proceeds", plain: "What you keep from your sale after payoff, closing costs and agreed fees — the money that often funds your next down payment." },
+    ],
+  },
+  lifetime_customer: {
+    title: "Your home, after closing",
+    intro: "Your home's value, upkeep and the moments that matter — we are still here after the keys change hands.",
+    terms: [
+      { term: "Equity", plain: "The part of your home you own outright: its value minus what you still owe on it." },
+      { term: "Homestead exemption", plain: "In many states, a reduction in property tax for the home you live in. Whether and how you apply depends on your state and county — your agent can point you to the right office." },
+      { term: "Property tax reassessment", plain: "When your county updates the taxable value of your home. Timing and rules differ by county; a notice usually explains how to appeal." },
+      { term: "Refinance", plain: "Replacing your mortgage with a new one, often for a better rate or term. Whether it saves money depends on the costs and how long you stay." },
+    ],
+  },
+})
+
+interface PersonaPortalGuide { label: string; needs: readonly string[]; terms: readonly PlainTerm[] }
+
+/**
+ * EVERY KERNEL PERSONA'S PORTAL EDUCATION — the situation needs the portal speaks to and the jargon that situation brings.
+ * Record<Persona, …>: a persona added to the kernel union is a compile error here until it is given its own words.
+ * Fair housing: each entry describes a SITUATION the person is in and the words it brings — never who they are, never where
+ * they should live, never which neighbourhood "suits" them.
+ */
+export const PERSONA_PORTAL_GUIDE: Readonly<Record<Persona, PersonaPortalGuide>> = Object.freeze({
+  first_time: {
+    label: "First home",
+    needs: ["Knowing what you can comfortably afford before you look", "Understanding every step and deadline in plain words", "Programs that may help with a down payment where you live"],
+    terms: [
+      { term: "Down payment assistance", plain: "Grants or low-cost loans some states, counties and cities offer to help with a down payment. Rules and amounts vary by place." },
+      { term: "PMI (private mortgage insurance)", plain: "Insurance some lenders require when the down payment is under 20%. It protects the lender, and it can usually be removed later." },
+    ],
+  },
+  relocated: {
+    label: "Moving from another area",
+    needs: ["Getting to know a new area from a distance", "Fitting the move around your start date", "Signing and closing remotely where allowed"],
+    terms: [
+      { term: "Remote online notarization", plain: "Signing closing documents by video with a notary. Whether it is allowed depends on the state and the title company." },
+      { term: "Relocation package", plain: "Help some employers give with moving costs or selling your old home. Check what yours covers before you commit to dates." },
+    ],
+  },
+  luxury: {
+    label: "Higher-value home",
+    needs: ["Privacy and discretion through the process", "Marketing that reaches the right buyers", "Careful handling of showings and access"],
+    terms: [
+      { term: "Jumbo loan", plain: "A mortgage above the conforming loan limit for the county. It often has different down payment and reserve requirements." },
+      { term: "Proof of funds", plain: "A statement showing a buyer has the money to close, which sellers of higher-value homes often ask for before showings or offers." },
+    ],
+  },
+  fsbo: {
+    label: "Tried selling on your own",
+    needs: ["A clear picture of what full-service marketing adds", "Handling buyer agents and their offers", "Getting the paperwork right"],
+    terms: [
+      { term: "MLS", plain: "The shared database most agents use to find homes for their buyers. Being listed there puts your home in front of them." },
+      { term: "Buyer-agent compensation", plain: "What, if anything, is offered to the agent who brings the buyer. It is negotiable and is agreed in writing." },
+    ],
+  },
+  probate: {
+    label: "Selling an inherited home",
+    needs: ["Knowing who has authority to sign", "Court timelines and approvals where they apply", "Gentle, patient communication"],
+    terms: [
+      { term: "Personal representative (executor)", plain: "The person the court or the will names to handle the estate, including selling the home. Titles and steps differ by state." },
+      { term: "Letters testamentary / of administration", plain: "The court document that shows who may act for the estate. The title company will ask for it before closing." },
+    ],
+  },
+  upsize: {
+    label: "Moving up to more space",
+    needs: ["Timing the sale and the purchase together", "Using your current equity toward the next home", "Knowing what the next payment will be"],
+    terms: [
+      { term: "Sale contingency", plain: "A condition that your purchase depends on your current home selling first." },
+      { term: "Equity", plain: "Your home's value minus what you still owe — often the start of your next down payment." },
+    ],
+  },
+  downsize: {
+    label: "Moving to something smaller",
+    needs: ["Deciding what to keep, sell or give away", "Timing the move at a comfortable pace", "Understanding the money left after the sale"],
+    terms: [
+      { term: "Capital gains exclusion", plain: "Federal tax rules let many owners keep part of the profit from selling their main home tax-free. Ask a tax professional how it applies to you." },
+      { term: "Rent-back", plain: "Staying in the home for a short time after closing so you can move on your schedule." },
+    ],
+  },
+  military: {
+    label: "Military move (PCS)",
+    needs: ["Fitting the move around your report date", "VA home loan benefits", "Buying or selling while you are away"],
+    terms: [
+      { term: "PCS (permanent change of station)", plain: "Orders to move to a new duty station. Your report date anchors the whole home timeline." },
+      { term: "VA loan", plain: "A home loan backed by the Department of Veterans Affairs for eligible service members, veterans and some spouses, often with no down payment." },
+      { term: "BAH (basic allowance for housing)", plain: "The housing allowance set for your rank and new duty station. It helps size a comfortable payment." },
+    ],
+  },
+  divorce: {
+    label: "Selling during a separation",
+    needs: ["Both owners informed and in agreement", "Following any court order about the home", "Neutral, even-handed communication"],
+    terms: [
+      { term: "Both signatures", plain: "When two people own the home, both usually need to sign the listing and the sale documents." },
+      { term: "Court order", plain: "If a court has ruled on the home, its terms come first. Share it with your agent so the plan follows it." },
+    ],
+  },
+  senior: {
+    label: "Planning a later-life move",
+    needs: ["A pace that feels comfortable", "Help with moving and clearing out", "Including family or advisers you trust, if you wish"],
+    terms: [
+      { term: "Rent-back", plain: "Staying in the home for a short time after closing so the move happens on your schedule." },
+      { term: "Power of attorney", plain: "A legal document that lets someone you trust sign for you. The title company will need to see it if it is used." },
+    ],
+  },
+  expired: {
+    label: "Relisting after a listing ended",
+    needs: ["An honest look at why it did not sell", "A fresh plan for price, presentation and marketing", "Clear updates you can count on"],
+    terms: [
+      { term: "Days on market", plain: "How long a home has been listed. A fresh plan can change how buyers see it." },
+      { term: "Price reduction", plain: "Lowering the asking price. Timing and size matter more than whether you do it at all." },
+    ],
+  },
+  foreclosure: {
+    label: "Facing a time-sensitive sale",
+    needs: ["Knowing every option and its deadline", "Talking with your lender early", "Plain answers without judgment"],
+    terms: [
+      { term: "Short sale", plain: "Selling for less than you owe, with your lender's approval. The lender decides whether to accept the offer." },
+      { term: "Loan modification", plain: "A change your lender agrees to in your loan terms to make payments workable. Ask your lender directly about it." },
+    ],
+  },
+  investor: {
+    label: "Buying as an investment",
+    needs: ["Numbers first: income, costs and return", "Off-market and value-add opportunities", "Rules for renting where the property is"],
+    terms: [
+      { term: "Cap rate", plain: "A property's yearly net operating income divided by its price — a quick way to compare returns before financing." },
+      { term: "Cash flow", plain: "What is left each month after rent comes in and all costs, including the mortgage, go out." },
+      { term: "1031 exchange", plain: "A federal tax rule that can defer tax when you sell an investment property and buy another within set deadlines. Use a qualified intermediary and a tax adviser." },
+    ],
+  },
+  other: { label: "", needs: [], terms: [] },
+})
+
+const LAYOUT_KEY_TO_PERSONA: Readonly<Record<string, Persona>> = Object.freeze({
+  first_time_buyer: "first_time", first_time_seller: "first_time", military_buyer: "military", luxury_buyer: "luxury", luxury_seller: "luxury",
+  relocating: "relocated", upsizers: "upsize", empty_nester: "downsize",
+})
+
+/** PURE. A stored persona (contacts.contact_persona) or a layout key → the kernel persona, or null (unknown / none). */
+function kernelPersonaOf(raw: string | null | undefined): Persona | null {
+  const v = String(raw ?? "").trim()
+  if (!v) return null
+  if (Object.prototype.hasOwnProperty.call(PERSONA_PORTAL_GUIDE, v)) return v as Persona
+  return LAYOUT_KEY_TO_PERSONA[v] ?? null
+}
+
+/** What the portal shows and teaches this contact — WORDS ONLY (no layouts, modules or record scope: a persona never widens). */
+export interface PortalExperience {
+  contactType: PortalContactType
+  persona: Persona | null
+  personaLabel: string | null
+  /** The persona-config layout key this contact's persona widgets and journey use (getPersonaConfig), on their side. */
+  layoutKey: string
+  title: string
+  intro: string
+  needs: readonly string[]
+  /** Persona terms first (the situation's own words), then the journey's — one entry per term. */
+  terms: readonly PlainTerm[]
+  journeyTools: readonly PersonaJourneyTool[]
+}
+
+/**
+ * PURE. THE CONTACT PORTAL'S EXPERIENCE from the contact's ONE type and its kernel persona.
+ * `view` is the kernel's resolved layout for the page being drawn (resolvePortalLayouts) — used only to pick the side of a
+ * Buyer-and-Seller contact, and as the journey when the stored type is not one of the four (it is never guessed wider).
+ */
+export function resolvePortalExperience(input: { contactType: string | null | undefined; persona: string | null | undefined; view?: "buyer" | "seller" | "lifetime" | null }): PortalExperience {
+  const fromView: PortalContactType = input.view === "seller" ? "seller" : input.view === "lifetime" ? "lifetime_customer" : "buyer"
+  const contactType = portalContactTypeOf(input.contactType) ?? fromView
+  const persona = kernelPersonaOf(input.persona)
+  const guide = persona && persona !== "other" ? PERSONA_PORTAL_GUIDE[persona] : null
+  const journey = JOURNEY_PORTAL_GUIDE[contactType]
+  const side: "buyer" | "seller" = contactType === "seller" || (contactType === "buyer_and_seller" && input.view === "seller") ? "seller" : "buyer"
+  const seen = new Set<string>()
+  const terms: PlainTerm[] = []
+  for (const t of [...(guide?.terms ?? []), ...journey.terms]) {
+    const k = t.term.toLowerCase()
+    if (seen.has(k)) continue
+    seen.add(k)
+    terms.push(t)
+  }
+  return {
+    contactType,
+    persona,
+    personaLabel: guide?.label || null,
+    layoutKey: resolvePortalPersonaKey(persona ?? "", side),
+    title: journey.title,
+    intro: journey.intro,
+    needs: guide?.needs ?? [],
+    terms,
+    journeyTools: persona ? getPersonaJourneyTools(persona) : [],
+  }
 }

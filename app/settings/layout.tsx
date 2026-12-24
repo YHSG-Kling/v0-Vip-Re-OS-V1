@@ -7,6 +7,11 @@ import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { isTenantAdminGrantRole } from "@/lib/auth/resolve-user-role"
+import useSWR from 'swr';
+
+// The session tenant's name, from the SAME feed the app shell reads (app/api/dashboard/badge-counts — brokerages.name of the
+// caller's own users.brokerage_id, resolved on the server from the session, never a parameter). SWR shares the shell's cache.
+const tenantFetcher = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : null));
 
 // Personal "tech stack" sections every tier may manage (a solo agent inside a brokerage/team
 // sets up their OWN email/phone/calendar/social/CRM, profile, brand voice, signature).
@@ -31,7 +36,17 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
   // membership here, so it must not pre-empt the server: let the section through
   // and the page renders its honest "Principal access required" state for
   // non-principals.
-  const hasAccess = isBrokerageRole || isPersonalSection || section === 'developers'
+  //
+  // Billing is the same shape (wave 159 round QZ, lane FJ): the page gates SERVER-SIDE (app/settings/billing/page.tsx —
+  // BROKERAGE_FINANCE_ADMIN_USER_TYPES) and renders the in-place notice naming who keeps the brokerage's plan and seats. The
+  // client bounce here threw an agent's /settings/billing request away and landed them on /dashboard/agent with no word of why.
+  // Letting the section through shows them nothing more: the server page decides, and it shows no invoice and no card.
+  const hasAccess = isBrokerageRole || isPersonalSection || section === 'developers' || section === 'billing'
+  // Settings has its own chrome (the app shell steps aside for /settings), so it names whose settings these are itself — wave
+  // 159 round QZ, lane SH (SH2: "the chrome never names the tenant"). Until the feed answers, or when it cannot read the name,
+  // nothing is shown: never a guessed tenant.
+  const { data: shellFeed } = useSWR<{ tenant_name?: string | null } | null>(user ? '/api/dashboard/badge-counts' : null, tenantFetcher);
+  const tenantName = typeof shellFeed?.tenant_name === 'string' && shellFeed.tenant_name.trim() ? shellFeed.tenant_name.trim() : null;
 
   useEffect(() => {
     if (!loading && (!user || !hasAccess)) {
@@ -59,7 +74,13 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
       <div className="flex-1 overflow-auto">
         <div className="border-b border-gray-200 bg-white sticky top-0 z-10">
           <div className="max-w-7xl mx-auto px-4 md:px-8 py-4 flex items-center justify-between">
-            <div></div>
+            <div className="min-w-0">
+              {tenantName && (
+                <p data-tenant-name="" className="truncate text-sm font-semibold text-gray-900" title={tenantName}>
+                  {tenantName}
+                </p>
+              )}
+            </div>
             <Link 
               href="/dashboard"
               className="flex items-center gap-2 text-sm font-medium text-gray-700 hover:text-gray-900 transition-colors"

@@ -118,8 +118,16 @@ function world(o: { offer?: Partial<Row>; doc?: Row; library?: Row[]; plan?: str
       { id: VU, brokerage_id: B, team_id: null, user_type: "vendor" }, { id: CU, brokerage_id: B, team_id: null, user_type: "contact" }, { id: TCU, brokerage_id: B, team_id: null, user_type: "tc" },
     ],
     user_role_assignments: [], teams: [], brokerages: o.plan === null ? [] : [{ id: B, plan_tier: o.plan ?? "brokerage" }],
+    // WAVE 159 RESUME (lane 159A0, owner ruling OC-5): a coordinator works only the deals ASSIGNED to it — TCU's coordinator row
+    // is assigned TX by an assignment row (the coordinator id is not a users.id).
+    transaction_coordinators: [{ id: u(36), brokerage_id: B, user_id: TCU, is_active: true }],
+    transaction_assignments: [{ id: u(37), brokerage_id: B, transaction_id: TX, coordinator_id: u(36) }],
     transactions: o.transactions ?? [], transaction_milestones: [], compliance_events: [], contacts: [{ id: CB, brokerage_id: B, first_name: "Bea", last_name: "Buyer", tc_user_id: null }],
     activities: [], contract_term_versions: [], listings: [],
+    // wave 157 (157O.2): these sections prove the PERSON's review path (form standing beside the reviewer, the deal's status line,
+    // the reviewer's approval), so the tenant's auto-pass switch is OFF here — with it ON (the owner's default) a fully matching packet
+    // passes with no reviewer, which scripts/wave157-o2-guard.ts §D proves.
+    brokerage_settings: [{ id: "00000000-0000-4000-8000-0000000157a2", brokerage_id: B, settings: { packet_auto_pass: { enabled: false } } }],
   }, { uuidIds: true, stampCreatedAt: true, refuse: o.refuse })
 }
 const seatOf = (userId: string, userType: string, agentId: string | null = null, brokerageId = B) => ({ userId, agentId, brokerageId, userType, isTenantPrincipal: false })

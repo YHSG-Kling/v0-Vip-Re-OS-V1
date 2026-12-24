@@ -100,9 +100,9 @@ import { permittedLeadChannels, decideNextChannel } from "./next-best-touch"
 import type { GenerationalCohort } from "@/lib/kernel/education"
 import type { DecayedIntent } from "@/lib/lead-intelligence/behavioral-summary"
 import type { recordNonAction as recordNonActionType } from "@/lib/kernel/action-ledger"
-// Wave 106 (106B) — type-only (erased): the experience executors are manager keys + catalogue capabilities.
+// Wave 106 (106B) — type-only (erased): the experience executors are manager keys + catalog capabilities.
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
-import { isLifetimeRelationshipType } from "@/lib/contact-types"
+import { isLifetimeRelationshipType, isSphereManaged } from "@/lib/contact-types"
 import type { AppCapability } from "@/lib/agentic-os/app-capability-registry"
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1975,7 +1975,7 @@ export type ExperienceExecutor = Extract<ManagerKey, "ai_isa" | "shopping_agent"
 
 export interface ExperienceExecution {
   manager: ExperienceExecutor
-  /** The catalogue capability the ISA delegates through (lib/kernel/manager-delegation.ts
+  /** The catalog capability the ISA delegates through (lib/kernel/manager-delegation.ts
    *  requestDelegation — owned by `manager` per CAPABILITY_MANAGER). null = the executor acts on
    *  its own rail (named in `rail`) and the planner only hands it the request. */
   capability: AppCapability | null
@@ -2004,7 +2004,7 @@ export interface NextBestExperienceInput {
   subject: "lead" | "contact"
   /** OPPORTUNITY + BEHAVIOR(intent) + MEMORY + FATIGUE(touch window) — loadContactNbaContext's context. */
   nba: NextBestActionContext
-  person: { contactType: string | null; persona: string | null; hasAssignedAgent: boolean; stage?: string | null }
+  person: { contactType: string | null; persona: string | null; hasAssignedAgent: boolean; stage?: string | null; tags?: readonly string[] | null }
   behavior: { touchpoints7d: number; lastTouchpointChannel: string | null; portalEducationViews: number }
   transaction: { id: string; stage: string | null; status: string | null; nextMilestone: { name: string; type: string | null; targetDate: string | null; clientVisible: boolean } | null } | null
   education: { open: number; completed: number; nextModule: { id: string; title: string | null; milestoneKey: string | null } | null } | null
@@ -2136,7 +2136,13 @@ export function planNextBestExperience(input: NextBestExperienceInput): NextBest
   // isLifetimeRelationshipType — tolerant of the retired 'lifetime' / 'past_client' spellings). The
   // literal pair that stood here matched only RETIRED spellings, so a canonical 'lifetime_customer'
   // never reached its memory video. The video is ROUTED THROUGH sphere_of_influence (see lifetimeVia).
-  if (isLifetimeRelationshipType(type)) add("video", 45, `${type} — a lifetime contact: a memory / anniversary moment the Sphere Manager owns, not a nurture message`, "person")
+  // MOVED PIN (wave 159, lane CV — owner §3, 2026-12-22): lane CT gave a tag-only SPHERE contact this memory / anniversary
+  // video too. A sphere friend has no closing to remember and no home anniversary with us ("Sphere is not lifetime history"),
+  // so the video is a PROVEN lifetime customer's (the TYPE); person.tags is still handed over and changes nothing here.
+  if (isLifetimeRelationshipType(type, input.person.tags)) add("video", 45, `${type} — a lifetime customer (closed business on file): a memory / anniversary moment the Sphere Manager owns, not a nurture message`, "person")
+  // A SPHERE MEMBER (the Sphere Manager looks after them; no completed business on file) keeps relationship-specific support:
+  // the agent's own personal touch, which a person chooses — never an automated nurture and never a lifetime memory (lane CV).
+  else if (isSphereManaged(type, input.person.tags)) add("agent_intervention", 40, "a sphere relationship (no completed business on file — not a lifetime customer): the agent's own personal touch, chosen by a person, not an automated nurture", "person")
   if (!input.person.hasAssignedAgent && input.subject === "contact") add("agent_intervention", 20, "no assigned agent — an experience needs an owner", "person")
 
   // MEMORY — what they told us (current facts only).
@@ -2164,7 +2170,7 @@ export function planNextBestExperience(input: NextBestExperienceInput): NextBest
 
   const order = (k: ExperienceKind) => EXPERIENCE_KINDS.indexOf(k)
   const ranked: RankedExperience[] = [...cand.entries()]
-    .map(([kind, c]) => ({ kind, score: c.score, reasons: c.reasons, manager: EXPERIENCE_EXECUTORS[kind].manager, capability: EXPERIENCE_EXECUTORS[kind].capability, dueAt: c.dueAt, ...(kind === "video" && isLifetimeRelationshipType(type) ? { via: LIFETIME_EXPERIENCE_OWNER } : {}) }))
+    .map(([kind, c]) => ({ kind, score: c.score, reasons: c.reasons, manager: EXPERIENCE_EXECUTORS[kind].manager, capability: EXPERIENCE_EXECUTORS[kind].capability, dueAt: c.dueAt, ...(kind === "video" && isLifetimeRelationshipType(type, input.person.tags) ? { via: LIFETIME_EXPERIENCE_OWNER } : {}) }))
     .sort((a, b) => b.score - a.score || order(a.kind) - order(b.kind))
   // Precedence that is not a score (see the doc comment).
   const forced: ExperienceKind | null = input.policy.complianceHardFlag ? "agent_intervention"
@@ -2213,11 +2219,11 @@ export interface ExperienceContactRow extends ContactNbaRow {
   contact_persona?: string | null
   agent_id?: string | null
   buyer_stage?: string | null
-  video_opt_out?: boolean | null
+  video_opt_out?: boolean | null; tags?: readonly string[] | null // m1361: the 'sphere' relationship is a TAG
 }
 
 /** The contact columns the loader needs (the enroller reads them itself; engage-contact already holds them). */
-export const EXPERIENCE_CONTACT_COLUMNS = "id, ai_outreach_paused, qualification_summary, last_contacted_at, contact_type, contact_persona, agent_id, buyer_stage, video_opt_out"
+export const EXPERIENCE_CONTACT_COLUMNS = "id, ai_outreach_paused, qualification_summary, last_contacted_at, contact_type, contact_persona, agent_id, buyer_stage, video_opt_out, tags"
 
 export async function loadNextBestExperienceInputs(
   supabase: any,
@@ -2318,7 +2324,7 @@ export async function loadNextBestExperienceInputs(
     ok: true,
     input: {
       now, subject: "contact", nba: nbaRes.context,
-      person: { contactType: contact.contact_type ?? null, persona: contact.contact_persona ?? null, hasAssignedAgent: !!contact.agent_id, stage: contact.buyer_stage ?? null },
+      person: { contactType: contact.contact_type ?? null, persona: contact.contact_persona ?? null, hasAssignedAgent: !!contact.agent_id, stage: contact.buyer_stage ?? null, tags: Array.isArray(contact.tags) ? contact.tags : null },
       behavior: { touchpoints7d, lastTouchpointChannel, portalEducationViews },
       transaction, education, fatigue: { riskLevel },
       policy: { complianceHardFlag: args.complianceHardFlag === true, allowedChannels, autoSendAllowed, videoAllowed: contact.video_opt_out !== true },
@@ -2404,7 +2410,7 @@ export async function prepareProfessionalIntroduction(
 /**
  * ONE chosen experience → ONE ledger row (`journey.experience.<kind>`, detail.experience for
  * outcome attribution — lib/intelligence/roi-ledger.ts byExperience) + ONE audit event
- * (NEXT_BEST_EXPERIENCE_CHOSEN) + the hand-off to its executor: a catalogue capability owned
+ * (NEXT_BEST_EXPERIENCE_CHOSEN) + the hand-off to its executor: a catalog capability owned
  * by another manager is DELEGATED (lib/kernel/manager-delegation.ts, lazy — a refused delegation
  * is returned as `unexecuted` with its reason, never thrown, never pretended); an ai_isa kind is
  * returned as `caller` (the engage path / the sequence delivers it); `wait` executes nothing.
@@ -2439,7 +2445,7 @@ export async function recordAndExecuteExperience(
         : { mode: "unexecuted", manager: exec.manager, reason: t.reason }
     }
     if (exec.manager === "ai_isa") return { mode: "caller", manager: exec.manager, rail: exec.rail }
-    if (!exec.capability) return { mode: "unexecuted", manager: exec.manager, reason: `no catalogue capability — ${exec.manager} executes on its own rail (${exec.rail}); the request is on the ledger` }
+    if (!exec.capability) return { mode: "unexecuted", manager: exec.manager, reason: `no catalog capability — ${exec.manager} executes on its own rail (${exec.rail}); the request is on the ledger` }
     try {
       // A lifetime contact's experience is requested BY the Sphere Manager (chosen.via), not the ISA.
       const requester: ManagerKey = chosen.via ?? "ai_isa"

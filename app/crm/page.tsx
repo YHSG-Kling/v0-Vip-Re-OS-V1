@@ -26,7 +26,7 @@ import { FinancialVerificationPanel } from "@/app/crm/components/financial-verif
 import { ListingConsultationScheduler } from "@/app/crm/components/listing-consultation-scheduler"
 import { ClosingWorkflowTab } from "@/app/crm/components/closing-workflow-tab"
 import { AIPilotControl } from "@/app/crm/components/ai-pilot-control"
-import { ContactHeaderCard } from "@/app/crm/components/contact-header-card"
+import { ContactHeaderCard, contactPhoneNumbers } from "@/app/crm/components/contact-header-card"
 import { detectClientChurn, getConversationIntelligence } from "@/app/actions/ai-predictions"
 import { generateContactInsights, draftSmartEmail } from "@/app/actions/ai-insights"
 import type { ContactInsight } from "@/app/actions/ai-insights"
@@ -35,7 +35,7 @@ import { getUnifiedLeadProfiles, getSocialIntelligence, createUnifiedLeadProfile
 import { listCampaignSequences, enrollContactInSequence } from "@/app/actions/campaign-sequences"
 import { aiOptimizeReferralAsk } from "@/app/actions/ai-sphere-management"
 import { generateAIDraft, shareSocialPostWithSeller } from "@/app/actions/portal-messages"
-import { generateCopilotPlan } from "@/app/actions/workflows"
+import { generateCopilotPlan } from "@/app/actions/copilot"
 import { GratitudeGiftingPanel } from "@/app/dashboard/referrals/components/os/gratitude-gifting-panel"
 import { getBuyerInsights } from "@/app/actions/buyer-insights"
 import { getBuyerFatigueScore } from "@/app/actions/buyer-fatigue"
@@ -46,7 +46,7 @@ import { RecentMessagesCard } from "@/app/crm/components/recent-messages-card"
 // The reader app/actions/contacts.ts:64-67 ruled had to be built for
 // /api/contacts/analytics — the only computation of by_type / by_persona /
 // by_status / by_timeline / conversion_rate in the product.
-import { ContactsAnalyticsStrip } from "@/app/crm/components/contacts-analytics-strip"
+import { ContactsAnalyticsStrip, ContactsReadFailure, contactsCountLabel } from "@/app/crm/components/contacts-analytics-strip"
 import { scheduleAppointment } from "@/app/actions/ai-isa/schedule-appointment"
 import { analyzeCallTranscript, generateCallSummaryEmail } from "@/app/actions/ai-voice-transcription"
 import { AddressAutocomplete } from "@/app/components/ui/address-autocomplete"
@@ -79,7 +79,6 @@ import {
   Phone,
   MapPin,
   Loader2,
-  RefreshCw,
   ArrowLeft,
   Brain,
   MessageSquare,
@@ -110,10 +109,12 @@ import {
 import Link from "next/link"
 import { format, formatDistanceToNow } from "date-fns"
 import { toast } from "sonner"
+import { announceCrmSync, type CrmSyncOutcome } from "./crm-sync-notice"
 import { cn } from "@/lib/utils"
 import { FormWizard } from "@/app/components/form-wizard/FormWizard"
 
-import { isLifetimeCustomerType } from "@/lib/contact-types"
+// WAVE 159 (lane 159T): the ONE contact-type reader — tabs, filter, badge and add form all use the four types.
+import { classifyContactType, contactTypeLabel, CONTACT_TYPE_LABELS, type ContactTypeChoice } from "@/lib/contact-types"
 
 // Imported from the defining modules (wave 146, proxy-graph budget) — this page mounts ten panels.
 // TOMBSTONE (orphan doctrine §1, 2026-10-29): app/crm/components/os/index.tsx (the barrel) is DELETED — once this
@@ -149,6 +150,9 @@ interface Contact {
   last_name: string
   email: string
   phone?: string | null
+  // On the detail row (getContactById select("*")) AND the list row (getContacts' projection carries it since wave 159 QZ,
+  // lane FL). Both the header and the list row show both phones when both are listed (owner ruling, contactPhoneNumbers).
+  phone_secondary?: string | null
   contact_type?: string | null
   contact_persona?: string | null
   buyer_stage?: string | null
@@ -231,11 +235,11 @@ export default function CRMPage() {
   // Seed the type tab from ?contact_type= (or legacy ?type=) so deep-links from
   // elsewhere (e.g. the former /dashboard/buyers lane) land on the right tab of
   // the single chronological CRM rather than spawning a separate dashboard.
-  const [typeFilter, setTypeFilter] = useState<"all" | "buyer" | "seller" | "investor" | "lifetime_customer">(() => {
-    const p = (searchParams.get("contact_type") ?? searchParams.get("type") ?? "").toLowerCase()
-    if (p === "buyer" || p === "seller" || p === "investor" || p === "lifetime_customer") return p
-    if (p === "lifetime") return "lifetime_customer"
-    return "all"
+  // WAVE 159 (lane 159T): the tabs are the FOUR contact types. "investor" was a tab here and is a PERSONA
+  // (owner ruling 2026-08-31) — a legacy ?contact_type=investor deep-link lands on Buyers via the one mapper.
+  const [typeFilter, setTypeFilter] = useState<"all" | ContactTypeChoice>(() => {
+    const p = searchParams.get("contact_type") ?? searchParams.get("type") ?? ""
+    return classifyContactType(p).type ?? "all"
   })
   const [loading, setLoading] = useState(true)
   const [searchLoading, setSearchLoading] = useState(false)
@@ -266,6 +270,11 @@ export default function CRMPage() {
   // contacts.agent_id = agents.id — must resolve via agents.user_id = auth user.id
   const [agentId, setAgentId] = useState<string | null>(null)
   const [brokerageId, setBrokerageId] = useState<string | null>(null)
+  // The brokerage's name beside the H1 (identity — the transactions page already shows it). Read from the session's own
+  // brokerage id once it resolves; a refused or empty read omits the label (a name, never a number).
+  const [brokerageName, setBrokerageName] = useState<string | null>(null)
+  // A refused SEARCH is said, never left looking like results for the new term (the previous list stayed on screen).
+  const [searchError, setSearchError] = useState<string | null>(null)
   /** Resolved via lib/kernel/resolve-user-team.ts (THE ONE answer for "which
    *  team is this agent on") — threaded to FormWizard.teamId below, which
    *  scopes e-sign template/provider resolution to the agent's team. */
@@ -370,7 +379,7 @@ export default function CRMPage() {
   const [autoSending, setAutoSending] = useState(false)
 
   // Log Call dialog (lane E2 2026-08-28: logCall WIRED — the manual phone-call
-  // log an agent files after hanging up; "answered" also feeds the behavioural
+  // log an agent files after hanging up; "answered" also feeds the behavioral
   // call_answered scoring event inside the action)
   const [callDialogOpen, setCallDialogOpen] = useState(false)
   const [callDirection, setCallDirection] = useState<"inbound" | "outbound">("outbound")
@@ -490,6 +499,20 @@ export default function CRMPage() {
       .catch(() => {})
   }, [user])
 
+  useEffect(() => {
+    if (!brokerageId) return
+    let live = true
+    createClient()
+      .from("brokerages")
+      .select("name")
+      .eq("id", brokerageId)
+      .maybeSingle()
+      .then(({ data, error: nameError }: { data: { name: string | null } | null; error: unknown }) => {
+        if (live) setBrokerageName(!nameError && data?.name ? data.name : null)
+      }, () => { if (live) setBrokerageName(null) })
+    return () => { live = false }
+  }, [brokerageId])
+
   const loadContacts = useCallback(async () => {
     setLoading(true)
     setError(null)
@@ -500,8 +523,11 @@ export default function CRMPage() {
         if (searchQueryRef.current) {
           // Search is active — re-fetch with current term so filtered reflects fresh data
           getContacts({ search: searchQueryRef.current, limit: 100 })
-            .then((r) => { if (r.success) setFiltered(r.contacts) })
-            .catch(() => {/* non-blocking */})
+            .then((r) => {
+              if (r.success) { setFiltered(r.contacts); setSearchError(null) }
+              else setSearchError("Search couldn't run just now")
+            })
+            .catch(() => setSearchError("Search couldn't run just now"))
         } else {
           setFiltered(result.contacts)
         }
@@ -970,9 +996,13 @@ export default function CRMPage() {
         if (gen !== searchGenRef.current) return  // stale — ignore
         if (result.success) {
           setFiltered(result.contacts)
+          setSearchError(null)
+        } else {
+          setSearchError("Search couldn't run just now")
         }
       } catch {
-        // non-blocking — leave current list intact on error
+        // The list stays as it was, and the notice under the search box SAYS it is not filtered by the new term.
+        if (gen === searchGenRef.current) setSearchError("Search couldn't run just now")
       } finally {
         if (gen === searchGenRef.current) setSearchLoading(false)
       }
@@ -992,7 +1022,7 @@ export default function CRMPage() {
     // `investor` removed from this writer's options 2026-08-31 (owner: "investor
     // is a persona and not a contact type") — an investor is filed as a Buyer;
     // the persona lives on contact_persona (m589).
-    contact_type: "buyer" as "buyer" | "seller" | "both",
+    contact_type: "buyer" as ContactTypeChoice,
     status: "new",
   })
   const [addFormError, setAddFormError] = useState<string | null>(null)
@@ -1027,6 +1057,9 @@ export default function CRMPage() {
       }
       setAddDialogOpen(false)
       toast.success(`${addForm.first_name} ${addForm.last_name} added`)
+      // Lane CV: a Lifetime Customer ask with no closed transaction is saved without a type — the action says so.
+      const typeNote = "typeNote" in result ? result.typeNote : undefined
+      if (typeNote) toast.info(typeNote)
       // The automatic portal invite's outcome (wave 94) — a contact the automation could
       // not invite is REPORTED to the person who added them, never silently skipped.
       const portalInvite = "portalInvite" in result ? result.portalInvite : null
@@ -1108,6 +1141,9 @@ export default function CRMPage() {
       const result = await addContactNote(noteContactId, note)
       if (result.success) {
         toast.success("Note saved")
+        // The note's external-CRM mirror (W157-39, lib/crm/sync.ts syncContactNoteToCRM): a failed push is SAID, never hidden —
+        // the note itself is saved either way, and the reason names what the person can fix (their CRM connection).
+        announceCrmSync((result as { crmSync?: CrmSyncOutcome }).crmSync, toast, "note")
         // Only update activity feed if the same contact is still selected
         if (selectedContactId !== noteContactId) return
         setContactActivities(prev => [{
@@ -1705,7 +1741,7 @@ export default function CRMPage() {
 
                 {/* Log Call Dialog — writes the call to the contact record via
                     logCall (session-gated in the action; "answered" also lands
-                    the behavioural call_answered scoring event) */}
+                    the behavioral call_answered scoring event) */}
                 <Dialog open={callDialogOpen} onOpenChange={setCallDialogOpen}>
                   <DialogContent>
                     <DialogHeader>
@@ -1763,7 +1799,7 @@ export default function CRMPage() {
                             notes: callNotes.trim() || undefined,
                           })
                           setCallSaving(false)
-                          if ((result as any).success) { toast.success("Call logged"); setCallDialogOpen(false) }
+                          if ((result as any).success) { toast.success("Call logged"); announceCrmSync((result as { crmSync?: CrmSyncOutcome }).crmSync, toast, "call"); setCallDialogOpen(false) }
                           else toast.error((result as any)?.error ?? "Could not log the call")
                         }}
                       >
@@ -3139,7 +3175,7 @@ export default function CRMPage() {
                             No intelligence profile has been built for this contact yet.
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            Analyzes the behavioural and property signals this brokerage
+                            Analyzes the behavioral and property signals this brokerage
                             already holds for this contact. The run is recorded in the
                             intelligence signal ledger, and an outreach recommendation is
                             suppressed for a contact on DNC or opted out of every channel.
@@ -3322,90 +3358,89 @@ export default function CRMPage() {
     typeFilter === "all"
       ? filtered
       : filtered.filter((c) => {
-          const t = (c.contact_type ?? "").toLowerCase()
-          const p = (c.contact_persona ?? "").toLowerCase()
-          if (typeFilter === "lifetime_customer") {
-            // WAS `t === "lifetime_customer" || t === LIFETIME_CUSTOMER_TYPE` — a tautology
-            // (the constant IS that string), so the second clause tested nothing. The intent was
-            // to match the legacy spellings too; isLifetimeCustomerType does that for real.
-            return isLifetimeCustomerType(t)
-          }
-          return t.includes(typeFilter) || p.includes(typeFilter)
+          // WAVE 159 (lane 159T): ONE mapper. The old `t.includes(typeFilter)` substring test made the Buyers
+          // tab and the Sellers tab both match "both" by accident and the persona column match a type; the
+          // mapper reads retired lifetime spellings and legacy persona-as-type values the same way every time.
+          return classifyContactType(c.contact_type).type === typeFilter
         })
+
+  // The book-level actions (rank, refresh) only make sense over a book that was READ and is not empty: during a refused
+  // read the failure card's "Try again" is the one action, and on an empty book "Add Contact" is (wave 159 QZ, lane FH).
+  const showBookActions = !loading && !error && contacts.length > 0
 
   // Contact List View
   return (
-    <div className="p-6 space-y-6">
-      {/* C17 (wave 148D): "show me which contacts may need help" · "find buyers interested in acreage". */}
-      <IntentAffordance screen="contacts" title="Ask about your contacts" />
-
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">My Contacts</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            {loading
-              ? "Loading..."
-              : `${displayedContacts.length} contact${displayedContacts.length !== 1 ? "s" : ""}`}
+    <div className="p-4 sm:p-6 space-y-6">
+      {/* Header — stacks below sm so the primary action is on screen at 360–390 (it sat past the right edge, unreachable);
+          "Add Contact" comes first on a phone and last (the primary position) from sm up. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-2xl font-bold text-gray-900">My Contacts</h1>
+            {brokerageName && <span className="text-sm font-medium text-muted-foreground">{brokerageName}</span>}
+          </div>
+          <p className="text-sm text-gray-500 mt-1" data-contacts-count>
+            {contactsCountLabel({ loading, error, count: displayedContacts.length })}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={loadContacts}
-            disabled={loading}
-          >
-            <RefreshCw
-              className={`h-4 w-4 mr-2 ${loading ? "animate-spin" : ""}`}
-            />
-            Refresh
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            variant="outline"
-            disabled={bulkScoring || !agentId}
-            onClick={async () => {
-              if (!agentId) return
-              setBulkScoring(true)
-              // Scores the caller's own active pipeline (new/nurturing/qualified),
-              // capped at 50 inside the action.
-              const res = await bulkScoreLeads({ agentId })
-              setBulkScoring(false)
-              if ((res as any).success) {
-                toast.success(`Scored ${(res as any).totalScored} lead${(res as any).totalScored === 1 ? "" : "s"}`)
-                loadContacts()
-              } else {
-                toast.error((res as any)?.error?.message ?? (res as any)?.error ?? "Bulk scoring failed")
-              }
-            }}
-          >
-            {bulkScoring ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Star className="h-4 w-4 mr-2" />}
-            Score Pipeline
-          </Button>
-          <Button
-            size="sm"
-            className="bg-blue-600 hover:bg-blue-700 text-white"
+            className="order-first sm:order-last min-h-touch sm:min-h-0"
             onClick={handleOpenAddDialog}
           >
             <Plus className="h-4 w-4 mr-2" />
             Add Contact
           </Button>
+          {showBookActions && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="min-h-touch sm:min-h-0"
+              disabled={bulkScoring || !agentId}
+              title="Scores your active contacts (new, nurturing and qualified) by how likely each is to move, so you know who to call first."
+              onClick={async () => {
+                if (!agentId) return
+                setBulkScoring(true)
+                // Scores the caller's own active pipeline (new/nurturing/qualified),
+                // capped at 50 inside the action.
+                const res = await bulkScoreLeads({ agentId })
+                setBulkScoring(false)
+                if ((res as any).success) {
+                  toast.success(`Ranked ${(res as any).totalScored} contact${(res as any).totalScored === 1 ? "" : "s"}`)
+                  loadContacts()
+                } else {
+                  toast.error((res as any)?.error?.message ?? (res as any)?.error ?? "Ranking failed")
+                }
+              }}
+            >
+              {bulkScoring ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Star className="h-4 w-4 mr-2" />}
+              Rank who to call next
+            </Button>
+          )}
+          {/* The header's own Refresh is gone (wave 159 round QZ, lane FQ4): it sat beside the book strip's refresh, two
+              buttons for one act. The strip's button now reloads the list too (ContactsAnalyticsStrip onRefresh). */}
         </div>
       </div>
+
+      {/* C17 (wave 148D): "show me which contacts may need help" · "find buyers interested in acreage". Below the page
+          header (it took the focal position above the H1), and not offered over a refused read. */}
+      {!error && <IntentAffordance screen="contacts" title="Ask about your contacts" emptyBook={!loading && !search && filtered.length === 0} />}
 
       {/* Book at a glance — /api/contacts/analytics. Sits above the search box
           because it answers a different question from the list: the list is what
           you filtered to, this is the shape of the whole book you may see. The
           endpoint scopes itself from the SESSION (§4), so nothing on this page
           is passed to it. */}
-      <ContactsAnalyticsStrip />
+      <ContactsAnalyticsStrip onRefresh={showBookActions ? loadContacts : undefined} />
 
+      {!error && (<>
       {/* Search */}
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
         <Input
-          placeholder="Search by name, email, phone, or city..."
+          placeholder="Search name, email, phone, city"
+          aria-label="Search contacts by name, email, phone or city"
           value={search}
           onChange={(e) => handleSearchChange(e.target.value)}
           className="pl-10 pr-10"
@@ -3415,23 +3450,49 @@ export default function CRMPage() {
         )}
       </div>
 
-      {/* Contact type filter tabs */}
-      <div className="flex items-center gap-1 border-b">
-        {(["all", "buyer", "seller", "investor", "lifetime_customer"] as const).map((t) => (
+      {searchError && search && (
+        <p role="status" className="-mt-4 text-xs text-amber-700">
+          {searchError} — the list below is not filtered by &ldquo;{search}&rdquo;.
+        </p>
+      )}
+
+      {/* Contact type filter — on a phone ONE labeled picker (five tabs ran off the edge with no sign they scrolled, wave
+          159 round QZ, lane FQ4); from sm up, the tabs. Both say CONTACT_TYPE_LABELS and set the same filter. */}
+      <div className="flex items-center gap-2 sm:hidden">
+        <label htmlFor="crm-type-filter" className="text-sm font-medium text-muted-foreground shrink-0">Show</label>
+        <select
+          id="crm-type-filter"
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value as typeof typeFilter)}
+          className="min-h-touch flex-1 min-w-0 rounded-md border border-input bg-background px-3 text-sm"
+        >
+          {(["all", "buyer", "seller", "both", "lifetime_customer"] as const).map((t) => (
+            <option key={t} value={t}>{t === "all" ? "All Contacts" : CONTACT_TYPE_LABELS[t]}</option>
+          ))}
+        </select>
+        {(typeFilter === "buyer" || typeFilter === "seller") && (
+          <Link href="/dashboard/buyers/fatigue" className="inline-flex min-h-touch shrink-0 items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground">
+            <AlertTriangle className="h-3.5 w-3.5" />
+            Fatigue
+          </Link>
+        )}
+      </div>
+      <div className="hidden sm:flex items-center gap-1 border-b overflow-x-auto">
+        {(["all", "buyer", "seller", "both", "lifetime_customer"] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTypeFilter(t)}
             className={cn(
-              "px-3 py-1.5 text-sm font-medium capitalize border-b-2 transition-colors -mb-px whitespace-nowrap",
+              "px-3 py-1.5 text-sm font-medium border-b-2 transition-colors -mb-px whitespace-nowrap",
               typeFilter === t
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:text-foreground"
             )}
           >
-            {t === "all" ? "All Contacts"
-              : t === "lifetime_customer" ? "Lifetime Customers"
-              : t.charAt(0).toUpperCase() + t.slice(1) + "s"}
+            {/* §6 ONE spelling per type — the tab, the row chip and the book's "by type" all say CONTACT_TYPE_LABELS
+                (no hand-made plural, no CSS capitalize: "Buyers And Sellers" was a third spelling of "Buyer and Seller"). */}
+            {t === "all" ? "All Contacts" : CONTACT_TYPE_LABELS[t]}
           </button>
         ))}
         {/* Contact fatigue — re-homed here from the retired /dashboard/buyers lane. Wave 88 (lane 88A):
@@ -3446,6 +3507,7 @@ export default function CRMPage() {
           </Link>
         )}
       </div>
+      </>)}
 
       {/* AI Priority Contacts Strip */}
       {(loadingInsights || contactInsights.length > 0) && (
@@ -3555,17 +3617,10 @@ export default function CRMPage() {
         </section>
       )}
 
-      {/* Error state */}
-      {error && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-          {error}
-          <button
-            onClick={loadContacts}
-            className="ml-2 underline font-medium"
-          >
-            Retry
-          </button>
-        </div>
+      {/* Error state — ONE honest card in place of the list: plain words, nothing changed, a real "Try again" button.
+          The raw reason (database text such as "permission denied for table contacts") is not shown to the agent. */}
+      {error && !loading && (
+        <ContactsReadFailure title="We couldn't load your contacts just now." onRetry={loadContacts} retrying={loading} />
       )}
 
       {/* Loading skeleton */}
@@ -3587,28 +3642,19 @@ export default function CRMPage() {
           <h3 className="text-lg font-medium text-gray-900 mb-1">
             {search ? "No contacts match your search" : "No contacts yet"}
           </h3>
-          <p className="text-sm text-gray-500 mb-4">
+          <p className="text-sm text-gray-500 mb-4 max-w-md mx-auto">
             {search
               ? "Try adjusting your search terms"
-              : "Add your first contact to get started"}
+              : "Add someone you're already working with, or import a list. Qualified leads your brokerage routes to you will appear here too."}
           </p>
-          {!search && (
-            <Button
-              size="sm"
-              className="bg-blue-600 hover:bg-blue-700 text-white"
-              onClick={handleOpenAddDialog}
-            >
-              <Plus className="h-4 w-4 mr-2" />
-              Add Contact
-            </Button>
-          )}
+          {/* No second "Add Contact" here — the header's is the one primary action (it was offered twice). */}
         </div>
       )}
 
       {/* Empty state for active type filter when underlying list is non-empty */}
-      {!loading && filtered.length > 0 && displayedContacts.length === 0 && (
+      {!loading && !error && filtered.length > 0 && displayedContacts.length === 0 && (
         <div className="text-center py-8 text-sm text-muted-foreground">
-          No {typeFilter === "lifetime_customer" ? "lifetime customer" : typeFilter} contacts.{" "}
+          No {typeFilter === "all" ? "" : CONTACT_TYPE_LABELS[typeFilter].toLowerCase()} contacts.{" "}
           <button className="underline text-primary" onClick={() => setTypeFilter("all")}>
             Show all
           </button>
@@ -3643,8 +3689,8 @@ export default function CRMPage() {
         </div>
       )}
 
-      {/* Contact list */}
-      {!loading && displayedContacts.length > 0 && (
+      {/* Contact list — never drawn under a refused read (a failed refresh left the previous list on screen) */}
+      {!loading && !error && displayedContacts.length > 0 && (
         <div className={cn("space-y-2", searchLoading && "opacity-60 pointer-events-none")}>
           {displayedContacts.map((contact) => {
             const score = leadScores[contact.id]
@@ -3711,17 +3757,18 @@ export default function CRMPage() {
                 <div className="flex-1 min-w-0">
                   {/* Name + badges */}
                   <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                    <span className="font-semibold text-sm truncate max-w-[170px]">
+                    <span className="font-semibold text-sm truncate max-w-full">
                       {contact.first_name} {contact.last_name}
                     </span>
                     {contact.contact_type && (
                       <Badge className={cn("text-[10px] px-1.5 py-0 h-[18px] leading-none", TYPE_COLORS[typeKey] ?? TYPE_COLORS.other)}>
-                        {contact.contact_type === "lifetime_customer" ? "Lifetime" : contact.contact_type}
+                        {contactTypeLabel(contact.contact_type)}
                       </Badge>
                     )}
                     {contact.status && (
                       <Badge className={cn("text-[10px] px-1.5 py-0 h-[18px] leading-none", STATUS_COLORS[contact.status] ?? "bg-gray-100 text-gray-600")}>
-                        {contact.status.replace(/_/g, " ")}
+                        {/* The ONE status label (CONTACT_STATUS_LABELS) — the chip said "qualified" beside "Qualified · 2" (lane FQ4). */}
+                        {CONTACT_STATUS_LABELS[contact.status as ContactStatus] ?? contact.status.replace(/_/g, " ")}
                       </Badge>
                     )}
                     {(contact as any).ai_isa_enabled && (
@@ -3737,9 +3784,11 @@ export default function CRMPage() {
                   {/* Contact details */}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0 text-xs text-muted-foreground">
                     {contact.email && (
-                      <span className="flex items-center gap-0.5 truncate max-w-[150px]">
+                      /* The full address shows wherever the row has room; it truncates only when the row truly runs out
+                         (a fixed 150px cap clipped every address mid-word at every width). */
+                      <span className="flex items-center gap-0.5 min-w-0 max-w-full" title={contact.email}>
                         <Mail className="h-3 w-3 shrink-0" />
-                        {contact.email}
+                        <span className="truncate">{contact.email}</span>
                       </span>
                     )}
                     {contact.phone && (
@@ -3748,10 +3797,19 @@ export default function CRMPage() {
                         {contact.phone}
                       </span>
                     )}
+                    {/* Both phones when both are listed (owner ruling) — the header's rule, contactPhoneNumbers. */}
+                    {contactPhoneNumbers(contact).secondary && (
+                      <span className="flex items-center gap-0.5" data-second-phone>
+                        <Phone className="h-3 w-3 shrink-0" />
+                        {contactPhoneNumbers(contact).secondary}
+                        <span className="text-[10px] text-muted-foreground/80">(2nd)</span>
+                      </span>
+                    )}
                     {(contact.city || contact.state) && (
                       <span className="flex items-center gap-0.5">
                         <MapPin className="h-3 w-3 shrink-0" />
-                        {[contact.city, contact.state].filter(Boolean).join(", ")}
+                        {/* The place stays on one line ("Port Wren, FL" broke after "Port" with the row's right half empty). */}
+                        <span className="whitespace-nowrap">{[contact.city, contact.state].filter(Boolean).join(", ")}</span>
                       </span>
                     )}
                   </div>
@@ -3785,12 +3843,15 @@ export default function CRMPage() {
                     </div>
                   )}
 
-                  {/* Quick actions — fade in on hover */}
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  {/* Quick actions — fade in on hover or keyboard focus. Not drawn on a phone: there is no hover there, so they
+                      were invisible yet held ~80px of the row, truncating the email and wrapping the city beside empty
+                      space (wave 159 round QZ, lane FQ4). On a phone the row opens the contact, where every channel is. */}
+                  <div className="hidden sm:flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                     {contact.phone && !contact.phone_opt_out && (
                       <button
                         type="button"
                         title="Call"
+                        aria-label={`Call ${contact.first_name ?? "this contact"}`}
                         className="h-6 w-6 rounded-full border bg-background flex items-center justify-center text-muted-foreground hover:text-green-600 hover:border-green-400 transition-colors"
                         onClick={(e) => { e.stopPropagation(); window.location.href = `tel:${contact.phone}` }}
                       >
@@ -3801,6 +3862,7 @@ export default function CRMPage() {
                       <button
                         type="button"
                         title="Email"
+                        aria-label={`Email ${contact.first_name ?? "this contact"}`}
                         className="h-6 w-6 rounded-full border bg-background flex items-center justify-center text-muted-foreground hover:text-blue-600 hover:border-blue-400 transition-colors"
                         onClick={(e) => { e.stopPropagation(); handleSelectContact(contact.id) }}
                       >
@@ -3811,6 +3873,7 @@ export default function CRMPage() {
                       <button
                         type="button"
                         title="SMS"
+                        aria-label={`Text ${contact.first_name ?? "this contact"}`}
                         className="h-6 w-6 rounded-full border bg-background flex items-center justify-center text-muted-foreground hover:text-purple-600 hover:border-purple-400 transition-colors"
                         onClick={(e) => { e.stopPropagation(); handleSelectContact(contact.id) }}
                       >
@@ -3965,7 +4028,8 @@ export default function CRMPage() {
                   <SelectContent>
                     <SelectItem value="buyer">Buyer</SelectItem>
                     <SelectItem value="seller">Seller</SelectItem>
-                    <SelectItem value="both">Buyer &amp; Seller</SelectItem>
+                    <SelectItem value="both">Buyer and Seller</SelectItem>
+                    <SelectItem value="lifetime_customer">Lifetime Customer</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -3991,7 +4055,7 @@ export default function CRMPage() {
                         (stampQualifiedIfLeadConverted), which fires only when
                         `leads.contact_id` shows a lead actually converted into the
                         contact. An agent can still qualify a contact LATER through
-                        the edit path (app/actions/contacts.ts:330 updateContact,
+                        the edit path (app/actions/contacts.ts:368 updateContact,
                         which accepts `status`); what is gone is claiming it at the
                         moment the person is first typed in.
                         The options render FROM the vocabulary
@@ -4025,7 +4089,12 @@ export default function CRMPage() {
           mode="offer"
           contact={selectedContact as any}
           brokerageId={brokerageId}
-          agentUserId={(selectedContact as any).agent_id ?? agentId ?? ""}
+          // THE SIGNED-IN SEAT'S OWN USER ID (round QZ, SQ-ST review P1): FormWizard lists and uploads under
+          // `agents/<this id>/` in brokerage-forms, and m1570's rule admits only `agents/<auth.uid()>/`. This
+          // used to pass `contacts.agent_id ?? agentId` — both an agents.id, disjoint from users.id (CLAUDE.md §3)
+          // — so "My Forms" read an empty folder and every upload would be refused once m1570 runs. The other
+          // three mounts (offers/new, listings/new, ListingsNewButton) already pass `user.id`.
+          agentUserId={user?.id ?? ""}
           teamId={teamId}
           open={offerWizardOpen}
           onClose={() => setOfferWizardOpen(false)}

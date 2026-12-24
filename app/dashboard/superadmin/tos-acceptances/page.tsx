@@ -54,7 +54,7 @@ export default async function TosAcceptancesPage() {
             {result.rows.map((row) => (
               <tr key={row.id} className="border-t">
                 <td className="px-3 py-2">{row.email}</td>
-                <td className="px-3 py-2">{row.tos_version}</td>
+                <td className="px-3 py-2">{row.document ?? row.tos_version}</td>
                 <td className="px-3 py-2">{row.ip_address ?? "—"}</td>
                 <td className="px-3 py-2 max-w-[280px] truncate" title={row.user_agent ?? ""}>{row.user_agent ?? "—"}</td>
                 <td className="px-3 py-2">{new Date(row.accepted_at).toLocaleString()}</td>

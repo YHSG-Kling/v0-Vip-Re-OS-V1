@@ -48,6 +48,19 @@ export interface FlowContract {
  * contract are concrete rows, so a detection is a real break, never noise.
  */
 export const FLOW_CONTRACTS: Record<string, FlowContract> = {
+  // Wave 159 round Z (lane ZB, Z18 / RA13): the two webhook doors whose failed write used to be logged and lost.
+  whisper_bridge_status_orphan: {
+    tier: "probation",
+    action: "replay_whisper_bridge_status",
+    reason: "Replaying a parked call-status callback re-runs the route's own tenant-pinned writes (status never moves back from a final status, the heard flag is the same pure answer) — heals under supervision until earned.",
+    describes: "a bridged call's status (and whether the agent heard the briefing) that could not be saved when the telephone carrier reported it — kept, then saved on a later pass",
+  },
+  stripe_vendor_event_orphan: {
+    tier: "probation",
+    action: "replay_stripe_vendor_event",
+    reason: "Replaying a parked vendor payout event re-runs the same monotonic applier (a repeat is a replay, an older event a stale transition); a subscription event is reconciled against its own receipt and is never re-applied blind — heals under supervision until earned.",
+    describes: "a vendor payout or subscription event from the payment provider that could not be recorded when it arrived — kept, then recorded or handed to a person",
+  },
   // Wave 152 (lane 152I): a tenant's own provider push parked while its key was refused, replayed once the connection is repaired.
   tenant_push_orphan: {
     tier: "probation",
@@ -162,6 +175,14 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
     action: null,
     reason: "Advancing the listing stage machine fires kernel events + automations (coming-soon marketing) — not a blind re-run; a human confirms.",
     describes: "a fully signed listing agreement whose listing never advanced past agreement-initiated",
+  },
+  // Wave 159 QZ (lane QH, QZ17 — the failed-cron fault): a reaper that THREW was a console line and a count; it is now an open
+  // item (lib/intelligence/reaper-net.ts recordReaperFailure), closed by the domain's next clean run.
+  reaper_run_failed: {
+    tier: "escalate",
+    action: null,
+    reason: "A reaper that threw has nothing safe to re-run blind — its own next scheduled pass is the retry, and the item closes itself when that pass runs clean; a person reads why it threw.",
+    describes: "a scheduled sweep that failed before it finished, so the stalled work it watches went unchecked on that pass",
   },
 }
 

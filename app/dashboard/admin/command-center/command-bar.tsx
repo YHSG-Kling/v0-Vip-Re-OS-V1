@@ -13,11 +13,14 @@ import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { runTeamCommand } from "@/app/actions/command-center"
 
+// Every example is GENERIC (wave 159 round QZ, fix lane FQ1): the chips named "the Hendersons", "44 Birch" and "12 Oak Street"
+// on every tenant — an empty brokerage included — so they read as records this brokerage holds. A chip is a shape of question,
+// never a client or an address the tenant does not have; the person types their own names.
 const EXAMPLES = [
   "What should I do today?",
-  "What do you know about the Hendersons?",
-  "Anything happening near 44 Birch?",
-  "Cut a reel for 12 Oak Street",
+  "Which deals are at risk this week?",
+  "Which past clients haven't we talked to lately?",
+  "Draft a reel for my newest listing",
 ]
 
 export function CommandBar() {
@@ -47,9 +50,9 @@ export function CommandBar() {
             disabled={pending}
             placeholder="Tell the team what to do…"
             aria-label="Command your AI team"
-            className="flex-1 rounded-md border border-slate-300 bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 disabled:opacity-60"
+            className="min-h-touch min-w-0 flex-1 rounded-md border border-slate-300 bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 disabled:opacity-60"
           />
-          <Button onClick={submit} disabled={pending || !text.trim()}>
+          <Button onClick={submit} disabled={pending || !text.trim()} className="min-h-touch">
             {pending ? "Working…" : "Send"}
           </Button>
         </div>
@@ -59,8 +62,10 @@ export function CommandBar() {
             {EXAMPLES.map((ex) => (
               <button
                 key={ex}
+                type="button"
                 onClick={() => setText(ex)}
-                className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] text-slate-600 hover:bg-slate-200"
+                // 44 px below md, 12 px text (wave 159 round QZ, lane FR-A — the review: the suggestion chips were 22–32 px).
+                className="min-h-touch rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600 hover:bg-slate-200 lg:min-h-0"
               >
                 {ex}
               </button>

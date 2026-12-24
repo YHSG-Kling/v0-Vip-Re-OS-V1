@@ -35,6 +35,18 @@ export interface BuyerPortalMatch {
  * Returns cached property matches for a buyer, joined with listing details.
  * Backed by the property_matches upserts written by generatePropertyMatches().
  */
+// property_matches.match_reasons holds TWO shapes (wave 159, lane 159U finding): the analyzer writes a list of sentences, while
+// the market-watch writers (lib/buyer-search/market-watch.ts, lib/buyer-search/external-match.ts) write a criteria-fit record
+// `{ source: "market_watch…", fit_score }`. The old cast to string[] made every market-watch match render with NO reason (an
+// object has no `.length`). Sentences pass through; a criteria-fit record says what it is — a fit with the search the buyer
+// saved — and nothing it does not know; anything else shows no reason rather than a made-up one.
+const stringsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim().length > 0) : [])
+const reasonsOf = (v: unknown): string[] => {
+  if (Array.isArray(v)) return stringsOf(v)
+  const src = v && typeof v === "object" ? (v as { source?: unknown }).source : null
+  return typeof src === "string" && src.startsWith("market_watch") ? ["Fits the home search you saved"] : []
+}
+
 export async function getBuyerPortalMatches(contactId: string, limit = 12): Promise<{
   success: boolean
   matches: BuyerPortalMatch[]
@@ -124,8 +136,8 @@ export async function getBuyerPortalMatches(contactId: string, limit = 12): Prom
         id: m.id as string,
         property_id: m.property_id as string,
         match_score: m.match_score as number,
-        match_reasons: (m.match_reasons ?? []) as string[],
-        potential_concerns: (m.potential_concerns ?? []) as string[],
+        match_reasons: reasonsOf(m.match_reasons),
+        potential_concerns: stringsOf(m.potential_concerns),
         address: f.address,
         city: f.city,
         state: f.state,

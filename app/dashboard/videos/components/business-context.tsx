@@ -30,7 +30,7 @@
 // second, never-live vocabulary with no downstream reader — nothing else to
 // carry over.
 
-import { useState } from "react"
+import { useState, type ElementType } from "react"
 import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -210,41 +210,44 @@ const SELLER_UPDATE_MODES: {
 interface VideoBusinessPurposePickerProps {
   selectedPurpose: VideoPurpose | null
   onSelectPurpose: (purpose: VideoPurpose) => void
+  /** More starts shown as tiles in the SAME grid (wave 159 round QZ, lane R4 — one place to start, not three). */
+  extraTiles?: Array<{ id: string; label: string; description: string; icon: ElementType; selected: boolean; onSelect: () => void }>
 }
 
 export function VideoBusinessPurposePicker({
   selectedPurpose,
   onSelectPurpose,
+  extraTiles = [],
 }: VideoBusinessPurposePickerProps) {
+  // Every tile is a real button (keyboard reachable, aria-pressed) — they were clickable <div>s.
+  const tile = (key: string, label: string, description: string, Icon: ElementType, selected: boolean, onSelect: () => void, badge?: string) => (
+    <button
+      type="button"
+      key={key}
+      onClick={onSelect}
+      aria-pressed={selected}
+      className={cn(
+        "relative p-4 rounded-lg border-2 text-left transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
+        selected ? "border-primary bg-primary/5" : "border-border hover:border-primary/50 hover:bg-muted/30"
+      )}
+    >
+      {badge && (
+        <Badge variant="secondary" className="absolute top-2 right-2 text-xs">
+          {badge}
+        </Badge>
+      )}
+      <Icon className="h-6 w-6 mb-2 text-muted-foreground" />
+      <p className="font-medium text-sm pr-6">{label}</p>
+      <p className="text-xs text-muted-foreground mt-0.5">{description}</p>
+      {selected && (
+        <CheckCircle2 className="h-4 w-4 text-primary absolute bottom-2 right-2" />
+      )}
+    </button>
+  )
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-      {VIDEO_PURPOSES.map((purpose) => {
-        const Icon = purpose.icon
-        return (
-          <div
-            key={purpose.id}
-            onClick={() => onSelectPurpose(purpose.id)}
-            className={cn(
-              "relative p-4 rounded-lg border-2 cursor-pointer transition-all",
-              selectedPurpose === purpose.id
-                ? "border-primary bg-primary/5"
-                : "border-border hover:border-primary/50 hover:bg-muted/30"
-            )}
-          >
-            {purpose.badge && (
-              <Badge variant="secondary" className="absolute top-2 right-2 text-xs">
-                {purpose.badge}
-              </Badge>
-            )}
-            <Icon className="h-6 w-6 mb-2 text-muted-foreground" />
-            <p className="font-medium text-sm">{purpose.label}</p>
-            <p className="text-xs text-muted-foreground mt-0.5">{purpose.description}</p>
-            {selectedPurpose === purpose.id && (
-              <CheckCircle2 className="h-4 w-4 text-primary absolute bottom-2 right-2" />
-            )}
-          </div>
-        )
-      })}
+      {VIDEO_PURPOSES.map((purpose) => tile(purpose.id, purpose.label, purpose.description, purpose.icon, selectedPurpose === purpose.id, () => onSelectPurpose(purpose.id), purpose.badge))}
+      {extraTiles.map((t) => tile(`extra-${t.id}`, t.label, t.description, t.icon, t.selected, t.onSelect))}
     </div>
   )
 }

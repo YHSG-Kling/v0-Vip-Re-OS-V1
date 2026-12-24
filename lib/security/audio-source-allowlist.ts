@@ -25,7 +25,7 @@
 // puts audio there. Nothing is included on reputation.
 //
 //   1. THE SUPABASE STORAGE BUCKETS — `lib/storage/buckets.ts:48,53`
-//      (getPublicUrl / createSignedUrl) and `lib/providers/dispatch.ts:1124-1130`,
+//      (getPublicUrl / createSignedUrl) and `lib/providers/dispatch.ts:1138-1144`,
 //      which uploads the ISA/voicedrop mp3 to the `media` bucket and hands the
 //      public URL onward. The host is the deployment's OWN project host, read
 //      from NEXT_PUBLIC_SUPABASE_URL — derived from the environment, never
@@ -91,7 +91,7 @@
 //
 // DELIBERATELY ABSENT — ELEVENLABS / D-ID / OPENAI. The TTS provider returns
 // AUDIO BYTES, never a URL: `lib/voice/elevenlabs-tts.ts:97-113` and
-// `lib/providers/dispatch.ts:1107-1117` both use `responseType: "arraybuffer"`
+// `lib/providers/dispatch.ts:1121-1131` both use `responseType: "arraybuffer"`
 // and the bytes are re-hosted on rule 1 or rule 2 before anything else sees them.
 // Adding `api.elevenlabs.io` would widen the allowlist for a URL this system
 // never produces.
@@ -132,7 +132,7 @@ export const STATIC_AUDIO_HOST_RULES: readonly AudioHostRule[] = [
   {
     kind: "exact",
     host: "api.twilio.com",
-    why: "Twilio call recordings — the telephony provider (lib/providers/tenancy-matrix.ts) and the vendor voice_calls.recording_url points at, written by app/api/voice/twilio/recording/route.ts",
+    why: "Twilio call recordings — the telephone provider (lib/providers/tenancy-matrix.ts) and the vendor voice_calls.recording_url points at, written by app/api/voice/twilio/recording/route.ts",
   },
   {
     kind: "suffix",

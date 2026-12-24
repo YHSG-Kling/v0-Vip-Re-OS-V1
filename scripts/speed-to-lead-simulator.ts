@@ -179,11 +179,16 @@ async function main() {
       preferred_channel: "phone",
       tcpa_consent: true, dnc_status: false, phone_opt_out: false,
       sms_opt_out: false, email_opt_out: false,
+      // RE-POINTED (wave 159, integrator, after lane 159E1 — review R2D-01): "phone consented" used to mean the flag alone.
+      // The policy now needs the evidence-backed answer; the flag-alone contact is the NEGATIVE below (planned on email).
+      phone_consent_evidence: { sms: true, voice: true },
     },
     agentGraceMinutes: 5,
   }
   const dCp = firstTouchDecision(contactPhone)
   check("contact: grace elapsed, phone consented → phone", dCp.shouldTouch && dCp.channel === "phone", JSON.stringify(dCp))
+  const dCpFlagOnly = firstTouchDecision({ ...contactPhone, consent: { ...contactPhone.consent, phone_consent_evidence: null } })
+  check("contact: the consent FLAG alone (no consent record) → never phone or sms; planned on email (fail closed)", dCpFlagOnly.shouldTouch && dCpFlagOnly.channel === "email", JSON.stringify(dCpFlagOnly))
 
   // CONTACT: phone AND sms blocked, falls back to email
   const contactPhoneBlocked: FirstTouchInput = {

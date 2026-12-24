@@ -19,16 +19,16 @@
 // closed for audiences. `AdsActorContext` is built here from getAgentContext()
 // and nothing on the wire contributes to it.
 
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { updateAdCampaign, type AdsActorContext, type TargetingConfig } from "@/lib/kernel/ads"
 import { revalidatePath } from "next/cache"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // NOT exported — a "use server" module may only export async functions, and this
 // is an internal gate, not an endpoint.
 async function resolveAdsActor(): Promise<
   { ok: true; ctx: AdsActorContext } | { ok: false; error: string }
 > {
-  const session = await getAgentContext()
+  const session = await getStaffAgentContext()
   if (!session.isAuthenticated) return { ok: false, error: "Not authenticated" }
   if (!session.brokerageId) return { ok: false, error: "No brokerage on this account" }
   // agentId is OMITTED when the session has none (brokers/admins have no `agents`

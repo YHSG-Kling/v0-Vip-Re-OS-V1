@@ -22,6 +22,7 @@
 // the gate. NOT server-only (simulator-driven, like the rest of the kernel loaders).
 
 import { createServiceClient } from "@/lib/supabase/service"
+import { optOutChannelEntries } from "@/lib/kernel/compliance/outbound-predicates"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -112,8 +113,11 @@ export async function runConsentRecovery(
     if (c.sms_opt_out) revokedChannels.push("texts")
     if (c.email_opt_out || c.email_unsubscribed) revokedChannels.push("emails")
     if (c.phone_opt_out) revokedChannels.push("calls")
-    for (const ch of (c.opt_out_channels ?? []) as string[]) {
-      const label = ch === "sms" ? "texts" : ch === "email" ? "emails" : ch === "phone" || ch === "voice" ? "calls" : ch
+    // THE ONE opt_out_channels vocabulary (outbound-predicates.ts optOutChannelEntries; wave 159 Dec 23, lane ID) — a legacy
+    // spelling is mapped there; the label is the only thing said here.
+    const LABEL = { sms: "texts", email: "emails", phone: "calls", direct_mail: "mail", all: "all channels" } as const
+    for (const entry of optOutChannelEntries(c.opt_out_channels)) {
+      const label = LABEL[entry]
       if (!revokedChannels.includes(label)) revokedChannels.push(label)
     }
 

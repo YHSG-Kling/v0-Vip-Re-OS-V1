@@ -20,6 +20,8 @@ import { createClient } from '@/lib/supabase/client'
 // The ONE password-length rule (§6) — this page used to restate `8` in four
 // places; a policy change now lands everywhere this page enforces or describes it.
 import { PASSWORD_REQUIREMENTS } from '@/app/constants/auth'
+// WAVE 159 (159I, OC-27): the product's one configurable name, never a retired one.
+import { DEFAULT_PRODUCT_BRAND } from '@/lib/platform/product-brand'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -130,7 +132,7 @@ export default function ResetPasswordConfirmPage() {
         <CardHeader className="text-center">
           <CardTitle className="text-2xl font-bold text-gray-900">Set a new password</CardTitle>
           <CardDescription className="text-gray-600">
-            Choose a password for your VIP Agents AI account
+            Choose a password for your {DEFAULT_PRODUCT_BRAND.name} account
           </CardDescription>
         </CardHeader>
         <CardContent>

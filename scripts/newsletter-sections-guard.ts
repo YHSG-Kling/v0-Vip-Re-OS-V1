@@ -22,9 +22,10 @@ import { stripComments } from "./strip-comments"
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 let passed = 0, failed = 0
 const failures: string[] = []
-function check(name: string, cond: boolean, detail?: string) {
+function check(name: string, cond: boolean, detail?: unknown) {
+  const d = detail === undefined || detail === "" ? "" : typeof detail === "string" ? detail : JSON.stringify(detail)
   if (cond) { passed++; console.log(`  ✓ ${name}`) }
-  else { failed++; failures.push(name + (detail ? ` — ${detail}` : "")); console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`) }
+  else { failed++; failures.push(name + (d ? ` — ${d}` : "")); console.log(`  ✗ ${name}${d ? ` — ${d}` : ""}`) }
 }
 const stripped = (p: string) => stripComments(readFileSync(join(root, p), "utf8"))
 
@@ -148,10 +149,39 @@ console.log("\n[1 · the section selector chooses from what is REAL — 2 to 5 s
   check("the writer's directive names the selected section types with their facts and drops the fixed template list", prompt.includes('section_type="property_highlight"') && prompt.includes("12 Palm Ct") && !prompt.includes("featured_listings"))
 
   const onlyMarket = P.selectNewsletterSections(full.candidates.filter((c) => c.module === "market_education"), { now: NOW })
-  check("NOTHING FABRICATED: with only a market fact the issue is market + next action (2); event / listing / community are OMITTED with a reason", onlyMarket.selected.length === 2 && onlyMarket.omitted.filter((o) => o.reason === "no_verified_fact").map((o) => o.module).sort().join(",") === "active_listing,community_value,local_event")
-  check("...and the directive tells the writer NOT to write the omitted modules", P.renderPlanForPrompt(onlyMarket).includes("OMITTED (no verified fact — do NOT write these): local event, active listing, community value"))
+  check("NOTHING FABRICATED: with only a market fact the issue is market + next action (2); event / listing / community are OMITTED with a reason", onlyMarket.selected.length === 2 && onlyMarket.omitted.filter((o) => o.reason === "no_verified_fact").map((o) => o.module).sort().join(",") === "active_listing,community_value,local_event,local_news")
+  check("...and the directive tells the writer NOT to write the omitted modules", P.renderPlanForPrompt(onlyMarket).includes("OMITTED (no verified fact — do NOT write these): local event, local news, active listing, community value"))
   const none = P.selectNewsletterSections([], { now: NOW })
   check("with no verified fact at all: evergreen education + next action (still 2) and the evergreen rule forbids naming any figure / event / listing", none.selected.length === 2 && none.selected[0].module === "evergreen_education" && /no statistic, price, date, business, event or listing/.test(none.selected[0].facts[0]))
+  // ── THE OWNER'S CORRECTION (2026-12-11): "that newsletter is very basic and the objects are seasonal maintenance so these sections
+  //    don't correlate to what the newsletter was supposed to be". The evergreen fallback is REAL-ESTATE education (a subject a
+  //    month), cited local news is its own module, the tenant's own rising questions (market_pulse) reach the community slot,
+  //    and a competitor theme never reaches a consumer newsletter.
+  check("EVERGREEN IS REAL ESTATE: the no-fact issue teaches a real-estate subject of the month (December: year-end records and next year's move), never home maintenance",
+    none.selected[0].label === "Real estate, explained" && /This month's subject: year-end/.test(none.selected[0].facts[1] ?? "") && /not home maintenance/.test(none.selected[0].facts[1] ?? "") && !/gutter|filter|smoke|caulk/i.test(none.selected[0].facts.join(" ")), none.selected[0].facts)
+  const newsFact = { topicId: "tNews", kind: "local_news", title: "County approves the new bridge to the island", url: "https://naples.example.gov/bridge", publisher: "Collier County", eventStart: null, eventEnd: null, venue: null, city: "Naples", state: "FL", confidence: 0.8, temporal: "current", publishedAt: day(-3) }
+  const withNews = await P.gatherSectionCandidates(seedDb() as never, { brokerageId: "bA", agentId: null, now: NOW, localFacts: [newsFact, { ...newsFact, topicId: "tNoUrl", url: null }, { ...newsFact, topicId: "tOldNews", publishedAt: day(-40) }], topics: [], audienceCities: ["Naples"] })
+  const nc = withNews.candidates.filter((c) => c.module === "local_news")
+  check("LOCAL NEWS: a current, cited news item is its own module (local_news, topic provenance); an uncited one or one older than 21 days is not offered",
+    nc.length === 1 && nc[0].sectionType === "local_news" && (nc[0].provenance as { topicId?: string } | null)?.topicId === "tNews", nc)
+  const newsPlan = P.selectNewsletterSections(withNews.candidates, { now: NOW })
+  const enforced = P.enforcePlanOnSections([{ section_type: "local_news", title: "Bridge" }, { section_type: "local_event", title: "An event nobody verified" }], newsPlan)
+  check("...a local_news section is stamped with the NEWS item's provenance, and an event section with no verified event is dropped (local_event no longer owns local_news)",
+    enforced.sections.length === 1 && (enforced.sections[0] as { plan_module?: string }).plan_module === "local_news" && enforced.dropped.map((d) => d.sectionType).join() === "local_event", enforced)
+  const pulse = { id: "tPulse", topic_title: "Rising on Reddit: flood insurance", value_angle: "A real-estate question is rising", source_url: null, categories: ["market_pulse", "reddit_trends", "topic_intelligence"], is_brokerage_local: true }
+  const rival = { id: "tRival", topic_title: "Zillow in the conversation", value_angle: "People are discussing Zillow", source_url: null, categories: ["competitor_intel", "reddit_trends", "topic_intelligence"], is_brokerage_local: true }
+  const cvPulse = (await P.gatherSectionCandidates(seedDb() as never, { brokerageId: "bA", agentId: null, now: NOW, localFacts: [], topics: [pulse], audienceCities: [] })).candidates.find((c) => c.module === "community_value")
+  const cvRival = (await P.gatherSectionCandidates(seedDb() as never, { brokerageId: "bA", agentId: null, now: NOW, localFacts: [], topics: [rival], audienceCities: [] })).candidates.find((c) => c.module === "community_value")
+  check("RISING QUESTIONS: the tenant's own market_pulse theme is the community section (\"What people are asking\"); a competitor theme never reaches a consumer newsletter",
+    cvPulse?.label === "What people are asking" && !cvRival, { cvPulse: cvPulse?.label, cvRival: cvRival?.label })
+  // Review 2026-12-11: a Reddit-derived question is PUBLIC conversation, never told to the writer as the tenant's own clients'.
+  const own = { id: "tOwn", topic_title: "Can we sell before we buy?", value_angle: "asked by several clients this month", source_url: null, categories: ["faq"], is_brokerage_local: true }
+  const cvOwn = (await P.gatherSectionCandidates(seedDb() as never, { brokerageId: "bA", agentId: null, now: NOW, localFacts: [], topics: [own], audienceCities: [] })).candidates.find((c) => c.module === "community_value")
+  const pulseFacts = (cvPulse?.facts ?? []).join(" "), ownFacts = (cvOwn?.facts ?? []).join(" ")
+  check("RISING QUESTIONS: the Reddit theme's facts call it public conversation and never 'your own clients' or first-party",
+    /public conversation/.test(pulseFacts) && /not your clients, never a person/.test(pulseFacts) && !/own clients|first-party/.test(pulseFacts), pulseFacts)
+  check("RISING QUESTIONS [control]: a first-party question the tenant's clients ask keeps the first-party line",
+    /own clients keep asking \(first-party, de-identified\)/.test(ownFacts) && !/public conversation/.test(ownFacts), ownFacts)
   const repeat = P.selectNewsletterSections(full.candidates, { now: NOW, recentModules: ["active_listing"] })
   check("frequency: a module that ran last issue is scored down (−0.2) and says so", (repeat.selected.find((s) => s.module === "active_listing")?.score ?? 9) < (listing as { score: number }).score && /ran last issue/.test(repeat.selected.find((s) => s.module === "active_listing")?.why ?? ""))
   const zeroDb = memSupabase({ market_data: [{ id: "z", brokerage_id: "bA", market_area: "X", data_date: day(0), source_type: "rentcast", median_sale_price: 0, sold_listings_30d: null, active_listings: 0, new_listings_30d: 0, avg_days_on_market: 0, months_of_inventory: 0, price_trend_pct_1yr: 0 }], listings: [] })

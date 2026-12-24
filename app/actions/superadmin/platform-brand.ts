@@ -47,7 +47,7 @@ export async function setProductBrandAction(input: Partial<ProductBrand>): Promi
     ? await svc.from("platform_settings").update({ product_brand: next, updated_at: new Date().toISOString() }).eq("id", (row as any).id)
     : await svc.from("platform_settings").insert({ product_brand: next })
   if (write.error) return { ok: false, error: write.error.message }
-  await audit(auth.userId, auth.email, "platform_brand.updated", "singleton", { name: next.name })
+  await audit(auth.userId, auth.email, "platform_brand.updated", "singleton", { name: next.name, legalName: next.legalName })
   revalidatePath("/dashboard/superadmin/growth"); revalidatePath("/get-started")
   return { ok: true, brand: next }
 }

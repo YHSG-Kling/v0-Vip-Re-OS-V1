@@ -6,7 +6,7 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { hasActiveRepresentation, representationConsentCovers, type RepresentationSendPurpose } from "@/lib/kernel/compliance/active-representation"
-import { RESTRICTED_STATES, type ContactData } from "@/lib/kernel/compliance/outbound-predicates"
+import { RESTRICTED_STATES, optOutListStopsChannel, type ContactData } from "@/lib/kernel/compliance/outbound-predicates"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONTRACTS: Explicit normalized data contracts
@@ -32,6 +32,13 @@ export interface EvaluateOutboundInput {
     userId?: string
   }
   overrideValidation?: boolean; /** WAVE 156 (156N): why the message is sent; a `campaign` is never covered by representation alone. */ channelPurpose?: RepresentationSendPurpose
+  /**
+   * WAVE 159 (159E2): the statutory basis of a VERIFIED transactional email (lib/providers/campaign-purpose.ts
+   * classifyEmailPrimaryPurpose). A marketing opt-out does not reach a transactional / relationship message (CAN-SPAM), so for
+   * channel 'email' with this set, RULE 3 (email_opt_out) and RULE 5's email arm (opt_out_channels) do not apply. Nothing else
+   * changes: DNC (RULE 1) and the restricted-state rule (RULE 6) still bind as before.
+   */
+  transactionalEmailBasis?: string | null
 }
 
 export interface ComplianceViolation {
@@ -139,7 +146,8 @@ export async function evaluateOutboundCompliance(
     }
 
     // ─── RULE 3: Email Opt-Out (HARD BLOCK for email) ──────────────────────
-    if (channel === "email" && contact.email_opt_out === true) {
+    const transactionalEmail = channel === "email" && !!input.transactionalEmailBasis
+    if (channel === "email" && contact.email_opt_out === true && !transactionalEmail) {
       violations.push({
         code: "email_opt_out",
         message: "Contact has opted out of email",
@@ -158,7 +166,7 @@ export async function evaluateOutboundCompliance(
 
     // ─── RULE 4b: Direct Mail Opt-Out (HARD BLOCK for direct_mail) ─────────
     // Added 2026-09-01. This gate had NO mail arm, so `direct_mail_opt_out` —
-    // the flag the live mail senders all gate on (lib/providers/dispatch.ts:848,
+    // the flag the live mail senders all gate on (lib/providers/dispatch.ts:862,
     // lib/farm-mail/dispatch-farm-mail.ts:171, the direct-mail reactors) and
     // which lib/kernel/compliance.ts:180 blocks on — was invisible here. Numbered
     // 4b rather than renumbering RULES 5-8: the codes below are referenced by
@@ -173,7 +181,9 @@ export async function evaluateOutboundCompliance(
     }
 
     // ─── RULE 5: Channel-Specific Opt-Out Array ────────────────────────────
-    if (contact.opt_out_channels?.includes(channel)) {
+    // Wave 159 Dec 23 (lane ID): read in THE ONE vocabulary (outbound-predicates.ts optOutListStopsChannel) — a stored `phone`
+    // stops a voicemail too, and `all` stops every channel. TOMBSTONE: the exact `.includes(channel)` that lived here.
+    if (optOutListStopsChannel(contact.opt_out_channels, channel) && !transactionalEmail) {
       violations.push({
         code: "opt_out_channel",
         message: `Contact has opted out of ${channel}`,
@@ -192,8 +202,16 @@ export async function evaluateOutboundCompliance(
       channel === "phone" ||
       channel === "voicemail" ||
       RESTRICTED_STATES.has(contact.state ?? "")
+    // Wave 159 (159E1, G159-14 follow-up, addendum §J): for a text or a call the legacy `tcpa_consent` flag authorizes NOTHING by
+    // itself — the evidence-backed answer (a recorded consent covering this number, or a standing privacy acceptance) does.
+    const phoneChannel = channel === "sms" || channel === "phone" || channel === "voicemail"
     const consentGiven =
-      contact.tcpa_consent === true ||
+      (phoneChannel
+        ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced(supabase as any, {
+            brokerageId: actorContext.brokerageId, contactId: contact.id, channel: channel === "sms" ? "sms" : "voice",
+            promotional: input.channelPurpose === "campaign", phone: contact.phone ?? null,
+          })
+        : contact.tcpa_consent === true) ||
       (needsConsentCheck
         ? representationConsentCovers(input.channelPurpose) && (await hasActiveRepresentation(supabase, contact.id, actorContext.brokerageId))
         : false)

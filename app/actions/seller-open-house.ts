@@ -9,7 +9,7 @@ import { KernelEvent } from "@/lib/kernel/events"
 import { markOpenHouseCompleted } from "@/app/actions/seller-listing/execution-engine"
 import { ingestOpenHouseAttendeeSignalAction } from "@/app/actions/lead-signal-ingest"
 import { interestLevelToSignalScale } from "@/lib/lead-intelligence/interest-level"
-import { requireCallerWithAgent as requireCaller } from "@/lib/auth/require-caller"
+import { requireCallerWithAgent as requireCaller, requireStaffCallerWithAgent } from "@/lib/auth/require-caller"
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 
@@ -237,7 +237,7 @@ export async function inviteFarmContacts(params: {
 
   // THE TENANT IS THE EVENT'S, RESOLVED THROUGH THE RECORD — same rule as the
   // invitation rows above (and the worked rationale at
-  // app/actions/open-house.ts:481-498). A tracking row is filed against
+  // app/actions/open-house.ts:482-499). A tracking row is filed against
   // `event_id`, so it belongs to whichever brokerage owns that open house.
   // `evOwn.event.brokerage_id` is the event row's own value, read by
   // verifyEventOwnership() and already proven equal to auth.brokerageId by its
@@ -611,7 +611,7 @@ export async function createOpenHouseEvent(params: {
   description?: string
   maxAttendees?: number
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const own = await verifyListingOwnership(params.listingId, auth.brokerageId)
@@ -772,7 +772,7 @@ export async function checkInAttendee(params: {
         // An open-house visitor tours a for-sale listing — a buyer-side contact unless they SAID otherwise (ruling 12).
         contact_type: intent ?? "buyer",
         ...(params.situation?.timeline ? { timeline: params.situation.timeline } : {}),
-        preferred_channel: safePhone ? "phone" : "email",
+        // preferred_channel: not written — the check-in asks no channel; a phone on file is not a preference (stated only; Dec 23 review C, P2-3)
         isa_reengage_allowed: false,
         welcomeOrigin: origin,
         consents: c15.grants,

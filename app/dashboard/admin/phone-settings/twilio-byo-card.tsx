@@ -9,10 +9,18 @@
  * the one commercially-promised way off platform-managed telephony could not be
  * reached by the customer it was written for.
  *
+ * THE ONE TWILIO CREDENTIAL FORM (wave 159 round QZ, lane VT). Its row
+ * (platform_credentials 'twilio_byo') is the one the phone path reads — every
+ * call in and out, every inbound text, number purchase and binding, through
+ * resolveTenantTwilioCreds (lib/voice/twilio-tenancy.ts:90). The second form
+ * (the Twilio option on /settings/phone) is deleted; its tombstone is in
+ * app/actions/phone-connect.ts and on PhoneConnectForm (below, in this file).
+ *
  * Two things this card is careful about:
- *  1. The auth token is WRITE-ONLY. `getTwilioByoStatusAction` returns the
- *     Account SID (a public identifier) and a boolean; the token is never sent
- *     back to the browser, so "connected" is shown without echoing a secret.
+ *  1. Nothing secret comes back. `getTwilioByoStatusAction` returns a boolean
+ *     and the LAST FOUR of the Account SID; the token and the full SID are
+ *     never sent to the browser, so "connected" is shown without echoing a
+ *     credential.
  *  2. The tier rule is ENFORCED IN THE ACTION, not here. This card only decides
  *     whether to render, and it renders the action's own refusal text verbatim
  *     if the two ever disagree.
@@ -24,17 +32,18 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { PhoneCall, Loader2, CheckCircle2, AlertTriangle } from "lucide-react"
-import { setTwilioByoCredsAction } from "@/app/actions/voice-tenancy"
+import { setTwilioByoCredsAction, startTelephoneConnectAction, disconnectTelephoneAction, setTelephoneConnectionNumberAction, checkTelephoneRegistrationAction, type TelephoneControlView } from "@/app/actions/voice-tenancy"
 
 export function TwilioByoCard({
   initialConfigured,
-  initialAccountSid,
+  initialSidLast4,
 }: {
   initialConfigured: boolean
-  initialAccountSid: string | null
+  /** The last four of the saved Account SID — never the whole SID. */
+  initialSidLast4: string | null
 }) {
   const [configured, setConfigured] = useState(initialConfigured)
-  const [savedSid, setSavedSid] = useState(initialAccountSid)
+  const [savedLast4, setSavedLast4] = useState(initialSidLast4)
   const [showForm, setShowForm] = useState(!initialConfigured)
   const [accountSid, setAccountSid] = useState("")
   const [authToken, setAuthToken] = useState("")
@@ -58,7 +67,7 @@ export function TwilioByoCard({
         return
       }
       setConfigured(true)
-      setSavedSid(accountSid.trim())
+      setSavedLast4(accountSid.trim().slice(-4))
       setAuthToken("")
       setAccountSid("")
       setShowForm(false)
@@ -67,7 +76,7 @@ export function TwilioByoCard({
   }
 
   return (
-    <Card className="mx-6">
+    <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-sm flex items-center gap-2">
           <PhoneCall className="h-4 w-4" />
@@ -86,11 +95,13 @@ export function TwilioByoCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
-        {configured && savedSid && (
-          <div className="rounded border p-3 flex items-center justify-between">
+        {configured && (
+          <div className="rounded border p-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-medium">Account SID</p>
-              <p className="text-xs text-muted-foreground font-mono">{savedSid}</p>
+              <p className="font-medium">Twilio credentials saved</p>
+              <p className="text-xs text-muted-foreground">
+                {savedLast4 ? <>Account SID ending <span className="font-mono">{savedLast4}</span></> : "Account SID on file"}. The auth token is never shown.
+              </p>
             </div>
             {!showForm && (
               <Button variant="outline" size="sm" onClick={() => { setShowForm(true); setSaved(false) }}>
@@ -163,6 +174,222 @@ export function TwilioByoCard({
             </div>
           </div>
         )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// ═══ THE OTHER TWO PHONE-CONNECTION CARDS, FOLDED HERE (wave 159 · round QZ · lane TW) ══════════════════════════════════
+// TOMBSTONE: app/settings/phone/phone-connect-form.tsx is gone. Its whole body (the header and tombstone below, PLATFORMS,
+// PhoneConnectForm) moved here; the only edits are this lane's — its Twilio line names the Telephone card instead of "set up
+// by a brokerage admin", and its resolver citation follows the line. /settings/phone imports PhoneConnectForm from here. TelephoneConnectCard
+// (Twilio Connect for an agent, a team or the brokerage) was written as app/settings/phone/telephone-connect-card.tsx this round
+// and folded here before it landed. Every card a person uses to connect a phone account is in this ONE module, beside the
+// typed-credential card above; both pages that render them (/settings/phone and Phone & ISA Voice) already loaded it. The fold
+// keeps the app import union inside its 5,300 cap without a raised budget.
+
+import { Badge } from "@/components/ui/badge"
+import { connectPhoneAction, disconnectPhoneAction, type PhonePlatform } from "@/app/actions/phone-connect"
+
+// TELEPHONE — CONNECT YOUR TWILIO ACCOUNT (wave 159 · round QZ · lane TW; owner, Dec 22: "agents and teams MAY connect their own
+// Twilio accounts", through Twilio's official Connect path). ONE card, shown where a person manages their phone: /settings/phone
+// for the agent (and the team lead, for the team), and Phone & ISA Voice → Advanced for the brokerage admin. It extends the
+// existing pages — no new settings page — and every value it shows came through app/actions/voice-tenancy.ts
+// getTelephoneControlsAction: owner, payer, lines, access, texting registration and usage. An account appears only by its LAST
+// FOUR; the card never receives a full AccountSid or any token.
+
+const OUTCOME: Record<string, string> = {
+  connected: "Your Twilio account is connected. Choose the number it sends from below.",
+  declined: "Twilio Connect was cancelled at Twilio. Nothing was connected.",
+  refused: "That Twilio Connect link was not accepted (it expired, was used already, or was started in another session). Nothing was connected.",
+  not_set_up: "Twilio Connect isn't set up yet. Nothing was connected.",
+  not_saved: "Twilio answered, but the connection was not saved. Nothing was connected.",
+}
+const REGISTRATION: Record<string, string> = {
+  approved: "Approved — texts can go out",
+  registered: "Registered — under carrier review; texts wait for approval",
+  pending: "Pending — not filed yet; texts wait for approval",
+  rejected: "Rejected — texts are held until it is fixed and approved",
+}
+
+export function TelephoneConnectCard({
+  views, connectConfigured, notSetUpMessage, outcome,
+}: { views: TelephoneControlView[]; connectConfigured: boolean; notSetUpMessage: string | null; outcome?: string | null }) {
+  const [msg, setMsg] = useState<string | null>(outcome ? OUTCOME[outcome] ?? null : null)
+  const [numbers, setNumbers] = useState<Record<string, string>>({})
+  const [pending, start] = useTransition()
+  const key = (v: TelephoneControlView) => `${v.owner}:${v.teamId ?? ""}`
+  const scope = (v: TelephoneControlView) => ({ scope: v.owner, teamId: v.teamId })
+
+  function connect(v: TelephoneControlView) {
+    setMsg(null)
+    start(async () => {
+      const res = await startTelephoneConnectAction(scope(v))
+      if (res.ok) window.location.assign(res.url)
+      else setMsg(res.error)
+    })
+  }
+  function disconnect(v: TelephoneControlView) {
+    start(async () => {
+      const res = await disconnectTelephoneAction(scope(v))
+      setMsg(res.ok ? "Disconnected. Nothing will be sent on that Twilio account again." : `Not disconnected: ${res.error}`)
+    })
+  }
+  function saveNumber(v: TelephoneControlView) {
+    start(async () => {
+      const res = await setTelephoneConnectionNumberAction({ ...scope(v), e164: numbers[key(v)] ?? "" })
+      setMsg(res.ok ? `Sending number set to ${res.fromNumber}. Texts wait for its registration to be approved.` : `Not changed: ${res.error}`)
+    })
+  }
+  function checkRegistration(v: TelephoneControlView) {
+    start(async () => {
+      const res = await checkTelephoneRegistrationAction(scope(v))
+      setMsg(res.ok ? `Texting registration: ${REGISTRATION[res.registration ?? "pending"] ?? res.registration}.` : `Not checked: ${res.error}`)
+    })
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm">Telephone — your own Twilio account</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-xs text-muted-foreground">
+          Optional. Connect a Twilio account you already have through Twilio Connect: you approve it at Twilio, Twilio bills that
+          account directly, and we never see its password or token. Without one, calls and texts use the brokerage&apos;s line.
+        </p>
+        {!connectConfigured && notSetUpMessage && <div role="status" className="rounded border p-2 text-xs">{notSetUpMessage}</div>}
+        {views.map((v) => (
+          <div key={key(v)} className="space-y-1 rounded border p-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-sm">{v.ownerLabel}</span>
+              {v.connected
+                ? <Badge variant="default">Connected · account ending {v.accountSidLast4}</Badge>
+                : v.revokedAt ? <Badge variant="outline">Disconnected</Badge> : <Badge variant="outline">Not connected</Badge>}
+            </div>
+            <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5">
+              <dt className="text-muted-foreground">Payer</dt><dd>{v.payer}</dd>
+              <dt className="text-muted-foreground">Who can use it</dt><dd>{v.access}</dd>
+              <dt className="text-muted-foreground">Sends from</dt><dd>{v.fromNumber ?? (v.connected ? "No number chosen yet" : v.numbers[0] ?? "The brokerage line")}</dd>
+              {v.numbers.length > 0 && <><dt className="text-muted-foreground">Lines</dt><dd>{v.numbers.join(", ")}</dd></>}
+              <dt className="text-muted-foreground">Texting registration</dt><dd>{v.registration ? REGISTRATION[v.registration] : "Not known yet"}</dd>
+              <dt className="text-muted-foreground">Usage</dt><dd>{v.usage}</dd>
+            </dl>
+            {v.canManage && (
+              <div className="flex flex-wrap items-end gap-2 pt-1">
+                {!v.connected && connectConfigured && <Button size="sm" disabled={pending} onClick={() => connect(v)}>Connect your Twilio account</Button>}
+                {v.connected && v.method === "connect" && (
+                  <>
+                    <div className="space-y-1">
+                      <Label htmlFor={`tc-num-${key(v)}`} className="text-xs">Number in that account to send from</Label>
+                      <Input id={`tc-num-${key(v)}`} placeholder="+15551234567" inputMode="tel" value={numbers[key(v)] ?? ""}
+                        onChange={(e) => setNumbers((m) => ({ ...m, [key(v)]: e.target.value }))} />
+                    </div>
+                    <Button size="sm" variant="outline" disabled={pending} onClick={() => saveNumber(v)}>Use this number</Button>
+                    <Button size="sm" variant="outline" disabled={pending} onClick={() => checkRegistration(v)}>Check registration</Button>
+                    <Button size="sm" variant="outline" disabled={pending} onClick={() => disconnect(v)}>Disconnect</Button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+        {msg && <div role="status" className="text-sm text-muted-foreground">{msg}</div>}
+      </CardContent>
+    </Card>
+  )
+}
+
+// TOMBSTONE (wave 159 round QZ, lane VT): the TWILIO option of this form is DELETED — it was the second Twilio credential
+// form. SURVIVOR: TwilioByoCard (app/dashboard/admin/phone-settings/twilio-byo-card.tsx:37), whose row the phone path reads
+// (lib/voice/twilio-tenancy.ts:90 resolveTenantTwilioCreds — every call, inbound text, number purchase and binding). The full
+// reasoning is on the action's tombstone (app/actions/phone-connect.ts:21). Telnyx and Bandwidth stay: no other form takes them.
+// A Twilio row saved here earlier is still listed below, and can be disconnected, never re-entered.
+const PLATFORMS: Array<{ key: PhonePlatform; label: string; sidLabel: string }> = [
+  { key: "telnyx", label: "Telnyx", sidLabel: "API Key" },
+  { key: "bandwidth", label: "Bandwidth", sidLabel: "Account ID" },
+]
+
+export function PhoneConnectForm({ connected, scope }: { connected: Array<{ platform: string; fromNumber: string | null }>; scope?: "agent" | "brokerage" }) {
+  const [platform, setPlatform] = useState<PhonePlatform>("telnyx")
+  const [sid, setSid] = useState("")
+  const [token, setToken] = useState("")
+  const [from, setFrom] = useState("")
+  const [msg, setMsg] = useState<string | null>(null)
+  const [pending, start] = useTransition()
+
+  const current = PLATFORMS.find((p) => p.key === platform)!
+  const connectedFor = connected.find((c) => c.platform === platform)
+  const olderTwilio = connected.find((c) => c.platform === "twilio")
+
+  function connect() {
+    setMsg(null)
+    start(async () => {
+      const res = await connectPhoneAction({ platform, accountSid: sid, authToken: token, fromNumber: from })
+      setMsg(res.ok ? `Connected ${current.label}. Texts now go out on this line.` : `Not connected: ${res.error}`)
+    })
+  }
+  function disconnect(which: PhonePlatform = platform) {
+    const label = which === "twilio" ? "Twilio" : current.label
+    start(async () => {
+      const res = await disconnectPhoneAction(which)
+      setMsg(res.ok ? `Disconnected ${label}.` : `Not disconnected: ${res.error}`)
+    })
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm flex items-center gap-2">
+          Texts
+          {connectedFor && <Badge variant="default">Connected · {connectedFor.fromNumber ?? current.label}</Badge>}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <p className="text-xs text-muted-foreground">Used for the AI assistant&apos;s texts. Every text still passes the consent and quiet-hours checks.</p>
+        <p className="text-xs text-muted-foreground">
+          {/* Lane TW (owner, Dec 22): agents and teams connect their OWN Twilio account through Twilio Connect on the
+              Telephone card on this page; a brokerage may also type its credentials on the admin card. */}
+          Twilio connects in one place: the Telephone card on this page (Connect your Twilio account)
+          {scope === "brokerage"
+            ? <>, or for the brokerage <a href="/dashboard/admin/phone-settings" className="font-medium underline underline-offset-2">Phone &amp; ISA Voice → Advanced → Bring your own Twilio</a></>
+            : null}
+          .
+        </p>
+        {olderTwilio && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded border p-2 text-xs">
+            <span>An older Twilio connection is saved here{olderTwilio.fromNumber ? ` (texts from ${olderTwilio.fromNumber})` : ""}. It can be disconnected, not changed.</span>
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => disconnect("twilio")}>Disconnect Twilio</Button>
+          </div>
+        )}
+        <div className="space-y-1">
+          <Label htmlFor="pc-provider" className="text-xs">Phone provider</Label>
+          <select
+            id="pc-provider"
+            className="w-full border rounded-md px-2 py-1.5 text-sm bg-background"
+            value={platform}
+            onChange={(e) => setPlatform(e.target.value as PhonePlatform)}
+          >
+            {PLATFORMS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="pc-sid" className="text-xs">{current.label} {current.sidLabel}</Label>
+          <Input id="pc-sid" value={sid} onChange={(e) => setSid(e.target.value)} autoComplete="off" />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="pc-token" className="text-xs">{current.label} auth token</Label>
+          <Input id="pc-token" type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="pc-from" className="text-xs">Number to text from</Label>
+          <Input id="pc-from" placeholder="+15551234567" value={from} onChange={(e) => setFrom(e.target.value)} inputMode="tel" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled={pending} onClick={connect}>{connectedFor ? "Update" : "Connect"}</Button>
+          {connectedFor && <Button size="sm" variant="outline" disabled={pending} onClick={() => disconnect()}>Disconnect</Button>}
+        </div>
+        {msg && <div className="text-sm text-muted-foreground">{msg}</div>}
       </CardContent>
     </Card>
   )

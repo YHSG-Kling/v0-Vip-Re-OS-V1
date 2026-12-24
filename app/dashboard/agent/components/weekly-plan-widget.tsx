@@ -1,5 +1,6 @@
 "use client"
 
+import { plainAiOffLine, AI_PLANNING_OFF_EVENT } from "@/lib/ai/ai-error"
 import { useEffect, useState, useTransition } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -30,10 +31,18 @@ export function WeeklyPlanWidget({ agentId }: Props) {
   const [weekStart, setWeekStart] = useState<Date>(() => startOfWeek(new Date()))
   const [plan, setPlan] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  // WAVE 159 round Z (lane ZP, measured on the running app): a plan the server could not write — a refusal, or a thrown
+  // action when the AI service does not answer — used to fall through to "No plan generated for this week yet" (and a throw
+  // escaped as an unhandled rejection), so "nobody could write it" read as "nothing was asked for". It is said now, in words.
+  const [failed, setFailed] = useState(false)
+  // WAVE 159 (lane FB): the action's typed "AI unavailable" result (it used to throw) — its words, shown under the failure line.
+  const [unavailableReason, setUnavailableReason] = useState<string | null>(null)
   const [, startTransition] = useTransition()
 
   async function load(forceRegenerate = false) {
     setLoading(true)
+    setFailed(false)
+    setUnavailableReason(null)
     try {
       const result = await generateWeeklyPlan({
         agentId,
@@ -44,7 +53,19 @@ export function WeeklyPlanWidget({ agentId }: Props) {
         setPlan((result as any).weeklyPlan ?? null)
       } else {
         setPlan(null)
+        setFailed(true)
+        if ((result as any).aiUnavailable) {
+          setUnavailableReason((result as any).error ?? null)
+          // AI planning off is the brokerage's setting, not a hiccup: tell the page's other plan button (the week preview,
+          // app/dashboard/calendar/components/os/this-week-preview.tsx) so it stops offering "Generate AI Weekly Plan" beside
+          // this sentence (wave 159 round QZ, lane FR-A).
+          const off = plainAiOffLine((result as any).error ?? null)
+          if (off && typeof window !== "undefined") window.dispatchEvent(new CustomEvent(AI_PLANNING_OFF_EVENT, { detail: off }))
+        }
       }
+    } catch {
+      setPlan(null)
+      setFailed(true)
     } finally {
       setLoading(false)
     }
@@ -64,7 +85,7 @@ export function WeeklyPlanWidget({ agentId }: Props) {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center justify-between gap-2">
+        <CardTitle className="text-sm flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <span className="flex items-center gap-2">
             <Calendar className="h-4 w-4 text-primary" />
             Weekly Plan
@@ -79,7 +100,7 @@ export function WeeklyPlanWidget({ agentId }: Props) {
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </Button>
-            <span className="text-xs text-muted-foreground tabular-nums">{weekLabel}</span>
+            <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{weekLabel}</span>
             <Button
               size="icon"
               variant="ghost"
@@ -97,6 +118,21 @@ export function WeeklyPlanWidget({ agentId }: Props) {
           <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
             <Loader2 className="h-4 w-4 animate-spin" />
             Building your week…
+          </div>
+        ) : failed && plainAiOffLine(unavailableReason) ? (
+          // AI planning is OFF — said as what it is, with the step that changes it, and no "Try again" (it is not temporary).
+          <div role="status" className="text-sm text-muted-foreground text-center py-4 space-y-2" data-ai-off="">
+            <p>{plainAiOffLine(unavailableReason)} Nothing was changed.</p>
+          </div>
+        ) : failed ? (
+          <div role="status" className="text-sm text-muted-foreground text-center py-4 space-y-2">
+            <p>This week&apos;s plan could not be written right now. Nothing was changed.</p>
+            {unavailableReason && unavailableReason !== "This week's plan could not be written right now." && (
+              <p className="text-xs" data-ai-off={plainAiOffLine(unavailableReason) ? "" : undefined}>{plainAiOffLine(unavailableReason) ?? unavailableReason}</p>
+            )}
+            <Button size="sm" variant="outline" onClick={() => load()}>
+              Try again
+            </Button>
           </div>
         ) : !plan ? (
           <div className="text-sm text-muted-foreground text-center py-4 space-y-2">

@@ -18,6 +18,7 @@
  * Server-rendered with Organization/RealEstateAgent JSON-LD; indexed by the
  * sitemap + llms.txt so search AND AI search can read the whole storefront.
  */
+import { ASSET_PROMISING_MAGNET_TYPES } from "@/lib/lead-magnets/deliverable-asset"
 import { notFound, permanentRedirect } from "next/navigation"
 import Link from "next/link"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -29,13 +30,23 @@ import { LandingVideo } from "@/app/components/public-site/LandingVideo"
 import { pickSiteHeroVideo } from "@/lib/video/public-video"
 import { tenantLandingPagePath, tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { resolveArchivedSiteSuccessor } from "@/lib/tenant-site/successor"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 300
 
-interface PageProps { params: Promise<{ slug: string }> }
+interface PageProps { params: Promise<{ slug: string }>; searchParams?: Promise<{ office?: string | string[] }> }
 
-async function loadSite(slug: string) {
+/** THE OFFICE PAGE (wave 159 round QZ, lane QC2 — QZ08; owner: "each branch location too"): `/site/<slug>?office=<office_code>`
+ *  is the SAME storefront narrowed to one active office of THIS brokerage — its name in the hero, its agents in the roster
+ *  (lib/kernel/tenant-creation.ts buildPresenceBoard prints this address for each office). An unknown or inactive code is a
+ *  404, never the whole brokerage under an office's name. One code, one office: office_code is the office's own field. */
+function officeCodeFrom(v: string | string[] | undefined): string | null {
+  const c = (Array.isArray(v) ? v[0] : v)?.trim() ?? ""
+  return c && c.length <= 64 ? c : null
+}
+
+async function loadSite(slug: string, officeCode: string | null = null) {
   const svc = createServiceClient()
   const { data: b } = await svc.from("brokerages")
     .select("id, name, slug, logo_url, primary_color, about_text, bio_text, phone, email, website, license_number, license_state, city, state, recruiting_pitch, widget_enabled, status")
@@ -49,6 +60,14 @@ async function loadSite(slug: string) {
     const successor = await resolveArchivedSiteSuccessor(svc, (b as { id: string }).id)
     return { archived: true as const, successorSlug: successor.ok ? successor.successor.slug : null }
   }
+  let office: { id: string; name: string; code: string } | null = null
+  if (officeCode) {
+    const { data: o, error: oErr } = await svc.from("locations").select("id, name, office_code, status")
+      .eq("brokerage_id", (b as { id: string }).id).eq("office_code", officeCode).maybeSingle()
+    if (oErr) console.warn("[site] office not read — the office page is not served:", oErr.message)
+    if (oErr || !o || ((o as { status?: string | null }).status ?? "active") !== "active") return { officeMissing: true as const }
+    office = { id: (o as { id: string }).id, name: (o as { name: string | null }).name || "Our office", code: officeCode }
+  }
   const { data: identity } = await svc.from("ai_identity_profiles")
     .select("assistant_name").eq("scope_id", b.id).eq("scope_type", "brokerage").maybeSingle()
   const todayIso = new Date().toISOString().slice(0, 10)
@@ -57,9 +76,10 @@ async function loadSite(slug: string) {
       .select("id, mls_number, address, city, state, list_price, bedrooms, bathrooms, sqft, primary_photo_url")
       .eq("brokerage_id", b.id).eq("status", "active").is("deleted_at", null)
       .order("updated_at", { ascending: false }).limit(6),
-    svc.from("agents")
-      .select("public_slug, photo_url, user_id, users(first_name, last_name)")
-      .eq("brokerage_id", b.id).not("public_slug", "is", null).limit(12),
+    (office
+      ? svc.from("agents").select("public_slug, photo_url, user_id, users(first_name, last_name)").eq("brokerage_id", b.id).eq("location_id", office.id)
+      : svc.from("agents").select("public_slug, photo_url, user_id, users(first_name, last_name)").eq("brokerage_id", b.id))
+      .not("public_slug", "is", null).limit(12),
     svc.from("blog_posts")
       .select("slug, title, excerpt, published_at")
       .eq("brokerage_id", b.id).eq("publish_status", "published").not("slug", "is", null)
@@ -68,12 +88,12 @@ async function loadSite(slug: string) {
     svc.from("lead_capture_forms")
       .select("slug, name, magnet_type")
       .eq("brokerage_id", (b as any).id).eq("is_active", true)
-      .order("submission_count", { ascending: false }).limit(4),
+      .order("submission_count", { ascending: false }).limit(50),
     // C12 (wave 147, lane 147F — ruling 8): the UPCOMING OPEN HOUSES block had no status and no archive filter, so a
     // withdrawn or ARCHIVED listing with a future open-house date was advertised on the public site. Now the shared public
     // predicate + the archive filter, like every public reader.
     svc.from("listings")
-      .select("slug, address, city, list_price, open_house_event_date, primary_photo_url")
+      .select("id, address, city, list_price, open_house_event_date, primary_photo_url")
       .eq("brokerage_id", (b as any).id)
       .in("status", publiclyVisibleListingStatuses())
       .is("deleted_at", null)
@@ -91,6 +111,11 @@ async function loadSite(slug: string) {
   ])
   if (eventsError) console.warn("[site] upcoming events not read — the block is hidden:", eventsError.message)
   const magnetRows = (magnets ?? []) as any[]
+  // "Free guides" lists guide / report downloads only (wave 159 round QZ, lane SC3b): every active capture form was
+  // listed, the contact form among them. The types are the asset-promising ones (lib/lead-magnets/deliverable-asset.ts)
+  // less the valuation, which has its own block above the list. A generic_form is a contact form, not a guide.
+  const guideTypes: readonly string[] = ASSET_PROMISING_MAGNET_TYPES.filter((t) => t !== "home_valuation")
+  const guides = magnetRows.filter((m) => guideTypes.includes(m.magnet_type)).slice(0, 4)
   const valuationMagnet = magnetRows.find((m) => String(m.magnet_type ?? "").toLowerCase().includes("valuation") || String(m.magnet_type ?? "").toLowerCase().includes("home_value")) ?? null
   // D-ID Express v4 live agent AS AN OPTION on the public website (owner
   // ruling, wave 58) — resolves an active, tenant-configured embed rather
@@ -102,32 +127,33 @@ async function loadSite(slug: string) {
   // rail's own published rows, re-classified so a client video never reaches the storefront).
   // Null = no slot rendered: a tenant with no approved public reel gets no empty box.
   const heroVideo = await pickSiteHeroVideo(svc, b.id).catch(() => null)
-  return { b, assistantName: (identity as any)?.assistant_name ?? null, listings: listings ?? [], agents: agents ?? [], posts: posts ?? [], magnets: magnetRows, openHouses: openHouses ?? [], events: (eventsError ? [] : events ?? []) as Array<{ id: string; title: string | null; event_type: string | null; event_date: string | null; start_time: string | null; property_address: string | null }>, valuationMagnet, livePublicId: liveEmbed?.publicId ?? null, heroVideo }
+  return { b, office, assistantName: (identity as any)?.assistant_name ?? null, listings: listings ?? [], agents: agents ?? [], posts: posts ?? [], guides, openHouses: openHouses ?? [], events: (eventsError ? [] : events ?? []) as Array<{ id: string; title: string | null; event_type: string | null; event_date: string | null; start_time: string | null; property_address: string | null }>, valuationMagnet, livePublicId: liveEmbed?.publicId ?? null, heroVideo }
 }
 
-export async function generateMetadata({ params }: PageProps) {
+export async function generateMetadata({ params, searchParams }: PageProps) {
   const { slug } = await params
-  const data = await loadSite(slug)
-  if (!data || "archived" in data) return { title: "Real Estate", robots: { index: false, follow: false } }
+  const data = await loadSite(slug, officeCodeFrom((await searchParams)?.office))
+  // The tenant's own tab (wave 159 round QZ, lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): never the platform's.
+  if (!data || "archived" in data || "officeMissing" in data) return { ...tenantPageMetadata(null, null), robots: { index: false, follow: false } }
   const desc = (data.b.about_text ?? data.b.bio_text ?? `${data.b.name} — real estate.`).slice(0, 160)
   return {
-    title: data.b.name,
-    description: desc,
+    ...tenantPageMetadata(data.office?.name ?? null, data.b.name, desc),
     openGraph: { title: data.b.name, description: desc, type: "website" },
   }
 }
 
 const money = (n: number | null) => (n ? `$${Number(n).toLocaleString("en-US")}` : "")
 
-export default async function TenantSitePage({ params }: PageProps) {
+export default async function TenantSitePage({ params, searchParams }: PageProps) {
   const { slug } = await params
-  const data = await loadSite(slug)
+  const data = await loadSite(slug, officeCodeFrom((await searchParams)?.office))
   if (!data) notFound()
   if ("archived" in data) {
     if (data.successorSlug) permanentRedirect(tenantWebsitePath(data.successorSlug))
     notFound()
   }
-  const { b, assistantName, listings, agents, posts, magnets, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
+  if ("officeMissing" in data) notFound()
+  const { b, office, assistantName, listings, agents, posts, guides, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
   const primary = /^#[0-9a-fA-F]{6}$/.test(b.primary_color ?? "") ? (b.primary_color as string) : "#0F172A"
   const base = siteUrl()
   const pageUrl = `${base}/site/${b.slug}`
@@ -155,6 +181,7 @@ export default async function TenantSitePage({ params }: PageProps) {
             <img src={b.logo_url} alt={b.name} className="h-14 mb-8 object-contain" />
           )}
           <h1 className="text-4xl md:text-6xl font-black tracking-tight text-balance">{b.name}</h1>
+          {office && <p className="mt-3 text-xl md:text-2xl font-semibold text-white/90">{office.name}</p>}
           {(b.about_text ?? b.bio_text) && (
             <p className="mt-6 max-w-2xl text-lg text-white/85 leading-relaxed">{(b.about_text ?? b.bio_text ?? "").slice(0, 300)}</p>
           )}
@@ -200,7 +227,7 @@ export default async function TenantSitePage({ params }: PageProps) {
           <h2 className="text-2xl font-bold mb-8">Featured listings</h2>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {listings.map((l: any) => (
-              <Link key={l.id} href={`/listing/${l.mls_number ?? l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow">
+              <Link key={l.id} href={`/listings/${l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow">
                 <div className="aspect-[4/3] bg-muted overflow-hidden">
                   {l.primary_photo_url && (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -227,7 +254,7 @@ export default async function TenantSitePage({ params }: PageProps) {
           <h2 className="text-2xl font-bold mb-8">Upcoming open houses</h2>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {openHouses.map((o: any) => (
-              <a key={o.slug ?? o.address} href={o.slug ? `/listing/${o.slug}` : "#"} className="rounded-lg border p-5 hover:bg-muted/40">
+              <a key={o.id} href={`/listings/${o.id}`} className="rounded-lg border p-5 hover:bg-muted/40">
                 <p className="text-sm font-semibold">{o.address}{o.city ? `, ${o.city}` : ""}</p>
                 <p className="mt-1 text-sm text-muted-foreground">
                   {o.open_house_event_date ? new Date(o.open_house_event_date).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }) : ""}
@@ -261,25 +288,29 @@ export default async function TenantSitePage({ params }: PageProps) {
       )}
 
       {/* HOME EVALUATION + FREE GUIDES (owner rule) — the site's lead engines */}
-      {(valuationMagnet || magnets.length > 0) && (
+      {(valuationMagnet || guides.length > 0) && (
         <section className="bg-muted/40">
           <div className="container mx-auto px-6 py-16">
             <div className="grid gap-10 lg:grid-cols-2">
+              {/* Only with a valuation form to open (wave 159 round QZ, lane SC3): the button fell back to whatever form
+                  was first (or to "#contact", which this page does not have), so "Get my home evaluation" opened another form. */}
+              {valuationMagnet && (
               <div>
                 <h2 className="text-2xl font-bold">What's your home worth?</h2>
                 <p className="mt-2 text-muted-foreground">A real answer for your exact address — not a generic estimate.</p>
                 <a
-                  href={valuationMagnet ? tenantLandingPagePath(b.slug, valuationMagnet.slug) : (magnets[0] ? tenantLandingPagePath(b.slug, magnets[0].slug) : "#contact")}
+                  href={tenantLandingPagePath(b.slug, valuationMagnet.slug)}
                   className="mt-4 inline-flex rounded-md bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground"
                 >
                   Get my home evaluation
                 </a>
               </div>
-              {magnets.length > 0 && (
+              )}
+              {guides.length > 0 && (
                 <div>
-                  <h3 className="text-lg font-semibold">Free guides</h3>
+                  <h2 className="text-lg font-semibold">Free guides</h2>
                   <ul className="mt-3 space-y-2">
-                    {magnets.map((m: any) => (
+                    {guides.map((m: any) => (
                       <li key={m.slug}>
                         <a href={tenantLandingPagePath(b.slug, m.slug)} className="text-sm text-primary hover:underline">{m.name} →</a>
                       </li>
@@ -296,7 +327,7 @@ export default async function TenantSitePage({ params }: PageProps) {
       {agents.length > 0 && (
         <section className="bg-muted/40">
           <div className="container mx-auto px-6 py-16">
-            <h2 className="text-2xl font-bold mb-8">Our agents</h2>
+            <h2 className="text-2xl font-bold mb-8">{office ? `Our agents at ${office.name}` : "Our agents"}</h2>
             <div className="grid gap-6 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
               {agents.map((a: any) => {
                 const u = Array.isArray(a.users) ? a.users[0] : a.users

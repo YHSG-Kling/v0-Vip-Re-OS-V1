@@ -268,7 +268,7 @@ export async function enrolVendorInPackageAction(params: {
     .eq("brokerage_id", ctx.brokerageId)
     .maybeSingle()
   if (planError) return { ok: false, error: `Could not read that package: ${planError.message}` }
-  if (!plan) return { ok: false, error: "That package was not found on your catalogue." }
+  if (!plan) return { ok: false, error: "That package was not found on your catalog." }
   if (plan.status !== "active") {
     return { ok: false, error: "That package is archived and closed to new enrolments — restore it first." }
   }

@@ -19,6 +19,8 @@ import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { CheckCircle, AlertTriangle, Mail, Loader2 } from "lucide-react"
 import { isMailUnsubTokenShaped, formatMailUnsubTokenForPrint } from "@/lib/direct-mail/unsubscribe-token"
+// WAVE 159 (159I, owner OC-27): the software company is VIPAgents.ai — its ONE spelling is the consent kernel's, never a retired one.
+import { PLATFORM_CONTROLLER_NAME } from "@/lib/kernel/compliance/consent-component"
 
 type Stage = "checking" | "confirm" | "processing" | "done" | "error" | "invalid"
 
@@ -50,7 +52,7 @@ export function MailUnsubscribeClient({ token }: { token: string }) {
         const data = await res.json()
         setFirstName(typeof data.firstName === "string" ? data.firstName : null)
         // An already-used code goes straight to the confirmed state rather than
-        // asking a second time for a decision already made and honoured.
+        // asking a second time for a decision already made and honored.
         setStage(data.alreadyUnsubscribed ? "done" : "confirm")
       } catch {
         if (!cancelled) {
@@ -91,7 +93,7 @@ export function MailUnsubscribeClient({ token }: { token: string }) {
     return (
       <PageShell>
         <AlertTriangle className="h-12 w-12 text-amber-600 mx-auto mb-4" />
-        <h1 className="text-xl font-semibold text-foreground mb-2">We didn&apos;t recognise that code</h1>
+        <h1 className="text-xl font-semibold text-foreground mb-2">We didn&apos;t recognize that code</h1>
         <p className="text-muted-foreground text-sm max-w-sm leading-relaxed">
           Please check the code printed on the mail piece and enter it exactly. It is 14 characters long and is not
           case-sensitive.
@@ -179,7 +181,7 @@ function PageShell({ children }: { children: React.ReactNode }) {
     <main className="min-h-screen flex flex-col items-center justify-center px-4 py-12 bg-background">
       <div className="w-full max-w-md flex flex-col items-center text-center gap-2">{children}</div>
       <p className="mt-12 text-xs text-muted-foreground">
-        Equal Housing Opportunity &mdash; Powered by VIP Agents AI
+        Equal Housing Opportunity &mdash; Powered by {PLATFORM_CONTROLLER_NAME}
       </p>
     </main>
   )

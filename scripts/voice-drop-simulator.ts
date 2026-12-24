@@ -129,7 +129,8 @@ console.log("\n── SOURCE: the AMD voice-drop is wired at the ONE outbound do
   check("OUTBOUND ANSWER: recorded in voice_calls — ai_notes gains the rendered clip's URL, no new column/migration needed",
     outboundRoute.includes("voicemail_audio_url") && outboundRoute.includes('from("voice_calls")'))
   check("OUTBOUND ANSWER: the human leg reuses the SAME transport-switch vocabulary as inbound (relayConfigured / conversationRelayTtsAttrs / twimlConnectRelay), <Gather><Say> the fallback when unconfigured",
-    outboundRoute.includes("relayConfigured") && outboundRoute.includes("conversationRelayTtsAttrs") && outboundRoute.includes("twimlConnectRelay") && outboundRoute.includes("twimlGatherTurn"))
+    // Wave 158 (158G): conversationRelayTtsAttrs is now reached through the consent gate gatedPhoneVoiceAttrs (§9 #3).
+    outboundRoute.includes("relayConfigured") && outboundRoute.includes("gatedPhoneVoiceAttrs") && outboundRoute.includes("twimlConnectRelay") && outboundRoute.includes("twimlGatherTurn"))
   check("NEVER A SECOND DIAL DOOR: this is the ONE outbound-answer route — call-executor, the AI-ISA engage/initiate-engagement paths and the initiate-call action all place through placeOutboundAiCall, which is what answers here",
     src("lib/voice-engine/call-executor.ts").includes("placeOutboundAiCall")
     && src("app/actions/ai-isa/engage-contact.ts").includes("placeOutboundAiCall")

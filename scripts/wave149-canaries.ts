@@ -190,21 +190,32 @@ group("149A", "every persona is an audience basis; ad wording and Meta's housing
     },
   },
   {
-    id: "149A·R3", label: "contact_type is buyer | seller | both + the relationship classes — never lead / prospect; m935's CHECK says the same; every intent spelling reads onto the three",
+    id: "149A·R3", label: "contact_type is buyer | seller | both + the relationship classes — never lead / prospect; the newest CHECK migration says the same (m935 admitted it); every intent spelling reads onto the three",
     run: async () => {
       const T = await import("../lib/contact-types")
-      const sql = raw("supabase/migrations/m935-contact-intent-is-buyer-seller-both.sql").split("\n").map((l) => l.replace(/--.*$/, "")).join("\n")
+      const sqlOf = (file: string) => raw(`supabase/migrations/${file}`).split("\n").map((l) => l.replace(/--.*$/, "")).join("\n")
+      const sql = sqlOf("m935-contact-intent-is-buyer-seller-both.sql")
       const checkList = (/CHECK \(contact_type = ANY \(ARRAY\[([\s\S]*?)\]/.exec(sql)?.[1]?.match(/'([a-z_]+)'/g) ?? []).map((s) => s.slice(1, -1))
+      // REWRITTEN (wave 159, lane CT — CLAUDE.md §2, a WAYPOINT pin): the positive half compared m935's ARRAY to the code
+      // EXACTLY, true only while m935 was the newest rewrite of contacts_contact_type_check. m1361 (APPLIED 2026-12-16)
+      // narrowed the CHECK to the owner's four, so exact equality moves to the NEWEST migration that writes the CHECK
+      // (ARRAY[…] or IN (…)); m935 is held to what it ruled — it admitted every value the code still holds, never lead/prospect.
+      const migNum = (n: string) => Number(/^m(\d+)/.exec(n)?.[1] ?? -1)
+      const newest = readdirSync(join(ROOT, "supabase/migrations")).filter((n) => /^m\d+.*\.sql$/.test(n) && /ADD CONSTRAINT\s+contacts_contact_type_check/.test(sqlOf(n)))
+        .sort((x, y) => migNum(x) - migNum(y)).pop() ?? ""
+      const newestList = newest ? [...(/ADD CONSTRAINT\s+contacts_contact_type_check([\s\S]*?);/.exec(sqlOf(newest))?.[1] ?? "").matchAll(/'([a-z_]+)'/g)].map((m) => m[1]) : []
       const union = [...T.CONTACT_INTENTS, ...T.RELATIONSHIP_CONTACT_TYPES].sort()
       const { CHECK_VOCABULARIES } = await import("./check-vocabularies")
       const cached = ((CHECK_VOCABULARIES as any).contacts?.contact_type ?? []) as string[]
       return {
-        positive: JSON.stringify([...T.CONTACT_TYPES].sort()) === JSON.stringify(union) && JSON.stringify([...checkList].sort()) === JSON.stringify(union)
+        positive: JSON.stringify([...T.CONTACT_TYPES].sort()) === JSON.stringify(union) && JSON.stringify([...newestList].sort()) === JSON.stringify(union)
+          && union.every((t) => checkList.includes(t))
           && JSON.stringify([...T.CONTACT_INTENTS]) === JSON.stringify(["buyer", "seller", "both"]) && T.normalizeContactIntent("Buying and selling") === "both" && T.normalizeContactIntent("selling") === "seller",
         negative: !(T.CONTACT_TYPES as readonly string[]).includes("lead") && !(T.CONTACT_TYPES as readonly string[]).includes("prospect") && !checkList.includes("prospect")
+          && !newestList.includes("lead") && !newestList.includes("prospect")
           && T.normalizeContactIntent("prospect") === null && T.normalizeContactIntent("lead") === null && T.contactIntentOf("sphere") === null && T.canonicalContactType("prospect") === null,
-        detail: JSON.stringify({ types: T.CONTACT_TYPES, checkList }),
-        note: `m935 CHECK ${checkList.length} values = code; generated cache check-vocabularies.ts contacts.contact_type still lists ${cached.filter((c) => c === "lead" || c === "prospect").join("+") || "neither lead nor prospect"} (regeneration is the integrator's — not asserted here)`,
+        detail: JSON.stringify({ types: T.CONTACT_TYPES, newest, newestList, m935: checkList }),
+        note: `newest CHECK (${newest}) ${newestList.length} values = code; m935 admitted ${checkList.length} ⊇ code; generated cache check-vocabularies.ts contacts.contact_type lists ${cached.filter((c) => c === "lead" || c === "prospect").join("+") || "neither lead nor prospect"} (cache equality is test:contact-vocabulary's)`,
       }
     },
   },

@@ -647,10 +647,15 @@ export async function runFlowIntegrity(svc: Svc, brokerageId: string, now: Date 
     }
   }
 
-  const { data: owners } = (escalated.length || probationHealed.size)
-    ? await svc.from("users").select("id").eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(3)
-    : { data: [] as any[] }
-  const ownerRows = ((owners ?? []) as Array<{ id: string }>)
+  // WAVE 159 (lane 159A4, §7.2): a tenant's flow health is tenant-level — the whole finance roster through the one record
+  // scope with no record (lib/kernel/org-recipients.ts scopeOrgRecipients): every admin of a single-office tenant, the
+  // tenant-wide seats of a multi-office one (else its owner seat), ordered, cut to three after the scope.
+  const { data: owners, error: ownersErr } = (escalated.length || probationHealed.size)
+    ? await svc.from("users").select("id, user_type, location_id, created_at").eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(500)
+    : { data: [] as any[], error: null }
+  if (ownersErr) console.error(`[flow-integrity] owner roster unreadable for ${brokerageId} — nobody told: ${ownersErr.message}`)
+  const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
+  const ownerRows = (await scopeOrgRecipients(svc as never, brokerageId, ownersErr ? [] : (owners ?? []) as Array<{ id: string }>, { limit: 3 })).map((id) => ({ id }))
 
   // PROBATION REPORTS: the fix already ran; the broker hears about it until
   // the action earns silence. One report per flow per day (never a spam rail).

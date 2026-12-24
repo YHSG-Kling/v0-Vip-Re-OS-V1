@@ -224,6 +224,7 @@ export async function approveMarketingAssetAction(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const auth = await requireAdmin()
   if (!auth.ok) return auth
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
 
   const svc = createServiceClient()
   const table = MARKETING_TABLE_BY_KIND[kind]

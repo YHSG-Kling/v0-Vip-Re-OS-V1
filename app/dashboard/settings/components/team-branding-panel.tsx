@@ -427,7 +427,7 @@ export function TeamBrandingPanel() {
           </CardTitle>
           <CardDescription>
             {noTeamsYet
-              ? "Your brokerage has no teams yet. Create a team first, and its own logo, colours, split and email signature can be set here."
+              ? "Your brokerage has no teams yet. Create a team first, and its own logo, colors, split and email signature can be set here."
               : "You don't lead a team, so there is nothing to set here. A team's brand, split and signature are set by that team's lead — the person recorded as the team's lead — or by a broker or admin at your brokerage. Your pieces use the brokerage's brand."}
           </CardDescription>
         </CardHeader>
@@ -484,10 +484,10 @@ export function TeamBrandingPanel() {
             Team Brand
           </CardTitle>
           <CardDescription>
-            Your team may carry a different logo and colours from the brokerage. Anything you set here
+            Your team may carry a different logo and colors from the brokerage. Anything you set here
             replaces the brokerage&apos;s on your team&apos;s postcards, emails, videos and public team page.
             <strong> Anything you leave blank is inherited</strong>, field by field — so you can take the
-            brokerage&apos;s logo and still use your own colours.
+            brokerage&apos;s logo and still use your own colors.
           </CardDescription>
         </CardHeader>
 
@@ -521,7 +521,7 @@ export function TeamBrandingPanel() {
                   </Badge>
                 </span>
                 <span className="flex items-center gap-1.5">
-                  Colours: <Swatch color={cascade.effective.primaryColor} />
+                  Colors: <Swatch color={cascade.effective.primaryColor} />
                   <Swatch color={cascade.effective.accentColor} />
                   <Badge variant="outline" className="text-[10px]">
                     from {SOURCE_LABEL[cascade.effective.colorSource] ?? cascade.effective.colorSource}
@@ -562,7 +562,7 @@ export function TeamBrandingPanel() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="team-primary-color">Primary colour</Label>
+              <Label htmlFor="team-primary-color">Primary color</Label>
               <div className="flex items-center gap-2">
                 <Input
                   id="team-primary-color"
@@ -577,7 +577,7 @@ export function TeamBrandingPanel() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="team-accent-color">Accent colour</Label>
+              <Label htmlFor="team-accent-color">Accent color</Label>
               <div className="flex items-center gap-2">
                 <Input
                   id="team-accent-color"
@@ -924,7 +924,7 @@ export function TeamBrandingPanel() {
             <p className="text-xs text-muted-foreground">
               Pasted rich signatures with inline <code className="text-[11px]">style</code> or table layout
               are <strong>refused, not silently stripped</strong>, and you will be told which tag caused it.
-              Mail clients rewrite inline styling anyway — set your team&apos;s colours in Team Brand above.
+              Mail clients rewrite inline styling anyway — set your team&apos;s colors in Team Brand above.
             </p>
             <p className="text-xs text-muted-foreground">Clearing this box removes the team signature.</p>
           </div>

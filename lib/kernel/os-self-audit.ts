@@ -58,9 +58,14 @@ export async function runOsSelfAudit(svc: Svc, now: Date = new Date()): Promise<
   const notifyOnce = async (brokerageId: string, tag: string, title: string, body: string, extraUserId?: string | null) => {
     const { data: dup } = await svc.from("notifications").select("id").ilike("body", `%${tag}%`).limit(1).maybeSingle()
     if (dup) { r.skipped += 1; return false }
-    const { data: brokers } = await svc.from("users").select("id")
-      .eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(3)
-    const recipients = new Set(((brokers ?? []) as any[]).map((u) => u.id))
+    // WAVE 159 (lane 159A4, §7.2): the brokers of the breach's own agent's office (when the breach names one) and the
+    // tenant-wide seats — the whole finance roster through the one record scope (lib/kernel/org-recipients.ts
+    // scopeOrgRecipients), ordered, cut to three after it; a refused roster read is logged and tells nobody else.
+    const { data: brokers, error: brokersErr } = await svc.from("users").select("id, user_type, location_id, created_at")
+      .eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(500)
+    if (brokersErr) console.error(`[os-self-audit] broker roster unreadable for ${brokerageId}: ${brokersErr.message}`)
+    const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
+    const recipients = new Set(await scopeOrgRecipients(svc as never, brokerageId, brokersErr ? [] : (brokers ?? []) as Array<{ id: string }>, { record: extraUserId ? { userId: extraUserId } : null, limit: 3 }))
     if (extraUserId) recipients.add(extraUserId)
     if (recipients.size === 0) { r.skipped += 1; return false }
     for (const uid of recipients) {

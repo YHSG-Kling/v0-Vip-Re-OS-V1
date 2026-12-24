@@ -17,7 +17,7 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveActingContext, resolveWriteContextForTenant } from "@/lib/platform/acting-context"
 import { provisionNumber, searchAvailableNumbers, suggestLocalNumbers, attachOwnedNumber } from "@/lib/voice/number-provisioning"
-import { readTenantNumberProvisioning } from "@/lib/billing/phone-plan-resolve"
+import { readTenantNumberProvisioning, readTelephoneSpend, parseTelephoneSpendCap, TELEPHONE_SPEND_CAP_KEY } from "@/lib/billing/phone-plan-resolve"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 
 // ─── Brokerage-level settings ────────────────────────────────────────────────
@@ -43,6 +43,76 @@ export async function getBrokeragePhoneSettings(): Promise<BrokeragePhoneSetting
     autoProvisionPhoneNumbers: data?.auto_provision_phone_numbers ?? false,
     defaultIsaVoiceId: data?.default_isa_voice_id ?? null,
     twilioSubaccountSid: data?.twilio_subaccount_sid ?? null,
+  }
+}
+
+// ─── The ISA phone voice's REAL consent state (wave 158, lane 158G — Wave 157 §9 #3) ───────────────────────────────────
+// The phone-settings page had no consent box: a cloned ISA voice showed as "selected" with nothing saying whether it may
+// speak on a call. This reads the SAME rule the call routes run (lib/did/speech-route.ts gateClonedVoice, use
+// `ai_isa_phone`) and the SAME record the Twin Studio card shows (lib/did/voice-consent.ts readVoiceConsentRecords — one
+// scope rule, consentRowInScope, Wave 157 §9 #15), with the tenant from the SESSION. It also hands the page the consent
+// wording and the provider's requirement as plain data, so the client component imports no server-only module (157P).
+
+export interface IsaVoiceConsentStatus {
+  voiceId: string | null
+  /** "stock" — a standard voice (needs no consent); "clone" — a cloned voice; "none" — nothing selected. */
+  voiceKind: "none" | "stock" | "clone"
+  /** The recorded consent for a clone (or "unknown" when it could not be read — never shown as consented). */
+  consentState: "live" | "revoked" | "missing" | "expired" | "unknown" | "not_needed"
+  /** The gate's answer for a CALL: may this voice speak on the phone? */
+  speaksOnCalls: boolean
+  /** When it may not: the gate's own reason, and the voice that answers instead. */
+  refusalMessage: string | null
+  neutralVoiceLabel: string | null
+  allowedUses: string[]
+  /** Labels for every separately grantable use, for the consent box (key → label). */
+  useLabels: Record<string, string>
+  wording: { version: string; attestation: string; approval: string }
+  /** What the provider of the path this page clones on requires — its verbatim words where they are verified, else why it is held. */
+  provider: { provider: string; product: string; kind: string; url: string; statement: string | null; usable: boolean; heldReason: string | null }
+}
+
+export async function getIsaVoiceConsentStatus(): Promise<{ ok: true; status: IsaVoiceConsentStatus } | { ok: false; error: string }> {
+  const ctx = await resolveActingContext()
+  if (!ctx.ok || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
+  const svc = createServiceClient()
+  const { data: b, error: bErr } = await svc.from("brokerages").select("default_isa_voice_id").eq("id", ctx.brokerageId).maybeSingle()
+  if (bErr) return { ok: false, error: `The brokerage's ISA voice could not be read (${bErr.message}).` }
+  const voiceId = ((b as { default_isa_voice_id?: string | null } | null)?.default_isa_voice_id ?? "").trim() || null
+  const { VOICE_CONSENT_WORDING, CLONED_VOICE_USE_LABELS, providerRequirementFor, providerStatementFor } = await import("@/lib/did/contract")
+  const { gateClonedVoice, liveAgentSpeaksThroughOurKey } = await import("@/lib/did/speech-route")
+  const { readVoiceConsentRecords } = await import("@/lib/did/voice-consent")
+  const req = providerRequirementFor("elevenlabs", "ivc") // the path this page's "Record a custom voice" button uses (/v1/voices/add)
+  const base: Omit<IsaVoiceConsentStatus, "voiceKind" | "consentState" | "speaksOnCalls" | "refusalMessage" | "neutralVoiceLabel" | "allowedUses"> = {
+    voiceId,
+    useLabels: { ...CLONED_VOICE_USE_LABELS },
+    wording: { version: VOICE_CONSENT_WORDING.version, attestation: VOICE_CONSENT_WORDING.attestation, approval: VOICE_CONSENT_WORDING.approval },
+    provider: {
+      provider: "ElevenLabs", product: "Instant Voice Clone", kind: req?.kind ?? "unknown", url: req?.url ?? "",
+      statement: req ? providerStatementFor(req, "english") : null, usable: !!req?.usableInPlatform, heldReason: req?.heldReason ?? null,
+    },
+  }
+  if (!voiceId) return { ok: true, status: { ...base, voiceKind: "none", consentState: "not_needed", speaksOnCalls: true, refusalMessage: null, neutralVoiceLabel: null, allowedUses: [] } }
+  const gate = await gateClonedVoice(svc, { voiceId, tenantId: ctx.brokerageId, use: "ai_isa_phone", direct: true })
+  if (!liveAgentSpeaksThroughOurKey(voiceId)) { // a premade (standard) voice — nobody's clone
+    return { ok: true, status: { ...base, voiceKind: "stock", consentState: "not_needed", speaksOnCalls: true, refusalMessage: null, neutralVoiceLabel: null, allowedUses: [] } }
+  }
+  if (gate.allowed && gate.kind === "stock") {
+    return { ok: true, status: { ...base, voiceKind: "stock", consentState: "not_needed", speaksOnCalls: true, refusalMessage: null, neutralVoiceLabel: null, allowedUses: [] } }
+  }
+  const records = await readVoiceConsentRecords(svc, { brokerageId: ctx.brokerageId, voiceIds: [voiceId], viewerUserId: ctx.userId, viewerAgentId: ctx.agentId })
+  const rec = records?.get(voiceId) ?? null
+  return {
+    ok: true,
+    status: {
+      ...base,
+      voiceKind: "clone",
+      consentState: !records ? "unknown" : rec ? rec.state : "missing",
+      speaksOnCalls: gate.allowed,
+      refusalMessage: gate.allowed ? null : gate.tenantMessage,
+      neutralVoiceLabel: gate.allowed ? null : gate.neutralVoiceLabel,
+      allowedUses: rec?.allowedUses ? [...rec.allowedUses] : [],
+    },
   }
 }
 
@@ -166,6 +236,8 @@ export async function autoProvisionAgentPhone(params: {
     // Tenant purchase → enforce the plan's phone bundle (metered overage past
     // the included count; blocked only at the runaway hard cap).
     enforceTenantAllowance: true,
+    // The person who pressed it, on the purchase's ledger receipt (fix lane FP3 — the reservation).
+    actorUserId: ctx.actorUserId,
   })
   if (!result.ok) return { success: false, error: result.error }
   return {
@@ -258,6 +330,13 @@ export async function manuallyAddAgentPhone(params: {
   if (agent.brokerage_id !== ctx.brokerageId) {
     return { success: false, error: "Agent belongs to a different brokerage" }
   }
+  // WAVE 159 (lane 159A4, reach audit): the finance roster is a list of user types, not a reach — an office-1 broker cut over an
+  // office-2 agent's line. A broker adds a number only for an agent their reach covers (the ONE rule; the agent for themselves).
+  if (isBroker && ctx.agentId !== params.agentId) {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: params.agentId }, "agent's phone line")
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
 
   // Wave 83D — the two guards (global collision, ownership proof on the SDK),
   // the row, the webhook bind, the phone_number_events line and the automatic
@@ -306,6 +385,10 @@ export interface PhoneAllowanceStatus {
   capReason?: string
   /** True when `canAddNumber` is false because of price_not_configured, not the cap. */
   priceNotConfigured?: boolean
+  /** Wave 159 QZ (lane QC2): the monthly telephone spending cap the finance seat recorded (cents; null = none). */
+  spendCapCents?: number | null
+  /** True when `canAddNumber` is false because the next number is PAID and no spending cap is recorded. */
+  spendCapRequired?: boolean
 }
 
 /** Surface the plan's number allowance so the "Add a Number" card can show
@@ -315,9 +398,16 @@ export async function getPhoneAllowanceStatusAction(): Promise<
 > {
   const ctx = await resolveActingContext()
   if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
+  // R2C-17 (wave 159, 159F4): the plan's prices and overage are the brokerage's billing — read by the seats that may buy a
+  // number (isBrokerRole, the same roster as the purchase door below), never by a contact, vendor or lender seat (CLAUDE.md §5).
+  if (!isBrokerRole(ctx.userType)) return { success: false, error: "Only a broker or admin of your brokerage can see the phone plan's billing." }
   const svc = createServiceClient()
   // READ ONLY (wave 155, lane 155R27): the card never pages staff; a refused purchase does (evaluateTenantNumberProvisioning).
   const v = await readTenantNumberProvisioning(svc, ctx.brokerageId)
+  // QZ08 (wave 159 round QZ, lane QC2): the card says BEFORE the buy what the purchase door will refuse — a paid number with no
+  // monthly telephone spending cap recorded, or one the cap does not fit (lib/billing/phone-plan-resolve.ts readTelephoneSpend).
+  const spend = v.allowed ? await readTelephoneSpend(svc, ctx.brokerageId) : null
+  const spendRefusal = spend && !spend.ok ? spend.error : spend && spend.ok && !spend.verdict.allowed ? spend.verdict.reason : null
   return {
     success: true,
     status: {
@@ -327,11 +417,75 @@ export async function getPhoneAllowanceStatusAction(): Promise<
       maxNumbers: v.maxNumbers,
       nextBilling: v.billing,
       nextMonthlyOverageCents: v.monthlyOverageCents,
-      canAddNumber: v.allowed,
-      capReason: v.allowed ? undefined : v.reason,
+      canAddNumber: v.allowed && !spendRefusal,
+      capReason: !v.allowed ? v.reason : spendRefusal ?? undefined,
       priceNotConfigured: v.priceNotConfigured ? true : undefined,
+      spendCapCents: spend && spend.ok ? spend.verdict.capCents : null,
+      spendCapRequired: spend && spend.ok && spend.verdict.capRequired ? true : undefined,
     },
   }
+}
+
+/**
+ * RECORD THE MONTHLY TELEPHONE SPENDING CAP (cents; null clears it) — the ceiling every PAID number (beyond the plan's included
+ * count) must fit before the purchase door buys it (lib/voice/number-provisioning.ts provisionNumber → readTelephoneSpend). The
+ * brokerage's FINANCE seat only (isBrokerRole — the same roster that may buy a number), the tenant from the SESSION. Written to
+ * brokerages.billing_metadata.telephone_spend_cap_cents beside seat_spend_cap_cents (the same carry-bag), the update COUNTED,
+ * the change evidenced on the action ledger (who, from what, to what).
+ */
+export async function setTelephoneSpendCapAction(capCents: number | null): Promise<{ ok: true; capCents: number | null } | { ok: false; error: string }> {
+  const ctx = await resolveWriteContextForTenant()
+  if (!ctx.ok || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
+  if (!isBrokerRole(ctx.userType)) return { ok: false, error: "Only the brokerage's finance admin (owner, broker or admin) can set the telephone spending cap." }
+  const cap = capCents === null ? null : Math.floor(Number(capCents))
+  if (cap !== null && (!Number.isFinite(cap) || cap < 0 || cap > 10_000_000)) return { ok: false, error: "The cap must be a dollar amount between $0 and $100,000 a month." }
+  const brokerageId = ctx.brokerageId
+  const svc = createServiceClient()
+  type BillingRow = { billing_metadata?: Record<string, unknown> | null; updated_at?: string | null }
+  const readBilling = () => svc.from("brokerages").select("billing_metadata, updated_at").eq("id", brokerageId).maybeSingle()
+  const { data: b, error: bErr } = await readBilling()
+  if (bErr || !b) return { ok: false, error: `Your plan could not be read${bErr ? ` (${bErr.message})` : ""} — the cap was not changed.` }
+  const before = ((b as BillingRow).billing_metadata ?? {}) as Record<string, unknown>
+  const withCap = (current: Record<string, unknown>): Record<string, unknown> => {
+    const next: Record<string, unknown> = { ...current }
+    if (cap === null) delete next[TELEPHONE_SPEND_CAP_KEY]
+    else next[TELEPHONE_SPEND_CAP_KEY] = cap
+    return next
+  }
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const r = await withActionLedger<{ ok: true; capCents: number | null } | { ok: false; error: string }>({
+    brokerageId, action: "telephone.spend_cap.set", actor: { type: "user", userId: ctx.actorUserId },
+    subject: { type: "brokerage", id: brokerageId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED",
+    // Each press is its own action (the seat-spend cap's shape, app/actions/billing.ts setSeatSpendCapAction): a key makes a
+    // refused claim refuse the change instead of running unledgered.
+    idempotencyKey: `telephone:spend_cap:${brokerageId}:${globalThis.crypto.randomUUID()}`,
+    detail: { from_cents: parseTelephoneSpendCap(before), to_cents: cap },
+  }, async () => {
+    // COMPARE-AND-SET (wave 159 round QZ, fix lane FP3 — FP1 note 1; the A4 shape of app/actions/billing.ts setSeatSpendCapAction).
+    // billing_metadata is one jsonb many writers share (the seat-spend cap, the provisioning record, the setup-fee waiver, plan
+    // presence). This door wrote back the WHOLE object it read before the ledger claim, erasing any key another writer landed in
+    // between — the seat-spend cap among them. The cap is now merged onto the CURRENT object and written only while
+    // brokerages.updated_at is still the version that object was read at (stamped with lib/settings/brokerage-settings-merge.ts
+    // nextVersion). Matched nothing → re-read (a refused re-read refuses) and merge again, a bounded number of times; still
+    // moving → refuse in words. Never a blind overwrite.
+    const { nextVersion } = await import("@/lib/settings/brokerage-settings-merge")
+    let row = b as BillingRow
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let q = svc.from("brokerages").update({ billing_metadata: withCap((row.billing_metadata ?? {}) as Record<string, unknown>), updated_at: nextVersion(row.updated_at, new Date()) }).eq("id", brokerageId)
+      q = row.updated_at == null ? q.is("updated_at", null) : q.eq("updated_at", row.updated_at)
+      const { data: up, error: upErr } = await q.select("id")
+      if (upErr) return { ok: false as const, error: `The cap was refused (${upErr.message}).` }
+      if ((up ?? []).length === 1) return { ok: true as const, capCents: cap }
+      const { data: again, error: againErr } = await readBilling()
+      if (againErr || !again) return { ok: false as const, error: `Your plan could not be re-read${againErr ? ` (${againErr.message})` : ""} — the cap was not changed.` }
+      row = again as BillingRow
+    }
+    return { ok: false as const, error: "Your billing record kept changing while the cap was being saved — nothing was overwritten. Try again." }
+  }, {
+    settle: (res) => res.ok ? { status: "executed", outcome: cap === null ? "cleared" : "set", providerRef: null, error: null } : { status: "failed", outcome: "refused", error: res.error },
+    replay: (claim) => ({ ok: false, error: `The cap change could not be evidenced (${claim.kind === "refused" ? claim.error : claim.kind}) — the cap was not changed.` }),
+  }, { client: svc })
+  return r.ok ? { ok: true, capCents: r.capCents } : { ok: false, error: r.error }
 }
 
 /**
@@ -360,6 +514,8 @@ export async function getTenantPhoneMeterAction(month?: string): Promise<
 > {
   const ctx = await resolveActingContext()
   if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
+  // R2C-17: the billable overage is the brokerage's billing — the purchasing roster only (see getPhoneAllowanceStatusAction).
+  if (!isBrokerRole(ctx.userType)) return { success: false, error: "Only a broker or admin of your brokerage can see the phone plan's billing." }
   // Refuse a malformed month rather than silently metering the wrong period.
   if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
     return { success: false, error: "Month must be YYYY-MM." }
@@ -451,10 +607,15 @@ export async function purchaseBrokerageNumberAction(params: {
   phoneNumber: string
   /** Optional: assign to a specific agent (agents.id); else brokerage-scoped inventory. */
   agentId?: string
+  /** Wave 159 QZ (lane QC2): or to a team of this brokerage (teams.id) … */
+  teamId?: string
+  /** … or to an office (locations.id) — refused before any purchase until owner packet m1495 is applied. */
+  locationId?: string
 }): Promise<
   | { success: true; phoneNumber: string; billing: "included" | "overage"; monthlyOverageCents: number; /** wave 82D: the carrier-registration kickoff line (10DLC for local, toll-free verification for 8xx). */ registration: string | null }
-  | { success: false; error: string; capReached?: boolean }
+  | { success: false; error: string; capReached?: boolean; spendCapRequired?: boolean; packetPending?: string }
 > {
+  if ([params.agentId, params.teamId, params.locationId].filter(Boolean).length > 1) return { success: false, error: "A number belongs to one owner — an agent, a team or an office. Choose one; nothing was bought." }
   const ctx = await resolveWriteContextForTenant()
   if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
   if (!isBrokerRole(ctx.userType)) return { success: false, error: "Only broker / admin can purchase numbers" }
@@ -473,15 +634,19 @@ export async function purchaseBrokerageNumberAction(params: {
   const result = await provisionNumber(svc, {
     brokerageId: ctx.brokerageId,
     phoneNumber: params.phoneNumber,
-    scopeType: params.agentId ? "agent" : "brokerage",
+    // An office's number is the brokerage's line for that office (locationId names it — owner packet m1495).
+    scopeType: params.agentId ? "agent" : params.teamId ? "team" : "brokerage",
     agentUserId,
     agentId: params.agentId ?? null,
+    teamId: params.teamId ?? null,
+    locationId: params.locationId ?? null,
     eventSource: "tenant_action",
     eventNotes: "Purchased via Add-a-Number in AI call settings",
     bindToVoiceLane: true,
     enforceTenantAllowance: true,
+    actorUserId: ctx.actorUserId,
   })
-  if (!result.ok) return { success: false, error: result.error, capReached: result.capReached }
+  if (!result.ok) return { success: false, error: result.error, capReached: result.capReached, spendCapRequired: result.spendCapRequired, packetPending: result.packetPending }
   return {
     success: true,
     phoneNumber: result.phoneNumber,

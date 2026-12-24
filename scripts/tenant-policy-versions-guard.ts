@@ -110,7 +110,10 @@ async function main() {
 
   // ── 1. a write creates version n+1 carrying the previous value ──────────────────────────────
   console.log("\n[1 — a policy write appends version n+1 carrying the previous value]")
-  const svc = memSupabase({ brokerage_settings: [], tenant_policy_versions: [], brokerages: [{ id: A, default_assignment_method: "load_balance" }, { id: B }], managed_agents: [], ai_isa_settings: [], users: [], ...ROW_POLICY_TABLES() }, { stampCreatedAt: true })
+  // Wave 159 (159A4): the session's seat SITS in its tenant — a revert now asks the one list scope, which refuses a seat with no
+  // users row in the brokerage (a single-office tenant's broker is tenant-wide there).
+  const SEATS = () => [{ id: UA, brokerage_id: A, user_type: "broker" }, { id: UB, brokerage_id: B, user_type: "broker" }]
+  const svc = memSupabase({ brokerage_settings: [], tenant_policy_versions: [], brokerages: [{ id: A, default_assignment_method: "load_balance" }, { id: B }], managed_agents: [], ai_isa_settings: [], users: SEATS(), ...ROW_POLICY_TABLES() }, { stampCreatedAt: true })
   G.__101A.svc = svc
   const v1 = { disabled: ["send_sms"], custom: [] }
   const v2 = { disabled: [], custom: [] }
@@ -176,12 +179,12 @@ async function main() {
   check("agent: history refused", !(await actions.policyHistory("ai_agent_capabilities")).ok)
   check("agent: revert refused", !(await actions.revertPolicy("ai_agent_capabilities", 1)).ok)
   check("agent: constitution refused", !(await actions.getTenantOperatingConstitution()).ok)
-  const fresh = memSupabase({ brokerage_settings: [], tenant_policy_versions: [], brokerages: [{ id: A }], managed_agents: [], ai_isa_settings: [], users: [], ...ROW_POLICY_TABLES() })
+  const fresh = memSupabase({ brokerage_settings: [], tenant_policy_versions: [], brokerages: [{ id: A }], managed_agents: [], ai_isa_settings: [], users: SEATS(), ...ROW_POLICY_TABLES() })
   G.__101A.svc = fresh
   G.__101A.caller = { userId: UA, brokerageId: A, userType: "broker", platformRole: null, teamId: null }
   const c0 = await actions.getTenantOperatingConstitution()
   check("no versions: every registered key shows version 0 and default", c0.ok && c0.entries.length >= Object.keys(tp.TENANT_POLICY_SETTINGS_KEYS).length && c0.entries.every((e) => e.version === 0 && e.isDefault))
-  const absent = memSupabase({ brokerage_settings: [], brokerages: [{ id: A }], managed_agents: [], ai_isa_settings: [], ...ROW_POLICY_TABLES() }, { missingTables: ["tenant_policy_versions"] })
+  const absent = memSupabase({ brokerage_settings: [], brokerages: [{ id: A }], managed_agents: [], ai_isa_settings: [], users: SEATS(), ...ROW_POLICY_TABLES() }, { missingTables: ["tenant_policy_versions"] })
   G.__101A.svc = absent
   const wAbsent = await mergeBrokerageSettings(absent, A, { lead_routing: { prefer_mailbox_owner: false } }, { policy: actor })
   check("m696 absent: the settings write still LANDS, the lost version is reported", wAbsent.ok && wAbsent.policyVersions[0]?.version === null && !!wAbsent.policyVersions[0]?.error && (absent.tables.brokerage_settings[0].settings as any).lead_routing.prefer_mailbox_owner === false)
@@ -193,7 +196,7 @@ async function main() {
 
   // ── 6. other stores' writers ───────────────────────────────────────────────────────────────
   console.log("\n[6 — authority level and ISA settings are versioned by their survivor writers]")
-  const mgr = memSupabase({ managed_agents: [{ id: "ma1", brokerage_id: A, agent_kind: "ai_isa", config: { authority_level: 4 }, archived_at: null }], tenant_policy_versions: [] })
+  const mgr = memSupabase({ managed_agents: [{ id: "ma1", brokerage_id: A, agent_kind: "ai_isa", config: { authority_level: 4 }, archived_at: null }], tenant_policy_versions: [], users: SEATS() })
   G.__101A.svc = mgr
   const evals = await import("../app/actions/admin/manager-evals")
   const sa = await evals.setManagerAuthorityLevel("ai_isa", 2 as any)
@@ -242,7 +245,7 @@ async function main() {
   // ── 10. (102D) rows + farm mail are versioned by their existing actions ─────────────────────
   console.log("\n[10 — 102D: assignment rules, cadence rows and farm mail are versioned by their existing actions]")
   const rowSvc = memSupabase({
-    brokerage_settings: [], tenant_policy_versions: [], managed_agents: [], ai_isa_settings: [], users: [],
+    brokerage_settings: [], tenant_policy_versions: [], managed_agents: [], ai_isa_settings: [], users: SEATS(),
     brokerages: [{ id: A, default_assignment_method: "load_balance", farm_mail_enabled: false, farm_mail_max_per_week: null, lob_fallback_template_id: null }],
     ...ROW_POLICY_TABLES(), agents: [{ id: AG, brokerage_id: A, user_id: UA }],
   }, { stampCreatedAt: true })

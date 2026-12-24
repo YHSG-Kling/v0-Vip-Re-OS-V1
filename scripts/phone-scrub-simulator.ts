@@ -21,6 +21,12 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { electScrubbedPhones, electionToColumnPatch, dispositionOf, toTenDigits } from "../lib/compliance/phone-scrub"
 import { stripComments } from "./strip-comments"
+import { CHECK_VOCABULARIES } from "./check-vocabularies"
+
+// The persisted phone_status must be a member of the LIVE CHECK (generated cache, never hand-edited — CLAUDE.md §3).
+// Derived, not hardcoded: if the CHECK changes, this follows it.
+const PHONE_STATUS_CHECK = new Set(CHECK_VOCABULARIES.contacts?.phone_status ?? [])
+const inPhoneCheck = (v: unknown) => typeof v === "string" && PHONE_STATUS_CHECK.has(v)
 
 const src = (p: string) => readFileSync(join(process.cwd(), p), "utf8")
 /** CODE ONLY — a tombstone/comment naming a column is not a write site (CLAUDE.md §2). */
@@ -59,16 +65,18 @@ async function main() {
     { number: "800-555-0002", dnc: false, tcpaLitigator: false, reachable: true }, // clean
   ])
   check("clean line is elected PRIMARY over a DNC first-input", e1.primary?.number === "800-555-0002")
-  check("the DNC line is demoted to secondary + suppressed", e1.secondary?.dnc_status === true && e1.secondary?.phone_status === "dnc")
+  check("the DNC line is demoted to secondary + suppressed (dnc_status; the reason stays on disposition)",
+    e1.secondary?.dnc_status === true && e1.secondary?.disposition === "dnc" && inPhoneCheck(e1.secondary?.phone_status))
   check("reordered flag is set when promotion happened", e1.reordered === true)
   check("elected primary is not suppressed + verified", e1.primary?.suppressed === false && e1.primary?.phone_verified === true)
 
-  // TCPA litigator is suppressed exactly like DNC (via dnc_status), reason kept in phone_status.
+  // TCPA litigator is suppressed exactly like DNC (via dnc_status); the reason is the line's disposition, never phone_status.
   const e2 = electScrubbedPhones([
     { number: "8005550003", tcpaLitigator: true, reachable: true },
     { number: "8005550004", dnc: false, tcpaLitigator: false, reachable: true },
   ])
-  check("litigator demoted; suppression via dnc_status, reason in phone_status", e2.secondary?.dnc_status === true && e2.secondary?.phone_status === "tcpa_litigator")
+  check("litigator demoted; suppression via dnc_status, reason on disposition",
+    e2.secondary?.dnc_status === true && e2.secondary?.disposition === "tcpa_litigator" && inPhoneCheck(e2.secondary?.phone_status))
 
   // Honest ranking: an UNKNOWN (unscrubbed) line ranks ABOVE a known-DNC line.
   const e3 = electScrubbedPhones([
@@ -89,6 +97,30 @@ async function main() {
   const e5 = electScrubbedPhones([{ number: "(800) 555-0009", reachable: true }, { number: "8005550009", reachable: true }])
   check("duplicate numbers de-duped", e5.secondary === null)
 
+  // THE PERSISTED phone_status IS IN THE CHECK (Wave 159 round QZ, integration). contacts.phone_status / leads.phone_status
+  // carry CHECK (invalid | reassigned | unknown | valid). The engine used to persist the DISPOSITION (clean / dnc /
+  // tcpa_litigator / unreachable) there, so Postgres refused the whole contact update (23514) as soon as a live scrub
+  // verdict existed — and the DNC suppression went with it. Every disposition must now produce an in-CHECK value.
+  check("POSITIVE CONTROL: the CHECK vocabulary was read from the generated cache (a broken read would make every membership test fail open)",
+    PHONE_STATUS_CHECK.size >= 3 && PHONE_STATUS_CHECK.has("valid") && !PHONE_STATUS_CHECK.has("dnc") && !inPhoneCheck("clean"))
+  const everyDisposition = [
+    { number: "8005550101", dnc: true, reachable: true },
+    { number: "8005550102", tcpaLitigator: true },
+    { number: "8005550103", dnc: false, tcpaLitigator: false, reachable: true },
+    { number: "8005550104", dnc: false, reachable: false },
+    { number: "8005550105" },
+  ]
+  const lines = everyDisposition.map((c) => electScrubbedPhones([c]).primary!)
+  check("every disposition (dnc, tcpa_litigator, clean, unreachable, unknown) persists a phone_status the CHECK admits",
+    lines.length === 5 && lines.every((l) => inPhoneCheck(l.phone_status)),
+    lines.map((l) => `${l.disposition}→${l.phone_status}`).join(", "))
+  check("the line's state, not the reason: reachable → valid, known unreachable → invalid, unmeasured → unknown",
+    lines[2].phone_status === "valid" && lines[3].phone_status === "invalid" && lines[4].phone_status === "unknown")
+  const fullPatch = electionToColumnPatch(electScrubbedPhones(everyDisposition.slice(0, 2)))
+  check("NEGATIVE: neither slot of a two-suppressed-line patch writes a disposition word into a status column",
+    inPhoneCheck(fullPatch.phone_status) && inPhoneCheck(fullPatch.phone_secondary_status)
+      && fullPatch.dnc_status === true && fullPatch.phone_secondary_dnc_status === true)
+
   // Column patch shape + stale-secondary clearing.
   const patch = electionToColumnPatch(e1)
   check("patch carries primary gate columns", patch.phone === "800-555-0002" && patch.dnc_status === false && patch.phone_verified === true)
@@ -108,7 +140,7 @@ async function main() {
   check("a pinned stated line stays PRIMARY over a cleaner provider line (matched across formats)",
     pinnedE.primary?.number === "(800) 555-0011" && pinnedE.secondary?.number === "8005550012" && pinnedE.reordered === false)
   check("…and the primary slot carries the stated line's OWN verdict (dnc_status true → the gates suppress it), the secondary its own",
-    pinnedPatch.phone === "(800) 555-0011" && pinnedPatch.dnc_status === true && pinnedPatch.phone_status === "dnc"
+    pinnedPatch.phone === "(800) 555-0011" && pinnedPatch.dnc_status === true && pinnedPatch.phone_status === "valid"
       && pinnedPatch.phone_secondary === "8005550012" && pinnedPatch.phone_secondary_dnc_status === false)
   check("POSITIVE CONTROL: the SAME candidates unpinned still promote the clean line (the election is unchanged without a pin)",
     electScrubbedPhones(statedDnc).primary?.number === "8005550012")

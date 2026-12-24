@@ -12,8 +12,9 @@
  * total feeds Smarter-this-week digest aggregations.
  */
 
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import { resolveActingContext, resolveWriteContextForTenant } from "@/lib/platform/acting-context"
+import { resolveActingContext } from "@/lib/platform/acting-context"
 import { createServiceClient } from "@/lib/supabase/service"
 import { generateTextRouted } from "@/lib/ai/models"
 import { bookedGenerateObject } from "@/lib/ai/generate"
@@ -108,7 +109,7 @@ export async function startObjectionPracticeSession(params: {
   /** Full scenario for AI-generated (call-sourced) scenarios not in the static library. */
   scenario?: ObjectionScenario
 }): Promise<{ success: boolean; sessionId?: string; openingLine?: string; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.userId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -164,7 +165,7 @@ export async function submitPracticeTurn(params: {
   shouldEnd?: boolean
   error?: string
 }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.userId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -256,7 +257,7 @@ export async function endPracticeSession(params: {
   improvements?: string[]
   error?: string
 }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.userId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -370,7 +371,7 @@ const GeneratedScenarioSchema = z.object({
 export async function generateObjectionScenariosFromCalls(params?: {
   limit?: number
 }): Promise<{ success: boolean; scenarios?: ObjectionScenario[]; message?: string; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.userId) return { success: false, error: "Unauthorized" }
   if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }
 

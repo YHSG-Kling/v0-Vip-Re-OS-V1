@@ -37,7 +37,7 @@
  *      build time, so on a `"use server"` export — a public HTTP endpoint — the
  *      column accepted any string in the body verbatim. THREE spellings of the
  *      pick list existed (§6). And the list could not simply be wired: it did
- *      not contain "manual", which is what lib/kernel/crm.ts:396 writes by
+ *      not contain "manual", which is what lib/kernel/crm.ts:456 writes by
  *      default, so enforcing it as-written would have refused the product's own
  *      default value on every manually-added contact.
  *
@@ -84,7 +84,8 @@ import {
 let passed = 0
 let failed = 0
 const failures: string[] = []
-function check(name: string, cond: boolean, detail?: string) {
+function check(name: string, cond: boolean, detailIn?: unknown) {
+  const detail = detailIn === undefined || typeof detailIn === "string" ? detailIn : JSON.stringify(detailIn)
   if (cond) { passed++; console.log(`  ✓ ${name}`) }
   else { failed++; failures.push(name + (detail ? ` — ${detail}` : "")); console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`) }
 }
@@ -166,7 +167,7 @@ function pureLeadSource() {
   console.log("\n[pure · the lead-source vocabulary, both sides]")
 
   // THE TRAP THE OWNER NAMED. The pre-merge list did not contain "manual", and
-  // lib/kernel/crm.ts:396 writes exactly that by default. Wiring the old list
+  // lib/kernel/crm.ts:456 writes exactly that by default. Wiring the old list
   // unchanged would have started refusing the product's own default value.
   check("LS1 the product's OWN default 'manual' is IN the vocabulary — wiring the old 10-value list would have refused it",
     normalizeLeadSource("manual") === "manual")
@@ -462,13 +463,23 @@ function sourceBilling() {
   check("BP2 the page still mounts all three billing surfaces (it is wiring, not a stub)",
     /<CurrentPlanCard/.test(page) && /<UsageSection/.test(page) && /<InvoiceHistoryTable/.test(page))
 
-  check("BP3 the page tells its children whether a catalogue tier was READ, not only what it held",
-    /const hasTier\s*=\s*Boolean\(currentTier\)/.test(page) && /hasTier=\{hasTier\}/.test(page))
+  // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane FJ): the page now asks "was a plan READ" of the survivor reader
+  // (getBillingAdminAction — the plan Business administration shows), not of the subscription row's tier embed, which did not
+  // resolve and so named a Multi-Location tenant "No plan". The rule is the same: a boolean for READ travels beside the value.
+  check("BP3 the page tells its children whether a plan was READ, not only what it held",
+    /const hasTier\s*=\s*Boolean\((?:currentTier|plan && plan\.label)\)/.test(page) && /hasTier=\{hasTier\}/.test(page))
 
   const usage = src(USAGE_SECTION)
   const card = src(PLAN_CARD)
+  // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane FQ7): the plan card now prints its seats through revenueSeatWords
+  // (lib/kernel/tier-role-matrix.ts), the one seat sentence, whose first act is formatTenantSeatLimit and which returns
+  // those words untouched when no plan was read — so it still cannot print Unlimited for an absent plan.
+  const matrixSrc = src("lib/kernel/tier-role-matrix.ts")
+  const rsw = /export function revenueSeatWords[\s\S]*?\n\}/.exec(matrixSrc)?.[0] ?? ""
+  const rswFolds = /formatTenantSeatLimit\(hasTier, rawLimit\)/.test(rsw) && /if \(!hasTier\) return capWords/.test(rsw)
   check("BP4 both seat displays go through formatTenantSeatLimit, which cannot print Unlimited for an absent plan",
-    /formatTenantSeatLimit/.test(usage) && /formatTenantSeatLimit/.test(card))
+    /formatTenantSeatLimit/.test(usage) && (/formatTenantSeatLimit/.test(card) || (/revenueSeatWords\(/.test(card) && rswFolds)),
+    { cardUsesRevenueSeatWords: /revenueSeatWords\(/.test(card), revenueSeatWordsFolds: rswFolds })
   check("BP5 the usage meter no longer labels the seat cap from the bare fold",
     !/max:\s*formatSeatLimit\(maxAgents\)/.test(usage))
 

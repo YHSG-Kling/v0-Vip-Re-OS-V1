@@ -113,6 +113,7 @@ export async function promoteLeadToContactService(
       .from("agents")
       .select("id, user_id, brokerage_id")
       .eq("id", lead.agent_id)
+      .eq("brokerage_id", lead.brokerage_id) // Z10 (wave 159 ZL): the lead's owner must be an agent of the LEAD's brokerage
       .eq("is_active", true)
       .single()
 
@@ -137,6 +138,13 @@ export async function promoteLeadToContactService(
     // — each one reports into `warnings` the same way the deactivation failure below
     // reports into automation_errors.
     const warnings: string[] = []
+    // NO NEW CONTACT, NO NEW-CONTACT STEPS (wave 159 round QZ, integration — independent review B, P1-1; the rule lib/kernel/crm.ts
+    // convertLeadToContact already keeps as `isDuplicate`). The converter may link this lead to a contact that ALREADY exists in
+    // the brokerage (matched by email or phone — `linkedExisting`) or find the lead already converted (`reused`). That contact
+    // may be another agent's: it gets no welcome (portal, paid personal video, email) and no new action plan from this agent. The
+    // history carry, the lead's deactivation, the activity and the audit event still run.
+    const newContact = !(contactResult.reused === true || !!contactResult.linkedExisting)
+    if (!newContact) warnings.push("the lead was linked to a contact that already existed — no welcome and no new action plan were started for it")
 
     // Step 5b: Carry the lead's HISTORY to the new contact.
     //
@@ -259,6 +267,7 @@ export async function promoteLeadToContactService(
     // BEST EFFORT and IDEMPOTENT: Step 2 above returns early on an already-promoted
     // lead; the reactor's unique index dedupes the render before any spend; and
     // ensureClientWelcome refuses a second welcome on the rationale tag.
+    if (newContact) {
     const welcome = await deliverConversionWelcome(supabase, {
       contactId: contactResult.contactId,
       agentId: lead.agent_id,
@@ -316,6 +325,7 @@ export async function promoteLeadToContactService(
             `${persisted.written} action(s) written, consent basis '${planned.plan.consentBasis}'`,
         )
       }
+    }
     }
 
     if (warnings.length > 0) {

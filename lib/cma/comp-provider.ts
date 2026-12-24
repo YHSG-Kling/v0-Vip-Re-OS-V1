@@ -795,7 +795,13 @@ export async function sourceCompsForCma(req: CompSourceRequest): Promise<Sourced
     activeComps.length >= REQUIRED_ACTIVE_COMPS &&
     pendingComps.length >= REQUIRED_PENDING_COMPS
 
-  const allowAiGapFill = req.allowAiGapFill !== false
+  // WAVE 157 (lane 157M.2, F13): with NO closed sale there is no value range for the active / pending sides to give direction
+  // around — the CMA is refused downstream (lib/cma/ai-cma-report.ts §2). A paid AI web search for those sides would be a
+  // second spend on a fallback that cannot change the outcome (measured: a no-key run booked one Perplexity call, then refused).
+  const allowAiGapFill = req.allowAiGapFill !== false && closedComps.length > 0
+  if (req.allowAiGapFill !== false && closedComps.length === 0) {
+    notes.push("No AI web search was run for the active or pending sides: with no closed sale there is no value range for them to inform, so nothing was spent on a fallback.")
+  }
   const aiGapFilledSlots: CompSlot[] = []
   let aiGapFilledCompCount = 0
   let aiGapFillAttempted = false

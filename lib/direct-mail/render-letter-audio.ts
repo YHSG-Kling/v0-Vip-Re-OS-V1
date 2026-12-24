@@ -98,6 +98,7 @@ export async function renderLetterAudio(
     voiceId,
     modelId:     letterModel,
     brokerageId: c.brokerage_id,
+    voiceUse:    "standalone_tts", // wave 158 (158G): the cloned-voice gate's use (spoken audio on its own — a mailer)
     voiceSettings: {
       // Letters are read-aloud-as-personal-correspondence — lean toward
       // warmth + stability over expressiveness (compared to the more

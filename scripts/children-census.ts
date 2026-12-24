@@ -191,6 +191,34 @@ function paramTypeName(params: string): string | null {
 
 const COMPONENT_RE = /\b(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Z][A-Za-z0-9_]*)\s*\(([^)]*)\)|(?:export\s+)?const\s+([A-Z][A-Za-z0-9_]*)\s*(?::\s*[^=]+)?=\s*(?:React\.forwardRef\s*\()?\(([^)]*)\)\s*(?::[^=]+)?=>/g
 
+/**
+ * The FULL parameter list of a COMPONENT_RE match, and where it ends. COMPONENT_RE's `\(([^)]*)\)` stops at the FIRST `)`,
+ * so an inline Props type with a callback member — `{ onClose: () => void; children: React.ReactNode }` — truncated the
+ * params before the later `children:` and the census accused components that DO declare it (wave 159, found on
+ * app/dashboard/marketing/studio/components/design-studio-editor.tsx Shell and IconBtn: a scanner blind spot accusing
+ * live code, §2). Re-read from the opening paren as one balanced group; fall back to the regex capture if it cannot.
+ */
+function fullParams(src: string, m: RegExpExecArray): { params: string; end: number | null } {
+  const cap = (m[2] ?? m[4] ?? "")
+  const name = (m[1] ?? m[3] ?? "")
+  const afterName = m[0].indexOf(name) + name.length
+  let rel = -1
+  if (m[1] !== undefined) {
+    rel = m[0].indexOf("(", afterName)
+  } else {
+    const eq = m[0].indexOf("=", afterName)
+    let i = eq + 1
+    while (i < m[0].length && /\s/.test(m[0][i])) i++
+    if (m[0].startsWith("React.forwardRef", i)) i = m[0].indexOf("(", i) + 1
+    rel = m[0].indexOf("(", i)
+  }
+  if (rel < 0) return { params: cap.trim(), end: null }
+  const open = m.index + rel
+  const end = skipBalancedGroup(src, open)
+  if (end === null) return { params: cap.trim(), end: null }
+  return { params: src.slice(open + 1, end - 1).trim(), end }
+}
+
 function main() {
   const files = [...walkTs(join(ROOT, "app")), ...walkTs(join(ROOT, "lib"))].filter((f) => f.endsWith(".tsx"))
   let scanned = 0
@@ -208,10 +236,13 @@ function main() {
     let m: RegExpExecArray | null
     while ((m = COMPONENT_RE.exec(src))) {
       const name = m[1] ?? m[3]
-      const params = (m[2] ?? m[4] ?? "").trim()
+      const full = fullParams(src, m)
+      const params = full.params
       if (!name) continue
 
-      const bodyRaw = braceBody(src, m.index + m[0].length - 1)
+      // A function declaration's body starts after the FULL parameter list (a truncated match ends inside an inline
+      // type, where the first `{` may be a nested object type); an arrow keeps the original anchor (its `=>`).
+      const bodyRaw = braceBody(src, m[1] !== undefined && full.end !== null ? full.end : m.index + m[0].length - 1)
       if (!bodyRaw) continue
       componentsChecked++
       const body = blankNestedChildrenComponents(bodyRaw.body)
@@ -282,8 +313,30 @@ function main() {
       const src2 = nt ? findTypeSource(negative, nt) : null
       if (src2 !== null && !propsDeclaresChildren(src2!)) falsePositive = true
     }
-    if (!caught || falsePositive) {
-      console.log(`❌ CHILDREN_CENSUS_SELFTEST_FAIL — caught=${caught} falsePositiveOnComponentPropsForward=${falsePositive}; do not trust the count below`)
+    // Wave 159 — a callback member BEFORE `children:` in an inline Props type must not hide the declaration, and the same
+    // shape WITHOUT `children:` must still be caught (both through fullParams, the reader main() uses).
+    const inlineReadsDeclared = (code: string, comp: string): boolean | null => {
+      COMPONENT_RE.lastIndex = 0
+      let k: RegExpExecArray | null
+      while ((k = COMPONENT_RE.exec(code))) {
+        if ((k[1] ?? k[3]) !== comp) continue
+        return /children\s*\??\s*:/.test(fullParams(code, k).params)
+      }
+      return null
+    }
+    const callbackFirst = stripComments(`function Shell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+        return <div onClick={onClose}>{children}</div>
+      }`)
+    const callbackLeak = stripComments(`function Leak({ onClose }: { onClose: () => void; label: string }) {
+        return <div onClick={onClose}>{children}</div>
+      }`)
+    const callbackDeclared = inlineReadsDeclared(callbackFirst, "Shell") === true
+    const leakStillCaught = inlineReadsDeclared(callbackLeak, "Leak") === false
+    COMPONENT_RE.lastIndex = 0
+    const truncated = COMPONENT_RE.exec(callbackFirst)
+    const regexAloneBlind = !!truncated && !/children\s*\??\s*:/.test(truncated[2] ?? "")
+    if (!caught || falsePositive || !callbackDeclared || !leakStillCaught || !regexAloneBlind) {
+      console.log(`❌ CHILDREN_CENSUS_SELFTEST_FAIL — caught=${caught} falsePositiveOnComponentPropsForward=${falsePositive} callbackFirstDeclared=${callbackDeclared} callbackLeakCaught=${leakStillCaught} regexCaptureTruncates=${regexAloneBlind}; do not trust the count below`)
       process.exit(1)
     }
   }

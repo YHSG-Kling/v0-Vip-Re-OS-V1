@@ -99,6 +99,14 @@ export async function overrideMilestoneAction(
   const claim = decideClaimedTenant({ actingBrokerageId: overrideCtx.brokerageId, claimedBrokerageId: params.brokerageId }); if (!claim.ok) { // lane 93A: the ONE claimed-tenant decision table (§6), not a hand-rolled copy; the write carries the SESSION's brokerage
     return { success: false, error: "Brokerage mismatch" }
   }
+  // Wave 159 lane A2: the override role is not reach. requireOverrideActor answers "may this seat override at all"; the ONE deal
+  // desk answers "may this seat work THIS deal" (office-aware: a broker overrides only inside the offices they oversee). Its
+  // refusal is relayed in English (desk.reason), never as a code.
+  {
+    const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+    const desk = await decideDealDesk({ userId: overrideCtx.userId, role: overrideCtx.userType ?? "", brokerageId: claim.brokerageId, transactionId: String(params.transactionId ?? "") })
+    if (!desk.allowed) return { success: false, error: desk.reason }
+  }
 
   try {
     await overrideMilestone({
@@ -543,6 +551,17 @@ export async function scheduleFinalWalkthroughAction(
     return { success: false, error: err instanceof Error ? err.message : "Schedule failed" }
   }
 
+  // THE CLOSING-GIFT HANDOFF (wave 157, lane 157N; D30) — AFTER the walkthrough date landed, never instead of it: a manual
+  // policy opens (or, on a reschedule, updates) the deal's ONE closing-gift task; a budgeted policy proposes through the
+  // paid door; an unset policy does nothing. The scheduling result above is the record — a gift failure never undoes it.
+  try {
+    const { onFinalWalkthroughScheduled } = await import("@/lib/gifting/closing-gift-handoff")
+    const gift = await onFinalWalkthroughScheduled(supabase, { brokerageId: tenantId, transactionId: params.transactionId, walkthroughDate: params.walkthroughDate, actorUserId: user.id })
+    if (gift.outcome === "unreadable") console.error(`[scheduleFinalWalkthroughAction] closing-gift handoff could not run: ${gift.error}`)
+  } catch (err) {
+    console.error("[scheduleFinalWalkthroughAction] closing-gift handoff failed (the walkthrough is scheduled):", err)
+  }
+
   revalidatePath(`/dashboard/transactions/${params.transactionId}`)
   return { success: true }
 }
@@ -716,8 +735,8 @@ import { requireCallerTenant } from "@/lib/auth/require-caller"
 /**
  * THE DEAL DESK for this file's doors (wave 155). Not exported: a "use server" export would be a public endpoint.
  *   1. the SESSION and its tenant — requireCallerTenant decides the body's brokerageId as a CLAIM (another tenant's is refused);
- *   2. the ONE "who may work this deal" decision — lib/transactions/role-guard.ts decideDealDesk (admins and the coordinator for
- *      any deal of the tenant; an agent or team lead for their own / led team's; every other seat refused), which reads the deal
+ *   2. the ONE "who may work this deal" decision — lib/transactions/role-guard.ts decideDealDesk (admins within their offices, the
+ *      coordinator on a deal ASSIGNED to them — OC-5; an agent or team lead for their own / led team's; every other seat refused), which reads the deal
  *      in that tenant on the service client and refuses when a read is refused;
  *   3. the service client, handed back only AFTER both — the doors write through it pinned to this deal and tenant.
  */
@@ -731,5 +750,13 @@ async function dealDeskFor(
   const desk = await decideDealDesk({ userId: auth.userId, role: auth.userType ?? "", brokerageId: auth.brokerageId, transactionId: String(transactionId ?? "") })
   if (!desk.allowed) return { ok: false, error: desk.reason }
   const service = await import("@/lib/supabase/service")
+  // OC-5 (owner, wave 159 resume): a coordinator runs the calendar of a deal explicitly ASSIGNED to them — never any deal of the
+  // tenant. The ONE assignment resolver decides (lib/auth/agent-work-oversight.ts assertAssignedWork). Fail closed.
+  const { toCanonicalRole } = await import("@/lib/security/types")
+  if (toCanonicalRole(String(auth.userType ?? "")) === "tc") {
+    const { assertAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+    const assigned = await assertAssignedWork(service.createServiceClient(), { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { kind: "deal", id: String(transactionId ?? "") })
+    if (!assigned.ok) return { ok: false, error: assigned.error }
+  }
   return { ok: true, brokerageId: auth.brokerageId, userId: auth.userId, db: service.createServiceClient() }
 }

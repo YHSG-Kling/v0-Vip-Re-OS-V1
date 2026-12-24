@@ -30,7 +30,14 @@ import { formatSeatLimit, normalizeCatalogSeatLimit } from "@/lib/kernel/tier-ro
 import { isCustomPricedTier, customPricingDoorPath } from "@/lib/billing/plan-catalog"
 import { allowanceLine, type PlanAllowance } from "@/lib/usage/metric-labels"
 
-const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!)
+// WAVE 159 round QZ (lane FJ): `loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!)` threw "Expected publishable key to
+// be of type string, got type undefined" on every load of the billing page where the key is not set, and the Upgrade button
+// then opened a checkout that could never start. With no key there is no Stripe promise, and the plan card disables the
+// button and says why (ONLINE_PAYMENT_READY).
+const STRIPE_PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
+const stripePromise = STRIPE_PUBLISHABLE_KEY ? loadStripe(STRIPE_PUBLISHABLE_KEY) : null
+/** Whether online checkout can run in this environment (a publishable key is configured). */
+export const ONLINE_PAYMENT_READY = Boolean(STRIPE_PUBLISHABLE_KEY)
 
 interface UpgradeModalProps {
   open: boolean

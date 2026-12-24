@@ -648,7 +648,9 @@ function musicSection() {
 const EHO_EXEMPT = new Set(["ProductPromoReel", "PartnersMeetingReel"])
 // Renders the mark via a CHILD component rather than its own JSX — checked as
 // inheritance below, not as a direct-render miss.
-const EHO_INHERITED = new Set(["ListingSectionReel"])
+// Wave 159 (159V): FullListingPresentation's own cards are ListingPresentationSlide (brand passed straight through) and its
+// chapters are ListingSectionReel renders — the mark is inherited both ways, checked as inheritance below.
+const EHO_INHERITED = new Set(["ListingSectionReel", "FullListingPresentation"])
 
 /**
  * A composition renders the mark two ways: the literal "Equal Housing
@@ -736,6 +738,9 @@ function brandingSection() {
   const sectionReel = readStripped("remotion/ListingSectionReel.tsx")
   check("ListingSectionReel: inherits EHO via <ListingPresentationSlide brand={props.brand}> rather than duplicating it",
     /<ListingPresentationSlide[\s\S]{0,600}brand=\{props\.brand\}/.test(sectionReel))
+  const fullPresentation = readStripped("remotion/FullListingPresentation.tsx")
+  check("FullListingPresentation: inherits EHO via its <ListingPresentationSlide brand={props.brand}> cards (the chapters are ListingSectionReel renders)",
+    /<ListingPresentationSlide[\s\S]{0,600}brand=\{props\.brand\}/.test(fullPresentation))
 
   // CONTROL: the EHO check correctly flags a composition-shaped snippet that
   // declares the prop but never renders it — the exact shape

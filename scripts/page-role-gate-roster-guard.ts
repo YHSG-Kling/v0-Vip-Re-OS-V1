@@ -255,7 +255,9 @@ const SILENT_BOUNCE_BASELINE: Record<string, { count: number; why: string }> = {
   "app/dashboard/transactions/[id]/cda/page.tsx": { count: 1, why: "resource gate, same as the deal detail" },
   "app/leads/[leadId]/page.tsx": { count: 1, why: "lead desk: leads belong to the brokerage (§5); a lead's existence is not revealed to an agent seat" },
   "app/dashboard/brokerage/page.tsx": { count: 1, why: "a malformed or unauthorised ?brokerageId parameter, not a role refusal" },
-  "app/dashboard/superadmin/layout.tsx": { count: 1, why: "the ONE platform-staff subtree gate for the god console — 89D P3, lane 90D" },
+  // RATCHET DOWN (wave 159 round QZ, lane FJ): "app/dashboard/superadmin/layout.tsx" left this baseline — the subtree gate now
+  // answers a signed-in non-staff seat in place with RoleGateNotice (the review caught the broker owner bounced to the AGENT
+  // dashboard with no word of why); it still calls requirePlatformStaff and still renders nothing below the gate for that seat.
 }
 
 /** P8: the pre-90A shape — bounce the moment the agents row is missing. */

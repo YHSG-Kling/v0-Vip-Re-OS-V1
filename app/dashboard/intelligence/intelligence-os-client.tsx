@@ -5,13 +5,13 @@ import { useRouter } from "next/navigation"
 import { IntelligenceCommandStrip } from "@/app/dashboard/intelligence/components/os/intelligence-command-strip"
 import { PatternRadar } from "@/app/dashboard/intelligence/components/os/pattern-radar"
 import { TeamHeatmapPanel } from "@/app/dashboard/intelligence/components/os/team-heatmap-panel"
-import { LeaderboardPanel } from "@/app/dashboard/intelligence/components/os/leaderboard-panel"
+import { LeaderboardPanel, TopAgentsCard } from "@/app/dashboard/intelligence/components/os/leaderboard-panel"
 import { AIQualityPanel } from "@/app/dashboard/intelligence/components/os/ai-quality-panel"
 import { BehaviorPatternsPanel } from "@/app/dashboard/intelligence/components/os/behavior-patterns-panel"
 import { OperationalInsightsPanel } from "@/app/dashboard/intelligence/components/os/operational-insights-panel"
 import { ExceptionPatternsPanel } from "@/app/dashboard/intelligence/components/os/exception-patterns-panel"
 import { MotivationRail } from "@/app/dashboard/intelligence/components/os/motivation-rail"
-
+// TopAgentsCard (the admin's right-rail card) is exported by leaderboard-panel.tsx, beside the panel whose board it summarizes.
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
@@ -74,8 +74,12 @@ interface OperationalInsight {
 }
 
 interface IntelligenceOSClientProps {
-  trustCapitalScore: number
-  totalValueDelivered: number
+  /** null = not enough data to score (or no agent book for this seat) — never the algorithm's 50-point base. */
+  trustCapitalScore: number | null
+  /** null = not measured for this seat, or the read was refused — "—", never "$0". */
+  totalValueDelivered: number | null
+  /** Has a pattern check ever run for this brokerage (see ExceptionPatternsPanel.checked). */
+  exceptionsChecked: boolean | null
   activePatternCount: number
   highPriorityPatterns: number
   accuracyStats: {
@@ -110,6 +114,7 @@ interface IntelligenceOSClientProps {
   teamMembers: TeamMember[]
   totalAgents: number
   averageActivityScore: number
+  /** null for a seat that earns no points (a tenant admin): the rail shows the brokerage's top agents instead. */
   pointsData: {
     points: number
     currentTier: string
@@ -119,7 +124,7 @@ interface IntelligenceOSClientProps {
     progressPercent: number
     /** Retention radar has this agent under strain — the rail shows support, not a push (wave 103). */
     underStrain?: boolean
-  }
+  } | null
   recentBadges: Array<{
     id: string
     name: string
@@ -139,6 +144,7 @@ interface IntelligenceOSClientProps {
 export function IntelligenceOSClient({
   trustCapitalScore,
   totalValueDelivered,
+  exceptionsChecked,
   activePatternCount,
   highPriorityPatterns,
   accuracyStats,
@@ -188,14 +194,20 @@ export function IntelligenceOSClient({
       description: p.recommendedAction,
       severity: p.confidence >= 0.9 ? "critical" as const : "warning" as const,
       detectedAt: new Date().toISOString(),
-      affectedEntity: p.entityName || p.entityId,
+      // A name, never the raw entity id (wave 159 QZ, lane R5 — no raw IDs on screen).
+      affectedEntity: p.entityName || "Unnamed record",
       affectedEntityId: p.entityId,
       entityType: p.entityType,
       status: p.status,
     }))
 
+  // "0%" with no scored prediction reads as "every prediction was wrong": no outcome yet → "—".
+  const accuracyRate = accuracyStats.correct + accuracyStats.incorrect > 0 ? Math.round(accuracyStats.accuracy_rate) : null
+
   return (
-    <div className="flex flex-col gap-6 p-6">
+    // TOMBSTONE (wave 159 round QZ, lane SH — SH4): the page's own pb-24 for the floating launcher is gone; the clearance is the
+    // shell's, once, equal to the dock (app/components/layout/app-shell.tsx data-launcher-clearance).
+    <div className="flex flex-col gap-6 p-4 sm:p-6">
       {/* Command Strip */}
       <IntelligenceCommandStrip
         trustCapitalScore={trustCapitalScore}
@@ -223,7 +235,7 @@ export function IntelligenceOSClient({
                 totalValueDelivered={totalValueDelivered}
                 activePatterns={activePatternCount}
                 highPriorityPatterns={highPriorityPatterns}
-                accuracyRate={Math.round(accuracyStats.accuracy_rate)}
+                accuracyRate={accuracyRate}
                 pendingPredictions={accuracyStats.pending}
               />
               <OperationalInsightsPanel
@@ -235,11 +247,12 @@ export function IntelligenceOSClient({
             {/* Center Column - Patterns & Exceptions */}
             <div className="space-y-6">
               <BehaviorPatternsPanel patterns={filteredPatterns} />
-              <ExceptionPatternsPanel exceptions={exceptionPatterns} />
+              <ExceptionPatternsPanel exceptions={exceptionPatterns} checked={exceptionsChecked} />
             </div>
 
             {/* Right Column - Motivation & Leaderboard */}
             <div className="space-y-6">
+              {pointsData ? (
               <MotivationRail
                 currentPoints={pointsData.points}
                 currentTier={pointsData.currentTier}
@@ -251,6 +264,9 @@ export function IntelligenceOSClient({
                 nextBadgeProgress={nextBadgeProgress}
                 pointDrivers={pointDrivers}
               />
+              ) : (
+                <TopAgentsCard rankings={leaderboardRankings} periodLabel={periodLabel} />
+              )}
               <LeaderboardPanel
                 rankings={leaderboardRankings}
                 currentUserRank={currentUserRank}
@@ -264,7 +280,7 @@ export function IntelligenceOSClient({
         <TabsContent value="patterns" className="space-y-6">
           <div className="grid gap-6 lg:grid-cols-2">
             <BehaviorPatternsPanel patterns={filteredPatterns} />
-            <ExceptionPatternsPanel exceptions={exceptionPatterns} />
+            <ExceptionPatternsPanel exceptions={exceptionPatterns} checked={exceptionsChecked} />
           </div>
           <OperationalInsightsPanel
             insights={operationalInsights}
@@ -300,7 +316,7 @@ export function IntelligenceOSClient({
               totalValueDelivered={totalValueDelivered}
               activePatterns={activePatternCount}
               highPriorityPatterns={highPriorityPatterns}
-              accuracyRate={Math.round(accuracyStats.accuracy_rate)}
+              accuracyRate={accuracyRate}
               pendingPredictions={accuracyStats.pending}
             />
           </div>

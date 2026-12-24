@@ -35,12 +35,16 @@
 // Not server-only: scripts/content-distribution-guard.ts drives the pure half and the pass on an in-memory client.
 
 import { resolveSystemTopicSource } from "./system-topic-source"
-import { intakeTopicIdeas, type TopicIdea } from "./topic-intake"
+import { intakeTopicIdeas, composeTrendCampaignBrief, decideTopicUse, type TopicIdea, type TrendCampaignBrief } from "./topic-intake"
 import {
   competitorPostThemes, viralPatternThemes, customerQuestionThemes, educationGapThemes, aiSearchGapThemes, marketThemes, publicResearchThemes,
   type CitationRow, type CompetitorContentRow, type IntelTheme, type MarketDataRow, type ModuleRow, type PublicResearchRow, type QuestionRow,
-  type TopicEvidence, type TopicFeed, type TopicSourceClass,
+  type TopicEvidence, type TopicFeed, type TopicSourceClass, redditTrendThemes, redditTrendReadStart, type RedditTopicRow,
+  corroborateTrendThemes,
 } from "./topic-themes"
+// The ONE campaign delivery-evidence count (pure module, no imports — safe on every loader that loads this file; relative, like
+// this file's other imports, so no loader needs the "@/" alias to reach it).
+import { countCampaignDeliveryEvidence, DELIVERY_NOT_CONFIRMED_WORDS } from "../outcomes/reconciliation"
 
 type Db = { from: (table: string) => any }
 
@@ -52,6 +56,8 @@ const themeDedupKey = (themeKey: string): string => `ti:${themeKey}`
 const RIGHTS_BY_CLASS: Readonly<Partial<Record<TopicSourceClass, TopicIdea["rights"]>>> = Object.freeze({
   competitor_post: "public_read_reworded", viral_pattern: "public_read_reworded", competitor_ad: "public_read_reworded",
   public_market_research: "public_read_reworded",
+  // ZD1: a trend counted from public community threads stands on the threads' class — learn the idea, never quote (was first_party by default).
+  community_interest: "public_read_reworded",
   customer_question: "first_party", education_gap: "first_party", ai_search_gap: "first_party",
   property_value_trend: "first_party", market_change: "first_party", tenant_performance: "first_party",
 })
@@ -196,6 +202,35 @@ export async function runTopicIntelligencePass(db: Db, brokerageId: string, opts
         else { const r = publicResearchThemes((data ?? []) as PublicResearchRow[], now); addDropped(r.dropped); themes.push(...r.themes) }
       }
     }
+
+    // REDDIT TRENDS (owner, 2026-12-11 — "track competitors/real estate" with the k5rs4n reddit-trends-tracker idea): the Reddit
+    // threads the ONE license-gated read already filed (this tenant's sources and the platform's shared pool), counted by their
+    // labels this week against last week (topic-themes.ts redditTrendThemes). Zero Reddit requests here.
+    if (/^[0-9a-f-]{36}$/i.test(brokerageId)) {
+      const { data, error } = await db.from("content_topic_bank").select("topic_posted_at, source_url, status, expires_at, raw_data")
+        .or(`brokerage_id.eq.${brokerageId},brokerage_id.is.null`).eq("raw_data->intake->>source_kind", "reddit_thread")
+        .gte("topic_posted_at", redditTrendReadStart(now).toISOString()).limit(1000)
+      if (error) out.blindSpots.push(`Reddit trends not read (${error.message ?? "unknown"})`)
+      else if ((data ?? []).length === 0) out.blindSpots.push("Reddit trends: no Reddit threads filed this week or the week before (needs an active, licensed Reddit topic source)")
+      else {
+        // ZD1: the tenant's own territory cities — a trend's geo relevance is judged against them; unread = geo relevance unknown, said.
+        const { data: places, error: pErr } = await db.from("lead_scraping_markets").select("city").eq("brokerage_id", brokerageId).eq("is_active", true).limit(200)
+        if (pErr) out.blindSpots.push(`Reddit trends: territories not read (${pErr.message ?? "unknown"}) — geo relevance unknown`)
+        const territoryPlaces = pErr ? [] : ((places ?? []) as Array<{ city?: string | null }>).map((m) => String(m.city ?? "")).filter(Boolean)
+        // ZD1 (gate Z13) — only STORED, LAWFUL threads are analysed: a thread filed without a recorded Reddit agreement (the base cron
+        // fetched with none) or past that agreement's retention is left out and counted — the same purpose gate every consumer asks.
+        const lawful: RedditTopicRow[] = []
+        for (const row of data as RedditTopicRow[]) {
+          const use = decideTopicUse({ status: row.status ?? null, expires_at: row.expires_at ?? null, raw_data: row.raw_data as Record<string, unknown> | null, brokerage_id: null, topic_title: null }, { purpose: "ideation", tenantId: brokerageId, now })
+          if (!use.allowed && (use.code === "no_recorded_agreement" || use.code === "past_retention")) { addDropped({ [`reddit_${use.code}`]: 1 }); continue }
+          lawful.push(row)
+        }
+        const r = redditTrendThemes(lawful, now, { territories: territoryPlaces }); addDropped(r.dropped); themes.push(...r.themes)
+      }
+    }
+    // ZD1 — CORROBORATION: a trend another source family also observed (the tenant's own visitors' questions, cited research, its own
+    // market figures) is re-assessed with that second, independent source; a trend seen on one platform alone stays exploratory.
+    themes.splice(0, themes.length, ...corroborateTrendThemes(themes))
 
     // File in the ONE pool THROUGH THE ONE INTAKE (wave 154, lane 154G1 — this pass inserted directly at the batch-2 base),
     // under the tenant's system source. Idempotent per theme: the intake's dedup key is `ti:<theme_key>`.
@@ -348,6 +383,7 @@ export const TOPIC_KIND_LADDER: Readonly<Record<string, { rung: BriefRung; sourc
   website_question: { rung: "first_party", sourceClass: "idea" },
   search_demand_first_party: { rung: "first_party", sourceClass: "idea" },
   own_content_outcome: { rung: "first_party", sourceClass: "idea" },
+  own_content_winner: { rung: "first_party", sourceClass: "idea" }, // wave 157 (157K, D05): the tenant's own measured winner
   own_observation: { rung: "first_party", sourceClass: "idea" },
   local_fact: { rung: "public_fact", sourceClass: "market_evidence" },
   news_article: { rung: "public_fact", sourceClass: "market_evidence" },
@@ -365,6 +401,11 @@ export const TOPIC_KIND_LADDER: Readonly<Record<string, { rung: BriefRung; sourc
   refurbish_competitor_post: { rung: "public_chatter", sourceClass: "idea" },
   web_research: { rung: "public_chatter", sourceClass: "idea" },
   manual_link: { rung: "public_chatter", sourceClass: "idea" },
+  // WAVE 158 (lane 158I, from 158B's typed evidence — lib/intent/movement-signals.ts evidenceTopicIdea): two topic kinds that name
+  // NO person. A permit TREND is counts of issued public permits in two equal windows (a public fact → market evidence); a
+  // relocation question is a public question or an institutional bulletin, reworded (idea only — never its author).
+  local_permit_trend: { rung: "public_fact", sourceClass: "market_evidence" },
+  local_relocation_question: { rung: "public_chatter", sourceClass: "idea" },
 })
 
 export type TopicRoute = "refurbish" | "omnipresence" | "newsletter" | "flyer" | "educational_video" | "portal_article" | "no_action"
@@ -397,15 +438,118 @@ export interface BriefTopicRow {
   scraped_at?: string | null
 }
 
-export interface TopicRouteDecision { route: TopicRoute; alternates: TopicRoute[]; executor: string | null; why: string }
+/**
+ * WAVE 157 (lane 157K): WHERE THE TENANT ACTS ON EACH ROUTE — an EXISTING page (scripts/wave157-k-guard.ts proves every href is a real
+ * app route). The executor above is the code; this is the person's door: a pool opportunity in the brief links to the surface that
+ * produces or approves it (the Command Center approves every topic-born draft; the campaign-bundle builder composes a multi-channel send).
+ */
+export const TOPIC_ROUTE_DESTINATIONS: Readonly<Record<Exclude<TopicRoute, "no_action">, { label: string; href: string }>> = Object.freeze({
+  refurbish: { label: "Command Center — approve the original draft (Refurbish)", href: "/dashboard/admin/command-center" },
+  omnipresence: { label: "Command Center — approve each platform variant", href: "/dashboard/admin/command-center" },
+  newsletter: { label: "Newsletters — the community / market section", href: "/newsletters" },
+  flyer: { label: "Marketing studio — flyer / print piece", href: "/dashboard/marketing/studio" },
+  educational_video: { label: "Education videos", href: "/dashboard/videos/education" },
+  portal_article: { label: "Blog / portal answer", href: "/dashboard/marketing/blog" },
+})
+/** The multi-channel follow-through: a route's approved piece can ride an authorized campaign bundle (app/actions/campaign-bundles.ts). */
+/** @proofSeam scripts/wave157-k-guard.ts §E checks the page exists; the product reader is buildTerritoryIntelligenceBrief (campaignBundlesHref). */
+export const TOPIC_CAMPAIGN_BUNDLES_HREF = "/settings/campaign-bundles"
+
+export interface TopicRouteDecision { route: TopicRoute; alternates: TopicRoute[]; executor: string | null; why: string; /** wave 157 (157K): the existing page where the tenant acts on it */ destination?: { label: string; href: string } | null }
 
 const COMPETITOR_KINDS = new Set(["meta_ad_creative", "competitor_ad", "competitor_post", "refurbish_competitor_post"])
 const SEARCH_KINDS = new Set(["google_trends", "search_demand_search_console", "search_demand_keyword_intel"])
 
-/** PURE — which existing executor may take this topic, or no action (with the reason). */
-export function routeTopicEvidence(t: BriefTopicRow, now: Date = new Date()): TopicRouteDecision {
-  const none = (why: string): TopicRouteDecision => ({ route: "no_action", alternates: [], executor: null, why })
-  const pick = (route: Exclude<TopicRoute, "no_action">, alternates: TopicRoute[], why: string): TopicRouteDecision => ({ route, alternates, executor: TOPIC_ROUTE_EXECUTORS[route], why })
+/**
+ * WAVE 159 ROUND Z (lane ZD1, PUNCHLIST P12 "the route is chosen by SOURCE KIND, not by fit to the audience") — WHAT THIS TENANT'S OWN
+ * AUDIENCE ANSWERED. Measured from the tenant's own records only (measureTopicAudience): the pieces each route produced in the window
+ * (content_topic_uses, this tenant) and how many of them the performance aggregator scored above zero on THIS tenant's own topics; the
+ * routes it cannot PUBLISH today (no active publishing account = a Refurbish / omnipresence piece can only wait in review). Those are
+ * DEMOTED behind the routes that can reach the audience now — never dropped: the idea is still worth preparing, and an office whose only
+ * fitting route is Refurbish keeps it. Absent = the source-kind order.
+ */
+export interface TopicAudienceContext {
+  routeYield: Partial<Record<Exclude<TopicRoute, "no_action">, { pieces: number; engaged: number }>>
+  noPublishingChannel: Array<Exclude<TopicRoute, "no_action">>
+  basis: string
+}
+/** A PRODUCT CHOICE (never a measurement): a route's yield is compared only once it produced this many pieces. */
+const TOPIC_AUDIENCE_POLICY = Object.freeze({ minPieces: 3 })
+/** content_topic_uses.asset_type (scripts/check-vocabularies.ts) → the route that produced it. Unlisted types route nowhere here. */
+const ASSET_TYPE_ROUTE: Readonly<Record<string, Exclude<TopicRoute, "no_action">>> = Object.freeze({
+  newsletter_campaign: "newsletter", newsletter_video: "educational_video", situational_reel: "educational_video", blog_post: "portal_article",
+  direct_mail_postcard: "flyer", social_post: "refurbish",
+})
+const ROUTE_WORDS: Readonly<Record<Exclude<TopicRoute, "no_action">, string>> = Object.freeze({
+  refurbish: "original social piece", omnipresence: "multi-platform piece", newsletter: "newsletter section", flyer: "flyer", educational_video: "education video", portal_article: "blog / portal answer",
+})
+
+/** PURE — re-rank a decision's candidate routes by THIS audience's measured response; a route with no publishing channel today is
+ *  demoted behind the ones that can publish (never removed — with nothing else open it stays, prepared for review). */
+function fitRouteToAudience(d: TopicRouteDecision, a: TopicAudienceContext): TopicRouteDecision {
+  if (d.route === "no_action") return d
+  const all = [d.route, ...d.alternates].filter((r, i, xs): r is Exclude<TopicRoute, "no_action"> => r !== "no_action" && xs.indexOf(r) === i)
+  const blocked = (r: Exclude<TopicRoute, "no_action">) => (a.noPublishingChannel.includes(r) ? 1 : 0)
+  const rate = (r: Exclude<TopicRoute, "no_action">): number | null => { const y = a.routeYield[r]; return y && y.pieces >= TOPIC_AUDIENCE_POLICY.minPieces ? y.engaged / y.pieces : null }
+  const ranked = [...all].sort((x, y) => blocked(x) - blocked(y) || (rate(y) ?? -1) - (rate(x) ?? -1) || all.indexOf(x) - all.indexOf(y))
+  const top = ranked[0]
+  const topRate = rate(top)
+  const y = a.routeYield[top]
+  const held = all.filter((r) => a.noPublishingChannel.includes(r))
+  const heldNote = held.length ? `; ${held.map((r) => ROUTE_WORDS[r]).join(", ")} can only wait in review — no active publishing account` : ""
+  const why = topRate !== null && top !== d.route
+    ? `your audience answered ${y!.engaged} of your last ${y!.pieces} ${ROUTE_WORDS[top]}s — chosen over the source's default (${ROUTE_WORDS[d.route as Exclude<TopicRoute, "no_action">] ?? d.route})${heldNote}. ${d.why}`
+    : topRate !== null ? `your audience answered ${y!.engaged} of your last ${y!.pieces} ${ROUTE_WORDS[top]}s — the source's default fits${heldNote}. ${d.why}`
+    : top !== d.route ? `${ROUTE_WORDS[d.route as Exclude<TopicRoute, "no_action">] ?? d.route} cannot publish here yet (${a.basis}); the next fit is used. ${d.why}`
+    : blocked(top) ? `${d.why} (prepared for review only — no active publishing account; no measured response yet for this audience)`
+    : `${d.why} (no measured response yet for this audience — the source's order stands)`
+  return { route: top, alternates: ranked.slice(1), executor: TOPIC_ROUTE_EXECUTORS[top], why, destination: TOPIC_ROUTE_DESTINATIONS[top] }
+}
+
+/** Read THIS tenant's audience response (its own uses, its own topics' measured scores, its active accounts). Every refusal is said. @proofSeam scripts/wave159-zd1-guard.ts (wave 159 round Z) drives measureTopicAudience directly on fixture inputs; its production caller is in this file. */
+export async function measureTopicAudience(db: Db, brokerageId: string, opts: { now?: Date; windowDays?: number } = {}): Promise<{ context: TopicAudienceContext | null; blindSpot: string | null }> {
+  const now = opts.now ?? new Date()
+  const days = opts.windowDays ?? 90
+  if (!brokerageId) return { context: null, blindSpot: "no tenant" }
+  const { data: uses, error: uErr } = await db.from("content_topic_uses").select("topic_id, asset_type").eq("brokerage_id", brokerageId).gte("used_at", new Date(now.getTime() - days * DAY_MS).toISOString()).limit(5000)
+  if (uErr) return { context: null, blindSpot: `audience response not read (${uErr.message ?? "unknown"}) — routes follow the source kind` }
+  const list = (uses ?? []) as Array<{ topic_id: string | null; asset_type: string | null }>
+  const ids = [...new Set(list.map((u) => u.topic_id).filter((x): x is string => !!x))]
+  const scored = new Set<string>()
+  if (ids.length) {
+    // THIS tenant's own topics only — a platform-pool topic's score mixes every office's pieces, so it is never this audience's answer.
+    const { data: own, error: oErr } = await db.from("content_topic_bank").select("id, performance_score").eq("brokerage_id", brokerageId).in("id", ids.slice(0, 1000))
+    if (oErr) return { context: null, blindSpot: `audience response not read (${oErr.message ?? "unknown"}) — routes follow the source kind` }
+    for (const r of (own ?? []) as Array<{ id: string; performance_score: number | null }>) if (typeof r.performance_score === "number" && r.performance_score > 0) scored.add(r.id)
+  }
+  const routeYield: TopicAudienceContext["routeYield"] = {}
+  for (const u of list) {
+    const route = u.asset_type ? ASSET_TYPE_ROUTE[u.asset_type] : undefined
+    if (!route) continue
+    const y = routeYield[route] ?? { pieces: 0, engaged: 0 }
+    y.pieces++
+    if (u.topic_id && scored.has(u.topic_id)) y.engaged++
+    routeYield[route] = y
+  }
+  const { data: acc, error: aErr } = await db.from("social_media_accounts").select("id").eq("brokerage_id", brokerageId).eq("is_active", true).limit(1)
+  const noPublishingChannel: TopicAudienceContext["noPublishingChannel"] = !aErr && (acc ?? []).length === 0 ? ["refurbish", "omnipresence"] : []
+  const parts = Object.entries(routeYield).map(([r, y]) => `${y!.engaged}/${y!.pieces} ${ROUTE_WORDS[r as Exclude<TopicRoute, "no_action">]}s answered`)
+  return {
+    context: { routeYield, noPublishingChannel, basis: `${parts.length ? parts.join(", ") : "no topic-linked pieces yet"} in ${days} days${noPublishingChannel.length ? "; no active publishing account" : ""}${aErr ? "; publishing accounts unreadable" : ""}` },
+    blindSpot: aErr ? `publishing accounts not read (${aErr.message ?? "unknown"})` : null,
+  }
+}
+
+/** PURE — which existing executor may take this topic, or no action (with the reason). With `audience` (ZD1), the candidate routes
+ *  are re-ranked by this tenant's own measured response; without it, the source-kind order stands. */
+export function routeTopicEvidence(t: BriefTopicRow, now: Date = new Date(), audience?: TopicAudienceContext | null): TopicRouteDecision {
+  const base0 = routeBySourceKind(t, now)
+  return audience ? fitRouteToAudience(base0, audience) : base0
+}
+
+function routeBySourceKind(t: BriefTopicRow, now: Date): TopicRouteDecision {
+  const none = (why: string): TopicRouteDecision => ({ route: "no_action", alternates: [], executor: null, why, destination: null })
+  const pick = (route: Exclude<TopicRoute, "no_action">, alternates: TopicRoute[], why: string): TopicRouteDecision => ({ route, alternates, executor: TOPIC_ROUTE_EXECUTORS[route], why, destination: TOPIC_ROUTE_DESTINATIONS[route] })
   if (t.status !== "fresh") return none(`the topic is ${t.status ?? "of unknown status"} — retired, used or rejected topics start nothing`)
   if (!t.expires_at || Date.parse(t.expires_at) <= now.getTime()) return none("the topic's freshness window has ended")
   const rd = t.raw_data ?? {}
@@ -413,6 +557,13 @@ export function routeTopicEvidence(t: BriefTopicRow, now: Date = new Date()): To
   const observations = Number(rd.independent_observations ?? 0)
   if (Array.isArray(rd.source_removals) && rd.source_removals.length && observations === 0) return none("every source behind the topic was removed — dependent content must not start")
   if (!kind) return none("filed before the one intake — no source kind to route on")
+  // ZD1 (RA06) — A TREND routes only when its signal is actionable; a weak sample or a stale trend stays exploratory / held, said.
+  const sig = rd.trend_signal as { claims_trend?: boolean; tier?: string; audience_relevance?: string; reasons?: string[]; velocity?: { current?: number }; corroboration?: { independent_sources?: number } } | undefined
+  if (sig?.claims_trend === true) {
+    if (sig.tier !== "actionable") return none(`an ${sig.tier ?? "unassessed"} trend — kept for research, not routed to a writer: ${(sig.reasons ?? []).slice(0, 3).join("; ") || "no reason recorded"}`)
+    if (sig.audience_relevance === "competitor_intelligence") return pick("refurbish", [], `competitor intelligence with a real sample (${sig.velocity?.current ?? "?"} observations, ${sig.corroboration?.independent_sources ?? "?"} independent sources) — an ORIGINAL answer to what people ask about the company; never disparaging, never a consumer writer's theme`)
+    return pick("refurbish", ["omnipresence", "educational_video", "newsletter", "portal_article"], `an actionable trend (${sig.velocity?.current ?? "?"} observations, ${sig.corroboration?.independent_sources ?? "?"} independent sources) — an ORIGINAL local campaign in the subscriber's voice; the source's words never reach the writer`)
+  }
   const evidenceKind = String(rd.evidence?.kind ?? rd.popularity_evidence_type ?? "unknown")
   const local = rd.intake?.freshness?.local_specificity ? rd.intake.freshness.local_specificity !== "none"
     : !!(t.geo_relevance && ((t.geo_relevance.cities ?? []).length || (t.geo_relevance.states ?? []).length || (t.geo_relevance.zip_codes ?? []).length))
@@ -421,12 +572,16 @@ export function routeTopicEvidence(t: BriefTopicRow, now: Date = new Date()): To
   let base: TopicRouteDecision
   if (COMPETITOR_KINDS.has(kind)) base = pick("refurbish", [], "a competitor concept — an ORIGINAL piece in the subscriber's voice; no copied text, no borrowed metrics")
   else if (kind === "own_content_outcome") base = pick("refurbish", [], "the tenant's own piece under its own measured baseline — refresh it")
+  // WAVE 157 (157K, D05): a MEASURED own winner earns an ORIGINAL refresh, and multi-platform presence once that master is approved.
+  else if (kind === "own_content_winner") base = pick("refurbish", ["omnipresence"], "the tenant's own delivered piece beat its own measured baseline — an original fresh piece on the idea")
   else if (kind === "local_fact") {
     const ev = rd.intake?.freshness?.event_date ?? rd.event_start ?? null
     const upcoming = typeof ev === "string" && Date.parse(ev) > now.getTime()
     base = upcoming ? pick("newsletter", ["flyer", "educational_video"], "a verified upcoming local event — the newsletter's community section (R8), a flyer if the office wants print")
       : pick("newsletter", ["portal_article"], "a verified local fact — market / community education")
-  } else if (kind === "news_article") base = pick("newsletter", ["portal_article"], "a credited headline — market education with the source named")
+  } else if (kind === "local_permit_trend") base = pick("newsletter", ["educational_video", "portal_article"], "a measured local permit trend (counts only, no address, no owner) — original homeowner market education for the area; it names no person and is never an outreach list")
+  else if (kind === "local_relocation_question") base = pick("newsletter", ["educational_video", "portal_article"], "a public relocation question or bulletin — an original local relocation explainer written for everyone arriving, naming no one")
+  else if (kind === "news_article") base = pick("newsletter", ["portal_article"], "a credited headline — market education with the source named")
   else if (SEARCH_KINDS.has(kind)) base = local ? pick("newsletter", ["educational_video", "portal_article"], "real local search demand — a market-education section that answers it")
     : pick("portal_article", ["educational_video"], "search demand without a place — an evergreen answer")
   else if (kind === "website_question" || kind === "search_demand_first_party" || kind === "own_observation") base = pick("portal_article", ["educational_video", "newsletter"], "a question this tenant's own people keep asking — answer it where it is asked")
@@ -435,7 +590,7 @@ export function routeTopicEvidence(t: BriefTopicRow, now: Date = new Date()): To
   else return none(`no route policy names source kind ${kind}`)
 
   if (evidenceKind === "measured" && observations >= TOPIC_ROUTE_POLICY.omnipresenceMinObservations && !COMPETITOR_KINDS.has(kind)) {
-    return { route: "omnipresence", alternates: [base.route, ...base.alternates].filter((r) => r !== "omnipresence"), executor: TOPIC_ROUTE_EXECUTORS.omnipresence, why: `${observations} distinct observations with measured evidence — present it on every platform (${base.why})` }
+    return { route: "omnipresence", alternates: [base.route, ...base.alternates].filter((r) => r !== "omnipresence"), executor: TOPIC_ROUTE_EXECUTORS.omnipresence, why: `${observations} distinct observations with measured evidence — present it on every platform (${base.why})`, destination: TOPIC_ROUTE_DESTINATIONS.omnipresence }
   }
   return base
 }
@@ -451,6 +606,10 @@ export interface BriefEntry {
   observations: number
   freshness: { eventDate: string | null; firstSeen: string | null; lastChecked: string | null; expiresAt: string | null; localSpecificity: string }
   route: TopicRouteDecision
+  /** ZD1: a trend's signal quality (tier + reasons), when the topic claims a trend. */
+  signal?: { tier: string; reasons: string[]; evidence: string } | null
+  /** ZD1 (RA05/RA06): the original campaign the route would start — what it teaches, the artifact, the trigger and the readback. */
+  campaign?: TrendCampaignBrief | null
 }
 
 export interface IntelligenceBrief {
@@ -475,15 +634,28 @@ export interface IntelligenceBrief {
     qualifiedContacts: null
     costPerQualifiedContact: null
     unknownBecause: string
+    /** WAVE 157 (157K — "data follows outcomes"): the ROI denominator is CONFIRMED DELIVERY, never a draft. null = unreadable. */
+    deliveredAssets: number | null
+    /** spend ÷ delivered assets; null (UNKNOWN) until at least one topic-linked asset was delivered or while spend is unknown. */
+    costPerDeliveredAsset: number | null
+    deliveryBasis: string
+    /** Attribution per source: the CHARGED calls (booked rows with a cost above zero) and their spend, per vendor. */
+    bySource: Array<{ vendor: string; chargedCalls: number; spendUsd: number }>
+    /** Per channel: topic-linked assets and how many carry provider-CONFIRMED delivery; `sentNotConfirmed` = handed to the mail provider, no confirmation yet (not counted as delivered). */
+    deliveredByChannel?: Record<string, { linked: number; delivered: number; sentNotConfirmed?: number }>
+    /** Channels whose delivery the tree does not record — not counted, and said. */
+    unmeasuredChannels?: Array<{ channel: string; linked: number }>
   }
   blindSpots: string[]
   error: string | null
+  /** wave 157 (157K): where a routed piece's multi-channel follow-through is composed (TOPIC_CAMPAIGN_BUNDLES_HREF). */
+  campaignBundlesHref?: string
 }
 
 /** vendor_usage_tracking.request_metadata.system_source values that ARE intelligence spend (proven bookings only). */
 export const INTELLIGENCE_SPEND_SYSTEM_SOURCES = ["local_intel", "brand_listening"] as const
 
-function briefEntry(t: BriefTopicRow, now: Date): BriefEntry {
+function briefEntry(t: BriefTopicRow, now: Date, audience?: TopicAudienceContext | null): BriefEntry {
   const rd = t.raw_data ?? {}
   const kind = typeof rd.intake?.source_kind === "string" ? rd.intake.source_kind : null
   const lad = kind ? TOPIC_KIND_LADDER[kind] : undefined
@@ -497,7 +669,8 @@ function briefEntry(t: BriefTopicRow, now: Date): BriefEntry {
       basis: value === null ? "unknown — not measured; no number is shown" : evKind === "proxy" ? "a proxy from the source (not the tenant's own engagement)" : "measured at the source (not the tenant's own engagement)" },
     observations: Number(rd.independent_observations ?? 0) || 0,
     freshness: { eventDate: fr.event_date ?? null, firstSeen: fr.first_seen ?? rd.intake?.first_observed_at ?? null, lastChecked: fr.last_checked ?? t.scraped_at ?? null, expiresAt: t.expires_at, localSpecificity: fr.local_specificity ?? "unknown" },
-    route: routeTopicEvidence(t, now),
+    route: routeTopicEvidence(t, now, audience),
+    signal: rd.trend_signal?.claims_trend === true ? { tier: String(rd.trend_signal.tier), reasons: Array.isArray(rd.trend_signal.reasons) ? rd.trend_signal.reasons.slice(0, 5) : [], evidence: String(rd.trend_signal.engagement?.label ?? "none") } : null,
   }
 }
 
@@ -521,7 +694,7 @@ function topicInTerritory(geo: BriefTopicRow["geo_relevance"], m: { city: string
 export async function buildTerritoryIntelligenceBrief(db: Db, brokerageId: string, opts: { now?: Date; windowHours?: number; costWindowDays?: number; includeCost?: boolean } = {}): Promise<IntelligenceBrief> {
   const now = opts.now ?? new Date()
   const windowHours = opts.windowHours ?? 24
-  const out: IntelligenceBrief = { ok: false, brokerageId, generatedAt: now.toISOString(), windowHours, territories: [], tenantWide: [], freshTotal: 0, byRung: {}, byRoute: {}, cost: null, blindSpots: [], error: null }
+  const out: IntelligenceBrief = { ok: false, brokerageId, generatedAt: now.toISOString(), windowHours, territories: [], tenantWide: [], freshTotal: 0, byRung: {}, byRoute: {}, cost: null, blindSpots: [], error: null, campaignBundlesHref: TOPIC_CAMPAIGN_BUNDLES_HREF }
   if (!brokerageId) { out.error = "no tenant"; return out }
   const { data: markets, error: mErr } = await db.from("lead_scraping_markets").select("id, name, city, state, zip_codes").eq("brokerage_id", brokerageId).eq("is_active", true).limit(50)
   if (mErr) out.blindSpots.push(`territories not read (${mErr.message ?? "unknown"}) — every topic is listed tenant-wide`)
@@ -535,8 +708,12 @@ export async function buildTerritoryIntelligenceBrief(db: Db, brokerageId: strin
   const since = now.getTime() - windowHours * 3_600_000
   const today = rows.filter((r) => { const at = Date.parse(String(r.scraped_at ?? "")); return Number.isFinite(at) && at >= since })
   out.territories = terr.map((m) => ({ id: m.id, label: m.name || [m.city, m.state].filter(Boolean).join(", ") || m.id, entries: [] }))
+  // ZD1 (P12): the routes fit THIS tenant's audience — read once from its own records; unreadable = the source-kind order, said.
+  const aud = today.length ? await measureTopicAudience(db, brokerageId, { now }) : { context: null, blindSpot: null }
+  if (aud.blindSpot) out.blindSpots.push(aud.blindSpot)
   for (const r of today) {
-    const e = briefEntry(r, now)
+    const e = briefEntry(r, now, aud.context)
+    e.campaign = e.route.route === "no_action" ? null : composeTrendCampaignBrief({ id: r.id, title: r.topic_title, raw_data: r.raw_data, categories: r.categories, geo_relevance: r.geo_relevance }, { route: e.route.route, why: e.route.why })
     out.byRung[e.rung] = (out.byRung[e.rung] ?? 0) + 1
     out.byRoute[e.route.route] = (out.byRoute[e.route.route] ?? 0) + 1
     let placed = false
@@ -550,11 +727,21 @@ export async function buildTerritoryIntelligenceBrief(db: Db, brokerageId: strin
     const days = opts.costWindowDays ?? 30
     const sinceIso = new Date(now.getTime() - days * DAY_MS).toISOString()
     const unknownBecause = "no attribution link from a topic to a conversation or a Contact exists in the schema — never estimated"
-    const cost: NonNullable<IntelligenceBrief["cost"]> = { windowDays: days, spendUsd: null, spendBasis: "", topicLinkedAssets: 0, costPerTopicLinkedAsset: null, assistedConversations: null, costPerAssistedConversation: null, qualifiedContacts: null, costPerQualifiedContact: null, unknownBecause }
-    const { data: spend, error: sErr } = await db.from("vendor_usage_tracking").select("total_cost, request_metadata").eq("brokerage_id", brokerageId).gte("created_at", sinceIso).limit(5000)
+    const cost: NonNullable<IntelligenceBrief["cost"]> = { windowDays: days, spendUsd: null, spendBasis: "", topicLinkedAssets: 0, costPerTopicLinkedAsset: null, assistedConversations: null, costPerAssistedConversation: null, qualifiedContacts: null, costPerQualifiedContact: null, unknownBecause, deliveredAssets: null, costPerDeliveredAsset: null, deliveryBasis: "", bySource: [] }
+    const { data: spend, error: sErr } = await db.from("vendor_usage_tracking").select("vendor_name, total_cost, request_metadata").eq("brokerage_id", brokerageId).gte("created_at", sinceIso).limit(5000)
     if (sErr) cost.spendBasis = `spend unknown — vendor_usage_tracking read refused (${sErr.message ?? "unknown"})`
     else {
-      const mine = ((spend ?? []) as Array<{ total_cost: number | null; request_metadata: Record<string, any> | null }>).filter((r) => (INTELLIGENCE_SPEND_SYSTEM_SOURCES as readonly string[]).includes(String(r.request_metadata?.system_source ?? "")))
+      const mine = ((spend ?? []) as Array<{ vendor_name?: string | null; total_cost: number | null; request_metadata: Record<string, any> | null }>).filter((r) => (INTELLIGENCE_SPEND_SYSTEM_SOURCES as readonly string[]).includes(String(r.request_metadata?.system_source ?? "")))
+      // WAVE 157 (157K): attribution PER SOURCE — a charged call is a booked row with a price above zero (the ledgers book success only).
+      const per = new Map<string, { vendor: string; chargedCalls: number; spendUsd: number }>()
+      for (const r of mine) {
+        if (typeof r.total_cost !== "number" || !(r.total_cost > 0)) continue
+        const v = String(r.vendor_name ?? "unknown")
+        const e = per.get(v) ?? { vendor: v, chargedCalls: 0, spendUsd: 0 }
+        e.chargedCalls++; e.spendUsd = Math.round((e.spendUsd + r.total_cost) * 100) / 100
+        per.set(v, e)
+      }
+      cost.bySource = [...per.values()].sort((a, b) => b.spendUsd - a.spendUsd)
       const unpriced = mine.filter((r) => r.request_metadata?.price_state === "unknown" || typeof r.total_cost !== "number").length
       if (unpriced > 0) cost.spendBasis = `spend unknown — ${unpriced} of ${mine.length} intelligence bookings carry no price`
       else { cost.spendUsd = Math.round(mine.reduce((n, r) => n + Number(r.total_cost), 0) * 100) / 100; cost.spendBasis = `${mine.length} platform-covered booking(s) under ${INTELLIGENCE_SPEND_SYSTEM_SOURCES.join(" / ")} (vendor_usage_tracking)` }
@@ -563,10 +750,106 @@ export async function buildTerritoryIntelligenceBrief(db: Db, brokerageId: strin
     if (uErr) out.blindSpots.push(`topic-linked assets not read (${uErr.message ?? "unknown"}) — cost per asset unknown`)
     else cost.topicLinkedAssets = new Set(((uses ?? []) as Array<{ asset_id: string | null; asset_type: string | null }>).filter((u) => u.asset_id).map((u) => `${u.asset_type}:${u.asset_id}`)).size
     cost.costPerTopicLinkedAsset = cost.spendUsd !== null && !uErr && cost.topicLinkedAssets > 0 ? Math.round((cost.spendUsd / cost.topicLinkedAssets) * 100) / 100 : null
+    // WAVE 157 (157K — "ROI denominator uses actual charged provider calls and confirmed delivered actions"): a topic-linked asset counts as
+    // DELIVERED only where the tree records the provider's acknowledgement for its channel (deliveredTopicAssets). A channel with no such
+    // evidence is listed in unmeasuredChannels — never a silent zero. Before the first delivery the cost per delivered asset is UNKNOWN.
+    if (uErr) cost.deliveryBasis = "delivery unknown — the topic-linked assets could not be read"
+    else {
+      const d = await deliveredTopicAssets(db, brokerageId, (uses ?? []) as Array<{ asset_id: string | null; asset_type: string | null }>)
+        .catch((e: unknown) => ({ delivered: 0, byChannel: {}, unmeasured: [], refused: [`delivery read failed (${e instanceof Error ? e.message : String(e)})`] }))
+      cost.deliveredByChannel = d.byChannel
+      cost.unmeasuredChannels = d.unmeasured
+      if (d.refused.length) cost.deliveryBasis = `delivery unknown — ${d.refused.join("; ")}`
+      else {
+        cost.deliveredAssets = d.delivered
+        const parts = Object.entries(d.byChannel).map(([c, v]) => `${c} ${v.delivered}/${v.linked}${v.sentNotConfirmed ? ` (${v.sentNotConfirmed} ${DELIVERY_NOT_CONFIRMED_WORDS.toLowerCase()})` : ""}`)
+        cost.deliveryBasis = parts.length ? `delivered with provider evidence: ${parts.join(", ")}${d.unmeasured.length ? `; not measured: ${d.unmeasured.map((u) => `${u.channel} (${u.linked})`).join(", ")}` : ""}` : "no topic-linked asset yet — delivery unknown, cost per delivered asset unknown"
+      }
+    }
+    cost.costPerDeliveredAsset = cost.spendUsd !== null && (cost.deliveredAssets ?? 0) > 0 ? Math.round((cost.spendUsd / (cost.deliveredAssets as number)) * 100) / 100 : null
     out.cost = cost
     out.blindSpots.push("topic-linked assets are content_topic_uses rows — a topic used in an asset; publication is not verified here")
+    out.blindSpots.push("delivered = provider evidence per channel (social: external id; newsletter / its video: the email provider CONFIRMED delivery — a delivered, open or click event — a send it only accepted reads \"sent, delivery not yet confirmed\" and is not counted; blog: published with its public URL; podcast: published with its audio URL); channels without such evidence are listed as not measured")
+    out.blindSpots.push("newsletter delivery confirmations exist only for messages SendGrid carried — a send through another mail provider is never confirmed here")
     out.blindSpots.push("community / Apify / Exa / RSS / Reddit topic transports report cost on the action ledger only — not yet booked under a system source this brief reads")
   }
   out.ok = true
   return out
+}
+
+/**
+ * WAVE 157 (lane 157K): WHICH TOPIC-LINKED ASSETS WERE DELIVERED, by the evidence each channel actually records (read, never assumed):
+ *   social_post          — social_posts published WITH external_post_id (the publish cron's provider acknowledgement);
+ *   newsletter_campaign  — the email provider CONFIRMED at least one message arrived: a newsletter_sends row the provider-event fan-out
+ *                          stamped opened / clicked (it finds the row by provider_message_id), OR a confirmed delivery claim counted
+ *                          through THE ONE count (lib/outcomes/reconciliation.ts countCampaignDeliveryEvidence). 159K2 follow-up 3:
+ *                          a row the provider merely ACCEPTED (provider_message_id + status 'sent') used to count as delivered; it is
+ *                          now `sentNotConfirmed` and reads "sent, delivery not yet confirmed" — a hand-over is not a delivery;
+ *   newsletter_video     — its newsletter_video_renders row's campaign, delivered as above (the video rides that email);
+ *   blog_post            — blog_posts publish_status 'published' with published_at and a public address (slug or wordpress_post_id);
+ *   podcast_episode      — podcast_episodes status 'published' with published_at and audio_url.
+ * Any other asset type (marketing_plan_item, situational_reel, direct_mail_postcard, …) has no delivery evidence here: UNMEASURED.
+ * Every read is tenant-pinned; a refused read makes delivery unknown (returned in `refused`), never zero.
+ */
+async function deliveredTopicAssets(db: Db, brokerageId: string, uses: Array<{ asset_id: string | null; asset_type: string | null }>): Promise<{ delivered: number; byChannel: Record<string, { linked: number; delivered: number; sentNotConfirmed?: number }>; unmeasured: Array<{ channel: string; linked: number }>; refused: string[] }> {
+  const ids = new Map<string, Set<string>>()
+  for (const u of uses) if (u.asset_id && u.asset_type) { const set = ids.get(u.asset_type) ?? new Set<string>(); set.add(u.asset_id); ids.set(u.asset_type, set) }
+  const byChannel: Record<string, { linked: number; delivered: number; sentNotConfirmed?: number }> = {}
+  const unmeasured: Array<{ channel: string; linked: number }> = []
+  const refused: string[] = []
+  const list = (t: string) => [...(ids.get(t) ?? [])]
+  // 159K2 follow-up 3: DELIVERED = the provider CONFIRMED it (an open / click the fan-out stamped by message id, or a confirmed
+  // delivery claim counted through countCampaignDeliveryEvidence). HANDED OVER = the provider accepted it (message id, status sent) —
+  // reported beside the count as "sent, delivery not yet confirmed", never folded into it.
+  const sentCampaigns = async (campaignIds: string[]): Promise<{ delivered: Set<string>; handedOver: Set<string> } | null> => {
+    if (!campaignIds.length) return { delivered: new Set(), handedOver: new Set() }
+    const { data, error } = await db.from("newsletter_sends").select("campaign_id, provider_message_id, status").eq("brokerage_id", brokerageId).in("campaign_id", campaignIds)
+    if (error) { refused.push(`newsletter_sends read refused (${error.message ?? "unknown"})`); return null }
+    const accepted = ((data ?? []) as Array<{ campaign_id: string | null; provider_message_id: string | null; status: string | null }>).filter((r) => r.campaign_id && !!r.provider_message_id)
+    const handedOver = new Set(accepted.filter((r) => ["sent", "opened", "clicked"].includes(String(r.status))).map((r) => r.campaign_id as string))
+    const delivered = new Set(accepted.filter((r) => ["opened", "clicked"].includes(String(r.status))).map((r) => r.campaign_id as string))
+    const pending = campaignIds.filter((id) => !delivered.has(id))
+    const evidence = await Promise.all(pending.map((id) => countCampaignDeliveryEvidence(db, { brokerageId, campaignId: id })))
+    for (let i = 0; i < pending.length; i++) {
+      const ev = evidence[i]
+      if (!ev.ok) { refused.push(`newsletter delivery confirmations not read (${ev.refusal})`); return null }
+      if (ev.confirmed > 0) { delivered.add(pending[i]); handedOver.add(pending[i]) }
+    }
+    return { delivered, handedOver }
+  }
+  for (const [type] of ids) {
+    const linked = list(type)
+    if (type === "social_post") {
+      const { data, error } = await db.from("social_posts").select("id, status, external_post_id").eq("brokerage_id", brokerageId).in("id", linked)
+      if (error) { refused.push(`social_posts read refused (${error.message ?? "unknown"})`); continue }
+      byChannel[type] = { linked: linked.length, delivered: ((data ?? []) as Array<{ status: string | null; external_post_id: string | null }>).filter((p) => p.status === "published" && !!p.external_post_id).length }
+    } else if (type === "newsletter_campaign") {
+      const sent = await sentCampaigns(linked)
+      if (sent) {
+        const delivered = linked.filter((id) => sent.delivered.has(id)).length
+        const sentNotConfirmed = linked.filter((id) => sent.handedOver.has(id) && !sent.delivered.has(id)).length
+        byChannel[type] = { linked: linked.length, delivered, ...(sentNotConfirmed ? { sentNotConfirmed } : {}) }
+      }
+    } else if (type === "newsletter_video") {
+      const { data, error } = await db.from("newsletter_video_renders").select("id, newsletter_campaign_id").eq("brokerage_id", brokerageId).in("id", linked)
+      if (error) { refused.push(`newsletter_video_renders read refused (${error.message ?? "unknown"})`); continue }
+      const toCampaign = new Map(((data ?? []) as Array<{ id: string; newsletter_campaign_id: string | null }>).map((r) => [r.id, r.newsletter_campaign_id]))
+      const sent = await sentCampaigns([...new Set([...toCampaign.values()].filter((c): c is string => !!c))])
+      if (sent) {
+        const campaignOf = (id: string) => toCampaign.get(id) ?? null
+        const delivered = linked.filter((id) => { const c = campaignOf(id); return !!c && sent.delivered.has(c) }).length
+        const sentNotConfirmed = linked.filter((id) => { const c = campaignOf(id); return !!c && sent.handedOver.has(c) && !sent.delivered.has(c) }).length
+        byChannel[type] = { linked: linked.length, delivered, ...(sentNotConfirmed ? { sentNotConfirmed } : {}) }
+      }
+    } else if (type === "blog_post") {
+      const { data, error } = await db.from("blog_posts").select("id, publish_status, published_at, slug, wordpress_post_id").eq("brokerage_id", brokerageId).in("id", linked)
+      if (error) { refused.push(`blog_posts read refused (${error.message ?? "unknown"})`); continue }
+      byChannel[type] = { linked: linked.length, delivered: ((data ?? []) as Array<{ publish_status: string | null; published_at: string | null; slug: string | null; wordpress_post_id: string | number | null }>).filter((b) => b.publish_status === "published" && !!b.published_at && (!!b.slug || b.wordpress_post_id != null)).length }
+    } else if (type === "podcast_episode") {
+      const { data, error } = await db.from("podcast_episodes").select("id, status, published_at, audio_url").eq("brokerage_id", brokerageId).in("id", linked)
+      if (error) { refused.push(`podcast_episodes read refused (${error.message ?? "unknown"})`); continue }
+      byChannel[type] = { linked: linked.length, delivered: ((data ?? []) as Array<{ status: string | null; published_at: string | null; audio_url: string | null }>).filter((e) => e.status === "published" && !!e.published_at && !!e.audio_url).length }
+    } else unmeasured.push({ channel: type, linked: linked.length })
+  }
+  return { delivered: Object.values(byChannel).reduce((n, c) => n + c.delivered, 0), byChannel, unmeasured, refused }
 }

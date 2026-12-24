@@ -360,6 +360,12 @@ async function main() {
       && ["8.8.8.8", "93.184.216.34", "2606:4700:4700::1111"].every((ip) => isPublicIpAddress(ip)))
     check("requestHostRefusal (every browser request): data:/blob: pass; file:, a private literal and an internal name are refused; a public CDN passes",
       requestHostRefusal("data:image/png;base64,AA") === null && requestHostRefusal("file:///etc/passwd") !== null && requestHostRefusal("http://10.1.2.3/x") !== null && requestHostRefusal("https://svc.internal/x") !== null && requestHostRefusal("https://cdn.jsdelivr.net/x.js") === null)
+    // wave 159, lane Y7B: the URL parser rewrites [::ffff:127.0.0.1] to [::ffff:7f00:1] before requestHostRefusal sees it. The
+    // pre-move test recognised only the dotted spelling, so the hex one read as PUBLIC and the request went out. Judged as the
+    // URL hands it over, every spelling of a mapped, IPv4-compatible or 6to4 inward address is refused; a mapped public one passes.
+    const MAPPED = ["http://[::ffff:127.0.0.1]/", "http://[::ffff:169.254.169.254]/latest/meta-data/", "http://[::127.0.0.1]/", "http://[2002:7f00:1::1]/"]
+    check(`requestHostRefusal refuses an inward IPv6 literal in the spelling the URL parser hands it (${MAPPED.length}: mapped loopback, mapped metadata, IPv4-compatible, 6to4); a mapped PUBLIC address passes`,
+      MAPPED.every((u) => requestHostRefusal(u) !== null) && requestHostRefusal("http://[::ffff:8.8.8.8]/") === null, MAPPED.filter((u) => requestHostRefusal(u) === null).join(", "))
     // Re-anchored 86C (rule, not waypoint): every request now goes through fetchPinned, whose
     // FIRST step is requestHostRefusal (then the DNS pin) — the per-request URL rule still runs.
     check("puppeteer enforces it per request (interception on, every request through fetchPinned → requestHostRefusal first, navigation refusal surfaced)",

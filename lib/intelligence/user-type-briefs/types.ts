@@ -16,12 +16,22 @@
 
 export type Severity = "critical" | "high" | "medium" | "low"
 
+/**
+ * THE FIVE OUTCOME QUESTIONS a home dashboard leads with (wave 158, lane 158K — directive 158K: "what matters today ·
+ * what AI can do · what needs my judgment · where it is stuck · what value it generated"). A producer MAY say which
+ * question an item answers; the card (app/components/shell/todays-focus-card.tsx sortBriefIntoOutcomes) otherwise
+ * derives it from the item's id and owner. Never used to invent an item: an unanswered question says so.
+ */
+export type OutcomeLens = "today" | "ai_can_do" | "needs_judgment" | "stuck" | "value"
+
 export interface BriefPriority {
   /** Stable id used for action tracking (e.g., "deal-risk-{transaction_id}") */
   id: string
   title: string
   body: string
   severity: Severity
+  /** Which outcome question this item answers (optional — derived from the id when absent). */
+  lens?: OutcomeLens
   /** Claude manager (manager-registry ManagerKey) that produced/owns this item —
    *  every egress activity is owned by a named manager (zero orphans). */
   manager?: string
@@ -35,6 +45,8 @@ export interface BriefPriority {
 }
 
 export interface BriefMetric {
+  /** "value" = a measured outcome the work produced (shown under "What value it generated"); otherwise a plain KPI. */
+  lens?: OutcomeLens
   label: string
   value: string | number
   trend?: "up" | "down" | "flat"

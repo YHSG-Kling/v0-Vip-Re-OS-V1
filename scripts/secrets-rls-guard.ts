@@ -240,7 +240,9 @@ async function redactionLayer() {
   check("emitKernelEvent stores metadata through redactSecretValues", /const metadata: Record<string, unknown> = redactSecretValues\(/.test(emit))
   const ledger = code("lib/kernel/action-ledger.ts")
   check("withActionLedger stores detail through redactSecretValues", /detail:\s*redactSecretValues\(/.test(ledger))
-  check("CONTROL: the wiring check goes red on the unwrapped shape", !/detail:\s*redactSecretValues\(/.test(ledger.replace(/detail:\s*redactSecretValues\(/, "detail: (")))
+  // Every wrapped write is unwrapped, not only the first: the ledger has more than one detail writer (the claim, and since lane
+  // MN2b the machine-release receipt), so unwrapping one left the other matching and this control could not go red (2026-12-24).
+  check("CONTROL: the wiring check goes red on the unwrapped shape", !/detail:\s*redactSecretValues\(/.test(ledger.replace(/detail:\s*redactSecretValues\(/g, "detail: (")))
   // census: console calls in lib/ + app/ naming a secret-bearing identifier
   check("CONTROL: the console census sees a planted leak", consoleSecretHits(`console.error("x", tokens.access_token)`) === 1 && consoleSecretHits(`console.error("access_token missing")`) === 0)
   const files = [...walk("lib"), ...walk("app")]
@@ -334,9 +336,13 @@ function blockerLayer() {
   const stc = code("app/actions/buyer-offer/submit-to-compliance.ts")
   const gateAt = stc.indexOf("await requireCallerTenant()")
   check("submitOfferToCompliance gates on the session (requireCallerTenant) BEFORE createServiceClient()", gateAt > 0 && gateAt < stc.indexOf("createServiceClient()"))
-  check("…and refuses a foreign offer (session tenant must own the offer) + a sessionless caller without the presented secret", /offer\.brokerage_id !== sessionTenant/.test(stc) && /internalSecret === cronSecret/.test(stc) && /!caller\.ok && !presentedInternal/.test(stc))
+  check("…and refuses a foreign offer (session tenant must own the offer) + a sessionless caller without the presented secret", /offer\.brokerage_id !== sessionTenant/.test(stc) && /secretsEqual\(internalSecret, cronSecret\)/.test(stc) && /!caller\.ok && !presentedInternal/.test(stc))
+  check("POSITIVE CONTROL: a plain `===` secret compare (the timing-leak shape 159X3 retired) does not satisfy the offer-door check",
+    !/secretsEqual\(internalSecret, cronSecret\)/.test("const presentedInternal = !!cronSecret && !!internalSecret && internalSecret === cronSecret"))
   check("the only sessionless caller (auto-execute-offer) PRESENTS CRON_SECRET", /internalSecret:\s*process\.env\.CRON_SECRET/.test(code("lib/transactions/auto-execute-offer.ts")))
-  check("the userId attribution is the session user unless the caller is on the tenant-admin roster (TENANT_ADMIN_USER_TYPES, not a retyped list)", /TENANT_ADMIN_USER_TYPES\.has\(caller\.userType/.test(stc) && !/\["broker",\s*"broker_admin"/.test(stc))
+  // round QZ (R2A-06 follow-up): the door judges a DIRECT send as `sender` (the session caller when no internal secret was
+  // presented); the internal path's userId is the offer's agent, resolved server-side by auto-execute-offer.
+  check("the userId attribution on a direct send is the session user unless the caller is on the tenant-admin roster (TENANT_ADMIN_USER_TYPES, not a retyped list)", /TENANT_ADMIN_USER_TYPES\.has\((?:caller|sender)\.userType/.test(stc) && !/\["broker",\s*"broker_admin"/.test(stc))
   // direct-mail.ts — trackDelivery: the shared-secret gate precedes the service client
   const dm = code("app/actions/direct-mail.ts")
   const track = dm.slice(dm.indexOf("export async function trackDelivery"))

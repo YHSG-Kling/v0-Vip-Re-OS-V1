@@ -80,7 +80,7 @@ export function FollowupCard({
           Next follow-up
         </CardTitle>
         <CardDescription>
-          A stated future timeline. Reactivation cadences honour this date and stay quiet until it
+          A stated future timeline. Reactivation cadences honor this date and stay quiet until it
           arrives — this is not a reminder, it is a suppression.
         </CardDescription>
       </CardHeader>

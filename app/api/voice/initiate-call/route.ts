@@ -143,7 +143,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   // ── 1b. TCPA quiet-hours: outbound auto-dial calls must be 8am-9pm in
-  // the recipient's local time. Resolves area code → state → timezone.
+  // the recipient's local time. This door has no verified location for the
+  // number, so the window is judged conservatively across every plausible zone
+  // (wave 159 lane TW — an area code does not establish where a person is).
   const quietHoursCheck = checkQuietHours(phoneNumber)
   if (!quietHoursCheck.allowed) {
     return NextResponse.json(

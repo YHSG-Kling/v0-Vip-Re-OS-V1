@@ -315,7 +315,8 @@ function freshWorld(): void {
         { id: A.agent, user_id: A.user, brokerage_id: A.brokerage, created_at: "2026-01-01" },
         { id: B.agent, user_id: B.user, brokerage_id: B.brokerage, created_at: "2026-01-01" },
       ],
-      listings: [{ id: A.listing, brokerage_id: A.brokerage }, { id: B.listing, brokerage_id: B.brokerage }],
+      // Wave 159 (159A3): each listing carries its real owner — the boundary now asks subject reach of a named listing.
+      listings: [{ id: A.listing, brokerage_id: A.brokerage, agent_id: A.agent }, { id: B.listing, brokerage_id: B.brokerage, agent_id: B.agent }],
       podcast_templates: [{ id: B.template, brokerage_id: B.brokerage, agent_id: B.agent, use_count: 0 }],
       feature_flags: FEATURES.map((feature_key) => ({
         feature_key, enabled: true, superadmin_only: false,
@@ -593,7 +594,7 @@ function source() {
 
   console.log("\n── R3: each session door keeps its session gate and calls the ONE creator ──")
   const DOORS: Array<[string, string, string, RegExp]> = [
-    ["app/actions/ai-newsletter.ts", "aiWriteNewsletterContent", "authorNewsletterContent", /getAgentContext\(\)/],
+    ["app/actions/ai-newsletter.ts", "aiWriteNewsletterContent", "authorNewsletterContent", /get(?:Staff)?AgentContext\(\)/],
     ["app/actions/ai-newsletter.ts", "createNewsletterCampaign", "createNewsletterCampaign", /getAgentContext\(\)/],
     ["app/actions/email-campaigns.ts", "createEmailCampaign", "createEmailCampaign", /requireCaller\(\)/],
     ["app/actions/blog.ts", "saveBlogPost", "createBlogPostDraft", /getAgentContext\(\)/],

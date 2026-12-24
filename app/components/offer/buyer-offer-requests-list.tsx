@@ -59,8 +59,10 @@ export function BuyerOfferRequestsList({
 
   if (intents.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
-        {emptyMessage}
+      // 14 px at the muted-foreground contrast, centered in a readable measure (wave 159 round QZ, lane FR-C): it was 12 px on
+      // one ~1,070 px line inside the dashed box, hard to read.
+      <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground" data-offer-requests-empty>
+        <p className="mx-auto max-w-[640px]">{emptyMessage}</p>
       </div>
     )
   }
@@ -95,7 +97,7 @@ export function BuyerOfferRequestsList({
                 )}
                 <span
                   className={cn(
-                    "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide",
+                    "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide",
                     intent.status === "requested"
                       ? "bg-amber-100 border-amber-300 text-amber-800"
                       : "bg-blue-50 border-blue-200 text-blue-700",
@@ -104,22 +106,23 @@ export function BuyerOfferRequestsList({
                   {STATUS_LABEL[intent.status] ?? intent.status}
                 </span>
                 {intent.listing_id && (
-                  <span className="text-[10px] text-muted-foreground">Brokerage listing</span>
+                  <span className="text-xs text-muted-foreground">Brokerage listing</span>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground truncate">
+              {/* wraps: a one-line cut at 390 hid the address, the one fact that names the home (lane SC2) */}
+              <p className="text-xs text-muted-foreground break-words">
                 wants to submit an offer on {intent.property_address || "a property"}
               </p>
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {new Date(intent.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
               </p>
             </div>
-            <div className="flex items-center gap-1.5 flex-shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 flex-shrink-0">
               {intent.status === "requested" && (
                 <button
                   onClick={() => act(intent.id, () => acknowledgeOfferIntent(intent.id))}
                   disabled={busy}
-                  className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted/50 disabled:opacity-50 transition-colors flex items-center gap-1"
+                  className="rounded-md border border-border bg-background min-h-9 px-2.5 py-1.5 text-xs font-medium hover:bg-muted/50 disabled:opacity-50 transition-colors flex items-center gap-1"
                 >
                   {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
                   Acknowledge
@@ -127,7 +130,7 @@ export function BuyerOfferRequestsList({
               )}
               <Link
                 href={startOfferHref}
-                className="rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors flex items-center gap-1"
+                className="rounded-md bg-primary min-h-9 px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors flex items-center gap-1"
               >
                 <FileEdit className="h-3 w-3" />
                 Start Offer
@@ -135,7 +138,7 @@ export function BuyerOfferRequestsList({
               <button
                 onClick={() => act(intent.id, () => dismissOfferIntent(intent.id))}
                 disabled={busy}
-                className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted/50 disabled:opacity-50 transition-colors flex items-center gap-1"
+                className="rounded-md border border-border bg-background min-h-9 px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted/50 disabled:opacity-50 transition-colors flex items-center gap-1"
               >
                 {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}
                 Dismiss

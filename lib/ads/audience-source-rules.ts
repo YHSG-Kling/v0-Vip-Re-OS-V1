@@ -32,7 +32,7 @@
 //
 // ── THE ONE LINE THAT MATTERS MOST ───────────────────────────────────────────
 // `resolveSourceRuleNarrowing` has NO permissive default. A rule type it does not
-// recognise, a rule that is null, a rule whose filters do not pin down what its
+// recognize, a rule that is null, a rule whose filters do not pin down what its
 // name promises — every one of them REFUSES (CLAUDE.md §4, fail closed). A
 // fall-through default that WIDENS is the exact inversion of fail-closed and it is
 // what made this defect possible. Deleting that default is the fix; everything
@@ -187,7 +187,7 @@ export type AudienceUse = "inclusion" | "exclusion"
  * roster, both readers reach one function.
  *
  * DEFAULTS TO `"inclusion"`, and that default is safe in exactly one direction:
- * an unrecognised rule type is refused outright by `resolveSourceRuleNarrowing`
+ * an unrecognized rule type is refused outright by `resolveSourceRuleNarrowing`
  * before it can populate anything, so "inclusion" here can never widen what an
  * audience delivers — it can only decide which persona rule is applied to a rule
  * that some other gate is already going to refuse.
@@ -543,6 +543,10 @@ const NARROWERS: Record<SourceRuleType, Narrower> = {
   // ── LIFECYCLE / TYPE (3) ───────────────────────────────────────────────────
   lifetime_customers: (filters, now) => {
     const tenure = filters.min_tenure_months
+    // PAST CLIENTS ONLY, deliberately (wave 159, lane CT — m1361): this rule promises "past clients", people we closed with,
+    // and uploads them to an ad platform — so it reads the TYPE list alone (lifetime_customer), never the lifetime ROSTER's
+    // 'sphere' tag (lib/contact-types.ts LIFETIME_ROSTER). A sphere friend is not a past client, and widening an upload is the
+    // one direction an audience must never drift silently.
     const predicates: NarrowPredicate[] = [
       {
         column: "contact_type",
@@ -695,7 +699,7 @@ const NARROWERS: Record<SourceRuleType, Narrower> = {
         table: "listings",
         // `seller_contact_id` is the seller; `contact_id` is the older spelling
         // still carried by app/api/cron/seller-updates/route.ts:82, which reads
-        // `listing.seller_contact_id ?? listing.contact_id`. Both are honoured so
+        // `listing.seller_contact_id ?? listing.contact_id`. Both are honored so
         // this rule does not silently exclude rows written by the older writer.
         contactIdColumns: ["seller_contact_id", "contact_id"],
         predicates: [
@@ -925,7 +929,7 @@ export function resolveSourceRuleNarrowing(
       typeof r.type === "string" ? r.type : `(${typeof r.type})`,
       "unknown_type",
       `names source rule type ${JSON.stringify(r.type)}, which this product cannot resolve. The known ` +
-        `types are: ${SOURCE_RULE_TYPES.join(", ")}. An unrecognised type REFUSES rather than falling ` +
+        `types are: ${SOURCE_RULE_TYPES.join(", ")}. An unrecognized type REFUSES rather than falling ` +
         "through to an unnarrowed upload.",
     )
   }

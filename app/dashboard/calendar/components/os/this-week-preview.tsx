@@ -9,6 +9,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Calendar, ChevronRight, Clock, Sparkles, AlertTriangle } from "lucide-react"
 import Link from "next/link"
 import { generateWeeklyPlan } from "@/app/actions/ai-calendar-management"
+import { AI_PLANNING_OFF, AI_PLANNING_OFF_EVENT, plainAiOffLine } from "@/lib/ai/ai-error"
 
 // Stable singleton — createClient() inside a component body creates a new object
 // on every render, which breaks useEffect dependency comparisons.
@@ -58,6 +59,18 @@ export function ThisWeekPreview({ agentId }: ThisWeekPreviewProps) {
 
   const [isPending, startTransition] = useTransition()
   const [weeklyPlan, setWeeklyPlan] = useState<WeeklyPlan | null>(null)
+  // WAVE 159 (lane FB): a plan that could not be written (the action's typed aiUnavailable result, or a refusal) is said in
+  // words under the button — it used to do nothing at all, so the click read as ignored.
+  const [planError, setPlanError] = useState<string | null>(null)
+  // AI planning is OFF for the brokerage (wave 159 round QZ, lane FR-A — the review: "AI planning is off for your brokerage"
+  // sat above a "Generate AI Weekly Plan" button). Learned from this card's own attempt, or from the Weekly Plan card on the
+  // same page; while off, the button is replaced by the plain line.
+  const [aiOff, setAiOff] = useState<string | null>(null)
+  useEffect(() => {
+    const onOff = (e: Event) => setAiOff(String((e as CustomEvent).detail ?? "") || AI_PLANNING_OFF)
+    window.addEventListener(AI_PLANNING_OFF_EVENT, onOff)
+    return () => window.removeEventListener(AI_PLANNING_OFF_EVENT, onOff)
+  }, [])
   const [upcomingEvents, setUpcomingEvents] = useState<DayEvent[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -103,13 +116,22 @@ export function ThisWeekPreview({ agentId }: ThisWeekPreviewProps) {
     const weekStart = new Date()
     weekStart.setDate(weekStart.getDate() - weekStart.getDay())
 
+    setPlanError(null)
     startTransition(async () => {
-      const res = await generateWeeklyPlan({
-        agentId,
-        weekStartDate: weekStart.toISOString().split("T")[0],
-      })
-      if (res.success && res.weeklyPlan) {
-        setWeeklyPlan(res.weeklyPlan as WeeklyPlan)
+      try {
+        const res = await generateWeeklyPlan({
+          agentId,
+          weekStartDate: weekStart.toISOString().split("T")[0],
+        })
+        if (res.success && res.weeklyPlan) {
+          setWeeklyPlan(res.weeklyPlan as WeeklyPlan)
+        } else {
+          const off = plainAiOffLine(res.error ?? null)
+          if (off) setAiOff(off)
+          else setPlanError(res.error ?? "This week's plan could not be written right now.")
+        }
+      } catch {
+        setPlanError("This week's plan could not be written right now.")
       }
     })
   }
@@ -133,7 +155,7 @@ export function ThisWeekPreview({ agentId }: ThisWeekPreviewProps) {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle className="text-sm flex items-center gap-2">
             <Calendar className="h-4 w-4" />
             This Week Preview
@@ -211,6 +233,8 @@ export function ThisWeekPreview({ agentId }: ThisWeekPreviewProps) {
               </div>
             )}
           </div>
+        ) : aiOff ? (
+          <p role="status" className="text-xs text-muted-foreground" data-ai-off="">{aiOff}</p>
         ) : (
           <Button
             variant="outline"
@@ -222,6 +246,9 @@ export function ThisWeekPreview({ agentId }: ThisWeekPreviewProps) {
             <Sparkles className="h-3 w-3 mr-1.5" />
             {isPending ? "Generating..." : "Generate AI Weekly Plan"}
           </Button>
+        )}
+        {planError && !weeklyPlan && (
+          <p role="status" className="mt-2 text-xs text-muted-foreground">{planError} Nothing was changed.</p>
         )}
       </CardContent>
     </Card>

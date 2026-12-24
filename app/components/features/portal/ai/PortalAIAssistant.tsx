@@ -30,7 +30,15 @@ interface PortalAIAssistantProps {
    *  it open — "why am I suddenly looking at text chat". Cleared on the
    *  visitor's next send so it never lingers into an unrelated conversation. */
   fallbackNotice?: string | null
+  /** Below sm the CLOSED launcher lives in the portal header (PortalAssistantHeaderButton, PortalChatLauncher.tsx), not over the
+   *  page (wave 159 round QZ, lane SC1 — the review, buyer Properties at 360: the floating button covered "84/100", the fit score
+   *  in "Compare your finalists", on the first screen). Set only by a caller that renders that header button, so a phone is never
+   *  left without a way in. From sm up the floating button is unchanged. */
+  dockedBelowSm?: boolean
 }
+
+/** The window event the header button sends to open this assistant (one name, both sides read it here). */
+export const PORTAL_ASSISTANT_OPEN_EVENT = 'portal-assistant:open'
 
 // ── Suggested questions per portal view ──────────────────────────────────────
 
@@ -80,6 +88,7 @@ export default function PortalAIAssistant({
   persona,
   openSignal,
   fallbackNotice,
+  dockedBelowSm = false,
 }: PortalAIAssistantProps) {
   const portalView: 'buyer' | 'seller' | 'lifetime' = isSeller
     ? 'seller'
@@ -215,6 +224,13 @@ export default function PortalAIAssistant({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openSignal])
 
+  // The header button (below sm) opens the same panel the floating button opens.
+  useEffect(() => {
+    const open = () => handleOpen()
+    window.addEventListener(PORTAL_ASSISTANT_OPEN_EVENT, open)
+    return () => window.removeEventListener(PORTAL_ASSISTANT_OPEN_EVENT, open)
+  }, [handleOpen])
+
   const handleMinimize = useCallback(() => {
     setIsMinimized(true)
   }, [])
@@ -256,7 +272,11 @@ export default function PortalAIAssistant({
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-3">
+    // Below sm the launcher sits 16 px off the bottom edge, not 24 (wave 159 round QZ, lane FR-D): at 360 its box reached up
+    // over "84/100", the last value of the buyer's compare table on the first screen. The phone's standard corner margin; the
+    // end-of-page clearance in app/portal/[contactId]/layout.tsx (h-28) still covers it. Moving it 8 px did not clear the score, so
+    // (lane SC1) a docked launcher draws NO closed button below sm — the header's button opens it — and this box is then empty there.
+    <div data-floating-launcher="" className="fixed bottom-4 right-6 z-50 flex flex-col items-end gap-3 sm:bottom-6">
 
       {/* Chat window */}
       {isOpen && !isMinimized && (
@@ -436,7 +456,7 @@ export default function PortalAIAssistant({
       {!isOpen && (
         <button
           onClick={handleOpen}
-          className="relative w-14 h-14 rounded-full bg-foreground text-background shadow-lg hover:bg-foreground/90 active:scale-95 transition-all flex items-center justify-center"
+          className={`relative w-14 h-14 rounded-full bg-foreground text-background shadow-lg hover:bg-foreground/90 active:scale-95 transition-all items-center justify-center ${dockedBelowSm ? 'hidden sm:flex' : 'flex'}`}
           aria-label="Open AI assistant"
         >
           <MessageSquare className="h-6 w-6" />

@@ -88,6 +88,9 @@ import { excludeConvertedLeads } from "@/lib/contact-promotion/conversion-finali
 // compile time and is not. Restating `"lead" | "contact"` here instead would be the two-spellings
 // defect CLAUDE.md §6 names — one discriminator, one spelling.
 import type { SignalEntityKind } from "./batchdata-seller-signals"
+// TYPE-ONLY (wave 158, 158B): the scope vocabulary is spelled once in movement-signals; a value import would put that heavy
+// module on the permit cron's graph.
+import type { SignalScope } from "@/lib/intent/movement-signals"
 
 /** Local alias so the rest of this file reads without the module prefix. */
 type EntityKind = SignalEntityKind
@@ -521,6 +524,10 @@ export interface PermitMatch {
   /** WAVE 156 (156I): the PERMIT's own published disposition (issued / finaled / …), when the row carries one. A withdrawn,
    *  void, cancelled, revoked, denied or expired permit never becomes a match (permitSupersededReason, foot of this file). */
   permitStatus?: string | null
+  /** WAVE 158 (158B, W158-03): how this permit is tied to the PERSON the tenant holds — the stated match method and its
+   *  confidence (personPropertyLinkFor, foot of this file). The match itself is an ADDRESS fact; only a link at or above
+   *  PERSON_PROPERTY_LINK_THRESHOLD lets the ingest attach it to the person. Optional so pre-158 fixtures still type. */
+  link?: PersonPropertyLink
   raw: Record<string, unknown>
 }
 
@@ -535,6 +542,9 @@ export interface MatchOutcome {
   /** WAVE 156 (156I): permits whose own published status says the work will not happen (withdrawn / void / cancelled /
    *  revoked / denied / expired) — a superseded record is history, never a current signal. */
   skippedSuperseded: number
+  /** WAVE 158 (158B follow-up): the record ids of those superseded permits at a held address — the issuing authority REVOKED
+   *  the source, so whatever an earlier run derived from it is withdrawn (the permit cron → withdrawEvidenceDerivedSignals). */
+  supersededPermitIds: string[]
 }
 
 /**
@@ -585,11 +595,11 @@ export function matchPermitsToLeads(
   // in this map — `leads.id` and `contacts.id` — and an address at which the
   // tenant holds both a lead and a contact must produce two DISTINCT matches
   // filed into two DIFFERENT columns, not one match under an ambiguous id.
-  const byKey = new Map<string, Array<{ id: string; entity: EntityKind }>>()
+  const byKey = new Map<string, Array<{ id: string; entity: EntityKind; address: string | null }>>()
   for (const lead of leads) {
     const key = normalizeStreetAddress(lead.address)
     if (!key) continue
-    const entry = { id: lead.id, entity: lead.entity ?? ("lead" as const) }
+    const entry = { id: lead.id, entity: lead.entity ?? ("lead" as const), address: lead.address }
     const bucket = byKey.get(key)
     if (bucket) bucket.push(entry)
     else byKey.set(key, [entry])
@@ -601,6 +611,7 @@ export function matchPermitsToLeads(
   let skippedOutsideWindow = 0
   let skippedNoEventDate = 0
   let skippedSuperseded = 0
+  const supersededPermitIds: string[] = []
 
   for (const row of permits ?? []) {
     if (window) {
@@ -620,7 +631,7 @@ export function matchPermitsToLeads(
     // WAVE 156 (156I): a superseded permit (withdrawn / void / cancelled / revoked / denied / expired) is a contradicted fact —
     // it never reaches a lead or a contact, and it is counted, not silently dropped.
     const permitStatus = shape?.kind === "code_violations" ? null : readPermitStatus(row)
-    if (permitSupersededReason(permitStatus)) { skippedSuperseded++; continue }
+    if (permitSupersededReason(permitStatus)) { skippedSuperseded++; const sid = readPermitId(row); if (sid) supersededPermitIds.push(sid); continue }
     const description = readPermitDescription(row)
     const valuation = readPermitValuation(row)
     const status = shape?.kind === "code_violations" ? readViolationStatus(row) : null
@@ -643,11 +654,12 @@ export function matchPermitsToLeads(
         status,
         eventDate,
         permitStatus,
+        link: personPropertyLinkFor({ permitAddress: permitAddress as string, personAddress: entity.address }),
         raw: row,
       })
     }
   }
-  return { matches, skippedNoAddress, skippedNoLeadMatch, skippedOutsideWindow, skippedNoEventDate, skippedSuperseded }
+  return { matches, skippedNoAddress, skippedNoLeadMatch, skippedOutsideWindow, skippedNoEventDate, skippedSuperseded, supersededPermitIds }
 }
 
 /** The canonical signal_type this lane writes for a building permit. */
@@ -753,6 +765,11 @@ export function buildPermitSignalRow(params: {
       permit_status: match.permitStatus ?? null,
       // WAVE 156 (156I): the field-level evidence every signal carries (permitSignalEvidence, foot of this file).
       evidence: permitSignalEvidence(match, dataset),
+      // WAVE 158 (158B, W158-03): a row on a PERSON is a person signal only by its stated link (method + confidence at or above
+      // the threshold — the ingest never writes one below it), and its permitted use is the renovation reading, never a move.
+      signal_scope: "person_signal" satisfies PermitSignalScope,
+      person_link: match.link ? personLinkDetail(match.link) : { method: "unstated", confidence: 0, threshold: PERSON_PROPERTY_LINK_THRESHOLD, false_match_risk: "high" },
+      permitted_use: isViolation ? "property_condition_context" : "property_prep_guide",
     },
   }
 }
@@ -884,6 +901,8 @@ export interface PermitIngestResult {
   skippedNoEventDate: number
   /** WAVE 156 (156I): fetched permits whose own status says they were withdrawn / void / cancelled / revoked / denied / expired. */
   skippedSuperseded: number
+  /** WAVE 158 (158B follow-up): their record ids at a held address (capped at 200) — the caller withdraws what was derived. */
+  supersededPermitIds: string[]
   /** WAVE 156 (156I): queryable datasets NEVER queried because nobody recorded their license (zero provider calls). */
   datasetsSkippedRightsUnknown: number
   /** The rights refusals, by dataset, verbatim. */
@@ -906,6 +925,13 @@ export interface PermitIngestResult {
   signalsWritten: number
   /** `signalsWritten` split by the column the row actually landed in. */
   signalsWrittenByEntity: { lead: number; contact: number }
+  /** WAVE 158 (158B): matches whose person link is BELOW PERSON_PROPERTY_LINK_THRESHOLD (a unit dropped, a building-level permit
+   *  at a one-unit holder) — never written onto the person; they stay property signals. */
+  heldBelowLinkThreshold: number
+  /** WAVE 158 (158B): every matched permit as an ADDRESS fact (one per permit, never per person) — the property record's lane. */
+  propertySignals: PermitPropertySignal[]
+  /** WAVE 158 (158B): property signals persisted through the caller's `recordPropertySignals` seam (0 when none was passed). */
+  propertySignalsRecorded: number
   /** Every refusal, verbatim. A run with errors NEVER reports a clean success. */
   errors: string[]
 }
@@ -943,6 +969,9 @@ export async function ingestPermitSignals(params: {
   sinceIso: string
   /** @proofSeam scripts/wave156-i-guard.ts — the registry's coverage verdict (production: classifyMarketCoverage). */
   coverage?: typeof classifyMarketCoverage
+  /** WAVE 158 (158B): persist the run's property signals (production: the cron passes lib/intent/movement-signals.ts
+   *  recordPropertySignal, subject `property`). Absent → they are returned, counted, and not persisted. */
+  recordPropertySignals?: (signals: readonly PermitPropertySignal[]) => Promise<{ recorded: number; errors: string[] }>
 }): Promise<PermitIngestResult> {
   const { supabase, brokerageId, territories, sinceIso } = params
   const coverageOf = params.coverage ?? classifyMarketCoverage
@@ -963,6 +992,7 @@ export async function ingestPermitSignals(params: {
     skippedOutsideWindow: 0,
     skippedNoEventDate: 0,
     skippedSuperseded: 0,
+    supersededPermitIds: [],
     datasetsSkippedRightsUnknown: 0,
     rightsUnknownReasons: [],
     leadsMatchable: 0,
@@ -971,6 +1001,9 @@ export async function ingestPermitSignals(params: {
     alreadyRecorded: 0,
     signalsWritten: 0,
     signalsWrittenByEntity: { lead: 0, contact: 0 },
+    heldBelowLinkThreshold: 0,
+    propertySignals: [],
+    propertySignalsRecorded: 0,
     errors: [],
   }
 
@@ -1129,6 +1162,7 @@ export async function ingestPermitSignals(params: {
 
   // ── 4. Per dataset: fetch recent permits, match, build ──
   const toWrite: PermitSignalRow[] = []
+  const propertyKeys = new Set<string>()
   for (const dataset of datasets) {
     result.datasetsQueried++
     const provider = providerOf(dataset)
@@ -1203,9 +1237,16 @@ export async function ingestPermitSignals(params: {
     result.skippedOutsideWindow += outcome.skippedOutsideWindow
     result.skippedNoEventDate += outcome.skippedNoEventDate
     result.skippedSuperseded += outcome.skippedSuperseded
+    for (const id of outcome.supersededPermitIds) if (result.supersededPermitIds.length < 200 && !result.supersededPermitIds.includes(id)) result.supersededPermitIds.push(id)
     probe.matched = outcome.matches.length
 
     for (const match of outcome.matches) {
+      // WAVE 158 (158B, W158-03): every match is first an ADDRESS fact (one property signal per permit, never per person); it
+      // reaches the PERSON only on a stated link at or above the threshold — a dropped unit or a building-level permit at a
+      // one-unit holder stays on the property record.
+      const prop = permitPropertySignalFor(match, dataset)
+      if (!propertyKeys.has(prop.dedupeKey)) { propertyKeys.add(prop.dedupeKey); result.propertySignals.push(prop) }
+      if (!match.link || match.link.confidence < PERSON_PROPERTY_LINK_THRESHOLD) { result.heldBelowLinkThreshold++; continue }
       const key = permitDedupeKey(match, dataset)
       if (alreadyKeys.has(key)) { result.alreadyRecorded++; continue }
       alreadyKeys.add(key) // also dedupes WITHIN this run (same permit in two datasets)
@@ -1213,6 +1254,17 @@ export async function ingestPermitSignals(params: {
       if (toWrite.length >= MAX_SIGNALS_PER_RUN) break
     }
     if (toWrite.length >= MAX_SIGNALS_PER_RUN) break
+  }
+
+  // WAVE 158 (158B): the property lane is persisted by the caller's seam — its refusals are this run's refusals.
+  if (params.recordPropertySignals && result.propertySignals.length > 0) {
+    try {
+      const rec = await params.recordPropertySignals(result.propertySignals)
+      result.propertySignalsRecorded = rec.recorded
+      for (const e of rec.errors) result.errors.push(`property signal: ${e}`)
+    } catch (e) {
+      result.errors.push(`property signal recorder threw: ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   if (toWrite.length === 0) return result
@@ -1322,5 +1374,94 @@ function permitSignalEvidence(match: PermitMatch, dataset: SocrataDatasetSpec): 
     dedup_key: permitDedupeKey(match, dataset),
     consumed_by: [...PERMIT_SIGNAL_CONSUMERS],
     person_inference: "none — a permit is a fact about an address the tenant already holds; it never says the owner is moving",
+  }
+}
+
+// ═══ WAVE 158 (lane 158B — decision W158-03: "permits and pcs bulletins should be a persons signals", executed as typed evidence) ══
+// A permit is an ADDRESS fact (signal_scope `property_signal`). It becomes a PERSON signal only when it is linked to a person the
+// tenant already lawfully holds, by a STATED match method whose confidence is at or above a JUSTIFIED threshold. The address join
+// above (normalizeStreetAddress) deliberately drops the unit — "1234 N Lamar Blvd Apt 2" and "1234 N Lamar Blvd" share one key —
+// which is right for the property record and wrong for the person: a permit on apartment 2 is not about the tenant in apartment 7.
+// So the link reads the RAW addresses again, for their units, and states which case it is in.
+//
+// WHY 0.85 (the justification the threshold owes): the only identity this lane holds is the address the person gave the tenant
+// (leads.address / contacts.address) — no owner name is fetched or stored (the evidence block says so). An exact address with the
+// SAME unit, or with no unit on either side (one structure, one household of record), is the strongest join available without
+// an owner-name read; every case where the unit is missing on one side or differs is a known false-match shape and sits below
+// it. A permit linked below the threshold is never written onto the person — it stays a property signal.
+// BLIND SPOT: an address the person gave years ago and has since left still links (the tenant's record is stale, not the permit).
+
+/** The scope vocabulary — SPELLED once in lib/intent/movement-signals.ts SIGNAL_SCOPES; this lane names only the type. */
+export type PermitSignalScope = SignalScope
+
+export const PERSON_PROPERTY_LINK_METHODS = Object.freeze({
+  exact_address_same_unit: { confidence: 0.9, what: "the permit and the person's address of record name the same street address and the same unit" },
+  exact_address_single_structure: { confidence: 0.85, what: "the permit and the person's address of record name the same street address and neither names a unit" },
+  building_permit_unit_holder: { confidence: 0.4, what: "the permit is for the whole building; the person holds one unit in it" },
+  unit_permit_person_without_unit: { confidence: 0.35, what: "the permit names a unit; the person's address of record names none (the unit was dropped to match)" },
+  different_unit: { confidence: 0.05, what: "the permit and the person's address name different units at one street address" },
+} as const)
+export type PersonPropertyLinkMethod = keyof typeof PERSON_PROPERTY_LINK_METHODS
+
+/** At or above this, a permit may attach to the person (the justification is in the block comment above). */
+export const PERSON_PROPERTY_LINK_THRESHOLD = 0.85
+
+export interface PersonPropertyLink { method: PersonPropertyLinkMethod; confidence: number; permitUnit: string | null; personUnit: string | null }
+
+const UNIT_LEAD = new Set(["APT", "UNIT", "STE", "SUITE", "BLDG", "FLOOR", "RM", "ROOM", "LOT", "TRLR"])
+
+/** PURE. The unit an address names, or null. Only the street segment may use the short `FL` marker (a later segment's "FL" is
+ *  the state). */
+function addressUnitOf(input: string | null | undefined): string | null {
+  if (!input) return null
+  const segments = String(input).toUpperCase().replace(/[.’']/g, "").split(",")
+  for (let s = 0; s < segments.length; s++) {
+    const tokens = segments[s].replace(/[^A-Z0-9#\s-]/g, " ").split(/\s+/).filter(Boolean)
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i]
+      if (t.startsWith("#") && t.length > 1) return t.slice(1)
+      const marker = t === "#" || UNIT_LEAD.has(t) || (s === 0 && t === "FL")
+      if (marker && i + 1 < tokens.length) return tokens[i + 1].replace(/^#/, "")
+    }
+  }
+  return null
+}
+
+/** PURE. How a matched permit is tied to the person whose address matched it (the match itself already shares the street key).
+ * @proofSeam scripts/wave158-b-guard.ts calls personPropertyLinkFor directly on fixture inputs; production caller in this file: matchPermitsToLeads. */
+export function personPropertyLinkFor(a: { permitAddress: string | null; personAddress: string | null }): PersonPropertyLink {
+  const permitUnit = addressUnitOf(a.permitAddress)
+  const personUnit = addressUnitOf(a.personAddress)
+  const method: PersonPropertyLinkMethod = permitUnit && personUnit ? (permitUnit === personUnit ? "exact_address_same_unit" : "different_unit")
+    : !permitUnit && !personUnit ? "exact_address_single_structure"
+    : permitUnit ? "unit_permit_person_without_unit" : "building_permit_unit_holder"
+  return { method, confidence: PERSON_PROPERTY_LINK_METHODS[method].confidence, permitUnit, personUnit }
+}
+
+/** PURE. The stored shape of a link (signal_details.person_link). */
+function personLinkDetail(l: PersonPropertyLink): { method: string; confidence: number; threshold: number; false_match_risk: "low" | "medium" | "high" } {
+  return { method: l.method, confidence: l.confidence, threshold: PERSON_PROPERTY_LINK_THRESHOLD, false_match_risk: l.confidence >= PERSON_PROPERTY_LINK_THRESHOLD ? "low" : l.confidence >= 0.35 ? "medium" : "high" }
+}
+
+/** A permit as an ADDRESS fact — no person on it, ever (no entity id, no owner, no contractor). */
+export interface PermitPropertySignal {
+  signalScope: "property_signal"
+  dedupeKey: string
+  addressKey: string
+  address: string
+  permitId: string | null
+  description: string | null
+  eventDate: string | null
+  kind: "permits" | "code_violations"
+  dataset: { key: string; label: string; licenceClass: string | null }
+}
+
+/** PURE. One property signal per permit (dataset + record, or address + event date) — the person-free half of a match. */
+function permitPropertySignalFor(match: PermitMatch, dataset: SocrataDatasetSpec): PermitPropertySignal {
+  const tail = match.permitId ? `p:${match.permitId}` : match.eventDate ? `a:${match.addressKey}@${match.eventDate}` : `a:${match.addressKey}`
+  return {
+    signalScope: "property_signal", dedupeKey: `${dataset.datasetId}|${tail}|property`, addressKey: match.addressKey, address: match.permitAddress,
+    permitId: match.permitId, description: match.description, eventDate: match.eventDate, kind: dataset.kind === "code_violations" ? "code_violations" : "permits",
+    dataset: { key: `${dataset.host}/${dataset.datasetId}`, label: dataset.label, licenceClass: dataset.licence?.class ?? null },
   }
 }

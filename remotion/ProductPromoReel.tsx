@@ -18,6 +18,7 @@ import { SafeImg } from "./components/SafeImg"
 import { QrOutroBadge } from "./components/QrOutroBadge"
 import { qrOutroBadgeWidth } from "../lib/video/cinema-finish"
 import { CaptionLayer } from "./components/CaptionLayer"
+import { DEFAULT_PRODUCT_BRAND } from "../lib/platform/product-brand" // the platform's OWN reel (the one composition allowed it)
 import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
 import { compositionBookends } from "../lib/video/duration-model"
 import { fitBodyVisualPlan, sceneWindowsFromPlan, type BodyVisualPlan } from "../lib/video/body-visual-model"
@@ -185,7 +186,9 @@ export const ProductPromoReel: React.FC<ProductPromoReelProps> = ({
 }) => {
   const primary = brand?.primaryColor ?? "#0F172A"
   const accent = brand?.accentColor ?? "#F59E0B"
-  const name = (brand?.name ?? "VIP Agents").toUpperCase()
+  // WAVE 159 (159I, owner OC-27): the product by its ONE configurable name — the renderer passes the stored brand; with none, the
+  // neutral default (lib/platform/product-brand.ts), never the retired "VIP Agents".
+  const name = (brand?.name ?? DEFAULT_PRODUCT_BRAND.name).toUpperCase()
   const tagline = brand?.tagline ?? "The AI team that runs the whole business"
   const domain = ctaDomain ?? "vipagents.ai/get-started"
   const frame = useCurrentFrame()

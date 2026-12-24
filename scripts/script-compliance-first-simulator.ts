@@ -971,6 +971,9 @@ async function main() {
       newsletter:                   [{ kind: "prompt", file: "app/api/internal/remotion/render-newsletter-video/route.ts" }],
       photo_walkthrough:            [{ kind: "director", situations: ["photo_walkthrough"] }],
       listing_presentation_section: [{ kind: "prompt", file: "lib/listing-presentation/section-narration.ts" }, { kind: "prompt", file: "lib/buyer-consultation/consultation-narration.ts" }],
+      // Wave 159 (159V): the whole walkthrough speaks ONLY its approved chapters end to end (lib/video/full-presentation-composition.ts
+      // assembles stored chapter clips; it writes no words), so its writer is the chapters' own writing prompt.
+      listing_presentation_full:    [{ kind: "prompt", file: "lib/listing-presentation/section-narration.ts" }],
       testimonial:                  [{ kind: "director", situations: ["testimonial"] }],
       neighborhood_spotlight:       [{ kind: "director", situations: ["neighborhood"] }],
       buyer_match:                  [{ kind: "none", why: "AffordabilitySnapshotReel is silent (host 'silent') — on-screen copy only, no spoken script" }],

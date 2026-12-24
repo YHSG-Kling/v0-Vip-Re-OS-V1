@@ -111,8 +111,9 @@ export async function appendModeledCredit(params: {
   if (!params.brokerageId) return { profile, asked: false, cost: 0, filled: [], skipped: "no_brokerage" }
   if (!params.deps?.append && !isVersiumConfigured()) return { profile, asked: false, cost: 0, filled: [], skipped: "unconfigured" }
   try {
+    // Wave 159 (round QZ, lane QD — EV-SPEND-01): a paid data purchase asks the budget FAIL CLOSED (no approved cap / unreadable → no call).
     const checkBudget = params.deps?.checkBudget
-      ?? (async (p: { brokerageId: string; addCost: number }) => (await import("@/lib/vendor-governance/budget-gate")).checkVendorBudget(p))
+      ?? (async (p: { brokerageId: string; addCost: number }) => (await import("@/lib/vendor-governance/budget-gate")).checkVendorBudget({ ...p, failClosed: true }))
     const budget = await checkBudget({ brokerageId: params.brokerageId, addCost: VERSIUM_FINANCIAL_MATCH_COST_USD })
     if (!budget.allowed) return { profile, asked: false, cost: 0, filled: [], skipped: "budget" }
 

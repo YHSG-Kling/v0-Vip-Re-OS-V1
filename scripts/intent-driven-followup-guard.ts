@@ -438,6 +438,10 @@ async function sections4to7(c: Ctx): Promise<void> {
       contacts: [{ id: C, brokerage_id: o.contactBrokerage ?? B, first_name: "Pat", last_name: "Lee", email: "pat@example.test", phone: "+15555550100", preferred_channel: null, tcpa_consent: true, email_opt_out: false, email_unsubscribed: false, sms_opt_out: false, sms_unsubscribed: false, dnc_status: false, ai_outreach_paused: false, qualification_summary: null, last_contacted_at: null, contact_type: "lifetime_customer", contact_persona: null, agent_id: AG, buyer_stage: null, video_opt_out: false, ...(o.contactExtra ?? {}) }],
       agents: [{ id: AG, brokerage_id: B, user_id: "u-1" }],
       lifetime_customer_touchpoints: o.rows ?? [touchRow("t3", "post_close_3_day", dayIso(ago(1)))],
+      // WAVE 158 (158I, T39): a lifetime moment now stands on the VERIFIED closing it names (lib/sphere/followup-moments.ts
+      // lifetimeTrigger) — the rows above name "tx-1", so the world holds that closing. No address: these checks are about the
+      // arbiter's choice, not the home-care guide (scripts/wave158-i-guard.ts proves the guide).
+      transactions: [{ id: "tx-1", brokerage_id: B, status: "closed", close_date: dayIso(ago(10)), deal_type: "buyer", contact_id: C, buyer_contact_id: C, seller_contact_id: null, property_address: null }],
       activities: [],
       // Wave 144: the arbiter now pre-checks each channel's PROVIDER through the one readiness scan (lib/platform/provider-posture.ts).
       // This tenant has its email + SMS providers connected — the fixture says so instead of inheriting whatever the sandbox env holds.
@@ -489,6 +493,37 @@ async function sections4to7(c: Ctx): Promise<void> {
       reset()
       const again = await conduct(svc, mkDeps(choose("communication")))
       check("D1 IDEMPOTENT: a re-run finds nothing due, sends nothing, asks nothing", again.scanned === 0 && rec.sends.length === 0 && rec.decides === 0)
+    }
+    // D1b (wave 157 — found when lane 157L's connection truth was integrated): this fixture's tenant holds SAVED e-mail and SMS
+    // credentials that no provider check confirmed. Every screen now says so ("Waiting for confirmation", never Connected) and the
+    // readiness row is not ready. That is DISPLAY truth, not a send verdict: D1 above is the positive (the due moment still goes,
+    // because the arbiter keeps a saved channel attemptable and the dispatcher's provider gate decides). Without the rule D1
+    // sends nothing and every automated follow-up for such a tenant becomes a wait. The platform's own env keys are taken out for
+    // these two checks, so the answer is this tenant's credentials and not whatever the machine running the proof holds.
+    {
+      const posture = await import("../lib/platform/provider-posture")
+      const envVars = Object.keys(process.env).filter((k) => /SENDGRID|TWILIO/i.test(k))
+      const held = new Map(envVars.map((v) => [v, process.env[v]] as const))
+      for (const v of envVars) delete process.env[v]
+      try {
+        check("D1b fixture sanity: no platform e-mail / SMS key is visible while these two checks run", posture.platformEnvConfigured("sendgrid") !== true && posture.platformEnvConfigured("twilio") !== true)
+        const readiness = await posture.getBrokerageProviderReadiness(world() as never, B)
+        const sg = readiness.rows.find((r) => r.provider === "sendgrid")
+        check("D1b DISPLAY TRUTH: this tenant's saved, unconfirmed e-mail credential reads `saved_unverified` and is NOT ready — never Connected",
+          sg?.state === "saved_unverified" && sg?.ready === false, JSON.stringify(sg ?? null))
+        // CONTROL — the pre-check can still say no: the same person and the same due moment in a tenant with NO credential at all.
+        // (Another brokerage id: the tenant-level readiness is memoised per brokerage for a minute in a warm process.)
+        const B2 = "b-no-credential"
+        const bare = world()
+        for (const rows of Object.values(bare.tables)) for (const r of rows) if (r.brokerage_id === B) r.brokerage_id = B2
+        bare.tables.integration_credentials = []
+        reset()
+        const none = await conduct(bare, mkDeps(choose("communication")))
+        check("D1b CONTROL: with NO e-mail credential and no platform key the channel is not offered — the model's `communication` is refused and nothing is sent",
+          none.scanned === 1 && none.sent === 0 && rec.sends.length === 0, JSON.stringify(none))
+      } finally {
+        for (const [v, val] of held) { if (val === undefined) delete process.env[v]; else process.env[v] = val }
+      }
     }
     // D2: wait
     {
@@ -669,6 +704,10 @@ async function sections4to7(c: Ctx): Promise<void> {
         transactions: [{ id: TX, brokerage_id: B, agent_id: AG, status: o.status ?? "closed", close_date: closeDate, deal_type: o.dealType ?? "dual", contact_id: BUYER, buyer_contact_id: BUYER, seller_contact_id: SELLER, property_address: "12 Oak St" }],
         brokerage_settings: [{ id: "s1", brokerage_id: B, review_request_delay_days: o.delay === undefined ? null : o.delay, settings: o.settings ?? { reputation_profiles: { google: { url: GOOGLE } } } }],
         contacts, agents: [{ id: AG, brokerage_id: B, user_id: "u-1" }], review_requests: o.seed ?? [], notifications: [], ai_assistant_notes: [],
+        // Wave 159 (159E1, owner addendum §J): a contact flagged tcpa_consent here also has the record behind the flag (the flag
+        // alone authorizes nothing — scripts/wave159-e1-guard.ts I3 drives review-ask-policy's negative).
+        privacy_acceptances: [], contact_consent_events: contacts.filter((c) => c.tcpa_consent === true && c.phone).map((c) => ({ id: `ce-${c.id}`, brokerage_id: B, contact_id: c.id, consent_type: "sms", consented: true,
+          channels: ["sms"], purposes: ["real_estate_services", "requested_information"], consent_text: "Our brokerage may text me.", consent_text_version: "c15:2026-12-07:listing_inquiry", evidence: { phone_covered: c.phone }, created_at: new Date(NOW).toISOString() })),
       }, { stampCreatedAt: true, uuidIds: true, ...(o.refuse ? { refuse: o.refuse } : {}) })
     }
     const R = { gen: 0, prompts: [] as string[], sends: [] as Array<{ ch: string; p: Record<string, any> }>, agentNotes: [] as string[], adminNotes: 0, events: [] as Array<Record<string, any>> }
@@ -1018,7 +1057,13 @@ async function section8Wave144(c: Pick<Ctx, "policyMod" | "arb" | "lap" | "lead"
   const contactRow = (over: Row = {}): Row => ({ id: C, brokerage_id: B, email: "pat@example.test", email_opt_out: false, email_unsubscribed: false, phone: "+15555550100", tcpa_consent: true, sms_opt_out: false, phone_opt_out: false, call_stop_flag: false, dnc_status: false, direct_mail_opt_out: false, mailing_address: "1 Main St", mailing_address_verified: true, opt_out_channels: [], has_login: true, ...over })
   type World = { contact?: Row; saturated?: string[] | null; allowed?: string[]; providers?: ReturnType<typeof readyRows> | "throw"; budget?: { allowed?: boolean; reason?: string; remainingBudget: number | null }; signals?: Row[] }
   const seedOf = (w: World): Record<string, Row[]> => {
-    const seed: Record<string, Row[]> = { contacts: [contactRow(w.contact)], signal_reactivations: w.signals ?? [] }
+    // Wave 159 (159E1, owner addendum §J): the tcpa_consent flag alone authorizes nothing — a contact this guard calls "fully
+    // consented" also HAS the record behind the flag (texts and calls, an AI voice named, bound to the number). A flagged contact
+    // WITHOUT a record is refused (scripts/wave159-e1-guard.ts section I3 drives that negative for the arbiter).
+    const cr = contactRow(w.contact)
+    const seed: Record<string, Row[]> = { contacts: [cr], signal_reactivations: w.signals ?? [], privacy_acceptances: [],
+      contact_consent_events: cr.tcpa_consent === true ? [{ id: `ce-${cr.id}`, brokerage_id: B, contact_id: cr.id, consent_type: "sms", consented: true, channels: ["sms", "voice"], purposes: ["real_estate_services", "requested_information"],
+        consent_text: "Harbor Realty may text or call me, including with an artificial or AI-generated voice.", consent_text_version: "c15:2026-12-07:listing_inquiry", evidence: { phone_covered: cr.phone }, created_at: NOW.toISOString() }] : [] }
     if (w.saturated !== null) seed.buyer_fatigue_scores = [{ id: "f1", brokerage_id: B, contact_id: C, contributing_factors: { saturated_channels: w.saturated ?? [] }, last_calculated_at: NOW.toISOString() }]
     return seed
   }
@@ -1481,7 +1526,9 @@ async function section8Wave144(c: Pick<Ctx, "policyMod" | "arb" | "lap" | "lead"
   console.log("\n── 8h. EDUCATION: the person's preference leads; a band never excludes the rail they asked for ──")
   {
     const { pickEducationChannel } = await import("../lib/agents/education-delivery-producer")
-    const consent = { tcpa_consent: true, dnc_status: false }
+    // Wave 159 (159E1, owner addendum §J): a consented contact carries the evidence-backed answer its loader attaches — the flag
+    // alone authorizes nothing (scripts/wave159-e1-guard.ts I3 drives the gate's flag-only negative).
+    const consent = { tcpa_consent: true, dnc_status: false, phone_consent_evidence: { sms: true, voice: true } }
     const prefSms = pickEducationChannel({ ageSegment: "50-65", moduleChannels: ["article"], consent, preferredChannel: "sms" })
     check("a 50-65 client who PREFERS texts gets the lesson by text (the band's default order has no SMS — before wave 144 this fell to the portal)", prefSms.channel === "sms", JSON.stringify(prefSms))
     // Wave 145 (lane 145H, owner ruling 18): re-asserted as the rule — with no stated preference the ONE default (the

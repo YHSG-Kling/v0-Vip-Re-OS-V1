@@ -1,6 +1,6 @@
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { isValidUUID } from "@/lib/validations"
-
 /**
  * Open-house communications.
  *
@@ -186,7 +186,7 @@ export async function sendOpenHouseInvitation(params: SendInvitationParams): Pro
   try {
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.eventId)
       .single()
 
@@ -306,6 +306,7 @@ export async function sendOpenHouseInvitation(params: SendInvitationParams): Pro
         const res = await dispatchSms({
           brokerageId: contact.brokerage_id,
           contactId: params.contactId,
+          userId: (await supabase.auth.getUser()).data?.user?.id, // the presser's own line (TR2b)
           agentId: contact.agent_id ?? undefined,
           to: contact.phone,
           message:
@@ -373,7 +374,7 @@ export async function sendFeedbackRequest(params: SendFeedbackRequestParams): Pr
   try {
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.eventId)
       .single()
 
@@ -426,10 +427,12 @@ export async function sendFeedbackRequest(params: SendFeedbackRequestParams): Pr
       const res = await dispatchSms({
         brokerageId: contact.brokerage_id,
         contactId: params.contactId,
+        userId: (await supabase.auth.getUser()).data?.user?.id, // the presser's own line (TR2b)
         agentId: contact.agent_id ?? undefined,
         to: contact.phone,
         message: `Hi ${contact.first_name}! Thanks for visiting ${property.address}. We'd love your feedback: ${params.feedbackUrl}`,
         systemSource: "open_house_feedback_request",
+        channelPurpose: "campaign", // D11 (157R.1): an automated ask sent to an event's visitor list — promotional (PENDING COUNSEL)
       })
       sms = { delivered: res.success, error: res.success ? undefined : (res.error ?? "Text was not delivered") }
       await logChannelAttempt(supabase, {
@@ -502,7 +505,7 @@ export async function sendWeatherAlertToAgent(params: { eventId: string; agentId
 
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.eventId)
       .single()
 

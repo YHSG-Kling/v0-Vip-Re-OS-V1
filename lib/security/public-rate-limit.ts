@@ -140,3 +140,43 @@ export async function publicCallerIp(): Promise<string> {
     return "unknown"
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE HOME-VALUE DOORS (wave 159 round QZ, lane SC3e). The home value tool is a lead magnet, so it stays sessionless — but
+// its paid rungs (comps, model narrative, rent comps) are billed to a tenant, so every public home-value door caps the
+// caller and takes the tenant from what the tenant PUBLISHED under the agent's public handle, never from the body.
+
+/** The lead-form cap (app/actions/listing-landing.ts FORM_CAP is the same idea at a listing's own number). */
+export const HOME_VALUE_PUBLIC_CAP = { limit: 10, windowMs: 10 * 60_000 }
+
+type PublicReader = { from(table: string): any }
+
+/**
+ * `agents.public_slug` → that agent's brokerage, when the tenant has the page out: the agent's active home-value page config,
+ * or the brokerage's published site (/site/<slug>: a live, unarchived brokerage with a slug). No slug, a deactivated agent,
+ * a dead tenant or a refused read → null (decidePublicDoor refuses).
+ */
+export async function homeValuePageOptIn(svc: PublicReader, agentSlug: string | null | undefined): Promise<(PublicDoorOptIn & { brokerageId: string; agentId: string; agentUserId: string | null }) | null> {
+  const slug = (agentSlug ?? "").trim()
+  if (!slug) return null
+  let { data: agent, error: agentError } = await svc.from("agents").select("id, user_id, brokerage_id, is_active").eq("public_slug", slug).maybeSingle()
+  // Until 2026-12-24 the page builder (app/dashboard/tools/home-value/page.tsx) published `?agent=<the agent's user id>`, and
+  // those links are copied and embedded on agents' own sites. A uuid that names no public slug is read as that agent's user
+  // id — the same agent row, the same opt-in below, and still never a tenant from the request body.
+  if (!agentError && !agent && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slug)) {
+    ;({ data: agent, error: agentError } = await svc.from("agents").select("id, user_id, brokerage_id, is_active").eq("user_id", slug).maybeSingle())
+  }
+  if (agentError) console.error("[home-value] public page agent read refused:", agentError.message)
+  if (agentError || !agent?.brokerage_id || agent.is_active === false) return null
+  const { data: brokerage, error: brokerageError } = await svc.from("brokerages").select("id, slug, status").eq("id", agent.brokerage_id).is("deleted_at", null).maybeSingle()
+  if (brokerageError) console.error("[home-value] public page brokerage read refused:", brokerageError.message)
+  if (brokerageError || !brokerage || brokerage.status === "archived") return null
+  const { data: config, error: configError } = await svc.from("home_value_page_configs").select("is_active").eq("agent_id", agent.id).maybeSingle()
+  if (configError) console.error("[home-value] public page config read refused:", configError.message)
+  // The agent paused their page in the builder (is_active written by savePageConfig): that wins over the tenant's site. An
+  // unreadable config could be hiding a pause, so it refuses too (fail closed).
+  if (configError || config?.is_active === false) return null
+  const basis = config?.is_active === true ? "home_value_page_configs.is_active" : brokerage.slug ? "brokerages published site (/site/<slug>)" : null
+  if (!basis) return null
+  return { brokerageId: agent.brokerage_id, agentId: agent.id, agentUserId: agent.user_id ?? null, basis }
+}

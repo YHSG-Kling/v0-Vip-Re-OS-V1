@@ -255,7 +255,7 @@ export async function advanceTenantCarrier(svc: any, brokerageId: string, deps: 
     // Wave 140G: a halt is rung ONCE with the provider's reason — it is never
     // retried silently (a credential halt waits for platform support; the
     // platform sentinel's A2P stall detector reads the same last_error).
-    else if (view.phase === "halted") await ringAdmins(svc, brokerageId, "Business texting registration needs attention", `${view.needs.join(" · ")} (Phone settings → Carrier registration).`)
+    else if (view.phase === "halted") await ringAdmins(svc, brokerageId, "Business texting registration needs attention", `${view.needs.join(" · ")} (Phone & ISA Voice → Business texting registration).`)
   }
   return { brokerageId, before: prev, after: view.phase, uiState: tenantA2pUiState(view.phase, after), ported: port.landed, ran, needs: view.needs, testUnlocked: view.testUnlocked }
 }

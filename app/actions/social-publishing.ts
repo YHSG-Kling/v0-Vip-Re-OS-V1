@@ -266,8 +266,8 @@ export async function createSocialPost(params: {
 }
 
 // TOMBSTONE (wave 155, lane 155R29; CLAUDE.md §1 case 1 — DUPLICATES): updateSocialPost and deleteSocialPost DELETED. Survivors:
-// app/actions/social-media-automation.ts:1360 updateSocialPost (app/dashboard/social/components/post-composer-dialog.tsx:61 import,
-// :355 call) and app/actions/social-media-automation.ts:1308 deleteSocialPost (app/dashboard/social/social-dashboard-client.tsx:61
+// app/actions/social-media-automation.ts:1361 updateSocialPost (app/dashboard/social/components/post-composer-dialog.tsx:61 import,
+// :355 call) and app/actions/social-media-automation.ts:1309 deleteSocialPost (app/dashboard/social/social-dashboard-client.tsx:61
 // import, :260 call). Neither twin had an importer.
 // MERGED onto the survivors first: the per-user rule (an ordinary agent edits / cancels only their own post) and, on the edit, the
 // tenant pin. NOT merged, on purpose: this updateSocialPost accepted a caller-supplied `status`, so an author could move their own

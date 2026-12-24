@@ -40,7 +40,10 @@ export function MobileBottomNav() {
   const pathname = usePathname()
 
   return (
-    <nav aria-label="Mobile" className="fixed bottom-0 left-0 right-0 z-50 bg-background border-t safe-area-bottom">
+    // lg:hidden — from 1024px the shell's rail is the menu, and this bar sat over the page and the launcher at 1440 (wave 159
+    // round QZ, lane SH — SH5). data-mobile-bottom-nav: the launcher dock (app/globals.css) sits above THIS bar as it does
+    // above the shell's, which steps aside under /mobile (app-shell.tsx hideBottomNav). id: the layout's skip link lands here.
+    <nav aria-label="Mobile" id="mobile-section-nav" data-mobile-bottom-nav="" className="fixed bottom-0 left-0 right-0 z-50 bg-background border-t safe-area-bottom lg:hidden">
       <div className="flex items-center justify-around h-16">
         {navItems.map((item) => {
           const isActive = pathname === item.href || pathname.startsWith(`${item.href}/`)
@@ -53,7 +56,7 @@ export function MobileBottomNav() {
               aria-current={isActive ? "page" : undefined}
               className={`
                 flex flex-col items-center justify-center gap-1
-                min-w-[64px] min-h-[44px] px-3 py-2
+                min-w-[64px] min-h-touch px-3 py-2
                 rounded-lg transition-colors
                 ${isActive ? "text-primary" : "text-muted-foreground"}
               `}
