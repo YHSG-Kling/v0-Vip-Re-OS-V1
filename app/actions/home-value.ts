@@ -1823,6 +1823,9 @@ export interface HomeValuePageConfig {
   labelBuyAfterSell: string | null
   workingHours: WorkingHourSlot[]
   showScheduler: boolean
+  /** Whether visitors may submit (home_value_page_configs.is_active, default on). Off pauses the page: the public doors refuse
+   *  it even when the tenant has a published site (homeValuePageOptIn, lib/security/public-rate-limit.ts). */
+  isActive?: boolean
 }
 
 // ============================================================================
@@ -1856,6 +1859,7 @@ export async function savePageConfig(config: HomeValuePageConfig): Promise<{ suc
     label_buy_after_sell: config.labelBuyAfterSell,
     working_hours: config.workingHours,
     show_scheduler: config.showScheduler,
+    is_active: config.isActive !== false,
     updated_at: new Date().toISOString(),
   }
 
@@ -1931,6 +1935,7 @@ export async function getPageConfig(agentId: string): Promise<HomeValuePageConfi
     labelBuyAfterSell: data.label_buy_after_sell,
     workingHours: (data.working_hours as WorkingHourSlot[]) ?? [],
     showScheduler: data.show_scheduler,
+    isActive: data.is_active !== false,
   }
 }
 

@@ -767,6 +767,12 @@ async function main() {
       [unknown, archived, unpublished, inactive].every(nothing), { unknown: unknown.r, archived: archived.r, unpublished: unpublished.r, inactive: inactive.r })
     const pageOnly = await drive(world({ brokerages: [{ id: "b1", slug: null, status: "active", deleted_at: null }], home_value_page_configs: [{ agent_id: "a1", is_active: true }] }), ask())
     check("L4 POSITIVE CONTROL — an active page config alone opts the tenant in", pageOnly.r?.success === true && pageOnly.paid.length === 1, pageOnly.r)
+    // Integration (2026-12-24): is_active had a reader and no writer (test:opposite-missing 1b) — the builder now writes it
+    // ("Page is live"), and an agent's pause wins over the tenant's published site; an unreadable config refuses.
+    const paused = await drive(world({ home_value_page_configs: [{ agent_id: "a1", is_active: false }] }), ask())
+    const pausedBlind = await drive(world({ home_value_page_configs: [{ agent_id: "a1", is_active: true }] }), ask(), { refuse: ["home_value_page_configs"] })
+    check("L4 NEGATIVE — a page the agent paused is refused even though the tenant has a published site; so is an unreadable config", nothing(paused) && nothing(pausedBlind), { paused: paused.r, blind: pausedBlind.r })
+    check("L4 — the builder writes the switch: savePageConfig stores is_active and getPageConfig reads it back", /is_active: config\.isActive !== false/.test(code("app/actions/home-value.ts")) && /isActive: data\.is_active !== false/.test(code("app/actions/home-value.ts")) && /set\("isActive", v\)/.test(code("app/dashboard/tools/home-value/HomeValuePageBuilderClient.tsx")))
 
     const burst = async (run: (i: number) => () => Promise<any>, ip: string) => { let ok = 0, last: any = null; for (let i = 0; i < 11; i++) { last = await drive(world(), run(i), { ip }); if (last.r && !last.r.threw && last.r.success !== false) ok++ } return { ok, last } }
     const flood = await burst(() => ask(), "203.0.113.1")
