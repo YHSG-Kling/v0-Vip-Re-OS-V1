@@ -1448,8 +1448,8 @@ export default function PersonaPropertiesDashboard({
             {stated.length > 0 && (
               <div className={`grid gap-3 ${cols}`}>
                 {stated.map((w) => (
-                  <Card key={w.id} className="border-muted">
-                    <CardContent className="pt-5 pb-4 space-y-1">
+                  <Card key={w.id} className="border-muted py-0">
+                    <CardContent className="py-4 space-y-1">
                       <div className="flex items-center gap-2 text-muted-foreground">
                         <w.icon className="w-4 h-4" />
                         <span className="text-xs font-medium uppercase tracking-wide">{w.title}</span>
@@ -1481,8 +1481,8 @@ export default function PersonaPropertiesDashboard({
       })()}
 
       {/* Search in the buyer's own words (one accent: the brand's primary — lane FQ3 retired the blue/purple wash). */}
-      <Card className="border-primary/20">
-        <CardContent className="pt-6">
+      <Card className="border-primary/20 py-0">
+        <CardContent className="py-5">
           <div className="flex flex-col space-y-4">
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <Search className="w-5 h-5 text-primary" aria-hidden="true" />
@@ -1922,7 +1922,46 @@ export default function PersonaPropertiesDashboard({
         {/* Smart Matches Tab - Most Personas */}
         <TabsContent value="matches" className="space-y-6">
 
-          {/* Buyer Smart Searches — active property alert subscriptions */}
+          {/* AI Recommendation Banner. WAVE 159 round QZ (lane FE): "we're analyzing properties for you" stayed above the
+              finished results; with results on screen the banner says what they are instead. */}
+          {/* Lane FQ3: one accent (the brand's primary), the homes the buyer passed on left out (a dismissed home sat first in
+              the compare row), and the score said to be withheld where a home falls outside the buyer's own criteria. */}
+          <Card className="border-primary/20 py-0">
+            <CardContent className="p-4">
+              <div className="flex items-start gap-4">
+                <div className="p-3 rounded-xl bg-primary/10">
+                  <Sparkles className="w-6 h-6 text-primary" />
+                </div>
+                <div>
+                  <h3 className="font-semibold">AI Property Matches</h3>
+                  <p className="text-sm text-muted-foreground">
+                    {matchHomes.length > 0
+                      ? `${matchHomes.length} ${matchHomes.length === 1 ? "home" : "homes"}, each scored for how well it fits your saved searches and preferences.${matchHomes.some((p: any) => !homeFitForBuyer({ price: p.list_price ?? p.price, city: p.city }, criteria).withinCriteria) ? " A home outside your budget or areas says so instead of a score." : ""}`
+                      : "Based on your search history and preferences, we're analyzing properties for you."}
+                  </p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {matchHomes.length > 0 ? (
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 md:[&>*:last-child:nth-child(odd)]:col-span-2 lg:[&>*:last-child:nth-child(odd)]:col-span-1">
+              {matchHomes.map((property: any) => renderPropertyCard(property))}
+            </div>
+          ) : (
+            <Card>
+              <CardContent className="py-12 text-center">
+                <Sparkles className="w-16 h-16 mx-auto text-muted-foreground mb-4" />
+                <h3 className="text-xl font-semibold mb-2">No Matches Yet</h3>
+                <p className="text-muted-foreground mb-4">
+                  Use the AI search above to find your perfect home.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Buyer Smart Searches — active property alert subscriptions. Round QZ (lane SB, reviewer S2: the homes came LAST, under
+              the searches and the learned preferences): the matched homes lead the tab and these follow them. */}
           {buyerSmartSearches.length > 0 && (
             <div>
               <div className="flex items-center gap-2 mb-3">
@@ -1934,7 +1973,7 @@ export default function PersonaPropertiesDashboard({
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {buyerSmartSearches.map((search) => (
-                  <Card key={search.id} className="hover:shadow-md transition-shadow">
+                  <Card key={search.id} className="hover:shadow-md transition-shadow py-0">
                     <CardContent className="p-4 space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <p className="text-sm font-semibold leading-snug">
@@ -1997,7 +2036,7 @@ export default function PersonaPropertiesDashboard({
                         </span>
                         {search.last_match_count != null && (
                           <span className="font-medium text-foreground">
-                            {search.last_match_count} recent matches
+                            {search.last_match_count} new {search.last_match_count === 1 ? "match" : "matches"} at the last check
                           </span>
                         )}
                       </div>
@@ -2010,7 +2049,7 @@ export default function PersonaPropertiesDashboard({
 
           {/* AI-Inferred Preference Summary */}
           {buyerInferredPrefs && (buyerInferredPrefs.confidence_score ?? 0) > 0.4 && (
-            <Card className="border-primary/20 bg-primary/5">
+            <Card className="border-primary/20 bg-primary/5 py-0">
               <CardContent className="p-4">
                 <div className="flex items-start gap-3">
                   <Sparkles className="w-5 h-5 text-primary mt-0.5 shrink-0" />
@@ -2045,44 +2084,6 @@ export default function PersonaPropertiesDashboard({
                     </p>
                   </div>
                 </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* AI Recommendation Banner. WAVE 159 round QZ (lane FE): "we're analyzing properties for you" stayed above the
-              finished results; with results on screen the banner says what they are instead. */}
-          {/* Lane FQ3: one accent (the brand's primary), the homes the buyer passed on left out (a dismissed home sat first in
-              the compare row), and the score said to be withheld where a home falls outside the buyer's own criteria. */}
-          <Card className="border-primary/20">
-            <CardContent className="p-4">
-              <div className="flex items-start gap-4">
-                <div className="p-3 rounded-xl bg-primary/10">
-                  <Sparkles className="w-6 h-6 text-primary" />
-                </div>
-                <div>
-                  <h3 className="font-semibold">AI Property Matches</h3>
-                  <p className="text-sm text-muted-foreground">
-                    {matchHomes.length > 0
-                      ? `${matchHomes.length} ${matchHomes.length === 1 ? "home" : "homes"}, each scored for how well it fits your saved searches and preferences.${matchHomes.some((p: any) => !homeFitForBuyer({ price: p.list_price ?? p.price, city: p.city }, criteria).withinCriteria) ? " A home outside your budget or areas says so instead of a score." : ""}`
-                      : "Based on your search history and preferences, we're analyzing properties for you."}
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {matchHomes.length > 0 ? (
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {matchHomes.map((property: any) => renderPropertyCard(property))}
-            </div>
-          ) : (
-            <Card>
-              <CardContent className="py-12 text-center">
-                <Sparkles className="w-16 h-16 mx-auto text-muted-foreground mb-4" />
-                <h3 className="text-xl font-semibold mb-2">No Matches Yet</h3>
-                <p className="text-muted-foreground mb-4">
-                  Use the AI search above to find your perfect home.
-                </p>
               </CardContent>
             </Card>
           )}

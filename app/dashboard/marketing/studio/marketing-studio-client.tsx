@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useToast } from "@/hooks/use-toast"
 import { StagedDraftBanner } from "@/app/components/shared/staged-draft-banner"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsList, TabsTrigger, TabStripCues, useActiveTabStrip } from "@/components/ui/tabs"
 import { MarketingOpsPanel } from "./components/marketing-ops-panel"
 import { ReadinessTrendsPanel } from "./components/readiness-trends-panel"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -290,13 +290,9 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCampaignId])
   const [isLoading, setIsLoading] = useState(true)
-  // round QZ pass 2 (lane FQ2): below md the tab strip scrolls sideways — the open tab is scrolled into it (never the page)
-  const tabStripRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    const strip = tabStripRef.current?.querySelector<HTMLElement>('[role="tablist"]')
-    const on = strip?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
-    if (strip && on && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = Math.max(0, strip.scrollLeft + on.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - on.offsetWidth) / 2)
-  }, [activeTab, isLoading])
+  // round QZ (lanes FQ2, SB): below md the tab strip scrolls sideways — the open tab is brought into it and a cut edge is cued
+  // (app/components/ui/tabs.tsx useActiveTabStrip; the strip mounts after loading, so loading is part of the key)
+  const tabStrip = useActiveTabStrip({ active: '[role="tab"][data-state="active"]', scroller: '[role="tablist"]', activeKey: `${activeTab}|${isLoading}` })
   const [dashboardError, setDashboardError] = useState<string | null>(null)
   const [dashboard, setDashboard] = useState<DashboardData | null>(null)
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
@@ -1898,12 +1894,12 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
               labels wrap inside their cell, and the active tab wears the app's primary token, not violet */}
           {/* round QZ pass 2 (lane FQ2): fifteen tabs (Calculators has its own now) — eight to a row from md, so two rows, not three.
               Below md they are ONE row that scrolls sideways (five rows of three took ~350 px of a 390 phone's first screen — reviewer
-              S2), the last one fading under the edge as the cue, and the open tab is brought into view (the tab-strip effect beside isLoading, above) */}
+              S2), a chevron at a cut edge is the cue, and the open tab is brought into view (useActiveTabStrip, beside isLoading above) */}
           {/* round QZ (lane FR-B): each cell is `flex-none` — the shared TabsTrigger is `flex-1` (flex-basis 0%), which VOIDS the fixed
               width, so at 390 fifteen cells shared ~330 px (~18 px each) and the labels printed on top of each other, the open tab an
               icon-only sliver and "Calculators" clipped (reviewers S1, S2: 24 / 28 text overlaps). flex: none restores the 92 px cell. */}
-          <div ref={tabStripRef} className="min-w-0">
-          <TabsList className="flex w-full justify-start gap-1 overflow-x-auto h-auto bg-muted p-2 rounded-xl max-md:pr-12 [-webkit-mask-image:linear-gradient(to_right,#000_calc(100%_-_2.5rem),transparent)] [mask-image:linear-gradient(to_right,#000_calc(100%_-_2.5rem),transparent)] md:grid md:grid-cols-8 md:overflow-visible md:[-webkit-mask-image:none] md:[mask-image:none]">
+          <div ref={tabStrip.ref} className="relative min-w-0">
+          <TabsList className="flex w-full justify-start gap-1 overflow-x-auto h-auto bg-muted p-2 rounded-xl max-md:pr-12 md:grid md:grid-cols-8 md:overflow-visible">
             <TabsTrigger
               value="ad-os"
               className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
@@ -2012,6 +2008,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
               <span className="text-xs whitespace-normal leading-tight text-center">Calculators</span>
             </TabsTrigger>
           </TabsList>
+          <TabStripCues edges={tabStrip.edges} nudge={tabStrip.nudge} from="from-muted via-muted/90" />
           </div>
 
           {/* Content and Channel Command Center (wave 154, lane 154G2 — G7): one scoped index of every canonical content

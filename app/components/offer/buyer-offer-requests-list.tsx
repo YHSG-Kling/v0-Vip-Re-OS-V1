@@ -113,6 +113,11 @@ export function BuyerOfferRequestsList({
               <p className="text-xs text-muted-foreground break-words">
                 wants to submit an offer on {intent.property_address || "a property"}
               </p>
+              <p className="text-xs font-medium" data-request-price="">
+                {typeof intent.list_price === "number"
+                  ? `Listed at ${intent.list_price.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })}`
+                  : intent.listing_id ? "List price not available" : "Not a brokerage listing — no list price on file"}
+              </p>
               <p className="text-xs text-muted-foreground">
                 {new Date(intent.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
               </p>

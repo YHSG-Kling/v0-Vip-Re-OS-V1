@@ -412,9 +412,12 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
     canaryHits = scanCanaries(plan.canaries, text, payloads.join("\n") + "\n" + dom)
   }
   const file = `${plan.id}${variant === "empty" ? "--empty" : variant === "error" ? "--error" : ""}@${width}.png`
+  // where each scroller stood when the page opened: a strip that brought its own active tab into view is put back THERE after
+  // the walk, not at 0 (zeroing it photographed the studio's and the buyer portal's open tab off-screen, which no user sees)
+  await page.evaluate(() => { (window as any).__pvScroll = new Map(Array.from(document.querySelectorAll("body *")).filter((e) => e.scrollLeft > 0).map((e) => [e, e.scrollLeft])) })
   const keyboard = await keyboardWalk(page, plan.primary ?? [])
   // the keyboard walk scrolled the page, the shell's inner scroll container and any tab strip; put every scroller back at its start
-  await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); window.scrollTo(0, 0); for (const el of Array.from(document.querySelectorAll("body *"))) { const he = el as HTMLElement; if (he.scrollTop > 0) he.scrollTop = 0; if (he.scrollLeft > 0) he.scrollLeft = 0 } })
+  await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); window.scrollTo(0, 0); const before = (window as any).__pvScroll as Map<Element, number> | undefined; for (const el of Array.from(document.querySelectorAll("body *"))) { const he = el as HTMLElement; const left = before?.get(he) ?? 0; if (he.scrollTop > 0) he.scrollTop = 0; if (he.scrollLeft !== left) he.scrollTo({ left, behavior: "instant" }) } })
   // The app shell scrolls INSIDE a full-height container, so a "full page" screenshot stops at the viewport. Grow the
   // viewport to the tallest scroll container's content (capped) and shoot that. The shell's menu rail (nav[aria-label=Main])
   // is NOT a page: it scrolls on its own inside the screen's height, and growing the shot to ITS length drew 1,000–1,800 px

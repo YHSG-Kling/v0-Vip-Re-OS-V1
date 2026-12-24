@@ -35,7 +35,6 @@ const VIEWS: Array<{ value: View; label: string }> = [
 ]
 type Stage = CatalogLifecycleStage
 /** The seven stages the strip always shows (the rest appear only when something is in them). */
-const MAIN_STAGES: Stage[] = ["draft", "awaiting_approval", "scheduled", "sent", "delivered", "failed", "recovered"]
 /** Every stage has a tone (a Record over the reader's stage type, so a new stage cannot go untoned). */
 const STAGE_TONE: Record<Stage, string> = {
   draft: "bg-muted text-foreground", awaiting_approval: "bg-warning/10 text-warning", ready: "bg-info/10 text-info", scheduled: "bg-info/10 text-info",
@@ -290,7 +289,9 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
   // wave 159 round QZ (lane SC2): with no decision waiting the card still says where to start — a draft on this list (reviewer S1:
   // three drafts and two pieces awaiting approval, and nothing on the page ranked them)
   const firstDraft = useMemo(() => shown.find((r) => r.lifecycle.stage === "draft" && !r.secured) ?? null, [shown])
-  const stripStages = stages.filter((s) => MAIN_STAGES.includes(s.stage) || (stageCount.get(s.stage) ?? 0) > 0)
+  // round QZ (lane SB, reviewer S1: ten chips, half of them at 0, competed with the one primary) — a stage with nothing in it has
+  // no chip (owner: "if there is nothing new, then dont show those sections"); the one being viewed stays so it can be left
+  const stripStages = stages.filter((s) => (stageCount.get(s.stage) ?? 0) > 0 || stage === s.stage)
   // round QZ (lane FD): step 04's count IS the one the decisions card states (same rows, same filter) — read from `flow`
   const awaitingShown = flow.find((f) => f.n === "04")?.count ?? 0
   const empty = studioIsEmpty({ loaded, error, total: rows.length, query })
@@ -556,7 +557,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                                 <span className="flex items-start justify-between gap-2">
                                   <span className="font-semibold text-foreground">{r.secured ? <><Lock className="mr-1 inline h-3 w-3" aria-hidden /><span className="sr-only">Secured: </span></> : null}{r.title}</span>
                                 </span>
-                                {!r.secured && previewBeyondTitle(r.title, r.preview) ? <span className="line-clamp-2 text-xs text-muted-foreground">{previewBeyondTitle(r.title, r.preview)}</span> : null}
+                                {!r.secured && previewBeyondTitle(r.title, r.preview) ? <span className="line-clamp-3 text-xs text-muted-foreground">{previewBeyondTitle(r.title, r.preview)}</span> : null}
                                 <StagePill r={r} />
                                 <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Artifact:</span> {r.artifactLabel}{!pictureOf(r) && mediaCaption(r) ? ` · ${mediaCaption(r)}` : ""}</span>
                                 <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Channels:</span> {r.channelLabels.join(", ") || "none"}</span>

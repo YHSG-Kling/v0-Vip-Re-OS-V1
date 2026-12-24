@@ -247,11 +247,11 @@ async function main() {
    *  scrollIntoView (which may scroll the page). Returns the effect's dependency list, or null. */
   const ownStripScroll = (src: string): string | null => {
     if (/scrollIntoView/.test(src)) return null
-    const m = /useEffect\(\(\) => \{[\s\S]*?\.scrollLeft = Math\.max\(0, [\s\S]*?getBoundingClientRect\(\)\.left[\s\S]*?\}, \[([^\]]*)\]\)/.exec(src)
+    const m = /useEffect\(\(\) => \{[\s\S]*?(?:\.scrollLeft = |\.scrollTo\(\{ left: )Math\.max\(0, [\s\S]*?getBoundingClientRect\(\)\.left[\s\S]*?\}, \[([^\]]*)\]\)/.exec(src)
     return m ? m[1] : null
   }
-  const studioDeps = ownStripScroll(code("app/dashboard/marketing/studio/marketing-studio-client.tsx"))
-  check("SH6 POSITIVE CONTROL: the finder recognises R2's pattern where it lives (app/dashboard/marketing/studio)", studioDeps !== null, studioDeps)
+  const studioDeps = ownStripScroll(code("app/components/ui/tabs.tsx")) // lane SB: the studio's effect moved into the shared hook
+  check("SH6 POSITIVE CONTROL: the finder recognises R2's pattern where it lives (app/components/ui/tabs.tsx useActiveTabStrip)", studioDeps !== null, studioDeps)
   const ssDeps = ownStripScroll(code("app/components/settings/SettingsSidebar.tsx"))
   check("SH6 NEGATIVE (red at base: scrollIntoView on [pathname] only — the admin tabs arrive after it ran) — the strip scrolls itself, re-run when the path OR the list changes",
     ssDeps !== null && /pathname/.test(ssDeps) && ssDeps.split(",").length >= 2, ssDeps)

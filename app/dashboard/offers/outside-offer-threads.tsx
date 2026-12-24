@@ -232,6 +232,7 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
             {/* the stored code is never printed: a seller counter reading "submitted" said nothing about whose move it is (lane SC2) */}
             {thread.headStatus ? ` · ${sellerSideHead && thread.headStatus === "submitted" ? "waiting for your buyer's answer" : thread.headStatus.replace(/_/g, " ")}` : ""}
           </p>
+          {sellerSideHead && <p className="mt-1 text-sm font-medium break-words" data-counter-terms="">{sellerCounterLine(thread.headTerms)}</p>}
           <p className="text-xs text-muted-foreground break-words">
             {thread.recipientEmail
               ? <>Listing agent: {thread.recipientEmail}{thread.verifiedBy ? ` (${VERIFIED_LABEL[thread.verifiedBy] ?? thread.verifiedBy})` : " (not yet verified)"}</>
@@ -362,6 +363,24 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
     </div>
   )
 }
+
+/** PURE — what the seller countered, on the card face (round QZ, lane SB: "Buyer accepts / counters / declines" stood over no
+ *  price and no term). Every figure is the offer row's own; with no price on the record it says where the terms are. */
+function sellerCounterLine(t: OutsideOfferThread["headTerms"] | null | undefined): string {
+  if (!t || t.price === null) return "Seller countered — open History for terms"
+  const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })
+  const day = (v: string) => { const d = new Date(v); return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) }
+  const head = t.priorPrice === null ? `Seller countered ${usd(t.price)}`
+    : t.price === t.priorPrice ? `Seller countered · price unchanged at ${usd(t.price)}`
+    : `Seller countered ${usd(t.price)} (your buyer offered ${usd(t.priorPrice)})`
+  const earnest = t.earnest !== null && t.priorEarnest !== null && t.earnest !== t.priorEarnest ? `earnest money ${usd(t.earnest)} (was ${usd(t.priorEarnest)})` : null
+  const closes = t.closingDate ? day(t.closingDate) : null
+  const respond = t.respondBy ? day(t.respondBy) : null
+  return [head, earnest, closes ? `closes ${closes}` : null, respond ? `respond by ${respond}` : null].filter(Boolean).join(" · ")
+}
+
+/** @proofSeam scripts/wave159-sb-guard.ts runs the sentence; its production caller is the thread card above. */
+export const outsideOfferProofSeam = { sellerCounterLine }
 
 /**
  * An addendum / amendment signed AFTER the contract (a repair credit, a closing-date extension). Upload the signed document, say
