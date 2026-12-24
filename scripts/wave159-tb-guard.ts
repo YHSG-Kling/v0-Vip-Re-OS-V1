@@ -305,8 +305,8 @@ async function main() {
     check("D2 NEGATIVE (red at base: a steering chip with a figure the buyer never gave) — the chips are the buyer's OWN searches first, worded as a query",
       mine[0] === "3 bedroom in Port Wren under $560k" && mine[1] === "Homes in Larkhaven Beach under $640k" && mine.length <= 4, mine.length ? mine : PF.__err ?? absent("buyerSearchSuggestions"))
     check("D3 NEGATIVE (red at base: absent) — no chip steers (every one passes the scanner) and no chip names a price outside the buyer's own ceilings",
-      !!scan && !!sugg && [...mine, ...reloc, ...inv].every((q) => scan(q).flagged.length === 0) && mine.every((q) => dollars(q).every((d) => d === 560000 || d === 640000))
-        && reloc.length > 0 && !reloc.some((q) => /school|family/i.test(q)) && inv[0] === "Investment property with 7% cap rate", { mine, reloc, inv })
+      !!scan && !!sugg && [...mine, ...reloc, ...inv].every((q: string) => scan(q).flagged.length === 0) && mine.every((q: string) => dollars(q).every((d) => d === 560000 || d === 640000))
+        && reloc.length > 0 && !reloc.some((q: string) => /school|family/i.test(q)) && inv[0] === "Investment property with 7% cap rate", { mine, reloc, inv })
     const dash = code("app/components/portal/PersonaPropertiesDashboard.tsx")
     check("D4 NEGATIVE (red at base: the inline persona list) — the search box asks the one rule, and the inline list is gone",
       /buyerSearchSuggestions\(\{ persona, searches: buyerSmartSearches, targetCapRate \}\)/.test(dash) && !/near good schools/.test(dash))
