@@ -315,12 +315,17 @@ export function YourWebsiteCard() {
                   <button
                     onClick={onAdd}
                     disabled={busy !== null || !domainInput.trim()}
-                    className="inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                    className="inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:border disabled:border-gray-300 disabled:bg-gray-100 disabled:text-gray-700"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {busy === "add" ? "Connecting…" : "Connect domain"}
                   </button>
                 </div>
+              )}
+              {/* Why the button waits, in words (wave 159 round QZ, lane SD): the disabled button was pale white-on-lavender with no
+                  reason given; it now reads as an outlined, legible control with this line under it. */}
+              {panel.canManage && panel.domains.length < panel.cap && !domainInput.trim() && busy === null && (
+                <p className="text-[11px] text-gray-600">Enter a domain to connect.</p>
               )}
 
               {panel.canManage && panel.domains.length === 0 && (
@@ -460,7 +465,9 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
         return (
           <section key={kind} aria-labelledby={`presence-${kind}`} className="space-y-3">
             <h2 id={`presence-${kind}`} className="font-display text-lg font-semibold text-vip-midnight">{title}</h2>
-            <div className="grid gap-3 xl:grid-cols-2">
+            {/* items-start where the viewer's own connection sits beside the Brokerage card: stretched to that column's height, the
+                card was a tall empty white block (wave 159 round QZ, lane SD). */}
+            <div className={`grid gap-3 xl:grid-cols-2 ${kind === "tenant" && besideShownWithBrokerage ? "xl:items-start" : ""}`}>
               {group.map((o) => (
                 <article key={`${o.owner}-${o.lines[0]?.ownerId}`} className="min-w-0 rounded-lg border border-vip-sand bg-white">
                   <h3 className="border-b border-vip-sand px-4 py-2.5 font-medium text-vip-midnight">{o.name}</h3>

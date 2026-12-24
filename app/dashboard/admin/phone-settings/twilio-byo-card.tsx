@@ -202,7 +202,7 @@ const OUTCOME: Record<string, string> = {
   connected: "Your Twilio account is connected. Choose the number it sends from below.",
   declined: "Twilio Connect was cancelled at Twilio. Nothing was connected.",
   refused: "That Twilio Connect link was not accepted (it expired, was used already, or was started in another session). Nothing was connected.",
-  not_set_up: "Twilio Connect isn't set up yet. Nothing was connected.",
+  not_set_up: "The platform still has to finish connecting Twilio, so nothing was connected. Calls and texts keep using the platform-managed number.",
   not_saved: "Twilio answered, but the connection was not saved. Nothing was connected.",
 }
 const REGISTRATION: Record<string, string> = {
@@ -248,9 +248,10 @@ export function TelephoneConnectCard({
     })
   }
 
+  // gap-3: the Card's default gap-6 left a tall blank band under this one-line title (wave 159 round QZ, lane SD).
   return (
-    <Card>
-      <CardHeader className="pb-2">
+    <Card className="gap-3">
+      <CardHeader className="pb-0">
         <CardTitle className="text-sm">Telephone — your own Twilio account</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -258,7 +259,7 @@ export function TelephoneConnectCard({
           Optional. Connect a Twilio account you already have through Twilio Connect: you approve it at Twilio, Twilio bills that
           account directly, and we never see its password or token. Without one, calls and texts use the brokerage&apos;s line.
         </p>
-        {!connectConfigured && notSetUpMessage && <div role="status" className="rounded border p-2 text-xs">{notSetUpMessage}</div>}
+        {!connectConfigured && notSetUpMessage && <div role="status" className="rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">{notSetUpMessage}</div>}
         {views.map((v) => (
           <div key={key(v)} className="space-y-1 rounded border p-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -338,8 +339,8 @@ export function PhoneConnectForm({ connected, scope }: { connected: Array<{ plat
   }
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
+    <Card className="gap-3">
+      <CardHeader className="pb-0">
         <CardTitle className="text-sm flex items-center gap-2">
           Texts
           {connectedFor && <Badge variant="default">Connected · {connectedFor.fromNumber ?? current.label}</Badge>}

@@ -323,10 +323,13 @@ async function main() {
     // The halted-registration notification tells the admin where to go: its last segment must be the card's real title.
     const loop = code("lib/voice/carrier-registration-loop.ts")
     const pointer = /\(([^()→]+)→\s*([^()]+?)\)\.`\)/.exec(loop)
-    const titleM = /<CardTitle[^>]*>[\s\S]*?\/>\s*([^<{]+?)\s*<\/CardTitle>/.exec(code(`${P}/a2p-card.tsx`))
+    // Pin updated (wave 159 round QZ, lane SD): the registration card no longer repeats its step's heading as a card title — the
+    // section the notification names is the STEP heading on the page (phone-settings-client.tsx StepHeading n={2}). Same rule:
+    // the pointer's section segment is a heading that exists on that page, word for word.
+    const titleM = /<StepHeading n=\{2\} title="([^"]+)"/.exec(cl)
     const headM = /<h1[^>]*>[\s\S]*?\/>\s*([^<{]+?)\s*<\/h1>/.exec(page)
     const decode = (s: string | undefined) => (s ?? "").replace(/&amp;/g, "&").trim()
-    check("E6 NEGATIVE (RED AT BASE) — the halted-registration notification points at screens that exist: its page segment is the page's heading and its section segment is the registration card's title, word for word",
+    check("E6 NEGATIVE (RED AT BASE) — the halted-registration notification points at screens that exist: its page segment is the page's heading and its section segment is the registration step's heading, word for word",
       !!pointer && !!titleM && !!headM && decode(pointer[2]) === decode(titleM[1]) && decode(pointer[1]) === decode(headM[1]),
       { pointer: pointer?.slice(1).map(decode), card: decode(titleM?.[1]), heading: decode(headM?.[1]) })
   }

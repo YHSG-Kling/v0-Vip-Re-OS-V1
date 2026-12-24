@@ -867,17 +867,32 @@ export async function calculateOverageExposure(
       .maybeSingle()
 
     if (tierError) return { success: false, error: `Failed to read the plan's limits: ${tierError.message}` }
-    if (!tier) {
+
+    // "NO PLAN LIMITS ON RECORD" IS DECIDED ON THE ONE ALLOWANCE SOURCE (wave 159 round QZ, lane SD; CLAUDE.md §1 one canonical
+    // path). It was decided on whether a subscription_tiers ROW existed — a row whose features carry no `limits` object live
+    // (measured 2026-12-24: 4 tiers, none with limits; plan_limits holds 68 rows, 17 metrics × 4 tiers). So the tenant billing
+    // page said "No plan limits are on record for this subscription" from one table while "What your plan includes" (and the
+    // usage page) read plan_limits. Both now read plan_limits for the brokerage's plan tier: no rows there is "no_plan_limits";
+    // a missing subscription_tiers row only means no per-metric caps from features (the same as every live row).
+    const { data: tierOfTenant, error: tierOfTenantError } = await supabase
+      .from("brokerages").select("plan_tier").eq("id", input.brokerageId).maybeSingle()
+    if (tierOfTenantError) return { success: false, error: `Failed to read the plan tier: ${tierOfTenantError.message}` }
+    const { toPlanTier } = await import("@/lib/billing/plan-tier")
+    const { data: allowanceRows, error: allowanceError } = await supabase
+      .from("plan_limits").select("metric")
+      .eq("plan_tier", toPlanTier((tierOfTenant as { plan_tier?: string | null } | null)?.plan_tier))
+    if (allowanceError) return { success: false, error: `Failed to read the plan's allowances: ${allowanceError.message}` }
+    if (!allowanceRows || allowanceRows.length === 0) {
       return {
         success: false,
-        error: "Tier limits not found",
+        error: "No plan limits on record",
         unavailable: "no_plan_limits",
       }
     }
 
     // Per-metric caps live in the tier's features jsonb. The SEAT cap does not — see ACTIVE AGENTS below.
     const limits = {
-      ...(((tier.features as any)?.limits ?? {}) as Record<string, number>),
+      ...(((tier?.features as any)?.limits ?? {}) as Record<string, number>),
     } as Record<string, number>
 
     // ACTIVE AGENTS ARE THE SEAT COUNT, READ FROM ITS SURVIVOR (wave 159 round QZ, lane QC1 — QZ35; CLAUDE.md §1, orphan doctrine).

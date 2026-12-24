@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { Volume2, CheckCircle2, AlertCircle, Loader2, Plus, Search, Mic } from "lucide-react"
 import { A2pRegistrationCard } from "./a2p-card"
 import { PhoneTestCard } from "./phone-test-card"
+import { PickOrPortCard, type PickOrPortAgentOption } from "./pick-or-port-card"
 import { VoiceRecorder } from "@/app/dashboard/settings/twin-studio/components/voice-recorder"
 import { uploadBrokerageVoiceSample } from "@/app/actions/twin-studio-upload"
 import { previewAssistantVoiceAction } from "@/app/actions/ai-identity"
@@ -34,8 +35,9 @@ interface Props {
   /** Wave 158 (158G): the ISA voice's real consent state + the wording and provider requirement, as plain data from the
    *  server page (no server-only module is imported here). null = the read failed — shown as "couldn't be checked". */
   isaVoiceConsent?: IsaVoiceConsentStatus | null
-  /** Wave 159 (lane R4): the server page's pick-or-port card, placed here as step 1 beside the number search it scrolls to. */
-  pickOrPort?: ReactNode
+  /** Wave 159 round QZ (lane SD): step 1 is ONE card — the pick-or-port card, whose Pick path is this page's number search,
+   *  rendered inline. The server page passes the roster the Port path needs ("Lands on"); it used to pass the whole card. */
+  portInAgents?: PickOrPortAgentOption[]
   /** Wave 159 (lane R4): your own Twilio account and binding an owned number to an agent — shown under "Advanced". */
   advanced?: ReactNode
 }
@@ -61,7 +63,7 @@ function StepHeading({ n, title, hint }: { n: number; title: string; hint?: stri
 /** The uses the ISA voice consent box grants by default — the phone use is the one this page exists for. */
 const ISA_DEFAULT_USES = ["ai_isa_phone"]
 
-export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceStatus, isaVoiceConsent = null, pickOrPort = null, advanced = null }: Props) {
+export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceStatus, isaVoiceConsent = null, portInAgents = [], advanced = null }: Props) {
   const [settings, setSettings] = useState(initialSettings)
   const [consentStatus, setConsentStatus] = useState<IsaVoiceConsentStatus | null>(isaVoiceConsent)
   const [consentTicked, setConsentTicked] = useState(false)
@@ -253,6 +255,117 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
   // cannot be checked) every call uses a stock voice and the recorder is not offered.
   const clonesAllowed = !!consentStatus && consentStatus.provider.usable
 
+  // The number search — Add a Number's body, unchanged, now the Pick path of the one step-1 card (lane SD). It keeps its anchor.
+  const numberSearch = (
+    <div id="pick-a-number" className="space-y-4">
+      <p className="text-xs text-muted-foreground">Numbers inside your plan are included; beyond that they&apos;re metered overage.</p>
+      {allowance && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Badge variant="outline">
+            {allowance.activeNumbers} of {allowance.includedNumbers} included in use
+          </Badge>
+          {allowance.maxNumbers !== null && (
+            <Badge variant="outline">Plan cap: {allowance.maxNumbers}</Badge>
+          )}
+          <Badge
+            variant="outline"
+            className={
+              allowance.nextBilling === "overage"
+                ? "border-amber-200 bg-amber-50 text-amber-800"
+                : "border-green-200 bg-green-50 text-green-700"
+            }
+          >
+            {allowance.nextBilling === "overage"
+              ? (allowance.nextMonthlyOverageCents === null
+                  ? "Next number: metered — rate not yet published"
+                  : `Next number: +${dollars(allowance.nextMonthlyOverageCents)}/mo`)
+              : "Next number: included"}
+          </Badge>
+        </div>
+      )}
+
+      {allowance && !allowance.canAddNumber ? (
+        <p className="text-sm text-amber-700 flex items-center gap-2">
+          <AlertCircle className="h-4 w-4" />
+          {allowance.capReason ?? "Your plan's number limit has been reached."}
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="areaCode" className="text-xs">Area code (optional)</Label>
+              <Input
+                id="areaCode"
+                value={areaCode}
+                onChange={(e) => setAreaCode(e.target.value.replace(/\D/g, "").slice(0, 3))}
+                placeholder="e.g. 305"
+                inputMode="numeric"
+                className="w-32"
+              />
+            </div>
+            <Button onClick={handleSuggestLocal} disabled={searching} className="gap-1.5">
+              {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+              Find local numbers
+            </Button>
+            <Button onClick={handleSearchNumbers} disabled={searching || areaCode.trim().length !== 3} variant="outline" className="gap-1.5">
+              Exact area code only
+            </Button>
+          </div>
+          <label className="flex items-start gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" className="mt-0.5" checked={includeTollFree} onChange={(e) => setIncludeTollFree(e.target.checked)} />
+            Also show toll-free numbers (local numbers are answered more often and register for business texting more simply)
+          </label>
+          {searchAnchor && <p className="text-xs text-muted-foreground">Searching near: {searchAnchor}</p>}
+
+          {candidates.length > 0 && (
+            <div className="divide-y rounded-md border">
+              {candidates.map((c) => (
+                <div key={c.phoneNumber} className="flex flex-wrap items-center justify-between gap-2 p-2.5 text-sm">
+                  <div className="min-w-0">
+                    <span className="font-medium">{c.phoneNumber}</span>
+                    {(c.locality || c.region) && (
+                      <span className="text-xs text-muted-foreground ml-2">
+                        {[c.locality, c.region].filter(Boolean).join(", ")}
+                      </span>
+                    )}
+                    {c.rungLabel && (
+                      <Badge variant={c.tollFree ? "outline" : "secondary"} className="ml-2 text-[10px]">{c.rungLabel}</Badge>
+                    )}
+                    {typeof c.distanceMiles === "number" && (
+                      <span className="text-[10px] text-muted-foreground ml-2">{c.distanceMiles} mi from your office</span>
+                    )}
+                  </div>
+                  <Button
+                    size="sm"
+                    onClick={() => handleBuyNumber(c.phoneNumber)}
+                    disabled={buying !== null}
+                    className="h-7 gap-1.5"
+                  >
+                    {buying === c.phoneNumber ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+                    Add
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {addNoteOk && (
+        <p className="text-sm text-green-700 flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4" />
+          {addNoteOk}
+        </p>
+      )}
+      {addError && (
+        <p className="text-sm text-red-600 flex items-center gap-2">
+          <AlertCircle className="h-4 w-4" />
+          {addError}
+        </p>
+      )}
+    </div>
+  )
+
   return (
     <div className="space-y-8">
       {saved && (
@@ -262,131 +375,13 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
         </Badge>
       )}
 
-      {/* 1 · Get your main number */}
+      {/* 1 · Get your main number — ONE card (wave 159 round QZ, lane SD). TOMBSTONE: the separate "Add a Number" card that sat
+          under the pick-or-port card is merged into it. SURVIVOR: PickOrPortCard (./pick-or-port-card.tsx), whose Pick path renders
+          this number search inline (pickPanel) — the same allowance badges, search, toll-free opt-in and purchase as before; the
+          id="pick-a-number" anchor rides on the panel. */}
       <section className="space-y-3" aria-label="Step 1: get your main number">
         <StepHeading n={1} title="Get your main number" hint="Pick a new local number, or port the number your clients already call. Business texting registration starts on its own once a number exists." />
-        {pickOrPort}
-
-      {/* Add a Number — search + purchase, gated by the plan allowance.
-          id="pick-a-number": the Pick-or-Port card's "Pick" path lands here (wave 83D). */}
-      <Card id="pick-a-number">
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Plus className="h-4 w-4 text-blue-600" />
-            Add a Number
-          </CardTitle>
-          <CardDescription className="text-xs">
-            Search available numbers by area code and add one to your account. Numbers inside
-            your plan are included; beyond that they're metered overage.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {allowance && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <Badge variant="outline">
-                {allowance.activeNumbers} of {allowance.includedNumbers} included in use
-              </Badge>
-              {allowance.maxNumbers !== null && (
-                <Badge variant="outline">Plan cap: {allowance.maxNumbers}</Badge>
-              )}
-              <Badge
-                variant="outline"
-                className={
-                  allowance.nextBilling === "overage"
-                    ? "border-amber-200 bg-amber-50 text-amber-800"
-                    : "border-green-200 bg-green-50 text-green-700"
-                }
-              >
-                {allowance.nextBilling === "overage"
-                  ? (allowance.nextMonthlyOverageCents === null
-                      ? "Next number: metered — rate not yet published"
-                      : `Next number: +${dollars(allowance.nextMonthlyOverageCents)}/mo`)
-                  : "Next number: included"}
-              </Badge>
-            </div>
-          )}
-
-          {allowance && !allowance.canAddNumber ? (
-            <p className="text-sm text-amber-700 flex items-center gap-2">
-              <AlertCircle className="h-4 w-4" />
-              {allowance.capReason ?? "Your plan's number limit has been reached."}
-            </p>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="areaCode" className="text-xs">Area code (optional)</Label>
-                  <Input
-                    id="areaCode"
-                    value={areaCode}
-                    onChange={(e) => setAreaCode(e.target.value.replace(/\D/g, "").slice(0, 3))}
-                    placeholder="e.g. 305"
-                    inputMode="numeric"
-                    className="w-32"
-                  />
-                </div>
-                <Button onClick={handleSuggestLocal} disabled={searching} className="gap-1.5">
-                  {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-                  Find local numbers
-                </Button>
-                <Button onClick={handleSearchNumbers} disabled={searching || areaCode.trim().length !== 3} variant="outline" className="gap-1.5">
-                  Exact area code only
-                </Button>
-              </div>
-              <label className="flex items-start gap-2 text-xs text-muted-foreground">
-                <input type="checkbox" className="mt-0.5" checked={includeTollFree} onChange={(e) => setIncludeTollFree(e.target.checked)} />
-                Also show toll-free numbers (local numbers are answered more often and register for business texting more simply)
-              </label>
-              {searchAnchor && <p className="text-xs text-muted-foreground">Searching near: {searchAnchor}</p>}
-
-              {candidates.length > 0 && (
-                <div className="divide-y rounded-md border">
-                  {candidates.map((c) => (
-                    <div key={c.phoneNumber} className="flex flex-wrap items-center justify-between gap-2 p-2.5 text-sm">
-                      <div className="min-w-0">
-                        <span className="font-medium">{c.phoneNumber}</span>
-                        {(c.locality || c.region) && (
-                          <span className="text-xs text-muted-foreground ml-2">
-                            {[c.locality, c.region].filter(Boolean).join(", ")}
-                          </span>
-                        )}
-                        {c.rungLabel && (
-                          <Badge variant={c.tollFree ? "outline" : "secondary"} className="ml-2 text-[10px]">{c.rungLabel}</Badge>
-                        )}
-                        {typeof c.distanceMiles === "number" && (
-                          <span className="text-[10px] text-muted-foreground ml-2">{c.distanceMiles} mi from your office</span>
-                        )}
-                      </div>
-                      <Button
-                        size="sm"
-                        onClick={() => handleBuyNumber(c.phoneNumber)}
-                        disabled={buying !== null}
-                        className="h-7 gap-1.5"
-                      >
-                        {buying === c.phoneNumber ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-                        Add
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-
-          {addNoteOk && (
-            <p className="text-sm text-green-700 flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4" />
-              {addNoteOk}
-            </p>
-          )}
-          {addError && (
-            <p className="text-sm text-red-600 flex items-center gap-2">
-              <AlertCircle className="h-4 w-4" />
-              {addError}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+        <PickOrPortCard agents={portInAgents} pickPanel={numberSearch} />
       </section>
 
       {/* 2 · Carrier registration — the platform files A2P 10DLC for the tenant · 3 · Phone test — gated on it (wave 81D) */}

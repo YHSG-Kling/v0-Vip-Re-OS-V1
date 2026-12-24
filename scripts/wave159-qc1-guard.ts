@@ -162,6 +162,10 @@ function world(): MemClient {
       { id: SUB_A, brokerage_id: BA, status: "active", tier_id: TIER_BRK, stripe_subscription_id: "sub_fixture_harbor", seat_packages: 0, extra_seats: 0, custom_seat_limit: null, current_period_start: PERIOD_START, current_period_end: PERIOD_END, cancel_at: null, updated_at: iso(-10) },
     ],
     billing_invoices: [{ id: INV_A, brokerage_id: BA, invoice_date: iso(-10).slice(0, 10), amount_cents: 432_109, status: "paid", pdf_url: null }],
+    // World update (wave 159 round QZ, lane SD): the projection now decides "no plan limits on record" on plan_limits for the
+    // tenant's tier (lib/kernel/billing.ts) — the reference rows live holds 17 of per tier. One brokerage-tier row (the video
+    // allowance the projection already read) keeps this world's projection running; the seat assertions below are unchanged.
+    plan_limits: [{ id: id("d", 1), plan_tier: "brokerage", metric: "video_minutes", limit_value: 300, soft_limit_threshold: 0.8 }],
     agent_action_ledger: [],
     superadmin_audit_log: [],
     activities: [],

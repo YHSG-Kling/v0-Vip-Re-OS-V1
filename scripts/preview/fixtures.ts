@@ -179,6 +179,24 @@ export function buildFixtures(): Db {
     rosterAgents.push({ agentId, userId, office, team, name: [f, l] })
   })
 
+  // ── agent onboarding records (wave 159 round QZ, lane SD — FIXTURE gap) ──────────────────────────────────────────────
+  // The seat flow writes one agent_onboarding row with every agent seat (lib/kernel/users.ts inviteTenantMember, step 4 —
+  // UNIQUE(agent_id), status in_progress, day 1), and the agent's own onboarding page creates it on first open
+  // (lib/kernel/agent-onboarding.ts). The fixture seated 7 agents with agents.onboarding_status "completed" and wrote NO
+  // record, so the owner's onboarding screen read "7 agents, none with an onboarding record" — a state no writer produces
+  // for a seated, completed agent. Each agent now has its record: the main tenant's agents finished it (agreeing with their
+  // agents.onboarding_status), and any other tenant's agent holds the fresh day-1 record the seat flow writes.
+  ;(db["agents"] ?? []).forEach((a, i) => {
+    const done = a.brokerage_id === TENANT
+    put("agent_onboarding", {
+      id: fx("a9", i + 1), agent_id: a.id, user_id: a.user_id, brokerage_id: a.brokerage_id,
+      status: done ? "completed" : "in_progress", completion_percentage: done ? 100 : 0, current_day: done ? 30 : 1,
+      certification_achieved: done, certified_at: done ? iso(-400 + i * 10) : null,
+      start_date: done ? day(-460 + i * 10) : day(-3), additional_data: {}, additional_settings: {},
+      created_at: done ? iso(-460 + i * 10) : iso(-3), updated_at: done ? iso(-400 + i * 10) : iso(-3),
+    })
+  })
+
   // ── contacts: assigned to agents by office/team (leads belong to the brokerage, below) ──────────────────────────
   const portalPeople: Array<{ id: string; first: string; last: string; type: string; persona: string; agent: number }> = [
     { id: PERSONAS.seller.contactId!, first: "Helen", last: "Castillo", type: "seller", persona: "downsize", agent: 1 },

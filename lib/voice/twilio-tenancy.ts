@@ -542,9 +542,16 @@ export const TWILIO_CONNECT_PROVIDER = "twilio-connect"
 export const TWILIO_CONNECT_AUTHORIZE_PATH = "/api/integrations/oauth/twilio-connect"
 export const TWILIO_CONNECT_DEAUTHORIZE_PATH = "/api/webhooks/twilio-connect-deauthorize"
 
-/** Said plainly whenever Connect cannot start — never a fake success. */
+/** Said plainly whenever Connect cannot start — never a fake success, and never "isn't available" (owner: agents, teams and
+ *  brokerages MAY connect their own Twilio account). It is shown to END USERS, so it names who acts and what works meanwhile,
+ *  and carries no route, no environment-variable name and no setup recipe (wave 159 round QZ, lane SD). THE SETUP — for the
+ *  platform owner, never on screen: create a Twilio Connect App whose Authorize URL is this app's TWILIO_CONNECT_AUTHORIZE_PATH
+ *  and whose Deauthorize Callback URL is TWILIO_CONNECT_DEAUTHORIZE_PATH (both above), and put its CN… SID in the environment
+ *  variable named by TWILIO_CONNECT_APP_ENV (scripts/operations-docs-data.ts lists it for the owner). The fallback it names is
+ *  real: the brokerage's platform-managed line, and TwilioByoCard (app/dashboard/admin/phone-settings/twilio-byo-card.tsx),
+ *  the one Twilio credential form, which a brokerage admin reaches under Advanced. */
 export const TWILIO_CONNECT_NOT_SET_UP =
-  `Twilio Connect isn't set up yet. The platform team sets it up once (a Twilio Connect App with this app's ${TWILIO_CONNECT_AUTHORIZE_PATH} as its Authorize URL and ${TWILIO_CONNECT_DEAUTHORIZE_PATH} as its Deauthorize Callback URL, whose SID goes in TWILIO_CONNECT_APP_SID); until then nothing can be connected here. A brokerage admin can still enter the brokerage's own Twilio credentials under Phone & ISA Voice → Advanced → Bring your own Twilio.`
+  "The platform still has to finish connecting Twilio before a Twilio account can be connected here — our team is completing that step. Until then, calls and texts use the brokerage's platform-managed number. On the Multi-Location plan, a brokerage admin can also enter the brokerage's own Twilio credentials under Phone & ISA Voice → Advanced → Bring your own Twilio."
 
 const ACCOUNT_SID = /^AC[0-9a-f]{32}$/i
 const CONNECT_APP_SID = /^CN[0-9a-f]{32}$/i

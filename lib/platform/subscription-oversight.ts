@@ -138,6 +138,19 @@ const STATE_URGENCY: Record<SubscriptionState, number> = {
   past_due: 0, trial_expiring: 1, renewal_due: 2, no_subscription: 3, trialing: 4, active: 5, cancelled: 6,
 }
 
+/** The console-only states and the STORED state each one is a part of: a renewal-due subscription is active, an expiring trial is
+ *  trialing (classifySubscription above derives them from those stored statuses). */
+const SUBSTATE_OF: Readonly<Partial<Record<SubscriptionState, SubscriptionState>>> = Object.freeze({ renewal_due: "active", trial_expiring: "trialing" })
+
+/** PURE (wave 159 round QZ, lane SD): the states the console may name as EMPTY. A state with no rows of its own is not named
+ *  empty while one of its sub-states holds rows — "None in these states: … Active" sat under "2 active · 0 trialing" because
+ *  both active subscriptions were bucketed "Renewal due". */
+export function emptyStatesToName(counts: Record<SubscriptionState, number>, order: readonly SubscriptionState[]): SubscriptionState[] {
+  const parentsInUse = new Set<SubscriptionState>()
+  for (const [sub, parent] of Object.entries(SUBSTATE_OF) as Array<[SubscriptionState, SubscriptionState]>) if ((counts[sub] ?? 0) > 0) parentsInUse.add(parent)
+  return order.filter((s) => (counts[s] ?? 0) === 0 && !parentsInUse.has(s))
+}
+
 /** PURE: roll up rows into counts + the attention queue (worst-first). */
 export function summarizeOversight(rows: SubscriptionOversightRow[]): Omit<SubscriptionOversight, "rows"> {
   const counts = { trialing: 0, trial_expiring: 0, active: 0, renewal_due: 0, past_due: 0, cancelled: 0, no_subscription: 0 } as Record<SubscriptionState, number>

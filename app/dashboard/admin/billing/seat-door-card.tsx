@@ -61,6 +61,9 @@ export function SeatDoorCard() {
   if (!door.ok) return <section className="rounded-lg border p-4 text-xs text-destructive">{door.error ?? "Seat door unavailable"}</section>
 
   const d = door.decision
+  // The one item on this card that needs a person (wave 159 round QZ, lane SD): an office with no managing broker. It sat at
+  // the bottom, under a long seat-rules paragraph; it is now named first, and the rules sit behind a disclosure.
+  const unmanaged = offices?.ok ? offices.slots.filter((s) => !s.managingBrokerLabel) : []
   return (
     <section className="rounded-lg border p-4 space-y-3">
       <div>
@@ -73,11 +76,22 @@ export function SeatDoorCard() {
           {d ? (d.limit === null
             ? " · no seat cap on this plan"
             : ` · ${d.bandLimit === null || d.overridden ? `${d.limit - d.extraSeats} on your agreed terms` : `${d.bandLimit} included`}${d.extraSeats ? ` + ${d.extraSeats} purchased` : ""}${d.remaining !== null ? ` · ${d.remaining} remaining` : ""}`) : ""}.
-          Agents, team leads, brokers and broker owners are producer seats — the revenue seats your plan counts; staff never take one.
-          A broker who runs the shop and does not sell can be marked non-producing below — except an office&apos;s managing broker, who manages that office&apos;s agents and always holds a producing seat.
         </p>
         {door.message && <p className="text-xs mt-1">{door.message}</p>}
       </div>
+      {unmanaged.length > 0 && (
+        <div role="status" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-seat-door="needs-you">
+          <p className="font-medium">Needs you: {unmanaged.length === 1 ? "an office has" : `${unmanaged.length} offices have`} no managing broker</p>
+          <p className="mt-0.5">{unmanaged.map((s) => s.locationName).join(", ")} — choose one under Managing broker per office, below.</p>
+        </div>
+      )}
+      <details className="text-sm text-muted-foreground">
+        <summary className="cursor-pointer font-medium text-foreground">How revenue seats are counted</summary>
+        <p className="mt-1">
+          Agents, team leads, brokers and broker owners are producer seats — the revenue seats your plan counts; staff never take one.
+          A broker who runs the shop and does not sell can be marked non-producing below — except an office&apos;s managing broker, who manages that office&apos;s agents and always holds a producing seat.
+        </p>
+      </details>
       {door.licensed.length > 0 && (
         <div className="space-y-1">
           <h3 className="text-sm font-medium">Licensed brokers</h3>

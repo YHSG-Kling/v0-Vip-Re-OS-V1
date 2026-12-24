@@ -195,7 +195,8 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
       {label}
     </Button>
   ) : (
-    <Button asChild className="min-h-touch">
+    // Full width on a phone, and the label may wrap: at 360 px it ran past the card's right padding (lane SD).
+    <Button asChild className="min-h-touch h-auto w-full whitespace-normal py-2 text-center sm:w-auto">
       <Link href="/support">Contact us to {label === "Choose a plan" ? "choose" : "change"} your plan</Link>
     </Button>
   )

@@ -122,3 +122,23 @@ export function allowanceLine(a: PlanAllowance): string {
   const per = a.metric === "contacts_count" || a.metric === "active_transactions" ? "" : " / mo"
   return `${label}: ${a.limit.toLocaleString("en-US")}${per}`
 }
+
+/**
+ * PURE: what the tenant billing page's "What your plan includes" card says (wave 159 round QZ, lane SD). The card was a
+ * STATIC sentence — "the plan's allowances — AI, video, contacts and deals" — printed whether or not one allowance was on
+ * record, beside the usage projection saying "No plan limits are on record". It now reads the ONE allowance source the
+ * plan card, the usage page and the projection read (plan_limits for the brokerage's plan tier, through planCardAllowances
+ * above), and names only what is on record:
+ *   rows === null → the read failed: said so, nothing listed (never "nothing on record").
+ *   no allowance  → "No allowances are on record for the <plan> plan yet — contact support."
+ *   otherwise     → one line per allowance on record (allowanceLine).
+ */
+export function planIncludesView(
+  planName: string,
+  rows: ReadonlyArray<{ metric: string; limit_value: number | string | null }> | null,
+): { state: "unread" | "none" | "listed"; text: string; lines: string[] } {
+  if (rows === null) return { state: "unread", text: `The ${planName} plan's allowances could not be read just now.`, lines: [] }
+  const lines = planCardAllowances(rows).map(allowanceLine)
+  if (lines.length === 0) return { state: "none", text: `No allowances are on record for the ${planName} plan yet — contact support.`, lines }
+  return { state: "listed", text: `The ${planName} plan includes these allowances each period:`, lines }
+}

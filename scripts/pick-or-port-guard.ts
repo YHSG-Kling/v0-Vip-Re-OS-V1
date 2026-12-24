@@ -303,9 +303,12 @@ async function main() {
     const page = stripped("app/dashboard/admin/phone-settings/page.tsx")
     const client = stripped("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
     check("the card offers both paths and calls the three port doors", /Pick a local number/.test(card) && /Port my number/.test(card) && /submitPortInAction\(fd\)/.test(card) && /getPortInStatusAction\(\)/.test(card) && /checkPortabilityAction\(\{ phoneNumbers \}\)/.test(card))
-    check("PICK sends the person to the existing picker (no second picker) — the anchor exists", /getElementById\("pick-a-number"\)/.test(card) && /<Card id="pick-a-number">/.test(client) && !/suggestLocalNumbersAction/.test(card))
+    // Pin updated (wave 159 round QZ, lane SD): the picker now opens INLINE in the card's Pick path (pickPanel) instead of a
+    // scroll button to a second "Add a Number" card. Same rule — ONE picker, the existing one (the client's search), never a
+    // second picker drawn in the card — asserted on the new shape.
+    check("PICK opens the existing picker (no second picker) — the client's number search is the card's Pick panel and keeps its anchor", /\{pickPanel\}/.test(card) && /<PickOrPortCard agents=\{portInAgents\} pickPanel=\{numberSearch\} \/>/.test(client) && /<div id="pick-a-number"/.test(client) && !/<Card id="pick-a-number">/.test(client) && !/suggestLocalNumbersAction/.test(card))
     check("the picker shows each number's distance from the office", /c\.distanceMiles\} mi from your office/.test(client))
-    check("the phone settings page mounts the card", /<PickOrPortCard agents=\{portInAgents\} \/>/.test(page))
+    check("the phone settings page mounts the card (through the client, with the roster the Port path needs)", /portInAgents=\{portInAgents\}/.test(page) && /<PhoneSettingsClient\b/.test(page))
   }
 
   console.log("\n[10 · registration]")

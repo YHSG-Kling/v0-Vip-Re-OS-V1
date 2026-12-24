@@ -18,11 +18,16 @@ export interface RevenueAnalytics {
   currentMrrCents: number
   /** Month-over-month growth of collected revenue, -1..∞ (0 when no prior). */
   momGrowth: number
+  /** Whether momGrowth MEASURED anything (wave 159 round QZ, lane SD): false when the month before collected nothing — growth
+   *  from $0 is undefined, and the console printed "No change month over month" over six months with no revenue at all. */
+  momMeasured: boolean
   activeCount: number
   trialingCount: number
   cancelledInWindow: number
   /** cancelled / (active + cancelled) over the window, 0..1 */
   churnRate: number
+  /** Whether churnRate has a denominator: false with no active and no cancelled subscription (0 of 0 is not "0.0% churn"). */
+  churnMeasured: boolean
 }
 
 /** PURE: roll paid invoices + subscription states up to the revenue trend. */
@@ -61,15 +66,19 @@ export function rollupRevenueAnalytics(
     else if ((st === "cancelled" || st === "canceled") && (s.cancelled_at ?? "") >= windowStart) cancelledInWindow++
   }
   const churnRate = activeCount + cancelledInWindow > 0 ? cancelledInWindow / (activeCount + cancelledInWindow) : 0
-  return { months, currentMrrCents: last, momGrowth, activeCount, trialingCount, cancelledInWindow, churnRate }
+  const churnMeasured = activeCount + cancelledInWindow > 0
+  return { months, currentMrrCents: last, momGrowth, momMeasured: prev > 0, activeCount, trialingCount, cancelledInWindow, churnRate, churnMeasured }
 }
 
 /** Load + roll up (cross-tenant; staff-gated by the caller). */
 export async function loadRevenueAnalytics(svc: any, windowMonths = 6, now: Date = new Date()): Promise<RevenueAnalytics> {
   const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - windowMonths, 1)).toISOString().slice(0, 10)
-  const [{ data: invoices }, { data: subs }] = await Promise.all([
+  const [{ data: invoices, error: invErr }, { data: subs, error: subErr }] = await Promise.all([
     svc.from("billing_invoices").select("amount_cents, status, paid_at, invoice_date").gte("invoice_date", since).limit(5000),
     svc.from("subscriptions").select("status, cancelled_at").limit(5000),
   ])
+  // A refused read RESOLVES (CLAUDE.md §3): rolled up as empty, it printed "$0 collected · 0.0% churn" — "nobody checked" as
+  // "checked and fine". It throws; the console's caller (.catch(() => null)) then shows no trend rather than a false one.
+  if (invErr || subErr) throw new Error(`revenue trend unreadable: ${(invErr ?? subErr)?.message ?? "read refused"}`)
   return rollupRevenueAnalytics(invoices ?? [], subs ?? [], windowMonths, now)
 }

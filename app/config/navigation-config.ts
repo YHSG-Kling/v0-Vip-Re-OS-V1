@@ -1060,12 +1060,14 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
       { id: 'stale', label: 'Stale Queue', href: '/dashboard/stale', icon: 'AlertCircle' },
       { id: 'coordination', label: 'AI Coordination', href: '/dashboard/coordination', icon: 'Network' },
       { id: 'divider2', divider: true },
-      { id: 'billing', label: 'Billing Administration', href: '/dashboard/superadmin/subscriptions', icon: 'CreditCard' },
+      // One name for one page (wave 159 round QZ, lane SD): the nav and the header said "Billing Administration" over an H1 reading
+      // "Subscriptions — every tenant" (the platform home's tile already said "Subscriptions").
+      { id: 'billing', label: 'Subscriptions', href: '/dashboard/superadmin/subscriptions', icon: 'CreditCard' },
       // Orphan-route sweep (lane G): the subscription-CONTRACT console — where
       // platform staff author the agreement a tenant signs to activate their
       // subscription (m481; listSubscriptionContractTemplatesAction +
       // listTenantContractSignaturesAction, read-gated on the 'billing'
-      // capability) — had no nav entry. It belongs beside Billing Administration:
+      // capability) — had no nav entry. It belongs beside Subscriptions (billing):
       // same capability, and a tenant cannot activate until it is used.
       { id: 'subscription-contracts', label: 'Subscription Contracts', href: '/dashboard/superadmin/contracts', icon: 'FileSignature' },
       // Orphan-route sweep (lane G): the Deal Room — the presenter's runbook for

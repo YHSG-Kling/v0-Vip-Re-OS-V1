@@ -134,16 +134,18 @@ export function UsageSection({ overview, error, maxAgents, hasTier, seatsInUse, 
             {error}
           </p>
         )}
-        <div className="grid gap-6 md:grid-cols-2">
+        {/* One row takes the full card width (lane SD): at 768 px the lone seats row sat in half the card, its label and value
+            each wrapping to three lines beside a blank half. Two or more rows pair up from lg. */}
+        <div className={`grid gap-6 ${rows.length > 1 ? "lg:grid-cols-2" : ""}`}>
           {rows.map((item) => {
             const Icon = item.icon
             const colorClass = getProgressColor(item.percent)
 
             return (
               <div key={item.key} className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-sm font-medium">
-                    <Icon className="h-4 w-4 text-muted-foreground" />
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
+                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                     {item.label}
                   </div>
                   <span className="text-sm text-muted-foreground">

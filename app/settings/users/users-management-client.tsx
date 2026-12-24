@@ -126,7 +126,7 @@ export function UsersManagementClient({ ledger, notCountedIds, currentUserId, ti
   // Role changes and removals are made from the WHOLE-tenant view only. A scoped viewer (a team lead, an office's broker) is
   // shown their people and who makes those changes — the doors (updateUser / revokeMemberAccess) refuse them anyway, and a
   // button that can only be refused is not an action.
-  const canManage = ledger.ok && ledger.scope === "tenant"
+  const canManage = rolesChangeableIn(ledger)
 
   // The SAME matrix as the invite path. A tier no longer withholds any user type
   // (owner, 2026-08-22 — it caps HOW MANY seats, not which), so what this filter
@@ -519,7 +519,7 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
           <p role="alert" className="rounded-md border border-vip-sand bg-white p-4 text-sm text-vip-caution">Assignments could not be shown: {board.error ?? "they could not be read"}.</p>
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {board.roles.map((r) => <ResponsibilityCard key={r.role} role={r} board={board} pending={pending} run={run} />)}
+            {board.roles.map((r) => <ResponsibilityCard key={r.role} role={r} board={board} pending={pending} run={run} canChangeRoles={rolesChangeableIn(ledger)} />)}
           </div>
         )}
         {board.ok && !board.aggregate && (
@@ -628,7 +628,16 @@ function SpendCapForm({ current, pending, run }: { current: number | null; pendi
   )
 }
 
-function ResponsibilityCard({ role, board, pending, run }: { role: ResponsibilityBoard["roles"][number]; board: ResponsibilityBoard; pending: boolean; run: (fn: () => Promise<{ ok?: boolean; error?: string }>, done: string) => void }) {
+/** WHO MAY CHANGE A PERSON'S ROLE on this page — ONE answer, read by the people list (its Actions column) and by every role card
+ *  (wave 159 round QZ, lane SD). Role changes and removals are made from the WHOLE-tenant view only (the seat ledger's scope,
+ *  resolved by getSeatLedgerAction from the session); a scoped viewer — a team lead, an office's broker — is told who makes them.
+ *  This does not change who may do what: it is the rule the people list already applied, now also read by the role cards, which
+ *  told a team lead to "change a person's role in People and seats" where the page itself said they cannot. */
+function rolesChangeableIn(ledger: SeatLedgerView): boolean {
+  return ledger.ok && ledger.scope === "tenant"
+}
+
+function ResponsibilityCard({ role, board, pending, run, canChangeRoles = false }: { role: ResponsibilityBoard["roles"][number]; board: ResponsibilityBoard; pending: boolean; run: (fn: () => Promise<{ ok?: boolean; error?: string }>, done: string) => void; canChangeRoles?: boolean }) {
   const [userId, setUserId] = useState("")
   const [where, setWhere] = useState(board.aggregate ? "tenant:" : board.offices[0] ? `location:${board.offices[0].id}` : board.teams[0] ? `team:${board.teams[0].id}` : "")
   const [standing, setStanding] = useState("primary")
@@ -662,7 +671,7 @@ function ResponsibilityCard({ role, board, pending, run }: { role: Responsibilit
           ))}
         </ul>
       )}
-      {people === 0 ? <p className="text-xs text-muted-foreground">{role.role === "isa" ? "Nobody here is a human ISA. The AI ISA works every lead on its own and needs no assignment." : "Nobody holds this role yet — invite one with Invite someone at the top of this page, or change a person's role in People and seats."}</p> : !canAssignSomewhere ? (
+      {people === 0 ? <p className="text-xs text-muted-foreground">{role.role === "isa" ? "Nobody here is a human ISA. The AI ISA works every lead on its own and needs no assignment." : canChangeRoles ? "Nobody holds this role yet — invite one with Invite someone at the top of this page, or change a person's role in People and seats." : "Nobody holds this role yet. Your broker or a brokerage admin gives a person this role."}</p> : !canAssignSomewhere ? (
         <p className="text-xs text-muted-foreground">{`Your broker or a brokerage admin assigns who covers ${lower} work.`}</p>
       ) : (
         <form className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-6" onSubmit={(e) => {
