@@ -130,6 +130,13 @@ async function main() {
     const v = RM.checkManifest(ROOT, inputs, existsSync(docPath) ? readFileSync(docPath, "utf8") : null)
     const files: string[] = RM.listPageFiles(ROOT)
     check(`QZ01 POSITIVE the manifest has one row for each of the ${files.length} app/**/page.tsx files, and the committed doc equals a fresh build`, v.ok && v.rows.length === files.length && files.length >= 500, v.problems.slice(0, 4))
+    // The empty-state signal reads sentence-case copy too (integrator, pass 6): "There are no deals assigned to you yet" on
+    // the coordinator home was read as no empty branch, because only a capital "No" matched.
+    const ES: RegExp | undefined = RM.SIGNAL?.emptyState
+    check("QZ01 POSITIVE CONTROL — the empty-state signal sees mid-sentence copy (\"There are no deals assigned to you yet\") and leading copy (\"No deals yet\")",
+      !!ES && ES.test(`<p>There are no deals assigned to you yet.</p>`) && ES.test(`<p>No deals yet</p>`) && ES.test(`"there is nothing to assign yet"`))
+    check("QZ01 NEGATIVE CONTROL — a sentence with no empty-state shape is not read as one",
+      !!ES && !ES.test(`<p>Your plan includes unlimited listings.</p>`))
     const fams = new Set<string>(v.rows.map((r: any) => r.family))
     check(`QZ01 POSITIVE every route has a family (${fams.size} families; Unassigned ${v.rows.filter((r: any) => r.family === RM.UNASSIGNED).length})`, !fams.has(RM.UNASSIGNED) && fams.size >= 20)
     const planless = [...fams].filter((f) => !v.rows.some((r: any) => r.family === f && r.capture.status === "planned"))

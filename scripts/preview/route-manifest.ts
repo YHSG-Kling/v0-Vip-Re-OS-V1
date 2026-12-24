@@ -168,7 +168,7 @@ export const SIGNAL = {
   redirect: /\bredirect\(\s*["'`/]/,
   notFound: /\bnotFound\(\s*\)/,
   sessionRead: /\b(auth\.getUser|getUser\(|requireUser|requireAuth|getSessionUser|resolveUserRole)\b/,
-  emptyState: /kind[=:]\s*["{]?\s*["']empty["']|\bEmptyState\b|\bSurfaceState\b|["'`>][^"'`<]{0,60}\b(No|Nothing|none)\b[^"'`<]{0,60}\b(yet|here|found|to show|waiting|recorded)\b/,
+  emptyState: /kind[=:]\s*["{]?\s*["']empty["']|\bEmptyState\b|\bSurfaceState\b|["'`>][^"'`<]{0,60}\b([Nn]o|[Nn]othing|none)\b[^"'`<]{0,60}\b(yet|here|found|to show|waiting|recorded)\b/,
   errorState: /kind[=:]\s*["{]?\s*["']error["']|\bcould not (be )?(load|read)|\bcouldn['’]t load|\bfailed to load|\bsomething went wrong|\berror\s*(\?|&&)|if\s*\(\s*\w*[eE]rr\w*\s*\)/i,
 }
 
