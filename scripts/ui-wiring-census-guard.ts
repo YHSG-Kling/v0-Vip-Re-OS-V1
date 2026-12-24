@@ -670,8 +670,11 @@ async function main() {
     /\.eq\("trigger_event",\s*SELLER_UPDATE_DRAFT_TRIGGER\)[\s\S]{0,120}\.eq\("status",\s*"pending"\)/.test(sellerUpdates) &&
     /status:\s*"sent"[\s\S]{0,300}\.eq\("trigger_event",\s*SELLER_UPDATE_DRAFT_TRIGGER\)/.test(sellerUpdates))
   const settingsSidebar = read("app/components/settings/SettingsSidebar.tsx"), settingsLayout = read("app/settings/layout.tsx")
-  check("C10 the settings rail adapts: a md:hidden horizontal section strip, the w-64 aside hidden below md, and the layout stacks (flex-col md:flex-row)",
-    /<nav[^>]*className="[^"]*\bmd:hidden\b/.test(settingsSidebar) && /<aside className="hidden md:block w-64/.test(settingsSidebar) && /flex flex-col md:flex-row h-screen/.test(settingsLayout))
+  // The RULE, not the breakpoint (wave 159 round QZ, lane UF moved it from md to lg): the strip hides, the w-64 aside shows and the
+  // layout turns into a row at ONE breakpoint, so every width has exactly one of strip and rail.
+  const stripBp = /<nav[^>]*className="[^"]*\b(sm|md|lg|xl):hidden\b/.exec(settingsSidebar)?.[1] ?? null
+  check("C10 the settings rail adapts: a <bp>:hidden horizontal section strip, the w-64 aside hidden below the same <bp>, and the layout stacks (flex-col <bp>:flex-row)",
+    !!stripBp && new RegExp(`<aside className="hidden ${stripBp}:block w-64`).test(settingsSidebar) && new RegExp(`flex flex-col ${stripBp}:flex-row h-screen`).test(settingsLayout), `strip breakpoint: ${stripBp ?? "none"}`)
   const vendorContact = read("app/transaction/vendors/contact/page.tsx")
   check("C11 the TC 'Contact Vendor' route never renders a form again — it redirects to the vendor directory (the booking survivor) and carries no <form>", /redirect\(['"]\/dashboard\/vendors['"]\)/.test(vendorContact) && !/<form\b/.test(vendorContact) && !/setTimeout/.test(vendorContact))
 
