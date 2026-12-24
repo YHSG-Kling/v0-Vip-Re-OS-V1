@@ -22,7 +22,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { SurfaceState } from '@/app/components/shared/role-gate-notice'
 import { isAdminOrBroker } from '@/lib/auth/resolve-user-role'
 import { userTypeLabel } from '@/lib/kernel/tier-role-matrix'
-import { loadOnboardingRoster } from '@/lib/onboarding/onboarding-roster'
+import { loadOnboardingRoster, onboardingRosterSummary, onboardingRowDetail } from '@/lib/onboarding/onboarding-roster'
 import { pluralize } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
@@ -82,7 +82,7 @@ async function nonAgentOnboarding(
   }
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-4xl">
+    <div className="p-4 sm:p-6 space-y-6 max-w-6xl">
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold">Agent onboarding</h1>
         <p className="text-sm text-muted-foreground">{brokerageName} · {roleWords}</p>
@@ -90,9 +90,11 @@ async function nonAgentOnboarding(
       <p className="text-sm">
         Onboarding is the curriculum your agents complete. As {roleWords.toLowerCase()} you track their progress here.
       </p>
+      {/* One door to the full table, as a secondary action (wave 159 round QZ, lane TF): the list below already shows each agent's
+          progress and opens that agent's record, so a primary "See progress" button above it repeated it. */}
       <div className="flex flex-wrap gap-2">
-        <Button asChild className="min-h-11">
-          <Link href="/dashboard/onboarding/admin/agents">See agent onboarding progress</Link>
+        <Button asChild variant="outline" className="min-h-11">
+          <Link href="/dashboard/onboarding/admin/agents">Open detailed progress</Link>
         </Button>
         <Button asChild variant="outline" className="min-h-11">
           <Link href="/dashboard/education">Manage curriculum</Link>
@@ -152,34 +154,47 @@ async function nonAgentOnboarding(
           </CardContent>
         </Card>
       ) : (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">Your agents</CardTitle>
-            <CardDescription>
-              {pluralize(roster.totalAgents, 'agent')} onboarding · {roster.completedCount} complete · {roster.stalledCount} stalled
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ul className="divide-y" data-onboarding-roster="rows">
-              {shown.map((a) => (
-                <li key={a.agentId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                  <span className="font-medium">{a.agentName === 'Unknown' ? 'Unnamed agent' : a.agentName}</span>
-                  <span className="text-muted-foreground">
-                    {a.percentComplete}% complete · day {a.currentDay}
-                    {a.isStalled
-                      ? ` · stalled${a.daysSinceLastActivity !== null ? ` ${pluralize(a.daysSinceLastActivity, 'day')}` : ', no step completed yet'}`
-                      : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {roster.totalAgents > shown.length && (
-              <p className="pt-2 text-xs text-muted-foreground">
-                Showing {shown.length} of {roster.totalAgents} — the full table lists everyone.
-              </p>
-            )}
-          </CardContent>
-        </Card>
+        // The roster beside what it adds up to (wave 159 round QZ, lane TF): at 1440 the list sat in the left two-thirds with the
+        // right side blank. Every figure on the right is the SAME roster's (loadOnboardingRoster) — no second read.
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:items-start">
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Your agents</CardTitle>
+              <CardDescription data-onboarding-summary>{onboardingRosterSummary(roster)}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ul className="divide-y" data-onboarding-roster="rows">
+                {shown.map((a) => (
+                  <li key={a.agentId}>
+                    {/* Each row opens that agent's onboarding record (app/dashboard/onboarding/admin/agents/[id], keyed by agents.id). */}
+                    <Link href={`/dashboard/onboarding/admin/agents/${a.agentId}`} className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                      <span className="font-medium underline-offset-2 hover:underline">{a.agentName === 'Unknown' ? 'Unnamed agent' : a.agentName}</span>
+                      <span className="text-muted-foreground">{onboardingRowDetail(a)}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              {roster.totalAgents > shown.length && (
+                <p className="pt-2 text-xs text-muted-foreground">
+                  Showing {shown.length} of {roster.totalAgents} — the full table lists everyone.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+          <Card data-onboarding-totals>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Across your agents</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-sm">
+                <dt className="text-muted-foreground">Average progress</dt><dd className="text-right font-medium">{roster.avgCompletion}%</dd>
+                <dt className="text-muted-foreground">Finished this month</dt><dd className="text-right font-medium">{roster.completedThisMonth}</dd>
+                <dt className="text-muted-foreground">Average days to finish</dt><dd className="text-right font-medium">{roster.avgDaysToComplete > 0 ? pluralize(roster.avgDaysToComplete, 'day') : 'None finished yet'}</dd>
+                <dt className="text-muted-foreground">Certified</dt><dd className="text-right font-medium">{roster.certifiedAgents} of {roster.totalAgents}</dd>
+              </dl>
+            </CardContent>
+          </Card>
+        </div>
       )}
     </div>
   )

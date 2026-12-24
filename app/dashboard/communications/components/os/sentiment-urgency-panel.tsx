@@ -77,37 +77,47 @@ export function SentimentUrgencyPanel({
   const positiveCount = analyzed.filter(i => i.sentiment === "positive" || i.sentiment === "very_positive").length
   const measured = analyzed.length > 0
   const urgencyRank = (u: SentimentItem["urgency"]) => (u === "critical" ? 0 : u === "high" ? 1 : u === "medium" ? 2 : u === "low" ? 3 : 4)
-  const sortedItems = [...items].sort((a, b) => urgencyRank(a.urgency) - urgencyRank(b.urgency))
+  // Only the messages read for tone are listed (wave 159 round QZ, lane TF): an unread one carries nothing this panel adds — it is
+  // the same message, already listed under Response Pressure — so the panel says how many were not read, once, instead of
+  // repeating them each labelled "Tone not analyzed". With none read at all the card is that one line: no "—" tiles, no list.
+  const notAnalyzedCount = items.length - analyzed.length
+  const sortedItems = [...analyzed].sort((a, b) => urgencyRank(a.urgency) - urgencyRank(b.urgency))
   const shownItems = expanded ? sortedItems : sortedItems.slice(0, PANEL_TOP_ROWS)
 
   return (
     <Card>
       <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2">
-          <AlertTriangle className="h-5 w-5" />
+        <CardTitle className="flex flex-wrap items-center gap-2">
+          <AlertTriangle className="h-5 w-5" aria-hidden="true" />
           Sentiment & Urgency
+          {!measured && items.length > 0 && (
+            <Badge variant="outline" className="text-xs font-normal text-muted-foreground" data-sentiment-badge="not-analyzed">Not analyzed</Badge>
+          )}
         </CardTitle>
         <CardDescription>Client emotional temperature and attention needs</CardDescription>
       </CardHeader>
       <CardContent>
-        {/* Quick Stats */}
-        <div className="grid grid-cols-3 gap-4 mb-4">
-          <div className="text-center p-2 bg-destructive/10 rounded-lg">
-            <div className="text-2xl font-bold text-destructive">{measured ? criticalItems.length : "—"}</div>
-            <div className="text-xs text-muted-foreground">Critical</div>
+        {measured && (
+          <div className="grid grid-cols-3 gap-4 mb-4">
+            <div className="text-center p-2 bg-destructive/10 rounded-lg">
+              <div className="text-2xl font-bold text-destructive">{criticalItems.length}</div>
+              <div className="text-xs text-muted-foreground">Critical</div>
+            </div>
+            <div className="text-center p-2 bg-amber-500/10 rounded-lg">
+              <div className="text-2xl font-bold text-amber-700">{attentionItems.length}</div>
+              <div className="text-xs text-muted-foreground">Needs attention</div>
+            </div>
+            <div className="text-center p-2 bg-green-500/10 rounded-lg">
+              <div className="text-2xl font-bold text-green-700">{positiveCount}</div>
+              <div className="text-xs text-muted-foreground">Positive</div>
+            </div>
           </div>
-          <div className="text-center p-2 bg-amber-500/10 rounded-lg">
-            <div className="text-2xl font-bold text-amber-700">{measured ? attentionItems.length : "—"}</div>
-            <div className="text-xs text-muted-foreground">Needs attention</div>
-          </div>
-          <div className="text-center p-2 bg-green-500/10 rounded-lg">
-            <div className="text-2xl font-bold text-green-700">{measured ? positiveCount : "—"}</div>
-            <div className="text-xs text-muted-foreground">Positive</div>
-          </div>
-        </div>
-        {!measured && items.length > 0 && (
-          <p className="mb-3 text-xs text-muted-foreground" data-sentiment-state="not-analyzed">
-            Not analyzed: tone could not be read for {items.length === 1 ? "this message" : `these ${items.length} messages`} just now, so no count is shown.
+        )}
+        {notAnalyzedCount > 0 && (
+          <p className={`${measured ? "mb-3 text-xs" : "text-sm"} text-muted-foreground`} data-sentiment-state="not-analyzed">
+            {measured
+              ? `Tone not analyzed for ${notAnalyzedCount === 1 ? "1 more message" : `${notAnalyzedCount} more messages`} just now — listed under Response Pressure.`
+              : `Tone not analyzed for ${notAnalyzedCount === 1 ? "the message" : `the ${notAnalyzedCount} messages`} awaiting your reply just now, so no count is shown. ${notAnalyzedCount === 1 ? "It is" : "They are"} listed under Response Pressure.`}
           </p>
         )}
 
@@ -120,7 +130,7 @@ export function SentimentUrgencyPanel({
               </Button>
             )}
           </div>
-        ) : (
+        ) : !measured ? null : (
         <div>
           <div className="space-y-3">
             {(

@@ -209,8 +209,10 @@ async function main() {
     const none = mod.default ? await run(world()) : absent("onboarding page")
     check("C1 NEGATIVE (red at base: \"none of the 7 agents has a record\", no agent named) — each agent without a record is named, with \"No record yet\"",
       /Jordan Reyes/.test(none) && /Priya Shah/.test(none) && count(none, /No record yet/) === 2, none.slice(0, 600))
+    // PIN MOVED (wave 159 round QZ, lane TF): the door's label is now "Open detailed progress" (a secondary button — each row of the
+    // roster opens its own agent). The rule held is unchanged: the progress door appears ONCE, and the old label is gone.
     check("C2 NEGATIVE (red at base: \"See agent onboarding progress\" twice) — the progress door appears once",
-      count(none, /See agent onboarding progress/) === 1 && !/Open the full onboarding table/.test(none), none.slice(0, 400))
+      count(none, /Open detailed progress/) === 1 && !/See agent onboarding progress/.test(none) && !/Open the full onboarding table/.test(none), none.slice(0, 400))
     check("C3 the no-record state says where a record comes from (the seat invite, or the agent's first visit) — no claim that one exists",
       /A record starts when an agent is invited to a seat, or when they first open their onboarding/.test(none), none.slice(0, 400))
     const some = mod.default ? await run(world({ agent_onboarding: [{ id: id(701), agent_id: A1, user_id: U_A1, brokerage_id: B1, status: "in_progress", completion_percentage: 40, current_day: 3, start_date: "2026-11-01", certified_at: null }] })) : ""

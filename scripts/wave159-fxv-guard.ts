@@ -34,14 +34,17 @@ const allowedAd = new Set(CHECK_VOCABULARIES.ad_campaigns?.status ?? [])
 check("the vocabulary cache holds ad_campaigns.status (a missing cache entry would make this guard vacuous)", allowedAd.size >= 5, [...allowedAd].join(","))
 const adsPath = "app/dashboard/campaigns/ads/ads-dashboard-client.tsx"
 const ads = src(adsPath)
-const countsBlock = ads.slice(ads.indexOf("const statusCounts"), ads.indexOf("}", ads.indexOf("const statusCounts")))
-const counted = [...countsBlock.matchAll(/c\.status === "([a-z_]+)"/g)].map((m) => m[1])
-const tabs = [...ads.matchAll(/<TabsTrigger value="([a-z_]+)">[A-Za-z ]+\(\{statusCounts\./g)].map((m) => m[1])
+// PIN MOVED (wave 159 round QZ, lane TF): the dashboard no longer keeps a `statusCounts` block and five literal TabsTriggers — its
+// tabs, counts and filter are ONE rule, adCampaignStatusTabs / adCampaignFilterKey (lib/ads/ad-creator-types.ts), so a campaign
+// is counted under the badge its card shows and the tabs add up to All. The rule held here is unchanged — every status the
+// dashboard counts or tabs on is an allowed status, and 'live' has its own tab — read now from that rule's stored-status set
+// (source) and driven below through the export itself.
+const typesSrc = src("lib/ads/ad-creator-types.ts")
+const storedSet = typesSrc.slice(typesSrc.indexOf("AD_STORED_STATUS_KEYS"), typesSrc.indexOf("])", typesSrc.indexOf("AD_STORED_STATUS_KEYS")))
+const counted = [...storedSet.matchAll(/"([a-z_]+)"/g)].map((m) => m[1])
 const badCounted = counted.filter((s) => !allowedAd.has(s))
-const badTabs = tabs.filter((s) => s !== "all" && !allowedAd.has(s))
+const drawnFromRule = /statusTabs\.map\(\(t\) => \(\s*<TabsTrigger key=\{t\.key\} value=\{t\.key\}/.test(ads) && /adCampaignStatusTabs\(/.test(ads) && /adCampaignFilterKey\(/.test(ads)
 check("every status the dashboard counts is an allowed status", counted.length >= 3 && badCounted.length === 0, `counted=${counted.join(",")} not allowed=${badCounted.join(",")}`)
-check("every status tab filters on an allowed status", tabs.length >= 3 && badTabs.length === 0, `tabs=${tabs.join(",")} not allowed=${badTabs.join(",")}`)
-check("a running campaign ('live') has its own tab", tabs.includes("live"))
 const cfgBlock = ads.slice(ads.indexOf("const STATUS_CONFIG"), ads.indexOf("const PLATFORM_COLORS"))
 const styled = new Set([...cfgBlock.matchAll(/^\s*([a-z_]+): \{ icon:/gm)].map((m) => m[1]))
 const unstyled = [...allowedAd].filter((s) => !styled.has(s))
@@ -84,6 +87,17 @@ check("POSITIVE CONTROL · the old inbox reader line is caught", SENDER_OLD.test
 check("NOT OVER-BROAD · a note 'source' vocabulary of the same word is not caught", !SENDER_OLD.test(`const AI_NOTE_SOURCE = "ai_assistant"`))
 
 async function driven() {
+  // V1, driven: one confirmed-account campaign per allowed status through the dashboard's own tab rule.
+  const adTypes = await import(join(ROOT, "lib/ads/ad-creator-types.ts"))
+  const DERIVED = new Set(["all", "account_disconnected", "account_unconfirmed", "other"])
+  const tabRows = typeof adTypes.adCampaignStatusTabs === "function"
+    ? (adTypes.adCampaignStatusTabs([...allowedAd].map((status) => ({ status, platform: "meta", accountTruth: "confirmed" }))) as Array<{ key: string; count: number }>)
+    : []
+  const tabs = tabRows.map((t) => t.key)
+  const badTabs = tabs.filter((k) => !DERIVED.has(k) && !allowedAd.has(k))
+  check("every status tab filters on an allowed status", drawnFromRule && tabs.length >= 3 && badTabs.length === 0 && [...allowedAd].every((st) => tabs.includes(st)),
+    `drawnFromRule=${drawnFromRule} tabs=${tabs.join(",")} not allowed=${badTabs.join(",")}`)
+  check("a running campaign ('live') has its own tab", tabRows.some((t) => t.key === "live" && t.count === 1))
   const ci = await import(join(ROOT, "lib/intelligence/conversation-insights.ts"))
   const avg = ci.averageReplyMinutes as (m: Array<{ sender_type: string; created_at: string; conversation_id: string }>) => { avgMinutes: number | null; replies: number }
   const t0 = Date.parse("2026-12-14T10:00:00Z")

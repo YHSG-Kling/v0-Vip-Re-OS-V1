@@ -11,7 +11,7 @@ import { pluralize } from "@/lib/utils"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 
 export const metadata = {
-  title: "Communications OS",
+  title: "All communications",
   description: "Unified communications command center — inbox, outreach, AI-assisted messaging across all channels including social media",
 }
 

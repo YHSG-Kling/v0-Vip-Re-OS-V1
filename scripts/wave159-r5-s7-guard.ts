@@ -499,8 +499,10 @@ async function main() {
       ...extra,
     }, { user: userOf(U_OWN), refuse })
     const t = visible((await runPage(mod.default, ownerWorld())).html)
+    // PIN MOVED (wave 159 round QZ, lane TF): the full-table door reads "Open detailed progress" now (a secondary button; each row
+    // opens its own agent). The rule is unchanged — both doors are offered.
     check("the broker owner gets a heading, their agents' progress and the two doors — no raw role key",
-      /Agent onboarding/.test(t) && /See agent onboarding progress/.test(t) && /Manage curriculum/.test(t) && /Jordan Reyes/.test(t) && /40% complete/.test(t) && !/broker_owner/.test(t), t.slice(0, 400))
+      /Agent onboarding/.test(t) && /Open detailed progress/.test(t) && /Manage curriculum/.test(t) && /Jordan Reyes/.test(t) && /40% complete/.test(t) && !/broker_owner/.test(t), t.slice(0, 400))
     const empty = visible((await runPage(mod.default, ownerWorld({ agents: [], agent_onboarding: [] }))).html)
     check("an empty tenant is told to invite its first agent", /No agents yet/.test(empty) && /Invite agent/.test(empty), empty.slice(0, 300))
     const refused = visible((await runPage(mod.default, ownerWorld({}, ["agent_onboarding"]))).html)
@@ -604,7 +606,10 @@ async function main() {
     }
     const oh = client.IntelligenceOSClient ? render(h(client.IntelligenceOSClient, base)) : ""
     const ov = visible(oh)
-    check("an exception with no entity name never prints its raw id (links may carry it; the words never do)", !!oh && !/^THREW/.test(oh) && !ov.includes(rawId.slice(0, 8)) && /Unnamed record/.test(ov),
+    // PIN MOVED (wave 159 round QZ, lane TF): the overview's Exception Patterns card is gone — it repeated BehaviorPatternsPanel's
+    // own cards (intelligence-os-client.tsx tombstone). The rule is held on the survivor's card for the same pattern: no raw id in
+    // the words, the record named in words ("Unnamed contact", behavior-patterns-panel.tsx).
+    check("an exception with no entity name never prints its raw id (links may carry it; the words never do)", !!oh && !/^THREW/.test(oh) && !ov.includes(rawId.slice(0, 8)) && /Unnamed contact/.test(ov),
       ov.includes(rawId.slice(0, 8)) ? ov.slice(Math.max(0, ov.indexOf(rawId.slice(0, 8)) - 200), ov.indexOf(rawId.slice(0, 8)) + 60) : ov.slice(0, 300) || absent("IntelligenceOSClient"))
     check("a seat with no points (the owner) sees the brokerage's top agents, not \"Your Progress\"", /Top agents this month/.test(visible(oh)) && /Jordan Reyes/.test(visible(oh)) && !/Your Progress/.test(visible(oh)), visible(oh).slice(0, 300))
 
@@ -619,8 +624,10 @@ async function main() {
       /not enough data yet/.test(pt) && /Not checked yet/.test(pt) && /Top agents/.test(pt) && !/Your Progress/.test(pt) && !/50\/100/.test(pt), pt.slice(0, 400))
     Object.assign(G.__R5, { agentCtx: { agentId: A1, brokerageId: B1, userId: U_AG }, calls: [] })
     const ag = visible((await runPage(page.default, fakeDb({ agents: [], pattern_detections: [{ id: "d1", brokerage_id: B1, status: "dismissed" }], ai_search_citation_observations: [] }, { user: userOf(U_AG) }))).html)
+    // PIN MOVED (wave 159 round QZ, lane TF): the reviewed tenant's all-clear is now said by the survivor, BehaviorPatternsPanel
+    // ("No active patterns detected", shown only when `checked` is true); the unreviewed case above still reads "Not checked yet".
     check("an agent with zero trust evidence is not shown the 50-point base; a tenant the detector has reviewed reads \"All clear\"",
-      /not enough data yet/.test(ag) && !/50\/100/.test(ag) && /All clear/.test(ag), ag.slice(0, 400))
+      /not enough data yet/.test(ag) && !/50\/100/.test(ag) && /No active patterns detected/.test(ag) && !/Not checked yet/.test(ag), ag.slice(0, 400))
     G.__R5.trust = { trust_capital_score: 65, metrics: { value_given: 2000, closed_deals: 1, referral_count: 0, recipients_helped: 0 }, insights: {} }
     const ag2 = visible((await runPage(page.default, fakeDb({ agents: [], pattern_detections: [], ai_search_citation_observations: [] }, { user: userOf(U_AG) }))).html)
     check("positive control: an agent with evidence is scored (65/100)", /65\/100/.test(ag2), ag2.slice(0, 300))
