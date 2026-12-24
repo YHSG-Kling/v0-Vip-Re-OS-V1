@@ -32,7 +32,13 @@ export const CAPTURE_TABLES = ["leads", "contact_consent_events", "privacy_accep
 export const TABLE_WRITE = new RegExp(`\\.from\\(\\s*["'\`](${CAPTURE_TABLES.join("|")})["'\`]\\s*\\)\\s*\\.(insert|upsert)\\(`)
 export const PUBLIC_INPUT = /type=\{?\s*["'](tel|email)["']/
 /** S4 only: staff areas — a staff member typing into the CRM is recorded by the doors it calls (S1/S3), not as a public form. */
-export const STAFF_PREFIXES = ["app/dashboard/", "app/admin/", "app/crm/", "app/settings/", "app/mobile/", "app/lifetime-customers/", "app/newsletters/", "app/components/ai-identity/", "app/components/form-wizard/", "app/components/shared/"]
+// app/components/dashboard/ (wave 159 round QZ pass 7, integrator): rendered only from staff areas — the showings list's
+// "add a buyer's agent" email/phone fields (confirmed-showings-list.tsx) are staff typing into the CRM. Held by
+// test:wave158-j, which fails if any file outside STAFF_ROUTE_PREFIXES and this directory imports a module under it (a public
+// page would then render a staff input the S4 finder no longer reads).
+export const STAFF_ONLY_COMPONENT_DIR = "app/components/dashboard/"
+export const STAFF_ROUTE_PREFIXES = ["app/dashboard/", "app/admin/", "app/crm/", "app/settings/", "app/mobile/", "app/lifetime-customers/", "app/newsletters/"]
+export const STAFF_PREFIXES = [...STAFF_ROUTE_PREFIXES, "app/components/ai-identity/", "app/components/form-wizard/", "app/components/shared/", STAFF_ONLY_COMPONENT_DIR]
 /** The writers every surface calls — infrastructure, never a surface of their own (each surface is its caller). */
 export const INFRASTRUCTURE: Readonly<Record<string, string>> = {
   "lib/contact-pipeline/contact-capture.ts": "THE one consented contact creator (C8) — every consented door calls it",

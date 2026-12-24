@@ -147,6 +147,20 @@ async function main() {
   const staff = inv.signalsFor("app/dashboard/x/page.tsx", `<input type="email" />`)
   check("INVENTORY POSITIVE CONTROL the finder recognises a public email input, a door call, a capture-table insert and the consent component", planted.includes("S4_public_input") && plantedDoor.includes("S1_door") && plantedTable.includes("S3_table") && plantedComp.includes("S2_component"), { planted, plantedDoor, plantedTable, plantedComp })
   check("INVENTORY NEGATIVE CONTROL a tombstone comment or a sentence naming a door is not a capture; a staff-area input is not a public form", tombstone.length === 0 && staff.length === 0, { tombstone, staff })
+  // THE STAFF-ONLY COMPONENT DIRECTORY (wave 159 round QZ pass 7): S4 skips app/components/dashboard/ only while nothing outside the
+  // staff routes renders it. A public page importing from it would show a staff input the finder no longer reads.
+  {
+    const dir: string | undefined = inv.STAFF_ONLY_COMPONENT_DIR
+    const staffRoutes: string[] = inv.STAFF_ROUTE_PREFIXES ?? []
+    const importsDir = (src: string) => !!dir && new RegExp(`(?:from|import\\()\\s*["'](?:@/|(?:\\.\\./)+)${dir.replace(/^app\//, "(?:app/)?").replace(/\//g, "\\/")}`).test(stripComments(src))
+    const leaks: string[] = []
+    const walkApp = (d: string) => { for (const n of existsSync(d) ? readdirSync(d) : []) { if (n === "node_modules" || n.startsWith(".")) continue; const p = join(d, n); if (statSync(p).isDirectory()) walkApp(p); else if (/\.(ts|tsx)$/.test(n)) { const rel = p.slice(ROOT.length + 1).replace(/\\/g, "/"); if (!staffRoutes.some((s) => rel.startsWith(s)) && !(dir && rel.startsWith(dir)) && importsDir(readFileSync(p, "utf8"))) leaks.push(rel) } } }
+    walkApp(join(ROOT, "app"))
+    check("INVENTORY POSITIVE CONTROL the staff-only import finder flags a public page importing a dashboard component (alias and relative) and passes a comment naming one",
+      importsDir(`import X from "@/app/components/dashboard/listings/showings/confirmed-showings-list"`) && importsDir(`import X from "../../components/dashboard/a"`) && !importsDir(`// app/components/dashboard/listings/x.tsx:12`))
+    check(`INVENTORY NEGATIVE (red before: the directory was not staff, so its email/phone fields read as a public form) — app/components/dashboard/ is staff-only and no public file imports it (${leaks.length})`,
+      dir === "app/components/dashboard/" && staffRoutes.length > 0 && leaks.length === 0, leaks.slice(0, 8))
+  }
   const judged = inv.judgeInventory(ROOT, [{ file: "app/planted/page.tsx", signals: ["S4_public_input"] }])
   check("INVENTORY NEGATIVE a planted capture with no registry row FAILS (is listed unregistered)", judged.unregistered.some((u: any) => u.file === "app/planted/page.tsx"))
   // (second follow-up: the staff sign-in now links the notice, so the liar claims a file that carries no link — the capture writer.)
