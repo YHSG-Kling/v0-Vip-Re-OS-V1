@@ -102,7 +102,9 @@ export function NpsSurveyCard() {
           </button>
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        {/* Below sm the scale is TWO rows, 0–5 then 6–10, in a six-column grid: wrapped as a flow at 360 it broke 5 + 5 + 1 and left
+            "10" alone on a third row (wave 159 round QZ pass 7, lane UA). From sm up it is the wrapping row it was. */}
+        <div className="mt-3 grid grid-cols-6 gap-0.5 sm:flex sm:flex-wrap sm:gap-1.5" role="group" aria-label="Score from 0 to 10">
           {Array.from({ length: 11 }, (_, n) => (
             <button
               key={n}
@@ -110,8 +112,9 @@ export function NpsSurveyCard() {
               onClick={() => setScore(n)}
               aria-pressed={score === n}
               className={
-                // 44 px targets below md (wave 159 round QZ, lane FR-A — the review: about 32 × 32 px at 360 and 390).
-                "h-11 w-11 lg:h-8 lg:w-8 rounded-md border text-sm font-medium tabular-nums transition-colors " +
+                // 44 px tall targets below lg (wave 159 round QZ, lane FR-A — the review: about 32 × 32 px at 360 and 390); below sm
+                // each fills its grid cell (about 44 px wide in the 278 px column at 360).
+                "h-11 w-full sm:w-11 lg:h-8 lg:w-8 rounded-md border text-sm font-medium tabular-nums transition-colors " +
                 (score === n
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-input bg-background hover:bg-muted")

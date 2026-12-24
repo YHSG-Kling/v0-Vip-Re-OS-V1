@@ -32,11 +32,18 @@ import {
   rescanRevenueProtectionAction,
   type AgentRevenueProtection,
 } from "@/app/actions/revenue-protection"
+import { NotRunningRow } from "@/app/components/shared/role-gate-notice"
 
 interface Props {
   data:        AgentRevenueProtection | null
   brokerageId: string
   agentUserId: string
+  /** The agent home's "Nothing to show yet" strip: with no snapshot, the card is ONE row there — its name, one line, and the
+   *  same "Run first scan" button (wave 159 round QZ pass 7, lane UA — a whole card held only that button). With a snapshot
+   *  the page draws the card itself, never the row. */
+  asRow?:      boolean
+  /** The snapshot read was REFUSED — the row says it could not be read, never "not scanned yet". */
+  refused?:    boolean
 }
 
 function formatUsd(n: number | null | undefined): string {
@@ -44,7 +51,7 @@ function formatUsd(n: number | null | undefined): string {
   return `$${Math.round(n).toLocaleString()}`
 }
 
-export function RevenueProtectionHero({ data, brokerageId, agentUserId }: Props) {
+export function RevenueProtectionHero({ data, brokerageId, agentUserId, asRow, refused }: Props) {
   const router = useRouter()
   const [refreshing, setRefreshing] = useState(false)
 
@@ -64,6 +71,24 @@ export function RevenueProtectionHero({ data, brokerageId, agentUserId }: Props)
     } finally {
       setRefreshing(false)
     }
+  }
+
+  if (asRow) {
+    if (data) return null
+    return (
+      <NotRunningRow
+        title="Revenue protection"
+        line={refused
+          ? "Its latest scan could not be read just now — a new scan reads your open pipeline again."
+          : "Not scanned yet — a scan shows the open pipeline your AI is protecting this quarter."}
+        actionNode={
+          <Button size="sm" variant="outline" disabled={refreshing} onClick={handleRefresh} className="min-h-touch gap-1.5 text-xs lg:h-8 lg:min-h-0">
+            {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+            {refused ? "Run a scan" : "Run first scan"}
+          </Button>
+        }
+      />
+    )
   }
 
   // First-run state: no snapshot yet → invite the agent to refresh

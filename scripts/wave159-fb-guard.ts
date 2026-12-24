@@ -361,7 +361,9 @@ async function main() {
   const PAGE = code("app/dashboard/agent/page.tsx")
   const meters = (src: string) => occurrences(blankStrings(src), "<CriticalSetupMeterClient")
   check("E1 the critical meter is mounted ONLY as the setup card's successor (whenRequiredDone) — never stacked above it",
-    /<SetupReadinessCardClient whenRequiredDone=\{<CriticalSetupMeterClient variant="compact" \/>\} \/>/.test(PAGE) && meters(PAGE) === 1)
+    // PIN MOVED (wave 159 round QZ pass 7, lane UA): the card also takes a `footer` now (the agent's connections line), so the tag
+    // no longer closes right after `whenRequiredDone` — the rule is the same: the meter is passed as whenRequiredDone, once.
+    /<SetupReadinessCardClient\s+whenRequiredDone=\{<CriticalSetupMeterClient variant="compact" \/>\}(?:\s+footer=\{[^\n]*\})?\s*\/>/.test(PAGE) && meters(PAGE) === 1)
   check("E1 POSITIVE CONTROL: the counter sees the stacked shape (two meters) in a specimen",
     meters(`<CriticalSetupMeterClient variant="compact" />\n<SetupReadinessCardClient whenRequiredDone={<CriticalSetupMeterClient variant="compact" />} />`) === 2)
   const CARD = code("app/components/onboarding/setup-readiness-card-client.tsx")

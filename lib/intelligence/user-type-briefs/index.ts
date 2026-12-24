@@ -58,6 +58,7 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
       // (lib/transactions/transaction-status.ts dealHealthBand) Deal Intelligence draws — it was the length of the AI briefing's own list, so the
       // focus card said 0 above a deal the ring labelled "At Risk (67)". A read that fails says "Not checked", never 0.
       const atRisk = brokerageId ? await agentDealsAtRisk({ userId, brokerageId }) : null
+      const hotContacts = agent.hot_leads?.length ?? 0
       return {
         userId: agent.user_id ?? agent.agent_id ?? userId,
         userType: "agent",
@@ -77,9 +78,14 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
           ...(approvals ? [approvals] : []),
         ],
         metrics: [
-          { label: "Hot contacts", labelOne: "Hot contact", value: agent.hot_leads?.length ?? 0, href: "/crm?filter=hot" }, // QZ09: these are the agent's CONTACTS (an agent sees no lead KPI)
+          // QZ09: these are the agent's CONTACTS (an agent sees no lead KPI). Shown when there IS one: a lone "0 / Hot contacts"
+          // under the five questions carried no fact (wave 159 round QZ pass 7, lane UA — owner: "if there is nothing new, then
+          // dont show those sections"); the hot segment is still one tap away in the Smart Queue and on /crm.
+          ...(hotContacts > 0 ? [{ label: "Hot contacts", labelOne: "Hot contact", value: hotContacts, href: "/crm?filter=hot" }] : []),
           // Both answer "Where it is stuck" (lens), so that question can never say "nothing stuck or overdue" beside them.
-          { lens: "stuck", label: "Deals at risk", labelOne: "Deal at risk", value: atRisk === null ? "Not checked" : atRisk, href: "/dashboard/transactions?risk=high" },
+          // ONE deal at risk opens THAT deal (wave 159 round QZ pass 7, lane UA — the review: "1 Deal at risk" was plain text with
+          // no way to the deal); more than one opens the list.
+          { lens: "stuck", label: "Deals at risk", labelOne: "Deal at risk", value: atRisk === null ? "Not checked" : atRisk.count, href: atRisk?.onlyDealId ? `/dashboard/transactions/${atRisk.onlyDealId}` : "/dashboard/transactions?risk=high" },
           { lens: "stuck", label: "Tasks overdue", labelOne: "Task overdue", value: agent.tasks_overdue ?? 0, href: "/dashboard/overdue" },
           // AI ISA manager: qualified handoffs from overnight awaiting first touch.
           ...(agent.isa_overnight && agent.isa_overnight.handoffs_total > 0
@@ -141,8 +147,9 @@ function emptyBrief(userId: string, userType: string, brokerageId: string | null
 }
 
 /** The agent's in-escrow deals that need attention by the one health band — null when the agent or the deals could not be
- *  read (the caller says "Not checked"). Tenant and person come from the caller's session-derived seat. */
-async function agentDealsAtRisk(seat: { userId: string; brokerageId: string }): Promise<number | null> {
+ *  read (the caller says "Not checked"). Tenant and person come from the caller's session-derived seat. `onlyDealId` is the
+ *  deal when exactly one needs attention (the count links to it). */
+async function agentDealsAtRisk(seat: { userId: string; brokerageId: string }): Promise<{ count: number; onlyDealId: string | null } | null> {
   try {
     const [{ createServiceClient }, { TRANSACTION_STATUSES_IN_ESCROW }, { dealNeedsAttention }] = await Promise.all([
       import("@/lib/supabase/service"),
@@ -152,10 +159,11 @@ async function agentDealsAtRisk(seat: { userId: string; brokerageId: string }): 
     const svc = createServiceClient()
     const { data: agents, error: agentError } = await svc.from("agents").select("id").eq("user_id", seat.userId).eq("brokerage_id", seat.brokerageId).limit(1)
     if (agentError || !agents?.[0]?.id) return null
-    const { data: deals, error } = await svc.from("transactions").select("health_score")
+    const { data: deals, error } = await svc.from("transactions").select("id, health_score")
       .eq("brokerage_id", seat.brokerageId).eq("agent_id", agents[0].id).in("status", [...TRANSACTION_STATUSES_IN_ESCROW])
     if (error || !deals) return null
-    return (deals as Array<{ health_score: number | null }>).filter((d) => dealNeedsAttention(d.health_score)).length
+    const atRisk = (deals as Array<{ id: string; health_score: number | null }>).filter((d) => dealNeedsAttention(d.health_score))
+    return { count: atRisk.length, onlyDealId: atRisk.length === 1 ? atRisk[0].id : null }
   } catch {
     return null // the brief still renders; the count reads "Not checked"
   }

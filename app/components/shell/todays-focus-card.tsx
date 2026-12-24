@@ -315,10 +315,21 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
               ) : null}
               {section.metrics.length > 0 && (
                 <ul className="flex flex-wrap gap-3">
+                  {/* A figure with a destination is ONE visible link — the number and its words ("1 Deal at risk" opens the deal).
+                      Only the bare number used to link, styled as plain text with an underline on hover, so "Where it is stuck:
+                      1 Deal at risk" read as text with no way to the deal (wave 159 round QZ pass 7, lane UA). */}
                   {section.metrics.map((m) => (
                     <li key={m.label} className="text-sm">
-                      {m.href ? <Link href={m.href} className="inline-flex min-h-touch items-center font-semibold text-foreground underline-offset-2 hover:underline">{m.value}</Link> : <span className="font-semibold text-foreground">{m.value}</span>}{" "}
-                      <span className="text-muted-foreground">{metricLabel(m)}</span>
+                      {m.href ? (
+                        <Link href={m.href} className="inline-flex min-h-touch items-center text-primary underline underline-offset-2 hover:no-underline">
+                          <span><span className="font-semibold">{m.value}</span> {metricLabel(m)}</span>
+                        </Link>
+                      ) : (
+                        <>
+                          <span className="font-semibold text-foreground">{m.value}</span>{" "}
+                          <span className="text-muted-foreground">{metricLabel(m)}</span>
+                        </>
+                      )}
                     </li>
                   ))}
                 </ul>
