@@ -33,14 +33,17 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
         view={board}
         beside={
           <section aria-labelledby="own-phone" className="space-y-3 rounded-lg border border-vip-sand bg-white p-4">
+            {/* Wave 159 round QZ (lane SD): the column said Telnyx / Bandwidth, Twilio and "platform-managed" in one breath. It now
+                says the default first (nothing to set up), then the one main option (your own Twilio account, through Twilio
+                Connect), and keeps the other text providers behind one disclosure — open whenever one is connected. */}
             <div>
               <h2 id="own-phone" className="font-display text-lg font-semibold text-vip-midnight">Your phone connection</h2>
               <p className="text-sm text-muted-foreground">
                 {!status.ok
-                  ? "Optional: use a phone provider account you already have."
+                  ? "Optional. Without any setup, calls and texts use the brokerage's platform-managed number."
                   : status.scope === "agent"
-                    ? "Optional: connect your own Twilio account (Telephone, below), or use your own Telnyx or Bandwidth account for texts. When connected, your texts go out on it instead of the brokerage's line."
-                    : "Optional: use the brokerage's own Telnyx or Bandwidth account for texts. When connected, it replaces the platform-provided line for texts across the brokerage."}
+                    ? "Optional. Without any setup, your calls and texts use the brokerage's platform-managed number. You can connect a Twilio account of your own below; it is used for your calls and texts only."
+                    : "Optional. Without any setup, calls and texts use the brokerage's platform-managed number. You can connect a Twilio account of your own below; it is used for your calls and texts only. Texts for the whole brokerage can also go out on a Telnyx or Bandwidth account, under Other text providers."}
               </p>
             </div>
             {telephone.ok ? (
@@ -55,7 +58,14 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
             {!status.ok ? (
               <div role="alert" className="text-sm text-vip-caution">{status.error}</div>
             ) : (
-              <PhoneConnectForm connected={status.connected} scope={status.scope} />
+              <details className="rounded-lg border border-vip-sand" open={status.connected.length > 0}>
+                <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-vip-midnight">
+                  Other text providers — Telnyx or Bandwidth{status.connected.length > 0 ? " (connected)" : ""}
+                </summary>
+                <div className="p-2">
+                  <PhoneConnectForm connected={status.connected} scope={status.scope} />
+                </div>
+              </details>
             )}
           </section>
         }

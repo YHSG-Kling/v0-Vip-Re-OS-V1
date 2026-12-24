@@ -13,10 +13,10 @@ import {
 } from "@/app/components/features/admin/subscription-tier-card"
 import { toPlanTier } from "@/lib/billing/plan-tier"
 import { TIER_LABELS } from "@/lib/kernel/tier-role-matrix"
+import { planIncludesView } from "@/lib/usage/metric-labels"
 import { OverageCalculator } from "@/app/components/features/admin/overage-calculator"
 import { FeatureEntitlementList } from "@/app/components/features/admin/feature-entitlement-list"
 import { BillingDiagnosticsPanel } from "@/app/components/features/admin/billing-diagnostics-panel"
-import { ManageBillingButton } from "./manage-billing-button"
 import { SeatDoorCard } from "./seat-door-card"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 import { SubscriptionAgreementCard } from "./subscription-agreement-card"
@@ -248,6 +248,13 @@ export default async function BillingAdminPage({
   const brokerageName = (planRow as { name?: string | null } | null)?.name ?? null
   const planTierName = toPlanTier((planRow as { plan_tier?: string | null } | null)?.plan_tier)
   const planDisplayName = TIER_LABELS[planTierName]
+  // WHAT THE PLAN INCLUDES — from the ONE allowance source (wave 159 round QZ, lane SD): plan_limits for the brokerage's plan
+  // tier, the rows the usage page meters against and the projection beside this card decides "no plan limits" on
+  // (lib/kernel/billing.ts calculateOverageExposure). The card was a fixed sentence promising "AI, video, contacts and deals"
+  // while the projection said no limits were on record. A refused read is said as one (null), never as "none on record".
+  const { data: limitRows, error: limitErr } = await supabase.from("plan_limits").select("metric, limit_value").eq("plan_tier", planTierName)
+  if (limitErr) console.error("[admin-billing] plan_limits read refused:", limitErr.message)
+  const includes = planIncludesView(planDisplayName, limitErr ? null : ((limitRows ?? []) as Array<{ metric: string; limit_value: number | string | null }>))
   const storedStatus = (subRow as { status?: string | null } | null)?.status ?? null
   const cardStatus: SubscriptionCardStatus =
     storedStatus === "active" || storedStatus === "trialing" || storedStatus === "past_due" ||
@@ -280,14 +287,18 @@ export default async function BillingAdminPage({
               it lives on /settings/billing (CurrentPlanCard → UpgradeModal →
               app/actions/billing.ts startSubscriptionCheckout) — so this links
               to it rather than growing a second one (§1). */}
-          <div className="flex items-center gap-2">
-            {cardStatus !== "active" && (
+          {/* ONE billing link (wave 159 round QZ, lane SD): "Manage billing" (the payment portal) here and the plan card's "Plan
+              details, invoices and plan changes" read as two routes to one thing. TOMBSTONE: the portal button left this header;
+              SURVIVOR: /settings/billing (app/settings/billing/page.tsx), the tenant's billing page — plan, invoices and now the
+              portal button — which the plan card links to. With no subscription the plan card has no link, so the header offers
+              "Choose a plan" to the same page; with one, the card's link is the page's only billing route. */}
+          {cardStatus === "none" && (
+            <div className="flex items-center gap-2">
               <Button asChild size="sm">
                 <Link href="/settings/billing">Choose a plan</Link>
               </Button>
-            )}
-            <ManageBillingButton />
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Brokerage Selector — platform staff only (wave 159): ?brokerageId= is honoured for them alone, so a tenant admin was
@@ -326,7 +337,6 @@ export default async function BillingAdminPage({
             <SeatDoorCard />
             {sponsorOfferCard}
             {payerSponsorView?.ok && <SponsorConversionPayerCard view={payerSponsorView} />}
-            {officeView?.ok && <OfficeBillingPanel view={officeView} />}
             {agreementView && <SubscriptionAgreementCard initialView={agreementView} />}
             {referralEarnings.length > 0 && <ReferralEarningsCard initialRows={referralEarnings} />}
             {/* PLATFORM-ONLY PANELS (wave 159 round QZ, lane FJ). BillingDashboard and FeatureEntitlementList call
@@ -338,20 +348,31 @@ export default async function BillingAdminPage({
             {isSuper && <FeatureEntitlementList brokerageId={brokerageId} />}
           </div>
 
-          {/* Right Column - Usage & Overage */}
+          {/* Right Column - what the plan includes, the usage projection, and the offices (moved here from the left column: at 1440
+              this rail was blank from ~640px down while the left ran on — wave 159 round QZ, lane SD). */}
           <div className="space-y-6">
             {!isSuper && (
-              <div className="rounded-lg border p-4 text-sm">
+              <div className="rounded-lg border p-4 text-sm" data-plan-includes={includes.state}>
                 <h2 className="font-semibold">What your plan includes</h2>
-                <p className="mt-1 text-muted-foreground">
-                  {`The ${planDisplayName} plan's allowances — AI, video, contacts and deals — and how much of each this period has used.`}
-                </p>
-                <Link href="/dashboard/settings/usage" className="mt-2 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">
-                  See your plan&apos;s allowances and usage
-                </Link>
+                <p className="mt-1 text-muted-foreground">{includes.text}</p>
+                {includes.lines.length > 0 && (
+                  <ul className="mt-2 space-y-1">
+                    {includes.lines.map((l) => <li key={l}>{l}</li>)}
+                  </ul>
+                )}
+                {includes.state === "none" ? (
+                  <Link href="/support" className="mt-2 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">
+                    Contact support
+                  </Link>
+                ) : (
+                  <Link href="/dashboard/settings/usage" className="mt-2 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">
+                    See how much of each this period has used
+                  </Link>
+                )}
               </div>
             )}
             <OverageCalculator brokerageId={brokerageId} projectionDays={30} />
+            {officeView?.ok && <OfficeBillingPanel view={officeView} />}
             {/* PLATFORM-WIDE revenue: superadmin only. A tenant billing admin
                 lands on this same page (it is where a blocked tenant is routed
                 at login), so the card is not rendered for them at all — and the

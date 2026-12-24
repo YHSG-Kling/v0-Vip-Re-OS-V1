@@ -16,7 +16,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { ShieldCheck } from "lucide-react"
 import { getA2pStatusAction, runA2pRegistrationAction } from "@/app/actions/a2p-registration"
@@ -73,14 +73,15 @@ export function A2pRegistrationCard() {
 
   return (
     <Card>
+      {/* No card title (wave 159 round QZ, lane SD): the step heading above it on Phone & ISA Voice ("2 · Business texting
+          registration", phone-settings-client.tsx) is the title — the card printed the same words a second time. */}
       <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4" /> Business texting registration
-        </CardTitle>
-        <CardDescription className="text-xs">
+        <CardDescription className="text-xs flex items-start gap-2">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span>
           US carriers filter business texts that are not registered (A2P 10DLC). Once you have a number and your
           business registration is complete, we file it with the carriers for you; an hourly check follows the
-          carrier review and unlocks the test call when it is approved.
+          carrier review and unlocks the test call when it is approved.</span>
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">

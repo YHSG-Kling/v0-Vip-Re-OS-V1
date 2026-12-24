@@ -6,7 +6,7 @@
 // lane is registered. A refusal names the reason; nothing is faked.
 
 import { useEffect, useState } from "react"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -40,12 +40,11 @@ export function PhoneTestCard() {
 
   return (
     <Card>
+      {/* No card title (lane SD): the step heading above it ("3 · Make a test call") is the title. */}
       <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <PhoneCall className="h-4 w-4" /> Test call
-        </CardTitle>
-        <CardDescription className="text-xs">
-          Rings your own phone from your business number. It opens once business texting registration is approved for every kind of number you have; until then this card says what is still outstanding.
+        <CardDescription className="text-xs flex items-start gap-2">
+          <PhoneCall className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span>Rings your own phone from your business number. It opens once business texting registration is approved for every kind of number you have; until then this card says what is still outstanding.</span>
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">

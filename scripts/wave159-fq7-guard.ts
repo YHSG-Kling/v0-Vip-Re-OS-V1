@@ -263,8 +263,10 @@ async function main() {
     check("F2 POSITIVE CONTROL — the offices card is still on the page (the order check is not passing on an absent card)", officesAt > 0)
     check("F3 NEGATIVE (red at base: \"3 vendors: earned $0.00 gross, $0.00 net — … (shown here only)\") — vendor earnings say what they are, in words",
       /The 3 vendors this account sponsors have earned nothing yet/.test(adminPage) && !/\$0\.00 gross/.test(adminPage) && /counted here and in no office above/.test(adminPage), adminPage.slice(adminPage.indexOf("Vendor"), adminPage.indexOf("Vendor") + 300))
-    check("F4 the plan's words carry their spaces (\"The Multi-Location plan's allowances\" — the reviewer read \"Multi-Locationplan's\")",
-      /The Multi-Location plan's allowances/.test(adminPage) && !/Locationplan/.test(adminPage))
+    // Pin updated (wave 159 round QZ, lane SD): "What your plan includes" now reads plan_limits and says what is on record (this
+    // world holds none: "No allowances are on record for the Multi-Location plan yet"). Same rule — the plan's words keep their spaces.
+    check("F4 the plan's words carry their spaces (\"the Multi-Location plan\" — the reviewer read \"Multi-Locationplan's\")",
+      /the Multi-Location plan|The Multi-Location plan/.test(adminPage) && !/Locationplan/.test(adminPage))
     const src = blankComments(readFileSync(join(ROOT, "app/dashboard/admin/billing/page.tsx"), "utf8"))
     check("F5 NEGATIVE (red at base: the right rail held one short card above ~1,000px of blank at 1440) — \"What your plan includes\" sits in the right rail",
       src.indexOf("What your plan includes") > src.indexOf("<OverageCalculator") - 2000 && src.indexOf("What your plan includes") > src.indexOf("lg:col-span-2") && src.lastIndexOf("</div>", src.indexOf("What your plan includes")) > src.indexOf("<FeatureEntitlementList"),

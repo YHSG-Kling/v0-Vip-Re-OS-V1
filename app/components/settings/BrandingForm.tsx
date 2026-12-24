@@ -91,7 +91,8 @@ export function BrandingForm({ initialData }: BrandingFormProps) {
               onChange={handleChange}
               name="primary_color"
               placeholder="#3B82F6"
-              className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              aria-label="Primary color hex value"
+              className="w-36 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
             />
           </div>
         </div>
@@ -112,7 +113,8 @@ export function BrandingForm({ initialData }: BrandingFormProps) {
               onChange={handleChange}
               name="secondary_color"
               placeholder="#10B981"
-              className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              aria-label="Secondary color hex value"
+              className="w-36 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
             />
           </div>
         </div>
@@ -123,7 +125,7 @@ export function BrandingForm({ initialData }: BrandingFormProps) {
             name="font_family"
             value={formData.font_family}
             onChange={handleChange}
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+            className="w-full max-w-xs px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
           >
             <option value="Inter">Inter</option>
             <option value="Roboto">Roboto</option>
@@ -144,11 +146,17 @@ export function BrandingForm({ initialData }: BrandingFormProps) {
               )}
             </div>
             <div className="min-w-0 flex-1 space-y-2">
-              <label className="block text-xs text-gray-600" htmlFor="brand-logo-file">
-                Upload a logo (PNG, SVG or JPEG)
+              {/* A real button (wave 159 round QZ, lane SD): the bare browser "Choose File  No file chosen" line did not read as
+                  clickable. The file input stays the control (keyboard and screen readers reach it); the label is drawn as the button. */}
+              <div>
                 <input id="brand-logo-file" type="file" accept="image/png,image/svg+xml,image/jpeg" disabled={uploading}
-                  onChange={(e) => onLogoFile(e.target.files?.[0])} className="mt-1 block w-full text-sm" />
-              </label>
+                  onChange={(e) => onLogoFile(e.target.files?.[0])} className="peer sr-only" />
+                <label htmlFor="brand-logo-file"
+                  className="inline-flex min-h-touch cursor-pointer items-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-blue-500 peer-disabled:cursor-not-allowed peer-disabled:opacity-60">
+                  {formData.app_logo_url ? "Replace logo" : "Upload logo"}
+                </label>
+                <span className="ml-2 text-xs text-gray-500">PNG, SVG or JPEG</span>
+              </div>
               {uploading && <p className="text-xs text-gray-500">Uploading…</p>}
               <label className="block text-xs text-gray-600" htmlFor="brand-logo-url">
                 Or paste a link to your logo
@@ -159,7 +167,7 @@ export function BrandingForm({ initialData }: BrandingFormProps) {
                   value={formData.app_logo_url}
                   onChange={handleChange}
                   placeholder="https://example.com/logo.png"
-                  className="mt-1 w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  className="mt-1 w-full max-w-xl px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
               </label>
             </div>

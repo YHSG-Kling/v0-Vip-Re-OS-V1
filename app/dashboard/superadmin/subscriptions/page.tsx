@@ -3,7 +3,7 @@ import { redirect } from "next/navigation"
 import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getSubscriptionOversightAction } from "@/app/actions/superadmin/subscription-oversight"
-import type { SubscriptionState, SubscriptionOversightRow } from "@/lib/platform/subscription-oversight"
+import { emptyStatesToName, type SubscriptionState, type SubscriptionOversightRow } from "@/lib/platform/subscription-oversight"
 import { loadRevenueAnalytics } from "@/lib/platform/revenue-analytics"
 import { DUNNING_LADDER } from "@/lib/billing/dunning"
 import { RoleGateNotice, SurfaceState } from "@/app/components/shared/role-gate-notice"
@@ -25,7 +25,8 @@ const STATE_BADGE: Record<SubscriptionState, string> = {
 // "Payment past due"); the console said "In trial" and "Past due" where the tenant's own page said otherwise (CLAUDE.md §6). The
 // two console-only states (a trial about to lapse, a renewal coming up) keep their own words.
 const STATE_LABEL: Record<SubscriptionState, string> = {
-  past_due: SUBSCRIPTION_STATUS_WORDS.past_due, trial_expiring: "Trial expiring", renewal_due: "Renewal due",
+  // The two console-only states name the stored state they belong to (lane SD): a renewal-due subscription is ACTIVE.
+  past_due: SUBSCRIPTION_STATUS_WORDS.past_due, trial_expiring: `${SUBSCRIPTION_STATUS_WORDS.trialing} · ending soon`, renewal_due: `${SUBSCRIPTION_STATUS_WORDS.active} · renewal due`,
   no_subscription: SUBSCRIPTION_STATUS_WORDS.none, trialing: SUBSCRIPTION_STATUS_WORDS.trialing, active: SUBSCRIPTION_STATUS_WORDS.active, cancelled: SUBSCRIPTION_STATUS_WORDS.cancelled,
 }
 /** Where a plan's monthly price is set — the plan catalogue (app/dashboard/superadmin/plans). The console names the missing price;
@@ -231,15 +232,22 @@ export default async function SuperadminSubscriptionsPage() {
             <h2 className="text-lg font-semibold">Revenue trend</h2>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
               <span><span className="font-bold tabular-nums">{fmtCents(revenue.currentMrrCents)}</span> <span className="text-muted-foreground">collected this month</span></span>
-              {/* An up-arrow for no change was misleading: flat reads flat. */}
-              {Math.round(revenue.momGrowth * 100) === 0 ? (
+              {/* An up-arrow for no change was misleading: flat reads flat. And growth from a month that collected nothing is not
+                  measured — it read "No change month over month" over six $0 months (wave 159 round QZ, lane SD). */}
+              {!revenue.momMeasured ? (
+                <span className="text-muted-foreground">Month-over-month change: not measured yet (nothing was collected the month before)</span>
+              ) : Math.round(revenue.momGrowth * 100) === 0 ? (
                 <span className="text-muted-foreground">No change month over month</span>
               ) : (
                 <span className={revenue.momGrowth > 0 ? "text-emerald-700" : "text-red-700"}>
                   <span aria-hidden>{revenue.momGrowth > 0 ? "▲" : "▼"} </span>{revenue.momGrowth > 0 ? "Up" : "Down"} {(Math.abs(revenue.momGrowth) * 100).toFixed(0)}% month over month
                 </span>
               )}
-              <span><span className="font-bold tabular-nums">{(revenue.churnRate * 100).toFixed(1)}%</span> <span className="text-muted-foreground">churn</span></span>
+              {revenue.churnMeasured ? (
+                <span><span className="font-bold tabular-nums">{(revenue.churnRate * 100).toFixed(1)}%</span> <span className="text-muted-foreground">churn ({revenue.cancelledInWindow} cancelled of {revenue.activeCount + revenue.cancelledInWindow} in {revenue.months.length} months)</span></span>
+              ) : (
+                <span className="text-muted-foreground">Churn: not measured yet (no subscriptions to measure)</span>
+              )}
               <span className="text-muted-foreground">{revenue.activeCount} active · {revenue.trialingCount} trialing · {revenue.cancelledInWindow} cancelled</span>
             </div>
           </div>
@@ -275,9 +283,11 @@ export default async function SuperadminSubscriptionsPage() {
             </div>
           ))}
         </div>
-        {ORDER.some((s) => counts[s] === 0) && (
+        {/* A sub-state's parent is not named as empty while the sub-state holds subscriptions (lane SD): "None … Active" sat under
+            "2 active" because both were bucketed "Renewal due" — which IS active. lib/platform/subscription-oversight.ts decides. */}
+        {emptyStatesToName(counts, ORDER).length > 0 && (
           <p className="text-sm text-muted-foreground">
-            None in these states: {ORDER.filter((s) => counts[s] === 0).map((s) => STATE_LABEL[s]).join(", ")}.
+            None in these states: {emptyStatesToName(counts, ORDER).map((s) => STATE_LABEL[s]).join(", ")}.
           </p>
         )}
       </div>
