@@ -66,8 +66,9 @@ interface PressureItem {
   subject?: string
   preview: string
   waitingHours: number
-  urgency: "critical" | "high" | "medium" | "low"
-  sentiment?: string
+  /** null: the model did not read this message (unavailable or refused) — shown as "Not analyzed", never as "medium". */
+  urgency: "critical" | "high" | "medium" | "low" | null
+  sentiment?: string | null
   contactId: string
   conversationId: string
   /** contacts.lead_temperature, joined server-side — feeds AiReplyCoachPanel's
@@ -79,8 +80,9 @@ interface SentimentItem {
   id: string
   contactName: string
   contactId: string
-  sentiment: "very_positive" | "positive" | "neutral" | "negative" | "very_negative"
-  urgency: "critical" | "high" | "medium" | "low"
+  /** null: not analyzed — the row says so instead of drawing a tone nobody read. */
+  sentiment: "very_positive" | "positive" | "neutral" | "negative" | "very_negative" | "urgent" | null
+  urgency: "critical" | "high" | "medium" | "low" | null
   trend: "improving" | "stable" | "declining"
   lastMessage: string
   requiresAction: boolean
@@ -105,11 +107,13 @@ interface InboxStats {
   smsUnread: number
   /** null: voicemail is not tracked for this inbox — shown as "—", never as a reassuring 0. */
   voicemailCount: number | null
-  urgentCount: number
+  /** Critical messages among those awaiting a reply; null when none of them was read for urgency. */
+  urgentCount: number | null
   /** Minutes, from the messages ledger (lib/intelligence/conversation-insights.ts averageReplyMinutes); null when no reply was measured in the window. */
   avgResponseTime: number | null
   responseTimeTrend: "up" | "down" | "stable" | null
-  oldestUnreadHours: number
+  /** The awaiting-reply queue the Response Pressure panel draws: its count and its longest wait (null: the read failed). */
+  awaitingReply: { count: number; oldestHours: number | null } | null
   // Social media stats
   socialChannels?: SocialChannelCount[]
   totalSocialUnread?: number
@@ -317,7 +321,7 @@ export function CommunicationsOSClient({
           onStartCall={handleStartCall}
           onQuickReply={handleQuickReply}
           unreadCount={grandTotalUnread}
-          urgentCount={inboxStats.urgentCount}
+          urgentCount={inboxStats.urgentCount ?? 0}
         />
 
         {/* Inbox Radar - Now includes social channels */}
@@ -326,10 +330,9 @@ export function CommunicationsOSClient({
           emailUnread={inboxStats.emailUnread}
           smsUnread={inboxStats.smsUnread}
           voicemailCount={inboxStats.voicemailCount}
-          urgentCount={inboxStats.urgentCount}
           avgResponseTime={inboxStats.avgResponseTime}
           responseTimeTrend={inboxStats.responseTimeTrend}
-          oldestUnreadHours={inboxStats.oldestUnreadHours}
+          awaitingReply={inboxStats.awaitingReply}
           socialChannels={inboxStats.socialChannels}
           totalSocialUnread={inboxStats.totalSocialUnread}
         />

@@ -164,6 +164,42 @@ export function averageReplyMinutes(
   return { avgMinutes: Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length / 60), replies: gaps.length }
 }
 
+/**
+ * THE ONE "awaiting your reply" rule (wave 159 round QZ, lane SF), on the same thread key and the same agent-side test as
+ * averageReplyMinutes above, so "replied" means one thing on the Communications screen. A thread is AWAITING a reply when
+ * its latest message is contact-side. For each such thread this returns its latest contact-side message, `waitingSince`
+ * (the FIRST contact-side message after the last agent-side one — how long the person has been waiting, which is the
+ * one age the screen prints) and how many contact-side messages are unanswered. A thread whose last word is the agent's is
+ * not awaiting anything, however recent its inbound messages are.
+ *
+ * Before it, app/actions/ai-communication-hub.ts prioritizeInbox listed the 50 newest INBOUND messages as "awaiting your
+ * response" — answered or not, one row per message — and the page's "Oldest" read the first of those after an urgency sort.
+ * The panel said four threads waited 17–24 days while each of them had been answered the same day. PURE: no I/O; oldest
+ * waiting first.
+ */
+export function threadsAwaitingReply<M extends ReplyGapMessage & { id: string; conversation_id?: string | null; contact_id?: string | null }>(
+  messages: ReadonlyArray<M>,
+): Array<{ latest: M; waitingSince: string; unanswered: number }> {
+  const threads = new Map<string, M[]>()
+  for (const m of messages) {
+    const key = m.conversation_id ? `c:${m.conversation_id}` : m.contact_id ? `p:${m.contact_id}` : null
+    if (!key || !m.created_at) continue
+    const list = threads.get(key)
+    if (list) list.push(m)
+    else threads.set(key, [m])
+  }
+  const out: Array<{ latest: M; waitingSince: string; unanswered: number }> = []
+  for (const thread of threads.values()) {
+    thread.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+    let i = thread.length
+    while (i > 0 && !isAgentSide(thread[i - 1])) i--
+    const run = thread.slice(i)
+    if (run.length === 0) continue
+    out.push({ latest: run[run.length - 1], waitingSince: run[0].created_at, unanswered: run.length })
+  }
+  return out.sort((a, b) => new Date(a.waitingSince).getTime() - new Date(b.waitingSince).getTime())
+}
+
 const SENTIMENT_RANK: Record<string, number> = { negative: -1, neutral: 0, positive: 1 }
 
 /**

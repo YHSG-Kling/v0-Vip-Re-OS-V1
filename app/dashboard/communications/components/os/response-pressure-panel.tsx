@@ -1,9 +1,9 @@
 "use client"
 
+import { useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import Link from "next/link"
 import { 
   Clock, 
@@ -22,8 +22,9 @@ interface PressureItem {
   subject?: string
   preview: string
   waitingHours: number
-  urgency: "critical" | "high" | "medium" | "low"
-  sentiment?: string
+  /** null: not analyzed — no urgency badge is drawn for a message the model never read. */
+  urgency: "critical" | "high" | "medium" | "low" | null
+  sentiment?: string | null
   contactId: string
   conversationId: string
 }
@@ -33,6 +34,27 @@ interface PressureItem {
 export interface PanelEmptyState {
   line: string
   action?: { label: string; href: string }
+}
+
+/** THE ONE wait-time wording on this screen — the Response Pressure rows and the "Awaiting your reply" tile both print it. */
+export function formatWaitTime(hours: number): string {
+  if (hours < 1) return "< 1h"
+  if (hours < 24) return `${Math.round(hours)}h`
+  return `${Math.round(hours / 24)}d`
+}
+
+/** How many rows a Communications OS panel shows before "Show all" (wave 159 round QZ, lane SF): the panels were fixed-height
+ *  inner scrollers that cut the last visible row in half; they now show the top rows and grow on request. */
+export const PANEL_TOP_ROWS = 3
+
+/** The "Show all N" / "Show fewer" control under a panel's top rows. Renders nothing when every row already shows. */
+export function PanelShowAll({ total, expanded, onToggle, noun }: { total: number; expanded: boolean; onToggle: () => void; noun: string }) {
+  if (total <= PANEL_TOP_ROWS) return null
+  return (
+    <Button type="button" variant="ghost" size="sm" className="mt-2 w-full" aria-expanded={expanded} onClick={onToggle}>
+      {expanded ? "Show fewer" : `Show all ${total} ${noun}`}
+    </Button>
+  )
 }
 
 interface ResponsePressurePanelProps {
@@ -67,16 +89,10 @@ export function ResponsePressurePanel({
     }
   }
 
-  const formatWaitTime = (hours: number) => {
-    if (hours < 1) return "< 1h"
-    if (hours < 24) return `${Math.round(hours)}h`
-    return `${Math.round(hours / 24)}d`
-  }
-
-  const sortedItems = [...items].sort((a, b) => {
-    const urgencyOrder = { critical: 0, high: 1, medium: 2, low: 3 }
-    return urgencyOrder[a.urgency] - urgencyOrder[b.urgency] || b.waitingHours - a.waitingHours
-  })
+  const [expanded, setExpanded] = useState(false)
+  const urgencyRank = (u: PressureItem["urgency"]) => (u === "critical" ? 0 : u === "high" ? 1 : u === "medium" ? 2 : u === "low" ? 3 : 4)
+  const sortedItems = [...items].sort((a, b) => urgencyRank(a.urgency) - urgencyRank(b.urgency) || b.waitingHours - a.waitingHours)
+  const shownItems = expanded ? sortedItems : sortedItems.slice(0, PANEL_TOP_ROWS)
 
   return (
     <Card>
@@ -108,10 +124,10 @@ export function ResponsePressurePanel({
             )}
           </div>
         ) : (
-        <ScrollArea className="h-[400px]">
+        <div>
           <div className="space-y-3">
             {(
-              sortedItems.map((item) => (
+              shownItems.map((item) => (
                 <div
                   key={item.id}
                   className={`p-3 rounded-lg border ${
@@ -120,51 +136,51 @@ export function ResponsePressurePanel({
                     "bg-muted/30"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
-                        {getChannelIcon(item.channel)}
-                        <span className="font-medium truncate">{item.contactName}</span>
-                        <Badge variant={getUrgencyColor(item.urgency)} className="text-xs">
+                  {/* Wave 159 round QZ (lane SF): the message, then Reply and AI Draft on their own row UNDER it. Side by side
+                      inside a fixed-height inner scroller, the buttons were clipped to "Repl" / "AI" at 1440 and "R" at 390. */}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                      {getChannelIcon(item.channel)}
+                      <span className="font-medium truncate min-w-0">{item.contactName}</span>
+                      {item.urgency && (
+                        <Badge variant={getUrgencyColor(item.urgency)} className="text-xs capitalize">
                           {item.urgency}
                         </Badge>
-                      </div>
-                      {item.subject && (
-                        <p className="text-sm font-medium truncate">{item.subject}</p>
                       )}
-                      <p className="text-sm text-muted-foreground truncate">{item.preview}</p>
-                      <div className="flex items-center gap-2 mt-2 text-xs text-muted-foreground">
-                        <Clock className="h-3 w-3" />
-                        Waiting {formatWaitTime(item.waitingHours)}
-                        {item.sentiment && (
-                          <>
-                            <span className="mx-1">|</span>
-                            {item.sentiment}
-                          </>
-                        )}
-                      </div>
                     </div>
-                    <div className="flex flex-col gap-1">
-                      <Button size="sm" onClick={() => onReply(item)}>
-                        Reply
-                        <ArrowRight className="h-3 w-3 ml-1" />
-                      </Button>
-                      <Button 
-                        size="sm" 
-                        variant="outline" 
-                        onClick={() => onGenerateResponse(item)}
-                        className="gap-1"
-                      >
-                        <Zap className="h-3 w-3" />
-                        AI Draft
-                      </Button>
+                    {item.subject && (
+                      <p className="text-sm font-medium truncate">{item.subject}</p>
+                    )}
+                    {item.preview && <p className="text-sm text-muted-foreground line-clamp-2">{item.preview}</p>}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-2 text-xs text-muted-foreground">
+                      <Clock className="h-3 w-3" aria-hidden />
+                      Waiting {formatWaitTime(item.waitingHours)}
+                      <span aria-hidden>·</span>
+                      {item.sentiment ? <span>Tone: {item.sentiment.replace(/_/g, " ")}</span> : <span>Tone not analyzed</span>}
                     </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => onReply(item)} aria-label={`Reply to ${item.contactName}`}>
+                      Reply
+                      <ArrowRight className="h-3 w-3 ml-1" aria-hidden />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onGenerateResponse(item)}
+                      className="gap-1"
+                      aria-label={`AI draft a reply to ${item.contactName}`}
+                    >
+                      <Zap className="h-3 w-3" aria-hidden />
+                      AI Draft
+                    </Button>
                   </div>
                 </div>
               ))
             )}
           </div>
-        </ScrollArea>
+          <PanelShowAll total={sortedItems.length} expanded={expanded} onToggle={() => setExpanded((v) => !v)} noun="waiting" />
+        </div>
         )}
       </CardContent>
     </Card>

@@ -85,3 +85,63 @@ export interface UserTypeBrief {
   /** Cache hit flag — true if returned from cache */
   cached?: boolean
 }
+
+/**
+ * THE ONE count of a vendor's own jobs (wave 159 round QZ, lane SF) — PURE, no I/O. A vendor's job is a `vendor_bookings`
+ * row for THAT vendor (the table its Jobs page lists, app/vendor/jobs → getAllVendorBookings), in the live status
+ * vocabulary (scripts/check-vocabularies.ts vendor_bookings.status): requested → booked (awaiting the vendor's reply) →
+ * confirmed → completed, or cancelled / no_show. `requested` is a procurement request still with the brokerage
+ * (lib/kernel/procurement.ts), so it is not yet the vendor's job.
+ *
+ * Before it, the vendor home said one fact three ways: Today's focus counted EVERY vendor's `vendor_assignments` in the
+ * brokerage ("7 Open jobs" — the lender's and the title company's files, shown to a photographer), the tiles filtered the
+ * bookings on statuses the table cannot hold ('active', 'scheduled', 'pending' — always 0), and a client strip ran three
+ * more reads. The brief (tc-compliance-lender-vendor.ts generateVendorBrief) and the dashboard tiles
+ * (app/vendor/dashboard/page.tsx) now both count through here, over the same vendor's rows.
+ */
+export const VENDOR_JOB_OPEN_STATUSES: readonly string[] = ["booked", "confirmed"]
+
+export interface VendorJobCounts {
+  /** booked + confirmed — work the vendor has on its books */
+  open: number
+  /** booked — waiting on the vendor to accept or decline */
+  awaitingReply: number
+  confirmed: number
+  completed: number
+  /** every row, whatever its status */
+  total: number
+  /** open, scheduled today through 7 days out */
+  dueSoon: number
+  /** open, scheduled before today */
+  overdue: number
+}
+
+export function vendorJobCounts(
+  rows: ReadonlyArray<{ status?: string | null; scheduled_date?: string | null }>,
+  now: Date,
+): VendorJobCounts {
+  const today = now.toISOString().slice(0, 10)
+  const weekOut = new Date(now.getTime() + 7 * 86_400_000).toISOString().slice(0, 10)
+  const c: VendorJobCounts = { open: 0, awaitingReply: 0, confirmed: 0, completed: 0, total: rows.length, dueSoon: 0, overdue: 0 }
+  for (const r of rows) {
+    const s = String(r.status ?? "")
+    if (s === "completed") c.completed++
+    if (!VENDOR_JOB_OPEN_STATUSES.includes(s)) continue
+    c.open++
+    if (s === "booked") c.awaitingReply++
+    if (s === "confirmed") c.confirmed++
+    const day = r.scheduled_date ? String(r.scheduled_date).slice(0, 10) : null
+    if (day && day < today) c.overdue++
+    else if (day && day <= weekOut) c.dueSoon++
+  }
+  return c
+}
+
+/** The vendor brief's metric strip, from those counts — the brief and the dashboard print the same three numbers. */
+export function vendorJobBriefMetrics(c: VendorJobCounts): BriefMetric[] {
+  return [
+    { label: "Open jobs", value: c.open, href: "/vendor/jobs" },
+    { label: "Due 7d", value: c.dueSoon },
+    { label: "Overdue", value: c.overdue, href: "/vendor/jobs?filter=overdue" },
+  ]
+}

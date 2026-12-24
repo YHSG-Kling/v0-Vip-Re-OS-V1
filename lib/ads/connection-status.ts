@@ -31,6 +31,20 @@ export function adCredentialPlatform(campaignPlatform: string): string {
  */
 export interface AdConnection { platform: string; connected: boolean; truth: ConnectionTruth; accountId: string | null }
 
+/**
+ * THE ONE "which ad connection does this campaign run on" lookup (wave 159 round QZ, lane SF). The connections are keyed by
+ * campaign platform ("facebook", "google"), a campaign may be on a platform that shares a credential ("instagram" runs on
+ * the facebook one), and the credential name can differ from both ("google" → "google_ads"). So the match is made on the
+ * CREDENTIAL each side resolves to, never on the raw key. The launch precheck below and the Ads Manager's campaign card
+ * (app/dashboard/campaigns/ads/page.tsx) both read it. Before it, the precheck compared the connection's campaign key with
+ * the campaign's credential name, which can never match for Google ("google" ≠ "google_ads"), so a Google campaign read
+ * "not connected" at launch even with a confirmed account. Pure: no read.
+ */
+export function adConnectionForCampaign<C extends { platform: string }>(connections: ReadonlyArray<C>, campaignPlatform: string): C | null {
+  const credential = adCredentialPlatform(campaignPlatform)
+  return connections.find((c) => adCredentialPlatform(c.platform) === credential) ?? null
+}
+
 /** Report connection status for the ad platforms (facebook, google) — keyed by CAMPAIGN platform, read by credential name. */
 export async function getAdConnections(
   brokerageId: string, client?: ReturnType<typeof createServiceClient>,
@@ -86,7 +100,7 @@ export async function isAdPlatformConnected(
   if (provider) return { connected: false, reason: `${campaignPlatform} is connected through provider '${provider}', which this precheck does not resolve yet` }
   const platform = adCredentialPlatform(campaignPlatform)
   const conns = await getAdConnections(brokerageId, client)
-  const conn = conns.find((c) => c.platform === platform)
+  const conn = adConnectionForCampaign(conns, campaignPlatform)
   if (conn?.truth === "saved_unconfirmed") return { connected: false, reason: `${platform} ad account is saved but not yet confirmed — reconnect it in Settings → Connections so the provider confirms it` }
   if (!conn?.connected) return { connected: false, reason: `${platform} ad account not connected — connect it in Settings → Connections` }
   if (!conn.accountId) return { connected: false, reason: `${platform} connected but no ad account selected` }
