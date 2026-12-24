@@ -28,7 +28,7 @@ const HEX6 = /^#[0-9a-f]{6}$/i;
  *    could not be read does it fall back to the saved settings value — and then it never claims to be the website's.
  *  · secondary: the saved value, or empty ("Not set") — never an invented green.
  *  · logo: the website's logo, else the saved one. */
-export function brandingFormStart(initialData: any, site: SiteBrand | null | undefined) {
+function brandingFormStart(initialData: any, site: SiteBrand | null | undefined) {
   const saved = (v: unknown) => (typeof v === 'string' && HEX6.test(v.trim()) ? v.trim() : '');
   const siteColor = site ? siteBrandColor(site.storedColor) : null;
   return {

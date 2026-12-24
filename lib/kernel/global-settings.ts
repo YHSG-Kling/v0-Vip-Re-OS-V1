@@ -345,7 +345,7 @@ export async function updateGlobalSettings(params: {
 
 /** PURE — which brokerage columns a branding save carries onto the website's row (wave 159 round QZ, lane TD). Only fields the save
  *  names: a color that is not #rrggbb is not carried (the website would ignore it and show its default); an empty logo clears it. */
-export function brandMirrorFor(updates: { primary_color?: unknown; app_logo_url?: unknown }): { primary_color?: string; logo_url?: string | null } | null {
+function brandMirrorFor(updates: { primary_color?: unknown; app_logo_url?: unknown }): { primary_color?: string; logo_url?: string | null } | null {
   const out: { primary_color?: string; logo_url?: string | null } = {}
   if (typeof updates.primary_color === "string" && /^#[0-9a-f]{6}$/i.test(updates.primary_color.trim())) out.primary_color = updates.primary_color.trim()
   if (updates.app_logo_url !== undefined) out.logo_url = typeof updates.app_logo_url === "string" && updates.app_logo_url.trim() ? updates.app_logo_url.trim() : null

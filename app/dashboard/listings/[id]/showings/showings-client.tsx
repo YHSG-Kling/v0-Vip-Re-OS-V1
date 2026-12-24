@@ -379,6 +379,7 @@ export function showingIntelligenceState(result: ShowingInsightsResult | null | 
 export const SHOWING_INTELLIGENCE_UNAVAILABLE = "Showing intelligence is unavailable right now"
 
 /** PURE — the page's one AI-off line (lane TB): the ONE AI-off sentence (aiOffNotice) and what still works, as one string. */
+/** @proofSeam scripts/wave159-tb-guard.ts drives it on fixture states; production caller: ShowingIntelligenceCard (this file). */
 export function showingIntelligenceOffLine(viewerIsTenantAdmin = false): string {
   return `${aiOffNotice("Showing intelligence", { viewerIsTenantAdmin })} The showings, feedback and seller sentiment on this page work without it.`
 }

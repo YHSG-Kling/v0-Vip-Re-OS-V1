@@ -180,7 +180,7 @@ export default async function LenderDashboardPage() {
           that said nothing was waiting on the lender. Survivors: Today's focus above, which now leads with the review and
           the documents-needed applications from this page's one read (withLenderApplicationFocus — the same
           lenderApplicationStage rule, the same "Review now" and "Open application" links), and the pipeline panel below
-          for the in-progress count. The component file stays, referenced by its barrel. */}
+          for the in-progress count. The component file is retired (tombstone: app/lender/components/os/index.ts). */}
 
       {dealsError ? (
         <SurfaceState kind="unknown" title="Your shared deals could not be read just now"

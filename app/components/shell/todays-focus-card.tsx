@@ -119,7 +119,7 @@ function metricSaysSomething(m: Pick<BriefMetric, "lens" | "value">): boolean {
  *  nothing (§F of scripts/wave158-k-guard.ts). Carried from lane R3's saved patch, finished by lane SH (SH10): the sentence
  *  now covers all five questions, not three. */
 /** PURE — the strip's columns for `n` tiles: one row up to three, a 2×2 then one row of four, two columns past that (lane TC). */
-export function metricsGridColumns(n: number): string {
+function metricsGridColumns(n: number): string {
   if (n <= 1) return "grid-cols-1"
   if (n === 2) return "grid-cols-2"
   if (n === 3) return "grid-cols-3"

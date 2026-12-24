@@ -30,6 +30,7 @@ interface BuyerOfferRequestsListProps {
 
 /** PURE — the request card's action, in the page header's words and naming whose offer it starts (round QZ pass 6, lane TB:
  *  "Start an offer" in the header and "Start Offer" on the card were two labels for one flow, and the card did not say for whom). */
+/** @proofSeam scripts/wave159-tb-guard.ts drives it on fixture requests; production caller: BuyerOfferRequestsList (this file). */
 export function startOfferLabel(contactName: string | null | undefined): string {
   const first = (contactName ?? "").trim().split(/\s+/)[0]
   return first ? `Start offer for ${first}` : "Start an offer"

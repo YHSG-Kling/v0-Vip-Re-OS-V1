@@ -2181,7 +2181,7 @@ export interface DealMobilityChoice {
 }
 
 /** "12 Harbor Way, Port Wren — Jane Buyer"; the deal's name when it has no address; never an id. */
-export function dealMobilityDealLabel(d: { property_address?: string | null; property_city?: string | null; client_name?: string | null; deal_name?: string | null }): string {
+function dealMobilityDealLabel(d: { property_address?: string | null; property_city?: string | null; client_name?: string | null; deal_name?: string | null }): string {
   const addr = [d.property_address, d.property_city].map((x) => String(x ?? "").trim()).filter(Boolean).join(", ")
   const client = String(d.client_name ?? "").trim()
   const head = addr || String(d.deal_name ?? "").trim() || "A deal with no address on file"

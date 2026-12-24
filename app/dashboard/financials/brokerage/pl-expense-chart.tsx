@@ -18,6 +18,7 @@ export interface MoneyWentSlice { name: string; value: number; pct: number; colo
 const COLORS = { payouts: "#3b82f6", kept: "#16a34a", Technology: "#8b5cf6", Marketing: "#f59e0b", Office: "#0ea5e9", "Operating expenses": "#6b7280" } as Record<string, string>
 
 /** PURE — the slices of the month's GCI. `expenses` are the LOGGED buckets only (null = not logged, never $0). */
+/** @proofSeam scripts/wave159-tc-guard.ts drives it on fixture expenses; production caller: PLExpenseChart (this file). */
 export function moneyWentSlices(input: {
   gci: number
   agentPayouts: number

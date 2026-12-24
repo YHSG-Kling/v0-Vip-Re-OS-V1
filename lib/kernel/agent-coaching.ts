@@ -430,6 +430,7 @@ function peerContextFor(stats: AgentCoachingStats, all: readonly AgentCoachingSt
  * (ALTERNATE_APPROACH) instead of repeating itself. Every ranked leak names its evidence, and the brief says why its focus
  * beat the runner-up. Still pure: the same stats and context always give the same brief.
  */
+/** @proofSeam scripts/agent-coaching-simulator.ts and competency-guard.ts drive it on fixture calls; production caller: runAgentCoachingForAgent (this file). */
 export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingContext = {}): CoachingBrief {
   const strengths: string[] = []
   type Candidate = { key: CoachingLeakKey; value: number; line: number; sample: number | null; text: string; focus: string; evidence: string[] }

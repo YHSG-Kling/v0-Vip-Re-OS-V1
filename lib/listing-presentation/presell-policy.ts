@@ -684,13 +684,14 @@ const STREET_SUFFIX: Readonly<Record<string, string>> = {
   terrace: "ter", parkway: "pkwy", highway: "hwy", trail: "trl", square: "sq",
 }
 /** PURE. A street line in one spelling: lower case, punctuation dropped, spaces collapsed, the common suffixes abbreviated. */
-export function presentationStreetKey(line: string | null | undefined): string | null {
+function presentationStreetKey(line: string | null | undefined): string | null {
   const words = String(line ?? "").toLowerCase().replace(/[.,#]/g, " ").split(/\s+/).filter(Boolean).map((w) => STREET_SUFFIX[w] ?? w)
   return words.length >= 2 && /^\d/.test(words[0]) ? words.join(" ") : null
 }
 
 /** PURE. The ONE listing a presentation's address names: its first comma segment is the street line; when two listings share it,
  *  the second segment (the city) decides; anything but exactly one is null. */
+/** @proofSeam scripts/wave159-tb-guard.ts drives it on fixture listings; production caller: this module's presentation lookup. */
 export function matchPresentationListing<T extends PresentationListingRow>(rows: readonly T[], propertyAddress: string | null | undefined): T | null {
   const [street, city] = String(propertyAddress ?? "").split(",").map((s) => s.trim())
   const key = presentationStreetKey(street)

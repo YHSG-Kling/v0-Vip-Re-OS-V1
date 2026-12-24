@@ -301,7 +301,7 @@ export function formatTimeRange12(start: string | null | undefined, end: string 
 }
 
 /** `now` as the wall clock in an IANA zone, `"YYYY-MM-DDTHH:MM"`; null for an unreadable zone. */
-export function wallClockIn(timeZone: string, now: Date = new Date()): string | null {
+function wallClockIn(timeZone: string, now: Date = new Date()): string | null {
   try {
     const p = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(now)
     const g = (k: string) => p.find((x) => x.type === k)?.value
