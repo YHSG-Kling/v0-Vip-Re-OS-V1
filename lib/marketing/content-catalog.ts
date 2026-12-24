@@ -476,6 +476,9 @@ interface Mapped {
   status: CatalogStatus
   rawStatus: string | null
   preview?: string | null
+  /** round QZ pass 7 (lane UC): words the piece is FOUND by but never shown — an A/B creative's own variation name, which the card
+   *  no longer prints (an internal label) yet a person who named it may still search by. Read by the search below, nowhere else. */
+  searchAlso?: string | null
   thumbnailUrl?: string | null
   scheduledAt?: string | null
   /** WAVE 158 (158I): the typed campaign purpose this record serves, when the source itself says (lifetime touchpoints do). */
@@ -511,7 +514,10 @@ export interface CatalogSource {
   owner: { column: string; kind: "agent" | "user" } | null
   ownerless?: "tenant_shared" | "admin_only"
   /** wave 155: the row's owner is its PARENT's owner (fk → parent.id; the parent's owner column decides scope). */
-  parent?: { table: string; fk: string; ownerColumn: string; kind: "agent" | "user" }
+  parent?: { table: string; fk: string; ownerColumn: string; kind: "agent" | "user"
+    /** round QZ pass 7 (lane UC): the row records no maker of its own, so its maker is the parent's `column` (a users.id) — unless
+     *  the row's own `unlessSet` column is filled (it was generated, not written by that person). Read once per answer. */
+    maker?: { column: string; unlessSet?: string } }
   /** wave 155: a DERIVED row (a variant of a master) is visible exactly when its master row is (master/derived lineage). */
   derived?: { idColumn: string; typeColumn: string; typeToTable: Record<string, string | null> }
   teamColumn?: string
@@ -753,16 +759,21 @@ export const CONTENT_CATALOG_SOURCES: readonly CatalogSource[] = [
         contactId: s(r.contact_id), leadId: s(r.lead_id), origin: s(r.bundle_id) ? { table: "campaign_bundles", id: r.bundle_id } : null,
         receipts: receipt("dispatched", null, r.dispatched_at), engagement: metrics({ leads: r.leads_count, scans: r.scans_count }), link: "/dashboard/marketing/studio?tab=omnichannel" }
     } },
-  { table: "ad_creative_variations", family: "campaign", owner: null, parent: { table: "ad_campaigns", fk: "ad_campaign_id", ownerColumn: "agent_user_id", kind: "user" }, orderColumn: "created_at", artifacts: ["ad_creative"],
+  { table: "ad_creative_variations", family: "campaign", owner: null, parent: { table: "ad_campaigns", fk: "ad_campaign_id", ownerColumn: "agent_user_id", kind: "user", maker: { column: "created_by", unlessSet: "generated_from" } }, orderColumn: "created_at", artifacts: ["ad_creative"],
     columns: ["id", "ad_campaign_id", "variation_name", "headline", "primary_text", "call_to_action", "destination_url", "media_asset_url", "approval_status", "source_marketing_asset_id", "generated_from", "created_at"],
     // round QZ (lane FR-B): ONE approval vocabulary. A creative's `draft` IS its place in the approval queue — every writer stages a new
     // creative as `draft` for review before any spend (AD_CREATIVE_PENDING_APPROVAL_STATUSES, lib/kernel/approval-pending.ts, which the
     // Command Center's queue reads) — so it reads "Awaiting approval" here too; it read "Draft" while the owner's Command Center showed
-    // the same creative as a proposed approval 12 days old (reviewer S1). Its title is its HEADLINE, the words a person ran; the A/B
-    // variation name ("Variation 1", "Organic winner — auto") leads the preview, so it still says which variation and still finds it.
+    // the same creative as a proposed approval 12 days old (reviewer S1). Its title is its HEADLINE, the words a person ran.
+    // Round QZ pass 7 (lane UC — reviewer R1: "Variation 1 · Get a free estimate…" shows an internal label): the A/B variation name is
+    // the writers' own bookkeeping ("Variation 1", "Organic winner — auto", "ChatGPT … — auto"), so it no longer leads the preview; the
+    // preview is the ad's primary text, and a search by the variation name still finds it (searchAlso, never shown). A creative with
+    // no headline is still titled by its variation name, so none goes untitled.
+    // Its MAKER is the person who made its campaign (ad_campaigns.created_by, read through `parent.maker` below) when the creative was
+    // written with the campaign (generated_from is null); a generated creative names no person it did not come from.
     map: (r) => ({ title: s(r.headline) ?? s(r.variation_name), artifactType: "ad_creative", artifact: "ad_creative", channels: ["paid_ads"], rawStatus: s(r.approval_status),
       status: (AD_CREATIVE_PENDING_APPROVAL_STATUSES as readonly unknown[]).includes(r.approval_status) ? "awaiting_approval" : approval(r.approval_status, "outcome_unknown"),
-      preview: clip([s(r.headline) ? s(r.variation_name) : null, s(r.primary_text) ?? (s(r.headline) ? null : s(r.variation_name))].filter(Boolean).join(" · ") || null), thumbnailUrl: s(r.media_asset_url),
+      preview: clip(s(r.primary_text) ?? (s(r.headline) ? null : s(r.variation_name))), searchAlso: s(r.variation_name), thumbnailUrl: s(r.media_asset_url),
       destinationUrls: s(r.destination_url) ? [r.destination_url] : [], format: s(r.call_to_action),
       origin: s(r.source_marketing_asset_id) ? { table: "marketing_assets", id: r.source_marketing_asset_id } : null, link: "/dashboard/marketing/studio?tab=ads" }) },
   { table: "lifetime_customer_touchpoints", family: "journey", owner: { column: "agent_id", kind: "agent" }, orderColumn: "created_at", contactColumn: "contact_id", artifacts: ["journey_touchpoint"],
@@ -1427,6 +1438,24 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
   // already sees names its maker in words, never an id. An unreadable seat read leaves the name null ("unknown") and is named.
   const creatorName = new Map<string, string>()
   const agentUser = new Map<string, string>()
+  // round QZ pass 7 (lane UC): a row that records no maker of its own takes its PARENT's maker where the source names one
+  // (`parent.maker` — an ad creative written inside its campaign was made by whoever made the campaign). One read per parent table,
+  // tenant-pinned; an unreadable one leaves the maker null ("unknown") and is named, never guessed.
+  const byParentTable = new Map<string, { src: CatalogSource; items: typeof base }>()
+  for (const b of base) {
+    const pm = b.src.parent?.maker
+    if (!pm || b.m.creatorUserId || b.m.creatorAgentId || (pm.unlessSet && s(b.r[pm.unlessSet])) || !s(b.r[b.src.parent!.fk])) continue
+    const g = byParentTable.get(b.src.parent!.table) ?? { src: b.src, items: [] }
+    g.items.push(b)
+    byParentTable.set(b.src.parent!.table, g)
+  }
+  for (const [table, g] of byParentTable) {
+    const p = g.src.parent!, col = p.maker!.column
+    const pr = await readIn(db, table, `id, ${col}`, B, "id", uniq(g.items.map((b) => s(b.r[p.fk]))))
+    if (pr.error) { unreadable.push({ table: `${table} (who made it)`, error: pr.error }); continue }
+    const makerOf = new Map(pr.rows.map((x) => [String(x.id), s(x[col])] as const))
+    for (const b of g.items) b.m.creatorUserId = makerOf.get(String(b.r[p.fk])) ?? null
+  }
   const makerAgents = uniq(base.map((b) => b.m.creatorAgentId))
   if (makerAgents.length) {
     const ag = await readIn(db, "agents", "id, user_id", B, "id", makerAgents)
@@ -1451,6 +1480,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
   }
 
   const rows: CatalogRow[] = []
+  const searchAlso = new Map<string, string>()
   for (const { src, r, m } of base) {
     const id = String(r.id)
     const key = `${src.table}:${id}`
@@ -1557,6 +1587,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       }
     }
     const delivery = toDeliveryChannels(m.channels)
+    if (m.searchAlso) searchAlso.set(key, m.searchAlso)
     const row: CatalogRow = {
       key, sourceType: src.table, sourceId: id, family: src.family, tenantId: B,
       creatorUserId: m.creatorUserId ?? null, creatorAgentId: m.creatorAgentId ?? null, teamId: m.teamId ?? null, visibility: m.visibility ?? (src.owner ? "owner" : src.ownerless ?? (src.parent ? "parent_owner" : src.derived ? "master" : null)),
@@ -1598,7 +1629,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
   // ── search + view filters (after the topic join, so a topic's title finds every artifact made from it) ──
   const needle = (filters.search ?? "").trim().toLowerCase()
   const out = rows.filter((x) =>
-    (!needle || [x.title, x.preview, x.artifactType, x.artifact.replace(/_/g, " "), ...x.topics.map((t) => t.title ?? "")].some((f) => (f ?? "").toLowerCase().includes(needle)))
+    (!needle || [x.title, x.preview, searchAlso.get(x.key), x.artifactType, x.artifact.replace(/_/g, " "), ...x.topics.map((t) => t.title ?? "")].some((f) => (f ?? "").toLowerCase().includes(needle)))
     && (!filters.status || x.status === filters.status)
     && (!filters.channel || x.channels.includes(filters.channel as CatalogChannel) || x.channelVariants.includes(filters.channel))
     && (!filters.artifact || x.artifact === filters.artifact)
@@ -1661,7 +1692,11 @@ function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row): { actions
     case "newsletter_campaigns": case "direct_mail_campaigns": case "blog_posts": case "podcast_episodes":
       if (row.status === "awaiting_approval" || (row.sourceType === "direct_mail_campaigns" && row.status === "draft")) {
         if (approver) { add("approve", "Approve", "approve_queue"); add("reject", "Reject", "reject_queue") }
-        else blocked.push({ kind: "approve", reason: "approval sits with a broker or admin (the Command Center door)" })
+        // round QZ pass 7 (lane UC): it said "approval sits with a broker or admin", beside the studio's "waiting for your approval" —
+        // but the approval door (app/api/approvals/approve/route.ts → cascadeApprove → assertOverseesAgentWork) admits the piece's own
+        // agent and a team lead or admin over them. Only THIS panel's door (approveAgentAction, AGENT_ACTION_APPROVER_USER_TYPES) is
+        // a broker's or admin's, so that is what the line says.
+        else blocked.push({ kind: "approve", reason: "approving from this panel is for a broker or admin — the piece's own agent, or a team lead or admin over that agent, decides it in Approvals" })
       }
       if (row.sourceType === "blog_posts" && row.status === "ready") add("publish", "Publish", "publish_blog")
       if (row.sourceType === "podcast_episodes" && row.status === "ready") add("publish", "Publish", "publish_podcast")

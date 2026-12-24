@@ -36,7 +36,9 @@ const BOOK_PURPOSES = [["guide", "Guide"], ["local_market_booklet", "Local-marke
 // the shareable one — and each says exactly what it carries.
 const DECK_COPIES = [
   ["agent_meeting", "Meeting copy — private, includes the net sheet and value range", "Shown in the listing meeting. Never sent."],
-  ["seller_distribution", "Shareable copy — no net sheet or value range", "Leaves out the net sheet and the value range. Sent once you approve it."],
+  // round QZ pass 7 (lane UC): "Sent once you approve it" said neither to whom nor that a send is a second step — the recipient line
+  // (shareableRecipientLine) now follows this note under the shareable choice
+  ["seller_distribution", "Shareable copy — no net sheet or value range", "Leaves out the net sheet and the value range."],
 ] as const
 type DeckCopy = (typeof DECK_COPIES)[number][0]
 const DECK_PURPOSES = [["buyer_consultation", "Buyer consultation"], ["buyer_education", "Buyer education"], ["seller_education", "Seller education"], ["local_market", "Local market"], ["recruiting", "Recruiting"]] as const
@@ -53,9 +55,25 @@ const STATE_LABEL: Record<string, string> = { draft: "Draft", render_failed: "Re
 function presentationBuilt(builtAt: string | null): string | null {
   return builtAt && /^\d{4}-\d{2}-\d{2}/.test(builtAt) ? `built ${new Date(`${builtAt.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : null
 }
-function presentationOptionLabel(p: { address: string; builtAt: string | null; slides: number }): string {
-  const street = (p.address ?? "").split(",")[0]?.trim() || p.address
-  return [street, presentationBuilt(p.builtAt), p.slides ? `${p.slides} slides` : "no deck"].filter(Boolean).join(" · ")
+/*  Round QZ pass 7 (lane UC — reviewer R1, 390: the select cut "120 Marsh Hawk Lane · built Nov 11, 2026", losing "· 6 slides"): the
+ *  build date is in the option only where it does its job — telling two decks of the SAME home apart. Given the list it is chosen
+ *  from (`all`), an option whose street no other deck shares reads "120 Marsh Hawk Lane · 6 slides"; the date is always written in
+ *  full under the select (presentationChosenLine). Without the list (a caller that cannot tell), the date stays. */
+const streetOf = (address: string): string => (address ?? "").split(",")[0]?.trim() || address
+function presentationOptionLabel(p: { address: string; builtAt: string | null; slides: number }, all?: ReadonlyArray<{ address: string }>): string {
+  const street = streetOf(p.address)
+  const twin = !all || all.filter((o) => streetOf(o.address).toLowerCase() === street.toLowerCase()).length > 1
+  return [street, twin ? presentationBuilt(p.builtAt) : null, p.slides ? `${p.slides} slides` : "no deck"].filter(Boolean).join(" · ")
+}
+/** PURE — who the shareable copy goes to (round QZ pass 7, lane UC — reviewer R1: "Sent once you approve it" did not say to whom, on
+ *  the one decision the screen asks for). The copy is addressed to the presentation's own contact — the seller on the record
+ *  (lib/documents/presentation-deck.ts writes the deck's contactId from listing_presentations.contact_id, and the shelf's "How it goes
+ *  out" offers that contact's channels, ARTIFACT_VARIANT_CHANNELS in lib/documents/artifact-producer.ts, each ready or with its reason)
+ *  — and it goes once you approve it AND send it from the shelf; nothing sends by itself. */
+function shareableRecipientLine(p: { contactId: string | null; contactName: string | null } | null): string {
+  if (!p) return "Once you approve it, you can send it from your shelf to the seller on the presentation you choose."
+  if (!p.contactId) return "This presentation has no seller on its record, so once approved it goes to no one until a seller is linked to it."
+  return `Once you approve it, you can send it from your shelf to ${p.contactName ? `${p.contactName}, the seller on this presentation` : "the seller on this presentation"} — by email, text, their portal or mail, whichever can reach them.`
 }
 /** PURE — the chosen presentation in full, under the select: the whole address, its slides and when it was built. */
 function presentationChosenLine(p: { address: string; builtAt: string | null; slides: number }): string {
@@ -75,8 +93,8 @@ function bookCreateBlocker(books: ReadonlyArray<unknown>, book: { ready: boolean
   if (!book) return "Choose a book first."
   return book.ready ? null : "Approve every chapter first."
 }
-/** @proofSeam test:wave159-fq2 drives these; their production caller is ArtifactPdfStudio below. */
-export const artifactPdfStudioProofSeam = { presentationOptionLabel, presentationChosenLine, emptyShelfLine, bookCreateBlocker }
+/** @proofSeam test:wave159-fq2 and test:wave159-uc drive these; their production caller is ArtifactPdfStudio below. */
+export const artifactPdfStudioProofSeam = { presentationOptionLabel, presentationChosenLine, emptyShelfLine, bookCreateBlocker, shareableRecipientLine, DECK_COPIES }
 
 export default function ArtifactPdfStudio() {
   const [data, setData] = useState<Studio | null>(null)
@@ -86,6 +104,9 @@ export default function ArtifactPdfStudio() {
   // book form nobody had asked for (reviewers S1, S2). Choosing brings the panel's top into view.
   const [kind, setKind] = useState<Kind | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
+  // round QZ pass 7 (lane UC — reviewer R1: at 390 the opened form starts ~800 px down the page): opening a choice from closed brings
+  // the panel's top into view AND moves focus to its heading, so a keyboard or screen-reader user lands on what opened
+  const headingRef = useRef<HTMLHeadingElement | null>(null)
   const [bookId, setBookId] = useState("")
   const [presentationId, setPresentationId] = useState("")
   const [bookSize, setBookSize] = useState("trade_6x9")
@@ -150,7 +171,7 @@ export default function ArtifactPdfStudio() {
           panel's first action, above the three choices (reviewer S2) */}
       <div ref={panelRef} className="scroll-mt-4 space-y-1">
         <div className="flex items-start justify-between gap-3">
-          <h2 className="min-w-0 text-lg font-semibold">Create → Book / Presentation</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="min-w-0 text-lg font-semibold focus:outline-none" data-create-heading>Create → Book / Presentation</h2>
           {kind ? <button type="button" className="min-h-touch shrink-0 rounded-md border px-3 text-sm hover:bg-muted" onClick={() => setKind(null)}>Close</button> : null}
         </div>
         <p className="max-w-3xl text-sm text-muted-foreground">Print-ready PDFs in your brand: a book from your approved chapters, or a slide deck from your stored presentation or your own outline. Figures, dates and names come only from your records — nothing is invented, and a photo without a recorded right to use it is left out.</p>
@@ -158,7 +179,7 @@ export default function ArtifactPdfStudio() {
 
       <div className="flex flex-wrap gap-2 text-sm" role="tablist" aria-label="What to create">
         {([["book", "Book"], ["listing_deck", "Listing / CMA presentation"], ["education_deck", "Educational or consultation deck"]] as const).map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={kind === k} className={`min-h-touch rounded-md border px-3 py-1.5 ${kind === k ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} onClick={() => { setKind(k); requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "start" })) }}>{label}</button>
+          <button key={k} role="tab" aria-selected={kind === k} className={`min-h-touch rounded-md border px-3 py-1.5 ${kind === k ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} onClick={() => { const opening = kind === null; setKind(k); requestAnimationFrame(() => { panelRef.current?.scrollIntoView({ block: "start" }); if (opening) headingRef.current?.focus({ preventScroll: true }) }) }}>{label}</button>
         ))}
       </div>
 
@@ -220,7 +241,7 @@ export default function ArtifactPdfStudio() {
           <label className="space-y-1 text-sm">Stored presentation
             <select className={input} value={presentationId} onChange={(e) => setPresentationId(e.target.value)}>
               <option value="">Choose a presentation…</option>
-              {(data?.presentations ?? []).map((p) => <option key={p.id} value={p.id} disabled={p.slides === 0}>{presentationOptionLabel(p)}</option>)}
+              {(data?.presentations ?? []).map((p) => <option key={p.id} value={p.id} disabled={p.slides === 0}>{presentationOptionLabel(p, data?.presentations ?? [])}</option>)}
             </select>
             {(() => { const chosen = (data?.presentations ?? []).find((p) => p.id === presentationId); return chosen ? <span className="block text-xs text-muted-foreground" data-presentation-chosen>{presentationChosenLine(chosen)}</span> : null })()}
           </label>
@@ -235,7 +256,7 @@ export default function ArtifactPdfStudio() {
               {DECK_COPIES.map(([v, label, note]) => (
                 <label key={v} className={`flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm transition-colors ${deckAudience === v ? "border-primary bg-primary/5" : "hover:bg-muted/50"}`}>
                   <input type="radio" name="deck-audience" className="mt-1 accent-primary" value={v} checked={deckAudience === v} onChange={() => setDeckAudience(v)} />
-                  <span><span className="font-medium">{label}</span><span className="block text-xs text-muted-foreground">{note}</span></span>
+                  <span><span className="font-medium">{label}</span><span className="block text-xs text-muted-foreground">{note}{v === "seller_distribution" ? <> {shareableRecipientLine((data?.presentations ?? []).find((p) => p.id === presentationId) ?? null)}</> : null}</span></span>
                 </label>
               ))}
             </div>
