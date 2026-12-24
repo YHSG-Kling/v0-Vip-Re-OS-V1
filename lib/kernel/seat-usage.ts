@@ -813,6 +813,51 @@ export async function resolveSeatLedger(svc: Svc, brokerageId: string, opts?: { 
   }
 }
 
+// ─── ACCOUNT SETUP GAPS (wave 159 round QZ, lane UF) ─────────────────────────────────────────────────────────────────────
+//
+// WHO CANNOT OPEN THEIR WORKSPACE YET — a person whose role needs a domain record that does not exist: an agent, ISA or team lead
+// with no `agents` row, a transaction coordinator with no `transaction_coordinators` row (the coordinator profile).
+// MOVED HERE (CLAUDE.md §1.1) from app/dashboard/admin/users/page.tsx, where it was the page's own inline read (REQUIRES_AGENTS_ROW,
+// REQUIRES_TC_ROW, isDomainRecordMissing) — so User Management flagged "Lena Brandt can't open the coordinator workspace yet"
+// while Settings → Business administration showed her a plain green "Active". Both now read THIS, and say it in these words.
+// Fails closed: a refused read is { ok: false } and the caller says the check could not run — never "everyone is set up".
+
+export type AccountSetupGap = "agent_record" | "coordinator_profile"
+const NEEDS_AGENT_RECORD: ReadonlySet<string> = new Set(["agent", "isa", "team_lead"])
+const NEEDS_COORDINATOR_PROFILE: ReadonlySet<string> = new Set(["tc"])
+/** The coordinator roster's own page — where an admin creates the coordinator profile a TC needs. */
+export const COORDINATOR_SETUP_HREF = "/dashboard/settings/team/tc"
+/** What the gap stops, after the person's name: "<name> can't open the coordinator workspace yet — …". */
+export const ACCOUNT_SETUP_GAP_WORDS: Readonly<Record<AccountSetupGap, string>> = {
+  coordinator_profile: "can't open the coordinator workspace yet — the coordinator profile is missing",
+  agent_record: "can't own contacts, deals or commissions until an agent record exists",
+}
+
+/** Each person (primary user_type) whose role needs a record this tenant does not hold for them. Tenant-pinned on both reads. */
+export async function readAccountSetupGaps(
+  svc: Svc,
+  brokerageId: string,
+  people: ReadonlyArray<{ id: string; userType: string | null }>,
+): Promise<{ ok: true; gaps: Map<string, AccountSetupGap> } | { ok: false; error: string }> {
+  const gaps = new Map<string, AccountSetupGap>()
+  const ids = [...new Set(people.map((p) => p.id).filter(Boolean))]
+  if (!brokerageId || ids.length === 0) return { ok: true, gaps }
+  const [agentRes, tcRes] = await Promise.all([
+    svc.from("agents").select("user_id").in("user_id", ids).eq("brokerage_id", brokerageId),
+    svc.from("transaction_coordinators").select("user_id").in("user_id", ids).eq("brokerage_id", brokerageId),
+  ])
+  const refused = (agentRes as { error: { message?: string } | null }).error ?? (tcRes as { error: { message?: string } | null }).error
+  if (refused) return { ok: false, error: `the account setup check could not be read (${refused.message ?? "refused"})` }
+  const agentUserIds = new Set(((agentRes.data ?? []) as Array<{ user_id: string | null }>).map((r) => r.user_id))
+  const tcUserIds = new Set(((tcRes.data ?? []) as Array<{ user_id: string | null }>).map((r) => r.user_id))
+  for (const p of people) {
+    const role = p.userType ?? ""
+    if (NEEDS_AGENT_RECORD.has(role) && !agentUserIds.has(p.id)) gaps.set(p.id, "agent_record")
+    else if (NEEDS_COORDINATOR_PROFILE.has(role) && !tcUserIds.has(p.id)) gaps.set(p.id, "coordinator_profile")
+  }
+  return { ok: true, gaps }
+}
+
 // ─── THE SEAT PURCHASE PREVIEW (wave 159 round QZ, lane QC1 — gate QZ07: "seat availability, purchase, proration and payer
 // before any charge") ────────────────────────────────────────────────────────────────────────────────────────────────────
 //

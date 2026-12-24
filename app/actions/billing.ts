@@ -631,9 +631,9 @@ export async function cancelSubscription(subscriptionId: string) {
 
 import { TENANT_COMMERCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { createServiceClient } from "@/lib/supabase/service"
-import { seatGate, resolveSeatUsage, resolveCatalogSeatLimits, resolveTenantSeatTerms, setLicensedProducerExemption, resolveSeatLedger, previewSeatPackageChange, isNotCountedRow, type SeatLedger, type SeatPackageChangePreview } from "@/lib/kernel/seat-usage"
+import { seatGate, resolveSeatUsage, resolveCatalogSeatLimits, resolveTenantSeatTerms, setLicensedProducerExemption, resolveSeatLedger, previewSeatPackageChange, isNotCountedRow, readAccountSetupGaps, ACCOUNT_SETUP_GAP_WORDS, COORDINATOR_SETUP_HREF, type SeatLedger, type SeatPackageChangePreview } from "@/lib/kernel/seat-usage"
 import { isCanonicalTier, TIER_ORDER, TIER_LABELS, LICENSED_SEAT_ROLES, effectiveSeatLimit, parseSeatOverride, type SeatDecision, type SeatPath } from "@/lib/kernel/tier-role-matrix"
-import { seatPackageSellable, monthlyPriceOnRecord } from "@/lib/billing/plan-catalog"
+import { seatPackageSellable, monthlyPriceOnRecord, isCustomPricedTier } from "@/lib/billing/plan-catalog"
 import { stripeSwapPrice, stripeSetSeatPackages, stripeKeyMode } from "@/lib/billing/stripe-subscription-ops"
 import { syncBrokeragePlanTier } from "@/lib/billing/sync-plan-tier"
 
@@ -827,7 +827,9 @@ async function loadSeatPurchase(svc: any, brokerageId: string, qty: number, pror
   if (bErr || !brokerage) return fail(`Your plan could not be read${bErr ? ` (${bErr.message})` : ""} — nothing was priced.`)
   const tier = (brokerage as { plan_tier?: string | null }).plan_tier ?? null
   if (!isCanonicalTier(tier)) return fail("Your plan is not a canonical tier — contact support to buy seats.")
-  if (tier === "multi_location") return fail("Seats on the Multi-Location plan are priced for you — contact us to add more.")
+  // The custom-priced rule (lib/billing/plan-catalog.ts isCustomPricedTier — a null seat band; today Multi-Location), the SAME
+  // predicate getBillingAdminAction's seatsCustomPriced reads, so Business administration states the rule this door refuses by.
+  if (isCustomPricedTier(tier)) return fail(`Seats on the ${TIER_LABELS[tier]} plan are priced for you — contact us to add more.`)
   const meta = (brokerage as { billing_metadata?: unknown }).billing_metadata
   const capCents = parseSeatSpendCap(meta)
   const catalog = await resolveCatalogSeatLimits(svc)
@@ -1074,6 +1076,11 @@ export interface SeatLedgerView {
   /** Office and team names by id (so no screen prints an id). */
   officeNames: Record<string, string>
   teamNames: Record<string, string>
+  /** WAVE 159 round QZ (lane UF): who cannot open their workspace yet, by userId — the ONE setup check User Management reads
+   *  (lib/kernel/seat-usage.ts readAccountSetupGaps), in its words, with the step that closes it. */
+  setupGaps?: Record<string, { sentence: string; action: { label: string; href: string } }>
+  /** Set when that check could not run: no person is marked set up or not (fail closed). */
+  setupCheckError?: string | null
 }
 
 export async function getSeatLedgerAction(): Promise<SeatLedgerView> {
@@ -1100,13 +1107,31 @@ export async function getSeatLedgerAction(): Promise<SeatLedgerView> {
   if (oErr || tErr) return { ...none, error: `Office and team names could not be read (${(oErr ?? tErr)?.message}).` }
   const officeNames = Object.fromEntries(((offices ?? []) as Array<{ id: string; name: string | null }>).map((o) => [o.id, o.name || "Unnamed office"]))
   const teamNames = Object.fromEntries(((teams ?? []) as Array<{ id: string; name: string | null }>).map((t) => [t.id, t.name || "Unnamed team"]))
-  if (h.scope.aggregate) return { ok: true, scope: "tenant", ledger, officeNames, teamNames }
+  // The setup check, over the rows this viewer may see (removed people are not asked about).
+  const setupFor = async (rows: SeatLedger["rows"]): Promise<Pick<SeatLedgerView, "setupGaps" | "setupCheckError">> => {
+    const named = rows.filter((r) => r.state !== "removed")
+    const read = await readAccountSetupGaps(svc, brokerageId, named.map((r) => ({ id: r.userId, userType: r.primaryRole })))
+    if (!read.ok) return { setupGaps: {}, setupCheckError: read.error }
+    const setupGaps: NonNullable<SeatLedgerView["setupGaps"]> = {}
+    for (const r of named) {
+      const gap = read.gaps.get(r.userId)
+      if (!gap) continue
+      setupGaps[r.userId] = {
+        sentence: `${r.name} ${ACCOUNT_SETUP_GAP_WORDS[gap]}.`,
+        action: gap === "coordinator_profile"
+          ? { label: "Set up coordinator profile", href: COORDINATOR_SETUP_HREF }
+          : { label: "Create agent record in User Management", href: "/dashboard/admin/users" },
+      }
+    }
+    return { setupGaps, setupCheckError: null }
+  }
+  if (h.scope.aggregate) return { ok: true, scope: "tenant", ledger, officeNames, teamNames, ...(await setupFor(ledger.rows)) }
   const locs = new Set(h.scope.locationIds), tms = new Set(h.scope.teamIds)
   const rows = ledger.rows.filter((r) => (r.locationId && locs.has(r.locationId)) || (r.teamId && tms.has(r.teamId)) || r.userId === user.id)
   const revenue = rows.filter((r) => r.seatClass === "revenue")
   const invited = revenue.filter((r) => r.state === "invited" || r.state === "invite_expired").length
   return {
-    ok: true, scope: "scoped", officeNames, teamNames,
+    ok: true, scope: "scoped", officeNames, teamNames, ...(await setupFor(rows)),
     ledger: { ...ledger, rows, revenueSeats: revenue.length, revenueActive: revenue.length - invited, revenueInvited: invited,
       sponsoredSeats: revenue.filter((r) => r.payer === "sponsored").length, accountHolderSeats: revenue.filter((r) => r.payer === "account_holder").length,
       staffSeats: rows.filter((r) => r.seatClass === "staff").length, partners: rows.filter((r) => r.seatClass === "partner").length,
@@ -1136,6 +1161,9 @@ export interface BillingAdminView {
   packageSize: number | null
   packagePriceCents: number | null
   packagesOnSale: boolean
+  /** WAVE 159 round QZ (lane UF): the plan's seats are quoted by a person (isCustomPricedTier — the rule the purchase door,
+   *  loadSeatPurchase, refuses by): no seat package is sold on it, so the seat-spend cap governs nothing here. */
+  seatsCustomPriced?: boolean
   seatLimit: number | null
   seatsInUse: number | null
   capCents: number | null
@@ -1187,6 +1215,7 @@ export async function getBillingAdminAction(): Promise<BillingAdminView> {
     monthlyPriceCents,
     seatPackages: terms.terms.seatPackages ?? 0, extraSeats: terms.terms.extraSeats ?? 0,
     packageSize: facts?.size ?? null, packagePriceCents: facts?.priceCents ?? null, packagesOnSale: seatPackageSellable(facts ?? null),
+    seatsCustomPriced: isCustomPricedTier(tier),
     seatLimit: isCanonicalTier(tier) ? effectiveSeatLimit(tier, parseSeatOverride(meta), catalog.limits, terms.terms).limit : null,
     seatsInUse: usage.ok ? usage.seatCount : null, capCents: parseSeatSpendCap(meta),
     canSetCap: BILLING_ADMIN_ROLES.has(String(auth.userType ?? "").toLowerCase()),

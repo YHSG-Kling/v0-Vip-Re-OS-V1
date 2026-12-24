@@ -277,9 +277,13 @@ async function main() {
   const RUN_TOGETHER = /\{fullName\(u\)\}\s+can&apos;t|\[missingHelpers\.length - 1\]\}`\s*:\s*missingHelpers\[0\]\}\s+so\b/
   check("D1 POSITIVE CONTROL the finder flags the base JSX (\"{fullName(u)} can&apos;t …\" and \"…missingHelpers[0]} so\")",
     RUN_TOGETHER.test("{fullName(u)} can&apos;t open the coordinator workspace yet") && RUN_TOGETHER.test("`${missingHelpers[missingHelpers.length - 1]}` : missingHelpers[0]} so"))
+  // Wave 159 round QZ (lane UF): the words after the name moved to lib/kernel/seat-usage.ts ACCOUNT_SETUP_GAP_WORDS (Business
+  // administration says the same blocker in the same words); the name and those words are still ONE template string.
+  const gapWords = code("lib/kernel/seat-usage.ts")
   check("D1 NEGATIVE the coordinator-gap banner, the agent-gap banner and the empty tenant's invite line are each one template string",
-    !RUN_TOGETHER.test(usersPage) && /`\$\{fullName\(u\)\} can't open the coordinator workspace yet/.test(usersPage) && /\} so approvals and closings don't all wait on you\./.test(usersPage)
-      && /`\$\{agentGaps\.map\(\(u\) => fullName\(u\)\)\.join\(", "\)\} can't own contacts/.test(usersPage))
+    !RUN_TOGETHER.test(usersPage) && /`\$\{fullName\(u\)\} \$\{ACCOUNT_SETUP_GAP_WORDS\.coordinator_profile\}\.`/.test(usersPage) && /\} so approvals and closings don't all wait on you\./.test(usersPage)
+      && /`\$\{agentGaps\.map\(\(u\) => fullName\(u\)\)\.join\(", "\)\} \$\{ACCOUNT_SETUP_GAP_WORDS\.agent_record\}\./.test(usersPage)
+      && /coordinator_profile: "can't open the coordinator workspace yet — the coordinator profile is missing"/.test(gapWords) && /agent_record: "can't own contacts, deals or commissions until an agent record exists"/.test(gapWords))
 
   // ═══ E. ASSIGNMENT RULES ═════════════════════════════════════════════════════════════════════════════════════════════
   section("E · Assignment rules: the step list is derived; the preview names the agent, read-only, with no code token")

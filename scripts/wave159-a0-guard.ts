@@ -1717,7 +1717,9 @@ async function main() {
       "app/dashboard/settings/team/tc/tc-actions.ts",     // … and its add / deactivate / assign actions
       "lib/kernel/users.ts",                              // seat provisioning writes the coordinator row beside the users row
       "lib/kernel/tenant-creation-rollback.ts",           // the tenant rollback deletes it
-      "app/dashboard/admin/users/page.tsx",               // the admin user list shows who holds a coordinator row
+      "lib/kernel/seat-usage.ts",                         // the account-setup check (readAccountSetupGaps): who holds a coordinator
+                                                          // row — read by the admin user list AND Business administration (moved
+                                                          // from app/dashboard/admin/users/page.tsx, wave 159 round QZ lane UF)
       "app/dashboard/transactions/[id]/page.tsx",         // the deal page's "Assign TC" picker lists the roster …
       "app/actions/multi-persona.ts",                     // … its writer, and the coordinator dashboard's own row
       "app/dashboard/coordinator/page.tsx",               // the coordinator's dashboard finds its own row

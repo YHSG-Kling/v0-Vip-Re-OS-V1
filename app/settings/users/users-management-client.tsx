@@ -26,7 +26,7 @@ import {
 } from "@/components/ui/select"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Search, Pencil, Loader2 } from "lucide-react"
+import { Search, Pencil, Loader2, AlertTriangle } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { pluralize } from "@/lib/utils"
 
@@ -204,6 +204,25 @@ export function UsersManagementClient({ ledger, notCountedIds, currentUserId, ti
       {r.deactivatedProducerStillSeated && <p className="text-xs text-vip-caution">Agent record switched off — still billed until access is removed.</p>}
     </>
   )
+  // WHO CANNOT OPEN THEIR WORKSPACE YET (wave 159 round QZ, lane UF — the review: User Management flags Lena Brandt "Setup
+  // incomplete — the coordinator profile is missing" while this list showed her a plain green "Active"). The flag, its sentence and
+  // the step that closes it come from the seat ledger door, which reads the ONE setup check User Management reads
+  // (lib/kernel/seat-usage.ts readAccountSetupGaps). Nothing here decides who is set up.
+  const setupGap = (r: LedgerRow) => ledger.setupGaps?.[r.userId] ?? null
+  const setupChip = (r: LedgerRow) => setupGap(r) ? (
+    <span className="inline-flex items-center gap-1 rounded border border-vip-caution/40 bg-vip-caution/10 px-2 py-0.5 text-xs font-medium text-vip-ink" data-setup-incomplete="">
+      <AlertTriangle className="h-3 w-3 text-vip-caution" aria-hidden="true" />Setup incomplete
+    </span>
+  ) : null
+  const setupLine = (r: LedgerRow) => {
+    const g = setupGap(r)
+    return g ? (
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <p className="text-xs text-vip-ink">{g.sentence}</p>
+        <a href={g.action.href} className="inline-flex min-h-touch items-center text-xs font-medium text-vip-blue underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue lg:min-h-0">{g.action.label}</a>
+      </div>
+    ) : null
+  }
   const rolesText = (r: LedgerRow) => (r.roles.length ? r.roles.map(userTypeLabel).join(", ") : "No role")
   const actions = (r: LedgerRow) => canActOn(r) ? (
     // One line at lg (wave 159 round QZ, lane TD): at 1280 the two buttons stacked and nearly doubled every row's height.
@@ -239,6 +258,9 @@ export function UsersManagementClient({ ledger, notCountedIds, currentUserId, ti
         </p>
       )}
       {notice && <p role="status" className="rounded-md bg-vip-success/10 px-3 py-2 text-sm text-vip-success">{notice}</p>}
+      {ledger.setupCheckError && (
+        <p role="status" className="text-xs text-vip-caution">We couldn&apos;t check whether every account is fully set up, so no account is marked complete or incomplete. Reload to try again.</p>
+      )}
 
       <div className="relative max-w-sm">
         <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -260,13 +282,17 @@ export function UsersManagementClient({ ledger, notCountedIds, currentUserId, ti
                     <p className="break-all text-xs text-muted-foreground">{r.email ?? "No email on file"}</p>
                     {place && <p className="text-xs text-muted-foreground">{place}</p>}
                     <p className="text-sm text-vip-ink">{rolesText(r)}{r.seatClass === "revenue" && r.roles.length > 1 ? <span className="text-xs text-muted-foreground"> · {r.roles.length} roles, still one seat</span> : null}</p>
-                    <div className="flex flex-wrap items-center gap-2">{stateChip(r)}<span className="text-xs text-muted-foreground">{seatCopy(r, payerName, notCounted.has(r.userId))}</span></div>
+                    <div className="flex flex-wrap items-center gap-2">{stateChip(r)}{setupChip(r)}<span className="text-xs text-muted-foreground">{seatCopy(r, payerName, notCounted.has(r.userId))}</span></div>
+                    {setupLine(r)}
                     {warnings(r)}
                     {actions(r)}
                   </li>
                 )
               })}
             </ul>
+            {/* The table's text cells wrap (wave 159 round QZ, lane UF): TableCell is whitespace-nowrap by default, so at 1280 the
+                unwrapped email, place and seat line made the table 1083px in a 958px card and pushed "Actions" and every
+                "Remove access" past the viewport. Only the actions cell stays on one line (lane TD). */}
             <div className="hidden lg:block">
               <Table>
                 <TableHeader>
@@ -282,16 +308,16 @@ export function UsersManagementClient({ ledger, notCountedIds, currentUserId, ti
                     const place = placeOf(r)
                     return (
                       <TableRow key={r.userId}>
-                        <TableCell className="max-w-[22rem] align-top">
+                        <TableCell className="max-w-[22rem] whitespace-normal align-top">
                           <p className="break-words font-medium text-vip-ink">{r.name}{r.userId === currentUserId ? <span className="ml-2 rounded border border-vip-sand px-1.5 text-xs text-muted-foreground">You</span> : null}</p>
                           <p className="break-all text-xs text-muted-foreground">{r.email ?? "No email on file"}{place ? ` · ${place}` : ""}</p>
                         </TableCell>
-                        <TableCell className="align-top text-sm text-vip-ink">
+                        <TableCell className="whitespace-normal align-top text-sm text-vip-ink">
                           {rolesText(r)}
                           {r.seatClass === "revenue" && r.roles.length > 1 && <p className="text-xs text-muted-foreground">{r.roles.length} roles · still one seat</p>}
                         </TableCell>
-                        <TableCell className="align-top">
-                          <div className="space-y-1">{stateChip(r)}<p className="text-xs text-muted-foreground">{seatCopy(r, payerName, notCounted.has(r.userId))}</p>{warnings(r)}</div>
+                        <TableCell className="whitespace-normal align-top">
+                          <div className="space-y-1"><div className="flex flex-wrap items-center gap-1.5">{stateChip(r)}{setupChip(r)}</div><p className="text-xs text-muted-foreground">{seatCopy(r, payerName, notCounted.has(r.userId))}</p>{setupLine(r)}{warnings(r)}</div>
                         </TableCell>
                         <TableCell className="w-px whitespace-nowrap align-top text-right">{actions(r)}</TableCell>
                       </TableRow>
@@ -438,6 +464,18 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
   const planTitle = scoped ? `${payerName}'s plan` : "Subscription and seats"
   const invoicesTitle = scoped ? `${payerName}'s invoices` : "Invoices"
   const structureTitle = officeReach ? "Offices, teams and routing" : "Teams and desks"
+  // THE ONE SEAT-PURCHASE RULE (wave 159 round QZ, lane UF — the review: "9 · no seat cap on this plan", "live seat purchases are
+  // refused until one is set" and "Seat packages for this plan are not on sale yet — contact us to add seats" read as three
+  // contradicting rules). The card now states the rule the purchase door (app/actions/billing.ts loadSeatPurchase) applies, once:
+  //   · a custom-priced plan (billing.seatsCustomPriced — the door's own isCustomPricedTier) sells no seat package at all, so no
+  //     purchase sentence about packages or the spend cap is shown — the cap is read only by a seat-package purchase;
+  //   · a plan whose package is not on sale says so, and that the cap is needed once it is;
+  //   · a plan that sells packages shows the purchase panel, and the cap line says what the cap is for.
+  const customPriced = billing.ok && billing.seatsCustomPriced === true
+  const packagesSell = billing.ok && !customPriced && billing.packagesOnSale && !!billing.packageSize && billing.packagePriceCents !== null
+  const purchaseRule = !billing.ok || packagesSell ? null
+    : customPriced ? `Seats on this plan are priced for you, so there are no seat packages to buy here${billing.seatLimit === null ? "" : " — contact us to add more"}.`
+    : "Seat packages for this plan are not on sale yet — contact us to add seats; once they are, a live purchase needs the seat-spend cap set first."
   const run = (fn: () => Promise<{ ok?: boolean; success?: boolean; error?: string }>, done: string) => start(async () => {
     const r = await fn()
     const ok = r.ok === true || r.success === true
@@ -498,11 +536,13 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
           <Stat label={scoped ? "Revenue seats here" : "Revenue seats"} value={!scoped && limit !== null ? `${L.revenueSeats} of ${limit}` : String(L.revenueSeats)} tone={over ? "caution" : undefined}
             note={scoped
               ? `${L.revenueActive} active · ${L.revenueInvited} invited. ${planSeatsInUse !== null ? `${payerName}'s plan has ${planSeatsInUse} in use in all.` : "Each person counts once."}`
-              : `${L.revenueActive} active · ${L.revenueInvited} invited and holding a seat. Each person counts once.`} />
+              : `${L.revenueActive} active · ${L.revenueInvited} invited and holding a seat. Each person counts once, however many roles they hold.`} />
           <Stat label="Sponsored seats" value={String(L.sponsoredSeats)} note={`Paid by ${payerName} for its agents · ${L.accountHolderSeats} account holder seat${L.accountHolderSeats === 1 ? "" : "s"}.`} />
           <Stat label="Staff" value={String(L.staffSeats)} note="Admins, coordinators, compliance and ISA staff are never billed." />
           <Stat label="Partners and clients" value={String(summary.partners + summary.clients)} note={`${pluralize(summary.partners, "partner")} (vendors) and ${pluralize(summary.clients, "client")} with portal access. Neither uses a seat.`} />
-          <Stat label="Not counted" value={String(summary.notCounted)} className="col-span-2 lg:col-span-1" note={`Access removed, inactive, or invitation revoked. ${L.extraAssignmentsAbsorbed} extra role${L.extraAssignmentsAbsorbed === 1 ? "" : "s"} on seated people added no charge.`} />
+          {/* "0 extra roles on seated people added no charge" (lane UF — the review: hard to parse, and not about this tile): that a
+              person with several roles is still one seat is said on the Revenue seats tile, where it belongs. */}
+          <Stat label="Not counted" value={String(summary.notCounted)} className="col-span-2 lg:col-span-1" note="Access removed, inactive, or invitation revoked." />
         </div>
       ) : null}
 
@@ -556,21 +596,22 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
           <p className="rounded-md border border-vip-sand bg-white p-4 text-sm text-muted-foreground">{billing.error ?? "Billing is managed by this account's owner or billing admin."}</p>
         ) : (
           <div className="space-y-4 rounded-lg border border-vip-sand bg-white p-4">
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
+            {/* Four columns only from xl (lane UF): at 768 four columns broke each value into 1–2-word lines. */}
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm xl:grid-cols-4">
               <div><dt className="text-xs text-muted-foreground">Plan</dt><dd className="font-medium text-vip-ink">{billing.tierLabel ?? "Not set"}{billing.status ? ` · ${billing.status === "trialing" ? "trial" : billing.status === "past_due" ? "payment past due" : billing.status}` : ""}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Renews</dt><dd className="font-medium text-vip-ink">{billing.cancelAt ? `Ends ${dateLabel(billing.cancelAt)}` : dateLabel(billing.renewsOn)}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Paid by</dt><dd className="font-medium text-vip-ink">{payerName} (sponsor of record)</dd></div>
               <div><dt className="text-xs text-muted-foreground">Card payments</dt><dd className="font-medium text-vip-ink">{billing.mode === "sandbox" ? "Test mode" : billing.mode === "live" ? "Live" : "Not set up yet"}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Revenue seats in use</dt><dd className="font-medium text-vip-ink">{billing.seatsInUse ?? "—"}{billing.seatLimit !== null ? ` of ${billing.seatLimit}` : ` · ${NO_SEAT_CAP_WORDS}`}</dd></div>
-              <div><dt className="text-xs text-muted-foreground">Seat packages</dt><dd className="font-medium text-vip-ink">{billing.seatPackages}{billing.packageSize ? ` × ${billing.packageSize} seats` : ""}{billing.packagePriceCents !== null ? ` · ${usdLabel(billing.packagePriceCents)} a month each` : ""}</dd></div>
-              <div className="col-span-2"><dt className="text-xs text-muted-foreground">Monthly seat-spend cap</dt><dd className="font-medium text-vip-ink">{billing.capCents === null ? "None recorded — live seat purchases are refused until one is set" : usdLabel(billing.capCents)}</dd></div>
+              {(!customPriced || billing.seatPackages > 0) && <div><dt className="text-xs text-muted-foreground">Seat packages</dt><dd className="font-medium text-vip-ink">{billing.seatPackages}{billing.packageSize ? ` × ${billing.packageSize} seats` : ""}{billing.packagePriceCents !== null ? ` · ${usdLabel(billing.packagePriceCents)} a month each` : ""}</dd></div>}
+              {!customPriced && <div className="col-span-2"><dt className="text-xs text-muted-foreground">Monthly seat-spend cap</dt><dd className="font-medium text-vip-ink">{billing.capCents === null ? "None recorded — a live seat purchase needs one first" : `${usdLabel(billing.capCents)} a month`}</dd></div>}
             </dl>
-            {billing.canSetCap && <SpendCapForm current={billing.capCents} pending={pending} run={run} />}
-            {billing.packagesOnSale && billing.packageSize && billing.packagePriceCents !== null ? (
+            {billing.canSetCap && !customPriced && <SpendCapForm current={billing.capCents} pending={pending} run={run} />}
+            {packagesSell && billing.packageSize && billing.packagePriceCents !== null ? (
               <SeatPurchasePanel currentPackages={billing.seatPackages} packageSize={billing.packageSize} priceCents={billing.packagePriceCents} onDone={() => router.refresh()} />
-            ) : (
-              <p className="text-xs text-muted-foreground">Seat packages for this plan are not on sale yet — contact us to add seats.</p>
-            )}
+            ) : purchaseRule ? (
+              <p className="text-sm text-muted-foreground" data-testid="seat-purchase-rule">{purchaseRule}</p>
+            ) : null}
             <div>
               <h3 className="text-sm font-semibold text-vip-ink">Seat purchase receipts</h3>
               {billing.receipts.length === 0 ? <p className="text-xs text-muted-foreground">No seat purchases yet.</p> : (
@@ -635,7 +676,8 @@ function SpendCapForm({ current, pending, run }: { current: number | null; pendi
     <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); const v = dollars.trim(); run(() => setSeatSpendCapAction(v === "" ? null : Math.round(Number(v) * 100)), v === "" ? "The seat-spend cap was cleared." : `The seat-spend cap is now $${v} a month.`) }}>
       <div>
         <Label htmlFor="seat-cap" className="text-xs">Monthly seat-spend cap (dollars)</Label>
-        <Input id="seat-cap" inputMode="numeric" className="h-8 w-36" value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="Set a cap, e.g. 500" />
+        {/* w-56 (lane UF): at w-36 the box cut its own placeholder to "Set a cap, e.g. 50" at every width. */}
+        <Input id="seat-cap" inputMode="numeric" className="h-8 w-56" value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="Set a cap, e.g. 500" />
       </div>
       <Button type="submit" size="sm" variant="outline" disabled={pending}>Save cap</Button>
     </form>

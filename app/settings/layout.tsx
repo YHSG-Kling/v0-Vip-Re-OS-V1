@@ -69,7 +69,10 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
   return (
     // Wave 142 (lane 142H): a column below md — the sidebar renders as a horizontal section strip there
     // (a 256px fixed rail on a 390px phone left the settings themselves ~130px wide).
-    <div className="flex flex-col md:flex-row h-screen bg-gray-50">
+    // Wave 159 round QZ (lane UF): below lg now, not md — at 768 the 256px rail left every settings page ~480px, which broke
+    // Business administration's facts into 1–2-word lines. The strip and the rail switch at the SAME breakpoint
+    // (app/components/settings/SettingsSidebar.tsx), so every width has exactly one of them.
+    <div className="flex flex-col lg:flex-row h-screen bg-gray-50">
       <SettingsSidebar />
       <div className="flex-1 overflow-auto">
         <div className="border-b border-gray-200 bg-white sticky top-0 z-10">

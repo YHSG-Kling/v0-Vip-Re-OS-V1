@@ -272,7 +272,9 @@ export function DealMobilityCard({ choices }: { choices: MobilityChoices }) {
             <p className="text-sm text-muted-foreground" data-testid="mobility-no-open-deals">None of your agents has an open deal right now, so there is no deal to open a case for.</p>
           ) : (
             <>
-              <div className="grid gap-3 sm:grid-cols-3">
+              {/* One picker per row below lg (wave 159 round QZ, lane UF): at 768 three side by side cut "Choose an agent…" to
+                  "Choose an ag…", and the wrapped "Brokerage they are joining" label pushed its picker out of line. */}
+              <div className="grid gap-3 lg:grid-cols-3 lg:items-end">
                 <div className="space-y-1">
                   <Label htmlFor="mob-agent">Departing agent</Label>
                   <select id="mob-agent" value={agentId} onChange={(e) => pickAgent(e.target.value)} className="min-h-touch w-full rounded-md border border-input bg-background px-3 text-sm">
