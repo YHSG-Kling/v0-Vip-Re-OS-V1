@@ -264,7 +264,11 @@ export async function listDealMobilityCasesAction(): Promise<{ ok: true; cases: 
   return { ok: true, cases: readable.map((c) => { const side = c.source_brokerage_id === caller.brokerageId ? "former" as const : "new" as const; return { id: c.id, status: c.status, decision: c.decision, side, sourceTransactionId: side === "former" ? c.source_transaction_id : null, targetTransactionId: side === "new" ? c.target_transaction_id : null, reasons: c.reasons ?? [] } }) }
 }
 
-export type { DealMobilityChoice }
+// A LOCAL `export type { X }` of an imported binding is NOT erased by Next's server-action compiler: it lists X as an action
+// export, the page's action manifest then imports a value that does not exist, and /settings/users failed to compile (dev log
+// "Export DealMobilityChoice doesn't exist in target module", pass-6 capture). The `from` form below is erased. Rule and check:
+// scripts/use-server-export-guard.ts (check 1b).
+export type { DealMobilityChoice } from "@/lib/kernel/brokerage-transfer"
 
 /** WHAT A CASE CAN BE OPENED ON (wave 159 round QZ, lane TD): the departing agents with open deals, each deal by address and client,
  *  and the brokerages that invited each agent — the pickers that replaced the card's typed "Deal ID" and "new brokerage's account
