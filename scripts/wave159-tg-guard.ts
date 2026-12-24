@@ -507,6 +507,26 @@ async function main() {
     check("POSITIVE CONTROL — the duplicate-button finder sees the grid in a specimen", /Title & escrow portal/i.test("Title & escrow portal") && /Closing schedule/.test("Closing schedule"))
   }
 
+  section("E · the vendor's Jobs badge counts the vendor's OWN jobs (integrator, from this lane's cross-lane note)")
+  {
+    // vendor_jobs' only policy (vendor_jobs_tenant) admits the whole brokerage and rows with no brokerage, so a bare
+    // `.from("vendor_jobs").eq("status","pending")` counted every vendor's jobs on one vendor's badge. Read on tokens (strings
+    // kept) of comment-stripped source, so the tombstone describing the old query cannot count as the query.
+    const tok = stripComments(raw("app/api/dashboard/badge-counts/route.ts"))
+    const vendorBranch = tok.slice(tok.indexOf('userType === "vendor"'), tok.indexOf('userType === "vendor"') + 200)
+    const helperAt = tok.indexOf("vendorOwnAwaitingReply = async")
+    const helper = helperAt >= 0 ? tok.slice(helperAt, tok.indexOf("\n    }\n", helperAt)) : ""
+    const bare = '.from("vendor_jobs").select("id").eq("status", "pending")'
+    check("POSITIVE CONTROL — the unfiltered-count finder flags a vendor_jobs count with no vendor filter",
+      /from\("vendor_jobs"\)/.test(bare) && !/vendor_id/.test(bare))
+    check("E1 NEGATIVE (red at base) — the vendor branch no longer counts vendor_jobs with no vendor filter",
+      tok.includes('userType === "vendor"') && !/from\("vendor_jobs"\)/.test(vendorBranch), vendorBranch.slice(0, 160))
+    check("E2 NEGATIVE (red at base) — it counts the vendor's own vendor_bookings (vendor_id from the one vendor grant, the brokerage, status booked)",
+      /selectVendorGrant/.test(helper) && /from\("vendor_bookings"\)/.test(helper) && /\.eq\("vendor_id", vendorId\)/.test(helper) &&
+      /\.eq\("brokerage_id", brokerageId\)/.test(helper) && /\.eq\("status", "booked"\)/.test(helper) && /if \(!vendorId\) return \{ count: 0 \}/.test(helper),
+      helper.slice(0, 200))
+  }
+
   console.log(`\n─────────────────────────────────────────────`)
   console.log(`${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_TG_PASS" : "WAVE159_TG_FAIL")

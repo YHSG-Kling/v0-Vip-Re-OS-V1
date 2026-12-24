@@ -246,6 +246,26 @@ export async function GET() {
       return r.ok ? { count: r.items.length } : { count: 0, error: { message: r.error } }
     }
 
+    // THE VENDOR'S OWN JOBS (wave 159 round QZ, integrator, from lane TG's cross-lane note). The Jobs badge counted every
+    // `vendor_jobs` row with status 'pending' and no vendor filter; vendor_jobs' only policy admits the whole brokerage
+    // (and rows with no brokerage), so a photographer's badge counted the lender's and the title company's jobs. The badge
+    // sits on /vendor/jobs, whose list is the vendor's own `vendor_bookings`, so it counts the same rows the page lists: this
+    // vendor's bookings still awaiting its reply ('booked'), resolved through the one vendor grant the brief and the
+    // dashboard read (lib/auth/role-grants.ts selectVendorGrant). No grant, or a refused read, counts nothing.
+    const vendorOwnAwaitingReply = async (): Promise<{ count: number | null; error?: { message: string } | null }> => {
+      const { readRoleGrants, selectVendorGrant } = await import("@/lib/auth/role-grants")
+      const grants = await readRoleGrants(supabase, user.id)
+      if (!grants.ok) return { count: 0, error: { message: grants.error } }
+      const vendorId = (selectVendorGrant(grants.grants).grant?.vendor_id as string | null | undefined) ?? null
+      if (!vendorId) return { count: 0 }
+      return supabase
+        .from("vendor_bookings")
+        .select("id", { count: "exact", head: true })
+        .eq("vendor_id", vendorId)
+        .eq("brokerage_id", brokerageId)
+        .eq("status", "booked")
+    }
+
     // Run all count queries in parallel
     const [
       notificationsResult,
@@ -298,13 +318,8 @@ export async function GET() {
             .in("status", [...TRANSACTION_STATUSES_OPEN])
         : Promise.resolve({ count: 0 }),
 
-      // Vendor pending jobs (vendor role only)
-      userType === "vendor"
-        ? supabase
-            .from("vendor_jobs")
-            .select("id", { count: "exact", head: true })
-            .eq("status", "pending")
-        : Promise.resolve({ count: 0 }),
+      // Vendor jobs awaiting this vendor's reply (vendor role only) — its own bookings, never the brokerage's.
+      userType === "vendor" ? vendorOwnAwaitingReply() : Promise.resolve({ count: 0 }),
 
       // Lenders are vendors — a lender's pipeline counts under the vendor branch.
       Promise.resolve({ count: 0 }),
