@@ -17,7 +17,7 @@ import { PropertyPaymentCard } from "@/app/components/listing-landing/PropertyPa
 import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
 import { buildRealEstateListingJsonLd, buildBreadcrumbJsonLd, serializeJsonLd } from "@/lib/geo/video-landing"
 import { siteUrl } from "@/lib/platform/site-url"
-import { loadProductBrand, readableTextOn, safeBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
+import { listingPhotoUrl, loadProductBrand, readableTextOn, safeBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
 import { HomeCover, TenantMarkBadge } from "@/app/components/portal/HomeCover"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -259,12 +259,14 @@ export default async function PublicListingPage({ params, searchParams }: Listin
       // listings.agent_id is an AGENTS id (m348); agents.id and users.id are DISJOINT (CLAUDE.md §3). This
       // matched `agents.user_id = listing.agent_id`, which never matches, so the listing agent's card never
       // rendered for anyone. Cross via agents.user_id, never by reusing one id as the other.
-      const { data: agentRow } = await service
+      const { data: agentRow, error: agentErr } = await service
         .from("agents")
-        .select("user_id, profile_image_url")
+        .select("user_id, profile_image_url, phone_office, phone_mobile")
         .eq("id", listing.agent_id)
         .eq("brokerage_id", listing.brokerage_id)
         .maybeSingle()
+      // A refused read is said, not swallowed (CLAUDE.md §3): the card then shows no agent rather than a wrong one.
+      if (agentErr) console.warn("[listing] the listing agent was not read — no agent card:", agentErr.message)
       if (!agentRow?.user_id) return agentRow ? { agentRow, userRow: null } : null
       const { data: userRow } = await service
         .from("users")
@@ -275,7 +277,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
     })(),
 
     listing.brokerage_id
-      ? service.from("brokerages").select("name, logo_url, primary_color").eq("id", listing.brokerage_id).maybeSingle()
+      ? service.from("brokerages").select("name, logo_url, primary_color, phone").eq("id", listing.brokerage_id).maybeSingle()
       : Promise.resolve({ data: null }),
   ])
 
@@ -295,12 +297,23 @@ export default async function PublicListingPage({ params, searchParams }: Listin
 
   const agentName: string | null =
     [agentInfo?.userRow?.first_name, agentInfo?.userRow?.last_name].filter(Boolean).join(" ") || null
-  const agentPhone: string | null = (agentInfo?.userRow as any)?.phone ?? null
+  // THE AGENT'S OWN NUMBER, in the brand cascade's order (lib/branding/resolve-brand-context.ts `phone`, lane SH — SH13):
+  // agents.phone_office, agents.phone_mobile, then users.phone — the same order the agent's public page reads
+  // (app/p/[agentSlug]/page.tsx phoneDisplay). This card read users.phone alone, so an agent with only an office or mobile line
+  // showed an email and no phone here while their own page offered "Call" (wave 159 round QZ, lane TE). A blank is not a number.
+  const agentPhone: string | null = [
+    (agentInfo?.agentRow as { phone_office?: string | null } | null)?.phone_office,
+    (agentInfo?.agentRow as { phone_mobile?: string | null } | null)?.phone_mobile,
+    (agentInfo?.userRow as { phone?: string | null } | null)?.phone,
+  ].map((p) => (p ?? "").trim()).find((p) => p.length > 0) ?? null
   const agentEmail: string | null = agentInfo?.userRow?.email ?? null
   const agentPhoto: string | null =
     agentInfo?.agentRow?.profile_image_url ?? null
 
+  if ((brokerageResult as { error?: { message?: string } | null })?.error) console.warn("[listing] the brokerage was not read — no name, mark or office line:", (brokerageResult as { error?: { message?: string } }).error?.message)
   const brokerageName: string | null = (brokerageResult as any)?.data?.name ?? null
+  // With no number of the agent's own, the card offers the OFFICE's line — labelled as the office's, never passed off as theirs.
+  const officePhone: string | null = agentPhone ? null : (((brokerageResult as any)?.data?.phone ?? "") as string).trim() || null
   // The tenant's mark and color for a home with no photo yet (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
   const brokerageRow = (brokerageResult as { data?: { logo_url?: string | null; primary_color?: string | null } | null })?.data ?? null
   const mark = tenantMarkFrom(brokerageName ? { displayName: brokerageName, visual: { logoUrl: brokerageRow?.logo_url ?? null, primaryColor: brokerageRow?.primary_color ?? null } } : null)
@@ -601,22 +614,32 @@ export default async function PublicListingPage({ params, searchParams }: Listin
           {similarListings.length > 0 && (
             <section data-similar-listings="">
               <h2 className="text-lg font-semibold text-gray-900 mb-3">Similar Listings Nearby</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {similarListings.map((similar) => (
-                  <Link key={similar.id} href={`/listings/${similar.id}`} className="block rounded-lg border border-gray-200 overflow-hidden hover:shadow-md transition-shadow">
-                    {similar.photo_url ? (
-                      <div className="relative aspect-[4/3] bg-gray-100">
-                        <Image src={similar.photo_url} alt={similar.address ?? "Listing"} fill className="object-cover" sizes="(min-width: 640px) 200px, 100vw" />
+              {/* TWO across at most (wave 159 round QZ, lane TE): three across the main column made a ~230 px card at 1440, where
+                  the cover's "PHOTOS COMING SOON" met its brand line and the street broke over three lines ("157 / Tidewater /
+                  Drive"). Two across keeps each card ≥ ~300 px from sm up; the cover itself now lays out in flow (HomeCover.tsx). */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {similarListings.map((similar) => {
+                  const photo = listingPhotoUrl(similar.photo_url)
+                  return (
+                    <Link key={similar.id} href={`/listings/${similar.id}`} className="block rounded-lg border border-gray-200 overflow-hidden hover:shadow-md transition-shadow" data-home-card="">
+                      {photo ? (
+                        <div className="relative aspect-[4/3] bg-gray-100">
+                          <Image src={photo} alt={similar.address ?? "Listing"} fill className="object-cover" sizes="(min-width: 640px) 360px, 100vw" />
+                        </div>
+                      ) : (
+                        <HomeCover title={similar.address ?? "Home for sale"} subtitle={[similar.city, similar.state].filter(Boolean).join(", ") || null} brand={mark} note="Photos coming soon" className="aspect-[4/3]" />
+                      )}
+                      <div className="p-3">
+                        <p className="font-semibold text-gray-900">{similar.list_price ? `$${Number(similar.list_price).toLocaleString()}` : "Price on Request"}</p>
+                        {/* The street once: under a photo the body names the home; the titled cover already prints it. */}
+                        {photo && similar.address ? <p className="text-sm text-gray-500">{similar.address}</p> : null}
+                        {similar.bedrooms != null || similar.bathrooms != null ? (
+                          <p className="text-sm text-gray-500">{[similar.bedrooms != null ? `${similar.bedrooms} bd` : "", similar.bathrooms != null ? `${similar.bathrooms} ba` : ""].filter(Boolean).join(" · ")}</p>
+                        ) : null}
                       </div>
-                    ) : (
-                      <HomeCover title={similar.address ?? "Home for sale"} subtitle={[similar.city, similar.state].filter(Boolean).join(", ") || null} brand={mark} note="Photos coming soon" className="aspect-[4/3]" />
-                    )}
-                    <div className="p-3">
-                      <p className="font-semibold text-gray-900">{similar.list_price ? `$${Number(similar.list_price).toLocaleString()}` : "Price on Request"}</p>
-                      <p className="text-sm text-gray-500 truncate">{similar.address}</p>
-                    </div>
-                  </Link>
-                ))}
+                    </Link>
+                  )
+                })}
               </div>
             </section>
           )}
@@ -629,10 +652,11 @@ export default async function PublicListingPage({ params, searchParams }: Listin
 
         {/* RIGHT — Agent card + Schedule CTA */}
         <div className="space-y-6">
-          {/* Agent card */}
-          <Card className="border border-gray-200 overflow-hidden">
+          {/* Agent card. The Card's own py-6 sat on top of the content's p-5 (and a trailing mb-4), so the card was ~45 px of
+              padding above its two lines and ~60 px below them (wave 159 round QZ, lane TE): the content's padding is the card's. */}
+          <Card className="gap-0 border border-gray-200 py-0 overflow-hidden" data-listing-agent-card="">
             <CardContent className="p-5">
-              <div className="flex items-center gap-4 mb-4">
+              <div className="flex items-center gap-4">
                 {agentPhoto ? (
                   <div className="relative h-16 w-16 rounded-full overflow-hidden shrink-0 border-2 border-blue-100">
                     <Image
@@ -660,30 +684,44 @@ export default async function PublicListingPage({ params, searchParams }: Listin
                 </div>
               </div>
 
-              {agentPhone && (
-                <a
-                  href={`tel:${agentPhone}`}
-                  className="flex items-center gap-2 text-sm text-gray-700 hover:text-blue-600 mb-2 group"
-                >
-                  <Phone className="h-4 w-4 text-gray-400 group-hover:text-blue-500" />
-                  {agentPhone}
-                </a>
-              )}
-              {agentEmail && (
-                <a
-                  href={`mailto:${agentEmail}`}
-                  className="flex items-center gap-2 text-sm text-gray-700 hover:text-blue-600 mb-4 group truncate"
-                >
-                  <Mail className="h-4 w-4 text-gray-400 group-hover:text-blue-500 shrink-0" />
-                  <span className="truncate">{agentEmail}</span>
-                </a>
+              {(agentPhone || officePhone || agentEmail) && (
+                <div className="mt-4 space-y-2">
+                  {agentPhone && (
+                    <a
+                      href={`tel:${agentPhone}`}
+                      className="flex items-center gap-2 text-sm text-gray-700 hover:text-blue-600 group"
+                    >
+                      <Phone className="h-4 w-4 text-gray-400 group-hover:text-blue-500 shrink-0" aria-hidden="true" />
+                      {agentPhone}
+                    </a>
+                  )}
+                  {officePhone && (
+                    <a
+                      href={`tel:${officePhone}`}
+                      className="flex items-center gap-2 text-sm text-gray-700 hover:text-blue-600 group"
+                      data-listing-office-phone=""
+                    >
+                      <Phone className="h-4 w-4 text-gray-400 group-hover:text-blue-500 shrink-0" aria-hidden="true" />
+                      <span>{officePhone} <span className="text-gray-500">· {brokerageName ? `${brokerageName} office` : "Office"}</span></span>
+                    </a>
+                  )}
+                  {agentEmail && (
+                    <a
+                      href={`mailto:${agentEmail}`}
+                      className="flex min-w-0 items-center gap-2 text-sm text-gray-700 hover:text-blue-600 group"
+                    >
+                      <Mail className="h-4 w-4 text-gray-400 group-hover:text-blue-500 shrink-0" aria-hidden="true" />
+                      <span className="break-all">{agentEmail}</span>
+                    </a>
+                  )}
+                </div>
               )}
             </CardContent>
           </Card>
 
           {/* THE contact card: request a showing OR ask a question — one form at a time, one consent block (wave 159 round
               QZ, lane SE). Each request keeps its own door and its own consent wording (showing_request / listing_inquiry). */}
-          <Card className="border border-blue-200 bg-blue-50 overflow-hidden scroll-mt-20" id="schedule">
+          <Card className="gap-0 border border-blue-200 bg-blue-50 py-0 overflow-hidden scroll-mt-20" id="schedule">
             <CardContent className="p-5">
               <ListingContactCard listingId={listingId} sessionToken={sessionToken} agentName={agentName} />
             </CardContent>

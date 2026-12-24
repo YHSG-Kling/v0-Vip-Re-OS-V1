@@ -287,6 +287,14 @@ function safeLogoUrl(url: unknown): string | null {
   return /^https:\/\/\S+$/i.test(s) || /^\/(?!\/)\S*$/.test(s) ? s : null
 }
 
+/** A listing photo a card may draw: a non-empty URL that is not the stock "/placeholder…" art — else null, and the card draws the
+ *  TITLED cover (app/components/portal/HomeCover.tsx) instead. ONE rule (wave 159 round QZ, lane TE) for the cover and for the
+ *  card body beside it: the body repeats the address only under a PHOTO, because the titled cover already prints it. */
+export function listingPhotoUrl(url: unknown): string | null {
+  const s = typeof url === "string" ? url.trim() : ""
+  return s && !s.startsWith("/placeholder") ? s : null
+}
+
 /** A brand color the page may paint: #rgb or #rrggbb, else the neutral navy. */
 export function safeBrandColor(color: unknown): string {
   const s = typeof color === "string" ? color.trim() : ""

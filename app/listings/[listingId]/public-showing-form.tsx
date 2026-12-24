@@ -148,6 +148,9 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
     )
   }
 
+  // ONE way to say which fields are needed (wave 159 round QZ, lane TE): this form and the question form beside it mark the
+  // OPTIONAL fields — "Phone (optional)", "Notes (optional)", as every public form here does — and the browser requires the rest.
+  // The representation question alone carried a "*" while the required name, email and date carried nothing.
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
@@ -193,7 +196,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
 
       <div>
         <Label htmlFor="showing-phone" className="text-xs text-blue-800">
-          Phone
+          Phone (optional)
         </Label>
         <Input
           id="showing-phone"
@@ -232,7 +235,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
 
       <fieldset className="space-y-1.5 border-t border-blue-100 pt-2">
         <legend className="text-xs font-medium text-blue-900">
-          Are you currently working with another real estate agent? *
+          Are you currently working with another real estate agent?
         </legend>
         {[
           { value: "unrepresented",     label: "No, I'm not working with an agent" },
@@ -246,6 +249,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
               value={opt.value}
               checked={representation === opt.value}
               onChange={() => setRepresentation(opt.value as RepresentationStatus)}
+              required
               className="h-3.5 w-3.5"
             />
             <span>{opt.label}</span>

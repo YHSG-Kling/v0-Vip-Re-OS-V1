@@ -47,11 +47,15 @@ export function SituationFields({ value, onChange, idPrefix = "situation", askAg
   askAgent?: boolean
   compact?: boolean
 }) {
-  const text = compact ? "text-[11px]" : "text-xs"
-  const select = "mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+  // COMPACT = inside a form whose own labels are `<Label className="text-xs">` (the agent page's "Full Name", "Email", "Message
+  // (optional)"): these questions wear THE SAME label — 12 px, medium, the foreground color — not a smaller grey one (wave 159
+  // round QZ, lane TE: "I'm looking to (optional)" and "When (optional)" read as fine print beside the fields above them).
+  const text = compact ? "text-xs font-medium" : "text-xs"
+  const labelColor = compact ? "text-foreground" : "text-muted-foreground"
+  const select = `mt-1 w-full rounded-md border border-border bg-background px-2 ${compact ? "h-9 font-normal" : "py-1.5"} text-sm text-foreground`
   return (
-    <div className={`grid gap-2 ${compact ? "" : "sm:grid-cols-2"} ${text}`}>
-      <label htmlFor={`${idPrefix}-intent`} className="text-muted-foreground">
+    <div className={`grid ${compact ? "gap-3" : "gap-2 sm:grid-cols-2"} ${text}`} data-situation-fields={compact ? "compact" : "full"}>
+      <label htmlFor={`${idPrefix}-intent`} className={labelColor}>
         I&apos;m looking to (optional)
         <select id={`${idPrefix}-intent`} className={select} value={value.intent} onChange={(e) => onChange({ ...value, intent: e.target.value as SituationIntent | "" })}>
           <option value="">Choose…</option>
@@ -60,7 +64,7 @@ export function SituationFields({ value, onChange, idPrefix = "situation", askAg
           <option value="both">Buy and sell</option>
         </select>
       </label>
-      <label htmlFor={`${idPrefix}-timeline`} className="text-muted-foreground">
+      <label htmlFor={`${idPrefix}-timeline`} className={labelColor}>
         When (optional)
         <select id={`${idPrefix}-timeline`} className={select} value={value.timeline} onChange={(e) => onChange({ ...value, timeline: e.target.value })}>
           <option value="">Choose…</option>
@@ -68,7 +72,7 @@ export function SituationFields({ value, onChange, idPrefix = "situation", askAg
         </select>
       </label>
       {askAgent && (
-        <label htmlFor={`${idPrefix}-agent`} className="text-muted-foreground">
+        <label htmlFor={`${idPrefix}-agent`} className={labelColor}>
           Already working with an agent? (optional)
           <select id={`${idPrefix}-agent`} className={select} value={value.workingWithAgent} onChange={(e) => onChange({ ...value, workingWithAgent: e.target.value as SituationValue["workingWithAgent"] })}>
             <option value="">Choose…</option>
