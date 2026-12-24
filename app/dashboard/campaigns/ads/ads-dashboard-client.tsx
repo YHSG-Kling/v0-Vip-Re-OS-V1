@@ -75,7 +75,7 @@ import {
   launchAdCampaign,
   updateCampaignStatus,
 } from "@/lib/ads/ad-creator"
-import { adCallToActionLabel, adCampaignAccountNotice, adObjectiveLabel, type TargetingConfig } from "@/lib/ads/ad-creator-types"
+import { adCallToActionLabel, adCampaignAccountNotice, adCampaignFilterKey, adCampaignStatusTabs, adObjectiveLabel, adSpendLabel, type TargetingConfig } from "@/lib/ads/ad-creator-types"
 import {
   createAudience,
   approveAudience,
@@ -507,8 +507,11 @@ export function AdsDashboardClient({
   const accountConnected = anyAdAccountConnected(adConnections)
 
   // Filter campaigns
+  // The tab a campaign is counted under is the badge its card shows (adCampaignFilterKey, lib/ads/ad-creator-types.ts), so the
+  // filter, the tab counts and the cards agree (wave 159 round QZ, lane TF).
+  const filterKeyOf = (c: AdCampaign) => adCampaignFilterKey({ status: c.status, platform: c.platform, accountTruth: campaignAccountTruth[c.id] })
   const filteredCampaigns = campaigns.filter((c) => {
-    if (statusFilter !== "all" && c.status !== statusFilter) return false
+    if (statusFilter !== "all" && filterKeyOf(c) !== statusFilter) return false
     if (platformFilter && c.platform !== platformFilter) return false
     if (searchQuery && !c.campaign_name.toLowerCase().includes(searchQuery.toLowerCase())) return false
     return true
@@ -885,16 +888,12 @@ export function AdsDashboardClient({
     setIsPredicting(false)
   }
 
-  // Status counts
-  const statusCounts = {
-    all: campaigns.length,
-    draft: campaigns.filter((c) => c.status === "draft").length,
-    approved: campaigns.filter((c) => c.status === "approved").length,
-    // ad_campaigns_status_check stores a running campaign as 'live'; 'active' is never written, so the old
-    // "Active" tab counted 0 and filtered every campaign out.
-    live: campaigns.filter((c) => c.status === "live").length,
-    paused: campaigns.filter((c) => c.status === "paused").length,
-  }
+  // Status tabs — one per badge a card can show, each campaign counted once, so they always sum to All (an Ended campaign had
+  // no tab, and "Live" counted campaigns whose cards said "Account disconnected"). Empty tabs are left out. Wave 159 QZ, lane TF.
+  const statusTabs = adCampaignStatusTabs(
+    campaigns.map((c) => ({ status: c.status, platform: c.platform, accountTruth: campaignAccountTruth[c.id] })),
+    statusFilter,
+  )
 
   return (
     <TooltipProvider>
@@ -1002,12 +1001,11 @@ export function AdsDashboardClient({
 
             {/* Status Tabs */}
             <Tabs value={statusFilter} onValueChange={setStatusFilter}>
-              <TabsList className="flex h-auto w-full flex-wrap justify-start sm:w-auto">
-                <TabsTrigger value="all">All ({statusCounts.all})</TabsTrigger>
-                <TabsTrigger value="draft">Draft ({statusCounts.draft})</TabsTrigger>
-                <TabsTrigger value="approved">Approved ({statusCounts.approved})</TabsTrigger>
-                <TabsTrigger value="live">Live ({statusCounts.live})</TabsTrigger>
-                <TabsTrigger value="paused">Paused ({statusCounts.paused})</TabsTrigger>
+              {/* An even grid on a phone (two per row) instead of a wrapping strip that left one tab alone on a second row. */}
+              <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:flex sm:w-auto sm:flex-wrap sm:justify-start">
+                {statusTabs.map((t) => (
+                  <TabsTrigger key={t.key} value={t.key} className="whitespace-normal">{t.label} ({t.count})</TabsTrigger>
+                ))}
               </TabsList>
 
               <TabsContent value={statusFilter} className="mt-4 space-y-4">
@@ -1050,7 +1048,8 @@ export function AdsDashboardClient({
                       <Card
                         key={campaign.id}
                         ref={isHighlighted ? (el) => el?.scrollIntoView({ behavior: "smooth", block: "center" }) : undefined}
-                        className={isHighlighted ? "ring-2 ring-emerald-500 shadow-lg" : undefined}
+                        // gap-3 (lane TF): the Card's default gap-6 plus the header padding left a blank band under every title.
+                        className={isHighlighted ? "gap-3 ring-2 ring-emerald-500 shadow-lg" : "gap-3"}
                       >
                         <CardHeader className="pb-2">
                           {/* Wave 159 round QZ (lane SF): below 640px the header STACKS — title, then badges, then a
@@ -1103,7 +1102,7 @@ export function AdsDashboardClient({
                                     variant="default"
                                     onClick={() => handleApproveCampaign(campaign.id)}
                                     disabled={isLoading || !hasApprovedCreatives}
-                                    title={!hasApprovedCreatives ? "Approve at least one creative first" : ""}
+                                    aria-describedby={!hasApprovedCreatives ? `approve-why-${campaign.id}` : undefined}
                                   >
                                     <Check className="h-4 w-4 mr-1" />
                                     Approve
@@ -1147,12 +1146,21 @@ export function AdsDashboardClient({
                               )}
                             </div>
                           </div>
+                          {/* Why Approve is off, in words on the screen (it was a hover-only title): a campaign is approved only once
+                              one of its variations is (wave 159 round QZ, lane TF). */}
+                          {campaign.status === "draft" && !hasApprovedCreatives && (
+                            <p id={`approve-why-${campaign.id}`} className="mt-2 text-xs text-muted-foreground" data-approve-reason>
+                              {campaign.ad_creative_variations?.length
+                                ? "Approve is off until one of the variations below is approved (✓)."
+                                : "Approve is off until the campaign has ad variations and one of them is approved."}
+                            </p>
+                          )}
                         </CardHeader>
                         <CardContent>
                           {/* Performance Summary */}
                           {perf.length > 0 && (
                             <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                              <span>${campaignSpend.toLocaleString()} spent</span>
+                              <span>{adSpendLabel(campaignSpend)} spent</span>
                               <span>{campaignImpressions.toLocaleString()} impressions</span>
                               <span>{campaignClicks.toLocaleString()} clicks</span>
                               <span>{campaignCtr.toFixed(2)}% CTR</span>
@@ -1163,13 +1171,15 @@ export function AdsDashboardClient({
                           {campaign.ad_creative_variations && campaign.ad_creative_variations.length > 0 ? (
                             <div className="space-y-3">
                               <h4 className="text-sm font-medium text-muted-foreground">Creative Variations (A/B/C)</h4>
-                              <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+                              {/* The variations fill the card's width (auto-fit), so two of them do not leave its right third empty at
+                                  1440 (wave 159 round QZ, lane TF); one per row below about 600 px. */}
+                              <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))]">
                                 {campaign.ad_creative_variations.map((creative) => {
                                   const creativeStatusConfig =
                                     STATUS_CONFIG[creative.approval_status] || STATUS_CONFIG.draft
 
                                   return (
-                                    <Card key={creative.id} className="bg-muted/30">
+                                    <Card key={creative.id} className="gap-0 bg-muted/30 py-0">
                                       <CardContent className="p-3">
                                         <div className="flex items-start justify-between mb-2">
                                           <span className="text-sm font-medium line-clamp-1">
@@ -1185,7 +1195,8 @@ export function AdsDashboardClient({
                                           <p className="text-sm font-medium mb-1">{creative.headline}</p>
                                         )}
                                         {creative.primary_text && (
-                                          <p className="text-xs text-muted-foreground line-clamp-2 mb-2">
+                                          // The whole ad copy — the owner reads what is (or will be) running; it was cut at two lines.
+                                          <p className="text-xs text-muted-foreground mb-2 whitespace-pre-line">
                                             {creative.primary_text}
                                           </p>
                                         )}

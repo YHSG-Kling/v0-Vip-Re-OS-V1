@@ -23,6 +23,8 @@
 // which never matches — every row rendered "Unknown" with a blank email. Names
 // are resolved through agents.user_id → users here instead.
 
+import { pluralize } from "@/lib/utils"
+
 /** An onboarding is stalled after this many days with no completed step. */
 export const STALL_AFTER_DAYS = 7
 
@@ -39,6 +41,10 @@ export interface OnboardingRosterRow {
   currentDay: number
   certsEarned: number
   lastActivityAt: string | null
+  /** agent_onboarding.start_date — when the onboarding began (null when not recorded). */
+  startedAt: string | null
+  /** agent_onboarding.certified_at — when it was finished (null until then). */
+  finishedAt: string | null
   daysSinceLastActivity: number | null
   isStalled: boolean
   daysSinceStart: number
@@ -83,16 +89,63 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * PURE — the stall rule, exported so a guard can pin it without a database.
  * Only an in-progress onboarding can stall: a completed one is done and a paused
  * one was paused deliberately.
+ *
+ * IDLE IS MEASURED FROM THE LAST SIGN OF LIFE (wave 159 round QZ, lane TF): the newest completed step, or — before any step —
+ * the day the onboarding started. An agent on day 1 with no step yet read "stalled, no step completed yet" and was counted
+ * stalled; they had simply not started. With no step AND no start date on record there is nothing to measure from, so the
+ * agent still reads stalled (a person looks) — never "fine" by default.
  */
 export function isOnboardingStalled(
   status: string,
   lastActivityAt: string | null,
   now: Date,
   stallAfterDays: number = STALL_AFTER_DAYS,
+  startedAt: string | null = null,
 ): boolean {
   if (status !== "in_progress") return false
-  if (!lastActivityAt) return true
-  return new Date(lastActivityAt).getTime() < now.getTime() - stallAfterDays * DAY_MS
+  const anchor = lastActivityAt ?? startedAt
+  if (!anchor) return true
+  const t = new Date(anchor).getTime()
+  if (Number.isNaN(t)) return true
+  return t < now.getTime() - stallAfterDays * DAY_MS
+}
+
+const shortDate = (iso: string | null | undefined): string | null => {
+  if (!iso) return null
+  const d = new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso)
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+}
+
+/** PURE — one roster row in words (wave 159 round QZ, lane TF): progress, and the dates that say where the agent stands — when
+ *  they started, when they finished, or how long since their last step. A day-1 agent reads "just started", not "stalled". */
+export function onboardingRowDetail(row: Pick<OnboardingRosterRow, "status" | "percentComplete" | "currentDay" | "isStalled" | "daysSinceLastActivity" | "lastActivityAt" | "startedAt" | "finishedAt">): string {
+  const started = shortDate(row.startedAt)
+  if (row.status === "completed") {
+    const finished = shortDate(row.finishedAt)
+    return [`${row.percentComplete}% complete`, finished ? `finished ${finished}` : "finished", started ? `started ${started}` : null].filter(Boolean).join(" · ")
+  }
+  const head = `${row.percentComplete}% complete · day ${row.currentDay}`
+  if (row.status === "paused") return `${head} · paused${started ? ` · started ${started}` : ""}`
+  if (row.isStalled) {
+    return row.daysSinceLastActivity !== null
+      ? `${head} · stalled, no step in ${pluralize(row.daysSinceLastActivity, "day")}`
+      : `${head} · stalled, no step since starting${started ? ` ${started}` : ""}`
+  }
+  if (!row.lastActivityAt) return `${head} · just started${started ? ` ${started}` : ""}`
+  return `${head} · last step ${shortDate(row.lastActivityAt) ?? "recently"}`
+}
+
+/** PURE — the roster's one-line summary. The parts are disjoint and add up to the whole: finished + in progress (+ paused, when
+ *  any) = agents. It read "7 agents onboarding · 7 complete", which counted finished agents as still onboarding. */
+export function onboardingRosterSummary(r: Pick<OnboardingRoster, "totalAgents" | "completedCount" | "inProgressCount" | "stalledCount">): string {
+  const paused = Math.max(0, r.totalAgents - r.completedCount - r.inProgressCount)
+  const parts = [
+    pluralize(r.totalAgents, "agent"),
+    `${r.completedCount} finished`,
+    `${r.inProgressCount} in progress${r.stalledCount > 0 ? ` (${r.stalledCount} stalled)` : ""}`,
+  ]
+  if (paused > 0) parts.push(`${paused} paused`)
+  return parts.join(" · ")
 }
 
 /** Accepts either the RLS-scoped server client or the service client. */
@@ -191,10 +244,12 @@ export async function loadOnboardingRoster(
       currentDay: o.current_day ?? 1,
       certsEarned: certCounts.get(o.agent_id) ?? 0,
       lastActivityAt,
+      startedAt: o.start_date ?? null,
+      finishedAt: o.certified_at ?? null,
       daysSinceLastActivity: lastActivityAt
         ? Math.floor((now.getTime() - new Date(lastActivityAt).getTime()) / DAY_MS)
         : null,
-      isStalled: isOnboardingStalled(o.status, lastActivityAt, now),
+      isStalled: isOnboardingStalled(o.status, lastActivityAt, now, STALL_AFTER_DAYS, o.start_date ?? null),
       daysSinceStart: Math.ceil((now.getTime() - startDate.getTime()) / DAY_MS),
       assistantQuestionsAsked: questionCounts.get(o.agent_id) ?? 0,
     }

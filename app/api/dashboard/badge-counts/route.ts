@@ -120,7 +120,7 @@ export async function GET() {
         active_deals: 0,
         vendor_pending_jobs: 0,
         lender_pipeline_count: 0,
-        title_open_orders: 0,
+        title_files_need_action: 0,
         nav_scope: await withPlatform(null),
         tenant_name: null,
         tenant_logo_url: null,
@@ -246,6 +246,26 @@ export async function GET() {
       return r.ok ? { count: r.items.length } : { count: 0, error: { message: r.error } }
     }
 
+    // THE VENDOR'S OWN JOBS (wave 159 round QZ, integrator, from lane TG's cross-lane note). The Jobs badge counted every
+    // `vendor_jobs` row with status 'pending' and no vendor filter; vendor_jobs' only policy admits the whole brokerage
+    // (and rows with no brokerage), so a photographer's badge counted the lender's and the title company's jobs. The badge
+    // sits on /vendor/jobs, whose list is the vendor's own `vendor_bookings`, so it counts the same rows the page lists: this
+    // vendor's bookings still awaiting its reply ('booked'), resolved through the one vendor grant the brief and the
+    // dashboard read (lib/auth/role-grants.ts selectVendorGrant). No grant, or a refused read, counts nothing.
+    const vendorOwnAwaitingReply = async (): Promise<{ count: number | null; error?: { message: string } | null }> => {
+      const { readRoleGrants, selectVendorGrant } = await import("@/lib/auth/role-grants")
+      const grants = await readRoleGrants(supabase, user.id)
+      if (!grants.ok) return { count: 0, error: { message: grants.error } }
+      const vendorId = (selectVendorGrant(grants.grants).grant?.vendor_id as string | null | undefined) ?? null
+      if (!vendorId) return { count: 0 }
+      return supabase
+        .from("vendor_bookings")
+        .select("id", { count: "exact", head: true })
+        .eq("vendor_id", vendorId)
+        .eq("brokerage_id", brokerageId)
+        .eq("status", "booked")
+    }
+
     // Run all count queries in parallel
     const [
       notificationsResult,
@@ -298,34 +318,34 @@ export async function GET() {
             .in("status", [...TRANSACTION_STATUSES_OPEN])
         : Promise.resolve({ count: 0 }),
 
-      // Vendor pending jobs (vendor role only)
-      userType === "vendor"
-        ? supabase
-            .from("vendor_jobs")
-            .select("id", { count: "exact", head: true })
-            .eq("status", "pending")
-        : Promise.resolve({ count: 0 }),
+      // Vendor jobs awaiting this vendor's reply (vendor role only) — its own bookings, never the brokerage's.
+      userType === "vendor" ? vendorOwnAwaitingReply() : Promise.resolve({ count: 0 }),
 
       // Lenders are vendors — a lender's pipeline counts under the vendor branch.
       Promise.resolve({ count: 0 }),
 
-      // Title open orders. TITLE IS A VENDOR CATEGORY (CLAUDE.md §4): 'title_agent' left the
+      // Title files that need action. TITLE IS A VENDOR CATEGORY (CLAUDE.md §4): 'title_agent' left the
       // users.user_type CHECK in m307, so the old `userType === "title_agent"` branch could never
       // match and every title seat's badge read 0 (wave 153, lane 153Q). The title seat is a vendor
-      // seat; the count is THIS user's title vendor's open files (lib/kernel/portal-auth.ts resolveTitleVendorActor →
+      // seat; the count is THIS user's title vendor's files (lib/kernel/portal-auth.ts resolveTitleVendorActor →
       // vendor_assignments in its tenant), so a non-title vendor counts 0. TOMBSTONE (lane 155T3): this counted
       // title_company_users rows (0 rows, no writer) — every title badge read 0.
+      // WAVE 159 ROUND QZ (lane TG): the red badge counted EVERY assigned file, the closed one included ("5"), beside a page
+      // that said "4 open · 2 need action". It now counts the files that NEED ACTION, read by the title dashboard's own read
+      // (readTitleDesk — the same vendor_assignments, transactions and title_orders) and judged by its own rule
+      // (titleFileNeedsAction): a title issue to resolve, or title work to confirm on a pending deal.
       userType === "vendor"
-        ? (async () => {
+        ? (async (): Promise<{ count: number | null; error?: { message: string } | null }> => {
             const { resolveTitleVendorActor } = await import("@/lib/kernel/portal-auth")
             const seat = await resolveTitleVendorActor(supabase, null)
             if (!seat.ok) return seat.reason === "refused" ? { count: 0, error: { message: seat.detail } } : { count: 0 }
             if (seat.actor.brokerageId !== brokerageId) return { count: 0 }
-            return supabase
-              .from("vendor_assignments")
-              .select("id", { count: "exact", head: true })
-              .eq("vendor_id", seat.actor.vendorId)
-              .eq("brokerage_id", brokerageId)
+            const { readTitleDesk, titleFileNeedsAction } = await import("@/app/title/components/os/title-operations-panel")
+            const desk = await readTitleDesk(supabase, seat.actor.vendorId, brokerageId)
+            if (!desk.ok) return { count: 0, error: { message: desk.error } }
+            const count = desk.files.filter((f) => titleFileNeedsAction(f)).length
+            // A refused title-order read cannot rule an issue out: the pending files are counted, and the refusal is said.
+            return desk.issuesChecked ? { count } : { count, error: { message: "title orders unreadable — title issues not counted" } }
           })()
         : Promise.resolve({ count: 0 }),
 
@@ -348,6 +368,8 @@ export async function GET() {
       const e = (r as { error?: { message: string } | null }).error
       if (isCoordinator && e) console.error(`[badge-counts] ${what} count refused:`, e.message)
     }
+    const titleError = (titleOrdersResult as { error?: { message: string } | null }).error
+    if (titleError) console.error("[badge-counts] title files count refused:", titleError.message)
     if ((notificationsResult as { error?: { message: string } | null }).error) {
       console.error(
         "[badge-counts] unread notifications count refused:",
@@ -362,7 +384,7 @@ export async function GET() {
       active_deals: dealsResult.count ?? 0,
       vendor_pending_jobs: vendorJobsResult.count ?? 0,
       lender_pipeline_count: lenderPipelineResult.count ?? 0,
-      title_open_orders: titleOrdersResult.count ?? 0,
+      title_files_need_action: titleOrdersResult.count ?? 0,
       isa_queue_count: isaQueueResult.count ?? 0,
       nav_scope: await withPlatform((await navScopePromise).nav),
       tenant_name: await tenantNamePromise,
@@ -382,7 +404,7 @@ export async function GET() {
         active_deals: 0,
         vendor_pending_jobs: 0,
         lender_pipeline_count: 0,
-        title_open_orders: 0,
+        title_files_need_action: 0,
         // Fail closed for the all-office nav items without a sentence the reader cannot act on.
         nav_scope: { kind: "unknown", narrowed: true, silent: true },
         tenant_name: null,

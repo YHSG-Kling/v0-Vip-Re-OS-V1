@@ -111,7 +111,7 @@ export function PublicInfoForm({ listingId }: Props) {
 
       <div>
         <Label htmlFor="info-message" className="text-xs text-gray-600">
-          Message
+          Message (optional)
         </Label>
         <Textarea
           id="info-message"

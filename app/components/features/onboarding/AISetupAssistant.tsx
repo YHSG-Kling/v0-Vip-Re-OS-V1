@@ -63,25 +63,26 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
 
   return (
     <>
-      {/* Collapsed State - Floating Button. THE LAUNCHER DOCK (app/globals.css, wave 159 round QZ lane FC): slot 3, on the
-          assistant's baseline to the left of the assistant and the voice mic — it sat at the assistant's own corner, on top
-          of it, and over the phone's bottom navigation. */}
-      <AnimatePresence>
-        {!isOpen && (
-          <motion.button
-            initial={{ scale: 0, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0, opacity: 0 }}
-            transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-            onClick={() => setIsOpen(true)}
-            data-floating-launcher=""
-            className="launcher-slot-3 z-50 flex items-center gap-2 rounded-full bg-primary text-white px-4 py-3 shadow-lg hover:bg-primary/90 transition-colors"
-          >
-            <Bot className="w-5 h-5" />
-            <span className="text-sm font-medium">Setup Help</span>
-          </motion.button>
-        )}
-      </AnimatePresence>
+      {/* THE TRIGGER IS IN FLOW, at the top of every onboarding page (wave 159 round QZ, lane TE). It floated in the launcher
+          dock's slot 3 (app/globals.css) — mid-screen above the phone's bottom navigation once the mic left for the header — and at
+          390 the "Setup Help" pill sat on the agents' "100% complete · day 30" rows, covering whichever row scrolled under it; an
+          end-of-page clearance cannot help a button that floats MID-scroll (the mic's lesson, lane SE). It is now a button in the
+          page's own flow, right-aligned above the page, so it covers nothing at any width. The PANEL it opens still floats (the
+          person opened it), in slot 1, and steps behind a modal like every floating layer (data-floating-launcher). */}
+      <div className="mb-4 flex justify-end" data-setup-help="">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setIsOpen((v) => !v)}
+          aria-expanded={isOpen}
+          aria-controls="setup-assistant-panel"
+          className="gap-2"
+        >
+          <Bot className="w-4 h-4" aria-hidden="true" />
+          Setup help
+        </Button>
+      </div>
 
       {/* Expanded State - Chat Panel */}
       <AnimatePresence>
@@ -91,6 +92,10 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 600, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+            id="setup-assistant-panel"
+            role="region"
+            aria-label="Setup assistant"
+            data-floating-launcher=""
             className="launcher-slot-1 z-[10000] w-[380px] h-[520px] max-w-[calc(100vw_-_2rem)] max-h-[calc(100dvh_-_var(--launcher-base)_-_1rem)] flex flex-col bg-background border border-border rounded-2xl shadow-2xl overflow-hidden"
           >
             {/* Header */}
@@ -100,7 +105,9 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
                 <span className="font-semibold text-sm">Setup Assistant</span>
               </div>
               <button
+                type="button"
                 onClick={() => setIsOpen(false)}
+                aria-label="Close the setup assistant"
                 className="p-1 rounded-full hover:bg-white/10 transition-colors"
               >
                 <X className="w-4 h-4" />

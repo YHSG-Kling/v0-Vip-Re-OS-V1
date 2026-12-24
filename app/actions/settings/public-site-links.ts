@@ -14,6 +14,9 @@ import type { PresenceActor, PresenceBoard, PresenceOwnerKind } from "@/lib/kern
 
 export interface PublicSiteLinks {
   brokerageSite: { url: string; name: string } | null
+  /** What the brokerage website renders its header from (brokerages.primary_color / logo_url — the columns app/site/[slug] reads),
+   *  so the branding settings show the website's own color and logo, never a form default (wave 159 round QZ, lane TD). */
+  siteBrand?: { storedColor: string | null; logoUrl: string | null; name: string | null } | null
   teamSite: { url: string; name: string } | null
   agentProfile: { url: string; name: string } | null
 }
@@ -26,13 +29,14 @@ export async function getMyPublicSiteLinks(): Promise<
   const base = process.env.NEXT_PUBLIC_APP_URL ?? ""
   const svc = createServiceClient()
 
-  const links: PublicSiteLinks = { brokerageSite: null, teamSite: null, agentProfile: null }
+  const links: PublicSiteLinks = { brokerageSite: null, teamSite: null, agentProfile: null, siteBrand: null }
 
   // Every read checks its error (CLAUDE.md §3 — supabase-js RESOLVES refusals): a refused read is said, never shown as "no site".
   const { data: brk, error: bErr } = await svc
-    .from("brokerages").select("slug, name").eq("id", ctx.brokerageId).maybeSingle()
+    .from("brokerages").select("slug, name, primary_color, logo_url").eq("id", ctx.brokerageId).maybeSingle()
   if (bErr) return { ok: false, error: `Your website could not be read (${bErr.message}).` }
   if (brk?.slug) links.brokerageSite = { url: `${base}/site/${brk.slug}`, name: brk.name ?? "Your brokerage" }
+  if (brk) links.siteBrand = { storedColor: (brk as { primary_color?: string | null }).primary_color ?? null, logoUrl: (brk as { logo_url?: string | null }).logo_url ?? null, name: brk.name ?? null }
 
   if (ctx.agentId) {
     const { data: ag, error: aErr } = await svc

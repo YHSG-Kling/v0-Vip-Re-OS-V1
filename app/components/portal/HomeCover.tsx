@@ -12,7 +12,7 @@
 // the bottom-right corner, where the cards put their buttons.
 
 import { useState, type ReactNode } from "react"
-import { readableTextOn, safeBrandColor, tenantInitials, type TenantMark } from "@/lib/platform/product-brand"
+import { listingPhotoUrl, readableTextOn, safeBrandColor, tenantInitials, type TenantMark } from "@/lib/platform/product-brand"
 
 export type { TenantMark }
 
@@ -68,7 +68,7 @@ export function TenantMarkBadge({ brand, size = "sm" }: { brand: TenantMark; siz
 
 export function HomeCover({ photoUrl, title, subtitle, brand, className = "", children, compact, note }: HomeCoverProps) {
   const [broken, setBroken] = useState(false)
-  const src = typeof photoUrl === "string" && photoUrl.trim() && !photoUrl.startsWith("/placeholder") ? photoUrl : null
+  const src = listingPhotoUrl(photoUrl)
 
   if (src && !broken) {
     return (
@@ -94,24 +94,32 @@ export function HomeCover({ photoUrl, title, subtitle, brand, className = "", ch
       </div>
     )
   }
+  // THE TITLED COVER IS LAID OUT IN FLOW (wave 159 round QZ, lane TE). The note and the caption were both absolutely placed —
+  // the note pinned to the top, the caption to the bottom — so on a narrow card (a listing's "Similar Listings Nearby" at 1440)
+  // the caption grew upward into "PHOTOS COMING SOON" and the pill sat on the brand's mark and name. Now the note leads, the
+  // caption follows at the bottom (mt-auto), a gap stands between them, and the cover grows to its content (min-h-fit; clipped
+  // with overflow-clip, which — unlike overflow-hidden — keeps an aspect-ratio box's content minimum) instead of overlapping.
+  // The brand's name WRAPS instead of truncating ("LARKHAVEN REALTY GR…" at 360), and the caption keeps the bottom-right corner
+  // clear (pr-24) only when a card actually draws overlays over the cover; a public card has none, so its address and brand had
+  // a quarter of the card's width taken away for nothing ("157 Tidewater / Drive").
   return (
     <div
-      className={`relative overflow-hidden ${className}`}
+      className={`relative flex min-h-fit flex-col gap-3 overflow-clip p-4 ${className}`}
       style={{ backgroundColor: color, backgroundImage: "linear-gradient(135deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0) 55%, rgba(0,0,0,0.18) 100%)", color: ink }}
       data-home-cover="titled"
       role="img"
       aria-label={[title, brand?.name, typeof note === "string" ? note : null].filter(Boolean).join(" — ")}
     >
       {note ? (
-        <p className="absolute left-4 top-4 rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide ring-1 ring-current/40" data-home-cover-note="">
+        <p className="self-start rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide ring-1 ring-current/40" data-home-cover-note="">
           {note}
         </p>
       ) : null}
-      <div className="absolute inset-x-0 bottom-0 space-y-1 p-4 pr-24">
+      <div className={`mt-auto min-w-0 space-y-1 ${children ? "pr-24" : ""}`} data-home-cover-caption="">
         {brand ? (
           <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide opacity-90">
             <TenantMarkBadge brand={brand} />
-            <span className="truncate">{brand.name}</span>
+            <span className="min-w-0 break-words leading-snug" data-home-cover-brand="">{brand.name}</span>
           </div>
         ) : null}
         <p className="text-lg font-semibold leading-tight break-words" data-home-cover-title="">{title}</p>

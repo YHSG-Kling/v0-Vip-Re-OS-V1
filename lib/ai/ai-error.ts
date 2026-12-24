@@ -74,9 +74,11 @@ export const AI_OFF_SUPPORT_HREF = "/dashboard/help"
  * screen links them to AI_OFF_SUPPORT_HREF). An agent is never pointed at a page they cannot open. Never "no AI provider is
  * configured" (an implementation detail addressed to an agent) and never "right now" or "try again": it is not temporary.
  */
-export function aiOffNotice(feature: string, opts: { brokerageName?: string | null; viewerIsTenantAdmin?: boolean } = {}): string {
+export function aiOffNotice(feature: string, opts: { brokerageName?: string | null; viewerIsTenantAdmin?: boolean; plural?: boolean } = {}): string {
   const where = opts.brokerageName?.trim() || "your brokerage"
-  return `${feature} is turned off for ${where} — ${opts.viewerIsTenantAdmin ? "ask support" : "ask your broker"} to turn it on.`
+  // `plural`: one sentence for two tools ("Market predictions and underpriced-home scans ARE turned off … turn THEM on") —
+  // wave 159 round QZ, lane TC: the listings card said it for one tool beside two disabled buttons.
+  return `${feature} ${opts.plural ? "are" : "is"} turned off for ${where} — ${opts.viewerIsTenantAdmin ? "ask support" : "ask your broker"} to turn ${opts.plural ? "them" : "it"} on.`
 }
 
 /** PURE — AI_PLANNING_OFF when a stated reason is a config or billing failure, else null (a content error is shown as given). */

@@ -16,6 +16,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Clock, CheckCircle, AlertTriangle, Calendar, Hourglass, BadgeCheck, Archive } from "lucide-react"
 import { TRANSACTION_STATUSES_TERMINAL } from "@/lib/transactions/transaction-status"
+import { titleVendorTransactionIds } from "@/lib/kernel/lender-linkage"
 
 export type TitleFileBucket = "issue" | "pending" | "ready" | "in_progress" | "closed" | "inactive"
 
@@ -62,6 +63,97 @@ export function titleFileBuckets(files: readonly TitleFileFacts[]): TitleFileBuc
 
 /** Files still being worked — every bucket that is not closed or inactive. */
 export const openFileCount = (b: TitleFileBuckets) => b.issue + b.pending + b.ready + b.inProgress
+
+/**
+ * THE files that need the title company's action, and WHAT each needs (wave 159 round QZ, lane TG). The sidebar's red
+ * "Title Orders" badge counted every file assigned to the company, the closed one included ("5"), while the page said
+ * "4 open" and "2 need action"; and a pending file was tagged "Action" with no reason. A file needs action when its title
+ * order stands at issue or exception, or the deal is pending (contingencies clearing) — the two buckets the banner above
+ * the page asks the company to act on. The badge (app/api/dashboard/badge-counts/route.ts), the Active Files tags and the
+ * "N need action" count all ask these two functions.
+ */
+const TITLE_NEEDED_ACTION: Partial<Record<TitleFileBucket, string>> = {
+  issue: "Resolve the title issue",
+  pending: "Confirm the title work",
+}
+
+export function titleNeededAction(f: TitleFileFacts): string | null {
+  return TITLE_NEEDED_ACTION[titleFileBucket(f)] ?? null
+}
+
+export function titleFileNeedsAction(f: TitleFileFacts): boolean {
+  return titleNeededAction(f) !== null
+}
+
+/** One file on the title company's desk, as THE ONE read below returns it. */
+export interface TitleDeskFile {
+  id: string
+  property_address: string | null
+  status: string | null
+  close_date: string | null
+  client_name: string | null
+  transaction_type: string | null
+  /** a title order on this file stands at issue / exception */
+  hasTitleIssue: boolean
+}
+
+export type TitleDesk =
+  | { ok: true; files: TitleDeskFile[]; /** false when the title_orders read was refused — no issue can be ruled out */ issuesChecked: boolean }
+  | { ok: false; error: string }
+
+/**
+ * THE ONE read of a title company's desk (wave 159 round QZ, lane TG — lifted out of app/title/dashboard/page.tsx so the
+ * sidebar badge counts the SAME files the page lists): the transactions this title vendor is ASSIGNED to in its own tenant
+ * (lib/kernel/lender-linkage.ts titleVendorTransactionIds — vendor_assignments, the rule requireTitleVendorActor holds for
+ * each file), each flagged when a title order on it stands at issue or exception. Every error is READ (§3): a refused
+ * assignment or transaction read is `ok: false`; a refused title-order read keeps the files and says `issuesChecked: false`,
+ * so nobody is told "no issue" by a check that never ran. The caller passes its own session client and the vendor and
+ * tenant from the session's title seat (lib/kernel/portal-auth.ts resolveTitleVendorActor) — never a parameter.
+ */
+export async function readTitleDesk(client: any, vendorId: string, brokerageId: string): Promise<TitleDesk> {
+  const own = await titleVendorTransactionIds(client, vendorId, brokerageId)
+  if (!own.ok) return { ok: false, error: own.error }
+  if (own.ids.length === 0) return { ok: true, files: [], issuesChecked: true }
+  const { data, error } = await client
+    .from("transactions")
+    .select("id, property_address, status, close_date, client_name, transaction_type:deal_type")
+    .in("id", own.ids)
+    .order("close_date", { ascending: true })
+    .limit(200)
+  if (error) return { ok: false, error: `transactions read refused: ${error.message}` }
+  const rows = (data ?? []) as Array<Omit<TitleDeskFile, "hasTitleIssue">>
+  const issueFiles = new Set<string>()
+  let issuesChecked = true
+  if (rows.length > 0) {
+    const { data: orders, error: ordersError } = await client
+      .from("title_orders")
+      .select("transaction_id, status")
+      .eq("vendor_id", vendorId)
+      .eq("brokerage_id", brokerageId)
+      .in("transaction_id", rows.map((t) => t.id))
+    if (ordersError) {
+      issuesChecked = false
+      console.error("[title desk] title orders unreadable:", ordersError.message)
+    } else {
+      for (const o of (orders ?? []) as Array<{ transaction_id: string | null; status: string | null }>) {
+        if (o.transaction_id && TITLE_ORDER_ISSUE_STATUSES.includes(String(o.status ?? ""))) issueFiles.add(o.transaction_id)
+      }
+    }
+  }
+  return {
+    ok: true,
+    issuesChecked,
+    files: rows.map((t) => ({
+      id: t.id,
+      property_address: t.property_address ?? null,
+      status: t.status ?? null,
+      close_date: t.close_date ?? null,
+      client_name: t.client_name ?? null,
+      transaction_type: t.transaction_type ?? null,
+      hasTitleIssue: issueFiles.has(t.id),
+    })),
+  }
+}
 
 const pluralFiles = (n: number) => `${n} ${n === 1 ? "file" : "files"}`
 

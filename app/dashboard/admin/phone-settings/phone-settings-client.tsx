@@ -14,6 +14,7 @@ import { PickOrPortCard, type PickOrPortAgentOption } from "./pick-or-port-card"
 import { VoiceRecorder } from "@/app/dashboard/settings/twin-studio/components/voice-recorder"
 import { uploadBrokerageVoiceSample } from "@/app/actions/twin-studio-upload"
 import { previewAssistantVoiceAction } from "@/app/actions/ai-identity"
+import { numberOverageSentence } from "@/lib/billing/phone-plan"
 import {
   updateBrokeragePhoneSettings,
   getPhoneAllowanceStatusAction,
@@ -258,7 +259,11 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
   // The number search — Add a Number's body, unchanged, now the Pick path of the one step-1 card (lane SD). It keeps its anchor.
   const numberSearch = (
     <div id="pick-a-number" className="space-y-4">
-      <p className="text-xs text-muted-foreground">Numbers inside your plan are included; beyond that they&apos;re metered overage.</p>
+      {/* One sentence on both phone pages (wave 159 round QZ, lane TF): this said "beyond that they're metered overage" while
+          Website and telephone settings said no price is set — numberOverageSentence words the plan's own rate for both. */}
+      <p className="text-xs text-muted-foreground">
+        Numbers inside your plan are included.{allowance ? ` ${numberOverageSentence(allowance.overageNumberCents)}` : ""}
+      </p>
       {allowance && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Badge variant="outline">
@@ -277,7 +282,8 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
           >
             {allowance.nextBilling === "overage"
               ? (allowance.nextMonthlyOverageCents === null
-                  ? "Next number: metered — rate not yet published"
+                  // The same fact as numberOverageSentence(null): with no overage price the purchase door refuses (lane TF).
+                  ? "Next number: no price set — none can be bought"
                   : `Next number: +${dollars(allowance.nextMonthlyOverageCents)}/mo`)
               : "Next number: included"}
           </Badge>
@@ -607,10 +613,10 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {/* Wave 152 (lane 152A): this line hard-coded a guessed per-number price and "billed to brokerage" for
                       EVERY subscriber. The truth is the plan's number allowance this page already reads (the Add a Number
-                      card above): numbers inside the plan are included, beyond it they are metered overage on the
-                      account's subscription — actor-neutral, and no price this card did not read. */}
+                      card above): numbers inside the plan are included, and the sentence for those beyond it is the one both
+                      phone pages speak (numberOverageSentence, lib/billing/phone-plan.ts) — no price this card did not read. */}
                   {settings.autoProvisionPhoneNumbers
-                    ? `Each new agent gets a number on signup. Numbers within your plan are included; numbers beyond it are metered overage on your subscription${allowance ? ` (${allowance.activeNumbers} of ${allowance.includedNumbers} included numbers in use)` : ""}.`
+                    ? `Each new agent gets a number on signup. Numbers within your plan are included${allowance ? ` (${allowance.activeNumbers} of ${allowance.includedNumbers} in use). ${numberOverageSentence(allowance.overageNumberCents)}` : "."}`
                     : "Agents request a number; an admin buys it and assigns it."}
                 </p>
               </div>

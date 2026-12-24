@@ -315,7 +315,10 @@ async function main() {
       check("H1 NEGATIVE (red at base) — the button says \"Find underpriced homes\" (no \"Arbitrage\" anywhere a person reads)", /Find underpriced homes/.test(visible(on)) && !/arbitrage/i.test(visible(on)), visible(on).slice(0, 200))
       // Wave 159 round QZ (lane FR-C): the pin moved from "no AI provider is configured" (implementation wording, no next step) to
       // the ONE AI-off notice, which names who can turn it on. The rule is unchanged: off → the card says so, both buttons disabled.
-      check("H2 NEGATIVE (red at base) — with no AI provider the card says so and BOTH buttons are disabled", /AI market prediction is turned off for your brokerage — ask your broker to turn it on/.test(visible(off)) && disabled(off) === 2, { text: visible(off).slice(0, 300), disabled: disabled(off) })
+      // Wave 159 round QZ pass 6 (lane TC): the pin moved again, to the stronger form of the same rule. The reviewer read a card of
+      // two buttons that could never be pressed and a note naming only one of the two tools; off, the card is now ONE sentence
+      // naming BOTH tools (aiOffNotice's plural form) and holds no button at all — nothing to press is stricter than two disabled.
+      check("H2 NEGATIVE (red at base) — with no AI provider the card says so, naming both tools, and offers nothing to press", /Market predictions and underpriced-home scans are turned off for your brokerage — ask your broker to turn them on/.test(visible(off)) && (off.match(/<button\b/g) ?? []).length === 0, { text: visible(off).slice(0, 300), buttons: (off.match(/<button\b/g) ?? []).length })
       check("H2 POSITIVE CONTROL — with a provider, no unavailable line and both buttons live", !/turned off for/.test(visible(on)) && disabled(on) === 0, { disabled: disabled(on) })
     } else check("H1 the Market Intelligence panel loads", false, MI.__err)
     check("H2b the listings page tells the panel whether AI is configured (decided on the server)", /<MarketIntelligencePanel[\s\S]{0,200}aiConfigured=\{/.test(code("app/dashboard/listings/page.tsx")))

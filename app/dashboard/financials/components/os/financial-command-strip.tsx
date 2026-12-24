@@ -31,6 +31,11 @@ interface FinancialCommandStripProps {
     ytdRevenue?: number
     pendingCommissions?: number
     expensesMTD?: number
+    /** What `mtdRevenue` IS on this screen (wave 159 round QZ, lane TC): the brokerage passes its company dollar, which a
+     *  bare "MTD Revenue" label read as gross revenue beside a GCI tile showing a different number. Default "MTD Revenue". */
+    mtdLabel?: string
+    /** What `pendingCommissions` is (the brokerage: commission still owed to its agents). Default "Pending". */
+    pendingLabel?: string
   }
   role: "agent" | "team_lead" | "broker" | "admin"
 }
@@ -155,14 +160,14 @@ export function FinancialCommandStrip({
           {periodSummary && (
             <div className="flex items-center gap-4 border-l pl-4 border-violet-200">
               <div className="text-center">
-                <p className="text-xs text-muted-foreground">MTD Revenue</p>
+                <p className="text-xs text-muted-foreground">{periodSummary.mtdLabel ?? "MTD Revenue"}</p>
                 <p className="text-sm font-semibold text-green-700">
                   {formatCurrency(periodSummary.mtdRevenue)}
                 </p>
               </div>
               {role !== "agent" && (
                 <div className="text-center">
-                  <p className="text-xs text-muted-foreground">Pending</p>
+                  <p className="text-xs text-muted-foreground">{periodSummary.pendingLabel ?? "Pending"}</p>
                   <p className="text-sm font-semibold text-amber-700">
                     {formatCurrency(periodSummary.pendingCommissions)}
                   </p>

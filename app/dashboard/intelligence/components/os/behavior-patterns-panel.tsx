@@ -30,10 +30,31 @@ interface Pattern {
   predictionLabel?: string | null
   predictedWithinDays?: number
   probability?: number
+  /** Set by the page from its ONE high-priority rule (app/dashboard/intelligence/page.tsx) — the card that counts toward
+   *  "N high priority" carries the mark; this panel never re-derives it from confidence. */
+  highPriority?: boolean
+}
+
+/**
+ * PURE — the prediction line under a pattern's name (wave 159 round QZ, lane TF). The detector writes the prediction's label
+ * AS the pattern's name (lib/intelligence/pattern-detector.ts: prediction_label = pattern.pattern_name), so the card read
+ * "Offer imminent" and, under it, "Offer imminent within 7 days". When the label only repeats the name the line says when
+ * ("Expected within 7 days"); a label that adds something is kept. The internal key (predictedEvent) never prints.
+ */
+function patternPredictionLine(p: Pick<Pattern, "patternName" | "predictionLabel" | "predictedWithinDays">): string | null {
+  const days = p.predictedWithinDays ? ` within ${p.predictedWithinDays} ${p.predictedWithinDays === 1 ? "day" : "days"}` : ""
+  const label = (p.predictionLabel ?? "").trim()
+  const repeatsName = !!label && label.toLowerCase() === p.patternName.trim().toLowerCase()
+  if (!label && !days) return null
+  return `${label && !repeatsName ? label : "Expected"}${days}`
 }
 
 interface BehaviorPatternsPanelProps {
   patterns: Pattern[]
+  /** Has the pattern detector ever reviewed this brokerage (page.tsx: any pattern_detections row)? true → "No active patterns"
+   *  is a result; false → not checked yet; null → could not be read. Omitted = true. Moved here from the Exception Patterns
+   *  card, which repeated this panel's cards (wave 159 round QZ, lane TF). */
+  checked?: boolean | null
   // TOMBSTONE (orphan doctrine §1.2, hidden-wire census category c, 2026-09-10
   // wave 50): `onPatternAction?: (patternId, action) => void` declared here,
   // destructured, and never called anywhere in this component OR by its one
@@ -48,10 +69,12 @@ interface BehaviorPatternsPanelProps {
 
 export function BehaviorPatternsPanel({
   patterns,
+  checked = true,
 }: BehaviorPatternsPanelProps) {
   const router = useRouter()
-  const activePatterns = patterns.filter(p => p.status === "active")
-  const highConfidence = activePatterns.filter(p => p.confidence >= 0.75)
+  // High-priority cards first, so every card the header counts is one of the cards shown (a stable sort keeps the page's order).
+  const activePatterns = patterns.filter(p => p.status === "active").sort((a, b) => Number(!!b.highPriority) - Number(!!a.highPriority))
+  const highConfidence = activePatterns.filter(p => p.highPriority === true)
 
   const handleAcknowledge = async (patternId: string) => {
     try {
@@ -102,29 +125,43 @@ export function BehaviorPatternsPanel({
           </CardTitle>
           {highConfidence.length > 0 && (
             <Badge variant="destructive" className="text-xs">
-              {highConfidence.length} high priority
+              {highConfidence.length} high priority{highConfidence.length < activePatterns.length ? " — marked below" : ""}
             </Badge>
           )}
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
         {activePatterns.length === 0 ? (
-          <div className="py-4 text-center text-sm text-muted-foreground">
-            <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-green-600" />
-            No active patterns detected
-          </div>
+          // "Nobody checked" never renders as "checked and fine": the green all-clear only once the detector has reviewed the
+          // brokerage (the rule the Exception Patterns card carried, moved here with its evidence).
+          checked === true ? (
+            <div className="py-4 text-center text-sm text-muted-foreground" data-patterns-empty="clear">
+              <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-green-600" aria-hidden="true" />
+              No active patterns detected
+            </div>
+          ) : (
+            <div className="py-4 text-center text-sm text-muted-foreground" data-patterns-empty={checked === null ? "unknown" : "unchecked"}>
+              {checked === null
+                ? "Whether a pattern check has run could not be read just now — this is not an all-clear."
+                : "Not checked yet — no pattern check has run for your brokerage. Patterns appear here once the detector reviews your pipeline."}
+            </div>
+          )
         ) : (
           <>
-            {activePatterns.slice(0, 4).map((pattern) => (
+            {activePatterns.slice(0, 4).map((pattern) => {
+              const prediction = pattern.predictedEvent ? patternPredictionLine(pattern) : null
+              return (
               <div
                 key={pattern.id}
-                className="rounded-lg border p-3 space-y-2"
+                className={`rounded-lg border p-3 space-y-2 ${pattern.highPriority ? "border-l-4 border-l-destructive" : ""}`}
+                data-high-priority={pattern.highPriority ? "true" : undefined}
               >
                 <div className="flex items-start justify-between">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-sm">{pattern.patternName}</span>
-                      <Badge className={`text-xs ${getConfidenceColor(pattern.confidence)}`}>
+                      {pattern.highPriority && <Badge variant="destructive" className="text-xs">High priority</Badge>}
+                      <Badge className={`text-xs ${getConfidenceColor(pattern.confidence)}`} aria-label={`${Math.round(pattern.confidence * 100)}% confidence`}>
                         {Math.round(pattern.confidence * 100)}%
                       </Badge>
                     </div>
@@ -140,13 +177,10 @@ export function BehaviorPatternsPanel({
 
                 {/* The prediction in WORDS (lane SA — the review: "offer_imminent", "financing_risk" printed as written in the
                     table). predictedEvent is the internal key and is never shown; without a label the card says only when. */}
-                {pattern.predictedEvent && (pattern.predictionLabel || pattern.predictedWithinDays) && (
+                {prediction && (
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    <Target className="h-3 w-3 shrink-0" />
-                    <span>
-                      {pattern.predictionLabel ? pattern.predictionLabel : "Expected"}
-                      {pattern.predictedWithinDays ? ` within ${pattern.predictedWithinDays} ${pattern.predictedWithinDays === 1 ? "day" : "days"}` : ""}
-                    </span>
+                    <Target className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>{prediction}</span>
                   </div>
                 )}
 
@@ -154,34 +188,41 @@ export function BehaviorPatternsPanel({
                   {pattern.recommendedAction}
                 </p>
 
-                {/* The three actions wrap inside the card instead of pushing "Investigate" past its edge (the review, 1440). */}
+                {/* The three actions wrap inside the card instead of pushing "Investigate" past its edge (the review, 1440).
+                    Investigate is the card's ONE bordered action — a real link styled as a button (it was a ghost button nested
+                    inside a link: no visible boundary, and a button inside an anchor). Acknowledge and Dismiss are the quiet two.
+                    Wave 159 round QZ, lane TF. */}
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
-                    className="h-7 text-xs"
+                    className="h-8 text-xs"
                     onClick={() => handleAcknowledge(pattern.id)}
                   >
-                    <Eye className="h-3 w-3 mr-1" />
+                    <Eye className="h-3 w-3 mr-1" aria-hidden="true" />
                     Acknowledge
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-7 text-xs"
+                    className="h-8 text-xs"
                     onClick={() => handleDismiss(pattern.id)}
                   >
-                    <X className="h-3 w-3 mr-1" />
+                    <X className="h-3 w-3 mr-1" aria-hidden="true" />
                     Dismiss
                   </Button>
-                  <Link href={getEntityLink(pattern.entityType, pattern.entityId)}>
-                    <Button variant="ghost" size="sm" className="h-7 text-xs">
-                      Investigate
+                  {getEntityLink(pattern.entityType, pattern.entityId) !== "#" && (
+                    <Button asChild variant="outline" size="sm" className="h-8 text-xs sm:ml-auto">
+                      <Link href={getEntityLink(pattern.entityType, pattern.entityId)} data-pattern-action="investigate">
+                        Investigate
+                        <ArrowRight className="ml-1 h-3 w-3" aria-hidden="true" />
+                      </Link>
                     </Button>
-                  </Link>
+                  )}
                 </div>
               </div>
-            ))}
+              )
+            })}
 
             {activePatterns.length > 4 && (
               <p className="text-center text-xs text-muted-foreground">
@@ -191,12 +232,12 @@ export function BehaviorPatternsPanel({
           </>
         )}
 
-        <Link href="/dashboard/patterns">
-          <Button variant="outline" size="sm" className="w-full gap-2">
-            View All Patterns
-            <ArrowRight className="h-4 w-4" />
-          </Button>
-        </Link>
+        <Button asChild variant="ghost" size="sm" className="w-full gap-2">
+          <Link href="/dashboard/patterns">
+            View all patterns
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
+        </Button>
       </CardContent>
     </Card>
   )

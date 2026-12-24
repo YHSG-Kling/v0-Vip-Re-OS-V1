@@ -35,6 +35,8 @@ import { UsageSection } from "./usage-section"
 import { InvoiceHistoryTable } from "./invoice-history-table"
 import { noInvoicesYetWords } from "@/lib/billing/plan-catalog"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
+import { userTypeLabel, normalizeCatalogSeatLimit } from "@/lib/kernel/tier-role-matrix"
+import { usageCardAddsToPlanCard } from "@/lib/usage/metric-labels"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 
 export const dynamic = "force-dynamic"
@@ -128,22 +130,38 @@ export default async function BillingSettingsPage() {
   // allowance. The plan's real allowances are plan_limits rows; the overview joins them.
   const usageOverview = overview.ok && overview.data ? { metrics: overview.data.metrics } : null
   const usageError = overview.ok ? null : (overview.error ?? "Usage is unavailable right now.")
+  // ONE place for "how many seats, against what" (wave 159 round QZ, lane TD): the usage card is drawn only when it says more than
+  // the plan card's seat sentence (lib/usage/metric-labels.ts usageCardAddsToPlanCard). Where it would only repeat it, the plan
+  // card carries the "every metric" link instead.
+  const showUsageCard = usageCardAddsToPlanCard({
+    usageReadFailed: !usageOverview,
+    metrics: usageOverview?.metrics ?? [],
+    planChosen: hasTier,
+    planUnreadable: !plan,
+    seatCap: normalizeCatalogSeatLimit(maxAgents),
+  })
 
   return (
     <div className="container mx-auto p-6 space-y-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-3xl font-bold tracking-tight">Billing & Subscription</h1>
+          {/* Whose settings, as whom (wave 159 round QZ, lane TD): the settings shell names the tenant only, and below md it has no
+              "Settings" label at all. The role is the viewer's own users.user_type, read above, in the one label map. */}
+          <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground" data-testid="billing-eyebrow">
+            Settings · {userTypeLabel(profile.user_type)}
+          </p>
+          <h1 className="mt-1 text-3xl font-bold tracking-tight">Billing & Subscription</h1>
           <p className="text-muted-foreground mt-1">
             {billing.ok && billing.payerName
               ? `The plan, seats, usage and invoices for ${billing.payerName}.`
               : "Your brokerage's plan, seats, usage and invoices."}
           </p>
         </div>
-        <ManageBillingButton />
       </div>
 
-      {/* Current Plan Card */}
+      {/* Current Plan Card. The payment portal (lane SD moved it to this page) is offered BY the card, beside the plan, and only
+          where it can open: online payment switched on and a Stripe-linked subscription. It sat in the page header above "Online
+          payment isn't switched on", a third billing action beside "Contact us to change your plan" (wave 159 round QZ, lane TD). */}
       <CurrentPlanCard
         subscription={subscription}
         tier={currentTier}
@@ -151,17 +169,21 @@ export default async function BillingSettingsPage() {
         brokerageId={brokerageId}
         plan={plan}
         planError={billing.ok ? null : (billing.error ?? "Your plan could not be read just now.")}
+        manageBilling={<ManageBillingButton />}
+        usageLink={!showUsageCard}
       />
 
-      {/* Usage Section */}
-      <UsageSection
-        overview={usageOverview}
-        error={usageError}
-        hasTier={hasTier}
-        maxAgents={maxAgents}
-        seatsInUse={plan ? plan.seatsInUse : null}
-        planUnreadable={!plan}
-      />
+      {/* Usage Section — only when it says more than the plan card (showUsageCard above). */}
+      {showUsageCard && (
+        <UsageSection
+          overview={usageOverview}
+          error={usageError}
+          hasTier={hasTier}
+          maxAgents={maxAgents}
+          seatsInUse={plan ? plan.seatsInUse : null}
+          planUnreadable={!plan}
+        />
+      )}
 
       {/* Invoice History */}
       <InvoiceHistoryTable

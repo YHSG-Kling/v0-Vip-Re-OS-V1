@@ -213,8 +213,13 @@ const REGISTRATION: Record<string, string> = {
 }
 
 export function TelephoneConnectCard({
-  views, connectConfigured, notSetUpMessage, outcome,
-}: { views: TelephoneControlView[]; connectConfigured: boolean; notSetUpMessage: string | null; outcome?: string | null }) {
+  views, connectConfigured, notSetUpMessage, outcome, bare = false,
+}: {
+  views: TelephoneControlView[]; connectConfigured: boolean; notSetUpMessage: string | null; outcome?: string | null
+  /** Settings → Website and telephone: the card sits inside that page's own bordered section, so it draws no box of its own
+   *  (wave 159 round QZ, lane TF — the review counted three boxes nested inside one column). */
+  bare?: boolean
+}) {
   const [msg, setMsg] = useState<string | null>(outcome ? OUTCOME[outcome] ?? null : null)
   const [numbers, setNumbers] = useState<Record<string, string>>({})
   const [pending, start] = useTransition()
@@ -248,34 +253,41 @@ export function TelephoneConnectCard({
     })
   }
 
-  // gap-3: the Card's default gap-6 left a tall blank band under this one-line title (wave 159 round QZ, lane SD).
-  return (
-    <Card className="gap-3">
-      <CardHeader className="pb-0">
-        <CardTitle className="text-sm">Telephone — your own Twilio account</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <p className="text-xs text-muted-foreground">
-          Optional. Connect a Twilio account you already have through Twilio Connect: you approve it at Twilio, Twilio bills that
-          account directly, and we never see its password or token. Without one, calls and texts use the brokerage&apos;s line.
-        </p>
-        {!connectConfigured && notSetUpMessage && <div role="status" className="rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">{notSetUpMessage}</div>}
+  // ONE statement of where Connect stands, and the detail behind a disclosure (wave 159 round QZ, lane TF). The review read three
+  // boxes inside each other — the card, an amber box, and a box per account holding six rows of payer and billing detail — and an
+  // imperative "Connect a Twilio account" directly above the line saying the platform still has to finish that step. The description now
+  // DESCRIBES Connect (it never commands it while the platform step is open), the not-set-up line is a ruled line rather than a
+  // third box, and each account is one row (name + state) whose payer / sending / registration / usage rows open on demand —
+  // open already when the account is connected, where that detail is what the person manages.
+  const body = (
+    <>
+      <p className="text-xs text-muted-foreground">
+        Your own Twilio account connects through Twilio Connect: you approve it at Twilio, Twilio bills that account directly, and
+        we never see its password or token.{connectConfigured && !bare ? " Without one, calls and texts use the brokerage's line." : ""}
+      </p>
+      {!connectConfigured && notSetUpMessage && (
+        <p role="status" data-telephone-connect="not-set-up" className="border-l-2 border-amber-400 pl-2 text-xs text-amber-900">{notSetUpMessage}</p>
+      )}
+      <ul className={bare ? "divide-y divide-vip-sand border-y border-vip-sand" : "space-y-2"}>
         {views.map((v) => (
-          <div key={key(v)} className="space-y-1 rounded border p-2 text-xs">
+          <li key={key(v)} className={bare ? "space-y-1 py-2 text-xs" : "space-y-1 rounded border p-2 text-xs"}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium text-sm">{v.ownerLabel}</span>
               {v.connected
                 ? <Badge variant="default">Connected · account ending {v.accountSidLast4}</Badge>
                 : v.revokedAt ? <Badge variant="outline">Disconnected</Badge> : <Badge variant="outline">Not connected</Badge>}
             </div>
-            <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5">
-              <dt className="text-muted-foreground">Payer</dt><dd>{v.payer}</dd>
-              <dt className="text-muted-foreground">Who can use it</dt><dd>{v.access}</dd>
-              <dt className="text-muted-foreground">Sends from</dt><dd>{v.fromNumber ?? (v.connected ? "No number chosen yet" : v.numbers[0] ?? "The brokerage line")}</dd>
-              {v.numbers.length > 0 && <><dt className="text-muted-foreground">Lines</dt><dd>{v.numbers.join(", ")}</dd></>}
-              <dt className="text-muted-foreground">Texting registration</dt><dd>{v.registration ? REGISTRATION[v.registration] : "Not known yet"}</dd>
-              <dt className="text-muted-foreground">Usage</dt><dd>{v.usage}</dd>
-            </dl>
+            <details open={v.connected} className="group">
+              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Who pays, sends and can use it</summary>
+              <dl className="mt-1 grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5">
+                <dt className="text-muted-foreground">Payer</dt><dd>{v.payer}</dd>
+                <dt className="text-muted-foreground">Who can use it</dt><dd>{v.access}</dd>
+                <dt className="text-muted-foreground">Sends from</dt><dd>{v.fromNumber ?? (v.connected ? "No number chosen yet" : v.numbers[0] ?? "The brokerage line")}</dd>
+                {v.numbers.length > 0 && <><dt className="text-muted-foreground">Lines</dt><dd>{v.numbers.join(", ")}</dd></>}
+                <dt className="text-muted-foreground">Texting registration</dt><dd>{v.registration ? REGISTRATION[v.registration] : "Not known yet"}</dd>
+                <dt className="text-muted-foreground">Usage</dt><dd>{v.usage}</dd>
+              </dl>
+            </details>
             {v.canManage && (
               <div className="flex flex-wrap items-end gap-2 pt-1">
                 {!v.connected && connectConfigured && <Button size="sm" disabled={pending} onClick={() => connect(v)}>Connect your Twilio account</Button>}
@@ -293,10 +305,27 @@ export function TelephoneConnectCard({
                 )}
               </div>
             )}
-          </div>
+          </li>
         ))}
-        {msg && <div role="status" className="text-sm text-muted-foreground">{msg}</div>}
-      </CardContent>
+      </ul>
+      {msg && <div role="status" className="text-sm text-muted-foreground">{msg}</div>}
+    </>
+  )
+  if (bare) {
+    return (
+      <div className="space-y-2" data-telephone-connect="bare">
+        <h3 className="text-sm font-medium text-vip-midnight">Telephone — your own Twilio account</h3>
+        {body}
+      </div>
+    )
+  }
+  // gap-3: the Card's default gap-6 left a tall blank band under this one-line title (wave 159 round QZ, lane SD).
+  return (
+    <Card className="gap-3">
+      <CardHeader className="pb-0">
+        <CardTitle className="text-sm">Telephone — your own Twilio account</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">{body}</CardContent>
     </Card>
   )
 }

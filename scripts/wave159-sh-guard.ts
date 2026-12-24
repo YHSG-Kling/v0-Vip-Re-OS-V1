@@ -202,14 +202,15 @@ async function main() {
   const rootTokens = tokenBlock(/:root\s*\{/g)
   const bases = [...css.matchAll(/--launcher-base:\s*([^;]+);/g)].map((m) => m[1].trim())
   // The tallest launcher that DOCKS, read from each launcher's own source. The mic (slot 1, h-14 = 3.5rem) left the dock for
-  // the header at every width (wave 159 round QZ, lane SE); what still floats is the assistant's bubble (where it floats — the
-  // portals; 52px) and the onboarding setup pill (py-3 around a 1.25rem icon). The clearance must clear the TALLEST of them.
+  // the header at every width (wave 159 round QZ, lane SE), and the onboarding "Setup help" left it for the page's own flow
+  // (lane TE: in slot 3 it sat on the rows at 390); what still floats is the assistant's bubble (where it floats — the portals;
+  // 52px). A launcher that no longer docks is measured only if it docks again. The clearance must clear the TALLEST of them.
   const assistant = code("app/components/shared/internal-ai-assistant.tsx")
   const setupPill = code("app/components/features/onboarding/AISetupAssistant.tsx")
   const fab = code("app/components/layout/floating-voice-fab.tsx")
   const dockedRem: Record<string, number> = {
     assistant: (() => { const m = /bottom:\s*"var\(--launcher-base, 24px\)"[\s\S]{0,200}?height:\s*"(\d+)px"/.exec(assistant); return m ? Number(m[1]) / 16 : NaN })(),
-    setupPill: (() => { const m = /launcher-slot-3[^"]*\bpy-(\d+)\b[\s\S]{0,200}?\bh-(\d+)\b/.exec(setupPill); return m ? (2 * Number(m[1]) + Number(m[2])) / 4 : NaN })(),
+    ...(/launcher-slot-[23]\b/.test(setupPill) ? { setupPill: (() => { const m = /launcher-slot-[23][^"]*\bpy-(\d+)\b[\s\S]{0,200}?\bh-(\d+)\b/.exec(setupPill); return m ? (2 * Number(m[1]) + Number(m[2])) / 4 : NaN })() } : {}),
     ...(/launcher-slot-1[\s\S]{0,200}?\bh-(\d+)\b/.test(fab) ? { mic: Number(/launcher-slot-1[\s\S]{0,200}?\bh-(\d+)\b/.exec(fab)![1]) / 4 } : {}),
   }
   const micRem = Math.max(...Object.values(dockedRem))

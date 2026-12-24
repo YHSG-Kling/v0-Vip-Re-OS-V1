@@ -280,8 +280,10 @@ async function main() {
   // launcher stays for the portals). The mic moved into the header at lg and up (lane FC) and then at EVERY width (lane SE:
   // below lg, slot 1 sat on the Shopping card's right edge at 390), so it no longer floats at all. Same assertion: every
   // launcher that still floats reads the dock, and the mic is no longer one of them (it keeps no fixed position of its own).
-  check("D POSITIVE every launcher the shell mounts reads the dock: the assistant (slot 1, the dock's variables, where it floats), the setup pill (slot 3) — the voice mic floats nowhere (no launcher slot, no fixed position) — and none keeps a hard-coded corner",
-    /bottom:\s*"var\(--launcher-base, 24px\)"/.test(ai) && /right:\s*"var\(--launcher-right, 24px\)"/.test(ai) && !/\blauncher-slot-\d\b/.test(mic) && !/\bfixed\b/.test(mic) && /\blauncher-slot-3\b/.test(setup)
+  // Round-QZ pass 6 (lane TE): the onboarding "Setup help" pill left slot 3 for the page's own flow (at 390 it sat on the agents'
+  // rows above the tab bar); what still floats from that file is the PANEL a person opens, and it reads the dock (slot 1).
+  check("D POSITIVE every launcher the shell mounts reads the dock: the assistant (slot 1, the dock's variables, where it floats), the setup assistant's open panel (slot 1; its trigger is in flow, in no slot) — the voice mic floats nowhere (no launcher slot, no fixed position) — and none keeps a hard-coded corner",
+    /bottom:\s*"var\(--launcher-base, 24px\)"/.test(ai) && /right:\s*"var\(--launcher-right, 24px\)"/.test(ai) && !/\blauncher-slot-\d\b/.test(mic) && !/\bfixed\b/.test(mic) && /\blauncher-slot-1\b/.test(setup) && !/\blauncher-slot-[23]\b/.test(setup)
     && ![ai, mic, setup].some((c) => CORNER.test(c)))
   const WIDE_CLEAR = (s: string, a: string, m: string, hd: string) => /launcher="header"/.test(s) && /launcher === "floating"/.test(a)
     && !/<FloatingVoiceFAB\b/.test(s) && !/\b(?:fixed|launcher-slot-\d|hidden lg:inline-flex)\b/.test(m) && /\binline-flex\b/.test(m) && /\{voiceLauncher && <FloatingVoiceFAB \/>\}/.test(hd)

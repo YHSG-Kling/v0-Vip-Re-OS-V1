@@ -30,7 +30,7 @@ import { LandingVideo } from "@/app/components/public-site/LandingVideo"
 import { pickSiteHeroVideo } from "@/lib/video/public-video"
 import { tenantLandingPagePath, tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { resolveArchivedSiteSuccessor } from "@/lib/tenant-site/successor"
-import { tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
+import { listingPhotoUrl, tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
 import { HomeCover } from "@/app/components/portal/HomeCover"
 import { formatCalendarDateLong, formatTimeRange12 } from "@/lib/format/dates"
 
@@ -205,6 +205,14 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
                 Browse homes
               </a>
             )}
+            {/* The site's assistant, asked in words (wave 159 round QZ, lane TE): the floating launcher is a round icon now — its
+                "Ask us anything" pill sat over listing text on the first screen at 390, 768 and 1280 — so the invitation lives
+                here, in flow, and opens that same launcher. */}
+            {chatOn && (
+              <OpenSiteChatButton className="rounded-full bg-white/15 px-5 py-2.5 hover:bg-white/25">
+                Ask {assistantName ?? "us"} a question
+              </OpenSiteChatButton>
+            )}
             {b.phone && <a href={`tel:${b.phone}`} className="rounded-full bg-white/15 px-5 py-2.5 hover:bg-white/25">{b.phone}</a>}
             {b.email && <a href={`mailto:${b.email}`} className="rounded-full bg-white/15 px-5 py-2.5 hover:bg-white/25">{b.email}</a>}
             {b.recruiting_pitch && (
@@ -246,26 +254,30 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
         <section id="listings" className="container mx-auto scroll-mt-6 px-6 py-16">
           <h2 className="text-2xl font-bold mb-8">Featured listings</h2>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {listings.map((l: any) => (
-              <Link key={l.id} href={`/listings/${l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow">
-                <HomeCover
-                  photoUrl={l.primary_photo_url}
-                  title={l.address ?? "Home for sale"}
-                  subtitle={[l.city, l.state].filter(Boolean).join(", ") || null}
-                  brand={mark}
-                  note="Photos coming soon"
-                  className="aspect-[4/3]"
-                />
-                <div className="p-4">
-                  <div className="text-lg font-bold" style={{ color: primary }}>{money(l.list_price)}</div>
-                  <div className="font-medium">{l.address}</div>
-                  <div className="text-sm text-muted-foreground">
-                    {[l.city, l.state].filter(Boolean).join(", ")}
-                    {l.bedrooms ? ` · ${l.bedrooms} bd` : ""}{l.bathrooms ? ` · ${l.bathrooms} ba` : ""}{l.sqft ? ` · ${Number(l.sqft).toLocaleString()} sqft` : ""}
+            {listings.map((l: any) => {
+              // The address once per card (wave 159 round QZ, lane TE): with no photo the titled cover prints the street and
+              // the city, so the body under it carries the price and the home's facts; under a PHOTO the body names the home.
+              const photo = listingPhotoUrl(l.primary_photo_url)
+              const cityLine = [l.city, l.state].filter(Boolean).join(", ")
+              const facts = [photo ? cityLine : "", l.bedrooms ? `${l.bedrooms} bd` : "", l.bathrooms ? `${l.bathrooms} ba` : "", l.sqft ? `${Number(l.sqft).toLocaleString()} sqft` : ""].filter(Boolean)
+              return (
+                <Link key={l.id} href={`/listings/${l.id}`} className="group rounded-xl border overflow-hidden hover:shadow-lg transition-shadow" data-home-card="">
+                  <HomeCover
+                    photoUrl={photo}
+                    title={l.address ?? "Home for sale"}
+                    subtitle={cityLine || null}
+                    brand={mark}
+                    note="Photos coming soon"
+                    className="aspect-[4/3]"
+                  />
+                  <div className="p-4">
+                    <div className="text-lg font-bold" style={{ color: primary }}>{money(l.list_price)}</div>
+                    {photo && l.address ? <div className="font-medium">{l.address}</div> : null}
+                    {facts.length > 0 ? <div className="text-sm text-muted-foreground">{facts.join(" · ")}</div> : null}
                   </div>
-                </div>
-              </Link>
-            ))}
+                </Link>
+              )
+            })}
           </div>
         </section>
       ) : (

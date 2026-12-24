@@ -4,6 +4,7 @@ import { getPhoneStatusAction } from "@/app/actions/phone-connect"
 import { getWebsiteTelephoneBoardAction } from "@/app/actions/settings/public-site-links"
 import { WebsiteTelephoneBoard } from "@/app/components/settings/YourWebsiteCard"
 import { getTelephoneControlsAction } from "@/app/actions/voice-tenancy"
+import { phoneConnectionIntro } from "@/lib/voice/twilio-tenancy"
 // The phone-connection cards live in ONE module (TwilioByoCard's): Twilio Connect and Telnyx / Bandwidth for texts.
 import { TelephoneConnectCard, PhoneConnectForm } from "@/app/dashboard/admin/phone-settings/twilio-byo-card"
 
@@ -38,19 +39,18 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
                 Connect), and keeps the other text providers behind one disclosure — open whenever one is connected. */}
             <div>
               <h2 id="own-phone" className="font-display text-lg font-semibold text-vip-midnight">Your phone connection</h2>
+              {/* Wave 159 round QZ (lane TF): the intro promised "connect a Twilio account of your own below" while the card under it
+                  said the platform still has to finish that step. phoneConnectionIntro (lib/voice/twilio-tenancy.ts, beside that
+                  message) promises the button only when Connect can start; otherwise the card's line is the one statement. */}
               <p className="text-sm text-muted-foreground">
-                {!status.ok
-                  ? "Optional. Without any setup, calls and texts use the brokerage's platform-managed number."
-                  : status.scope === "agent"
-                    ? "Optional. Without any setup, your calls and texts use the brokerage's platform-managed number. You can connect a Twilio account of your own below; it is used for your calls and texts only."
-                    : "Optional. Without any setup, calls and texts use the brokerage's platform-managed number. You can connect a Twilio account of your own below; it is used for your calls and texts only. Texts for the whole brokerage can also go out on a Telnyx or Bandwidth account, under Other text providers."}
+                {phoneConnectionIntro({ statusOk: status.ok, scope: status.ok ? status.scope : null, connectReady: telephone.ok && telephone.connectConfigured })}
               </p>
             </div>
             {telephone.ok ? (
               <TelephoneConnectCard
                 views={telephone.views.filter((v) => v.owner !== "brokerage")}
                 connectConfigured={telephone.connectConfigured} notSetUpMessage={telephone.notSetUpMessage}
-                outcome={sp?.telephone ?? null}
+                outcome={sp?.telephone ?? null} bare
               />
             ) : (
               <div role="alert" className="text-sm text-vip-caution">{telephone.error}</div>

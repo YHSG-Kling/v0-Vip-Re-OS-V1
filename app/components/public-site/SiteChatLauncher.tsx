@@ -127,31 +127,40 @@ export function SiteChatLauncher({
           />
         </div>
       )}
+      {/* WAVE 159 ROUND QZ (lane TE): THE BUBBLE IS A ROUND ICON. As a labelled pill ("Ask us anything", ~220 px wide) it sat over
+          listing text on the FIRST screen — the agent page's first price and address at 390, a listing's street and facts at 768,
+          its facts line at 1280 — where no end-of-page clearance can help. The 56 px circle in the corner keeps its name for a
+          screen reader (aria-label) and a pointer (title); the words live in flow where a page has room for them (the site's
+          hero: "Ask … a question", which opens this same launcher). */}
       <button
         ref={buttonRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={open ? "Close chat" : `Chat with ${assistantLabel ?? "our AI assistant"}`}
+        title={open ? "Close chat" : `Ask ${assistantLabel ?? "us"} anything`}
+        aria-expanded={open}
         aria-hidden={stepAside ? true : undefined}
         tabIndex={stepAside ? -1 : undefined}
         data-chat-launcher={stepAside ? "stepped-aside" : "shown"}
-        className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-full px-5 py-3.5 text-white font-semibold shadow-xl hover:opacity-90 transition-opacity"
+        className="fixed bottom-5 right-5 z-50 flex h-14 w-14 items-center justify-center rounded-full text-white shadow-xl hover:opacity-90 transition-opacity"
         style={{ backgroundColor: accentColor, visibility: stepAside ? "hidden" : undefined }}
       >
         {open ? (
-          <span aria-hidden>✕</span>
+          <svg aria-hidden width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
         ) : (
-          <svg aria-hidden width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <svg aria-hidden width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
           </svg>
         )}
-        <span>{open ? "Close" : `Ask ${assistantLabel ?? "us"} anything`}</span>
       </button>
       {/* WAVE 159 ROUND QZ (lane SE): THE END OF THE PAGE CLEARS THE BUBBLE. The button floats 1.25rem above the bottom edge and
-          is ~3.25rem tall, so the last lines of every page that mounts it — the site's "Privacy request" and "Site software" links,
-          the agent page's Equal Housing line — sat under it at 360 / 390 with nowhere left to scroll. Every host mounts this
-          launcher as the LAST thing on the page, so this in-flow block is the page's own bottom margin: one launcher tall plus
-          the gap, on every host at once, and never on a page that has no launcher. */}
+          is 3.5rem tall (lane TE's round icon; the pill was ~3.25rem), so the last lines of every page that mounts it — the
+          site's "Privacy request" and "Site software" links, the agent page's Equal Housing line — sat under it at 360 / 390
+          with nowhere left to scroll. Every host mounts this launcher as the LAST thing on the page, so this in-flow block is
+          the page's own bottom margin: one launcher tall plus the gap, on every host at once, and never on a page that has no
+          launcher. */}
       <div aria-hidden="true" data-launcher-clearance="" className="h-24" />
     </>
   )

@@ -392,6 +392,35 @@ export interface YouTubeBackfillOutcome {
 }
 
 /**
+ * THE ONE READ of "an approved, FINISHED, public marketing video" — a rendered file (video_url), approved or published, of a
+ * public-marketing type, about no contact, and public by its classification. The backfill below queues from it, and the videos
+ * library's "Send approved videos to YouTube" button is offered only when it returns at least one row (wave 159 round QZ, lane TC:
+ * the button counted approved SCRIPTS and stood enabled beside "No AI video made yet"). `client` is whichever client the caller is
+ * entitled to — the service client for the tenant-admin backfill, the session client (row security) for the library's gate.
+ * Returns the refusal as text, never as an empty list.
+ */
+export async function readApprovedFinishedMarketingVideos(client: any, brokerageId: string): Promise<{ rows: ProjectRow[]; error: string | null }> {
+  const { PUBLIC_MARKETING_VIDEO_TYPES } = await import("./public-video")
+  const { data, error } = await client.from("ai_video_projects")
+    .select("id, video_metadata, video_type, contact_id, learning_module_id, approval_status, status, compliance_status, video_url, audience_type, usage_intent")
+    .eq("brokerage_id", brokerageId)
+    .in("video_type", [...PUBLIC_MARKETING_VIDEO_TYPES])
+    .is("contact_id", null)
+    .in("approval_status", ["approved", "published"])
+    .not("video_url", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(100)
+  if (error) return { rows: [], error: String(error.message ?? error) }
+  return { rows: ((data ?? []) as Array<ProjectRow>).filter((r) => classifyPublicVideo(r).public), error: null }
+}
+
+/** PURE — the asset's own stamp says it is already queued as a YouTube post, or already on the channel. */
+export function isQueuedOrOnYouTube(r: { video_metadata?: Record<string, any> | null }): boolean {
+  const yt = (r.video_metadata?.youtube ?? null) as Record<string, unknown> | null
+  return !!(yt && (yt.queued_social_post_id || yt.video_id))
+}
+
+/**
  * Queue the tenant's approved public-marketing videos that were finished before its YouTube channel was
  * connected. Newest first, bounded (`limit`, default 10), tenant-pinned. Never throws.
  * Callers: app/actions/youtube-backfill.ts queueApprovedVideosToYouTubeAction (the "Send approved videos to YouTube" button on the videos library,
@@ -411,23 +440,13 @@ export async function backfillYouTubeAutoPublish(svc: any, brokerageId: string, 
     if (!policy.readable) return { ...out, note: `tenant policy ${VIDEO_AUTO_PUBLISH_POLICY_KEY} unreadable — refusing to publish on a guess: ${policy.reason}` }
     if (!policy.youtube) return { ...out, note: `tenant policy ${VIDEO_AUTO_PUBLISH_POLICY_KEY}.youtube is off` }
 
-    const { PUBLIC_MARKETING_VIDEO_TYPES } = await import("./public-video")
-    const { data, error } = await svc.from("ai_video_projects")
-      .select("id, video_metadata, video_type, contact_id, learning_module_id, approval_status, status, compliance_status, video_url, audience_type, usage_intent")
-      .eq("brokerage_id", brokerageId)
-      .in("video_type", [...PUBLIC_MARKETING_VIDEO_TYPES])
-      .is("contact_id", null)
-      .in("approval_status", ["approved", "published"])
-      .not("video_url", "is", null)
-      .order("created_at", { ascending: false })
-      .limit(100)
-    if (error) return { ...out, note: `video projects read refused: ${error.message}` }
+    const read = await readApprovedFinishedMarketingVideos(svc, brokerageId)
+    if (read.error) return { ...out, note: `video projects read refused: ${read.error}` }
 
     const limit = Math.max(1, Math.min(opts.limit ?? 10, 25))
-    const candidates = ((data ?? []) as Array<ProjectRow>)
+    const candidates = read.rows
       // Already queued or already on the channel → the stamp says so; never ask the queue again each tick.
-      .filter((r) => { const yt = (r.video_metadata?.youtube ?? null) as Record<string, unknown> | null; return !(yt && (yt.queued_social_post_id || yt.video_id)) })
-      .filter((r) => classifyPublicVideo(r).public)
+      .filter((r) => !isQueuedOrOnYouTube(r))
       .slice(0, limit)
     out.examined = candidates.length
     for (const c of candidates) {

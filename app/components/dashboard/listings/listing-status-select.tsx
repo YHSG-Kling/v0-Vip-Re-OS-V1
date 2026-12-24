@@ -53,11 +53,16 @@ export function ListingStatusSelect({ listingId, currentStatus }: ListingStatusS
   return (
     <>
       <Select value={status} onValueChange={(v) => { if (v !== status) setTarget(v) }} disabled={isPending}>
+        {/* The control is NAMED for what it does — "Change status" — and never prints the status itself: beside the row's own
+            "Active" badge a second "Active" read as a second status (wave 159 round QZ, lane TC). The current value is still
+            the picker's selected item and stays in the accessible name ("Change status, now Active"). */}
         <SelectTrigger
-          className="h-7 text-xs w-36 border-0 bg-transparent hover:bg-muted focus:ring-0 focus:ring-offset-0"
+          className="h-7 text-xs w-auto gap-1 border-0 bg-transparent hover:bg-muted focus:ring-0 focus:ring-offset-0"
           onClick={(e) => e.preventDefault()}
+          data-status-picker
         >
-          <SelectValue />
+          <span>Change status</span>
+          <span className="sr-only">, now <SelectValue /></span>
         </SelectTrigger>
         <SelectContent>
           {STATUS_OPTIONS.map((opt) => (

@@ -203,7 +203,7 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
           // AI-prioritised queue across email, SMS and the eight social DM
           // channels (getConversations + prioritizeInbox) was reachable from
           // nothing. Listed first because it is the parent of the four below it.
-          { id: 'communications-os', label: 'Communications OS', href: '/dashboard/communications' },
+          { id: 'communications-os', label: 'All communications', href: '/dashboard/communications' },
           { id: 'inbox', label: 'Inbox', href: '/dashboard/communications/inbox', badgeKey: 'unread_notifications' },
           { id: 'outreach', label: 'AI Outreach', href: '/dashboard/communications/outreach' },
           { id: 'intelligence', label: 'Comm Intelligence', href: '/dashboard/communications/intelligence' },
@@ -468,7 +468,7 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
         children: [
           // Nav-parity with the agent block (orphan-route sweep, lane G): the
           // Communications OS hub itself, not just its four children.
-          { id: 'communications-os', label: 'Communications OS', href: '/dashboard/communications' },
+          { id: 'communications-os', label: 'All communications', href: '/dashboard/communications' },
           { id: 'broker-inbox', label: 'Inbox', href: '/dashboard/communications/inbox' },
           { id: 'intelligence', label: 'Comm Intelligence', href: '/dashboard/communications/intelligence' },
           { id: 'outreach', label: 'AI Outreach', href: '/dashboard/communications/outreach' },
@@ -1012,7 +1012,7 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
   title_agent: {
     sidebarItems: [
       { id: 'dashboard', label: 'Title Dashboard', href: '/title/dashboard', icon: 'LayoutGrid' },
-      { id: 'orders', label: 'Title Orders', href: '/title/orders', icon: 'Package', badgeKey: 'title_open_orders' },
+      { id: 'orders', label: 'Title Orders', href: '/title/orders', icon: 'Package', badgeKey: 'title_files_need_action' },
       { id: 'status', label: 'Order Status', href: '/title/status', icon: 'Clock' },
       { id: 'documents', label: 'Title Documents', href: '/title/documents', icon: 'FileText' },
       { id: 'closing', label: 'Closing Schedule', href: '/title/closing', icon: 'Calendar' },

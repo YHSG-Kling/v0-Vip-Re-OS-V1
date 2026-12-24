@@ -5,11 +5,11 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
-  Star, Award, Phone, Mail, MapPin, Home as HomeIcon, Sparkles,
+  Star, Award, Phone, Mail, BadgeCheck, Home as HomeIcon, Sparkles,
 } from "lucide-react"
 import { ProfileLeadCaptureForm } from "./profile-lead-capture-form"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
-import { tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
+import { listingPhotoUrl, tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
 import { HomeCover } from "@/app/components/portal/HomeCover"
 
 export const dynamic = "force-dynamic"
@@ -28,6 +28,8 @@ interface AgentProfileData {
   specializations: string[] | null
   phoneMobile: string | null
   phoneOffice: string | null
+  /** users.phone — the seat's own number, the one the client portal shows; the last of the agent's own numbers. */
+  phoneUser: string | null
   email: string | null
   brokerageName: string | null
   brokeragePhone: string | null
@@ -148,6 +150,7 @@ async function loadProfile(slug: string): Promise<{
       specializations: agent.specializations ?? null,
       phoneMobile: agent.phone_mobile ?? null,
       phoneOffice: agent.phone_office ?? null,
+      phoneUser: (user as { phone?: string | null } | null)?.phone ?? null,
       email: user?.email ?? null,
       brokerageName: brokerage?.name ?? null,
       brokeragePhone: brokerage?.phone ?? null,
@@ -193,7 +196,11 @@ export default async function AgentPublicProfilePage({
 
   const { profile, listings, reviews, averageRating, chat } = data
   const brand = profile.primaryColor ?? "#0f172a"
-  const phoneDisplay = profile.phoneMobile ?? profile.phoneOffice
+  // THE AGENT'S OWN NUMBER, in the one order the brand cascade uses (lib/branding/resolve-brand-context.ts `phone`, lane SH —
+  // SH13): agents.phone_office, then agents.phone_mobile, then users.phone (the number the client portal shows). This page read
+  // mobile-then-office and dropped users.phone it had selected, so an agent whose only number is their seat's showed no Call
+  // action here while the listing page printed that number (wave 159 round QZ, lane TE). A blank is not a number.
+  const phoneDisplay = [profile.phoneOffice, profile.phoneMobile, profile.phoneUser].map((p) => (p ?? "").trim()).find((p) => p.length > 0) ?? null
   const initials = tenantInitials(profile.fullName)
   const firstName = profile.fullName.split(" ")[0]
   // The brokerage's mark on a listing with no photo yet (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
@@ -235,10 +242,12 @@ export default async function AgentPublicProfilePage({
                   {profile.yearsExperience} year{profile.yearsExperience === 1 ? "" : "s"} experience
                 </span>
               )}
+              {/* The agent's license, ONCE, and named as a license (wave 159 round QZ, lane TE): it read "FL · #SL-000004" beside a
+                  map pin here and again as "License: SL-000004 · FL" under the BROKERAGE heading, where it read as the firm's. */}
               {profile.licenseState && (
-                <span className="flex items-center gap-1">
-                  <MapPin className="h-3.5 w-3.5" />
-                  {profile.licenseState}{profile.licenseNumber ? ` · #${profile.licenseNumber}` : ""}
+                <span className="flex items-center gap-1" data-agent-license="">
+                  <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  {profile.licenseNumber ? `${profile.licenseState} license #${profile.licenseNumber}` : `Licensed in ${profile.licenseState}`}
                 </span>
               )}
               {averageRating > 0 && (
@@ -304,33 +313,35 @@ export default async function AgentPublicProfilePage({
                   Active Listings
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-3">
-                  {listings.map((l) => (
-                    <Link
-                      key={l.id}
-                      href={`/listings/${l.id}`}
-                      className="block overflow-hidden rounded-lg border hover:shadow-md transition-shadow text-sm"
-                    >
-                      <HomeCover
-                        photoUrl={l.primary_photo_url ?? null}
-                        title={l.address}
-                        subtitle={[l.city, l.state].filter(Boolean).join(", ") || null}
-                        brand={mark}
-                        note="Photos coming soon"
-                        className="aspect-[4/3]"
-                      />
-                      <div className="p-3">
-                        <p className="font-semibold" style={{ color: brand }}>
-                          {fmtPrice(l.list_price)}
-                        </p>
-                        <p className="text-xs text-gray-700 mt-0.5">{l.address}</p>
-                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-gray-600 mt-1">
-                          {l.bedrooms != null && <span>{l.bedrooms} bd</span>}
-                          {l.bathrooms != null && <span>· {l.bathrooms} ba</span>}
-                          {l.sqft != null && <span>· {l.sqft.toLocaleString()} sqft</span>}
+                  {listings.map((l) => {
+                    // The address once per card (lane TE): the titled cover prints it when there is no photo.
+                    const photo = listingPhotoUrl(l.primary_photo_url)
+                    const facts = [l.bedrooms != null ? `${l.bedrooms} bd` : "", l.bathrooms != null ? `${l.bathrooms} ba` : "", l.sqft != null ? `${l.sqft.toLocaleString()} sqft` : ""].filter(Boolean)
+                    return (
+                      <Link
+                        key={l.id}
+                        href={`/listings/${l.id}`}
+                        className="block overflow-hidden rounded-lg border hover:shadow-md transition-shadow text-sm"
+                        data-home-card=""
+                      >
+                        <HomeCover
+                          photoUrl={photo}
+                          title={l.address}
+                          subtitle={[l.city, l.state].filter(Boolean).join(", ") || null}
+                          brand={mark}
+                          note="Photos coming soon"
+                          className="aspect-[4/3]"
+                        />
+                        <div className="p-3">
+                          <p className="font-semibold" style={{ color: brand }}>
+                            {fmtPrice(l.list_price)}
+                          </p>
+                          {photo ? <p className="text-xs text-gray-700 mt-0.5">{l.address}</p> : null}
+                          {facts.length > 0 ? <p className="text-xs text-gray-600 mt-1">{facts.join(" · ")}</p> : null}
                         </div>
-                      </div>
-                    </Link>
-                  ))}
+                      </Link>
+                    )
+                  })}
                 </div>
               </CardContent>
             </Card>
@@ -347,9 +358,9 @@ export default async function AgentPublicProfilePage({
                   </a>
                 </p>
               )}
-              {profile.licenseState && profile.licenseNumber && (
-                <p>License: {profile.licenseNumber} · {profile.licenseState}</p>
-              )}
+              {/* TOMBSTONE (wave 159 round QZ, lane TE): "License: <agents.license_number> · <state>" stood here, under the
+                  BROKERAGE heading — the AGENT's license, printed a second time. Survivor: the header's license line
+                  (data-agent-license, above). */}
             </CardContent>
           </Card>
         </aside>

@@ -1244,19 +1244,33 @@ export async function getVendorCostComparison(serviceType: string) {
   })
 }
 
-export async function getAllVendorBookings(limit: number = 50) {
+export async function getAllVendorBookings(
+  limit: number = 50,
+  /**
+   * failClosed (wave 159 round QZ, lane TG): a read that could not run THROWS instead of returning [] — for a caller that
+   * prints "No jobs yet" from an empty list (the vendor dashboard), where a refusal shown as [] is "nobody checked"
+   * rendered as "checked and found nothing" (CLAUDE.md §4). Without it the old contract stands: [] on any miss, for the
+   * brokerage's vendor directory, which degrades in place.
+   */
+  opts: { failClosed?: boolean } = {},
+) {
   const supabase = await createClient()
+  const refuse = (why: string): any[] => {
+    if (opts.failClosed) throw new Error(`vendor bookings could not be read: ${why}`)
+    return []
+  }
 
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return []
 
-  const { data: profile } = await supabase
+  const { data: profile, error: profileError } = await supabase
     .from("users")
     .select("brokerage_id, user_type")
     .eq("id", user.id)
     .maybeSingle()
 
-  if (!profile?.brokerage_id) return []
+  if (profileError) return refuse(`users read refused: ${profileError.message}`)
+  if (!profile?.brokerage_id) return refuse("this login has no brokerage")
 
   // Vendor user_type → restrict to bookings for THIS vendor's vendor_id only.
   // Without this guard, any vendor sees every other vendor's bookings in the brokerage.
@@ -1271,6 +1285,7 @@ export async function getAllVendorBookings(limit: number = 50) {
     // `return []` closes it — but it would have shown a working vendor an empty
     // bookings list with no explanation. UNIQUE is on (user_id, role), not user_id.
     vendorIdFilter = await resolveCallerVendorId(supabase, user.id)
+    if (!vendorIdFilter && opts.failClosed) refuse("this login's vendor link could not be resolved")
     if (!vendorIdFilter) return []
   }
 
@@ -1287,7 +1302,11 @@ export async function getAllVendorBookings(limit: number = 50) {
 
   if (vendorIdFilter) query = query.eq("vendor_id", vendorIdFilter)
 
-  const { data: bookings } = await query
+  const { data: bookings, error: bookingsError } = await query
+  if (bookingsError) {
+    console.error("[vendor-marketplace] vendor_bookings read refused:", bookingsError.message)
+    return refuse(`vendor_bookings read refused: ${bookingsError.message}`)
+  }
   // TOMBSTONE: the embed selected vendors.rating; survivor lib/kernel/vendor-rating-governance.ts withEmbeddedReviewRatings.
   const { withEmbeddedReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
   return withEmbeddedReviewRatings(supabase, profile.brokerage_id, bookings, "vendors")

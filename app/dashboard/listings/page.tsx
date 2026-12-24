@@ -89,6 +89,11 @@ function formatDay(d: string): string {
   return Number.isFinite(t.getTime()) ? t.toLocaleDateString("en-US", { timeZone: "UTC" }) : d
 }
 
+/** An offer still open on a listing that is UNDER CONTRACT is a backup offer — the accepted one became the deal (lane TC). */
+function backupOfferLabel(n: number): string {
+  return `Review ${n} backup offer${n === 1 ? "" : "s"}`
+}
+
 /** The deal a listing is under contract on — the facts the row shows in place of the listing's own status. */
 type ListingDeal = { id: string; status: string; price: number | null; closingDay: string | null; closingExpected: boolean }
 
@@ -314,20 +319,27 @@ export default async function ListingsPage() {
         ) : hasListings ? (
           /* Both tools write with an AI model; with no provider configured they could only fail, so the strip says why they
              are not here instead of offering two buttons that end in an error (wave 159 round QZ, lane FQ4). */
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 self-center text-xs text-muted-foreground" data-ai-off>
-            <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{aiOffNotice("AI price analysis", aiOff)}</span>
-            {viewerIsTenantAdmin && (
-              <Link href={AI_OFF_SUPPORT_HREF} className="font-medium text-foreground underline underline-offset-2">Ask support</Link>
-            )}
+          /* The icon stays INLINE, top-aligned at the left of the text however it wraps: a wrapping flex row put the sparkle alone
+             on a line above the sentence at 390 (wave 159 round QZ, lane TC). The support link wraps with the sentence. */
+          <p className="flex min-w-0 items-start gap-2 self-center text-xs text-muted-foreground" data-ai-off>
+            <Sparkles className="mt-px h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">
+              {aiOffNotice("AI price analysis", aiOff)}
+              {viewerIsTenantAdmin && (
+                <>
+                  {" "}
+                  <Link href={AI_OFF_SUPPORT_HREF} className="font-medium text-foreground underline underline-offset-2">Ask support</Link>
+                </>
+              )}
+            </span>
           </p>
         ) : (
           /* Nothing to analyze yet. The agent still learns both tools exist, from one visible line that says why they are not
              here — not from two buttons that can never be pressed (a title-only reason never shows on a phone, and the UI wiring
              census counts a control that is disabled in every render as a dead surface). */
-          <p className="flex items-center gap-2 self-center text-xs text-muted-foreground">
-            <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-            AI price analysis and opportunity scans open once you have a listing.
+          <p className="flex min-w-0 items-start gap-2 self-center text-xs text-muted-foreground">
+            <Sparkles className="mt-px h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">AI price analysis and opportunity scans open once you have a listing.</span>
           </p>
         )}
       </div>
@@ -553,23 +565,37 @@ export default async function ListingsPage() {
                         <div className="flex flex-wrap items-center gap-1 px-4 pb-3 sm:p-0 sm:pr-3 sm:flex-nowrap">
                           {/* The one obvious next step: an offer on the listing is a link to the seller's decision room,
                               not a passive chip. Outside the row link (a link inside a link is invalid HTML). */}
-                          {pendingOffers > 0 && (
-                            <Link href={`/dashboard/listings/${listing.id}/offers`}>
-                              <Button size="sm" className="min-h-touch sm:min-h-0">
-                                Review {pendingOffers} offer{pendingOffers !== 1 ? "s" : ""}
-                              </Button>
-                            </Link>
-                          )}
                           {/* A listing whose deal is IN ESCROW takes its status from the deal (the badge above): a select reading
                               the listing row's own "Active" beside an "Under Contract" badge told one row two statuses (wave 159
-                              round QZ, lane FR-C). The deal is where that status moves, so the row links there instead. */}
+                              round QZ, lane FR-C). The deal is where that status moves, so the row links there instead — and it is
+                              the row's PRIMARY action (lane TC). An offer still open on a listing under contract is not the accepted
+                              one (that one became the deal), so it is a BACKUP offer and says so, as the secondary action: it read
+                              "Review 1 offer" as the primary beside a contract price and a closing date. */}
                           {deal ? (
-                            <Link href={`/dashboard/transactions/${deal.id}`} data-status-follows-deal>
-                              <Button variant="ghost" size="sm" className="h-7 text-xs min-h-touch sm:min-h-0">
-                                Open the deal
-                              </Button>
-                            </Link>
+                            <>
+                              <Link href={`/dashboard/transactions/${deal.id}`} data-status-follows-deal>
+                                <Button size="sm" className="min-h-touch sm:min-h-0">
+                                  Open the deal
+                                </Button>
+                              </Link>
+                              {pendingOffers > 0 && (
+                                <Link href={`/dashboard/listings/${listing.id}/offers`} data-backup-offers>
+                                  <Button variant="outline" size="sm" className="min-h-touch sm:min-h-0">
+                                    {backupOfferLabel(pendingOffers)}
+                                  </Button>
+                                </Link>
+                              )}
+                            </>
                           ) : (
+                            pendingOffers > 0 && (
+                              <Link href={`/dashboard/listings/${listing.id}/offers`}>
+                                <Button size="sm" className="min-h-touch sm:min-h-0">
+                                  Review {pendingOffers} offer{pendingOffers !== 1 ? "s" : ""}
+                                </Button>
+                              </Link>
+                            )
+                          )}
+                          {!deal && (
                             <ListingStatusSelect
                               listingId={listing.id}
                               currentStatus={listing.status}
@@ -620,7 +646,7 @@ export default async function ListingsPage() {
               state={refListing.state}
               agentId={agentId}
               aiConfigured={aiConfigured}
-              aiOffLine={aiOffNotice("AI market prediction", aiOff)}
+              aiOffLine={aiOffNotice("Market predictions and underpriced-home scans", { ...aiOff, plural: true })}
             />
           )
         })()}

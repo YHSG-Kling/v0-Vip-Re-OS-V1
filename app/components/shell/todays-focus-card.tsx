@@ -22,6 +22,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import type { UserTypeBrief, Severity, BriefPriority, BriefMetric, OutcomeLens } from "@/lib/intelligence/user-type-briefs/types"
+import { summarySaysQuietDay } from "@/lib/intelligence/user-type-briefs/types"
 import { generateBriefAudio } from "@/app/actions/brief-audio"
 import { MANAGERS, type ManagerKey } from "@/lib/kernel/manager-registry"
 
@@ -117,6 +118,14 @@ function metricSaysSomething(m: Pick<BriefMetric, "lens" | "value">): boolean {
  *  own "Nothing…/No…" line). A brief with something under even one question keeps all five, each saying in words when it has
  *  nothing (§F of scripts/wave158-k-guard.ts). Carried from lane R3's saved patch, finished by lane SH (SH10): the sentence
  *  now covers all five questions, not three. */
+/** PURE — the strip's columns for `n` tiles: one row up to three, a 2×2 then one row of four, two columns past that (lane TC). */
+export function metricsGridColumns(n: number): string {
+  if (n <= 1) return "grid-cols-1"
+  if (n === 2) return "grid-cols-2"
+  if (n === 3) return "grid-cols-3"
+  return "grid-cols-2 sm:grid-cols-4"
+}
+
 const OUTCOME_LENSES_QUIET = "Nothing new in today's brief: nothing is due today or waiting on your decision, nothing is stuck, and no AI step or measured value is reported yet."
 
 /** PURE — the brief sorted under the five questions, in the fixed order above. Metrics marked `value` answer the last.
@@ -277,8 +286,12 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
 
         {/* The five outcome questions — every one answered, in the same order on every home dashboard; a brief with nothing
             under any of them says so once instead of five times (OUTCOME_LENSES_QUIET). */}
+        {/* When the headline already says it is a quiet day, that IS the "nothing new" sentence — a second one under it was the
+            same news twice (wave 159 round QZ, lane TC). Any other empty brief still says it once here. */}
         {outcomes.every((section) => section.priorities.length === 0 && section.metrics.length === 0) ? (
-          <p className="text-sm text-muted-foreground" data-testid="outcome-lenses-quiet">{OUTCOME_LENSES_QUIET}</p>
+          summarySaysQuietDay(brief.summary) ? null : (
+            <p className="text-sm text-muted-foreground" data-testid="outcome-lenses-quiet">{OUTCOME_LENSES_QUIET}</p>
+          )
         ) : (
         <div className="space-y-3" data-testid="outcome-lenses">
           {outcomes.map((section) => (
@@ -366,7 +379,9 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
         {/* Metrics strip — the plain KPIs. A figure that answers one of the questions above is shown there, once, not again here. */}
         {brief.metrics.some((m) => !m.lens) && (
           <div className="border-t border-border pt-3">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {/* The columns follow the count (lane TC): three counts in a 2-then-4 grid left "Flags, last 7 days" alone on a second
+                row at 390 and an empty fourth column at 1440. Every tile is the same height and centered, link or not. */}
+            <div className={`grid gap-3 ${metricsGridColumns(brief.metrics.filter((m) => !m.lens).length)}`} data-metrics-strip>
               {brief.metrics.filter((m) => !m.lens).map((m) => {
                 const inner = (
                   <div className="text-center">
@@ -379,7 +394,7 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
                     {inner}
                   </Link>
                 ) : (
-                  <div key={m.label}>{inner}</div>
+                  <div key={m.label} className="flex min-h-touch items-center justify-center p-1">{inner}</div>
                 )
               })}
             </div>

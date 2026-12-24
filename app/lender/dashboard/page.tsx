@@ -5,9 +5,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { TrendingUp, Clock, FolderOpen } from 'lucide-react'
 import Link from 'next/link'
-import { LenderCommandStrip } from '@/app/lender/components/os/lender-command-strip'; import { LenderPipelinePanel } from '@/app/lender/components/os/lender-pipeline-panel'
+import { LenderPipelinePanel } from '@/app/lender/components/os/lender-pipeline-panel'
 import { TodaysFocusCard } from '@/app/components/shell/todays-focus-card'
 import { generateUserTypeBrief } from '@/lib/intelligence/user-type-briefs'
+import { withLenderApplicationFocus, type LenderFocusApplication } from '@/lib/intelligence/user-type-briefs/types'
 import { ExternalActiveFilesPanel } from '@/app/(external-portal)/components/os/external-active-files-panel'
 import { ExternalDocStatusPanel } from '@/app/(external-portal)/components/os/external-doc-status-panel'
 import { ExternalCommunicationPanel } from '@/app/(external-portal)/components/os/external-communication-panel'
@@ -123,11 +124,37 @@ export default async function LenderDashboardPage() {
     }))
   )
 
-  const lenderBrief = await generateUserTypeBrief({
+  // THIS lender's loan applications, read ONCE for the screen (wave 159 round QZ, lane TG) — the select the pipeline panel
+  // ran on its own, its error READ (§3). Today's focus and the pipeline panel are both drawn from these rows, so the focus
+  // can no longer say "Quiet day — nothing waiting on your decision" over an application nobody has reviewed. The brief
+  // below is cached for the day; the applications are read live and laid over it (withLenderApplicationFocus).
+  const { data: appRows, error: appsError } = await supabase
+    .from('lender_applications')
+    .select(
+      'id, status, loan_amount, created_at, approved_at, application_url, ' +
+        'contact:contact_id(first_name, last_name), ' +
+        'transaction:transaction_id(id, deal_name, property_address)'
+    )
+    .eq('lender_id', lenderId)
+    .order('created_at', { ascending: false })
+  if (appsError) console.error('[lender/dashboard] lender_applications unreadable:', appsError.message)
+  const applications = (appRows ?? []) as any[]
+  const one = (v: any) => (Array.isArray(v) ? v[0] ?? null : v ?? null)
+  const focusApplications: LenderFocusApplication[] = applications.map((a: any) => {
+    const c = one(a.contact)
+    const name = [c?.first_name, c?.last_name].filter(Boolean).join(' ').trim()
+    return { id: a.id, status: a.status ?? null, borrower: name || null, applicationUrl: a.application_url ?? null }
+  })
+
+  const generatedBrief = await generateUserTypeBrief({
     userType: 'lender',
     userId: user.id,
     brokerageId: seat.brokerageId,
   })
+  const lenderBrief = withLenderApplicationFocus(
+    generatedBrief,
+    appsError ? { ok: false, error: appsError.message } : { ok: true, rows: focusApplications },
+  )
 
   const dealsWord = brokerageName ? `${brokerageName} deals` : 'brokerage deals'
 
@@ -140,15 +167,20 @@ export default async function LenderDashboardPage() {
           <h1 className="text-2xl font-bold">{firm} — {dealsWord}</h1>
           <p className="text-muted-foreground text-sm">The loans you are on with {brokerageName ?? 'your brokerage partner'}, and what each one needs next.</p>
         </div>
-        <Link href="/lender/pipeline" className="self-start sm:self-auto">
-          <Button size="sm">View pipeline</Button>
-        </Link>
+        {/* ONE link drawn as a button — a <button> inside an <a> is two controls for one action. */}
+        <Button asChild size="sm" className="self-start sm:self-auto">
+          <Link href="/lender/pipeline">View pipeline</Link>
+        </Button>
       </div>
 
       <TodaysFocusCard brief={lenderBrief} />
 
-      {/* Loan applications (lender_applications) — these can exist before any deal is shared, so they show either way. */}
-      <LenderCommandStrip lenderId={lenderId} />
+      {/* TOMBSTONE (wave 159 round QZ, lane TG): LenderCommandStrip (app/lender/components/os/lender-command-strip.tsx) sat
+          here and ran its own lender_applications read: "Needs your review 1 — Grace Abernathy" directly under a focus card
+          that said nothing was waiting on the lender. Survivors: Today's focus above, which now leads with the review and
+          the documents-needed applications from this page's one read (withLenderApplicationFocus — the same
+          lenderApplicationStage rule, the same "Review now" and "Open application" links), and the pipeline panel below
+          for the in-progress count. The component file stays, referenced by its barrel. */}
 
       {dealsError ? (
         <SurfaceState kind="unknown" title="Your shared deals could not be read just now"
@@ -182,8 +214,26 @@ export default async function LenderDashboardPage() {
             ))}
           </div>
 
+          {/* The open files beside their documents, then every shared deal beside the message box — two full rows. */}
           <div className="grid lg:grid-cols-2 gap-6">
-            <Card>
+            <ExternalActiveFilesPanel partnerType="lender" partnerId={lenderId} files={open.map((t: any) => ({
+              id: t.id,
+              transactionId: t.id,
+              propertyAddress: t.property_address || 'Address not recorded yet',
+              clientName: t.client_name,
+              status: t.status,
+              closeDate: t.close_date,
+              urgency: 'medium',
+              actionRequired: false,
+            }))} />
+            <ExternalDocStatusPanel partnerType="lender" partnerId={lenderId} documents={lenderDocuments} />
+          </div>
+
+          {/* TOMBSTONE (wave 159 round QZ, lane TG): a "Quick actions" card of five buttons — Loan pipeline, Assigned
+              transactions, Approvals, Underwriting, Documents — repeated the lender sidebar item for item. Survivor: the
+              lender nav in app/config/navigation-config.ts (the same five routes), and "View pipeline" in this page's header. */}
+          <div className="grid lg:grid-cols-2 gap-6">
+            <Card className="min-w-0">
               <CardHeader><CardTitle className="text-base">Recent transactions</CardTitle></CardHeader>
               <CardContent>
                 <div className="space-y-2">
@@ -201,54 +251,24 @@ export default async function LenderDashboardPage() {
                 </div>
               </CardContent>
             </Card>
-            <Card>
-              <CardHeader><CardTitle className="text-base">Quick actions</CardTitle></CardHeader>
-              {/* One column below 420 px, and labels wrap inside their buttons: "Assigned Transactions" ran past both
-                  edges of its button at 390 px. */}
-              <CardContent className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2">
-                {[
-                  { label: 'Loan pipeline', href: '/lender/pipeline' },
-                  { label: 'Assigned transactions', href: '/lender/transactions' },
-                  { label: 'Approvals', href: '/lender/approvals' },
-                  { label: 'Underwriting', href: '/lender/underwriting' },
-                  { label: 'Documents', href: '/lender/documents' },
-                ].map((action) => (
-                  <Button key={action.href} asChild variant="outline" size="sm" className="w-full h-auto min-h-touch whitespace-normal text-center">
-                    <Link href={action.href}>{action.label}</Link>
-                  </Button>
-                ))}
-              </CardContent>
-            </Card>
+            {/* Sending is real: transactionId is the most recent open deal and onSendMessage is a server action
+                (sendLenderMessageToAgent) — the same client_portal_messages lane flagLenderIssue uses. Reading a lender's
+                own thread back has no reader yet, so messages stays []. */}
+            <div className="min-w-0">
+              <ExternalCommunicationPanel
+                partnerType="lender"
+                partnerId={lenderId}
+                transactionId={lenderTxWindow[0]?.id as string | undefined}
+                messages={[]}
+                onSendMessage={sendLenderMessageToAgent}
+              />
+            </div>
           </div>
-
-          <div className="grid lg:grid-cols-2 gap-6">
-            <ExternalActiveFilesPanel partnerType="lender" partnerId={lenderId} files={open.map((t: any) => ({
-              id: t.id,
-              transactionId: t.id,
-              propertyAddress: t.property_address || 'Address not recorded yet',
-              clientName: t.client_name,
-              status: t.status,
-              closeDate: t.close_date,
-              urgency: 'medium',
-              actionRequired: false,
-            }))} />
-            <ExternalDocStatusPanel partnerType="lender" partnerId={lenderId} documents={lenderDocuments} />
-          </div>
-
-          {/* Sending is real: transactionId is the most recent open deal and onSendMessage is a server action
-              (sendLenderMessageToAgent) — the same client_portal_messages lane flagLenderIssue uses. Reading a lender's
-              own thread back has no reader yet, so messages stays []. */}
-          <ExternalCommunicationPanel
-            partnerType="lender"
-            partnerId={lenderId}
-            transactionId={lenderTxWindow[0]?.id as string | undefined}
-            messages={[]}
-            onSendMessage={sendLenderMessageToAgent}
-          />
         </>
       )}
 
-      <LenderPipelinePanel lenderId={lenderId} />
+      {/* The rows Today's focus was drawn from; a refused read lets the panel try its own read and say so if it fails too. */}
+      <LenderPipelinePanel lenderId={lenderId} applications={appsError ? undefined : applications} />
     </div>
   )
 }

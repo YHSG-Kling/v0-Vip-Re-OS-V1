@@ -280,10 +280,16 @@ async function main() {
   } else check("[load] the compliance command strip loads", false, CS.__err)
   check("P1 NEGATIVE (red at base) — the AI Compliance Review card carries the anchor the action lands on", /<Card id="ai-compliance-review"/.test(code("app/dashboard/compliance/components/os/ai-compliance-review-panel.tsx")))
   const cp = code("app/dashboard/compliance/page.tsx")
-  const fold = cp.slice(cp.indexOf("{quietWindow && ("), cp.indexOf("{riskScore && !windowReviewed && !quietWindow"))
+  // PIN MOVED (wave 159 round QZ, lane TC): the quiet window's one card folded INTO the banner above it (the banner already said
+  // "Nothing checked yet"; the card said "Nothing to report yet" under it). Same rule, judged where it now lives: in the quiet
+  // window ONE place states the score and the radar (not measured), what is clear and what could not be read, and the separate
+  // not-scored card, radar and "Nothing open in" card yield to it. Rendered, not read from source (lane TC's test:wave159-tc P1).
+  const foldHtml = typeof CS.ComplianceCommandStrip === "function" ? render(h(CS.ComplianceCommandStrip, { pendingApprovalsCount: 0, criticalViolations: 0, complianceRate: null, totalCommunications: 0, blockingIssues: 0, quiet: { clear: ["Exceptions", "Audit feed"], unread: ["Document access"] } })) : ""
+  const fold = visible(foldHtml)
   check("P2 NEGATIVE (red at base) — in the quiet window ONE card states the score (not scored), the radar (not measured), what is clear and what could not be read; the separate not-scored card, radar and \"Nothing open in\" card yield to it",
-    fold.length > 0 && /NOTHING_REVIEWED_SENTENCE/.test(fold) && /not measured/.test(fold) && /Nothing open in:/.test(fold) && /Couldn&apos;t load:/.test(fold)
-      && /\{!quietWindow && <ComplianceRiskRadar/.test(cp) && /\{!quietWindow && \(nothingOpenIn\.length > 0/.test(cp), fold.slice(0, 200))
+    /risk score and the risk radar are not measured/.test(fold) && /Nothing open in: Exceptions · Audit feed/.test(fold) && /Couldn't load: Document access — not counted as clear/.test(fold)
+      && /quiet=\{quietWindow \? \{ clear: nothingOpenIn, unread \} : null\}/.test(cp) && !/data-testid="compliance-nothing-to-report"/.test(cp)
+      && /\{!quietWindow && <ComplianceRiskRadar/.test(cp) && /\{!quietWindow && \(nothingOpenIn\.length > 0/.test(cp), fold.slice(0, 300))
   check("P2 NEGATIVE (red at base) — the CDA queue is read on the server with the panel's own reader; an empty queue joins \"Nothing open in\", a refused one \"Couldn't load\"; the panel shows only with something in it",
     /listCdasForComplianceReviewAction\(\)/.test(cp) && /\["cda", "Commission disbursement authorizations"\]/.test(cp) && /if \(!cdaQueue\.success\) unread\.push\("Commission disbursement authorizations"\)/.test(cp) && /\{show\.cda && \(/.test(cp) && /id="cda-queue"/.test(cp))
   check("P2 POSITIVE CONTROL — the measurement gates stay: the score card still asks windowReviewed, and the radar still takes measured={windowReviewed …}",

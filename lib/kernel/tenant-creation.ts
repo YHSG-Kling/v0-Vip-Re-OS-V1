@@ -103,6 +103,8 @@ import type { ActivationCheckoutInput, ActivationCheckoutResult } from "@/lib/bi
 import type { DeclaredAffiliationInput } from "@/lib/kernel/brokerage-identity"
 import { invitationLandingUrl } from "@/lib/platform/site-url"
 import { tierCarriesOffices } from "@/lib/kernel/tier-role-matrix"
+// The one number-overage sentence, shared with Phone & ISA Voice (wave 159 round QZ, lane TF).
+import { numberOverageSentence } from "@/lib/billing/phone-plan"
 import { RESPONSIBILITY_ROLES, RESPONSIBILITY_STANDINGS, RESPONSIBILITIES_KEY, parseResponsibilities, type ResponsibilityRole, type ResponsibilityStanding, type ScopedResponsibility } from "@/lib/kernel/resolve-user-office"
 import type { TelephoneSpendVerdict } from "@/lib/billing/phone-plan-resolve"
 
@@ -2292,7 +2294,7 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
   const a = f.allowance
   const summary = !a
     ? "Your plan's numbers could not be read — no number is bought until they can be."
-    : `${a.activeNumbers} of ${a.includedNumbers} included numbers in use. ${a.overageNumberCents === null ? "Numbers beyond those have no price set, so none can be bought." : `Each number beyond those is ${money(a.overageNumberCents)} a month.`} ${f.capCents === null ? "No monthly telephone spending cap is set, so a paid number is refused." : `Paid numbers are capped at ${money(f.capCents)} a month.`}`
+    : `${a.activeNumbers} of ${a.includedNumbers} included numbers in use. ${numberOverageSentence(a.overageNumberCents)} ${f.capCents === null ? "No monthly telephone spending cap is set, so a paid number is refused." : `Paid numbers are capped at ${money(f.capCents)} a month.`}`
   const reach = !actor ? "Provisioning plan" : actor.scope.aggregate ? "The whole brokerage" : actor.scope.kind === "offices" ? "Your offices, their teams and agents" : actor.scope.kind === "teams" ? "Your team and its agents" : "Your own website and number"
   return {
     brokerageId: f.brokerage.id, brokerageName: f.brokerage.name, lines, counts, optionalNotSetUp, reach, stateLabels: { ...PRESENCE_STATE_LABELS }, ownerLabels: { ...PRESENCE_OWNER_LABELS },

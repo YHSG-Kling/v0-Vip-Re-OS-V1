@@ -74,7 +74,7 @@ export function VendorCoveragePanel({
   // beats a form that cannot save.
   if (!platformVendorId) {
     return (
-      <Card>
+      <Card id="service-areas" className="scroll-mt-20">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <MapPin className="h-4 w-4" /> Service areas
@@ -126,8 +126,9 @@ export function VendorCoveragePanel({
     router.refresh()
   }
 
+  // id="service-areas": the vendor dashboard's "Update service areas" lands here (app/vendor/dashboard/page.tsx).
   return (
-    <Card>
+    <Card id="service-areas" className="scroll-mt-20">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
           <MapPin className="h-4 w-4" /> Service areas

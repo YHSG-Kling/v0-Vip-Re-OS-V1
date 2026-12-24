@@ -244,8 +244,10 @@ async function main() {
       campaignAccountTruth: { c1: "not_configured" },
     })) : ""
     const t = visible(html)
+    // PIN MOVED (wave 159 round QZ, lane TF): the spend prints to the cent now ("$186.40", lib/ads/ad-creator-types.ts adSpendLabel —
+    // the review read "$207.9 spent"); the rule held is unchanged — the spend still shows on a disconnected account's card.
     check("NEGATIVE (red at base) — the rendered campaign card: \"Account disconnected\", results as of the last sync, \"Goal: leads\", \"Sign up\" — and the spend still shows",
-      /Account disconnected/.test(t) && /Results as of Dec 10, 2026/.test(t) && /Goal: leads/.test(t) && /\bSign up\b/.test(t) && /\$186\.4 spent/.test(t) && !/SIGN_UP/.test(t) && !/leads·/.test(t),
+      /Account disconnected/.test(t) && /Results as of Dec 10, 2026/.test(t) && /Goal: leads/.test(t) && /\bSign up\b/.test(t) && /\$186\.40 spent/.test(t) && !/SIGN_UP/.test(t) && !/leads·/.test(t),
       Client ? (/^THREW/.test(html) ? html : t.slice(0, 400)) : absent(`AdsDashboardClient ${AD.__err ?? ""}`))
     check("POSITIVE CONTROL — the same card with its account confirmed shows the campaign's own status, no notice",
       !!Client && !/Account disconnected/.test(visible(render(h(Client, { userId: "u1", brokerageId: "b1", userRole: "broker_owner", agentName: "Dana", campaigns, performanceData: perf, audiences: [], campaignAccountTruth: { c1: "confirmed" } })))))
@@ -291,11 +293,14 @@ async function main() {
     const su = SU.SentimentUrgencyPanel ? render(h(SU.SentimentUrgencyPanel, { items: items(null), onViewConversation: noop, onPrioritize: noop })) : ""
     check("NEGATIVE (red at base) — messages the model did not read say \"Not analyzed\" and draw no tone bar",
       /Not analyzed/.test(visible(su)) && /Tone not analyzed/.test(visible(su)) && !/role="progressbar"/.test(su), visible(su).slice(0, 400) || absent("SentimentUrgencyPanel"))
-    check("POSITIVE CONTROL — the sentiment panel renders on both trees (it names Contact 1)", /Contact 1\b/.test(visible(su)), visible(su).slice(0, 200))
+    // PIN MOVED (wave 159 round QZ, lane TF): a panel with NO message read for tone is now one line and lists no contact (the
+    // rows repeated Response Pressure — scripts/wave159-tf-guard.ts C2). The control and the three-rows rule below are held on the
+    // ANALYZED render, where the panel still lists rows; the "Not analyzed" rule above stays on the unread render.
     const su2 = SU.SentimentUrgencyPanel ? visible(render(h(SU.SentimentUrgencyPanel, { items: items("positive"), onViewConversation: noop, onPrioritize: noop }))) : ""
+    check("POSITIVE CONTROL — the sentiment panel renders on both trees (it names Contact 1)", /Contact 1\b/.test(su2), su2.slice(0, 200))
     check("and analyzed messages print their tone", /Tone: Positive/i.test(su2) && !/Tone not analyzed/.test(su2), su2.slice(0, 300))
     check("NEGATIVE (red at base) — the panel shows three rows and \"Show all 5 contacts\" (it was a fixed-height scroller cutting a row in half)",
-      (visible(su).match(/Contact \d/g) ?? []).length === 3 && /Show all 5 contacts/.test(visible(su)), visible(su).slice(0, 300))
+      (su2.match(/Contact \d/g) ?? []).length === 3 && /Show all 5 contacts/.test(su2), su2.slice(0, 300))
 
     const RP = await load("app/dashboard/communications/components/os/response-pressure-panel.tsx")
     const pressure = [1, 2, 3, 4].map((i) => ({ id: `r${i}`, contactName: `Person ${i}`, channel: "sms", preview: `Is the house still available ${i}?`, waitingHours: 10 * i, urgency: null, sentiment: null, contactId: `k${i}`, conversationId: `c${i}` }))

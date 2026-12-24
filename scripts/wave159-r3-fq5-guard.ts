@@ -151,8 +151,12 @@ async function main() {
     check("A3 POSITIVE CONTROL no priority renders \"Financials On Track\" — the finder sees the phrase", /Financials On Track/.test(quiet), quiet)
   } else check("A3 the financial command strip loads", false, STRIP.__err)
   viaBB("A3 POSITIVE an empty action list (and only that) is the strip's \"On Track\" (bannerFromActions([]) is null)", () => [BB.bannerFromActions([]) === null])
+  // Wave 159 round QZ pass 6 (lane TC): the pin moved from the literal one-argument call to the rule it stood for — the banner is
+  // bannerFromActions over the SAME brokerActions. The second argument is where "See it" lands, and it may only come from
+  // booksActionsLayout(brokerActions) (one action → that action's own href, so the banner and the list never hold the same item).
+  const bannerAnchorOk = /bannerFromActions\(brokerActions\)/.test(ft) || /const booksLayout\s*=\s*booksActionsLayout\(brokerActions\)/.test(ft)
   check("A3 NEGATIVE the page's banner is bannerFromActions(brokerActions), and the strip's period figures are the ledger's",
-    /brokerPriority[^=]*=\s*bannerFromActions\(brokerActions\)/.test(ft) && /priority=\{brokerPriority\}/.test(ft) && /pendingCommissions:\s*figures\.owedToAgents/.test(ft))
+    /brokerPriority[^=]*=\s*bannerFromActions\(brokerActions(?:,\s*booksLayout\.anchor)?\)/.test(ft) && bannerAnchorOk && /priority=\{brokerPriority\}/.test(ft) && /pendingCommissions:\s*figures\.owedToAgents/.test(ft))
 
   viaBB("A4 NEGATIVE \"pending payouts\" is what the ledger still owes: all paid → no payout action; one unpaid share → \"1 agent owed $70,000\" (never the active-agent count)", () => {
     const acts0 = BB.brokerageBooksActions({ figures: BB.brokerageBooksFigures(graph, NOW), capExposure: null, expensesLoggedThisMonth: 0 })

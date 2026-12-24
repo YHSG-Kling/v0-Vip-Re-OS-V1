@@ -721,9 +721,13 @@ export function buildFixtures(): Db {
       steps.forEach(([step_name, channel, delay_days, subject], s) =>
         put("campaign_sequence_steps", { id: fx("c6", n * 10 + s + 1), sequence_id: fx("c5", n), step_number: s + 1, step_name, channel, delay_days, delay_hours: 0, subject, body: subject ? `${subject}. A short note in Jordan's voice, edited before it sends.` : null, task_title: channel === "assign_task" ? step_name : null, is_active: true, created_at: iso(-120) }))
     }
-    // Julia and Owen are new buyers in the 30-day nurture; Isaac (closed 290 days ago) waits for his one-year anniversary note
+    // Julia and Owen are new buyers in the 30-day nurture; Isaac (closed 290 days ago) waits for his one-year anniversary note.
+    // `step` below is the step each contact WAITS ON. The engine stores the last step SENT in current_step (the executor sends
+    // current_step + 1 and completes the enrollment when no step follows — lib/campaign-sequences/step-executor.ts), so the row
+    // holds step - 1. It held `step`, which put an ACTIVE enrollment at 3 of 3 sent: a state the executor never leaves behind
+    // (wave 159 round QZ, lane TF — FIXTURE).
     ;([[byName("Julia"), 1, 3, -9, 1], [byName("Owen"), 1, 2, -6, 2], [byName("Isaac"), 2, 3, -288, 75]] as const).forEach(([c, seq, step, enrolledDay, nextDay], k) =>
-      put("sequence_enrollments", { id: fx("c7", k + 1), brokerage_id: TENANT, contact_id: c.id, sequence_id: fx("c5", seq), status: "active", current_step: step, enrolled_at: iso(enrolledDay), enrolled_by: jordan.userId, next_step_at: iso(nextDay, 14) }))
+      put("sequence_enrollments", { id: fx("c7", k + 1), brokerage_id: TENANT, contact_id: c.id, sequence_id: fx("c5", seq), status: "active", current_step: step - 1, enrolled_at: iso(enrolledDay), enrolled_by: jordan.userId, next_step_at: iso(nextDay, 14) }))
   }
 
   // ── FX4 · the owner's intelligence page: behavioral patterns (the system defaults), detections — four active, four the

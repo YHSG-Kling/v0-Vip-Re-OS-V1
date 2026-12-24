@@ -3,7 +3,7 @@
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { AlertTriangle, Shield, FileWarning, ChevronRight } from "lucide-react"
+import { AlertTriangle, Shield, FileWarning, ChevronRight, CheckCircle2 } from "lucide-react"
 import Link from "next/link"
 
 interface ComplianceCommandStripProps {
@@ -14,6 +14,15 @@ interface ComplianceCommandStripProps {
   /** How many communications the rate was computed over — said beside an unmeasured rate. */
   totalCommunications?: number
   blockingIssues: number
+  /**
+   * THE QUIET WINDOW, folded into this banner (wave 159 round QZ, lane TC). With nothing reviewed, logged or waiting, a second
+   * card under the banner ("Nothing to report yet") said the banner's "Nothing checked yet" again. It folds here, and still
+   * states every measurement: the score and the radar are not measured, which areas were read and are clear, which could NOT
+   * be read (never counted as clear). Omitted outside the quiet window.
+   */
+  quiet?: { clear: string[]; unread: string[] } | null
+  /** An anchor this banner answers for (the page passes "cda-queue" when the CDA panel is not drawn). */
+  anchorId?: string
 }
 
 export function ComplianceCommandStrip({
@@ -22,6 +31,8 @@ export function ComplianceCommandStrip({
   complianceRate,
   totalCommunications = 0,
   blockingIssues,
+  quiet,
+  anchorId,
 }: ComplianceCommandStripProps) {
   // Determine highest priority issue
   const getPriorityAction = () => {
@@ -104,7 +115,7 @@ export function ComplianceCommandStrip({
   const Icon = priority.icon
 
   return (
-    <Card className={`border-2 ${urgencyStyles[priority.urgency]}`}>
+    <Card id={anchorId} className={`border-2 scroll-mt-24 ${urgencyStyles[priority.urgency]}`} data-compliance-banner>
       <CardContent className="p-4">
         {/* Below sm the button drops under the text instead of pushing past the card edge. */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -118,6 +129,28 @@ export function ComplianceCommandStrip({
                 <span className="font-semibold text-foreground">{priority.title}</span>
               </div>
               <p className="text-sm text-muted-foreground">{priority.reason}</p>
+              {quiet && (
+                <div className="space-y-1 pt-1 text-sm" data-testid="compliance-quiet-fold">
+                  <p className="text-muted-foreground">
+                    The risk score and the risk radar are not measured yet — they appear once the first review is recorded.
+                  </p>
+                  {quiet.clear.length > 0 && (
+                    <p className="flex items-start gap-2">
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-600" aria-hidden />
+                      <span><span className="font-medium">Nothing open in:</span> {quiet.clear.join(" · ")}</span>
+                    </p>
+                  )}
+                  {quiet.unread.length > 0 && (
+                    <p className="flex items-start gap-2 text-red-800" role="alert">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                      <span>
+                        <span className="font-medium">Couldn&apos;t load:</span> {quiet.unread.join(" · ")} — not counted as clear.{" "}
+                        <Link href="/dashboard/compliance" className="underline underline-offset-2">Try again</Link>
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
           {/* The strip's action IS the next step, so it is the page's primary button (navy) — outline only when all is clear

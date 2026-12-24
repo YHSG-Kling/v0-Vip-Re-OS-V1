@@ -377,6 +377,10 @@ export function formatTenantSeatLimit(
  *   · no cap (null)      → "9 revenue seats in use · no seat cap on this plan"
  *   · a cap              → "9 of 10 revenue seats in use"
  */
+/** The words for a plan with no seat cap — ONE spelling (wave 159 round QZ, lane TD): the billing plan card said "no seat cap on this
+ *  plan" while Business administration said "9 (custom)" for the same uncapped plan. */
+export const NO_SEAT_CAP_WORDS = "no seat cap on this plan"
+
 export function revenueSeatWords(hasTier: boolean, rawLimit: number | null | undefined, inUse: number | null | undefined): string {
   const capWords = formatTenantSeatLimit(hasTier, rawLimit)
   if (!hasTier) return capWords
@@ -384,7 +388,7 @@ export function revenueSeatWords(hasTier: boolean, rawLimit: number | null | und
   const seats = (n: number) => (n === 1 ? "seat" : "seats")
   if (inUse === null || inUse === undefined || !Number.isFinite(inUse)) return `${capWords} revenue ${seats(limit ?? 2)} · in use not counted yet`
   const used = inUse.toLocaleString("en-US")
-  if (limit === null) return `${used} revenue ${seats(inUse)} in use · no seat cap on this plan`
+  if (limit === null) return `${used} revenue ${seats(inUse)} in use · ${NO_SEAT_CAP_WORDS}`
   return `${used} of ${capWords} revenue ${seats(limit)} in use`
 }
 

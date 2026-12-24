@@ -31,6 +31,26 @@ interface SequenceEnrollment {
   nextStepChannel?: "email" | "sms"
 }
 
+/**
+ * PURE — where an enrollment stands, in the engine's own terms (wave 159 round QZ, lane TF). `current_step` is the last step
+ * SENT (lib/campaign-sequences/step-executor.ts: it sends current_step + 1, and marks the enrollment completed when no step
+ * follows). An enrollment still stored "active" whose sent count has reached the sequence's step count has nothing left to send
+ * — the executor completes it on its next pass — so it reads "Completed": no Pause, no Skip, and it is not counted as active.
+ * The card read "Step 3 of 3 · 100%" beside an "active" badge, a Pause button and "3 active".
+ */
+function sequenceEnrollmentStage(e: { status: string; currentStep: number; totalSteps: number }): "active" | "all_sent" | "paused" | "completed" | "failed" {
+  if (e.status === "active" && e.totalSteps > 0 && e.currentStep >= e.totalSteps) return "all_sent"
+  return e.status === "paused" || e.status === "completed" || e.status === "failed" ? e.status : "active"
+}
+
+const STAGE_BADGE: Record<ReturnType<typeof sequenceEnrollmentStage>, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
+  active: { label: "Active", variant: "default" },
+  all_sent: { label: "Completed", variant: "outline" },
+  completed: { label: "Completed", variant: "outline" },
+  paused: { label: "Paused", variant: "secondary" },
+  failed: { label: "Failed", variant: "destructive" },
+}
+
 interface SequenceExecutionPanelProps {
   enrollments: SequenceEnrollment[]
   onPause: (enrollmentId: string) => Promise<void>
@@ -51,8 +71,9 @@ export function SequenceExecutionPanel({
   onViewSequence,
   empty,
 }: SequenceExecutionPanelProps) {
-  const activeEnrollments = enrollments.filter(e => e.status === "active")
-  const pausedEnrollments = enrollments.filter(e => e.status === "paused")
+  const activeEnrollments = enrollments.filter(e => sequenceEnrollmentStage(e) === "active")
+  const pausedEnrollments = enrollments.filter(e => sequenceEnrollmentStage(e) === "paused")
+  const finishedEnrollments = enrollments.filter(e => { const st = sequenceEnrollmentStage(e); return st === "all_sent" || st === "completed" })
   // Top rows + "Show all" instead of a fixed-height inner scroller that cut the last row in half (wave 159 QZ, lane SF).
   const [expanded, setExpanded] = useState(false)
   const shownEnrollments = expanded ? enrollments : enrollments.slice(0, PANEL_TOP_ROWS)
@@ -85,6 +106,9 @@ export function SequenceExecutionPanel({
             {pausedEnrollments.length > 0 && (
               <Badge variant="secondary">{pausedEnrollments.length} paused</Badge>
             )}
+            {finishedEnrollments.length > 0 && (
+              <Badge variant="outline">{finishedEnrollments.length} completed</Badge>
+            )}
           </div>
         </div>
       </CardHeader>
@@ -103,7 +127,11 @@ export function SequenceExecutionPanel({
         <div>
           <div className="space-y-3">
             {(
-              shownEnrollments.map((enrollment) => (
+              shownEnrollments.map((enrollment) => {
+                const stage = sequenceEnrollmentStage(enrollment)
+                const sent = Math.min(enrollment.currentStep, enrollment.totalSteps)
+                const pct = enrollment.totalSteps > 0 ? Math.round((sent / enrollment.totalSteps) * 100) : 0
+                return (
                 <div
                   key={enrollment.id}
                   className={`p-3 rounded-lg border ${
@@ -119,32 +147,20 @@ export function SequenceExecutionPanel({
                         {enrollment.sequenceName}
                       </div>
                     </div>
-                    <Badge 
-                      variant={
-                        enrollment.status === "active" ? "default" :
-                        enrollment.status === "paused" ? "secondary" :
-                        enrollment.status === "completed" ? "outline" :
-                        "destructive"
-                      }
-                    >
-                      {enrollment.status}
-                    </Badge>
+                    <Badge variant={STAGE_BADGE[stage].variant}>{STAGE_BADGE[stage].label}</Badge>
                   </div>
 
                   {/* Progress */}
                   <div className="mb-3">
                     <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
-                      <span>Step {enrollment.currentStep} of {enrollment.totalSteps}</span>
-                      <span>{Math.round((enrollment.currentStep / enrollment.totalSteps) * 100)}%</span>
+                      <span>{sent} of {enrollment.totalSteps} steps sent</span>
+                      <span>{pct}%</span>
                     </div>
-                    <Progress 
-                      value={(enrollment.currentStep / enrollment.totalSteps) * 100} 
-                      className="h-1.5"
-                    />
+                    <Progress value={pct} className="h-1.5" aria-label={`${enrollment.contactName}: ${sent} of ${enrollment.totalSteps} steps sent`} />
                   </div>
 
                   {/* Next Step Info */}
-                  {enrollment.status === "active" && enrollment.nextStepAt && (
+                  {stage === "active" && enrollment.nextStepAt && (
                     <div className="flex items-center gap-2 text-xs text-muted-foreground mb-3">
                       <Clock className="h-3 w-3" />
                       Next: {enrollment.nextStepChannel === "email" ? (
@@ -158,7 +174,7 @@ export function SequenceExecutionPanel({
 
                   {/* Actions */}
                   <div className="flex gap-2">
-                    {enrollment.status === "active" ? (
+                    {stage === "active" ? (
                       <>
                         <Button 
                           variant="outline" 
@@ -173,11 +189,12 @@ export function SequenceExecutionPanel({
                           variant="outline" 
                           size="sm" 
                           onClick={() => onSkipStep(enrollment.id)}
+                          aria-label={`Skip the next step for ${enrollment.contactName}`}
                         >
-                          <SkipForward className="h-3 w-3" />
+                          <SkipForward className="h-3 w-3" aria-hidden />
                         </Button>
                       </>
-                    ) : enrollment.status === "paused" ? (
+                    ) : stage === "paused" ? (
                       <Button 
                         variant="outline" 
                         size="sm" 
@@ -197,7 +214,8 @@ export function SequenceExecutionPanel({
                     </Button>
                   </div>
                 </div>
-              ))
+                )
+              })
             )}
           </div>
           <PanelShowAll total={enrollments.length} expanded={expanded} onToggle={() => setExpanded((v) => !v)} noun="enrollments" />

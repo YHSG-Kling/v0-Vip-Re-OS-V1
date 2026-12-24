@@ -287,10 +287,27 @@ function safeLogoUrl(url: unknown): string | null {
   return /^https:\/\/\S+$/i.test(s) || /^\/(?!\/)\S*$/.test(s) ? s : null
 }
 
+/** A listing photo a card may draw: a non-empty URL that is not the stock "/placeholder…" art — else null, and the card draws the
+ *  TITLED cover (app/components/portal/HomeCover.tsx) instead. ONE rule (wave 159 round QZ, lane TE) for the cover and for the
+ *  card body beside it: the body repeats the address only under a PHOTO, because the titled cover already prints it. */
+export function listingPhotoUrl(url: unknown): string | null {
+  const s = typeof url === "string" ? url.trim() : ""
+  return s && !s.startsWith("/placeholder") ? s : null
+}
+
 /** A brand color the page may paint: #rgb or #rrggbb, else the neutral navy. */
 export function safeBrandColor(color: unknown): string {
   const s = typeof color === "string" ? color.trim() : ""
   return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(s) ? s : DEFAULT_MARK_COLOR
+}
+
+/** PURE — the color the tenant's public website paints its header in, from the stored brokerages.primary_color, by the website's
+ *  own rule (app/site/[slug]/page.tsx: a #rrggbb value, else the neutral navy). `isSet` says whether the tenant chose it. Wave 159
+ *  round QZ, lane TD: the branding settings showed "#3B82F6" and "#10B981" — form defaults no record held — beside "The branding
+ *  you save here updates it", while the live website was the tenant's dark teal. The settings now show what the website shows. */
+export function siteBrandColor(stored: unknown): { color: string; isSet: boolean } {
+  const s = typeof stored === "string" ? stored.trim() : ""
+  return /^#[0-9a-f]{6}$/i.test(s) ? { color: s, isSet: true } : { color: DEFAULT_MARK_COLOR, isSet: false }
 }
 
 /** The text color that reads on `hex` (WCAG relative luminance): white on a dark brand color, near-black on a light one. */
