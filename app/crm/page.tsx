@@ -3645,7 +3645,7 @@ export default function CRMPage() {
           <p className="text-sm text-gray-500 mb-4 max-w-md mx-auto">
             {search
               ? "Try adjusting your search terms"
-              : "Add someone you're already working with, or import a list. Qualified leads your brokerage routes to you will appear here too."}
+              : "Use Add Contact above for someone you're already working with. Qualified leads your brokerage routes to you will appear here too."}
           </p>
           {/* No second "Add Contact" here — the header's is the one primary action (it was offered twice). */}
         </div>

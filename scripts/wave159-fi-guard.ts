@@ -256,8 +256,11 @@ async function main() {
     const who = `Olivia Grant (${label("broker_owner")}) or Marcus Bell (${label("broker_admin")})`
     check(`B2 NEGATIVE (red at base) — the missing-profile card names who can fix it in this tenant ("${who}") and no one from another tenant`,
       missing.includes(who) && !missing.includes("Zed Other"), missing.slice(0, 300))
-    check("B2 NEGATIVE (red at base) — its next steps are real: ask an admin, or open the active deals; no button loops back to /dashboard",
-      /Ask an admin to set it up|Ask an admin/.test(missing) && /href="\/dashboard\/transactions"/.test(missingHtml) && !/href="\/dashboard"/.test(missingHtml), missingHtml.match(/href="[^"]*"/g))
+    // Wave 159 round QZ (lane SC): the pin moved — "open the active deals" (/dashboard/transactions) is no longer offered to a
+    // coordinator with no profile, because deals are assigned to a coordinator PROFILE and that list had to be empty. The rule is
+    // unchanged: every next step is real, and none loops back to /dashboard.
+    check("B2 NEGATIVE (red at base) — its next steps are real: ask an admin (no Deals link while no deal can be assigned); no button loops back to /dashboard",
+      /Ask an admin to set it up|Ask an admin/.test(missing) && !/href="\/dashboard\/transactions"/.test(missingHtml) && !/href="\/dashboard"/.test(missingHtml), missingHtml.match(/href="[^"]*"/g))
     G.__FI.actor = { isAuthenticated: true, userId: U_OWN, brokerageId: B1, userType: "broker_owner", agentId: null }
     const adminHtml = await drive(tables())
     check("B2 POSITIVE CONTROL — an admin viewer with no profile is sent to the coordinator roster (\"Set up a coordinator profile\")",

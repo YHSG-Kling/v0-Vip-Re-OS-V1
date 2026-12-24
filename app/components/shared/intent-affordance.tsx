@@ -107,7 +107,9 @@ export interface IntentAffordanceProps {
 }
 
 /** What the affordance says instead of an example while the page is empty. */
-export const EMPTY_BOOK_PROMPT = "Nothing here to ask about yet — add or import your first records, then ask in your own words."
+// "or import" left (wave 159 round QZ, lane SC): the one screen that passes emptyBook (My Contacts) offers Add Contact and no
+// import, so the line named a door that was not there.
+export const EMPTY_BOOK_PROMPT = "Nothing here to ask about yet — add your first records, then ask in your own words."
 
 export function IntentAffordance({ screen, context, seed, compact, title, className, emptyBook }: IntentAffordanceProps) {
   const router = useRouter()

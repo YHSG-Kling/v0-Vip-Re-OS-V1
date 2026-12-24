@@ -186,6 +186,10 @@ export interface ContactAnalytics {
   by_status: Record<ContactStatus, number>
   by_timeline: Record<ContactTimeline, number>
   total: number
-  with_login: number
+  /** Contacts with a portal login (lib/portal/portal-clients-read.ts contactsWithPortalLogin — the source User Management
+   *  reads). `null` = the portal-client read was refused: not counted, never 0. */
+  with_login: number | null
+  /** Whose book the totals are: the caller's own contacts ("own") or the whole brokerage ("brokerage"). */
+  scope?: "own" | "brokerage"
   conversion_rate: number
 }

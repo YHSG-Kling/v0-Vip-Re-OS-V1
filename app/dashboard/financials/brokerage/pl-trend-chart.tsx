@@ -8,7 +8,6 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend,
   ResponsiveContainer,
 } from "recharts"
 import { axisCompactDollars, usd } from "@/lib/format/money"
@@ -21,6 +20,12 @@ interface PLTrendChartProps {
     agent_splits_paid: number | null
   }>
 }
+
+const LEGEND: ReadonlyArray<{ label: string; color: string; line?: boolean }> = [
+  { label: "GCI", color: "#3b82f6" },
+  { label: "Agent payouts", color: "#f59e0b" },
+  { label: "Company dollar", color: "#10b981", line: true },
+]
 
 export function PLTrendChart({ data }: PLTrendChartProps) {
   // `formatCurrency`/`formatTooltipCurrency` — same-body census, round 4
@@ -44,8 +49,19 @@ export function PLTrendChart({ data }: PLTrendChartProps) {
     )
   }
 
+  // The legend is a row of its own above the plot, not recharts' <Legend height={36}>: at 390 that fixed 36px could not hold
+  // three wrapped labels, so "GCI" sat on the $60K grid line (wave 159 round QZ, lane SC). A flex row takes the height it needs.
   return (
-    <div className="h-80">
+    <div className="h-80 flex flex-col">
+      <ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pb-2 text-xs text-muted-foreground" data-chart-legend>
+        {LEGEND.map((l) => (
+          <li key={l.label} className="flex items-center gap-1.5">
+            <span className={l.line ? "h-0.5 w-4 rounded" : "h-2.5 w-2.5 rounded-sm"} style={{ backgroundColor: l.color }} aria-hidden />
+            {l.label}
+          </li>
+        ))}
+      </ul>
+      <div className="min-h-0 flex-1">
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={chartData}>
           <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
@@ -72,16 +88,6 @@ export function PLTrendChart({ data }: PLTrendChartProps) {
               borderRadius: "8px",
             }}
           />
-          <Legend
-            verticalAlign="top"
-            height={36}
-            formatter={(value) => {
-              if (value === "gci") return "GCI"
-              if (value === "brokerageNet") return "Company dollar"
-              if (value === "agentSplits") return "Agent payouts"
-              return value
-            }}
-          />
           <Bar dataKey="gci" fill="#3b82f6" radius={[4, 4, 0, 0]} />
           <Bar dataKey="agentSplits" fill="#f59e0b" radius={[4, 4, 0, 0]} />
           <Line
@@ -93,6 +99,7 @@ export function PLTrendChart({ data }: PLTrendChartProps) {
           />
         </ComposedChart>
       </ResponsiveContainer>
+      </div>
     </div>
   )
 }

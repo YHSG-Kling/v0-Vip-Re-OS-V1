@@ -323,8 +323,10 @@ async function main() {
     if (typeof IA.IntentAffordance === "function") {
       const empty = render(h(IA.IntentAffordance, { screen: "contacts", title: "Ask about your contacts", emptyBook: true }))
       const full = render(h(IA.IntentAffordance, { screen: "contacts", title: "Ask about your contacts" }))
+      // Wave 159 round QZ (lane SC): the pin moved from "add or import your first records" to "add your first records" — the one
+      // screen that passes emptyBook offers no import. The rule is unchanged: an empty book shows no example and says what to do first.
       check("H3 NEGATIVE (red at base) — on an EMPTY book the bar offers no example about records that do not exist (no \"follow up about the open house\") and says what to do first",
-        !/open house/i.test(empty) && /add or import your first records/.test(visible(empty)), visible(empty).slice(0, 300))
+        !/open house/i.test(empty) && /add your first records/.test(visible(empty)), visible(empty).slice(0, 300))
       check("H3 POSITIVE CONTROL — with contacts, the bar still shows its example", /for example/.test(visible(full)) && /open house/i.test(full))
     } else check("H3 the assistant bar loads", false, IA.__err)
     check("H3b the CRM page tells the bar when the book is empty", /<IntentAffordance screen="contacts"[^>]*emptyBook=\{/.test(code("app/crm/page.tsx")))

@@ -56,13 +56,15 @@ export function ComplianceCommandStrip({
       }
     }
     // Nobody checked is not "checked and fine" (CLAUDE.md §4): with no communication reviewed there is no rate to report.
+    // The action matches that state (wave 159 round QZ, lane SC): "Open the review queue" sat beside "Nothing is waiting on
+    // you" and led to an empty queue. With nothing waiting, the useful step is the first check — the AI Compliance Review box.
     if (complianceRate === null) {
       return {
         urgency: "unmeasured" as const,
         title: "Nothing checked yet in the last 30 days",
-        reason: `No communication was reviewed in the last 30 days, so there is no compliance rate to report. Nothing is waiting on you.`,
-        action: "Open the review queue",
-        href: "#pending",
+        reason: `No communication was reviewed in the last 30 days, so there is no compliance rate to report. Nothing is waiting on you — check a piece of content to start.`,
+        action: "Check content now",
+        href: "#ai-compliance-review",
         icon: Shield,
       }
     }
@@ -119,7 +121,7 @@ export function ComplianceCommandStrip({
             </div>
           </div>
           {/* The strip's action IS the next step, so it is the page's primary button (navy) — outline only when all is clear
-              (lane FQ5: "Open the review queue" was an outline button while it was the one thing to do). */}
+              (lane FQ5: the unmeasured step was an outline button while it was the one thing to do). */}
           <Button asChild className="w-full sm:w-auto shrink-0" variant={priority.urgency === "critical" ? "destructive" : priority.urgency === "low" ? "outline" : "default"}>
             <Link href={priority.href}>
               {priority.action}

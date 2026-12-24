@@ -486,8 +486,11 @@ async function main() {
     }
     const tcHtml = await as(U_TC, "tc")
     const tc = visible(tcHtml)
-    check("I6b POSITIVE CONTROL — a transaction coordinator with no profile IS offered \"Ask an admin to set me up\", with who can fix it",
-      /Ask an admin to set me up/.test(tc) && /Olivia Grant/.test(tc) && /href="\/dashboard\/transactions"/.test(tcHtml), tc.slice(0, 300))
+    // Wave 159 round QZ (lane SC): the pin moved — a coordinator with no profile and NO assigned deals is no longer offered the
+    // Deals link ("Open your deals" led to a list that had to be empty: deals are assigned to a coordinator PROFILE). The rule is
+    // unchanged: the coordinator IS offered "Ask an admin to set me up", with who can fix it.
+    check("I6b POSITIVE CONTROL — a transaction coordinator with no profile IS offered \"Ask an admin to set me up\", with who can fix it, and no Deals link while none can be assigned",
+      /Ask an admin to set me up/.test(tc) && /Olivia Grant/.test(tc) && !/href="\/dashboard\/transactions"/.test(tcHtml), tc.slice(0, 300))
     check("I6c NEGATIVE (red at base) — the coordinator's \"meanwhile\" line no longer promises \"the brokerage's active deals\" (a coordinator sees only the deals assigned to them)",
       !/brokerage's active deals/.test(tc) && /deals assigned to you/.test(tc), tc.match(/Until then[^.]*\./)?.[0] ?? tc.slice(0, 300))
     const adminHtml = await as(U_OWN, "broker_owner")

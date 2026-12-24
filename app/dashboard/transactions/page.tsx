@@ -26,7 +26,10 @@ import { isOpenDeal } from "@/lib/transactions/transaction-status"
 import { statusLabel } from "@/lib/kernel/status-override"
 import { resolveClosingDates } from "@/lib/transactions/closing-dates"
 // Whole calendar days to a closing day — the closing war room's ONE day count (lib/kernel/closing-war-room.ts:200).
-import { daysToClose } from "@/lib/kernel/closing-war-room"
+import { closingCountdown } from "@/lib/kernel/closing-war-room"
+// The ONE AI-off notice (it names who can turn AI on) — never "no AI provider is configured" to an agent (lane SC).
+import { aiOffNotice } from "@/lib/ai/ai-error"
+import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { pluralize } from "@/lib/utils"
 
 export const dynamic = "force-dynamic"
@@ -224,16 +227,31 @@ export default async function TransactionsPage() {
   // or contractual date; close_date alone is empty on a deal that has not closed). The count is WHOLE CALENDAR DAYS from
   // today (the war room's daysToClose): 12/16 → 12/28 is 12 days. It used to ceil the hours to 23:59:59 on the closing
   // day, which said 13 (wave 159 round QZ, lane FQ4).
+  // An open deal whose day has PASSED is OVERDUE (wave 159 round QZ, lane SC): it used to fall off this line (days < 0 were
+  // filtered out) and its row kept printing the date as if it were ahead. The countdown is the war room's closingCountdown.
   const today = new Date()
-  const upcomingClosings = openDeals
+  const datedOpenDeals = openDeals
     .map(t => ({ ...t, closing: closingOf(t) }))
-    .filter(t => t.closing)
-    .map(t => ({ ...t, daysToClose: daysToClose(t.closing!.day, today) ?? -1 }))
-    .filter(t => t.daysToClose >= 0 && t.daysToClose <= 30)
-    .sort((a, b) => a.daysToClose - b.daysToClose)
+    .filter(t => t.closing && t.closing.note !== null)
+    .map(t => ({ ...t, countdown: closingCountdown(t.closing!.day, today) }))
+    .filter((t): t is typeof t & { countdown: NonNullable<ReturnType<typeof closingCountdown>> } => !!t.countdown)
+  const upcomingClosings = datedOpenDeals
+    .filter(t => !t.countdown.overdue && t.countdown.days <= 30)
+    .sort((a, b) => a.countdown.days - b.countdown.days)
+  const overdueClosings = datedOpenDeals
+    .filter(t => t.countdown.overdue)
+    .sort((a, b) => a.countdown.days - b.countdown.days)
+  /** A row's closing day has passed while the deal is still open (an actual closing date is history, never overdue). */
+  const closingOverdue = (status: string, closing: ClosingCell): boolean =>
+    isOpenDeal(status) && !!closing && closing.note !== null && !!closingCountdown(closing.day, today)?.overdue
 
   const hasDeals = transactions.length > 0
   const aiConfigured = !!process.env.AI_GATEWAY_API_KEY
+  // WHO can turn AI on: an agent asks their broker, a tenant admin asks support (the listings page's rule). The seat is the
+  // session's own users row; a refused read words it for the agent ("ask your broker"), which never points at a closed page.
+  const { data: viewerRow, error: viewerError } = await supabase.from("users").select("user_type").eq("id", user.id).maybeSingle()
+  if (viewerError) console.warn("[transactions] seat read refused; the AI-off line names the broker:", viewerError.message)
+  const viewerIsTenantAdmin = !viewerError && TENANT_ADMIN_USER_TYPES.has(String((viewerRow as { user_type?: string | null } | null)?.user_type ?? "").toLowerCase())
 
   return (
     <div className="space-y-6">
@@ -299,6 +317,21 @@ export default async function TransactionsPage() {
           </Card>
         </div>
 
+        {/* Past their closing day — open deals whose expected or contract day has gone by, oldest first. */}
+        {overdueClosings.length > 0 && (
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-red-200 bg-red-50/60 px-3 py-2 text-sm text-red-900" data-overdue-closings>
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {overdueClosings.length === 1 ? "Closing date passed — update it or close the deal:" : "Closing dates passed — update them or close the deals:"}
+            </span>
+            {overdueClosings.slice(0, 5).map(tx => (
+              <Link key={tx.id} href={`/dashboard/transactions/${tx.id}`} className="underline-offset-2 hover:underline">
+                {tx.property_address?.split(",")[0] || "Address not set"} {tx.countdown.label}
+              </Link>
+            ))}
+          </p>
+        )}
+
         {/* Upcoming closings — one line, the days written out ("in 12 days"), each address a link to its deal. */}
         {upcomingClosings.length > 0 && (
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-amber-200 bg-amber-50/50 px-3 py-2 text-sm text-amber-900" data-upcoming-closings>
@@ -308,7 +341,7 @@ export default async function TransactionsPage() {
             </span>
             {upcomingClosings.slice(0, 5).map(tx => (
               <Link key={tx.id} href={`/dashboard/transactions/${tx.id}`} className="underline-offset-2 hover:underline">
-                {tx.property_address?.split(",")[0] || "Address not set"} {tx.daysToClose === 0 ? "today" : tx.daysToClose === 1 ? "tomorrow" : `in ${tx.daysToClose} days`}
+                {tx.property_address?.split(",")[0] || "Address not set"} {tx.countdown.label}
               </Link>
             ))}
           </p>
@@ -377,7 +410,7 @@ export default async function TransactionsPage() {
                           <div className="min-w-0 space-y-1">
                             <p className="text-sm font-medium text-foreground break-words">{tx.property_address || "Pending Address"}</p>
                             <p className="text-xs text-muted-foreground">
-                              <span className="capitalize">{tx.deal_type || "purchase"}</span> · {tx.purchase_price != null ? `$${tx.purchase_price.toLocaleString()}` : "Price TBD"} · {closing ? `closes ${formatDay(closing.day)}${closing.note === "expected" ? " (expected)" : ""}` : "closing TBD"}
+                              <span className="capitalize">{tx.deal_type || "purchase"}</span> · {tx.purchase_price != null ? `$${tx.purchase_price.toLocaleString()}` : "Price TBD"} · {closing ? (closingOverdue(status, closing) ? `closing date ${formatDay(closing.day)} passed` : `closes ${formatDay(closing.day)}${closing.note === "expected" ? " (expected)" : ""}`) : "closing TBD"}
                             </p>
                             <div className="flex items-center gap-2 flex-wrap">
                               <Badge className={STATUS_TONE[status] ?? NEUTRAL_TONE}>{statusLabel("transaction", status)}</Badge>
@@ -483,7 +516,9 @@ export default async function TransactionsPage() {
                               {closing ? (
                                 <>
                                   {formatDay(closing.day)}
-                                  {closing.note === "expected" && <span className="block text-xs">expected</span>}
+                                  {closingOverdue((tx.status ?? "").toLowerCase(), closing)
+                                    ? <span className="block text-xs font-medium text-red-700" data-closing-overdue>passed — update the date</span>
+                                    : closing.note === "expected" && <span className="block text-xs">expected</span>}
                                 </>
                               ) : "TBD"}
                             </td>
@@ -507,7 +542,7 @@ export default async function TransactionsPage() {
             back onto each deal. Below the deals it reads (the deals are the page's subject), and only when there is an
             open deal to scan and an agents row whose book it scans (a coordinator has none — review C P2-3); it says plainly
             when no AI provider is configured. */}
-        {openDeals.length > 0 && !!agentId && <PortfolioRiskScan agentId={agentId} aiConfigured={aiConfigured} />}
+        {openDeals.length > 0 && !!agentId && <PortfolioRiskScan agentId={agentId} aiConfigured={aiConfigured} aiOffLine={aiOffNotice("The AI risk scan", { brokerageName: brokerageInfo?.name ?? null, viewerIsTenantAdmin })} />}
 
         {/* Deals Lost — the read half of the deal-autopsy learning lane
             (deal_autopsy_observations). The writer runs on every lost deal;
