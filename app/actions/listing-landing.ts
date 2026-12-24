@@ -202,6 +202,7 @@ export async function getSimilarListings(listingId: string) {
       list_price,
       bedrooms,
       bathrooms,
+      sqft,
       mls_number
     `)
     .eq("status", "active")

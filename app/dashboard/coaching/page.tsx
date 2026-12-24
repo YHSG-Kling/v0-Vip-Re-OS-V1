@@ -78,7 +78,8 @@ export default async function CoachingPage() {
       .eq("resolved", false)
       .order("severity", { ascending: true }) // critical first
       .order("created_at", { ascending: false })
-      .limit(10),
+      // Over-fetch: the brokerage's rows are narrowed to this agent's own deals below, then cut to 10.
+      .limit(50),
     // priority is TEXT (low|medium|high): an SQL ORDER BY sorts it alphabetically
     // and put `high` last. Secondary created_at order stays; over-fetch here,
     // rank in code below (lib/kernel/priority-rank.ts), slice to 5.
@@ -96,7 +97,31 @@ export default async function CoachingPage() {
 
   const buyerContacts = buyerContactsResult.data || []
   const activeListings = activeListingsResult.data || []
-  const interventions = interventionsResult.data || []
+  // THE AGENT'S OWN DEALS ONLY (wave 159 round QZ, integrator, from lane UB's note). proactive_interventions' one policy
+  // (brok_proactive_interventions, live 2026-12-24) admits every row of the brokerage, and this read asked for nothing
+  // narrower — so an agent's coaching page listed other agents' at-risk deals under "No deal needs you to step in"'s card,
+  // with a "Mark resolved" on each. Narrowed exactly as the agent's action queue already narrows the same table
+  // (lib/agent-action-queue/composer.ts fetchDealHealthActions: transactions.agent_id = agents.id). A refused read of
+  // either table is said on the card (interventionsUnread), never shown as "nothing needs you".
+  let interventions: NonNullable<typeof interventionsResult.data> = []
+  let interventionsUnread = false
+  if (interventionsResult.error) {
+    interventionsUnread = true
+    console.error("[coaching] interventions not read:", interventionsResult.error.message)
+  } else if (agentId && (interventionsResult.data ?? []).length > 0) {
+    const rows = interventionsResult.data ?? []
+    const txnIds = [...new Set(rows.map((r: { transaction_id?: string | null }) => r.transaction_id).filter((v): v is string => !!v))]
+    const { data: ownTxns, error: ownTxnsError } = txnIds.length
+      ? await supabase.from("transactions").select("id").in("id", txnIds).eq("agent_id", agentId)
+      : { data: [] as { id: string }[], error: null }
+    if (ownTxnsError) {
+      interventionsUnread = true
+      console.error("[coaching] intervention deals not read:", ownTxnsError.message)
+    } else {
+      const own = new Set((ownTxns ?? []).map((t: { id: string }) => t.id))
+      interventions = rows.filter((r: { transaction_id?: string | null }) => !!r.transaction_id && own.has(r.transaction_id)).slice(0, 10)
+    }
+  }
   const suggestions = [...(suggestionsResult.data || [])].sort(byPriorityDesc).slice(0, 5)
 
   // Fetch coaching content for each buyer and seller
@@ -193,6 +218,14 @@ export default async function CoachingPage() {
   // static ones (the coaching engines no longer call — or throw — without a provider) and the page says so in one plain line
   // that names who can turn it on: an agent asks their broker; a tenant admin asks support. Role and brokerage name are the
   // SESSION's own rows; a refused read only drops the name ("your brokerage") and the support link — never the notice.
+  // WHAT IS OFF, EXACTLY (wave 159 round QZ pass 7, lane UB — the review: "AI coaching is turned off" stood over a live report
+  // button, an "AI Insights" tab and call notes). With no AI_GATEWAY_API_KEY every model call throws (lib/ai/generate.ts
+  // resolveGatewayModel, lib/ai/models.ts), and on this page three things call one: refreshing a stage playbook
+  // (lib/intelligence/coaching-engine.ts, lib/seller-coaching/coaching-generator.ts — the playbook on file or the standard one
+  // is served instead), goal coaching (app/actions/ai-agent-goals.ts aiCoachGoalProgress — refused), and the analysis of a call or
+  // conversation that feeds Call Behavior and the insights tab (lib/voice/call-analysis.ts, app/actions/ai-voice-transcription.ts,
+  // app/actions/ai-predictions.ts analyzeConversation — no new notes). The Weekly Report calls none
+  // (lib/kernel/agent-coaching.ts runAgentCoachingForAgent), so it is not named and its button stays live.
   let aiOff: { line: string; supportHref: string | null } | null = null
   if (!process.env.AI_GATEWAY_API_KEY) {
     const [{ data: me }, { data: firm }] = await Promise.all([
@@ -201,7 +234,7 @@ export default async function CoachingPage() {
     ])
     const viewerIsTenantAdmin = TENANT_ADMIN_USER_TYPES.has(String((me as { user_type?: string | null } | null)?.user_type ?? "").toLowerCase())
     aiOff = {
-      line: aiOffNotice("AI coaching", { brokerageName: (firm as { name?: string | null } | null)?.name ?? null, viewerIsTenantAdmin }),
+      line: aiOffNotice("AI playbook updates, goal coaching and conversation analysis", { plural: true, brokerageName: (firm as { name?: string | null } | null)?.name ?? null, viewerIsTenantAdmin }),
       supportHref: viewerIsTenantAdmin ? AI_OFF_SUPPORT_HREF : null,
     }
   }
@@ -221,6 +254,7 @@ export default async function CoachingPage() {
       sellerCoachingUnread={sellerCoachingUnread}
       aiOff={aiOff}
       interventions={interventions}
+      interventionsUnread={interventionsUnread}
       suggestions={suggestions}
       callCoachingTips={coachingTipsResult?.tips ?? []}
       moments={moments}

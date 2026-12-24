@@ -291,11 +291,18 @@ async function main() {
     const markAt = CC.indexOf("Mark done"), markOpen = CC.lastIndexOf("<Button", markAt)
     const markDone = markAt > 0 && markOpen > 0 && !CC.slice(markOpen, markAt).includes("</Button>") ? CC.slice(markOpen, markAt) : ""
     check("[control] the finders see both buttons (a blind scan would pass anything)", !!door && !!markDone, { door: door.slice(0, 120), markDone: markDone.slice(0, 120) })
-    check("C2 NEGATIVE (red at base) — the \"Fix first\" Academy action is the page's primary (no outline variant) and \"Mark done\" is secondary (outline)",
-      !/variant=/.test(door) && /variant="outline"/.test(markDone), { door, markDone: markDone.slice(0, 200) })
+    // PIN MOVED (wave 159 round QZ pass 7, lane UB): "Mark done" went from outline to a compact ghost text button (the review: three
+    // full-width "Mark done" buttons still competed with the one primary). The rule is unchanged — the Academy fix is the primary and
+    // "Mark done" is NOT (any non-default variant) — and test:wave159-ub B1 counts exactly one filled primary in the rendered page.
+    check("C2 NEGATIVE (red at base) — the \"Fix first\" Academy action is the page's primary (no outline variant) and \"Mark done\" is secondary (outline or a ghost text button, never the default fill)",
+      !/variant=/.test(door) && /variant="(outline|ghost|link)"/.test(markDone), { door, markDone: markDone.slice(0, 200) })
     check("C4 NEGATIVE (red at base) — the Academy button's wrapped label sits inside its own padding (h-auto, py-2, leading-snug, a 44 px floor)",
       /h-auto/.test(door) && /\bpy-2\b/.test(door) && /leading-snug/.test(door) && /min-h-touch/.test(door), door)
-    check("C2 POSITIVE CONTROL the report column still sticks beside the playbooks on a wide screen (lane FQ6's lg:sticky lg:top-6)", /lg:sticky lg:top-6/.test(CC))
+    // PIN MOVED (wave 159 round QZ pass 7, lane UB): the report column no longer sticks — it carries the Interventions card under
+    // the report (the sticky card was taller than a laptop viewport and hid its own bottom; every capture drew the blank). Same
+    // control, its subject moved: the column beside the playbooks is still the report's, now with the card that fills it.
+    check("C2 POSITIVE CONTROL the report column beside the playbooks carries the Interventions card under the report (lane UB; it replaced lane FQ6's lg:sticky lg:top-6)",
+      /data-coaching-report-column=""/.test(CC) && CC.indexOf("data-coaching-interventions") > CC.indexOf("Generate New Report") && CC.indexOf("data-coaching-interventions") < CC.indexOf("Stage Playbooks") && !/lg:sticky/.test(CC))
 
     const AC = await load("lib/kernel/agent-coaching.ts")
     if (fn(AC, "composeCoachingBrief")) {
