@@ -88,7 +88,7 @@ async function loadProfile(slug: string): Promise<{
     .select(
       "id, user_id, brokerage_id, license_number, license_state, photo_url, " +
       "bio, specializations, years_experience, phone_mobile, phone_office, " +
-      "total_sales_lifetime, listings_active"
+      "total_sales_lifetime"
     )
     .eq("public_slug", slug)
     .maybeSingle()
@@ -96,13 +96,13 @@ async function loadProfile(slug: string): Promise<{
   if (!agentRow) return null
   const agent = agentRow as any
 
-  const [{ data: user }, { data: brokerage }, { data: listings }, { data: reviews }] =
+  const [{ data: user }, { data: brokerage }, { data: listings, count: activeListingCount, error: listingsError }, { data: reviews }] =
     await Promise.all([
       svc.from("users").select("first_name, last_name, email, phone").eq("id", agent.user_id).maybeSingle(),
       svc.from("brokerages").select("name, phone, logo_url, primary_color, slug, widget_enabled").eq("id", agent.brokerage_id).maybeSingle(),
       svc
         .from("listings")
-        .select("id, address, city, state, list_price, bedrooms, bathrooms, sqft, status, primary_photo_url")
+        .select("id, address, city, state, list_price, bedrooms, bathrooms, sqft, status, primary_photo_url", { count: "exact" })
         .eq("agent_id", agent.id)
         // C12 (wave 147, lane 147F — owner ruling 8): the public profile NARROWS the shared public set to `active` and,
         // like every public reader, never shows an ARCHIVED listing (`deleted_at` — it was missing here).
@@ -158,7 +158,11 @@ async function loadProfile(slug: string): Promise<{
       // The website's own rule (siteBrandColor): a #rrggbb value, else the neutral navy — an unchecked stored value was painted as is.
       primaryColor: siteBrandColor(brokerage?.primary_color).color,
       totalSalesLifetime: agent.total_sales_lifetime ?? null,
-      listingsActive: agent.listings_active ?? null,
+      // COUNTED FROM THE ROWS (wave 159 round QZ, integrator, from lane UG's note): this read agents.listings_active, which
+      // nothing writes (live 2026-12-24: 0 of 5 rows set), so the stat never showed. It is now the exact count of the same
+      // active, unarchived rows the "Active Listings" section shows six of — the predicate the site's agent tiles use
+      // (app/site/[slug]/page.tsx). A refused read shows no count, never 0.
+      listingsActive: listingsError ? null : (activeListingCount ?? null),
     },
     listings: (listings ?? []) as ListingItem[],
     reviews: reviewArr as ReviewItem[],

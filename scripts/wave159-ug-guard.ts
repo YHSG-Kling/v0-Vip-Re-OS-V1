@@ -448,6 +448,19 @@ async function main() {
   check("UG7 NEGATIVE (red at base: the header's filled \"What's My Home Worth?\" competed with the form's filled \"Send Message\") — \"Send Message\" is the page's ONE filled control; the home-value link is an outline action like Call and Email",
     JSON.stringify(filled(ag.html)) === JSON.stringify(["Send Message"]) && !/background-color/.test(/<a\b[^>]*>/.exec(homeValue)?.[0] ?? "") && /\bborder\b/.test(/<a\b[^>]*>/.exec(homeValue)?.[0] ?? ""), { filled: filled(ag.html), homeValue: /<a\b[^>]*>/.exec(homeValue)?.[0]?.slice(0, 300) })
 
+  // UG8 (integrator, from this lane's note): agents.listings_active has no writer (live 2026-12-24: 0 of 5 rows set; only the
+  // privileged-column trigger names it). Its two readers — the agent page's stat and the goals prompt — count the rows instead.
+  {
+    const readsDead = (src: string) => /\blistings_active\b/.test(src)
+    check("UG8 POSITIVE CONTROL — the finder flags a select naming the writerless column and passes a comment naming it",
+      readsDead(stripComments(`await svc.from("agents").select("total_sales_lifetime, listings_active")`)) && !readsDead(stripComments(`// agents.listings_active, which nothing writes\nconst x = 1`)))
+    const agentPage = code("app/p/[agentSlug]/page.tsx"), goals = code("app/actions/ai-agent-goals.ts")
+    check("UG8 NEGATIVE (red before: both read agents.listings_active, so the stat never showed and the model was always told 0) — neither reads it; the page's count is the active rows' exact count and the prompt says Unknown when the count is refused",
+      !readsDead(agentPage) && !readsDead(goals) &&
+        /\.from\("listings"\)\s*\.select\([^)]*\{\s*count:\s*"exact"\s*\}\)/.test(agentPage) && /listingsActive:\s*listingsError\s*\?\s*null\s*:/.test(agentPage) &&
+        /\.from\("listings"\)\s*\.select\("id",\s*\{\s*count:\s*"exact",\s*head:\s*true\s*\}\)/.test(goals) && /"Unknown"\s*:\s*activeListingCount/.test(goals))
+  }
+
   console.log(`\nWAVE159-UG: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)
 }
