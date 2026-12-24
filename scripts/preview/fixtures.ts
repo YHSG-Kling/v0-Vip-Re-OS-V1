@@ -469,6 +469,9 @@ export function buildFixtures(): Db {
     // (scripts/check-vocabularies.ts listing_presentations.status) holds five values and no null. The fixture server applies no column
     // defaults, so the row now carries the value the database would have written for this insert.
     status: "draft",
+    // The deck's seller (integrator, from lane UC's note): l1's seller is Helen Castillo (seller_contact_id above, contacts.id), so
+    // the deck names her — the Studio's "shareable copy goes to" line then reads the real recipient instead of the no-seller line.
+    contact_id: PERSONAS.seller.contactId,
     // The shape lib/workflow/intelligence/listing-presentation-builder.ts writes (SlideDeckSlide: title, layout, content).
     // The first cut seeded titles with NO layout, and the viewer crashed on it (layoutIcons[undefined]) — a fixture artefact,
     // not something the builder writes; it is listed, not counted as fixed (docs/operations/WAVE159-RUNNING-APP-SCREENS.md).
