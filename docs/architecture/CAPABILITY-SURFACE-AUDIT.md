@@ -6,7 +6,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 
 **Verdicts.** BUILT — the screen reaches a data path. PARTIAL — it reaches one and says honestly that a part is not available / not configured. UNWIRED — interactive controls, no data path. STATIC — informational, no controls, no data (not a defect). REDIRECT — an alias that lands elsewhere. MISSING — no page serves the href. Dead CONTROLS inside a BUILT screen are `test:ui-wiring-census`'s (hard zero on every journey); page role gates are `test:page-role-gate-roster`'s; colour contrast is `test:ui-palette-contrast`'s.
 
-**Totals:** 915 role-surfaces — BUILT 811 · PARTIAL 87 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
+**Totals:** 914 role-surfaces — BUILT 810 · PARTIAL 87 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
 
 ## Role × domain (B = BUILT, P = PARTIAL, U = UNWIRED, S = STATIC, R = REDIRECT, M = MISSING; **GAP** = ruling 18 expects this level here and no surface exists; · = not expected, none)
 
@@ -20,7 +20,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 | **forms** | B1 | B1 | B7 P1 | B1 | B7 P1 | · | B1 | B1 | B2 | B3 |
 | **transactions** | B1 P1 | · | B1 P1 | B1 P1 | B4 P1 | · | B7 P1 | B4 P1 | B3 | B8 |
 | **closings** | · | · | B3 | B2 | B3 | · | · | · | · | B2 |
-| **portals · dashboards · login · onboarding** | B3 | B5 P1 S1 | B13 | B10 | B12 P1 | B2 | B3 | B2 | B17 S1 | B10 |
+| **portals · dashboards · login · onboarding** | B3 | B5 P1 S1 | B13 | B10 | B12 P1 | B2 | B3 | B2 | B17 S1 | B9 |
 | **vendor marketplace** | B1 | · | B2 | · | B1 | · | B2 | B1 | B1 | B4 |
 | **education** | B1 | · | B7 | B5 | B6 | B1 | B1 | B1 | B2 | · |
 | **agent referral · recruiting · agreements · gamification** | B2 | · | B7 | B7 | B10 | · | · | · | B1 | · |
@@ -203,7 +203,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/actions/lifetime-npv.ts` | 264 | server | not configured | implemented-missing-owner-config | code | platform env CRON_SECRET, NEXT_PUBLIC_APP_URL, VERCEL_URL | kept: honest configuration copy (derived) |
 | `app/actions/managing-broker.ts` | 30 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/negotiation-strategy.ts` | 75 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
-| `app/actions/offer-intents.ts` | 68 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
+| `app/actions/offer-intents.ts` | 70 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/pl-truth-engine.ts` | 35 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/podcast-generation.ts` | 201, 385 | server | not configured | implemented-missing-owner-config | allow-list | the agent's ElevenLabs voice clone (agent connection) or ELEVENLABS_API_KEY (platform env) | kept: names where to set it |
 | `app/actions/podcast-generation.ts` | 394 | server | not configured | implemented-missing-owner-config | code | platform env ELEVENLABS_API_KEY | kept: names where to set it |
@@ -274,7 +274,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/dashboard/admin/compliance/tcpa/page.tsx` | 68 | ui | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/dashboard/admin/onboarding/components/os/setup-blockers-panel.tsx` | 34 | ui | not configured | implemented-missing-owner-config | allow-list | the tenant setup board lists each setup item the owner has not configured yet | kept: the setup board IS the configuration surface |
 | `app/dashboard/admin/phone-settings/page.tsx` | 16 | ui | not configured | implemented-missing-owner-config | code | tenant / provider connection probe (unconfigured) | kept: status label on the page that configures it |
-| `app/dashboard/admin/phone-settings/phone-settings-client.tsx` | 221 | ui | isn't configured | implemented-missing-owner-config | allow-list | the platform voice provider key (ELEVENLABS_API_KEY) is unset; the 503 says so — a TENANT is told the capability status and who switches it on, never the variable (readiness V6: platform configuration never reaches a tenant screen) | copy corrected (was "isn't available yet") |
+| `app/dashboard/admin/phone-settings/phone-settings-client.tsx` | 223 | ui | isn't configured | implemented-missing-owner-config | allow-list | the platform voice provider key (ELEVENLABS_API_KEY) is unset; the 503 says so — a TENANT is told the capability status and who switches it on, never the variable (readiness V6: platform configuration never reaches a tenant screen) | copy corrected (was "isn't available yet") |
 | `app/dashboard/admin/strategy-insights/page.tsx` | 38 | ui | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/dashboard/admin/transaction-propensity/page.tsx` | 39 | ui | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/dashboard/admin/voice-dial-batches/page.tsx` | 30 | ui | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
@@ -555,7 +555,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | education | Learning Module Approvals `/dashboard/admin/learning-modules/approvals` | `app/dashboard/admin/learning-modules/approvals/page.tsx` | app/actions/learning-modules-approvals.ts (listPendingApprovalModulesAction, listRecentModuleDecisionsAction, approveLearningModuleAction, …) · app/actions/academy-learning.ts (markModuleViewed, submitModuleQuiz, LearnerModuleView, …) | BUILT |
 | education | ↳ from My Team `/dashboard/coaching` | `app/dashboard/coaching/page.tsx` | app/actions/onboarding/mentor-session.ts (respondToCoachingMomentAction, readSharedClientCardAction, revokeClientShareAction, …) · app/actions/assistant.ts (getCoachingTips, completeSuggestion, dismissSuggestion) | BUILT |
 | education | Education Library `/dashboard/education` | `app/dashboard/education/page.tsx` | app/actions/content-generation-engine.ts (generateText, generateVideo, generateAudio, …) · app/actions/education-kernel.ts (createResourceAction, assignResourceAction, recordCompletionAction, …) | BUILT |
-| financials · billing | Billing `/dashboard/admin/billing` | `app/dashboard/admin/billing/page.tsx` | app/actions/billing.ts (getOfficeBillingViewAction, getBillingAdminAction, OfficeBillingView, …) · app/actions/sponsor-conversion.ts (getMySponsorConversionOffersAction, getPayerSponsorConversionViewAction, decideDepartedDealCustodyAction, …) | PARTIAL |
+| financials · billing | Billing `/dashboard/admin/billing` | `app/dashboard/admin/billing/page.tsx` | app/actions/sponsor-conversion.ts (getMySponsorConversionOffersAction, getPayerSponsorConversionViewAction, decideDepartedDealCustodyAction, …) · app/actions/billing.ts (getOfficeBillingViewAction, getBillingAdminAction, OfficeBillingView, …) | PARTIAL |
 | financials · billing | Brokerage Fees `/dashboard/admin/fees` | `app/dashboard/admin/fees/page.tsx` | app/actions/brokerage-fees.ts (listFeeTypes, listBrokerageCharges, createFeeType, …) | BUILT |
 | financials · billing | Usage Metrics `/dashboard/admin/usage` | `app/dashboard/admin/usage/page.tsx` | lib/auth/resolve-user-role.ts | BUILT |
 | financials · billing | ↳ from My Team `/dashboard/financials` | `app/dashboard/financials/page.tsx` | app/actions/financial-kernel.ts (loadFinancialWorkspaceAction, loadAgentFinancialSummaryAction) | BUILT |
@@ -1270,7 +1270,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | transactions | portal ·/transaction/[transactionId] `/portal/[contactId]/transaction/[transactionId]` | `app/portal/[contactId]/transaction/[transactionId]/page.tsx` | app/actions/portal-loan-checklist.ts (loadBuyerLoanChecklist, BuyerLoanChecklist) · app/actions/transactions.ts (loadClientDashboard) | BUILT |
 | vendor marketplace | portal ·/vendors `/portal/[contactId]/vendors` | `app/portal/[contactId]/vendors/page.tsx` | app/actions/contact-vendor-booking.ts (requestContactVendorBooking, rateVendorBookingAsClient) · app/actions/vendor-respa.ts (acknowledgeVendorDisclosureAction) | BUILT |
 
-### vendors · partners (38)
+### vendors · partners (37)
 
 | domain | surface | page | action behind it | verdict |
 |---|---|---|---|---|
@@ -1293,7 +1293,6 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | portals · dashboards · login · onboarding | ↳ from More `/portal/lender` | `app/portal/lender/page.tsx` | app/actions/multi-persona.ts (getLenderDashboard) · lib/kernel/lender-linkage.ts | BUILT |
 | portals · dashboards · login · onboarding | ↳ from Approvals `/portal/lender/x` | `app/portal/lender/[transactionId]/page.tsx` | app/actions/lender-portal-actions.ts (getLenderTransactionDetail, uploadLenderDocument, issueClearToClose, …) · app/actions/partner-orders.ts (createLenderApplication, updateLenderApplicationStatus) | BUILT |
 | portals · dashboards · login · onboarding | ↳ from Title Dashboard `/portal/title` | `app/portal/title/page.tsx` | app/actions/title-portal.ts (getTitleDashboard) | BUILT |
-| portals · dashboards · login · onboarding | ↳ from Dashboard `/portal/vendor` | `app/portal/vendor/page.tsx` | app/actions/vendor-service-areas.ts (declareVendorServiceAreaAction, withdrawVendorServiceAreaAction) · app/actions/multi-persona.ts (getVendorBookings) | BUILT |
 | portals · dashboards · login · onboarding | Title Dashboard `/title/dashboard` | `app/title/dashboard/page.tsx` | app/actions/title-portal.ts (getTitleTransactionDetail, batchConfirmTitleMilestones, batchSendTitleMilestonesToSettlement, …) · fetch /api/external-portal/documents/download | BUILT |
 | portals · dashboards · login · onboarding | Dashboard `/vendor/dashboard` | `app/vendor/dashboard/page.tsx` | app/actions/vendor-marketplace.ts (getAllVendorBookings) · app/actions/vendor-portal.ts (getVendorJobs) | BUILT |
 | settings · people · support | Settings `/lender/settings` | `app/lender/settings/page.tsx` (redirects → app/settings/general/page.tsx) | app/actions/privacy/privacy-notice.ts (getPrivacyNoticeStatusAction, recordPrivacyNoticeShownAction, acknowledgePrivacyNoticeAction, …) · app/actions/settings/global-settings-actions.ts (getGlobalSettings, getBrokerageStateAgreementAction, alignBrokerageStateSettingsAction, …) | BUILT |
