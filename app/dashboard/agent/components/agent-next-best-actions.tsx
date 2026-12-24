@@ -5,7 +5,7 @@ import { plainLabel, PRIORITY_LABEL } from "@/app/components/layout/plain-label"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Target, CheckCircle2, UserPlus } from "lucide-react"
+import { Target, UserPlus } from "lucide-react"
 import { ActionPlanCard } from "@/app/components/shared/ActionPlanCard"
 
 interface AgentNextBestActionsProps {
@@ -67,7 +67,6 @@ export function AgentNextBestActions({
   const stated = new Set((excludeTitles ?? []).map(titleKey).filter(Boolean))
   const briefingActions = distinctBy(briefingActionsIn, (a) => `${titleKey(a.action)}|${a.entity_id ?? ""}`, (a) => a.action, stated)
   const actionPlans = actionPlansIn ? distinctBy(actionPlansIn, (p) => `${titleKey(p.title)}|${p.contact_id ?? ""}`, (p) => p.title, stated) : actionPlansIn
-  const statedAbove = briefingActionsIn.length + (actionPlansIn?.length ?? 0) > briefingActions.length + (actionPlans?.length ?? 0)
   const highPriorityActions = briefingActions.filter(a => a.priority === 'high')
   const otherActions = briefingActions.filter(a => a.priority !== 'high')
 
@@ -85,6 +84,10 @@ export function AgentNextBestActions({
   const hasPlans = actionPlans && actionPlans.length > 0
   const isEmpty = !hasUrgent && !hasToday && !hasRecommendations && !hasPlans
 
+  // Nothing to add is no card (wave 159 round QZ pass 6, lane TA — the review, agent home: the appraisal was the next best
+  // action, then a "Next Best Actions" card said there was nothing more; owner: "if there is nothing new, then dont show those
+  // sections"). The one empty state kept is the brand-new account's, which offers its first step.
+  if (isEmpty && !(bookSize && bookSize.contacts === 0)) return null
   if (isEmpty) {
     return (
       <Card>
@@ -96,28 +99,18 @@ export function AgentNextBestActions({
         </CardHeader>
         <CardContent>
           {/* An empty card never celebrates (wave 159, lane FB): an account with no contacts got "Your pipeline is clear. Great
-              work today." It now says what is true and offers the first step. */}
-          {bookSize && bookSize.contacts === 0 ? (
-            <div className="space-y-3 py-6 text-center">
-              <UserPlus className="mx-auto h-10 w-10 text-muted-foreground" aria-hidden="true" />
-              <p className="font-medium text-foreground">No contacts yet.</p>
-              <p className="text-sm text-muted-foreground">Your next actions are built from your contacts and deals.</p>
-              <Button asChild size="sm" className="w-full sm:w-auto">
-                <Link href="/crm/contacts/new">Add your first contact</Link>
-              </Button>
-            </div>
-          ) : (
-            // Never "nothing is waiting on you" (wave 159 round QZ, fix lane FQ1): this card reads only today's brief, and the
-            // Action Queue above it was full while it said so. It says what IT holds, and where the rest is, in one line.
-            <p className="flex items-start gap-2 text-sm text-muted-foreground" data-nba-empty={statedAbove ? "stated-above" : "clear"}>
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span>
-                {statedAbove
-                  ? "Nothing more from today's brief. Your next step is in Today's focus above; the Action Queue lists the rest."
-                  : "Nothing from today's brief is waiting on you right now. New tasks, showings and follow-ups appear here; the Action Queue lists the rest."}
-              </span>
-            </p>
-          )}
+              work today." It now says what is true and offers the first step. TOMBSTONE (wave 159 round QZ pass 6, lane TA): the
+              one-line "Nothing from today's brief…" / "Nothing more from today's brief…" empty card for a real book is gone — the
+              card is not drawn (the early return above); the survivors are Today's focus (app/components/shell/todays-focus-card.tsx,
+              the brief's items) and the Action Queue on the same page (AgentActionQueueCard, the rest). */}
+          <div className="space-y-3 py-6 text-center">
+            <UserPlus className="mx-auto h-10 w-10 text-muted-foreground" aria-hidden="true" />
+            <p className="font-medium text-foreground">No contacts yet.</p>
+            <p className="text-sm text-muted-foreground">Your next actions are built from your contacts and deals.</p>
+            <Button asChild size="sm" className="w-full sm:w-auto">
+              <Link href="/crm/contacts/new">Add your first contact</Link>
+            </Button>
+          </div>
         </CardContent>
       </Card>
     )

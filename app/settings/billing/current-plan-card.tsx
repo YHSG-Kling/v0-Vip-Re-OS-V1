@@ -61,6 +61,7 @@ interface CurrentPlanCardProps {
  *  (the publishable key, ONLINE_PAYMENT_READY) AND the subscription is Stripe-linked (createBrokerageBillingPortalAction opens the
  *  portal for the subscription's stripe_customer_id). "Manage billing" sat in the header directly above "Online payment isn't
  *  switched on for your account yet" — a door the screen itself said was shut. */
+/** @proofSeam scripts/wave159-td-guard.ts drives it on fixture plans; production caller: CurrentPlanCard (this file). */
 export function portalCanOpen(onlinePaymentReady: boolean, subscription: { stripe_customer_id?: string | null } | null | undefined): boolean {
   return onlinePaymentReady && Boolean(String(subscription?.stripe_customer_id ?? "").trim())
 }

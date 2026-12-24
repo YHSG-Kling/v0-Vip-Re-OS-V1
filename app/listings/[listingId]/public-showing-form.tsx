@@ -80,6 +80,7 @@ export function ListingContactCard({ listingId, sessionToken, agentName }: Props
 
 type RepresentationStatus = "unrepresented" | "represented" | "prefer_not_to_say"
 
+/** @proofSeam scripts/wave159-se-guard.ts and wave159-te-guard.ts render it alone; production caller: ListingContactCard (this file), mounted by app/listings/[listingId]/page.tsx. */
 export function PublicShowingForm({ listingId, sessionToken }: Props) {
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle")
   const [agentName, setAgentName] = useState<string | null>(null)

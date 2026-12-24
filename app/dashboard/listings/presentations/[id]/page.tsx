@@ -23,14 +23,24 @@ interface PageProps {
  * platform key; pricing on the plan page still also needs the agent's recorded share of the approved estimate for that version.
  * A buyer consultation, a closed plan or no signing key → no link, and the reason is said.
  */
-async function sellerShare(supabase: Awaited<ReturnType<typeof createClient>>, pres: Record<string, any>): Promise<{ sellerShareUrl: string | null; sellerShareNote: string | null; sellerShareNext?: { label: string; href: string } | null }> {
-  const { isBuyerConsultationType, signSellerPlanShare, sellerPlanShareUrl } = await import("@/lib/listing-presentation/presell-policy")
+async function sellerShare(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  pres: Record<string, any>,
+  facts: { listing: { id: string } | null; seller: { id: string; name: string | null } | null },
+): Promise<{ sellerShareUrl: string | null; sellerShareNote: string | null; sellerShareNext?: { label: string; href: string } | null; sellerLinkLabel?: string | null }> {
+  const { isBuyerConsultationType, signSellerPlanShare, sellerPlanShareUrl, presentationSellerLinkState } = await import("@/lib/listing-presentation/presell-policy")
   if (isBuyerConsultationType(pres.presentation_type)) return { sellerShareUrl: null, sellerShareNote: null }
   // round QZ pass 2 (lane FQ2): "No seller on record — no private link." was a status with no next step (reviewer S3). The link is
-  // signed for the seller ON this presentation (contact_id), and nothing on this screen can add one: a seller reaches a presentation
-  // through their listing appointment — booking it runs lib/workflow-orchestrator/chains/listing-appt-prep.ts, which makes (or
-  // completes) the presentation FOR that contact. So the note says why, and names the step that issues the link, in the calendar.
-  if (!pres.contact_id) return { sellerShareUrl: null, sellerShareNote: "No seller is linked to this presentation, so no private link can be sent. A seller's private link comes with the presentation made for their listing appointment.", sellerShareNext: { label: "Book the listing appointment", href: "/dashboard/calendar" } }
+  // signed for the seller ON this presentation (contact_id). Round QZ pass 6 (lane TB): "Book the listing appointment" was offered
+  // for a home already listed, its seller on the listing — the next step now follows the listing the address names
+  // (presentationSellerLinkState): link that seller, add one on the listing, or (no listing) book the appointment that makes the
+  // presentation FOR its seller.
+  if (!pres.contact_id) {
+    const state = presentationSellerLinkState(facts)
+    return state.next.kind === "link_seller"
+      ? { sellerShareUrl: null, sellerShareNote: state.note, sellerLinkLabel: state.next.label }
+      : { sellerShareUrl: null, sellerShareNote: state.note, sellerShareNext: { label: state.next.label, href: state.next.href } }
+  }
   const { readSellerPacketAccess } = await import("@/lib/listing-presentation/box-kit-pieces")
   const access = await readSellerPacketAccess(supabase as never, { presentationId: String(pres.id), linkVersion: null })
   if (!access.open || !access.currentVersion) return { sellerShareUrl: null, sellerShareNote: `No private link yet: ${access.reason}.` }
@@ -77,6 +87,14 @@ export default async function ListingPresentationPage({ params }: PageProps) {
     }
   }
 
+  // Round QZ pass 6 (lane TB): the listing this presentation is about (its address, in this tenant) — for the seller's next step
+  // and for the cover, which carries the photo the listing already publishes. A refused read is logged and the screen offers
+  // neither: nothing is guessed.
+  const { loadPresentationListing, listingCoverPhoto } = await import("@/lib/listing-presentation/presell-policy")
+  const listingFacts = await loadPresentationListing(supabase, { brokerage_id: pres.brokerage_id ?? null, property_address: pres.property_address ?? null })
+  if (!listingFacts.ok) console.error(`[presentation] listing unreadable: ${listingFacts.reason}`)
+  const facts = listingFacts.ok ? listingFacts : { listing: null, seller: null }
+
   const presentation: Presentation = {
     id:                pres.id,
     propertyAddress:   pres.property_address ?? null,
@@ -100,7 +118,9 @@ export default async function ListingPresentationPage({ params }: PageProps) {
     brandColor,
     brandLogoUrl,
     presentationType:  pres.presentation_type ?? null,
-    ...(await sellerShare(supabase, pres)),
+    listingId:         facts.listing?.id ?? null,
+    coverPhotoUrl:     listingCoverPhoto(facts.listing),
+    ...(await sellerShare(supabase, pres, facts)),
   }
 
   return <PresentationViewer presentation={presentation} />

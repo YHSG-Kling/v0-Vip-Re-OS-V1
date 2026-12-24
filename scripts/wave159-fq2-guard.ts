@@ -508,7 +508,11 @@ async function main() {
   await t("E4 NEGATIVE · no seller on the presentation: the note says why no link can be sent and names the step that brings one (Book the listing appointment → the calendar), rendered as a link", () => {
     const p = code(PRES_PAGE)
     const html = viewer({ sellerShareNote: "No seller is linked to this presentation, so no private link can be sent.", sellerShareNext: { label: "Book the listing appointment", href: "/dashboard/calendar" } })
-    return [/sellerShareNext: \{ label: "Book the listing appointment", href: "\/dashboard\/calendar" \}/.test(p) && !/No seller on record — no private link\./.test(p) && /<a[^>]*href="\/dashboard\/calendar"[^>]*>Book the listing appointment<\/a>/.test(html), "next step"]
+    // Round QZ pass 6 (lane TB) moved the source pin: the next step now follows the listing the address names (a home already
+    // listed links ITS seller — lib/listing-presentation/presell-policy.ts presentationSellerLinkState), and with NO listing it is
+    // still the appointment, in the calendar. The rule is unchanged: why no link, and the step that brings one, as a link.
+    const rule = code("lib/listing-presentation/presell-policy.ts")
+    return [/presentationSellerLinkState\(facts\)/.test(p) && /next: \{ kind: "href", label: "Book the listing appointment", href: "\/dashboard\/calendar" \}/.test(rule) && !/No seller on record — no private link\./.test(p) && /<a[^>]*href="\/dashboard\/calendar"[^>]*>Book the listing appointment<\/a>/.test(html), "next step"]
   })
   await t("E5 NEGATIVE · (source, stripped) the page reads the brokerage's color and logo with the error READ, and passes only an https logo", () => {
     const p = code(PRES_PAGE)

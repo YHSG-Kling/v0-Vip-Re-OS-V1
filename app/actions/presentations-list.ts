@@ -51,3 +51,52 @@ export async function loadUpcomingPresentations(): Promise<UpcomingPresentation[
     packetDocumentId: row.packet_document_id,
   }))
 }
+
+/**
+ * LINK A SELLER PRESENTATION TO ITS LISTING'S SELLER (round QZ pass 6, lane TB). A presentation built in the studio carries an
+ * address and no seller, so it could never issue the seller's private link — and the screen told the agent to book a listing
+ * appointment for a home already listed. No writer existed (§1.2: the missing half is built). The door:
+ *   · the SESSION decides the tenant and the seat; the presentation is read on the session client (row security) and must sit in
+ *     the caller's brokerage; only its presenter or a tenant admin may link it;
+ *   · a buyer consultation is refused (a buyer is never a seller's audience), and a presentation that already names a seller is
+ *     never re-pointed;
+ *   · WHICH seller is never the caller's to say: it is the seller_contact_id of the ONE listing the presentation's address names in
+ *     the same tenant (lib/listing-presentation/presell-policy.ts loadPresentationListing — the page's own reader);
+ *   · the write is pinned to the tenant and to `contact_id is null`, and COUNTED — zero rows is said, never success.
+ */
+export async function linkPresentationToListingSeller(presentationId: string): Promise<{ success: true; sellerName: string | null } | { success: false; error: string }> {
+  const id = String(presentationId ?? "")
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { success: false, error: "Invalid presentation ID" }
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { success: false, error: "Sign in to link the seller." }
+  const { data: me, error: meErr } = await supabase.from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+  if (meErr || !me?.brokerage_id) return { success: false, error: "Your brokerage could not be read — nothing was changed." }
+  const { data: pres, error: pErr } = await supabase.from("listing_presentations")
+    .select("id, brokerage_id, contact_id, property_address, agent_user_id, presentation_type").eq("id", id).maybeSingle()
+  if (pErr) return { success: false, error: "This presentation could not be read — nothing was changed." }
+  if (!pres || pres.brokerage_id !== me.brokerage_id) return { success: false, error: "Presentation not found in your brokerage" }
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (pres.agent_user_id !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? "").toLowerCase())) {
+    return { success: false, error: "Only the presenting agent or a brokerage admin can link this presentation's seller." }
+  }
+  const { isBuyerConsultationType, loadPresentationListing } = await import("@/lib/listing-presentation/presell-policy")
+  if (isBuyerConsultationType(pres.presentation_type)) return { success: false, error: "A buyer consultation has no seller to link." }
+  if (pres.contact_id) return { success: false, error: "This presentation is already linked to a seller." }
+
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const facts = await loadPresentationListing(svc, { brokerage_id: me.brokerage_id, property_address: pres.property_address ?? null })
+  if (!facts.ok) return { success: false, error: `Nothing was changed: ${facts.reason}.` }
+  if (!facts.listing || !facts.seller) return { success: false, error: "No listing with a seller on record matches this presentation's address." }
+
+  const { data: linked, error } = await svc.from("listing_presentations")
+    .update({ contact_id: facts.seller.id, updated_at: new Date().toISOString() })
+    .eq("id", id).eq("brokerage_id", me.brokerage_id).is("contact_id", null)
+    .select("id")
+  if (error) return { success: false, error: `The seller was not linked: ${error.message}` }
+  if (!linked || linked.length === 0) return { success: false, error: "The seller was not linked — the presentation changed since you opened it. Reload and try again." }
+  const { revalidatePath } = await import("next/cache")
+  revalidatePath(`/dashboard/listings/presentations/${id}`)
+  return { success: true, sellerName: facts.seller.name }
+}

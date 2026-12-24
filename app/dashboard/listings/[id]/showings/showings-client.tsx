@@ -121,6 +121,36 @@ export default function ShowingsClient({
     })
   }
 
+  // Pending requests — manual mode only. They LEAD when some are waiting on the agent; with none, the card follows the showings list
+  // (round QZ pass 6, lane TB: the empty card sat between the header and the one showing). Rendered in one place or the other,
+  // so reading order and visual order agree.
+  const requestsWaiting = requests.length > 0
+  // gap-0: the header's own pb-3 is the gap (the primitive's gap-6 left ~200 px of card around one empty line).
+  const requestsCard = mode.mode === "manual" ? (
+          <Card className="gap-0" data-pending-requests={requestsWaiting ? "waiting" : "none"}>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <CalendarCheck className="h-4 w-4" />
+                Pending Requests
+                {requests.length > 0 && (
+                  <Badge variant="destructive" className="ml-1 text-xs">
+                    {requests.length}
+                  </Badge>
+                )}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <ShowingRequestsPanel
+                requests={requests}
+                listing={listing}
+                brokerageId={brokerageId}
+                agentUserId={agentUserId}
+                onUpdate={setRequests}
+              />
+            </CardContent>
+          </Card>
+  ) : null
+
   return (
     <div className="flex flex-col gap-6 p-6">
       {/* Schedule Showing Dialog */}
@@ -160,9 +190,19 @@ export default function ShowingsClient({
         </DialogContent>
       </Dialog>
 
-      {/* Header */}
+      {/* Header. Round QZ pass 6 (lane TB): a trail back to the listing — the top bar named the section ("My Listings") and the
+          page had no way back to the home it is about. */}
       <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+        <div className="min-w-0">
+          <nav aria-label="Breadcrumb" className="mb-1 text-xs text-muted-foreground" data-showings-trail="">
+            <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <li><Link href="/dashboard/listings" className="hover:text-foreground hover:underline underline-offset-2">My Listings</Link></li>
+              <li aria-hidden="true">›</li>
+              <li className="min-w-0 break-words"><Link href={`/dashboard/listings/${listing.id}`} className="hover:text-foreground hover:underline underline-offset-2">{listing.address}</Link></li>
+              <li aria-hidden="true">›</li>
+              <li aria-current="page" className="text-foreground">Showings</li>
+            </ol>
+          </nav>
           <h1 className="text-2xl font-semibold text-foreground">Showings</h1>
           <p className="text-sm text-muted-foreground">{fullAddress}</p>
         </div>
@@ -190,60 +230,14 @@ export default function ShowingsClient({
         </div>
       </div>
 
-      {/* ShowingTime / Manual mode banner */}
-      {mode.mode === "showingtime" ? (
-        <ShowingTimeBanner />
-      ) : (
-        <Card className="gap-0 py-0 border-dashed border-muted-foreground/30 bg-muted/20">
-          <CardContent className="flex items-start gap-3 py-3">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-            <div>
-              <p className="text-sm font-medium text-foreground">Manual mode</p>
-              <p className="text-sm text-muted-foreground">
-                Connect ShowingTime in{" "}
-                <a href="/dashboard/settings/integrations" className="underline hover:text-foreground">
-                  Settings &rarr; Integrations
-                </a>{" "}
-                to sync showings automatically.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* The AI cards — below the title and the mode banner, inside the page gutter (wave 159 round QZ, lane FE). */}
-      {intelligence ? <div className="grid gap-4 lg:grid-cols-2" data-showings-ai="">{intelligence}</div> : null}
-
+      {/* Round QZ pass 6 (lane TB): THE WORK FIRST. At 390 the mode banner, the intelligence notice and the seller-sentiment card
+          stacked above the one showing and its Collect Feedback, more than a screen down. The showings lead now; the setup notes
+          and the AI cards follow them (below), each a compact line when it has nothing to show. */}
       {/* Main two-panel layout */}
       <div className="flex flex-col gap-6 lg:flex-row">
         {/* Left: requests + confirmed showings */}
         <div className="flex flex-1 flex-col gap-6">
-          {/* Pending requests — manual mode only */}
-          {/* gap-0: the header's own pb-3 is the gap (the primitive's gap-6 left ~200 px of card around one empty line). */}
-          {mode.mode === "manual" && (
-            <Card className="gap-0">
-              <CardHeader className="pb-3">
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <CalendarCheck className="h-4 w-4" />
-                  Pending Requests
-                  {requests.length > 0 && (
-                    <Badge variant="destructive" className="ml-1 text-xs">
-                      {requests.length}
-                    </Badge>
-                  )}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="p-0">
-                <ShowingRequestsPanel
-                  requests={requests}
-                  listing={listing}
-                  brokerageId={brokerageId}
-                  agentUserId={agentUserId}
-                  onUpdate={setRequests}
-                />
-              </CardContent>
-            </Card>
-          )}
+          {requestsWaiting && requestsCard}
 
           {/* Confirmed showings — the anchor the intelligence card's "View showings" lands on. */}
           <Card id="showings-list" className="scroll-mt-20 gap-0">
@@ -267,6 +261,8 @@ export default function ShowingsClient({
               />
             </CardContent>
           </Card>
+
+          {!requestsWaiting && requestsCard}
         </div>
 
         {/* Right: feedback summary panel (300px) */}
@@ -278,6 +274,27 @@ export default function ShowingsClient({
           />
         </div>
       </div>
+
+      {/* Setup and insights, under the work (lane TB). Manual mode is ONE line; the AI cards follow (wave 159 round QZ, lane FE:
+          inside the page gutter), each a single line when it has nothing to show. */}
+      <section aria-label="Showing setup and insights" className="grid gap-x-4 gap-y-2 lg:grid-cols-2" data-showings-ai="">
+        {mode.mode === "showingtime" ? (
+          <div className="lg:col-span-2"><ShowingTimeBanner /></div>
+        ) : (
+          <p className="flex items-start gap-2 text-sm text-muted-foreground lg:col-span-2" data-showings-note="manual-mode">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              <span className="font-medium text-foreground">Manual mode.</span>{" "}
+              Connect ShowingTime in{" "}
+              <a href="/dashboard/settings/integrations" className="underline hover:text-foreground">
+                Settings &rarr; Integrations
+              </a>{" "}
+              to sync showings automatically.
+            </span>
+          </p>
+        )}
+        {intelligence}
+      </section>
     </div>
   )
 }
@@ -360,6 +377,12 @@ export function showingIntelligenceState(result: ShowingInsightsResult | null | 
 }
 
 export const SHOWING_INTELLIGENCE_UNAVAILABLE = "Showing intelligence is unavailable right now"
+
+/** PURE — the page's one AI-off line (lane TB): the ONE AI-off sentence (aiOffNotice) and what still works, as one string. */
+/** @proofSeam scripts/wave159-tb-guard.ts drives it on fixture states; production caller: ShowingIntelligenceCard (this file). */
+export function showingIntelligenceOffLine(viewerIsTenantAdmin = false): string {
+  return `${aiOffNotice("Showing intelligence", { viewerIsTenantAdmin })} The showings, feedback and seller sentiment on this page work without it.`
+}
 /** WAVE 159 round QZ (lane FR-D): with no AI model configured the card said "unavailable right now" — a setup gap read as a
  *  passing outage, with no next step, on a full card. AI is platform-covered (the brokerage holds no model key it could
  *  enter in Settings). One line, spanning the row — the ONE AI-off sentence (lib/ai/ai-error.ts aiOffNotice, CLAUDE.md §6):
@@ -373,18 +396,17 @@ export function ShowingIntelligenceCard({ result, listingId, windowDays = 30, ai
   const state = showingIntelligenceState(result, aiConfigured)
   const listHref = `/dashboard/listings/${listingId}/showings#showings-list`
   if (state.kind === "not_set_up") {
+    // Round QZ pass 6 (lane TB): ONE compact line under the work, and ONE sentence — the capture printed "turn it on.The showings"
+    // (the space between the expression and the JSX text was lost), so the sentence is built whole by showingIntelligenceOffLine.
+    // It is the page's only explanation of what is off: the seller-sentiment line no longer adds "AI isn't set up".
     return (
-      <Card data-showing-intelligence={state.kind} className="gap-0 py-3 lg:col-span-2">
-        <CardContent className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-          <Eye className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <p className="text-muted-foreground" role="status">
-            {aiOffNotice("Showing intelligence", { viewerIsTenantAdmin })} The showings and feedback below don&apos;t need it.
-          </p>
-          {viewerIsTenantAdmin && (
-            <Link href={AI_OFF_SUPPORT_HREF} className="font-medium text-primary underline-offset-2 hover:underline">Ask support to turn it on</Link>
-          )}
-        </CardContent>
-      </Card>
+      <p data-showing-intelligence={state.kind} className="flex flex-wrap items-start gap-x-2 gap-y-1 text-sm text-muted-foreground lg:col-span-2" role="status">
+        <Eye className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1">{showingIntelligenceOffLine(viewerIsTenantAdmin)}</span>
+        {viewerIsTenantAdmin && (
+          <Link href={AI_OFF_SUPPORT_HREF} className="font-medium text-primary underline-offset-2 hover:underline">Ask support to turn it on</Link>
+        )}
+      </p>
     )
   }
   return (

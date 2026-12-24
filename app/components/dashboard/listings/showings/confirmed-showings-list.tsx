@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { CheckCheck, RotateCcw, XCircle, Mail, Phone, Clock, Send, MessageSquarePlus, Loader2, CheckCircle2, History, ChevronDown, ChevronUp } from "lucide-react"
 import {
-  markShowingCompleted,
+  markShowingCompleted, recordShowingBuyerAgent,
   showingTimeConfirm,
   showingTimeReschedule,
   showingTimeDecline,
@@ -116,6 +116,8 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
   const [openCommsId, setOpenCommsId] = useState<string | null>(null)
   const [commsLoading, setCommsLoading] = useState(false)
   const [comms, setComms] = useState<Record<string, any[]>>({})
+  // The showing whose buyer's agent is being recorded (round QZ pass 6, lane TB) — one inline form at a time.
+  const [agentFormId, setAgentFormId] = useState<string | null>(null)
 
   function open(id: string, d: "complete" | "reschedule" | "decline" | "cancel") {
     setActiveId(id)
@@ -298,7 +300,17 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
                     {s.buyer_agent_name?.trim() ? (
                       <span className="text-foreground">{s.buyer_agent_name.trim()}</span>
                     ) : (
-                      <span data-buyer-agent-missing="">Buyer&apos;s agent not recorded</span>
+                      <span data-buyer-agent-missing="">
+                        Buyer&apos;s agent not recorded
+                        {agentFormId !== s.id && (
+                          <>
+                            {" · "}
+                            <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => setAgentFormId(s.id)} data-add-buyer-agent="">
+                              Add buyer&apos;s agent
+                            </button>
+                          </>
+                        )}
+                      </span>
                     )}
                     {s.buyer_agent_email && (
                       <span className="flex items-center gap-1">
@@ -314,6 +326,14 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
                 </div>
                 <Badge variant={badge.variant} className="shrink-0">{badge.label}</Badge>
               </div>
+
+              {agentFormId === s.id && (
+                <BuyerAgentForm
+                  showingId={s.id}
+                  onCancel={() => setAgentFormId(null)}
+                  onSaved={(a) => { updateShowing(s.id, { buyer_agent_name: a.name, buyer_agent_email: a.email, buyer_agent_phone: a.phone }); setAgentFormId(null) }}
+                />
+              )}
 
               {/* Feedback snippet if present */}
               {s.showing_feedback?.[0]?.ai_summary && (
@@ -533,5 +553,54 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
         </DialogContent>
       </Dialog>
     </>
+  )
+}
+
+/**
+ * Round QZ pass 6 (lane TB): the inline form behind "Add buyer's agent" — the showing said "Buyer's agent not recorded" and offered
+ * no way to record it, while Collect Feedback goes to that agent. Writes through recordShowingBuyerAgent (app/actions/seller-showings.ts),
+ * which gates on the listing's reach and never overwrites an agent already on record; a refusal is printed, never swallowed.
+ */
+function BuyerAgentForm({ showingId, onSaved, onCancel }: {
+  showingId: string
+  onSaved: (a: { name: string | null; email: string | null; phone: string | null }) => void
+  onCancel: () => void
+}) {
+  const [name, setName] = useState("")
+  const [email, setEmail] = useState("")
+  const [phone, setPhone] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [saving, startSaving] = useTransition()
+  const id = (f: string) => `buyer-agent-${f}-${showingId}`
+  function save() {
+    setError(null)
+    startSaving(async () => {
+      const r = await recordShowingBuyerAgent({ showingId, name, email, phone }).catch(() => ({ success: false as const, error: "Could not reach the server — nothing was saved." }))
+      if (!r.success) { setError(r.error ?? "The buyer's agent was not saved."); return }
+      onSaved(r.buyerAgent)
+    })
+  }
+  return (
+    <form className="grid gap-2 rounded-md border border-border bg-muted/30 p-3 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); save() }} data-buyer-agent-form="">
+      <div className="space-y-1">
+        <Label htmlFor={id("name")} className="text-xs">Buyer&apos;s agent</Label>
+        <Input id={id("name")} value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" autoComplete="off" required />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={id("email")} className="text-xs">Email (feedback goes here)</Label>
+        <Input id={id("email")} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="agent@brokerage.com" autoComplete="off" />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={id("phone")} className="text-xs">Phone</Label>
+        <Input id={id("phone")} type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="off" />
+      </div>
+      {error && <p className="text-xs text-destructive sm:col-span-3" role="alert">{error}</p>}
+      <div className="flex gap-2 sm:col-span-3">
+        <Button type="submit" size="sm" disabled={saving || !name.trim()}>
+          {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}Save
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
+      </div>
+    </form>
   )
 }

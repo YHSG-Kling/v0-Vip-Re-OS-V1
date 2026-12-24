@@ -679,8 +679,11 @@ export function CoachingDashboardClient({
                       {weeklyReport.focus_is_fix ? "Fix first" : "Top Recommendation"}
                     </h4>
                     <p className="text-sm text-foreground">{weeklyReport.top_recommendation}</p>
+                    {/* The page's one primary action is the fix itself (wave 159 round QZ pass 6, lane TA — the review: a pale
+                        outline button under "Fix first" while three "Mark done" buttons were solid). The label wraps inside its own
+                        padding (it filled the button edge to edge at 360, 1280 and 1440). */}
                     {weeklyReport.focus_door && (
-                      <Button asChild size="sm" variant="outline" className="mt-2 h-auto min-h-9 w-full whitespace-normal">
+                      <Button asChild size="sm" className="mt-2 h-auto min-h-touch w-full whitespace-normal px-3 py-2 leading-snug" data-focus-door="">
                         <Link href={weeklyReport.focus_door.href}>{weeklyReport.focus_door.label}</Link>
                       </Button>
                     )}
@@ -1175,9 +1178,10 @@ export function CoachingDashboardClient({
                     </div>
                     <p className="mb-3 text-xs text-muted-foreground">{suggestion.description}</p>
                     <div className="flex gap-2">
+                      {/* Secondary: the Fix first action above is the page's one primary (wave 159 round QZ pass 6, lane TA). */}
                       <Button
                         size="sm"
-                        variant="default"
+                        variant="outline"
                         className="flex-1"
                         onClick={() => handleSuggestionAction(suggestion.id, "executed")}
                         disabled={executingId === suggestion.id}

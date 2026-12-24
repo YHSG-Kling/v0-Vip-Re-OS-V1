@@ -90,6 +90,17 @@ export function SellerSentimentPanel({ listingId, feedbackInWindow = null, await
   const pressure = summary ? (PRESSURE_COPY[summary.pricingPressure] ?? PRESSURE_COPY.insufficient_data) : null
   const round = (n: number | null) => (n === null || Number.isNaN(n) ? "—" : n.toFixed(1))
 
+  // Round QZ pass 6 (lane TB): with nothing in its window the panel is ONE line under the work — a titled card, a paragraph of
+  // description and a disabled button stood above the one showing and its Collect Feedback at 390. The reason is the line.
+  if (nothingToSummarise) {
+    return (
+      <p className={`flex items-start gap-2 text-sm text-muted-foreground ${className ?? ""}`} role="status" data-seller-sentiment="empty-window">
+        <HeartPulse className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+        <span data-sentiment-empty-reason=""><span className="font-medium text-foreground">Seller sentiment.</span> {emptyReason}</span>
+      </p>
+    )
+  }
+
   return (
     <Card className={className} data-seller-sentiment={nothingToSummarise ? "empty-window" : "ready"}>
       <CardHeader className="pb-2">
@@ -103,7 +114,6 @@ export function SellerSentimentPanel({ listingId, feedbackInWindow = null, await
             <CardDescription className="text-xs">
               The same summary the Monday seller update sends, on demand. Aggregates this
               listing&apos;s showing feedback into themes, objections and a pricing signal.
-              {aiConfigured ? null : " AI isn't set up, so themes are matched by keyword."}
             </CardDescription>
             {nothingToSummarise ? (
               <p className="text-xs text-foreground" role="status" data-sentiment-empty-reason="">{emptyReason}</p>
@@ -128,8 +138,7 @@ export function SellerSentimentPanel({ listingId, feedbackInWindow = null, await
             <>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-muted-foreground">
-                  {summary.showingCount} showing{summary.showingCount === 1 ? "" : "s"} ·{" "}
-                  {summary.feedbackCount} with feedback
+                  {`${summary.showingCount} showing${summary.showingCount === 1 ? "" : "s"} · ${summary.feedbackCount} with feedback${aiConfigured ? "" : " · themes matched by keyword"}`}
                 </span>
                 {pressure && (
                   <Badge className={pressure.cls} variant="secondary">{pressure.label}</Badge>

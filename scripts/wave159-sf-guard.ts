@@ -385,21 +385,21 @@ async function main() {
     const decided = metricsOf ? metricsOf([{ id: "x1", status: "approved", created_at: "2026-11-01T00:00:00Z", approved_at: "2026-11-05T00:00:00Z" }, { id: "x2", status: "denied" }]) : null
     check("POSITIVE CONTROL (the r5-s7 pin, held) — one approved, one denied → 50% and 4.0 days", !!decided && decided.approvalRate === 50 && Math.abs((decided.avgProcessingDays ?? 0) - 4) < 0.01, decided)
 
-    const STR = await load("app/lender/components/os/lender-command-strip.tsx")
-    const stripActions = fn(STR, "lenderStripActions")
+    // The strip these checks drove (app/lender/components/os/lender-command-strip.tsx) was retired after lane TG unmounted it:
+    // its survivor is Today's focus (withLenderApplicationFocus, lib/intelligence/user-type-briefs/types.ts), which counts
+    // through the same lenderApplicationStage rule, with the in-progress count on the pipeline panel below. The rule kept:
+    // the review count the lender is asked for is the pipeline's Pending, and the application opens through ONE link.
+    const TY = await load("lib/intelligence/user-type-briefs/types.ts")
+    const focus = fn(TY, "withLenderApplicationFocus")
     const rows = apps.map((a, i) => ({ id: a.id, status: a.status, applicationUrl: i === 2 ? "https://apply.example/loans/HL-1" : null, borrower: `Borrower ${i + 1}` }))
-    const acts = stripActions ? stripActions(rows) : null
-    const count = (id: string) => (acts ?? []).find((a: any) => a.id === id)?.count
-    check("NEGATIVE (red at base) — the strip's \"Needs your review\" and \"In progress\" are the pipeline's numbers (it printed 1 beside the pipeline's 2 Pending)",
-      !!acts && !!m && count("needs-review") === m.pending && count("in-progress") === m.inProgress, acts ?? absent("lenderStripActions"))
-
-    const View = STR.LenderCommandStripView
-    const stripHtml = View && acts ? render(h(View, { actions: acts })) : ""
-    const nested = (html: string) => /<a\b[^>]*>(?:(?!<\/a>)[\s\S])*<button\b/.test(html) || /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*<a\b/.test(html)
-    check("NEGATIVE (red at base) — \"Open application\" is ONE anchor to the lender's own page, and no button sits inside a link",
-      /<a\b[^>]*href="https:\/\/apply\.example\/loans\/HL-1"[^>]*>[^<]*Open application/.test(stripHtml) && !nested(stripHtml) && /In progress: 1/.test(visible(stripHtml)),
-      stripHtml.slice(0, 400) || absent("LenderCommandStripView"))
-    check("POSITIVE CONTROL — the nesting finder flags a button inside a link", nested(`<a href="/x"><button>Go</button></a>`) && !nested(`<a href="/x">Go</a><button>Other</button>`))
+    const quietLenderBrief = { userId: "u-lender", userType: "lender", brokerageId: "b-1", briefingDate: "2026-11-05", summary: "Quiet day.", priorities: [], metrics: [], generatedAt: "2026-11-05T00:00:00Z" }
+    const led: any = focus ? focus(quietLenderBrief, { ok: true, rows }) : null
+    const review = (led?.priorities ?? []).filter((p: any) => String(p.id).endsWith("review"))
+    check("NEGATIVE (red at base) — Today's focus (the retired strip's survivor) asks for the pipeline's Pending reviews: one review priority for its 1 Pending, naming Borrower 3",
+      !!led && !!m && m.pending === 1 && review.length === 1 && review[0].title === "Review Borrower 3's application", led?.priorities ?? absent("withLenderApplicationFocus"))
+    const opens = (review[0]?.ctas ?? []).filter((c: any) => c.label === "Open application")
+    check("NEGATIVE (red at base) — \"Open application\" is ONE link, to the lender's own page",
+      opens.length === 1 && opens[0].href === "https://apply.example/loans/HL-1", review[0]?.ctas ?? absent("withLenderApplicationFocus"))
 
     const MV = P.LenderPipelineMetricsView
     const mv = MV && m ? visible(render(h(MV, { metrics: m }))) : ""

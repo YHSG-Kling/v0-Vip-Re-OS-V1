@@ -668,7 +668,7 @@ async function main() {
 
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_R5S7_PASS" : "WAVE159_R5S7_FAIL")
-  console.log("BLIND SPOTS: server render only — client effects (LenderPipelinePanel's and LenderCommandStrip's own reads, menus that open on click) do not run; the fake database implements eq/neq/in/is/not-is/gt/gte/lt/lte/limit/head-count and ONE level of embeds, and ignores or()/ilike/order/range; the RSC walk descends first-party server components only (library components are opaque, their children are walked); the communications page and its loaders are judged by source and by their components, not rendered whole.")
+  console.log("BLIND SPOTS: server render only — client effects (LenderPipelinePanel's own read, menus that open on click) do not run; the fake database implements eq/neq/in/is/not-is/gt/gte/lt/lte/limit/head-count and ONE level of embeds, and ignores or()/ilike/order/range; the RSC walk descends first-party server components only (library components are opaque, their children are walked); the communications page and its loaders are judged by source and by their components, not rendered whole.")
   process.exit(failed === 0 ? 0 : 1)
 }
 main().catch((e) => { console.error(e); console.log("WAVE159_R5S7_FAIL"); process.exit(1) })

@@ -77,13 +77,13 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
           ...(approvals ? [approvals] : []),
         ],
         metrics: [
-          { label: "Hot contacts", value: agent.hot_leads?.length ?? 0, href: "/crm?filter=hot" }, // QZ09: these are the agent's CONTACTS (an agent sees no lead KPI)
+          { label: "Hot contacts", labelOne: "Hot contact", value: agent.hot_leads?.length ?? 0, href: "/crm?filter=hot" }, // QZ09: these are the agent's CONTACTS (an agent sees no lead KPI)
           // Both answer "Where it is stuck" (lens), so that question can never say "nothing stuck or overdue" beside them.
-          { lens: "stuck", label: "Deals at risk", value: atRisk === null ? "Not checked" : atRisk, href: "/dashboard/transactions?risk=high" },
-          { lens: "stuck", label: "Tasks overdue", value: agent.tasks_overdue ?? 0, href: "/dashboard/overdue" },
+          { lens: "stuck", label: "Deals at risk", labelOne: "Deal at risk", value: atRisk === null ? "Not checked" : atRisk, href: "/dashboard/transactions?risk=high" },
+          { lens: "stuck", label: "Tasks overdue", labelOne: "Task overdue", value: agent.tasks_overdue ?? 0, href: "/dashboard/overdue" },
           // AI ISA manager: qualified handoffs from overnight awaiting first touch.
           ...(agent.isa_overnight && agent.isa_overnight.handoffs_total > 0
-            ? [{ label: "ISA handoffs", value: agent.isa_overnight.handoffs_unclaimed, href: "/dashboard/agent" }] // QZ09: the handoff panel there, not the lead desk (it refuses an agent)
+            ? [{ label: "ISA handoffs", labelOne: "ISA handoff", value: agent.isa_overnight.handoffs_unclaimed, href: "/dashboard/agent" }] // QZ09: the handoff panel there, not the lead desk (it refuses an agent)
             : []),
         ],
         generatedAt: agent.generated_at,

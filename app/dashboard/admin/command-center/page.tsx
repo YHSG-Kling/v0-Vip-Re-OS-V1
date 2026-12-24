@@ -556,7 +556,9 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   const teamHref = ownHref((h) => h === "/dashboard/team")
   const firstStall = agentPulse && !agentPulse.refused ? agentPulse.pulse[0] ?? null : null
   const heroSuggestion: HeroSuggestion | null = firstStall
-    ? { title: `check in with ${firstStall.name}`, why: `${firstStall.reasons.join("; ").replace(/^./, (c) => c.toUpperCase())}.`, href: "#your-agents", label: "See your agents" }
+    // `action` — the step itself, from this seat's own menu (coachHref above): the hero leads with it when nothing ranked is this
+    // seat's to decide (exceptions-first-panel.tsx, data-hero="others-decide"; wave 159 round QZ pass 6, lane TA).
+    ? { title: `check in with ${firstStall.name}`, why: `${firstStall.reasons.join("; ").replace(/^./, (c) => c.toUpperCase())}.`, href: "#your-agents", label: "See your agents", action: coachHref ? { href: coachHref, label: "Plan a coaching session" } : null }
     : null
   const signals = workspaceSignals({ actions: isSuperadmin ? [] : data.pendingActions, exceptions: data.exceptionsFirst?.exceptions ?? [], setupPct: setupReadiness?.overallPct ?? null })
   const workspaceStrip = { tiles: workspaceLinks.offered.map((w) => ({ ...w, signal: signals[w.key] ?? null })), absent: workspaceLinks.absent, platform: isSuperadmin }

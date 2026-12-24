@@ -49,7 +49,7 @@ import {
 import { getPersonaWidgets, formatWidgetValue, getInvestorCriteria, investorCriteriaAsks } from "@/lib/portal/persona-config"
 // WAVE 159 round QZ (lanes FE, FQ3): the facts this page prints, each read in ONE place — beds/baths under either spelling, the
 // one showing-request verb, the budget / areas the buyer already gave, and every fit judged against them (portal-facts.ts).
-import { bedsBathsOf, buyerCriteria, buyerSearchFacts, fillWidgetsFromSearchFacts, homeFitForBuyer, SHOWING_REQUEST_VERB } from "@/app/components/features/portal/portal-facts"
+import { bedsBathsOf, buyerCriteria, buyerSearchFacts, buyerSearchSuggestions, fillWidgetsFromSearchFacts, homeFitForBuyer, SHOWING_REQUEST_VERB } from "@/app/components/features/portal/portal-facts"
 
 /** Tab-strip columns by tab count — literal classes (so Tailwind sees them); 4 tabs take two rows on a phone instead of
  *  squeezing "Smart Matches" into "Saved Homes" at 390 px (wave 159 round QZ, lane FE). */
@@ -945,47 +945,10 @@ export default function PersonaPropertiesDashboard({
       </section>
   )
 
-  // Get persona-specific quick search suggestions
-  const getSearchSuggestions = () => {
-    switch (persona) {
-      case "investor":
-        return [
-          // An example query, never a goal chosen for her: her OWN stated target, or no figure at all (gate PF).
-          targetCapRate !== null ? `Investment property with ${targetCapRate}% cap rate` : "Investment property with positive cash flow",
-          "Multi-family under $800k with positive cash flow",
-          "Fixer-upper in appreciating area",
-          "Properties with motivated sellers"
-        ]
-      case "military_buyer":
-        return [
-          "VA-approved homes near base",
-          "3+ bedroom under BAH amount",
-          "Move-in ready with quick close",
-          "Homes with fenced yard for pets"
-        ]
-      case "luxury_buyer":
-        return [
-          "Waterfront estate with privacy",
-          "Modern architecture with views",
-          "Gated community with amenities",
-          "Historic property with character"
-        ]
-      case "relocating_buyer":
-        return [
-          "Near corporate headquarters",
-          "Good schools in quiet neighborhood",
-          "Easy commute to downtown",
-          "Family-friendly with parks nearby"
-        ]
-      default:
-        return [
-          "3 bedroom near good schools under $400k",
-          "Modern condo with parking downtown",
-          "Single family with large backyard",
-          "Move-in ready starter home"
-        ]
-    }
-  }
+  // Round QZ pass 6 (lane TB): the "Try:" chips are the buyer's OWN searches first, then price-free, steering-free examples —
+  // portal-facts.ts buyerSearchSuggestions. (The inline persona list here offered "3 bedroom near good schools under $400k" beside
+  // a $380k–$640k budget: a school-quality steer, and a figure the buyer never gave.)
+  const getSearchSuggestions = () => buyerSearchSuggestions({ persona, searches: buyerSmartSearches, targetCapRate })
 
   // The saved-search criteria editor. Extracted so the investor Deal Flow
   // header can open the SAME editor the matches tab uses — both write through
@@ -1222,101 +1185,6 @@ export default function PersonaPropertiesDashboard({
 
   return (
     <div className="space-y-6">
-      {/* COMING SOON (wave 159 round QZ, lane FQ3). The brokerage's homes before the MLS, judged against the buyer's OWN budget
-          and areas (homeFitForBuyer) like every other card here: the reviewer read an $819,500 Cedar Hills home offered under a
-          pulsing purple "Your Exclusive Preview" to a buyer capped at $640,000 in three other towns. Homes that fit lead; the
-          rest sit one tap away, each saying why it falls outside. A lone card lies flat instead of leaving the row empty. */}
-      {comingSoonListings.length > 0 && (() => {
-        const judged = comingSoonListings.map((listing) => ({ listing, fit: homeFitForBuyer({ price: listing.list_price, city: listing.city }, criteria) }))
-        const fitting = judged.filter((j) => j.fit.withinCriteria), outside = judged.filter((j) => !j.fit.withinCriteria)
-        const grid = (n: number) => (n <= 1 ? "grid gap-4" : n === 2 || n === 4 ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3")
-        const comingSoonCard = ({ listing, fit }: (typeof judged)[number], flat: boolean) => { const { beds, baths } = bedsBathsOf(listing); return (
-          <Card key={listing.id} className={`overflow-hidden ${flat ? "sm:flex" : ""}`} data-coming-soon-home="">
-            <HomeCover title={listing.address} subtitle={listing.city} brand={brand} className={flat ? "h-40 sm:h-auto sm:min-h-44 sm:w-72 sm:shrink-0" : "h-40"}>
-              <div className="absolute top-2 left-2 right-2 flex flex-wrap items-start gap-1.5">
-                <Badge className="text-xs">Coming soon</Badge>
-                {fit.notes.map((note) => (
-                  <span key={note} className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 shadow-sm" data-fit-note="">{note}</span>
-                ))}
-              </div>
-            </HomeCover>
-            <CardContent className="flex-1 p-4 space-y-3">
-              <div>
-                <p className="font-bold text-lg">{listing.list_price ? `$${listing.list_price.toLocaleString()}` : "Price on request"}</p>
-                <p className="text-sm text-muted-foreground flex items-start gap-1">
-                  <MapPin className="h-3 w-3 shrink-0 mt-1" />
-                  {[listing.address, listing.city].filter(Boolean).join(", ")}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-                {beds !== null && <span>{beds} bd</span>}
-                {baths !== null && <span>{baths} ba</span>}
-                {listing.sqft ? <span>{listing.sqft.toLocaleString()} sqft</span> : null}
-              </div>
-              <Button
-                size="sm"
-                className="w-full"
-                onClick={() => {
-                  startTransition(async () => {
-                    try {
-                      // requestShowing RESOLVES a refusal ({ success:false, error }) — the
-                      // buyer-agreement gate, an unreadable contact, a refused insert. The
-                      // result was dropped and the catch ALSO said "Request sent", so the
-                      // buyer was told their agent would follow up on a request that was
-                      // never created (wave 143J).
-                      const requested = await requestShowing({
-                        listingId:        listing.id,
-                        contactId,
-                        propertyAddress:  `${listing.address}, ${listing.city}`,
-                        propertyCity:     listing.city,
-                        source:           'buyer_portal',
-                        preferredDates:   [{ date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10), time: "10:00" }],
-                        clientNotes:      "Coming soon interest — requesting early showing access.",
-                      })
-                      if (!requested?.success) {
-                        toast({ title: "Showing not requested", description: (requested as { error?: string } | undefined)?.error ?? "We could not send your request. Please try again or message your agent.", variant: "destructive" })
-                        return
-                      }
-                      toast({ title: "Showing requested!", description: "Your agent will confirm timing." })
-                    } catch {
-                      toast({ title: "Showing not requested", description: "We could not send your request. Please try again or message your agent.", variant: "destructive" })
-                    }
-                  })
-                }}
-                disabled={isPending}
-              >
-                <Calendar className="h-3 w-3 mr-2" />
-                {SHOWING_REQUEST_VERB}
-              </Button>
-            </CardContent>
-          </Card>
-        ) }
-        return (
-          <section className="space-y-3" aria-labelledby="coming-soon-heading" data-coming-soon="">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 id="coming-soon-heading" className="text-base font-semibold text-foreground">Coming soon — not on the MLS yet</h2>
-              <Badge variant="secondary" className="text-xs">{comingSoonListings.length} upcoming</Badge>
-            </div>
-            {fitting.length > 0 ? (
-              <>
-                <p className="text-sm text-muted-foreground">Inside your budget and areas, and listed by your brokerage soon. Ask for a showing before they go public.</p>
-                <div className={grid(fitting.length)}>{fitting.map((j) => comingSoonCard(j, fitting.length === 1))}</div>
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">None of them is inside your budget and areas yet. Your agent will tell you when one is.</p>
-            )}
-            {outside.length > 0 && (
-              <details className="rounded-lg border p-3" data-coming-soon-outside="">
-                <summary className="cursor-pointer text-sm font-medium">
-                  {outside.length === 1 ? "1 upcoming home is" : `${outside.length} upcoming homes are`} outside your budget or areas — show {outside.length === 1 ? "it" : "them"}
-                </summary>
-                <div className={`pt-3 ${grid(outside.length)}`}>{outside.map((j) => comingSoonCard(j, outside.length === 1))}</div>
-              </details>
-            )}
-          </section>
-        )
-      })()}
-
       {/* Seller Listing Card — only for brokerage-represented sellers */}
       {sellerListing && (
         <Card className="border-2 border-primary/20 bg-gradient-to-r from-slate-50 to-blue-50/40">
@@ -1384,279 +1252,9 @@ export default function PersonaPropertiesDashboard({
         </Card>
       )}
 
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          {/* The page's heading ("Properties") is the h1 (properties/page.tsx); this SECTION is an h2 named for what it holds (FQ3). */}
-          <h2 className="text-xl font-semibold">{personaConfig.propertySearchTitle || "Your home search"}</h2>
-          <p className="text-muted-foreground">{personaConfig.propertySearchDescription || "Your budget and areas, a search in your own words, and the homes scored against them."}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          {([["saved", Heart, `${matchHomes.length} Saved`], ["showings", Calendar, `${showings.length} Showings`]] as const).map(([tab, Icon, label]) =>
-            tabConfig.tabs.includes(tab) ? (
-              <Button key={tab} type="button" variant="outline" size="sm" className="min-h-9" onClick={() => openTab(tab)} data-opens-tab={tab}>
-                <Icon className="w-4 h-4 mr-2 text-muted-foreground" aria-hidden="true" />
-                {label}
-              </Button>
-            ) : (
-              <Badge key={tab} variant="outline" className="py-2 px-3">
-                <Icon className="w-4 h-4 mr-2 text-muted-foreground" aria-hidden="true" />
-                {label}
-              </Badge>
-            ),
-          )}
-          {persona === "investor" && (
-            <Badge variant="outline" className="py-2 px-3">
-              <Target className="w-4 h-4 mr-2 text-green-500" />
-              {targetCapRate !== null ? `${targetCapRate}% Target Cap` : "Target cap rate not stated"}
-            </Badge>
-          )}
-        </div>
-      </div>
-
-      {/* ── AT A GLANCE — the persona's own widgets ───────────────────────────
-          The render site the dataKey mechanism never had. Driven entirely by
-          PERSONA_CONFIGS[persona].widgets, so a first-time buyer sees their
-          pre-approval and down payment, a VA buyer their entitlement and BAH, a
-          downsizing seller their years in the home — with no per-persona branch
-          in this component.
-
-          WHAT IT WILL NOT DO: invent a value. A widget whose dataKey is absent
-          from contacts.metadata renders its own authored `emptyMessage`, and a
-          widget with neither a value nor an emptyMessage is DROPPED rather than
-          rendered blank — "never narrate a day the OS didn't see". If a persona
-          has nothing to show at all, the whole strip disappears instead of
-          leaving an empty card. */}
-      {(() => {
-        // WAVE 159 round QZ (lane FE, measured on the running app): "Target budget — Set your budget range" and "Preferred
-        // areas — Tell us your preferred neighborhoods" were ASKED on a page that already showed this buyer's saved searches
-        // ($380,000–$640,000 · Larkhaven Beach, Port Wren, Bayhollow) and learned preferences. An unstated widget is now
-        // filled from those facts (saved searches first, then what was learned) and says where the value came from; a value
-        // the buyer stated in their profile always wins (portal-facts.ts fillWidgetsFromSearchFacts).
-        const searchFacts = buyerSearchFacts({ smartSearches: buyerSmartSearches, inferredPrefs: buyerInferredPrefs })
-        const widgets = fillWidgetsFromSearchFacts(getPersonaWidgets(persona, customFields), searchFacts).filter(
-          (w) => w.value !== undefined && w.value !== null && w.value !== "" ? true : !!w.emptyMessage,
-        )
-        if (widgets.length === 0) return null
-        // Lane FQ3: an UNSTATED widget is one line, not a card — "Down payment saved / Track your down payment savings" stood
-        // as a full card with no figure and no way to act. Each line names its next step: its own action, else Messages.
-        const has = (w: (typeof widgets)[number]) => w.value !== undefined && w.value !== null && w.value !== ""
-        const stated = widgets.filter(has), asked = widgets.filter((w) => !has(w))
-        const cols = stated.length === 2 ? "sm:grid-cols-2" : stated.length === 3 ? "sm:grid-cols-3" : stated.length > 3 ? "sm:grid-cols-2 lg:grid-cols-4" : ""
-        return (
-          <div className="space-y-3" data-at-a-glance="">
-            {stated.length > 0 && (
-              <div className={`grid gap-3 ${cols}`}>
-                {stated.map((w) => (
-                  <Card key={w.id} className="border-muted py-0">
-                    <CardContent className="py-4 space-y-1">
-                      <div className="flex items-center gap-2 text-muted-foreground">
-                        <w.icon className="w-4 h-4" />
-                        <span className="text-xs font-medium uppercase tracking-wide">{w.title}</span>
-                      </div>
-                      <p className="text-xl font-semibold break-words">{formatWidgetValue(w.value, w.format)}</p>
-                      <p className="text-xs text-muted-foreground">{w.source ?? w.description}</p>
-                      {w.action && <Link href={w.action.href.replace("{contactId}", contactId)} className="inline-block text-xs font-medium text-primary hover:underline pt-1">{w.action.label}</Link>}
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            )}
-            {asked.length > 0 && (
-              <ul className="divide-y rounded-lg border text-sm" aria-label="Not on file yet" data-widgets-asked="">
-                {asked.map((w) => (
-                  <li key={w.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
-                    <w.icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="font-medium">{w.title}</span>
-                    <span className="text-muted-foreground">{w.emptyMessage}</span>
-                    <Link href={w.action ? w.action.href.replace("{contactId}", contactId) : `/portal/${contactId}/messages`} className="ml-auto text-xs font-medium text-primary hover:underline">
-                      {w.action?.label ?? "Tell your agent"}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )
-      })()}
-
-      {/* Search in the buyer's own words (one accent: the brand's primary — lane FQ3 retired the blue/purple wash). */}
-      <Card className="border-primary/20 py-0">
-        <CardContent className="py-5">
-          <div className="flex flex-col space-y-4">
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <Search className="w-5 h-5 text-primary" aria-hidden="true" />
-              <h3 className="font-semibold">Search in your own words</h3>
-              <Badge variant="secondary">{persona === "investor" ? "Investment mode" : "Reads beds, baths, price and town"}</Badge>
-            </div>
-            
-            {/* Stacks below sm: at 390 the input was squeezed to "Describe you" beside a 140 px button. */}
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <div className="relative min-w-0 flex-1">
-                {/* A placeholder that fits (wave 159 round QZ, lane FR-D): the example ran past the box and was cut mid-word at
-                    360 / 390 / 768 ("…under $4"). The examples are the "Try:" chips below; the box is named for screen readers. */}
-                <Input
-                  type="text"
-                  aria-label="Search in your own words"
-                  placeholder={persona === "investor" ? "Describe your ideal investment" : "Describe your dream home"}
-                  value={naturalQuery}
-                  onChange={(e) => setNaturalQuery(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleSmartSearch()}
-                  className="text-lg h-12 pr-10"
-                />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={`absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 ${voiceListening ? "text-red-600" : ""}`}
-                  title={voiceListening ? "Listening…" : "Voice search"}
-                  onClick={handleVoiceSearch}
-                  disabled={voiceListening || isSearching}
-                >
-                  <Mic className={`w-4 h-4 ${voiceListening ? "animate-pulse" : ""}`} />
-                </Button>
-              </div>
-              <Button onClick={() => handleSmartSearch()} disabled={isSearching} size="lg" className="w-full sm:w-auto sm:min-w-[140px]">
-                {isSearching ? (
-                  <>
-                    <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                    Searching...
-                  </>
-                ) : (
-                  <>
-                    <Search className="mr-2 h-5 w-5" />
-                    Search
-                  </>
-                )}
-              </Button>
-            </div>
-
-            {/* Quick Suggestions */}
-            <div className="flex flex-wrap gap-2">
-              <span className="text-sm text-muted-foreground">Try:</span>
-              {getSearchSuggestions().map((suggestion, idx) => (
-                <Badge
-                  key={idx}
-                  variant="outline"
-                  className="cursor-pointer hover:bg-primary/10"
-                  onClick={() => setNaturalQuery(suggestion)}
-                >
-                  {suggestion}
-                </Badge>
-              ))}
-            </div>
-
-            {/* Said plainly (lane FQ3: "our AI will interpret it perfectly!" promised what no search can). */}
-            <div className="pt-2 border-t">
-              <p className="text-xs text-muted-foreground mb-2">
-                Tip: paste the wish list you sent your agent. The search picks out the price, beds, baths and town, and shows you what it read.
-              </p>
-            </div>
-
-            {/* AI Interpreted Filters */}
-            {extractedFilters && (
-              <div className="pt-4 border-t">
-                <p className="text-sm font-medium mb-2 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-green-500" />
-                  We read your search as:
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {extractedFilters.minPrice && (
-                    <Badge variant="secondary">Min: ${extractedFilters.minPrice.toLocaleString()}</Badge>
-                  )}
-                  {extractedFilters.maxPrice && (
-                    <Badge variant="secondary">Max: ${extractedFilters.maxPrice.toLocaleString()}</Badge>
-                  )}
-                  {extractedFilters.beds && <Badge variant="secondary">{extractedFilters.beds}+ beds</Badge>}
-                  {extractedFilters.baths && <Badge variant="secondary">{extractedFilters.baths}+ baths</Badge>}
-                  {extractedFilters.city && <Badge variant="secondary">{extractedFilters.city}</Badge>}
-                  {extractedFilters.keywords && <Badge variant="secondary">{extractedFilters.keywords}</Badge>}
-                </div>
-              </div>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Search Results */}
-      {searchResults.length > 0 && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-semibold">{searchResults.length} Properties Found</h2>
-            <Button
-              variant="outline"
-              size="sm"
-              className="bg-transparent"
-              onClick={() => setShowRefine((v) => !v)}
-            >
-              <Filter className="w-4 h-4 mr-2" /> Refine
-            </Button>
-          </div>
-
-          {/* Refinement narrows the SAME search: the clauses are appended to the
-              buyer's own sentence and re-interpreted, so the filter chips above
-              keep showing what the AI actually extracted. */}
-          {showRefine && (
-            <Card className="border-primary/20">
-              <CardContent className="p-4 space-y-3">
-                <p className="text-sm font-medium">Narrow these results</p>
-                <div className="grid sm:grid-cols-3 gap-3">
-                  <div className="space-y-1">
-                    <Label className="text-xs">Max Price</Label>
-                    <Input
-                      className="h-8"
-                      value={refineForm.maxPrice}
-                      onChange={(e) => setRefineForm((f) => ({ ...f, maxPrice: e.target.value }))}
-                      placeholder="$600,000"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">Min Beds</Label>
-                    <Input
-                      className="h-8"
-                      type="number"
-                      min={0}
-                      value={refineForm.minBeds}
-                      onChange={(e) => setRefineForm((f) => ({ ...f, minBeds: e.target.value }))}
-                      placeholder="3"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">Must Have</Label>
-                    <Input
-                      className="h-8"
-                      value={refineForm.mustHave}
-                      onChange={(e) => setRefineForm((f) => ({ ...f, mustHave: e.target.value }))}
-                      placeholder="garage, big yard"
-                    />
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <Button size="sm" onClick={handleRefineSearch} disabled={isRefining}>
-                    {isRefining ? (
-                      <>
-                        <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Refining...
-                      </>
-                    ) : (
-                      <>
-                        <Search className="w-4 h-4 mr-2" /> Apply Refinement
-                      </>
-                    )}
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setShowRefine(false)}>
-                    Cancel
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {searchResults.map((property) => renderPropertyCard(property, persona === "investor"))}
-          </div>
-        </div>
-      )}
-
-      {/* Main Tabs - Persona Specific */}
+      {/* Main Tabs - Persona Specific. Round QZ pass 6 (lane TB): THE HOMES FIRST — the matched homes sat under the compare panel,
+          the coming-soon row, the budget cards and the search box, a full screen down at every width. They lead the dashboard now
+          (under the seller's own listing card, which stays first for a seller); the coming-soon row and the search follow. */}
       <Tabs ref={tabsRef} value={activeTab} onValueChange={setActiveTab} className="space-y-4 scroll-mt-20">
         <TabsList className={`grid h-auto w-full gap-1 ${TAB_GRID[tabConfig.tabs.length] ?? "grid-cols-2 sm:grid-cols-4"}`}>
           {tabConfig.tabs.map((tab) => (
@@ -2034,10 +1632,13 @@ export default function PersonaPropertiesDashboard({
                         <span>
                           {search.frequency ? `${search.frequency} alerts` : "Instant alerts"}
                         </span>
+                        {/* Round QZ pass 6 (lane TB): the count OPENS those homes — "6 new matches" sat beside a list of three with
+                            no way to the other three. The alert's own page (app/portal/[contactId]/alerts/[alertId]) lists every
+                            home the last check matched. */}
                         {search.last_match_count != null && (
-                          <span className="font-medium text-foreground">
+                          <Link href={`/portal/${contactId}/alerts/${search.id}`} className="font-medium text-primary underline-offset-2 hover:underline" data-alert-matches-link="">
                             {search.last_match_count} new {search.last_match_count === 1 ? "match" : "matches"} at the last check
-                          </span>
+                          </Link>
                         )}
                       </div>
                     </CardContent>
@@ -2683,6 +2284,375 @@ export default function PersonaPropertiesDashboard({
           </TabsContent>
         )}
       </Tabs>
+
+      {/* COMING SOON (wave 159 round QZ, lane FQ3). The brokerage's homes before the MLS, judged against the buyer's OWN budget
+          and areas (homeFitForBuyer) like every other card here: the reviewer read an $819,500 Cedar Hills home offered under a
+          pulsing purple "Your Exclusive Preview" to a buyer capped at $640,000 in three other towns. Homes that fit lead; the
+          rest sit one tap away, each saying why it falls outside. A lone card lies flat instead of leaving the row empty. */}
+      {comingSoonListings.length > 0 && (() => {
+        const judged = comingSoonListings.map((listing) => ({ listing, fit: homeFitForBuyer({ price: listing.list_price, city: listing.city }, criteria) }))
+        const fitting = judged.filter((j) => j.fit.withinCriteria), outside = judged.filter((j) => !j.fit.withinCriteria)
+        const grid = (n: number) => (n <= 1 ? "grid gap-4" : n === 2 || n === 4 ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3")
+        const comingSoonCard = ({ listing, fit }: (typeof judged)[number], flat: boolean) => { const { beds, baths } = bedsBathsOf(listing); return (
+          <Card key={listing.id} className={`overflow-hidden ${flat ? "sm:flex" : ""}`} data-coming-soon-home="">
+            <HomeCover title={listing.address} subtitle={listing.city} brand={brand} className={flat ? "h-40 sm:h-auto sm:min-h-44 sm:w-72 sm:shrink-0" : "h-40"}>
+              <div className="absolute top-2 left-2 right-2 flex flex-wrap items-start gap-1.5">
+                <Badge className="text-xs">Coming soon</Badge>
+                {fit.notes.map((note) => (
+                  <span key={note} className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 shadow-sm" data-fit-note="">{note}</span>
+                ))}
+              </div>
+            </HomeCover>
+            <CardContent className="flex-1 p-4 space-y-3">
+              <div>
+                <p className="font-bold text-lg">{listing.list_price ? `$${listing.list_price.toLocaleString()}` : "Price on request"}</p>
+                <p className="text-sm text-muted-foreground flex items-start gap-1">
+                  <MapPin className="h-3 w-3 shrink-0 mt-1" />
+                  {[listing.address, listing.city].filter(Boolean).join(", ")}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                {beds !== null && <span>{beds} bd</span>}
+                {baths !== null && <span>{baths} ba</span>}
+                {listing.sqft ? <span>{listing.sqft.toLocaleString()} sqft</span> : null}
+              </div>
+              <Button
+                size="sm"
+                className="w-full"
+                onClick={() => {
+                  startTransition(async () => {
+                    try {
+                      // requestShowing RESOLVES a refusal ({ success:false, error }) — the
+                      // buyer-agreement gate, an unreadable contact, a refused insert. The
+                      // result was dropped and the catch ALSO said "Request sent", so the
+                      // buyer was told their agent would follow up on a request that was
+                      // never created (wave 143J).
+                      const requested = await requestShowing({
+                        listingId:        listing.id,
+                        contactId,
+                        propertyAddress:  `${listing.address}, ${listing.city}`,
+                        propertyCity:     listing.city,
+                        source:           'buyer_portal',
+                        preferredDates:   [{ date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10), time: "10:00" }],
+                        clientNotes:      "Coming soon interest — requesting early showing access.",
+                      })
+                      if (!requested?.success) {
+                        toast({ title: "Showing not requested", description: (requested as { error?: string } | undefined)?.error ?? "We could not send your request. Please try again or message your agent.", variant: "destructive" })
+                        return
+                      }
+                      toast({ title: "Showing requested!", description: "Your agent will confirm timing." })
+                    } catch {
+                      toast({ title: "Showing not requested", description: "We could not send your request. Please try again or message your agent.", variant: "destructive" })
+                    }
+                  })
+                }}
+                disabled={isPending}
+              >
+                <Calendar className="h-3 w-3 mr-2" />
+                {SHOWING_REQUEST_VERB}
+              </Button>
+            </CardContent>
+          </Card>
+        ) }
+        return (
+          <section className="space-y-3" aria-labelledby="coming-soon-heading" data-coming-soon="">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="coming-soon-heading" className="text-base font-semibold text-foreground">Coming soon — not on the MLS yet</h2>
+              <Badge variant="secondary" className="text-xs">{comingSoonListings.length} upcoming</Badge>
+            </div>
+            {fitting.length > 0 ? (
+              <>
+                <p className="text-sm text-muted-foreground">Inside your budget and areas, and listed by your brokerage soon. Ask for a showing before they go public.</p>
+                <div className={grid(fitting.length)}>{fitting.map((j) => comingSoonCard(j, fitting.length === 1))}</div>
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">None of them is inside your budget and areas yet. Your agent will tell you when one is.</p>
+            )}
+            {outside.length > 0 && (
+              <details className="rounded-lg border p-3" data-coming-soon-outside="">
+                <summary className="cursor-pointer text-sm font-medium">
+                  {outside.length === 1 ? "1 upcoming home is" : `${outside.length} upcoming homes are`} outside your budget or areas — show {outside.length === 1 ? "it" : "them"}
+                </summary>
+                <div className={`pt-3 ${grid(outside.length)}`}>{outside.map((j) => comingSoonCard(j, outside.length === 1))}</div>
+              </details>
+            )}
+          </section>
+        )
+      })()}
+
+
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          {/* The page's heading ("Properties") is the h1 (properties/page.tsx); this SECTION is an h2 named for what it holds (FQ3). */}
+          <h2 className="text-xl font-semibold">{personaConfig.propertySearchTitle || "Your home search"}</h2>
+          <p className="text-muted-foreground">{personaConfig.propertySearchDescription || "Your budget and areas, a search in your own words, and the homes scored against them."}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          {([["saved", Heart, `${matchHomes.length} Saved`], ["showings", Calendar, `${showings.length} Showings`]] as const).map(([tab, Icon, label]) =>
+            tabConfig.tabs.includes(tab) ? (
+              <Button key={tab} type="button" variant="outline" size="sm" className="min-h-9" onClick={() => openTab(tab)} data-opens-tab={tab}>
+                <Icon className="w-4 h-4 mr-2 text-muted-foreground" aria-hidden="true" />
+                {label}
+              </Button>
+            ) : (
+              <Badge key={tab} variant="outline" className="py-2 px-3">
+                <Icon className="w-4 h-4 mr-2 text-muted-foreground" aria-hidden="true" />
+                {label}
+              </Badge>
+            ),
+          )}
+          {persona === "investor" && (
+            <Badge variant="outline" className="py-2 px-3">
+              <Target className="w-4 h-4 mr-2 text-green-500" />
+              {targetCapRate !== null ? `${targetCapRate}% Target Cap` : "Target cap rate not stated"}
+            </Badge>
+          )}
+        </div>
+      </div>
+
+      {/* ── AT A GLANCE — the persona's own widgets ───────────────────────────
+          The render site the dataKey mechanism never had. Driven entirely by
+          PERSONA_CONFIGS[persona].widgets, so a first-time buyer sees their
+          pre-approval and down payment, a VA buyer their entitlement and BAH, a
+          downsizing seller their years in the home — with no per-persona branch
+          in this component.
+
+          WHAT IT WILL NOT DO: invent a value. A widget whose dataKey is absent
+          from contacts.metadata renders its own authored `emptyMessage`, and a
+          widget with neither a value nor an emptyMessage is DROPPED rather than
+          rendered blank — "never narrate a day the OS didn't see". If a persona
+          has nothing to show at all, the whole strip disappears instead of
+          leaving an empty card. */}
+      {(() => {
+        // WAVE 159 round QZ (lane FE, measured on the running app): "Target budget — Set your budget range" and "Preferred
+        // areas — Tell us your preferred neighborhoods" were ASKED on a page that already showed this buyer's saved searches
+        // ($380,000–$640,000 · Larkhaven Beach, Port Wren, Bayhollow) and learned preferences. An unstated widget is now
+        // filled from those facts (saved searches first, then what was learned) and says where the value came from; a value
+        // the buyer stated in their profile always wins (portal-facts.ts fillWidgetsFromSearchFacts).
+        const searchFacts = buyerSearchFacts({ smartSearches: buyerSmartSearches, inferredPrefs: buyerInferredPrefs })
+        const widgets = fillWidgetsFromSearchFacts(getPersonaWidgets(persona, customFields), searchFacts).filter(
+          (w) => w.value !== undefined && w.value !== null && w.value !== "" ? true : !!w.emptyMessage,
+        )
+        if (widgets.length === 0) return null
+        // Lane FQ3: an UNSTATED widget is one line, not a card — "Down payment saved / Track your down payment savings" stood
+        // as a full card with no figure and no way to act. Each line names its next step: its own action, else Messages.
+        const has = (w: (typeof widgets)[number]) => w.value !== undefined && w.value !== null && w.value !== ""
+        const stated = widgets.filter(has), asked = widgets.filter((w) => !has(w))
+        const cols = stated.length === 2 ? "sm:grid-cols-2" : stated.length === 3 ? "sm:grid-cols-3" : stated.length > 3 ? "sm:grid-cols-2 lg:grid-cols-4" : ""
+        return (
+          <div className="space-y-3" data-at-a-glance="">
+            {stated.length > 0 && (
+              <div className={`grid gap-3 ${cols}`}>
+                {stated.map((w) => (
+                  <Card key={w.id} className="border-muted py-0">
+                    <CardContent className="py-4 space-y-1">
+                      <div className="flex items-center gap-2 text-muted-foreground">
+                        <w.icon className="w-4 h-4" />
+                        <span className="text-xs font-medium uppercase tracking-wide">{w.title}</span>
+                      </div>
+                      <p className="text-xl font-semibold break-words">{formatWidgetValue(w.value, w.format)}</p>
+                      <p className="text-xs text-muted-foreground">{w.source ?? w.description}</p>
+                      {w.action && <Link href={w.action.href.replace("{contactId}", contactId)} className="inline-block text-xs font-medium text-primary hover:underline pt-1">{w.action.label}</Link>}
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            )}
+            {asked.length > 0 && (
+              <ul className="divide-y rounded-lg border text-sm" aria-label="Not on file yet" data-widgets-asked="">
+                {asked.map((w) => (
+                  <li key={w.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                    <w.icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="font-medium">{w.title}</span>
+                    <span className="text-muted-foreground">{w.emptyMessage}</span>
+                    <Link href={w.action ? w.action.href.replace("{contactId}", contactId) : `/portal/${contactId}/messages`} className="ml-auto text-xs font-medium text-primary hover:underline">
+                      {w.action?.label ?? "Tell your agent"}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )
+      })()}
+
+      {/* Search in the buyer's own words (one accent: the brand's primary — lane FQ3 retired the blue/purple wash). */}
+      <Card className="border-primary/20 py-0">
+        <CardContent className="py-5">
+          <div className="flex flex-col space-y-4">
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <Search className="w-5 h-5 text-primary" aria-hidden="true" />
+              <h3 className="font-semibold">Search in your own words</h3>
+              <Badge variant="secondary">{persona === "investor" ? "Investment mode" : "Reads beds, baths, price and town"}</Badge>
+            </div>
+            
+            {/* Stacks below sm: at 390 the input was squeezed to "Describe you" beside a 140 px button. */}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="relative min-w-0 flex-1">
+                {/* A placeholder that fits (wave 159 round QZ, lane FR-D): the example ran past the box and was cut mid-word at
+                    360 / 390 / 768 ("…under $4"). The examples are the "Try:" chips below; the box is named for screen readers. */}
+                <Input
+                  type="text"
+                  aria-label="Search in your own words"
+                  placeholder={persona === "investor" ? "Describe your ideal investment" : "Describe your dream home"}
+                  value={naturalQuery}
+                  onChange={(e) => setNaturalQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleSmartSearch()}
+                  className="text-lg h-12 pr-10"
+                />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={`absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 ${voiceListening ? "text-red-600" : ""}`}
+                  title={voiceListening ? "Listening…" : "Voice search"}
+                  onClick={handleVoiceSearch}
+                  disabled={voiceListening || isSearching}
+                >
+                  <Mic className={`w-4 h-4 ${voiceListening ? "animate-pulse" : ""}`} />
+                </Button>
+              </div>
+              <Button onClick={() => handleSmartSearch()} disabled={isSearching} size="lg" className="w-full sm:w-auto sm:min-w-[140px]">
+                {isSearching ? (
+                  <>
+                    <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+                    Searching...
+                  </>
+                ) : (
+                  <>
+                    <Search className="mr-2 h-5 w-5" />
+                    Search
+                  </>
+                )}
+              </Button>
+            </div>
+
+            {/* Quick Suggestions */}
+            <div className="flex flex-wrap gap-2">
+              <span className="text-sm text-muted-foreground">Try:</span>
+              {getSearchSuggestions().map((suggestion, idx) => (
+                <Badge
+                  key={idx}
+                  variant="outline"
+                  className="cursor-pointer hover:bg-primary/10"
+                  onClick={() => setNaturalQuery(suggestion)}
+                >
+                  {suggestion}
+                </Badge>
+              ))}
+            </div>
+
+            {/* Said plainly (lane FQ3: "our AI will interpret it perfectly!" promised what no search can). */}
+            <div className="pt-2 border-t">
+              <p className="text-xs text-muted-foreground mb-2">
+                Tip: paste the wish list you sent your agent. The search picks out the price, beds, baths and town, and shows you what it read.
+              </p>
+            </div>
+
+            {/* AI Interpreted Filters */}
+            {extractedFilters && (
+              <div className="pt-4 border-t">
+                <p className="text-sm font-medium mb-2 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-green-500" />
+                  We read your search as:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {extractedFilters.minPrice && (
+                    <Badge variant="secondary">Min: ${extractedFilters.minPrice.toLocaleString()}</Badge>
+                  )}
+                  {extractedFilters.maxPrice && (
+                    <Badge variant="secondary">Max: ${extractedFilters.maxPrice.toLocaleString()}</Badge>
+                  )}
+                  {extractedFilters.beds && <Badge variant="secondary">{extractedFilters.beds}+ beds</Badge>}
+                  {extractedFilters.baths && <Badge variant="secondary">{extractedFilters.baths}+ baths</Badge>}
+                  {extractedFilters.city && <Badge variant="secondary">{extractedFilters.city}</Badge>}
+                  {extractedFilters.keywords && <Badge variant="secondary">{extractedFilters.keywords}</Badge>}
+                </div>
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Search Results */}
+      {searchResults.length > 0 && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-semibold">{searchResults.length} Properties Found</h2>
+            <Button
+              variant="outline"
+              size="sm"
+              className="bg-transparent"
+              onClick={() => setShowRefine((v) => !v)}
+            >
+              <Filter className="w-4 h-4 mr-2" /> Refine
+            </Button>
+          </div>
+
+          {/* Refinement narrows the SAME search: the clauses are appended to the
+              buyer's own sentence and re-interpreted, so the filter chips above
+              keep showing what the AI actually extracted. */}
+          {showRefine && (
+            <Card className="border-primary/20">
+              <CardContent className="p-4 space-y-3">
+                <p className="text-sm font-medium">Narrow these results</p>
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Max Price</Label>
+                    <Input
+                      className="h-8"
+                      value={refineForm.maxPrice}
+                      onChange={(e) => setRefineForm((f) => ({ ...f, maxPrice: e.target.value }))}
+                      placeholder="$600,000"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Min Beds</Label>
+                    <Input
+                      className="h-8"
+                      type="number"
+                      min={0}
+                      value={refineForm.minBeds}
+                      onChange={(e) => setRefineForm((f) => ({ ...f, minBeds: e.target.value }))}
+                      placeholder="3"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Must Have</Label>
+                    <Input
+                      className="h-8"
+                      value={refineForm.mustHave}
+                      onChange={(e) => setRefineForm((f) => ({ ...f, mustHave: e.target.value }))}
+                      placeholder="garage, big yard"
+                    />
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={handleRefineSearch} disabled={isRefining}>
+                    {isRefining ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Refining...
+                      </>
+                    ) : (
+                      <>
+                        <Search className="w-4 h-4 mr-2" /> Apply Refinement
+                      </>
+                    )}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setShowRefine(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {searchResults.map((property) => renderPropertyCard(property, persona === "investor"))}
+          </div>
+        </div>
+      )}
+
 
       {/* Rating Dialog */}
       <Dialog open={showRatingDialog} onOpenChange={setShowRatingDialog}>

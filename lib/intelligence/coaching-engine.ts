@@ -188,6 +188,7 @@ const STAGE_PLAYS: ReadonlyArray<{ stages: readonly string[]; play: StagePlay }>
 /** The static playbook (no model) — the parse fallback, and what a refused cache read serves. Stage-specific (STAGE_PLAYS); an
  *  unknown stage keeps the general one, its headline naming the stage.
  *  @proofSeam scripts/wave159-sa-guard.ts calls it for each buyer stage to assert that different stages get different playbooks. */
+/** @proofSeam scripts/wave159-sa-guard.ts drives it per buyer stage with no AI provider; production callers: getBuyerCoaching (this file, the no-provider and refused-cache branches). */
 export function staticBuyerCoaching(buyerStage: string, persona: BuyerPersona): BuyerCoachingContent {
   const stageLabel = buyerStage.replace(/_/g, " ").toLowerCase()
   const play = STAGE_PLAYS.find((p) => p.stages.includes(buyerStage))?.play ?? null

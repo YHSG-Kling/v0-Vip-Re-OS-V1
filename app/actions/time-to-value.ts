@@ -25,5 +25,15 @@ export async function getMyTimeToValue(): Promise<
   const read = await loadTimeToValue(svc, (profile as any).brokerage_id, user.id, agentsId)
   // The zero-hours line names waiting drafts only when there are some (countDraftsWaiting; null = not read, never "none").
   const draftsWaiting = read.hoursSaved <= 0 ? await countDraftsWaiting(svc, (profile as any).brokerage_id, user.id) : null
-  return { success: true, read, line: composeTimeToValueLine(read, { draftsWaiting }) }
+  // ...and the approval queue FIRST, through THE one read Today's focus makes (lib/intelligence/user-type-briefs/index.ts
+  // agentApprovalsPriority → pendingApprovalsForViewer, the same seat): the card said "nothing is drafted for you yet" under
+  // "3 items waiting for your approval" (wave 159 round QZ pass 6, lane TA). Who and which tenant come from the session; a
+  // refused queue is null — never "nothing waiting" (fail closed).
+  let approvalsWaiting: number | null = null
+  if (read.hoursSaved <= 0) {
+    const { pendingApprovalsForViewer } = await import("@/lib/kernel/approval-queue-aggregator")
+    const pending = await pendingApprovalsForViewer({ userId: user.id, brokerageId: (profile as any).brokerage_id, userType: "agent" })
+    approvalsWaiting = pending.ok ? pending.items.length : null
+  }
+  return { success: true, read, line: composeTimeToValueLine(read, { draftsWaiting, approvalsWaiting }) }
 }

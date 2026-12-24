@@ -434,7 +434,11 @@ export function buildFixtures(): Db {
     seller_needs_now: ["Honest weekly feedback"], estimated_stage_duration: "2–3 weeks", created_at: iso(-3), updated_at: iso(-1),
   })
   const coachAgent = PERSONAS.agent.agentId!
-  ;[["objection_handling", "high", "You answered the rate objection with a number before asking what payment they are comfortable with. Ask first."], ["rapport", "medium", "Strong open on the Delgado call: you used their words for the house they want."], ["closing", "medium", "Two calls ended without a next step on the calendar. Close each call with a date."]].forEach(([type, priority, content], i) =>
+  // FIXTURE (wave 159 round QZ pass 6, lane TA): the Delgado note praises the call, so it is a `strength` at `low` — what THE one
+  // writer stores for a call that went well (lib/voice/call-coaching.ts deriveCoachingInsights); that writer files `rapport` ONLY
+  // for a caller who left negative. Filed as `rapport`, the coaching page counted it as an improvement note ("0 strengths vs 3
+  // improvement notes") beside the same note reading as praise under Call Behavior.
+  ;[["objection_handling", "high", "You answered the rate objection with a number before asking what payment they are comfortable with. Ask first."], ["strength", "low", "Strong open on the Delgado call: you used their words for the house they want."], ["closing", "medium", "Two calls ended without a next step on the calendar. Close each call with a date."]].forEach(([type, priority, content], i) =>
     put("call_coaching_insights", { id: fx("fd", i + 1), brokerage_id: TENANT, agent_id: coachAgent, insight_type: type, priority, content, dismissed: false, created_at: iso(-1 - i) }))
   ;[["Call Olivia Bennett — pre-approval expires in 9 days", "high", "follow_up"], ["Send the Morgans a recap of Tidewater Drive", "medium", "client_update"], ["Ask Hannah Kowalski for a review — closed 38 days ago", "low", "review_request"]].forEach(([title, priority, type], i) =>
     put("smart_assistant_suggestions", { id: fx("fd", 10 + i), brokerage_id: TENANT, agent_id: coachAgent, title, description: null, priority, suggestion_type: type, status: "pending", source_system: "preview_fixture", created_at: iso(-i) }))

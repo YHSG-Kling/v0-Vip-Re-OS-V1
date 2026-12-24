@@ -363,6 +363,29 @@ function leakMetricValue(stats: AgentCoachingStats, key: CoachingLeakKey): numbe
 
 const fmtLeak = (key: CoachingLeakKey, v: number) => (key === "no_shows" || key === "tour_offer" ? pct(v) : key === "deal_health" || key === "competency_gap" ? `${v}/100` : key === "education" ? `${v}%` : String(v))
 
+/** What a leak's sample counts, for "rests on only 3 assigned lessons so far". */
+const LEAK_SAMPLE_UNIT: Partial<Record<CoachingLeakKey, [string, string]>> = {
+  no_shows: ["appointment", "appointments"], tour_offer: ["tour", "tours"], deal_health: ["active deal", "active deals"], education: ["assigned lesson", "assigned lessons"],
+}
+/** Why a leak ranks where it does: how far past its own line it is (raw), and what moved it — a small sample, a team-wide
+ *  pattern, a last focus that improved, or one that did not move. */
+interface RankReason { raw: number; smallSample: number | null; teamWide: boolean; improving: boolean; stuck: boolean }
+/** PURE. Why the focus comes before the NEXT leak, in plain words: "<Top> first:", then the next one's own number and the line it
+ *  is flagged at, and what put it second — further from where it should be, a small sample, a team-wide pattern, already
+ *  improving, or a focus that did not move last week. Never the severity score. */
+function whyFirstSentence(top: Pick<RankedLeak, "label">, next: Pick<RankedLeak, "key" | "label" | "value" | "line">, topWhy: RankReason | undefined, why: RankReason | undefined): string {
+  const flagged = `${fmtLeak(next.key, next.value)}; we flag ${LEAK_METRIC[next.key].worse === "higher" ? "anything at or above" : "anything at or below"} ${fmtLeak(next.key, next.line)}`
+  const nextName = `${next.label.toLowerCase()} (${flagged})`
+  const unit = LEAK_SAMPLE_UNIT[next.key]
+  if (why && topWhy && why.raw > topWhy.raw) {
+    if (why.smallSample !== null && unit) return `${top.label} first: ${nextName} is further off, but it rests on only ${why.smallSample} ${why.smallSample === 1 ? unit[0] : unit[1]} so far, so it comes second.`
+    if (why.teamWide) return `${top.label} first: ${nextName} is further off, but it is a team-wide pattern, not yours alone, so it comes second.`
+    if (why.improving) return `${top.label} first: ${nextName} is further off, but it is already improving, so it comes second.`
+    if (topWhy.stuck) return `${top.label} first: it did not move after last week's focus, so it stays ahead of ${nextName}.`
+  }
+  return `${top.label} first: it is further from where it should be than ${nextName}.`
+}
+
 /** PURE. Did a metric move the better way, the worse way, or not at all (within its tolerance)? */
 function leakVerdict(key: CoachingLeakKey, before: number, after: number | null): PriorFocusOutcome["verdict"] {
   if (after === null) return "not_measurable"
@@ -407,6 +430,7 @@ function peerContextFor(stats: AgentCoachingStats, all: readonly AgentCoachingSt
  * (ALTERNATE_APPROACH) instead of repeating itself. Every ranked leak names its evidence, and the brief says why its focus
  * beat the runner-up. Still pure: the same stats and context always give the same brief.
  */
+/** @proofSeam scripts/agent-coaching-simulator.ts and competency-guard.ts drive it on fixture calls; production caller: runAgentCoachingForAgent (this file). */
 export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingContext = {}): CoachingBrief {
   const strengths: string[] = []
   type Candidate = { key: CoachingLeakKey; value: number; line: number; sample: number | null; text: string; focus: string; evidence: string[] }
@@ -491,7 +515,9 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
     const others = gaps.slice(1, 3).map((x) => `${x.label} ${x.score}/100`)
     candidates.push({ key: "competency_gap", value: g.score, line: COMPETENCY_GAP_SCORE, sample: null,
       text: `Competency gap: ${g.label} scores ${g.score}/100 — ${g.evidence}.${others.length ? ` Also below the line: ${others.join(", ")}.` : ""} A module for this gap is queued in the Academy.`,
-      focus: `Close the ${g.label.toLowerCase()} gap (${g.score}/100) — the Academy module assigned for it is the week's one rep.`,
+      // Plain words, not scoring language ("the week's one rep" — wave 159 round QZ pass 6, lane TA, the review): the score, the
+      // line it is flagged at, and the one thing to do.
+      focus: `Do this first: your ${g.label.toLowerCase()} score is ${g.score}/100, and we flag anything at ${COMPETENCY_GAP_SCORE}/100 or below. Take the Academy module assigned for it this week.`,
       evidence: [`Measured from: ${g.evidence}.`] }) // the basis only — the label and score are already in the focus line (wave 159 FB)
   }
 
@@ -533,6 +559,7 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
   }
 
   // ── Rank: severity past the line × sample confidence × peer and prior adjustments ──
+  const rankReason = new Map<CoachingLeakKey, RankReason>()
   const ranked: RankedLeak[] = candidates.map((c) => {
     const { worse } = LEAK_METRIC[c.key]
     let severity = worse === "higher" ? c.value / c.line : 1 + (c.line - c.value) / c.line
@@ -552,6 +579,10 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
       else if (priorOutcome.verdict === "unchanged" || priorOutcome.verdict === "worse") severity *= PRIOR_STUCK_FACTOR
       evidence.push(`Last focus (week ${priorOutcome.week}): ${fmtLeak(c.key, priorOutcome.before)} then, ${priorOutcome.after === null ? "not measurable now" : `${fmtLeak(c.key, priorOutcome.after)} now`} (${priorOutcome.verdict.replace("_", " ")}).`)
     }
+    // Why it ranks where it does, in words — kept beside the rank for whyThisFocus below (raw = how far past its own line).
+    rankReason.set(c.key, { raw: worse === "higher" ? c.value / c.line : 1 + (c.line - c.value) / c.line, smallSample: c.sample !== null && c.sample < 3 * MIN_SAMPLE ? c.sample : null,
+      teamWide: !!peer && (worse === "higher" ? c.value <= peer.median : c.value >= peer.median), improving: !!priorOutcome && priorOutcome.key === c.key && priorOutcome.verdict === "improved",
+      stuck: !!priorOutcome && priorOutcome.key === c.key && (priorOutcome.verdict === "unchanged" || priorOutcome.verdict === "worse") })
     return { key: c.key, label: LEAK_LABEL[c.key], value: c.value, line: c.line, severity: Math.round(severity * 1000) / 1000, evidence, text: c.text, focus: c.focus }
   })
   ranked.sort((a, b) => b.severity - a.severity || COACHING_LEAK_KEYS.indexOf(a.key) - COACHING_LEAK_KEYS.indexOf(b.key))
@@ -577,9 +608,10 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
       focusThisWeek = top.focus
     }
     if (ranked.length > 1) {
-      const r = ranked[1]
-      // The severity score ranks the leaks; the sentence carries the agent's own numbers, not the score.
-      whyThisFocus = `${top.label} first: ${fmtLeak(top.key, top.value)} against a flag point of ${fmtLeak(top.key, top.line)} is further past its line than ${r.label.toLowerCase()} (${fmtLeak(r.key, r.value)} against ${fmtLeak(r.key, r.line)}).`
+      // The severity score ranks the leaks; the sentence carries the agent's own numbers and the REASON in plain words — it said
+      // "further past its line than assigned training (33% against 50%)" (wave 159 round QZ pass 6, lane TA, the review: internal
+      // scoring language), and when a small sample or a team-wide pattern decided the order that sentence was not even true.
+      whyThisFocus = whyFirstSentence(top, ranked[1], rankReason.get(top.key), rankReason.get(ranked[1].key))
     }
   } else if (strengths.length > 0) {
     focusThisWeek = `No leaks this week — keep doing what's working: ${strengths[0]}`

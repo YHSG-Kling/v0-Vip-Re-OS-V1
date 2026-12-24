@@ -23,9 +23,17 @@ interface BuyerOfferRequestsListProps {
   initialIntents: OfferIntentRow[]
   /** When true, each row links to its buyer's contact page (the aggregate
    *  /dashboard/offers queue). When false, the caller already scopes the list
-   *  to one contact, so only the "Start Offer" action links out. */
+   *  to one contact, so only the "Start offer for <name>" action links out. */
   showLinkToContact?: boolean
   emptyMessage?: string
+}
+
+/** PURE — the request card's action, in the page header's words and naming whose offer it starts (round QZ pass 6, lane TB:
+ *  "Start an offer" in the header and "Start Offer" on the card were two labels for one flow, and the card did not say for whom). */
+/** @proofSeam scripts/wave159-tb-guard.ts drives it on fixture requests; production caller: BuyerOfferRequestsList (this file). */
+export function startOfferLabel(contactName: string | null | undefined): string {
+  const first = (contactName ?? "").trim().split(/\s+/)[0]
+  return first ? `Start offer for ${first}` : "Start an offer"
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -138,7 +146,7 @@ export function BuyerOfferRequestsList({
                 className="rounded-md bg-primary min-h-9 px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors flex items-center gap-1"
               >
                 <FileEdit className="h-3 w-3" />
-                Start Offer
+                {startOfferLabel(intent.contact_name)}
               </Link>
               <button
                 onClick={() => act(intent.id, () => dismissOfferIntent(intent.id))}

@@ -62,6 +62,7 @@ export function titleFileBuckets(files: readonly TitleFileFacts[]): TitleFileBuc
 }
 
 /** Files still being worked — every bucket that is not closed or inactive. */
+/** @proofSeam scripts/wave159-sf-guard.ts drives it on fixture files; production caller: TitleOperationsPanel (this file). */
 export const openFileCount = (b: TitleFileBuckets) => b.issue + b.pending + b.ready + b.inProgress
 
 /**

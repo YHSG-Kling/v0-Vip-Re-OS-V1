@@ -86,12 +86,16 @@ function MetricTile({ metric }: { metric: SmarterMetric }) {
       <p className="text-xs text-muted-foreground line-clamp-1">{metric.label}</p>
       <div className="flex items-baseline gap-2 mt-0.5">
         <span className="text-lg font-semibold">{formatted}</span>
-        <span className={`text-xs flex items-center gap-0.5 ${trendColor}`}>
-          <TrendIcon className="h-3 w-3" />
-          {metric.deltaPercent != null
-            ? `${metric.deltaPercent > 0 ? "+" : ""}${metric.deltaPercent.toFixed(0)}%`
-            : "—"}
-        </span>
+        {/* No week to compare with is no trend: no arrow and no dash, and a count that started this week says so (wave 159 round
+            QZ pass 6, lane TA — the review, agent home: "3" with a trend arrow and a dash). */}
+        {metric.deltaPercent != null ? (
+          <span className={`text-xs flex items-center gap-0.5 ${trendColor}`}>
+            <TrendIcon className="h-3 w-3" aria-hidden="true" />
+            {`${metric.deltaPercent > 0 ? "+" : ""}${metric.deltaPercent.toFixed(0)}%`}
+          </span>
+        ) : metric.priorWeek === 0 ? (
+          <span className="text-xs text-muted-foreground" data-smarter-no-trend="">none last week</span>
+        ) : null}
       </div>
     </div>
   )

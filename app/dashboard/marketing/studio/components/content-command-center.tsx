@@ -160,9 +160,31 @@ function MediaTile({ r }: { r: CatalogRow }) {
 // from the same rows the stage strip counts (the content index getContentCommandCenter returns), and the empty studio is ONE block.
 /** PURE — what the decisions card says when nothing waits on THIS viewer: the pieces awaiting approval are with their approver,
  *  counted from the same rows as the stage strip and step 04, so the card can never read "nothing" beside "Awaiting approval 1". */
-function decisionsEmptyLine(awaitingApproval: number): string {
+/*  ROUND QZ PASS 6 (lane TA): WHOSE decision. The card said "Nothing is waiting on your decision — 3 pieces are with their approver"
+ *  to an agent whose home said "3 items waiting for your approval", for the SAME three pieces: those sit in the agent's own approval
+ *  queue (app/approvals, read through /api/approvals/pending → lib/kernel/approval-queue-aggregator.ts pendingApprovalsForViewer,
+ *  the one read behind every "waiting for your approval"). `yours` is how many of the awaiting pieces are in that queue: a number
+ *  when it was read, null while it is not (then the card claims neither yours nor someone else's), absent for the old reading. */
+function decisionsEmptyLine(awaitingApproval: number, yours?: number | null): string {
   if (awaitingApproval <= 0) return "Nothing is waiting on your decision."
+  if (yours === null) return `${awaitingApproval} ${awaitingApproval === 1 ? "piece is" : "pieces are"} awaiting approval.`
+  const mine = Math.min(Math.max(0, yours ?? 0), awaitingApproval), rest = awaitingApproval - mine
+  if (mine > 0) return `${mine} ${mine === 1 ? "piece is" : "pieces are"} waiting for your approval.${rest > 0 ? ` ${rest} more ${rest === 1 ? "is with its approver" : "are with their approver"}.` : ""}`
   return `Nothing is waiting on your decision — ${awaitingApproval} ${awaitingApproval === 1 ? "piece is with its approver" : "pieces are with their approver"}.`
+}
+/** PURE — the source ids in the viewer's approval queue (/api/approvals/pending items carry a prefixed id, "nl:<id>", "acv:<id>"…,
+ *  and a legacy approval_items row names its record in `linkedId`; the catalog row carries the bare source id). Null for a queue
+ *  that was not read — never an empty set that reads as "none". */
+function queueSourceIds(body: unknown): Set<string> | null {
+  const items = (body as { items?: unknown } | null)?.items
+  if (!Array.isArray(items)) return null
+  const ids = new Set<string>()
+  for (const i of items as Array<{ id?: unknown; linkedId?: unknown }>) {
+    const own = String(i?.id ?? "").split(":").pop()
+    if (own) ids.add(own)
+    if (typeof i?.linkedId === "string" && i.linkedId) ids.add(i.linkedId)
+  }
+  return ids
 }
 /** PURE — the studio is EMPTY (one empty state, the zero-only grids hidden) only when a read SUCCEEDED, returned nothing, and no
  *  search narrowed it: a failed read is an error, never "nothing made yet"; a search with no match is a search result. */
@@ -185,7 +207,7 @@ function handedOffStep(rows: ReadonlyArray<Pick<CatalogRow, "lifecycle">>): { co
   return { count: handed, unit: handed === 0 ? "handed off" : `handed off · ${delivered} with a delivery receipt` }
 }
 /** @proofSeam test:wave159-fd and test:wave159-fq2 drive these on fixture rows; their production caller is ContentCommandCenter below. */
-export const contentCommandCenterProofSeam = { decisionsEmptyLine, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile, groupKey, previewBeyondTitle }
+export const contentCommandCenterProofSeam = { decisionsEmptyLine, queueSourceIds, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile, groupKey, previewBeyondTitle }
 
 export default function ContentCommandCenter({ initialGallery = null, onNewCampaign, onEmptyChange, createPanel = null }: {
   initialGallery?: { purpose: string | null; listingId: string | null } | null
@@ -241,6 +263,14 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
   }, [query])
 
   useEffect(() => { void load() }, [load])
+  // The viewer's own approval queue — the same door and count as the home's "N items waiting for your approval" (see
+  // decisionsEmptyLine). undefined while loading, null when it could not be read.
+  const [queueIds, setQueueIds] = useState<Set<string> | null | undefined>(undefined)
+  useEffect(() => {
+    let live = true
+    fetch("/api/approvals/pending").then((r) => (r.ok ? r.json() : null)).then((body) => { if (live) setQueueIds(queueSourceIds(body)) }).catch(() => { if (live) setQueueIds(null) })
+    return () => { live = false }
+  }, [rows])
   useEffect(() => {
     void listLinkableCampaigns().then(setLinkable)
     void getPlatformMarketingSummary().then(setPlatform)
@@ -294,6 +324,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
   const stripStages = stages.filter((s) => (stageCount.get(s.stage) ?? 0) > 0 || stage === s.stage)
   // round QZ (lane FD): step 04's count IS the one the decisions card states (same rows, same filter) — read from `flow`
   const awaitingShown = flow.find((f) => f.n === "04")?.count ?? 0
+  const yoursShown = queueIds ? shown.filter((r) => r.lifecycle.stage === "awaiting_approval" && queueIds.has(r.sourceId)).length : null
   const empty = studioIsEmpty({ loaded, error, total: rows.length, query })
   useEffect(() => { onEmptyChange?.(empty) }, [empty, onEmptyChange])
 
@@ -439,8 +470,74 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
         <>
           {/* round QZ pass 2 (lane FQ2): the flow takes the full width (four to a row, the seventh step spans the slot it left empty)
               and the decisions card moved into the right column ABOVE the piece's story — at 1440 the old two rows left ~400 px of
-              blank beside the flow and ~1,100 px under "Choose a piece" (reviewers S1, S2). DOM order is unchanged on a phone:
-              flow → decisions → artifacts → story. */}
+              blank beside the flow and ~1,100 px under "Choose a piece" (reviewers S1, S2). Pass 6 (below) moved the decisions card
+              above the flow; the order on every width is now decisions → flow → artifacts → story. */}
+          {/* ROUND QZ PASS 6 (lane TA — the review, studio): "Next: open the draft …" sat below the seven-step explainer at 390 and
+              below the fold in the side column at 1440. The decisions card now comes FIRST, full width, above the flow: what is
+              yours to do, then how the work moves. */}
+          <section aria-labelledby="ccc-decisions" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+            <h3 id="ccc-decisions" className="text-lg font-semibold text-foreground">Approval and next steps</h3>
+            {decisions.length === 0 ? (
+              <>
+                <p className="mt-3 text-sm text-muted-foreground">{decisionsEmptyLine(awaitingShown, queueIds === undefined ? null : yoursShown)}</p>
+                {yoursShown ? (
+                  <a href="/approvals" data-ccc-your-approvals="" className={`mt-1 inline-flex min-h-touch items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 ${focusRing}`}>
+                    Review {yoursShown === 1 ? "it" : "them"} in Approvals<ArrowRight className="h-4 w-4" aria-hidden />
+                  </a>
+                ) : null}
+                {firstDraft ? (
+                  <button type="button" onClick={() => choose(firstDraft)} data-ccc-first-draft className={`mt-1 inline-flex min-h-touch items-center text-left text-sm font-medium text-primary underline underline-offset-2 ${focusRing}`}>
+                    Next: open the draft &ldquo;{firstDraft.title}&rdquo;
+                  </button>
+                ) : null}
+              </>
+            ) : (
+              // Two renderings of ONE list (wave 159, 159K2 follow-up 2): below md each decision is a card, from md up the
+              // same decisions sit in a table inside a horizontal scroll container. Both call the one `choose` handler
+              // through the one `decisionStep` control, and both carry the same accessible name (DECISIONS_CAPTION).
+              <>
+                <ol aria-label={DECISIONS_CAPTION} className="mt-3 divide-y divide-border md:hidden">
+                  {decisions.map((r) => (
+                    <li key={r.key} className="space-y-1.5 py-3">
+                      {decisionStep(r)}
+                      <p className="text-xs text-muted-foreground">{decisionContext(r)}</p>
+                      <dl className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+                        <div className="flex items-center gap-1.5"><dt className="text-muted-foreground">Responsible:</dt><dd className="text-foreground">{r.nextAction!.managerLabel ?? "You"}</dd></div>
+                        <div className="flex items-center gap-1.5"><dt className="sr-only">State:</dt><dd>{decisionState(r)}</dd></div>
+                      </dl>
+                    </li>
+                  ))}
+                </ol>
+                <div className="mt-3 hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <caption className="sr-only">{DECISIONS_CAPTION}</caption>
+                    <thead>
+                      <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
+                        <th scope="col" className="py-2 pr-2 font-semibold">Decision</th>
+                        <th scope="col" className="py-2 pr-2 font-semibold">Responsible</th>
+                        <th scope="col" className="py-2 font-semibold">State</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {decisions.map((r) => (
+                        <tr key={r.key} className="border-b border-border last:border-0 align-top">
+                          <td className="py-2.5 pr-2">
+                            {decisionStep(r)}
+                            <span className="block text-xs text-muted-foreground">{decisionContext(r)}</span>
+                          </td>
+                          {/* each cell's first line sits level with the 44 px step control beside it */}
+                          <td className="py-2.5 pr-2 text-foreground"><span className="inline-flex min-h-touch items-center">{r.nextAction!.managerLabel ?? "You"}</span></td>
+                          <td className="py-2.5"><span className="inline-flex min-h-touch items-center">{decisionState(r)}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+            <p className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground">Results count only from real receipts and outcomes we can attribute. Every step names who owns it and what happens next.</p>
+          </section>
+
           <section aria-labelledby="ccc-flow" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
               <h3 id="ccc-flow" className="text-lg font-semibold text-foreground">From a client&apos;s question to a useful answer</h3>
               <p className="mt-1 text-sm text-muted-foreground">Counts come from the records below{stage === "all" ? "" : " (filtered)"} — nothing is estimated.</p>
@@ -456,71 +553,11 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
               </ol>
           </section>
 
-          {/* round QZ (lane FR-B): the first row is as tall as the decisions card (auto) and the second takes the rest (1fr). With two
-              auto rows the tall artifacts list, spanning both, split its height between them, so "Choose a piece to see its story"
-              started ~600–1,000 px below "Approval and next steps" over an empty column (reviewers S1, S2); now it sits right under
-              it, and sticks while the list scrolls. */}
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[auto_1fr] lg:items-start">
-            {/* h-fit: the card is as tall as what it says */}
-            <section aria-labelledby="ccc-decisions" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-start-2 lg:row-start-1">
-              <h3 id="ccc-decisions" className="text-lg font-semibold text-foreground">Approval and next steps</h3>
-              {decisions.length === 0 ? (
-                <>
-                  <p className="mt-3 text-sm text-muted-foreground">{decisionsEmptyLine(awaitingShown)}</p>
-                  {firstDraft ? (
-                    <button type="button" onClick={() => choose(firstDraft)} data-ccc-first-draft className={`mt-1 inline-flex min-h-touch items-center text-left text-sm font-medium text-primary underline underline-offset-2 ${focusRing}`}>
-                      Next: open the draft &ldquo;{firstDraft.title}&rdquo;
-                    </button>
-                  ) : null}
-                </>
-              ) : (
-                // Two renderings of ONE list (wave 159, 159K2 follow-up 2): below md each decision is a card, from md up the
-                // same decisions sit in a table inside a horizontal scroll container. Both call the one `choose` handler
-                // through the one `decisionStep` control, and both carry the same accessible name (DECISIONS_CAPTION).
-                <>
-                  <ol aria-label={DECISIONS_CAPTION} className="mt-3 divide-y divide-border md:hidden">
-                    {decisions.map((r) => (
-                      <li key={r.key} className="space-y-1.5 py-3">
-                        {decisionStep(r)}
-                        <p className="text-xs text-muted-foreground">{decisionContext(r)}</p>
-                        <dl className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
-                          <div className="flex items-center gap-1.5"><dt className="text-muted-foreground">Responsible:</dt><dd className="text-foreground">{r.nextAction!.managerLabel ?? "You"}</dd></div>
-                          <div className="flex items-center gap-1.5"><dt className="sr-only">State:</dt><dd>{decisionState(r)}</dd></div>
-                        </dl>
-                      </li>
-                    ))}
-                  </ol>
-                  <div className="mt-3 hidden md:block overflow-x-auto">
-                    <table className="w-full text-left text-sm">
-                      <caption className="sr-only">{DECISIONS_CAPTION}</caption>
-                      <thead>
-                        <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
-                          <th scope="col" className="py-2 pr-2 font-semibold">Decision</th>
-                          <th scope="col" className="py-2 pr-2 font-semibold">Responsible</th>
-                          <th scope="col" className="py-2 font-semibold">State</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {decisions.map((r) => (
-                          <tr key={r.key} className="border-b border-border last:border-0 align-top">
-                            <td className="py-2.5 pr-2">
-                              {decisionStep(r)}
-                              <span className="block text-xs text-muted-foreground">{decisionContext(r)}</span>
-                            </td>
-                            {/* each cell's first line sits level with the 44 px step control beside it */}
-                            <td className="py-2.5 pr-2 text-foreground"><span className="inline-flex min-h-touch items-center">{r.nextAction!.managerLabel ?? "You"}</span></td>
-                            <td className="py-2.5"><span className="inline-flex min-h-touch items-center">{decisionState(r)}</span></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-              <p className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground">Results count only from real receipts and outcomes we can attribute. Every step names who owns it and what happens next.</p>
-            </section>
-
-            <section aria-labelledby="ccc-artifacts" className="rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-start-1 lg:row-span-2 lg:row-start-1">
+          {/* round QZ (lane FR-B) put the story right under the decisions card in the side column; pass 6 (lane TA) took the
+              decisions card out of the grid, so the grid is ONE row — the artifacts list and, beside it at its top, the piece's story,
+              which sticks while the list scrolls. */}
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start">
+            <section aria-labelledby="ccc-artifacts" className="rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-start-1 lg:row-start-1">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h3 id="ccc-artifacts" className="text-lg font-semibold text-foreground">Artifacts <span className="font-normal text-muted-foreground">(kept apart from channels)</span></h3>
@@ -573,7 +610,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
               )}
             </section>
 
-            <section aria-labelledby="ccc-detail" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm lg:sticky lg:top-4 lg:col-start-2 lg:row-start-2">
+            <section aria-labelledby="ccc-detail" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1">
               <h3 id="ccc-detail" ref={detailHeading} tabIndex={-1} className="text-lg font-semibold text-foreground focus:outline-none">{selected ? selected.title : "Choose a piece to see its story"}</h3>
               {!selected ? (
                 <p className="mt-2 text-sm text-muted-foreground">Where it is going, who approved it, whose name it carries, what it cost and what came back.</p>

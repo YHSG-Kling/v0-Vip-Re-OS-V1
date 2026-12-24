@@ -74,14 +74,27 @@ export function computeTimeToValue(counts: TimeSavedCounts, windowDays = RADAR_W
  *  `draftsWaiting` is how many drafted messages wait for this agent's approval right now (countDraftsWaiting): a number when it
  *  was read, null when the read failed or was not made. The zero-hours line used to say "the fastest win is approving a few of
  *  its drafted messages from the queue" to an agent with NOTHING drafted (wave 159 round QZ, lane SA — the review, empty agent
- *  home). It now names the drafts only when they exist, says plainly when there are none, and claims neither when unread. */
-export function composeTimeToValueLine(r: TimeToValueRead, opts: { draftsWaiting?: number | null } = {}): string {
+ *  home). It now names the drafts only when they exist, says plainly when there are none, and claims neither when unread.
+ *
+ *  `approvalsWaiting` is the viewer's approval queue — THE read behind every "N items waiting for your approval"
+ *  (lib/kernel/approval-queue-aggregator.ts pendingApprovalsForViewer, the same call Today's focus makes): a number when it was
+ *  read, null when it was refused. The agent home said "3 items waiting for your approval" in Today's focus and "nothing is
+ *  drafted for you yet" on this card, because the card counted only ai_message_drafts (wave 159 round QZ pass 6, lane TA). The
+ *  queue now speaks first; "nothing" is said only when BOTH reads came back empty. */
+export function composeTimeToValueLine(r: TimeToValueRead, opts: { draftsWaiting?: number | null; approvalsWaiting?: number | null } = {}): string {
   if (r.hoursSaved <= 0) {
+    const queued = opts.approvalsWaiting
+    if (typeof queued === "number" && queued > 0) {
+      return `Your AI team hasn't saved you measurable time yet this month. ${queued === 1 ? "1 item is" : `${queued.toLocaleString("en-US")} items are`} waiting for your approval — approving ${queued === 1 ? "it" : "them"} is the fastest win; each one it sends is time back in your day.`
+    }
     const waiting = opts.draftsWaiting
     if (typeof waiting === "number" && waiting > 0) {
       return `Your AI team hasn't saved you measurable time yet this month — the fastest win is approving the ${waiting === 1 ? "drafted message" : `${waiting.toLocaleString("en-US")} drafted messages`} waiting in your queue; each one it sends is time back in your day.`
     }
-    if (waiting === 0) {
+    if (waiting === 0 && queued === 0) {
+      return `Your AI team hasn't saved you measurable time yet this month, and nothing is waiting for your approval. It drafts follow-ups for your contacts as they come in; approving those is the fastest win.`
+    }
+    if (waiting === 0 && queued === undefined) {
       return `Your AI team hasn't saved you measurable time yet this month, and nothing is drafted for you yet. It drafts follow-ups for your contacts as they come in; approving those is the fastest win.`
     }
     return `Your AI team hasn't saved you measurable time yet this month. Approving the messages it drafts for you is the fastest win; each one it sends is time back in your day.`
