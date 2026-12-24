@@ -107,6 +107,7 @@ async function nonAgentOnboarding(
             kind="unknown"
             title="Agent onboarding could not be read just now"
             detail="No progress is shown because the read failed — not because your agents have none."
+            next={{ label: 'Try again', href: '/dashboard/onboarding' }}
           />
         </div>
       ) : totalAgents === 0 ? (
