@@ -69,16 +69,19 @@ export function FinancialCommandStrip({
       <CardContent className="p-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           {/* Priority Alert Section */}
+          {/* At 390 the title, the description and "See it" shared one row: the title truncated to "1 item to re…" and the
+              description clamped at "Nothing…" (wave 159 round QZ, lane SC). Below 640px the action now wraps to its own row
+              under the text, and neither the title nor the description is cut. */}
           {priority ? (
-            <div className="flex items-start gap-3 flex-1">
+            <div className="flex flex-wrap sm:flex-nowrap items-start gap-3 flex-1" data-priority-row>
               <div
                 className={`p-2 rounded-lg border ${urgencyColors[priority.urgency]}`}
               >
                 {urgencyIcons[priority.urgency]}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
-                  <h3 className="font-semibold text-foreground truncate">
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <h3 className="font-semibold text-foreground break-words">
                     {priority.title}
                   </h3>
                   <Badge
@@ -94,7 +97,7 @@ export function FinancialCommandStrip({
                     {priority.urgency}
                   </Badge>
                 </div>
-                <p className="text-sm text-muted-foreground line-clamp-2">
+                <p className="text-sm text-muted-foreground">
                   {priority.description}
                 </p>
                 {priority.metric && (
@@ -111,21 +114,25 @@ export function FinancialCommandStrip({
                 )}
               </div>
               {priority.ctaHref ? (
-                <Link href={priority.ctaHref}>
-                  <Button size="sm" className="bg-violet-600 hover:bg-violet-700 whitespace-nowrap">
+                <div className="w-full sm:w-auto shrink-0 pl-12 sm:pl-0">
+                  <Link href={priority.ctaHref}>
+                    <Button size="sm" className="bg-violet-600 hover:bg-violet-700 whitespace-nowrap">
+                      {priority.ctaLabel}
+                      <ChevronRight className="h-4 w-4 ml-1" />
+                    </Button>
+                  </Link>
+                </div>
+              ) : priority.ctaAction ? (
+                <div className="w-full sm:w-auto shrink-0 pl-12 sm:pl-0">
+                  <Button
+                    size="sm"
+                    onClick={priority.ctaAction}
+                    className="bg-violet-600 hover:bg-violet-700 whitespace-nowrap"
+                  >
                     {priority.ctaLabel}
                     <ChevronRight className="h-4 w-4 ml-1" />
                   </Button>
-                </Link>
-              ) : priority.ctaAction ? (
-                <Button
-                  size="sm"
-                  onClick={priority.ctaAction}
-                  className="bg-violet-600 hover:bg-violet-700 whitespace-nowrap"
-                >
-                  {priority.ctaLabel}
-                  <ChevronRight className="h-4 w-4 ml-1" />
-                </Button>
+                </div>
               ) : null}
             </div>
           ) : (

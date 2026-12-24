@@ -226,9 +226,11 @@ async function main() {
       && /<ComplianceRiskRadar\s+measured=\{windowReviewed/.test(ct) && /<PolicyReportingPanel\s+measured=\{windowReviewed\}/.test(ct) && /NOTHING_REVIEWED_SENTENCE/.test(ct))
   const CS = await load("app/dashboard/compliance/components/os/compliance-command-strip.tsx")
   if (fn(CS, "ComplianceCommandStrip")) {
-    const anchor = (html: string) => (html.match(/<a[^>]*href="#pending"[^>]*>/) ?? [""])[0]
+    // Wave 159 round QZ (lane SC): the pin moved from "Open the review queue" (#pending — an empty queue beside "Nothing is waiting
+    // on you") to "Check content now" (#ai-compliance-review — the first check). The rule is unchanged: the step is the primary button.
+    const anchor = (html: string) => (html.match(/<a[^>]*href="#ai-compliance-review"[^>]*>/) ?? [""])[0]
     const un = render(h(CS.ComplianceCommandStrip, { pendingApprovalsCount: 0, criticalViolations: 0, complianceRate: null, totalCommunications: 0, blockingIssues: 0 }))
-    check("B5 NEGATIVE with nothing reviewed the strip's next step (\"Open the review queue\") is the primary button, not an outline", /Open the review queue/.test(visible(un)) && /bg-primary/.test(anchor(un)) && !/bg-background/.test(anchor(un)), anchor(un))
+    check("B5 NEGATIVE with nothing reviewed the strip's next step (\"Check content now\") is the primary button, not an outline", /Check content now/.test(visible(un)) && /bg-primary/.test(anchor(un)) && !/bg-background/.test(anchor(un)), anchor(un))
   } else check("B5 the compliance command strip loads", false, CS.__err)
   const NAV = await load("app/config/navigation-config.ts")
   const navLabel = NAV?.NAVIGATION_BY_ROLE?.compliance_officer?.sidebarItems?.find((i: any) => i.id === "dashboard")?.label ?? null

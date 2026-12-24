@@ -159,8 +159,9 @@ export function FinancialActionStack({
                           {action.priority}
                         </Badge>
                       </div>
-                      {/* Two lines, not one: at 390 a one-line clamp cut "7 active agents with pending payouts" mid-phrase (wave 159 QZ, lane FQ5). */}
-                      <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
+                      {/* No clamp: at 390 a one-line clamp cut "7 active agents with pending payouts" mid-phrase (wave 159 QZ, lane FQ5),
+                          and the two-line clamp then cut "net profit can't be…" (lane SC). The sentence is the action's reason; say it whole. */}
+                      <p className="text-xs text-muted-foreground mt-0.5">
                         {action.description}
                       </p>
                       {(action.value || action.dueDate) && (

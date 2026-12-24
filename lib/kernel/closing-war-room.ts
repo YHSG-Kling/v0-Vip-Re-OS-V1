@@ -40,6 +40,7 @@
 // NOT server-only (simulator-driven). Pure helpers below; loadClosingWarRoom does the reads.
 
 import type { createServiceClient } from "@/lib/supabase/service"
+import { pluralize } from "@/lib/utils"
 import { CONTRACT_ESIGN_DONE_STATUSES } from "@/lib/transactions/coordination-status"
 import {
   buildDateChain,
@@ -200,6 +201,23 @@ export function closingReadiness(conditions: WarRoomCondition[]): ClosingReadine
 export function daysToClose(closingDate: string | null, now: Date): number | null {
   if (!closingDate) return null
   return daysBetween(now.toISOString().slice(0, 10), closingDate)
+}
+
+/**
+ * PURE — how an OPEN deal's closing day reads against today (wave 159 round QZ, lane SC). ONE wording for every board that
+ * prints a closing countdown (Transactions' "Next closings", its rows, My Listings' deal line): whole calendar days, the
+ * rule daysToClose above. A day that has PASSED on a deal still open is OVERDUE and says so — it used to read as an upcoming
+ * date ("closing 12/23/2026 (expected)" on 12/24) or drop off the "Next closings" line altogether. Only a day the deal has
+ * not closed on is passed to this; an actual closing date is history, not a countdown.
+ */
+export function closingCountdown(closingDate: string | null, now: Date): { days: number; overdue: boolean; label: string } | null {
+  const days = daysToClose(closingDate, now)
+  if (days == null || !Number.isFinite(days)) return null
+  if (days < 0) {
+    const late = -days
+    return { days, overdue: true, label: `passed ${pluralize(late, "day")} ago` }
+  }
+  return { days, overdue: false, label: days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days` }
 }
 
 /** The default closing window: a deal is "in the war room" when closing is within N days. */

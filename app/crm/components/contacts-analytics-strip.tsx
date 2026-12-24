@@ -107,6 +107,15 @@ function Breakdown({ label, counts, labelFor = humanize }: { label: string; coun
   )
 }
 
+/** PURE — the line under "Book at a glance": WHOSE totals these are, in words (wave 159 round QZ, lane SC — it read "counted
+ *  server-side — brokerage-wide for a broker or admin, your own contacts as an agent", implementation wording that left the
+ *  reader to work out which applied). The scope comes from the route, which decides it from the SESSION. */
+function bookScopeLine(scope: "own" | "brokerage" | undefined | null): string {
+  if (scope === "own") return "Totals for your own contacts. Search and tabs below don't change them."
+  if (scope === "brokerage") return "Totals for every contact in your brokerage. Search and tabs below don't change them."
+  return "Search and tabs below don't change these totals."
+}
+
 /** `onRefresh` — the page's own list reload, run with the book's: ONE refresh control for the screen (wave 159 round QZ,
  *  lane FQ4 — the CRM header carried a second "Refresh" beside this one). */
 export function ContactsAnalyticsStrip({ onRefresh }: { onRefresh?: () => void } = {}) {
@@ -153,10 +162,8 @@ export function ContactsAnalyticsStrip({ onRefresh }: { onRefresh?: () => void }
               <BarChart3 className="h-4 w-4" />
               Book at a glance
             </CardTitle>
-            <CardDescription className="text-xs">
-              Everything you are allowed to see, counted server-side — brokerage-wide for a
-              broker or admin, your own contacts as an agent. Not affected by the search or
-              the type tabs below.
+            <CardDescription className="text-xs" data-book-scope={analytics?.scope ?? "unknown"}>
+              {bookScopeLine(analytics?.scope)}
             </CardDescription>
           </div>
           <Button variant="ghost" size="sm" className="min-h-touch sm:min-h-0" onClick={() => { void load(); onRefresh?.() }} disabled={loading}>
@@ -176,7 +183,7 @@ export function ContactsAnalyticsStrip({ onRefresh }: { onRefresh?: () => void }
           <ContactsReadFailure title="We couldn't count your book just now." onRetry={() => void load()} retrying={loading} />
         ) : !analytics ? null : analytics.total === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No contacts on record yet — this is an empty book, not a failed read.
+            No contacts yet. Your totals appear here once you add your first contact.
           </p>
         ) : (
           <div className="space-y-4">
@@ -191,9 +198,11 @@ export function ContactsAnalyticsStrip({ onRefresh }: { onRefresh?: () => void }
                 </p>
                 <p className="text-xs text-muted-foreground">Qualified or beyond</p>
               </div>
-              <div>
-                <p className="text-2xl font-semibold tabular-nums">{analytics.with_login}</p>
-                <p className="text-xs text-muted-foreground">With a portal login</p>
+              <div data-with-login>
+                <p className="text-2xl font-semibold tabular-nums">{analytics.with_login ?? "—"}</p>
+                <p className="text-xs text-muted-foreground">
+                  {analytics.with_login == null ? "Portal logins couldn't be counted just now" : "With a portal login"}
+                </p>
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

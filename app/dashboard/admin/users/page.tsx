@@ -17,6 +17,8 @@ import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { RoleGateNotice, SurfaceState } from "@/app/components/shared/role-gate-notice"
 import { pluralize } from "@/lib/utils"
+// The portal-client seat type — the SAME constant the contacts book counts portal logins against (lane SC).
+import { PORTAL_CLIENT_USER_TYPE } from "@/lib/portal/portal-clients-read"
 
 export const dynamic = "force-dynamic"
 
@@ -53,7 +55,7 @@ const GROUP_NOTE: Record<Group, string> = {
 }
 
 function groupOf(userType: string | null): Group {
-  if (userType === "contact") return "clients"
+  if (userType === PORTAL_CLIENT_USER_TYPE) return "clients"
   if (userType === "vendor") return "vendors"
   return "staff"
 }

@@ -1199,7 +1199,7 @@ async function LedgerTruthSection({ brokerageId, graph }: { brokerageId: string;
     <Card id="ledger-truth" className="scroll-mt-24">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <CheckCircle2 className="h-5 w-5" /> Ledger truth — contribution margin (YTD)
+          <CheckCircle2 className="h-5 w-5" /> Contribution margin, year to date
         </CardTitle>
         <CardDescription>
           {`The commission ledger for this year — ${graph.transactions.length} closing${graph.transactions.length === 1 ? "" : "s"}. The figures above are read from it. `}

@@ -304,7 +304,8 @@ export function AIComplianceReviewPanel() {
   }
 
   return (
-    <Card>
+    // The anchor the command strip's "Check content now" lands on when nothing has been reviewed yet (lane SC).
+    <Card id="ai-compliance-review" className="scroll-mt-24">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
           <Sparkles className="h-5 w-5 text-muted-foreground" />
