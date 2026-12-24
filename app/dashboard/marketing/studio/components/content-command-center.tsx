@@ -198,6 +198,37 @@ function catalogView(chosen: View | null, rows: ReadonlyArray<Pick<CatalogRow, "
   if (chosen) return chosen
   return rows.some((r) => r.topics.length > 0) ? "topic" : "status"
 }
+/*  ROUND QZ PASS 7 (lane UC — the review, "Unresolved": the Studio said "2 pieces are waiting for your approval" while the owner's
+ *  Command Center showed the same two as waiting on the owner). Both are true, and this line says why, in the rule the doors enforce:
+ *  the approval door (app/api/approvals/approve/route.ts → lib/kernel/approval-queue-aggregator.ts cascadeApprove → the ONE reach rule
+ *  lib/auth/agent-work-oversight.ts assertOverseesAgentWork) admits the piece's own agent ("own work") AND, as oversight, a team lead
+ *  over that agent's team, an admin or broker whose reach covers the agent's office, and the compliance officer; a paid ad creative
+ *  also asks lib/kernel/approval-authority.ts approverFor (C5: the agent primary, team lead and brokerage roster as oversight, unless
+ *  the tenant's publication policy reserves that kind for the brokerage). One approval moves the piece out of every queue. */
+const APPROVAL_RULE_LINE = "The agent who made a piece can approve it, and so can a team lead or broker over that agent — the first decision counts, unless your brokerage's publication policy reserves that kind of piece for a broker."
+/** PURE — the piece the story opens on before anyone chooses (round QZ pass 7, lane UC — reviewer: at 1440 the side column held only
+ *  "Choose a piece to see its story" over ~1,100 px of blank): the first piece awaiting approval in list order, else the first piece;
+ *  a secured piece is never opened unasked. Null when there is nothing to open. */
+function openingPiece<T extends Pick<CatalogRow, "key" | "secured" | "lifecycle">>(rows: ReadonlyArray<T>): T | null {
+  const open = rows.filter((r) => !r.secured)
+  return open.find((r) => r.lifecycle.stage === "awaiting_approval") ?? open[0] ?? null
+}
+/** PURE — step 07 of the flow (round QZ pass 7, lane UC — reviewer: "06 · 0 with a delivery receipt" beside "07 · 1 with results",
+ *  under a footer that said results count only from receipts). A result is a MEASURE on the record (opens, clicks, scans, leads),
+ *  which a provider can report without a delivery receipt; the step now says so, naming the measures, instead of implying a receipt. */
+function outcomeStep(rows: ReadonlyArray<Pick<CatalogRow, "engagement" | "attributedResults" | "lifecycle">>): { count: number; unit: string } {
+  const withResults = rows.filter((r) => r.engagement || r.attributedResults)
+  const noReceipt = withResults.filter((r) => r.lifecycle.stage !== "delivered" && r.lifecycle.stage !== "recovered")
+  if (!noReceipt.length) return { count: withResults.length, unit: "with results" }
+  // the measures named are OUTCOMES (opens, clicks, scans, leads…); a reach count (recipients, delivered, pieces mailed) is not what
+  // the piece earned, and "delivered" beside "without a delivery receipt" would contradict itself
+  const words = [...new Set(noReceipt.flatMap((r) => [...Object.keys(r.engagement ?? {}), ...Object.keys(r.attributedResults ?? {})]).filter((k) => !REACH_MEASURES.has(k)).map((k) => MEASURE[k] ?? "other measure"))].slice(0, 3)
+  const all = noReceipt.length === withResults.length
+  if (!words.length) return { count: withResults.length, unit: `with results · ${all ? (withResults.length === 1 ? "it was" : "all were") : `${noReceipt.length} were`} reported without a delivery receipt` }
+  const said = words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : words[0]
+  return { count: withResults.length, unit: `with results · ${all ? (withResults.length === 1 ? "its" : "their") : `${noReceipt.length} by`} ${said}, reported without a delivery receipt` }
+}
+const REACH_MEASURES = new Set(["recipients", "delivered", "pieces_mailed"])
 /** PURE — step 06 of the flow (round QZ pass 2, lane FQ2): it counted every piece with ANY receipt — a production record included —
  *  as "with a receipt", beside the strip's "Delivered 0" (reviewers S1, S2: two kinds of receipt under one word). It now counts the
  *  pieces HANDED OFF (the sent, delivered and recovered stages the strip counts) and says how many a delivery receipt proves. */
@@ -206,8 +237,8 @@ function handedOffStep(rows: ReadonlyArray<Pick<CatalogRow, "lifecycle">>): { co
   const delivered = rows.filter((r) => r.lifecycle.stage === "delivered" || r.lifecycle.stage === "recovered").length
   return { count: handed, unit: handed === 0 ? "handed off" : `handed off · ${delivered} with a delivery receipt` }
 }
-/** @proofSeam test:wave159-fd and test:wave159-fq2 drive these on fixture rows; their production caller is ContentCommandCenter below. */
-export const contentCommandCenterProofSeam = { decisionsEmptyLine, queueSourceIds, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile, groupKey, previewBeyondTitle }
+/** @proofSeam test:wave159-fd, test:wave159-fq2 and test:wave159-uc drive these on fixture rows; their production caller is ContentCommandCenter below. */
+export const contentCommandCenterProofSeam = { decisionsEmptyLine, queueSourceIds, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile, groupKey, previewBeyondTitle, openingPiece, outcomeStep, APPROVAL_RULE_LINE }
 
 export default function ContentCommandCenter({ initialGallery = null, onNewCampaign, onEmptyChange, createPanel = null }: {
   initialGallery?: { purpose: string | null; listingId: string | null } | null
@@ -233,6 +264,9 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
   // null until the person chooses — catalogView picks the opening grouping from the rows (never one empty bucket)
   const [chosenView, setView] = useState<View | null>(null)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  // round QZ pass 7 (lane UC): true while the story shows the piece the page opened on (openingPiece), not one the person chose —
+  // below lg it then stays hidden (it sat orphaned after every card at 390); at lg it fills the side column beside the list.
+  const [openedUnasked, setOpenedUnasked] = useState(false)
   // round QZ (lane QT): a gallery link from elsewhere in the app (a listing, a contact, the Academy, the brand kit) opens the studio
   // on its gallery, with that link's purpose and listing
   const [designOpen, setDesignOpen] = useState<{ id: string | null; gallery?: { purpose: string | null; listingId: string | null } | null } | null>(initialGallery ? { id: null, gallery: initialGallery } : null)
@@ -299,6 +333,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
     return entries.sort((a, b) => (at.get(a[0]) ?? stages.length) - (at.get(b[0]) ?? stages.length))
   }, [shown, view, contactNo, stageLabel, stages])
   const handedOff = useMemo(() => handedOffStep(shown), [shown])
+  const outcome = useMemo(() => outcomeStep(shown), [shown])
   const decisions = useMemo(() => shown.filter((r) => r.nextAction).sort((a, b) => Number(b.nextAction!.status === "proposed") - Number(a.nextAction!.status === "proposed")).slice(0, 6), [shown])
   const flow = useMemo(() => {
     const isPool = (r: CatalogRow) => r.artifact === "topic" || r.artifact === "idea"
@@ -312,9 +347,9 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
       { n: "04", step: "Audience and sender", what: "Who it reaches and whose name it carries, approved first", count: shown.filter((r) => r.lifecycle.stage === "awaiting_approval").length, unit: "awaiting approval" },
       { n: "05", step: "Schedule", what: "Approved and waiting for its time", count: shown.filter((r) => r.lifecycle.stage === "scheduled").length, unit: "scheduled" },
       { n: "06", step: "Handed off", what: "Sent by email, text, social, portal, mail or website — handed over, and delivered only where a delivery receipt proves it", count: handedOff.count, unit: handedOff.unit },
-      { n: "07", step: "Outcome", what: "Opens, views, scans and leads it earned", count: shown.filter((r) => r.engagement || r.attributedResults).length, unit: "with results" },
+      { n: "07", step: "Outcome", what: "Opens, views, scans and leads it earned", count: outcome.count, unit: outcome.unit },
     ]
-  }, [shown, handedOff])
+  }, [shown, handedOff, outcome])
   const selected = rows.find((r) => r.key === selectedKey) ?? null
   // wave 159 round QZ (lane SC2): with no decision waiting the card still says where to start — a draft on this list (reviewer S1:
   // three drafts and two pieces awaiting approval, and nothing on the page ranked them)
@@ -328,10 +363,22 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
   const empty = studioIsEmpty({ loaded, error, total: rows.length, query })
   useEffect(() => { onEmptyChange?.(empty) }, [empty, onEmptyChange])
 
-  function choose(r: CatalogRow) {
+  function choose(r: CatalogRow, unasked = false) {
     setSelectedKey(r.key); setActionMessage(null); setQrTarget(r.qrLinks[0]?.targetUrl ?? ""); setLinkTo(""); setComplianceNote("")
-    requestAnimationFrame(() => detailHeading.current?.focus())
+    setOpenedUnasked(unasked)
+    // the page opening on a piece never moves focus; a person's choice brings its story to them
+    if (!unasked) requestAnimationFrame(() => detailHeading.current?.focus())
   }
+  // round QZ pass 7 (lane UC): until the person chooses, the story opens on the first piece awaiting approval (openingPiece) — the
+  // same `choose` path, so its QR destination and notes start exactly as a click would start them
+  useEffect(() => {
+    // a person's choice holds while its piece exists; the piece the page opened on follows the filter
+    if (selectedKey && (openedUnasked ? shown : rows).some((r) => r.key === selectedKey)) return
+    const first = openingPiece(shown)
+    if (first) choose(first, true)
+    else if (selectedKey) { setSelectedKey(null); setOpenedUnasked(false) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run when the list changes, never on the person's own choice
+  }, [rows, shown])
   // The "Approval and next steps" pieces, rendered once each and placed by both layouts (phone cards and the md+ table).
   // The step control is a ≥44px touch target in both; it opens the piece through the one `choose` handler.
   const decisionStep = (r: CatalogRow) => (
@@ -382,7 +429,9 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
         <div className="space-y-1">
           {/* round QZ pass 2 (lane FQ2): ONE name — the page is the Marketing Studio, this tab is its Catalog (it was also called
               "Command Center" in the tab bar and "Content & Channel Command Center" here, which collides with the AI Command Center) */}
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Every format and delivery path</p>
+          {/* round QZ pass 7 (lane UC — reviewer: three titles on one screen, the top bar's "Marketing Studio", the studio card's line
+              and this tab's "Catalog" under an eyebrow "Every format and delivery path"): the eyebrow is gone. Its idea survives in the
+              description below ("Everything you can see is here") and in step 03's list of what is made. */}
           <h2 id="ccc-title" className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Catalog</h2>
           <p className="max-w-2xl text-sm text-muted-foreground">
             Start from the question your clients are asking, not from a posting schedule. Everything you can see is here — where it is going,
@@ -402,7 +451,9 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
             {loading ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <RefreshCw className="h-4 w-4" aria-hidden />}
             <span className="ml-1.5">{query !== search ? "Search" : "Refresh"}</span>
           </Button>
-          <Button type="button" className="min-h-touch" onClick={() => setDesignOpen({ id: null })}>
+          {/* round QZ pass 7 (lane UC — reviewer: three dark filled controls compete): outlined, so the decisions card's "Review them
+              in Approvals" is the tab's one filled call to action. The empty studio's "Open the Design Studio" stays its primary. */}
+          <Button type="button" variant="outline" className="min-h-touch" onClick={() => setDesignOpen({ id: null })}>
             <Palette className="mr-1.5 h-4 w-4" aria-hidden />Design Studio
           </Button>
         </form>}
@@ -480,15 +531,22 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
             {decisions.length === 0 ? (
               <>
                 <p className="mt-3 text-sm text-muted-foreground">{decisionsEmptyLine(awaitingShown, queueIds === undefined ? null : yoursShown)}</p>
-                {yoursShown ? (
-                  <a href="/approvals" data-ccc-your-approvals="" className={`mt-1 inline-flex min-h-touch items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 ${focusRing}`}>
-                    Review {yoursShown === 1 ? "it" : "them"} in Approvals<ArrowRight className="h-4 w-4" aria-hidden />
-                  </a>
-                ) : null}
-                {firstDraft ? (
-                  <button type="button" onClick={() => choose(firstDraft)} data-ccc-first-draft className={`mt-1 inline-flex min-h-touch items-center text-left text-sm font-medium text-primary underline underline-offset-2 ${focusRing}`}>
-                    Next: open the draft &ldquo;{firstDraft.title}&rdquo;
-                  </button>
+                {awaitingShown > 0 ? <p className="mt-1 text-xs text-muted-foreground" data-ccc-approval-rule="">{APPROVAL_RULE_LINE}</p> : null}
+                {/* round QZ pass 7 (lane UC — reviewer, 1440: the link touched the button, 0 px apart): one wrapping row with a 16 px gap
+                    between the two targets (12 px between rows when they wrap at 390) */}
+                {yoursShown || firstDraft ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-3" data-ccc-next-row="">
+                    {yoursShown ? (
+                      <a href="/approvals" data-ccc-your-approvals="" className={`inline-flex min-h-touch items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 ${focusRing}`}>
+                        Review {yoursShown === 1 ? "it" : "them"} in Approvals<ArrowRight className="h-4 w-4" aria-hidden />
+                      </a>
+                    ) : null}
+                    {firstDraft ? (
+                      <button type="button" onClick={() => choose(firstDraft)} data-ccc-first-draft className={`inline-flex min-h-touch items-center text-left text-sm font-medium text-primary underline underline-offset-2 ${focusRing}`}>
+                        Next: open the draft &ldquo;{firstDraft.title}&rdquo;
+                      </button>
+                    ) : null}
+                  </div>
                 ) : null}
               </>
             ) : (
@@ -535,7 +593,8 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                 </div>
               </>
             )}
-            <p className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground">Results count only from real receipts and outcomes we can attribute. Every step names who owns it and what happens next.</p>
+            {/* round QZ pass 7 (lane UC): it said results count "only from real receipts", beside a result that has none (step 07) */}
+            <p className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground">Results count only measured outcomes on the record — opens, clicks, scans and leads — never an estimate. Every step names who owns it and what happens next.</p>
           </section>
 
           <section aria-labelledby="ccc-flow" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
@@ -587,8 +646,10 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                       <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         {items.map((r) => (
                           <li key={r.key}>
-                            <button type="button" aria-pressed={selectedKey === r.key} onClick={() => choose(r)}
-                              className={`group flex h-full w-full flex-col overflow-hidden rounded-2xl border bg-card text-left shadow-sm hover:shadow-md motion-safe:transition-shadow ${selectedKey === r.key ? "border-primary ring-2 ring-primary/30" : "border-border"} ${focusRing}`}>
+                            {/* round QZ pass 7 (lane UC): pressed only for the person's own choice — the piece the page opened on is not
+                                a choice anyone made (below lg its story is not even shown) */}
+                            <button type="button" aria-pressed={selectedKey === r.key && !openedUnasked} onClick={() => choose(r)}
+                              className={`group flex h-full w-full flex-col overflow-hidden rounded-2xl border bg-card text-left shadow-sm hover:shadow-md motion-safe:transition-shadow ${selectedKey === r.key && !openedUnasked ? "border-primary ring-2 ring-primary/30" : "border-border"} ${focusRing}`}>
                               <MediaTile r={r} />
                               <span className="flex flex-1 flex-col gap-1.5 p-3">
                                 <span className="flex items-start justify-between gap-2">
@@ -610,7 +671,11 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
               )}
             </section>
 
-            <section aria-labelledby="ccc-detail" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1">
+            {/* round QZ pass 7 (lane UC — reviewer: at 1440 this column held only "Choose a piece to see its story" over ~1,100 px of
+                blank; at 390 that card sat orphaned after all eight pieces). Until the person chooses, the story opens on the first piece
+                awaiting approval (openingPiece) and says so; below lg it waits for a tap (data-story="waiting" hides it there). */}
+            <section aria-labelledby="ccc-detail" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm max-lg:data-[story=waiting]:hidden lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1" data-story={openedUnasked || !selected ? "waiting" : "chosen"}>
+              {selected && openedUnasked ? <p className="mb-1 text-xs text-muted-foreground" data-ccc-opened-first="">{selected.lifecycle.stage === "awaiting_approval" ? "Shown first: the first piece awaiting approval." : "Shown first: the first piece on the list."} Choose any piece to see its story.</p> : null}
               <h3 id="ccc-detail" ref={detailHeading} tabIndex={-1} className="text-lg font-semibold text-foreground focus:outline-none">{selected ? selected.title : "Choose a piece to see its story"}</h3>
               {!selected ? (
                 <p className="mt-2 text-sm text-muted-foreground">Where it is going, who approved it, whose name it carries, what it cost and what came back.</p>
@@ -620,6 +685,14 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                     <StagePill r={selected} />
                     <p className="text-muted-foreground">{selected.lifecycle.evidence}</p>
                   </div>
+                  {/* round QZ pass 7 (lane UC): a piece in the viewer's own approval queue says where it is decided — the same queue and
+                      link as the decisions card (the button below, where offered, is the Command Center's, a broker's or admin's) */}
+                  {selected.lifecycle.stage === "awaiting_approval" && queueIds?.has(selected.sourceId) ? (
+                    <p className="text-sm" data-ccc-story-queue="">
+                      It is in your approval queue.{" "}
+                      <a href="/approvals" className={`inline-flex min-h-touch items-center gap-1 font-medium text-primary underline underline-offset-2 ${focusRing}`}>Review it in Approvals<ArrowRight className="h-3.5 w-3.5" aria-hidden /></a>
+                    </p>
+                  ) : null}
                   {selected.design ? (
                     <Button type="button" className="min-h-touch" onClick={() => setDesignOpen({ id: selected.sourceId })}>
                       <Palette className="mr-1.5 h-4 w-4" aria-hidden />Edit design <span className="ml-1 text-xs opacity-80">(revision {selected.design.revision})</span>

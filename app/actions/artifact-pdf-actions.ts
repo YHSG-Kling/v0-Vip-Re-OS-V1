@@ -38,7 +38,7 @@ const UUID = /^[0-9a-f-]{36}$/i
 export async function getArtifactStudioAction(): Promise<{
   success: boolean; error?: string
   books: Array<{ id: string; title: string; stage: string; chapters: Array<{ chapter: number; heading: string; approved: boolean; currentMatchesApproved: boolean; approvedVersion: number | null; escalated: boolean; included: boolean; position: number | null }>; order: number[]; ready: boolean; distributed: boolean }>
-  presentations: Array<{ id: string; address: string; builtAt: string | null; slides: number }>
+  presentations: Array<{ id: string; address: string; builtAt: string | null; slides: number; contactId: string | null; contactName: string | null }>
   agents: Array<{ userId: string; name: string }>
   artifacts: Array<import("@/lib/documents/artifact-producer").ArtifactListing & { openHref: string | null; downloadHref: string | null }>
 }> {
@@ -63,10 +63,23 @@ export async function getArtifactStudioAction(): Promise<{
   const bookAgentIds = [...new Set([...(ctx.agentId ? [ctx.agentId] : []), ...(await agentIdsOf(svc, ctx.brokerageId, granted.book)), ...(rosterScope?.agentIds ?? [])])]
   let bq = svc.from("book_projects").select("id, title, stage, agent_id, distribution_form_id, project").eq("brokerage_id", ctx.brokerageId)
   if (!all) bq = bookAgentIds.length ? bq.in("agent_id", bookAgentIds) : bq.eq("created_by", ctx.userId)
-  let pq = svc.from("listing_presentations").select("id, property_address, built_at, created_at, slide_deck, agent_user_id").eq("brokerage_id", ctx.brokerageId)
+  let pq = svc.from("listing_presentations").select("id, property_address, built_at, created_at, slide_deck, agent_user_id, contact_id").eq("brokerage_id", ctx.brokerageId)
   if (!all) pq = pq.in("agent_user_id", [...new Set([ctx.userId, ...granted.presentation, ...(rosterScope?.userIds ?? [])])])
   const [books, pres] = await Promise.all([bq.order("created_at", { ascending: false }).limit(50), pq.order("created_at", { ascending: false }).limit(50)])
   if (books.error || pres.error) return { success: false, error: `Your books and presentations could not be read (${(books.error ?? pres.error).message}).`, ...empty }
+  // Round QZ pass 7 (lane UC): the shareable copy names WHO it goes to — the presentation's own contact (the deck's contactId,
+  // lib/documents/presentation-deck.ts), by name, from this tenant's contacts (contacts.id, never contacts.contact_id — CLAUDE.md §3).
+  // A refused name read leaves the name null (the screen then says "the seller on this presentation"), never a guess.
+  const sellerIds = [...new Set(((pres.data ?? []) as Array<any>).map((p) => (typeof p?.contact_id === "string" ? p.contact_id : null)).filter((x): x is string => !!x))]
+  const sellerName = new Map<string, string>()
+  if (sellerIds.length) {
+    const { data: cs, error: csErr } = await svc.from("contacts").select("id, first_name, last_name").eq("brokerage_id", ctx.brokerageId).in("id", sellerIds)
+    if (csErr) console.error("[artifact-studio] seller names unreadable:", csErr.message)
+    for (const c of ((csErr ? [] : cs ?? []) as Array<any>)) {
+      const nm = [c?.first_name, c?.last_name].filter((x) => typeof x === "string" && x.trim()).join(" ").trim()
+      if (nm) sellerName.set(String(c.id), nm)
+    }
+  }
   const { bookEditionReadiness } = await import("@/lib/lead-magnets/book-edition")
   const { listArtifacts } = await import("@/lib/documents/artifact-producer")
   const { documentOpenHref } = await import("@/lib/storage/signed-doc-url")
@@ -84,7 +97,7 @@ export async function getArtifactStudioAction(): Promise<{
       const r = bookEditionReadiness({ chapters: b.project?.chapters ?? [], needs_human_review: b.project?.needs_human_review ?? [], edition: b.project?.edition ?? null })
       return { id: b.id, title: b.title, stage: b.stage, chapters: r.chapters, order: r.order, ready: r.ready, distributed: !!b.distribution_form_id }
     }),
-    presentations: ((pres.data ?? []) as Array<any>).map((p) => ({ id: p.id, address: p.property_address ?? "Listing presentation", builtAt: p.built_at ?? p.created_at ?? null, slides: Array.isArray(p.slide_deck) ? p.slide_deck.length : 0 })),
+    presentations: ((pres.data ?? []) as Array<any>).map((p) => ({ id: p.id, address: p.property_address ?? "Listing presentation", builtAt: p.built_at ?? p.created_at ?? null, slides: Array.isArray(p.slide_deck) ? p.slide_deck.length : 0, contactId: p.contact_id ?? null, contactName: p.contact_id ? sellerName.get(String(p.contact_id)) ?? null : null })),
     agents,
     artifacts: listed.items.map((i) => {
       const href = documentOpenHref(i.openRef)

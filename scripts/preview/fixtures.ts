@@ -458,6 +458,11 @@ export function buildFixtures(): Db {
   // signed — Today" is that day. agent_id is the presenter's agents.id; agent_user_id stays the users.id (§3: disjoint).
   put("listing_presentations", {
     id: fx("fe", 1), brokerage_id: TENANT, agent_user_id: PERSONAS.agent.userId, agent_id: PERSONAS.agent.agentId, property_address: `${l1.address}, ${l1.city}, FL`, built_at: iso(-43), created_at: iso(-44),
+    // Round QZ pass 7 (lane UC): `status` was missing, so the Catalog read the deck as "Draft, status not recorded" (reviewers S1, R1).
+    // No live row can lack it: listing_presentations.status is NOT NULL with DEFAULT 'draft', and its CHECK
+    // (scripts/check-vocabularies.ts listing_presentations.status) holds five values and no null. The fixture server applies no column
+    // defaults, so the row now carries the value the database would have written for this insert.
+    status: "draft",
     // The shape lib/workflow/intelligence/listing-presentation-builder.ts writes (SlideDeckSlide: title, layout, content).
     // The first cut seeded titles with NO layout, and the viewer crashed on it (layoutIcons[undefined]) — a fixture artefact,
     // not something the builder writes; it is listed, not counted as fixed (docs/operations/WAVE159-RUNNING-APP-SCREENS.md).
