@@ -7,8 +7,6 @@
   "app/auth/callback/route.ts::status[agent_onboarding]=not_started",
   "app/dashboard/partners/components/os/referral-tracking-panel.tsx::status[referrals]=converted",
   "app/dashboard/stale/actions.ts::lifecycle_state[leads]=qualified",
-  "app/lender/components/os/lender-pipeline-panel.tsx::status[lender_applications]=funded",
-  "app/lender/dashboard/page.tsx::status[transactions]=cancelled",
   "app/listings/[listingId]/page.tsx::status[listings]=under_contract",
   "app/portal/[contactId]/offers/page.tsx::esign_status[offers]=completed",
   "lib/deal-health/health-scorer.ts::status[transaction_compliance_log]=violation",
@@ -17,7 +15,5 @@
   "lib/deal-health/health-scorer.ts::status[transaction_documents]=pending_review",
   "lib/kernel/approval-queue-aggregator.ts::status[newsletter_campaigns]=pending_review",
   "lib/kernel/brand-compliance.ts::status[ai_video_projects]=pending",
-  "lib/managers/deliberation.ts::status[isa_outreach_log+recruits+referrals+social_posts]=pending_approval",
-  "lib/portal/portal-invite-core.ts::contact_type[contacts]=motivated_seller",
-  "lib/portal/portal-invite-core.ts::contact_type[contacts]=renter"
+  "lib/managers/deliberation.ts::status[isa_outreach_log+recruits+referrals+social_posts]=pending_approval"
 ]

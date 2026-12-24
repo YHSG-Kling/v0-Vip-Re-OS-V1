@@ -757,7 +757,26 @@ export function scanInMemoryVocabulary(rawSrc: string, file: string): MemVocabVi
     // A `typeof row.column === "string"` test compares the value's TYPE NAME, not the value (wave 159 Dec 22: the finder read
     // it as a comparison and accused live code — contact-capture.ts's situation-timeline type guard). Skipped by its prefix;
     // the controls below hold both sides (the typeof form is silent, the same literal compared to the VALUE is still flagged).
-    while ((m = cmp.exec(src))) { if (/\btypeof\s*\(?\s*$/.test(src.slice(Math.max(0, m.index - 12), m.index))) continue; flag(m[1], m[2], "compare") }
+    // A CALL's return value is not the column either: `stageOf(r.status) === "needs_review"` compares what the function made of
+    // the value (wave 159 round QZ: lender-command-strip.tsx's derived lender stage was accused). When the match closes a
+    // paren before the operator, the paren it closes is found; preceded by a name, `]` or `)` it is a call and the hit is
+    // skipped, while a GROUPING paren — `(r.status ?? "") === "x"` — is still judged. Controls below hold both sides.
+    const closesCall = (at: number, text: string) => {
+      const opAt = text.search(/(?:===|!==|==|!=)/)
+      if (!text.slice(0, opAt).includes(")")) return false
+      let depth = 0
+      for (let i = at - 1; i >= 0; i--) {
+        const c = src[i]
+        if (c === ")") depth++
+        else if (c === "(") { if (depth === 0) return /[\w$\])]/.test(src.slice(0, i).replace(/\s+$/, "").slice(-1)); depth-- }
+      }
+      return false
+    }
+    while ((m = cmp.exec(src))) {
+      if (/\btypeof\s*\(?\s*$/.test(src.slice(Math.max(0, m.index - 12), m.index))) continue
+      if (closesCall(m.index, m[0])) continue
+      flag(m[1], m[2], "compare")
+    }
     const cmpRev = new RegExp(`["']([^"'\\n]*)["']\\s*(?:===|!==|==|!=)\\s*${R}`, "g")
     while ((m = cmpRev.exec(src))) flag(m[2], m[1], "compare")
 
@@ -912,6 +931,12 @@ check("a `typeof row.column === \"string\"` TYPE test is not a value comparison 
 check("POSITIVE CONTROL — the same literal compared to the VALUE is still flagged (the typeof skip is not a blindfold)",
   scanInMemoryVocabulary(readOf("showings", `"buyer_interest_level"`,
     `const n = list.filter((r) => r.buyer_interest_level === "string").length`), "t").length === 1)
+check("a CALL's return compared to a literal is not a value comparison (lender-command-strip.tsx's derived stage)",
+  scanInMemoryVocabulary(readOf("showings", `"buyer_interest_level"`,
+    `const n = list.filter((r) => stageOf(r.buyer_interest_level) === "warm" || obj.fn(r.buyer_interest_level) === "warm").length`), "t").length === 0)
+check("POSITIVE CONTROL — a GROUPING paren around the column is still judged (the call skip is not a blindfold)",
+  scanInMemoryVocabulary(readOf("showings", `"buyer_interest_level"`,
+    `const n = list.filter((r) => (r.buyer_interest_level ?? "") === "warm" || !(r.buyer_interest_level) === "cold").length`), "t").length === 2)
 check("a column the file never SELECTS is not judged",
   scanInMemoryVocabulary(readOf("showings", `"id, scheduled_date"`,
     `const n = list.filter((r) => r.buyer_interest_level === "interested").length`), "t").length === 0)
