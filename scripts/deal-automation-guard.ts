@@ -197,12 +197,22 @@ async function main() {
   // (resolveTitleVendorActor → vendor_assignments by that vendor, in the session tenant), never the writer-less
   // title_company_users table (0 rows: every title badge read 0).
   const badgeS = codeWithStrings("app/api/dashboard/badge-counts/route.ts")
-  const TITLE_BADGE = /userType === "vendor"\s*\?\s*\(async \(\) => \{[\s\S]{0,200}resolveTitleVendorActor\(supabase, null\)[\s\S]{0,400}\.from\("vendor_assignments"\)[\s\S]{0,160}\.eq\("vendor_id", seat\.actor\.vendorId\)\s*\.eq\("brokerage_id", brokerageId\)/
+  // Re-pinned (wave 159 round QZ, lane TG — the same rule, one hop longer): the badge now counts the title files that NEED
+  // ACTION, read by the title dashboard's own read (app/title/components/os/title-operations-panel.tsx readTitleDesk) rather
+  // than a head count of every assignment. The rule pinned is unchanged: the vendor id is the SESSION's title seat's, the
+  // tenant is the session's, and the read is vendor_assignments by that vendor in that tenant — now asserted at each hop
+  // (route → readTitleDesk → lender-linkage vendorAssignedTransactionIds).
+  const TITLE_BADGE = /userType === "vendor"\s*\?\s*\(async \(\)[^=]*=> \{[\s\S]{0,200}resolveTitleVendorActor\(supabase, null\)[\s\S]{0,500}readTitleDesk\(supabase, seat\.actor\.vendorId, brokerageId\)/
+  const titleDesk = codeWithStrings("app/title/components/os/title-operations-panel.tsx")
+  const linkage = codeWithStrings("lib/kernel/lender-linkage.ts")
+  const DESK_READ = /export async function readTitleDesk\(client: any, vendorId: string, brokerageId: string\)[\s\S]{0,200}titleVendorTransactionIds\(client, vendorId, brokerageId\)/
+  const ASSIGNMENTS = /\.from\("vendor_assignments"\)\.select\("transaction_id"\)\.eq\("vendor_id", vendorId\)\.eq\("brokerage_id", brokerageId\)/
   check("title badge: counted for the vendor seat (title is a vendor category), keyed on the session's title vendor's assignments in the session tenant — no title_company_users read",
-    TITLE_BADGE.test(badgeS) && !/\.from\("title_company_users"\)/.test(badgeS) && !/title_agent/.test(badge))
+    TITLE_BADGE.test(badgeS) && DESK_READ.test(titleDesk) && ASSIGNMENTS.test(linkage) && !/\.from\("title_company_users"\)/.test(badgeS) && !/title_agent/.test(badge))
   check("title badge POSITIVE CONTROL: the finder refuses the old dead-rail shape and a version keyed on a vendor id from anywhere but the session's seat",
     !TITLE_BADGE.test(`userType === "vendor" ? supabase.from("title_company_users").select("id", { count: "exact", head: true }).eq("user_id", user.id)`)
-      && !TITLE_BADGE.test(badgeS.replace('.eq("vendor_id", seat.actor.vendorId)', '.eq("vendor_id", body.vendorId)')))
+      && !TITLE_BADGE.test(badgeS.replace("readTitleDesk(supabase, seat.actor.vendorId, brokerageId)", "readTitleDesk(supabase, body.vendorId, brokerageId)"))
+      && !ASSIGNMENTS.test(linkage.replace(ASSIGNMENTS, (m) => m.replace('.eq("brokerage_id", brokerageId)', '.eq("brokerage_id", body.brokerageId)'))))
 
 
   // ═══ D. CONTACT-ONLY WELCOME VIDEO ═════════════════════════════════════════════════════════════════════════════════════════

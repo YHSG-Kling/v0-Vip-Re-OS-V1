@@ -6,9 +6,16 @@ import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { DollarSign, TrendingUp, Clock, CheckCircle, XCircle, ExternalLink } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
+import { lenderApplicationStage, type LenderApplicationStage } from "@/lib/intelligence/user-type-briefs/types"
 
 interface LenderPipelinePanelProps {
   lenderId: string
+  /**
+   * This lender's applications as the dashboard already read them (app/lender/dashboard/page.tsx, the same select as the
+   * read below, its error read there). Given, the panel draws THESE rows — the rows Today's focus was drawn from — instead
+   * of a second read of the same table (wave 159 round QZ, lane TG: one reader per screen).
+   */
+  applications?: readonly any[]
 }
 
 // WHOSE LOAN IS IT. app/actions/partner-orders.ts:44-51 records contact_id,
@@ -34,41 +41,17 @@ interface PipelineApplication {
   createdAt: string | null
 }
 
-/**
- * THE ONE stage of a lender application (wave 159 round QZ, lane SF) — PURE. The lender dashboard printed "Pending
- * Applications 1" in its strip (status = pending) beside "2 Pending" in this panel (pending + processing + underwriting):
- * two readers, two meanings of one word. Every count of applications on the lender's screen — this panel's tiles and
- * LenderCommandStrip's actions (lender-command-strip.tsx) — now goes through this function.
- *
- * Over the live vocabulary (scripts/check-vocabularies.ts lender_applications.status): pending is an application nobody
- * has acted on yet; approved / pre_approved / closed were approved (a closed loan was approved first — the old filter's
- * "funded" is not a status the table can hold, so closed loans fell out of both "approved" and the volume); denied;
- * cancelled is withdrawn; everything else is being worked.
- */
-export type LenderApplicationStage = "needs_review" | "in_progress" | "approved" | "denied" | "withdrawn"
-
-export function lenderApplicationStage(status: string | null | undefined): LenderApplicationStage {
-  switch (String(status ?? "")) {
-    case "pending":
-      return "needs_review"
-    case "approved":
-    case "pre_approved":
-    case "closed":
-      return "approved"
-    case "denied":
-      return "denied"
-    case "cancelled":
-      return "withdrawn"
-    default:
-      return "in_progress"
-  }
-}
+// THE ONE stage of a lender application lives in lib/intelligence/user-type-briefs/types.ts lenderApplicationStage (moved
+// there by wave 159 round QZ lane TG, from this file): the lender dashboard — a server component — now asks it too, for
+// Today's focus, and a server component cannot call a function out of this "use client" module. Re-exported under its old
+// name so this panel's callers and guards keep it.
+export { lenderApplicationStage, type LenderApplicationStage }
 
 export interface PipelineMetrics {
   totalApplications: number
   /** stage approved — approved, pre-approved or closed */
   approved: number
-  /** stage needs_review — the count LenderCommandStrip prints as "Needs your review" */
+  /** stage needs_review — the applications Today's focus asks the lender to review (types.ts withLenderApplicationFocus) */
   pending: number
   /** stage in_progress — being worked (documents, processing, underwriting, pre-approval) */
   inProgress: number
@@ -157,12 +140,17 @@ export function lenderPipelineMetrics(applications: any[]): PipelineMetrics {
   }
 }
 
-export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
-  const [metrics, setMetrics] = useState<PipelineMetrics | null>(null)
+export function LenderPipelinePanel({ lenderId, applications: given }: LenderPipelinePanelProps) {
+  const [metrics, setMetrics] = useState<PipelineMetrics | null>(() => (given ? lenderPipelineMetrics([...given]) : null))
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!given)
 
   useEffect(() => {
+    if (given) {
+      setMetrics(lenderPipelineMetrics([...given]))
+      setLoading(false)
+      return
+    }
     async function loadMetrics() {
       const supabase = createClient()
 
@@ -202,7 +190,7 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
     }
 
     loadMetrics()
-  }, [lenderId])
+  }, [lenderId, given])
 
   if (loading) {
     return (
@@ -287,7 +275,7 @@ export function LenderPipelineMetricsView({ metrics }: { metrics: PipelineMetric
           )}
         </div>
 
-        {/* Status Breakdown — one tile per lenderApplicationStage, the words LenderCommandStrip uses. */}
+        {/* Status Breakdown — one tile per lenderApplicationStage, the stages Today's focus counts. */}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="flex min-w-0 flex-col items-center rounded-lg bg-yellow-50 p-2 text-center dark:bg-yellow-950/20" data-stage="needs_review">
             <Clock className="h-4 w-4 text-yellow-700" />
@@ -363,15 +351,17 @@ export function LenderPipelineMetricsView({ metrics }: { metrics: PipelineMetric
                   {a.loanAmount != null && (
                     <Badge variant="secondary" className="text-xs">{formatCurrency(a.loanAmount)}</Badge>
                   )}
+                  {/* A WORD, not a bare icon (wave 159 round QZ, lane TG): at 390 the external-link glyph was a small control
+                      nobody could read as "open the application". */}
                   {a.applicationUrl && (
                     <a
                       href={a.applicationUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex h-11 w-11 items-center justify-center text-muted-foreground hover:text-primary md:h-7 md:w-7"
-                      title="Open the application on your own site"
-                      aria-label={`Open the application${a.borrower ? ` for ${a.borrower}` : ""} on your own site`}
+                      className="inline-flex min-h-touch items-center gap-1 rounded-md px-2 text-xs font-medium text-primary underline-offset-2 hover:underline md:min-h-0 md:py-1"
+                      aria-label={`Open the application${a.borrower ? ` for ${a.borrower}` : ""} on your own site (opens a new tab)`}
                     >
+                      Open application
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </a>
                   )}

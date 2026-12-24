@@ -5,13 +5,12 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import Link from 'next/link'
 import { TitleCommandStrip } from '@/app/title/components/os/title-command-strip'
-import { TitleOperationsPanel, titleFileBuckets, titleFileBucket, titleBanner, TITLE_ORDER_ISSUE_STATUSES } from '@/app/title/components/os/title-operations-panel'
+import { TitleOperationsPanel, titleFileBuckets, titleFileBucket, titleBanner, readTitleDesk, titleFileNeedsAction, titleNeededAction } from '@/app/title/components/os/title-operations-panel'
 import { ExternalActiveFilesPanel } from '@/app/(external-portal)/components/os/external-active-files-panel'
 import { ExternalDocStatusPanel } from '@/app/(external-portal)/components/os/external-doc-status-panel'
 import { ExternalBatchActionsPanel } from '@/app/(external-portal)/components/os/external-batch-actions-panel'
 import { SurfaceState } from '@/app/components/shared/role-gate-notice'
 import { resolveTitleVendorActor } from '@/lib/kernel/portal-auth'
-import { titleVendorTransactionIds } from '@/lib/kernel/lender-linkage'
 
 
 import {
@@ -63,43 +62,18 @@ export default async function TitleDashboardPage() {
   const company = actor.companyName?.trim() || 'Your title company'
 
   // THE ONE SET every widget below is drawn from: the transactions this title vendor is ASSIGNED to in its own tenant
-  // (vendor_assignments — the rule requireTitleVendorActor holds for each file). The tiles used to count an UNSCOPED
-  // `transactions` read — every deal row security let a vendor seat see ("16 Total Orders" for a company assigned none).
-  const own = await titleVendorTransactionIds(supabase, titleCompanyId, actor.brokerageId)
-  let filesError: string | null = own.ok ? null : own.error
-  let transactions: any[] = []
-  if (own.ok && own.ids.length > 0) {
-    const { data, error } = await supabase
-      .from('transactions')
-      .select('id, property_address, status, close_date, client_name, transaction_type:deal_type')
-      .in('id', own.ids)
-      .order('close_date', { ascending: true })
-      .limit(200)
-    if (error) filesError = `transactions read refused: ${error.message}`
-    else transactions = data ?? []
-  }
+  // (vendor_assignments — the rule requireTitleVendorActor holds for each file), each flagged when a title order on it
+  // stands at issue or exception. The tiles used to count an UNSCOPED `transactions` read — every deal row security let a
+  // vendor seat see ("16 Total Orders" for a company assigned none). The read is readTitleDesk
+  // (app/title/components/os/title-operations-panel.tsx — lifted out of this page by wave 159 round QZ lane TG), so the
+  // sidebar's "Title Orders" badge counts the SAME files this page lists. "No issue" is said only when the title-order read
+  // succeeded — the banner shows "could not be checked" otherwise.
+  const desk = await readTitleDesk(supabase, titleCompanyId, actor.brokerageId)
+  const filesError: string | null = desk.ok ? null : desk.error
+  const transactions: any[] = desk.ok ? desk.files : []
+  const issuesChecked = desk.ok ? desk.issuesChecked : true
+  const issueFiles = new Set<string>(desk.ok ? desk.files.filter((f) => f.hasTitleIssue).map((f) => f.id) : [])
   if (filesError) console.error('[title/dashboard] assigned files unreadable:', filesError)
-
-  // Title issues: the title orders ON THESE FILES (title_orders.transaction_id), read with the error. "No issue" is said
-  // only when this read succeeded — the banner shows "could not be checked" otherwise.
-  const issueFiles = new Set<string>()
-  let issuesChecked = true
-  if (transactions.length > 0) {
-    const { data: orders, error: ordersError } = await supabase
-      .from('title_orders')
-      .select('transaction_id, status')
-      .eq('vendor_id', titleCompanyId)
-      .eq('brokerage_id', actor.brokerageId)
-      .in('transaction_id', transactions.map((t: any) => t.id))
-    if (ordersError) {
-      issuesChecked = false
-      console.error('[title/dashboard] title orders unreadable:', ordersError.message)
-    } else {
-      for (const o of (orders ?? []) as Array<{ transaction_id: string | null; status: string | null }>) {
-        if (o.transaction_id && TITLE_ORDER_ISSUE_STATUSES.includes(String(o.status ?? ''))) issueFiles.add(o.transaction_id)
-      }
-    }
-  }
 
   const facts = transactions.map((t: any) => ({ status: t.status as string, hasTitleIssue: issueFiles.has(t.id) }))
   const buckets = titleFileBuckets(facts)
@@ -170,7 +144,8 @@ export default async function TitleDashboardPage() {
           </div>
           <p className="text-muted-foreground text-sm">The files you are assigned to, and what each one needs before closing.</p>
         </div>
-        <Link href="/title/orders" className="self-start sm:self-auto"><Button size="sm">View orders</Button></Link>
+        {/* ONE link drawn as a button — a <button> inside an <a> is two controls for one action. */}
+        <Button asChild size="sm" className="self-start sm:self-auto"><Link href="/title/orders">View orders</Link></Button>
       </div>
 
       {filesError ? (
@@ -203,13 +178,18 @@ export default async function TitleDashboardPage() {
                 clientName: t.client_name,
                 status: issueFiles.has(t.id) ? 'attention_needed' : t.status,
                 closeDate: t.close_date,
-                urgency: issueFiles.has(t.id) || t.status === 'pending' ? 'high' : 'medium',
-                actionRequired: issueFiles.has(t.id) || t.status === 'pending',
+                // WHAT each file needs, from the one rule the "N need action" count and the sidebar badge ask
+                // (titleNeededAction) — the tag read "Action" with no reason.
+                urgency: titleFileNeedsAction({ status: t.status, hasTitleIssue: issueFiles.has(t.id) }) ? 'high' : 'medium',
+                actionRequired: titleFileNeedsAction({ status: t.status, hasTitleIssue: issueFiles.has(t.id) }),
+                actionLabel: titleNeededAction({ status: t.status, hasTitleIssue: issueFiles.has(t.id) }) ?? undefined,
               }))} />
             </div>
           </div>
 
-          <div className="grid lg:grid-cols-2 gap-6">
+          {/* Two columns only when there IS a second card: with no closing in 14 days the documents card left the right
+              half of its row blank at 1440 (wave 159 round QZ, lane TG). */}
+          <div className={upcoming.length > 0 ? 'grid lg:grid-cols-2 gap-6' : 'grid gap-6'}>
             {upcoming.length > 0 && (
               <Card className="min-w-0">
                 <CardHeader><CardTitle className="text-base">Closings in the next 14 days</CardTitle></CardHeader>
@@ -234,34 +214,27 @@ export default async function TitleDashboardPage() {
             <ExternalDocStatusPanel partnerType="title" partnerId={titleCompanyId} documents={titleDocuments} />
           </div>
 
-          <ExternalBatchActionsPanel
-            partnerType="title"
-            items={titleBatchItems}
-            onBatchConfirm={batchConfirmTitleMilestones}
-            onBatchSend={batchSendTitleMilestonesToSettlement}
-            onBatchUpdate={batchUpdateTitleMilestoneStatus}
-          />
+          {/* Shown when a milestone is waiting to be processed. With none, the card said "Nothing to process" beside
+              "2 need action" (wave 159 round QZ, lane TG) — the files that need action are listed, with what each needs,
+              in Active Files above. */}
+          {titleBatchItems.some((i) => i.status !== 'completed') && (
+            <ExternalBatchActionsPanel
+              partnerType="title"
+              items={titleBatchItems}
+              onBatchConfirm={batchConfirmTitleMilestones}
+              onBatchSend={batchSendTitleMilestonesToSettlement}
+              onBatchUpdate={batchUpdateTitleMilestoneStatus}
+            />
+          )}
         </>
       )}
 
-      {/* Labels wrap inside their buttons; one column below 420 px ("Closing Schedule" started outside its button). Each is
-          ONE link drawn as a button (Button asChild) — a <button> inside an <a> is two controls for one action.
-          "Client portal" opened /portal/title — the title company's own "Title & Escrow Portal" (getTitleDashboard,
-          gated by lib/kernel/portal-auth.ts requireTitleVendorActor), not a client's portal; it is named for what it opens. */}
-      <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-3">
-        {[
-          { label: 'Title orders', href: '/title/orders' },
-          { label: 'Order status', href: '/title/status' },
-          { label: 'Documents', href: '/title/documents' },
-          { label: 'Closing schedule', href: '/title/closing' },
-          { label: 'Title & escrow portal', href: '/portal/title' },
-          { label: 'Settings', href: '/title/settings' },
-        ].map((a) => (
-          <Button key={a.href} asChild variant="outline" size="sm" className="w-full h-auto min-h-touch whitespace-normal text-center">
-            <Link href={a.href}>{a.label}</Link>
-          </Button>
-        ))}
-      </div>
+      {/* TOMBSTONE (wave 159 round QZ, lane TG): a grid of six link buttons sat here — Title orders, Order status, Documents,
+          Closing schedule, Title & escrow portal, Settings. Five repeated the title sidebar item for item; survivor: the
+          title nav in app/config/navigation-config.ts (Title Orders, Order Status, Title Documents, Closing Schedule,
+          Settings) and "View orders" in this page's header. The sixth, /portal/title, is the company's own "Title & Escrow
+          Portal" — a second dashboard offered from this one; it stays reachable from the title menu (app/title/menu/page.tsx)
+          and the route is untouched. */}
     </div>
   )
 }

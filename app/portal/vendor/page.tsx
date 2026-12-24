@@ -210,7 +210,7 @@ export default async function VendorPortalDashboard({ searchParams }: { searchPa
           booking gate refuses every booking with `vendor_coverage_unknown` —
           correctly, and permanently, so this panel is not optional furniture. */}
       {coverageReadFailed ? (
-        <Card>
+        <Card id="service-areas" className="scroll-mt-20">
           <CardContent className="p-6 text-sm text-muted-foreground">
             We could not load your service areas just now. Please refresh — this is a read
             failure, not a sign that you have none.
