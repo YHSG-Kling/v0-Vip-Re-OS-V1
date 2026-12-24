@@ -155,11 +155,14 @@ type PublicReader = { from(table: string): any }
  * `agents.public_slug` → that agent's brokerage, when the tenant has the page out: the agent's active home-value page config,
  * or the brokerage's published site (/site/<slug>: a live, unarchived brokerage with a slug). No slug, a deactivated agent,
  * a dead tenant or a refused read → null (decidePublicDoor refuses).
- * `{ agentId }` asks the same question of the page already open in the homeowner's browser (its lead form posts the page's
- * agents row): the agent row is found by id instead of by slug, and every later rule is the same one.
+ * `{ agentId, brokerageId, agentUserId }` asks the same question of the page already open in the homeowner's browser (its lead
+ * form posts the page's agents row): the agent row is found by id instead of by slug, it must carry exactly that brokerage_id
+ * and user_id (the posted ids are a consistency key against the row read here, never a grant), and every later rule is the
+ * same one.
  */
-export async function homeValuePageOptIn(svc: PublicReader, page: string | { agentId: string } | null | undefined): Promise<(PublicDoorOptIn & { brokerageId: string; agentId: string; agentUserId: string | null }) | null> {
-  const byId = page && typeof page === "object" ? page.agentId.trim() : ""
+export async function homeValuePageOptIn(svc: PublicReader, page: string | { agentId: string; brokerageId: string; agentUserId: string } | null | undefined): Promise<(PublicDoorOptIn & { brokerageId: string; agentId: string; agentUserId: string | null }) | null> {
+  const posted = page && typeof page === "object" ? page : null
+  const byId = posted ? posted.agentId.trim() : ""
   const slug = byId ? "" : (typeof page === "string" ? page : "").trim()
   if (!byId && !slug) return null
   let { data: agent, error: agentError } = byId
@@ -173,6 +176,7 @@ export async function homeValuePageOptIn(svc: PublicReader, page: string | { age
   }
   if (agentError) console.error("[home-value] public page agent read refused:", agentError.message)
   if (agentError || !agent?.brokerage_id || agent.is_active === false) return null
+  if (posted && (agent.brokerage_id !== posted.brokerageId || agent.user_id !== posted.agentUserId)) return null
   const { data: brokerage, error: brokerageError } = await svc.from("brokerages").select("id, slug, status").eq("id", agent.brokerage_id).is("deleted_at", null).maybeSingle()
   if (brokerageError) console.error("[home-value] public page brokerage read refused:", brokerageError.message)
   if (brokerageError || !brokerage || brokerage.status === "archived") return null

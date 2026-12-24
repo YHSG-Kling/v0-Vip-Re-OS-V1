@@ -62,10 +62,9 @@ export async function captureHomeValueLead(input: HomeValueLeadInput): Promise<{
     callerKey: await publicCallerIp(),
     cap: HOME_VALUE_PUBLIC_CAP,
     optIn: async () => {
-      const page = await homeValuePageOptIn(svc, { agentId: input.agentId })
-      return page && page.brokerageId === input.brokerageId && page.agentUserId === input.agentUserId
-        ? { brokerageId: page.brokerageId, basis: `${page.basis} · agents row (id, brokerage_id, user_id)` }
-        : null
+      // The opt-in re-reads the agents row by id and refuses unless it carries exactly these brokerage_id and user_id.
+      const page = await homeValuePageOptIn(svc, { agentId: input.agentId, brokerageId: input.brokerageId, agentUserId: input.agentUserId })
+      return page ? { brokerageId: page.brokerageId, basis: `${page.basis} · agents row (id, brokerage_id, user_id)` } : null
     },
   })
   if (!door.allowed) {
