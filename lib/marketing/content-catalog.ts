@@ -147,7 +147,7 @@ function catalogLifecycle(row: { status: CatalogStatus; receipts: Array<{ kind: 
       // "Outcome unknown" over its own "Channels: none yet" (reviewer S1). What IS unknown is its own status: the record does not
       // carry one the reader maps. It sits with the pieces that have not gone out, and says so; it is never called approved.
       if (Array.isArray(row.channels) && row.channels.length === 0 && !failures.length && successes.every((x) => MADE_ONLY_RECEIPT.has(x.kind)))
-        return L("draft", `Its record does not say where it stands${successes.length ? ` (${said(successes)})` : ""}. It rides no delivery channel and nothing records it going anywhere, so it has not been sent and there is no send outcome to wait for.`, "Not sent, status not recorded")
+        return L("draft", `Its record does not say where it stands${successes.length ? ` (${said(successes)})` : ""}. It rides no delivery channel and nothing records it going anywhere, so it has not been sent and there is no send outcome to wait for.`, "Draft, status not recorded")
       return L("unknown", "No receipt proves what happened. It is being checked, not assumed delivered.")
   }
 }

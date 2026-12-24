@@ -374,6 +374,8 @@ export interface OutsideOfferThread {
   headRound: number
   headIssuedBy: "buyer" | "seller_side" | "original"
   headStatus: string | null
+  /** The newest round's own terms beside the round it answered — the `offers` rows of this chain, never a reading of an e-mail. */
+  headTerms: { price: number | null; priorPrice: number | null; closingDate: string | null; earnest: number | null; priorEarnest: number | null; respondBy: string | null }
   /** Documents filed to the head row (what a send/counter-back may attach). */
   headDocuments: Array<{ id: string; name: string; classification: string | null }>
   messages: Array<{ id: string; direction: string; kind: string; status: string; classification: string | null; recommendedAction: string | null; subject: string | null; at: string | null; documentIds: string[]; summary: string | null; senderTrusted: boolean | null; senderReason: string | null; downgrades: string[]
@@ -416,6 +418,8 @@ export async function listOutsideOffers(): Promise<{ success: boolean; error?: s
     const headRow = chain.rows.find((x) => x.id === chain.head.id)!
     const { data: docs } = await svc.from("documents").select("id, classification, metadata").eq("brokerage_id", caller.brokerageId).eq("metadata->>linked_offer_id", chain.head.id).limit(20)
     const mine = (msgs ?? []).filter((x: any) => x.offer_id === r.id)
+    const prior: any = chain.rows.find((x) => x.id === (headRow as any).parent_offer_id) ?? null
+    const amount = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v))
     const loop = (r.metadata?.[OUTSIDE_LOOP_KEY] ?? {}) as any
     // the contract as it stands: the ONE reader, never a re-derivation here. A refused read is shown as such, never as "no terms".
     const gov = await governingContractTerms(svc as any, caller.brokerageId, { offerId: r.id })
@@ -425,6 +429,11 @@ export async function listOutsideOffers(): Promise<{ success: boolean; error?: s
       headOfferId: chain.head.id, headRound: chain.head.current_round ?? 1,
       headIssuedBy: !headRow.parent_offer_id ? "original" : headRow.metadata?.[OUTSIDE_LOOP_KEY]?.issued_by === "buyer" ? "buyer" : "seller_side",
       headStatus: chain.head.status ?? null,
+      headTerms: {
+        price: amount((headRow as any).offer_price), priorPrice: amount(prior?.offer_price),
+        closingDate: (headRow as any).closing_date ?? null, earnest: amount((headRow as any).earnest_money), priorEarnest: amount(prior?.earnest_money),
+        respondBy: (headRow as any).response_deadline ?? null,
+      },
       headDocuments: ((docs ?? []) as any[]).map((d) => ({ id: d.id, name: d.metadata?.file_name ?? d.id, classification: d.classification ?? null })),
       messages: mine.map((x: any) => ({
         id: x.id, direction: x.direction, kind: x.kind, status: x.status, classification: x.classification ?? null, recommendedAction: x.recommended_action ?? null,
