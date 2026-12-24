@@ -287,7 +287,10 @@ export default async function AgentPublicProfilePage({
                   </a>
                 </Button>
               )}
-              <Button asChild size="sm" style={{ backgroundColor: brand }} className="gap-1.5 text-white">
+              {/* ONE PRIMARY PER VIEW (wave 159 round QZ, lane UG): this was a filled button in the brand color while the page's
+                  main block, the contact form, ends in its own filled "Send Message" — two primaries competing. It is an outline
+                  action now, like Call and Email beside it; "Send Message" is the page's one filled button. */}
+              <Button asChild size="sm" variant="outline" className="gap-1.5" data-agent-home-value="">
                 <Link href={`/home-value/${agentSlug}`}>
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   What&apos;s My Home Worth?
@@ -315,30 +318,34 @@ export default async function AgentPublicProfilePage({
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-3">
                   {listings.map((l) => {
-                    // The address once per card (lane TE): the titled cover prints it when there is no photo.
+                    // The address once per card (lane TE). With no photo the card is TYPOGRAPHIC (lane UG): a thin band in the
+                    // brokerage's color with its mark, the street and "Photos coming soon", then the price large, the city and
+                    // the home's facts — the tall gradient tile it replaced held only the street.
                     const photo = listingPhotoUrl(l.primary_photo_url)
-                    const facts = [l.bedrooms != null ? `${l.bedrooms} bd` : "", l.bathrooms != null ? `${l.bathrooms} ba` : "", l.sqft != null ? `${l.sqft.toLocaleString()} sqft` : ""].filter(Boolean)
+                    const cityLine = [l.city, l.state].filter(Boolean).join(", ")
+                    const facts = [photo ? "" : cityLine, l.bedrooms != null ? `${l.bedrooms} bd` : "", l.bathrooms != null ? `${l.bathrooms} ba` : "", l.sqft != null ? `${l.sqft.toLocaleString()} sqft` : ""].filter(Boolean)
                     return (
                       <Link
                         key={l.id}
                         href={`/listings/${l.id}`}
-                        className="block overflow-hidden rounded-lg border hover:shadow-md transition-shadow text-sm"
+                        className="group block overflow-hidden rounded-lg border hover:shadow-md transition-shadow text-sm"
                         data-home-card=""
                       >
                         <HomeCover
                           photoUrl={photo}
                           title={l.address}
-                          subtitle={[l.city, l.state].filter(Boolean).join(", ") || null}
+                          subtitle={cityLine || null}
                           brand={mark}
-                          note="Photos coming soon"
+                          compact={{ note: "Photos coming soon" }}
                           className="aspect-[4/3]"
                         />
                         <div className="p-3">
-                          <p className="font-semibold" style={{ color: brand }}>
+                          <p className={`${photo ? "" : "text-xl "}font-semibold`} style={{ color: brand }} data-home-card-price="">
                             {fmtPrice(l.list_price)}
                           </p>
                           {photo ? <p className="text-xs text-gray-700 mt-0.5">{l.address}</p> : null}
-                          {facts.length > 0 ? <p className="text-xs text-gray-600 mt-1">{facts.join(" · ")}</p> : null}
+                          {facts.length > 0 ? <p className="text-xs text-gray-600 mt-1" data-home-card-facts="">{facts.join(" · ")}</p> : null}
+                          <p className="mt-2 text-xs font-semibold group-hover:underline" style={{ color: brand }}>See the home →</p>
                         </div>
                       </Link>
                     )

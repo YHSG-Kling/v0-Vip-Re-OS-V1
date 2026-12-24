@@ -119,6 +119,14 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
     const boxB = phoneBox && (!offered.includes("sms") || value.marketing.sms === true) && (!offered.includes("voice") || value.marketing.voice === true)
     return (
       <div className={`space-y-2 ${text} text-muted-foreground ${className ?? ""}`} data-consent-component={wording.version} data-consent-sender={wording.brandName}>
+        {/* THE LABEL LEADS THE WORDS IT QUALIFIES (wave 159 round QZ, lane UG). The owner's label is a statement about the
+            WORDING — "the label every C15 two-box form shows beside its words until licensed counsel approves this exact version"
+            (consent-component.ts CONSENT_COUNSEL_REVIEW_LABEL, addendum §4). It was the block's LAST line, so it sat between the
+            Terms link and each form's submit button, where a visitor read "HELD" as their message being held. It now heads the
+            words, the same element, words and attributes; the block ends with the legal links and the button follows them. */}
+        <p className="font-medium text-foreground" data-consent-counsel-review={wording.version}>
+          {CONSENT_COUNSEL_REVIEW_LABEL}{wordsHeld ? ` — ${CONSENT_WORDING_HELD_LABEL}` : ""}
+        </p>
         <p className="text-foreground" data-consent-service-notice={wording.version}>{wording.serviceDelivery}</p>
         <fieldset className="space-y-1 rounded-md border border-border p-2" data-consent-two-box={wording.version}>
           <legend className="px-1 font-medium text-foreground">{wording.marketingLead}</legend>
@@ -149,9 +157,6 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
         <p className="flex flex-wrap gap-x-4 gap-y-1">
           <a href={noticeHref} className="underline underline-offset-2 hover:text-foreground" data-privacy-notice-link={door}>Privacy Notice and requests</a>
           <a href={CONSENT_TERMS_HREF} className="underline underline-offset-2 hover:text-foreground" data-terms-link={door}>Terms</a>
-        </p>
-        <p className="font-medium text-foreground" data-consent-counsel-review={wording.version}>
-          {CONSENT_COUNSEL_REVIEW_LABEL}{wordsHeld ? ` — ${CONSENT_WORDING_HELD_LABEL}` : ""}
         </p>
       </div>
     )

@@ -627,15 +627,19 @@ export default async function PublicListingPage({ params, searchParams }: Listin
                           <Image src={photo} alt={similar.address ?? "Listing"} fill className="object-cover" sizes="(min-width: 640px) 360px, 100vw" />
                         </div>
                       ) : (
-                        <HomeCover title={similar.address ?? "Home for sale"} subtitle={[similar.city, similar.state].filter(Boolean).join(", ") || null} brand={mark} note="Photos coming soon" className="aspect-[4/3]" />
+                        // TYPOGRAPHIC with no photo (wave 159 round QZ, lane UG): a thin band in the brokerage's color with its
+                        // mark, the street and "Photos coming soon"; the body carries the price large, the city and the facts.
+                        <HomeCover title={similar.address ?? "Home for sale"} brand={mark} compact={{ note: "Photos coming soon" }} />
                       )}
                       <div className="p-3">
-                        <p className="font-semibold text-gray-900">{similar.list_price ? `$${Number(similar.list_price).toLocaleString()}` : "Price on Request"}</p>
-                        {/* The street once: under a photo the body names the home; the titled cover already prints it. */}
+                        <p className={`${photo ? "" : "text-xl "}font-semibold text-gray-900`} data-home-card-price="">{similar.list_price ? `$${Number(similar.list_price).toLocaleString()}` : "Price on Request"}</p>
+                        {/* The street once: under a photo the body names the home; the band already prints it. */}
                         {photo && similar.address ? <p className="text-sm text-gray-500">{similar.address}</p> : null}
-                        {similar.bedrooms != null || similar.bathrooms != null ? (
-                          <p className="text-sm text-gray-500">{[similar.bedrooms != null ? `${similar.bedrooms} bd` : "", similar.bathrooms != null ? `${similar.bathrooms} ba` : ""].filter(Boolean).join(" · ")}</p>
-                        ) : null}
+                        {(() => {
+                          // The same facts line as the homepage's card for the same home (lane UG): it dropped the square feet.
+                          const facts = [photo ? "" : [similar.city, similar.state].filter(Boolean).join(", "), similar.bedrooms != null ? `${similar.bedrooms} bd` : "", similar.bathrooms != null ? `${similar.bathrooms} ba` : "", similar.sqft != null ? `${Number(similar.sqft).toLocaleString()} sqft` : ""].filter(Boolean)
+                          return facts.length > 0 ? <p className="text-sm text-gray-500" data-home-card-facts="">{facts.join(" · ")}</p> : null
+                        })()}
                       </div>
                     </Link>
                   )
