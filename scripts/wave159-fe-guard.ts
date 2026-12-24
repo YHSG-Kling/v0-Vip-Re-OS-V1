@@ -21,6 +21,8 @@
  *   I. SC3c      ONE public listing page: /listing/<key> redirects (query kept) to /listings/<id>, which carries the old
  *                page's extras behind its own gate; nothing draft, archived or unapproved comes through.
  *   J/K. SC3d    a visitor's payment request spends nothing; the showing request rides the one consented intake.
+ *   L. SC3e      the public home-value doors: capped, the tenant from the agent's published page (never the body), one
+ *                paid valuation per home per tenant per 30 days, and the staff path unchanged.
  *
  * Red at base:  W159FE_ROOT=<the round-QZ base tree> NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fe-guard.ts
  * Run:          NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fe-guard.ts
@@ -47,7 +49,7 @@ const code = (f: string) => stripComments(raw(f))
 
 // ── the fake database (the action under test reads through it; nothing touches a real one) ──────────────────────────────
 type Row = Record<string, any>
-type Op = ["eq" | "neq" | "is" | "gte" | "lte" | "in" | "ilike", string, unknown]
+type Op = ["eq" | "neq" | "is" | "gt" | "gte" | "lte" | "in" | "ilike", string, unknown]
 function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new Set()) {
   const reads: Array<{ table: string; filters: Op[] }> = []
   const writes: Array<{ table: string; row: Row }> = []
@@ -58,7 +60,9 @@ function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new
     const run = () => {
       if (refuse.has(table)) return { data: null, error: { message: `permission denied for table ${table}`, code: "42501" } }
       const rows = (tables[table] ?? []).filter((r) => filters.every(([op, col, v]) =>
-        op === "eq" ? r[col] === v : op === "ilike" ? String(r[col] ?? "").toLowerCase().includes(String(v).replace(/%/g, "").toLowerCase()) : op === "neq" ? r[col] !== v : op === "is" ? (r[col] ?? null) === v : op === "gte" ? String(r[col]) >= String(v) : op === "lte" ? String(r[col]) <= String(v) : (v as unknown[]).includes(r[col])))
+        op === "eq" ? r[col] === v : op === "ilike" ? String(r[col] ?? "").toLowerCase().includes(String(v).replace(/%/g, "").toLowerCase()) : op === "neq" ? r[col] !== v : op === "is" ? (r[col] ?? null) === v : op === "gt" ? String(r[col]) > String(v) : op === "gte" ? String(r[col]) >= String(v) : op === "lte" ? String(r[col]) <= String(v) : (v as unknown[]).includes(r[col])))
+      // The one embed this guard needs: an estimate's own valuation request.
+      if (table === "home_value_estimates") for (const r of rows) r.valuation_requests ??= (tables.valuation_requests ?? []).find((v) => v.id === r.valuation_request_id) ?? null
       if (single !== "none") return { data: rows[0] ?? null, error: single === "one" && !rows[0] ? { message: "no rows", code: "PGRST116" } : null }
       return { data: rows, error: null }
     }
@@ -68,12 +72,13 @@ function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new
       neq: (c: string, v: unknown) => { filters.push(["neq", c, v]); return b },
       is: (c: string, v: unknown) => { filters.push(["is", c, v]); return b },
       eq: (c: string, v: unknown) => { filters.push(["eq", c, v]); return b },
+      gt: (c: string, v: unknown) => { filters.push(["gt", c, v]); return b },
       gte: (c: string, v: unknown) => { filters.push(["gte", c, v]); return b },
       lte: (c: string, v: unknown) => { filters.push(["lte", c, v]); return b },
       in: (c: string, v: unknown[]) => { filters.push(["in", c, v]); return b },
       maybeSingle: () => { single = "maybe"; return Promise.resolve(run()) },
       single: () => { single = "one"; return Promise.resolve(run()) },
-      insert: (row: Row) => { writes.push({ table, row }); tables[table] = [...(tables[table] ?? []), { id: `new-${writes.length}`, ...row }]; filters.push(["eq", "id", `new-${writes.length}`]); return b },
+      insert: (row: Row) => { writes.push({ table, row }); const id = `new-${table}-${(tables[table] ?? []).length + 1}`; tables[table] = [...(tables[table] ?? []), { id, ...row }]; filters.push(["eq", "id", row.id ?? id]); return b },
       update: (row: Row) => { writes.push({ table, row }); return b },
       upsert: (row: Row) => { writes.push({ table, row }); return b },
       then: (res: any, rej: any) => Promise.resolve(run()).then(res, rej),
@@ -92,7 +97,7 @@ const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
-  "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
+  "next/headers": "export async function headers(){ return new Map(globalThis.__FE.ip ? [['x-forwarded-for', globalThis.__FE.ip]] : []) }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
   "next/link": `export default function Link(p) { const R = ${S}.React; const { href, children, prefetch, replace, scroll, shallow, passHref, legacyBehavior, ...rest } = p; return R.createElement('a', { ...rest, href: typeof href === 'string' ? href : String(href?.pathname ?? '#') }, children) }`,
   "next/image": `export default function Image(p) { return ${S}.React.createElement('img', { src: p.src, alt: p.alt }) }`,
   "next/navigation": `export const usePathname = () => ${S}.pathname; export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {}, back() {} }); export const useSearchParams = () => new URLSearchParams(); export function redirect(){ throw new Error('redirect') }; export function notFound(){ throw new Error('notFound') }; export function permanentRedirect(u){ throw new Error('redirect:' + u) }`,
@@ -137,6 +142,21 @@ registerHooks({
     if (parent.includes("calculators.ts") && spec === "@/lib/identity/get-agent-context") return { url: dataUrl(`export async function getAgentContext(){ return ${S}.seat }`), shortCircuit: true }
     if (parent.includes("listing-landing.ts") && spec === "@/lib/contact-pipeline/contact-capture") return { url: dataUrl(`export * from "${realUrl("lib/contact-pipeline/contact-capture.ts")}?real"; export async function captureConsentedContact(i){ ${S}.intake.push(i); return { ok: true, contactId: 'contact-1' } }; export async function resolveConsentBrand(){ return 'Larkhaven Realty' }`), shortCircuit: true }
     if (parent.includes("listing-landing.ts") && spec === "@/lib/kernel/emit") return { url: dataUrl(`export async function emitKernelEvent(e){ ${S}.events.push(e) }`), shortCircuit: true }
+    // Section L: the home-value doors — every paid rung, the intake and the outbound writers are counted, never run.
+    if (/app\/actions\/(home-value(-lead)?|property-evaluation)\.ts\?real|calculators\.ts\?real&sc3e/.test(parent)) {
+      const stub = (c: string) => ({ url: dataUrl(c), shortCircuit: true })
+      if (spec === "@/lib/contact-pipeline/contact-capture") return stub(`export * from "${realUrl("lib/contact-pipeline/contact-capture.ts")}?real"; export async function captureContact(){ return { ok: false } }; export async function captureConsentedContact(i){ ${S}.intake.push(i); return { ok: true, action: 'created', contactId: 'contact-' + ${S}.intake.length, warnings: [] } }; export async function resolveConsentBrand(){ return 'Larkhaven Realty' }`)
+      if (spec === "@/lib/cma/ai-cma-orchestrator") return stub(`export async function runAiCma(i){ ${S}.paid.push('cma:' + i.brokerageId); return { estimatedValueLow: 380000, estimatedValueMid: 400000, estimatedValueHigh: 420000, confidenceScore: 0.8, aiNarrative: 'Comparable sales.', disclaimers: [], adjustedComps: [{ comp: { address: '1 A St', salePrice: 400000, sqftLiving: 1800, saleDate: '2026-11-01' } }] } }`)
+      if (spec === "@/lib/property/property-evaluation") return stub(`export async function evaluatePropertyValue(i){ ${S}.paid.push('evaluation:' + i.brokerageId); return { estimatedValue: 400000 } }`)
+      if (spec === "@/lib/kernel/action-ledger") return stub(`export async function ledgerToolCall(_m, fn){ return await fn() }; export async function ledgerSessionAction(_m, fn){ return await fn() }`)
+      if (spec === "@/lib/kernel/emit") return stub(`export async function emitKernelEvent(e){ ${S}.events.push(e); return {} }`)
+      if (spec === "@/lib/campaign-sequences/auto-enroll") return stub("export async function autoEnrollContact(){ return {} }")
+      if (spec === "@/lib/kernel/portal-value") return stub("export async function pushPortalValueCard(){ return { pushed: true } }")
+      if (spec === "@/lib/intelligence/inbound-seller-intent-runner") return stub("export async function publishInboundSellerIntent(){}")
+      if (spec === "@/lib/idxbroker-client") return stub("export class IDXBrokerClient { static async forBrokerage(){ return { searchProperties: async () => [] } } }")
+      if (spec === "@/lib/ai-isa/property-lookup-rail") return stub("export async function lookupPublicPropertyFacts(){ return null }; export const STORED_FACTS_ONLY = {}")
+      if (spec === "@/app/actions/home-value") return next(`${realUrl("app/actions/home-value.ts")}?real`, ctx)
+    }
     const r = next(spec.startsWith("@/") ? alias(spec) : spec, ctx)
     if (parent.startsWith("data:") || String(r.url ?? "").includes("?real") || spec.includes("?real")) return r
     const url = String(r.url ?? "")
@@ -683,11 +703,88 @@ async function main() {
       accepted < 20 && accepted > 0 && last.r?.success === false && last.intake.length === 0 && last.rows.length === 0, { accepted, last: last.r })
   }
 
+  section("L · the public home-value doors: capped, the published page's tenant, one paid valuation per home per 30 days")
+  {
+    const HV = await load("app/actions/home-value.ts", "?real")
+    const LEAD = await load("app/actions/home-value-lead.ts", "?real")
+    const EV = await load("app/actions/property-evaluation.ts", "?real")
+    const CALC = await load("app/actions/calculators.ts", "?real&sc3e")
+    const agents = () => [{ id: "a1", public_slug: "sam", brokerage_id: "b1", user_id: "u1", is_active: true }]
+    const world = (more: Record<string, Row[]> = {}) => ({ agents: agents(), brokerages: [{ id: "b1", slug: "larkhaven", status: "active", state: "FL", deleted_at: null }], home_value_page_configs: [] as Row[], ...more })
+    let ips = 0
+    const drive = async <T,>(tables: Record<string, Row[]>, run: () => Promise<T>, opts: { ip?: string; refuse?: string[] } = {}) => {
+      G.__FE.db = fakeDb(tables, new Set(opts.refuse)); G.__FE.ip = opts.ip ?? `10.0.0.${++ips}`
+      G.__FE.intake = []; G.__FE.events = []; G.__FE.paid = []; G.__FE.seat = { isAuthenticated: false }
+      const { error: e, warn: w } = console; console.error = () => {}; console.warn = () => {}
+      let r: any
+      try { r = await run() } catch (x) { r = { threw: String((x as Error)?.message ?? x) } } finally { console.error = e; console.warn = w }
+      const rows = (t: string) => G.__FE.db.writes.filter((x: any) => x.table === t).map((x: any) => x.row)
+      return { r, paid: [...G.__FE.paid] as string[], intake: [...G.__FE.intake] as any[], writes: G.__FE.db.writes.length as number, requests: rows("valuation_requests"), estimates: rows("home_value_estimates") }
+    }
+    const ask = (more: Record<string, unknown> = {}) => () => HV.submitHomeValueRequest({ propertyAddress: "9 Stored Way", city: "Port Wren", state: "FL", zipCode: "32500", bedrooms: 3, bathrooms: 2, squareFeet: 1800, yearBuilt: 1999, condition: "good", firstName: "Mia", lastName: "Hollis", email: "mia@example.test", phone: "8505550100", agentSlug: "sam", tcpaConsent: true, ...more })
+    const nothing = (x: { r: any; paid: string[]; intake: any[]; writes: number }) => x.r?.success === false && x.paid.length === 0 && x.intake.length === 0 && x.writes === 0
+
+    const store = world()
+    const first = await drive(store, ask())
+    check("L1 POSITIVE — a first request: one consented intake, ONE paid valuation, request and estimate in the page owner's tenant",
+      first.r?.success === true && first.intake.length === 1 && first.intake[0].brokerageId === "b1" && first.intake[0].ownerAgentId === "a1" && JSON.stringify(first.paid) === '["cma:b1"]' && first.requests[0]?.brokerage_id === "b1" && first.estimates[0]?.estimated_value_mid === 400000, first)
+    const again = await drive(store, ask({ propertyAddress: "9 stored way.", firstName: "Noa", email: "noa@example.test" }))
+    check("L2 NEGATIVE (red at base) — the same home again inside 30 days: ZERO provider calls, the figures are linked to the new request with the ORIGINAL expiry",
+      again.r?.success === true && again.paid.length === 0 && again.estimates.length === 1 && again.estimates[0].estimated_value_mid === 400000 && again.estimates[0].expires_at === first.estimates[0]?.expires_at && again.estimates[0].valuation_request_id !== first.estimates[0]?.valuation_request_id, again)
+    check("L2 POSITIVE — and the new person is still recorded: their own consented intake and request", again.intake.length === 1 && again.intake[0].email === "noa@example.test" && again.requests.length === 1, again)
+    const row = (more: Row): Row => ({ id: "e0", brokerage_id: "b1", property_address: "9 Stored Way", estimated_value_low: 1, estimated_value_mid: 2, estimated_value_high: 3, methodology: "ai_cma", expires_at: "9999-01-01", valuation_requests: { city: "Port Wren", state: "FL", zip_code: "32500" }, ...more })
+    const misses: Array<[string, Row]> = [["expired", row({ expires_at: "2000-01-01" })], ["another tenant's", row({ brokerage_id: "b2" })], ["another unit", row({ property_address: "9 Stored Way Apt 2" })], ["another ZIP", row({ valuation_requests: { zip_code: "99999" } })]]
+    const missed: string[] = []
+    for (const [name, r] of misses) if ((await drive(world({ home_value_estimates: [r] }), ask())).paid.length !== 1) missed.push(name)
+    check("L2 CONTROL — an expired row, another tenant's, another unit and another ZIP are NOT reused (the lookup can miss)", missed.length === 0, missed)
+    const hit = await drive(world({ home_value_estimates: [row({})] }), ask())
+    check("L2 CONTROL — a matching unexpired row IS reused (the seeded-row shape the misses vary)", hit.paid.length === 0 && hit.estimates[0]?.estimated_value_mid === 2, hit)
+    const blind = await drive(world(), ask(), { refuse: ["home_value_estimates"] })
+    check("L2 NEGATIVE (red at base) — a refused reuse lookup spends nothing (fail closed)", blind.r?.success === false && blind.paid.length === 0, blind.r)
+
+    const forged = await drive(world(), ask({ brokerageId: "b-forged" }))
+    check("L3 NEGATIVE — a body brokerage beside the slug changes nothing", forged.r?.success === true && !JSON.stringify([forged.intake, forged.requests, forged.estimates, forged.paid]).includes("b-forged"), forged)
+    const bodyOnly = await drive(world(), ask({ agentSlug: undefined, brokerageId: "b1" }))
+    check("L3 NEGATIVE (red at base) — a body brokerage with no agent page names no tenant: refused, no write, no provider call", nothing(bodyOnly), bodyOnly)
+
+    const unknown = await drive(world(), ask({ agentSlug: "nobody", brokerageId: "b1" }))
+    const archived = await drive(world({ brokerages: [{ id: "b1", slug: "larkhaven", status: "archived", deleted_at: null }] }), ask())
+    const unpublished = await drive(world({ brokerages: [{ id: "b1", slug: null, status: "active", deleted_at: null }], home_value_page_configs: [{ agent_id: "a1", is_active: false }] }), ask())
+    const inactive = await drive(world({ agents: [{ ...agents()[0], is_active: false }] }), ask())
+    check("L4 NEGATIVE (red at base) — no opt-in (unknown slug, archived tenant, page off and no site, deactivated agent): refused, no write, no provider call",
+      [unknown, archived, unpublished, inactive].every(nothing), { unknown: unknown.r, archived: archived.r, unpublished: unpublished.r, inactive: inactive.r })
+    const pageOnly = await drive(world({ brokerages: [{ id: "b1", slug: null, status: "active", deleted_at: null }], home_value_page_configs: [{ agent_id: "a1", is_active: true }] }), ask())
+    check("L4 POSITIVE CONTROL — an active page config alone opts the tenant in", pageOnly.r?.success === true && pageOnly.paid.length === 1, pageOnly.r)
+
+    const burst = async (run: (i: number) => () => Promise<any>, ip: string) => { let ok = 0, last: any = null; for (let i = 0; i < 11; i++) { last = await drive(world(), run(i), { ip }); if (last.r && !last.r.threw && last.r.success !== false) ok++ } return { ok, last } }
+    const flood = await burst(() => ask(), "203.0.113.1")
+    check("L5 NEGATIVE (red at base) — the 11th request from one connection in 10 minutes is refused: nothing written or spent (10 were served)", flood.ok === 10 && nothing(flood.last), { ok: flood.ok, last: flood.last?.r })
+    const lead = () => () => LEAD.captureHomeValueLead({ agentId: "a1", brokerageId: "b1", agentUserId: "u1", fullName: "Mia Hollis", email: "mia@example.test", consentToContact: true, property: { address: "9 Stored Way", city: "Port Wren", state: "FL", estimatedValue: null } })
+    const leadFlood = await burst(lead, "203.0.113.2")
+    check("L5 NEGATIVE (red at base) — the branded page's lead capture has the same cap", leadFlood.ok === 10 && leadFlood.last.intake.length === 0 && leadFlood.last.writes === 0, { ok: leadFlood.ok, last: leadFlood.last?.r })
+
+    const evaluate = (more: Record<string, unknown>) => () => EV.evaluatePropertyAction({ address: "9 Stored Way", city: "Port Wren", state: "FL", ...more })
+    const shown = await drive(world(), evaluate({ agentSlug: "sam" }))
+    const byId = await drive(world(), evaluate({ agentId: "a1" }))
+    check("L6 POSITIVE — the branded page's evaluation runs, billed to the slug's tenant", JSON.stringify(shown.paid) === '["evaluation:b1"]', shown)
+    check("L6 NEGATIVE (red at base) — an agents.id from the browser opens nothing: no model or rent call", !!byId.r?.threw && byId.paid.length === 0, byId)
+    let evals = 0, lastEval: any = null
+    for (let i = 0; i < 11; i++) { lastEval = await drive(world(), evaluate({ agentSlug: "sam" }), { ip: "203.0.113.3" }); evals += lastEval.paid.length }
+    check("L6 NEGATIVE (red at base) — and it is capped: 10 evaluations per connection per 10 minutes", evals === 10 && !!lastEval.r?.threw, { evals, last: lastEval.r })
+
+    const calc = (w: Record<string, Row[]>, seat: unknown) => drive(w, async () => { G.__FE.seat = seat; return CALC.calculateHomeValue("9 Stored Way", { agentSlug: "sam", state: "FL" }) })
+    const dead = await calc(world({ brokerages: [{ id: "b1", slug: null, status: "active", deleted_at: null }] }), { isAuthenticated: false })
+    check("L7 NEGATIVE (red at base) — the calculator's anonymous lane takes the same opt-in: nothing published, no comp pull", dead.r?.success === false && dead.paid.length === 0, dead)
+    const desk = await calc(world({ brokerages: [] }), { isAuthenticated: true, brokerageId: "b9", userId: "u9", teamId: null, userType: "agent" })
+    check("L7 CONTROL — the staff valuation path is unchanged: the session's tenant, no public page needed", JSON.stringify(desk.paid) === '["cma:b9"]', desk)
+    G.__FE.ip = undefined
+  }
+
   console.log(`\n${passed} passed, ${failed} failed · ${failed === 0 ? "WAVE159_FE_PASS" : "WAVE159_FE_FAIL"}${AT_BASE ? ` (ROOT=${ROOT})` : ""}`)
   console.log("BLIND SPOTS: rendered under react-dom/server — no browser, so widths (360/390/1440), the nav's measured scroll cue and the")
   console.log("  launcher overlap are judged by their classes, not by pixels; the seller home (an async server page with ~20 reads) is read")
   console.log("  as stripped source for its ORDER and gating, its parts are rendered; the insights action is driven on a fake database")
-  console.log("  (filters applied: eq / gte / lte / in), not the live one; the canary render scan covers the components this lane changed.")
+  console.log("  (filters applied: eq / gt / gte / lte / in / ilike), not the live one; the canary render scan covers the components this lane changed.")
   process.exit(failed === 0 ? 0 : 1)
 }
 main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed · WAVE159_FE_FAIL`); process.exit(1) })

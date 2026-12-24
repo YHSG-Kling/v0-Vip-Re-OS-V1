@@ -943,9 +943,9 @@ function generateVisitorId(): string {
  * analytics write does — there is no already-computed result to hand back, and
  * the thing being protected is a brokerage's provider spend.
  *
- * 🚩 STILL OPEN: the sibling public lane `submitHomeValueRequest`
- * (app/actions/home-value.ts) has the same exposure and is NOT in this file's
- * scope. It should take the same treatment.
+ * The sibling public lanes (submitHomeValueRequest, evaluatePropertyAction) take
+ * decidePublicDoor, and all three share the one tenant opt-in (wave 159, SC3e):
+ * lib/security/public-rate-limit.ts homeValuePageOptIn.
  */
 export async function calculateHomeValue(
   address: string,
@@ -1006,12 +1006,11 @@ export async function calculateHomeValue(
     session.isAuthenticated && session.brokerageId ? session.brokerageId : null
 
   if (!brokerageId && opts.agentSlug?.trim()) {
-    const { getAgentBySlug } = await import("@/app/actions/home-value")
-    const agent = await getAgentBySlug(opts.agentSlug.trim())
-    // getAgentBySlug returns null both for "no such slug" and for a refused read
-    // — either way there is no brokerage, and this must fail closed rather than
-    // proceed against a guessed one.
-    brokerageId = agent?.brokerage_id ?? null
+    // What the tenant published under that slug, or null (no such slug, nothing
+    // published, or a refused read) — fail closed, never a guessed brokerage.
+    const { homeValuePageOptIn } = await import("@/lib/security/public-rate-limit")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    brokerageId = (await homeValuePageOptIn(createServiceClient(), opts.agentSlug))?.brokerageId ?? null
   }
 
   if (!brokerageId) {
