@@ -225,7 +225,7 @@ export default async function CoachingPage() {
       callCoachingTips={coachingTipsResult?.tips ?? []}
       moments={moments}
     />
-    <div className="flex flex-col gap-6 px-6 pb-10">
+    <div className="flex flex-col gap-6 px-4 pb-10 sm:px-6">
       <MentorSharePanel moments={shareable} contacts={ownContacts} liveShares={liveShares} />
       <SharedWithMePanel items={sharedWithMe} />
       <MyArticlesPanel articles={myArticles} />

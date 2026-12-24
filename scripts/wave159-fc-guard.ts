@@ -277,17 +277,19 @@ async function main() {
     CORNER.test("fixed z-40 right-4 bottom-20 lg:bottom-6") && CORNER.test("fixed bottom-6 right-6 z-50 flex") && CORNER.test('bottom: "24px",'))
   const ai = code("app/components/shared/internal-ai-assistant.tsx"), mic = code("app/components/layout/floating-voice-fab.tsx"), setup = code("app/components/features/onboarding/AISetupAssistant.tsx")
   // Round-QZ screen loop: inside the shell the assistant opens from the header's button (launcher "header" — its floating
-  // launcher stays for the portals), and the mic moved to slot 1 below lg and into the header at lg and up. Same assertion:
-  // every launcher still reads the dock.
-  check("D POSITIVE every launcher the shell mounts reads the dock: the assistant (slot 1, the dock's variables, where it floats), the voice mic (slot 1 below lg), the setup pill (slot 3) — and none keeps a hard-coded corner",
-    /bottom:\s*"var\(--launcher-base, 24px\)"/.test(ai) && /right:\s*"var\(--launcher-right, 24px\)"/.test(ai) && /\blauncher-slot-1\b/.test(mic) && /\blauncher-slot-3\b/.test(setup)
+  // launcher stays for the portals). The mic moved into the header at lg and up (lane FC) and then at EVERY width (lane SE:
+  // below lg, slot 1 sat on the Shopping card's right edge at 390), so it no longer floats at all. Same assertion: every
+  // launcher that still floats reads the dock, and the mic is no longer one of them (it keeps no fixed position of its own).
+  check("D POSITIVE every launcher the shell mounts reads the dock: the assistant (slot 1, the dock's variables, where it floats), the setup pill (slot 3) — the voice mic floats nowhere (no launcher slot, no fixed position) — and none keeps a hard-coded corner",
+    /bottom:\s*"var\(--launcher-base, 24px\)"/.test(ai) && /right:\s*"var\(--launcher-right, 24px\)"/.test(ai) && !/\blauncher-slot-\d\b/.test(mic) && !/\bfixed\b/.test(mic) && /\blauncher-slot-3\b/.test(setup)
     && ![ai, mic, setup].some((c) => CORNER.test(c)))
   const WIDE_CLEAR = (s: string, a: string, m: string, hd: string) => /launcher="header"/.test(s) && /launcher === "floating"/.test(a)
-    && /flex lg:hidden/.test(m) && /placement === "header"/.test(m) && /hidden lg:inline-flex/.test(m) && /<FloatingVoiceFAB placement="header" \/>/.test(hd)
-  check("D NEGATIVE POSITIVE CONTROL: the wide-screen finder refuses the pass-1 shell (the assistant mounted with no launcher choice, the mic floating at every width)",
-    !WIDE_CLEAR("<PageContextAssistant role={primaryRole} userId={id} />", 'launcher === "floating"', "launcher-slot-2 z-40 flex", '<FloatingVoiceFAB placement="header" />'))
-  check("D POSITIVE (round-QZ screen loop) nothing floats over a wide screen inside the shell: the shell mounts the assistant with launcher=\"header\" (its own launcher renders only for \"floating\" — the portals), the mic floats below lg only and the header carries it at lg and up",
-    WIDE_CLEAR(shell, ai, mic, hdr))
+    && !/<FloatingVoiceFAB\b/.test(s) && !/\b(?:fixed|launcher-slot-\d|hidden lg:inline-flex)\b/.test(m) && /\binline-flex\b/.test(m) && /\{voiceLauncher && <FloatingVoiceFAB \/>\}/.test(hd)
+  check("D NEGATIVE POSITIVE CONTROL: the finder refuses the pass-1 shell (the assistant mounted with no launcher choice, the mic floating at every width) AND the lane-FC shell (the mic floating below lg, mounted by the shell, the header's hidden below lg)",
+    !WIDE_CLEAR("<PageContextAssistant role={primaryRole} userId={id} />", 'launcher === "floating"', "launcher-slot-2 z-40 flex", '{voiceLauncher && <FloatingVoiceFAB />}')
+    && !WIDE_CLEAR('launcher="header" {showAIAssistant && <FloatingVoiceFAB />}', 'launcher === "floating"', 'hidden lg:inline-flex h-10 … launcher-slot-1 z-40 flex lg:hidden', '{voiceLauncher && <FloatingVoiceFAB placement="header" />}'))
+  check("D POSITIVE (round-QZ screen loop) nothing of the shell floats over a page: the shell mounts the assistant with launcher=\"header\" (its own launcher renders only for \"floating\" — the portals) and no floating mic; the header carries the mic at every width",
+    WIDE_CLEAR(shell, ai, mic, hdr), { shellMountsMic: /<FloatingVoiceFAB\b/.test(shell) })
   // Round-QZ screen loop (QZ01): the public tenant website was captured landing on /login at every width. The proxy let it
   // through ('open'); the CLIENT shell kept its own seven-entry bypass list and pushed every signed-out visitor it did not
   // name to /login — the home-value funnel, the listing landing, the forms, the video landing, the unsubscribe page too.

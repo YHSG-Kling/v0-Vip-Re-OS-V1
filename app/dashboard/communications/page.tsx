@@ -161,8 +161,9 @@ export default async function CommunicationsOSPage() {
     : []
 
   const inboxSummary = prioritizedResult.success
-    ? (prioritizedResult as any).summary ?? { total: 0, critical: 0, highPriority: 0, requiresAction: 0 }
-    : { total: 0, critical: 0, highPriority: 0, requiresAction: 0 }
+    ? (prioritizedResult as any).summary ?? { total: 0, critical: 0, highPriority: 0, requiresAction: 0, analyzed: 0 }
+    : { total: 0, critical: 0, highPriority: 0, requiresAction: 0, analyzed: 0 }
+  if (!prioritizedResult.success) console.error("[communications] awaiting-reply queue read failed:", (prioritizedResult as any).error)
 
   // Process templates
   const templates = (templatesRes.data ?? []).map((t: any) => ({
@@ -222,20 +223,28 @@ export default async function CommunicationsOSPage() {
 
   const totalSocialUnread = socialChannels.reduce((sum, c) => sum + c.unread, 0)
 
-  // Build pressure items from prioritized messages
-  const pressureItems = prioritizedMessages.slice(0, 20).map((msg: any) => ({
+  // Build pressure items from the AWAITING-REPLY queue (one row per thread whose last word is the contact's —
+  // app/actions/ai-communication-hub.ts prioritizeInbox → lib/intelligence/conversation-insights.ts threadsAwaitingReply).
+  // Wave 159 round QZ (lane SF): the wait is measured from `waiting_since` (the first unanswered message), the ONE age the
+  // list and the "Awaiting your reply" tile both print; the preview is messages.BODY (it read `content`, a column messages
+  // does not have, so every preview was blank); and an urgency or tone the model never produced is null — "Not analyzed" —
+  // never the "medium" a failed analysis used to default to.
+  const hoursSince = (iso: string | null | undefined) =>
+    iso ? Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / (1000 * 60 * 60))) : 0
+  const urgencyOf = (msg: any) =>
+    !msg.analysis ? null :
+    msg.analysis.urgency === "critical" ? "critical" as const :
+    msg.priority <= 2 ? "high" as const :
+    msg.priority <= 3 ? "medium" as const : "low" as const
+  const pressureItems = prioritizedMessages.map((msg: any) => ({
     id: msg.id,
     contactName: msg.contacts ? personName(msg.contacts) : "Unnamed contact",
     channel: msg.type as "email" | "sms" | "voicemail" | "facebook" | "instagram" | "linkedin" | "twitter",
     subject: msg.subject,
-    preview: msg.content?.slice(0, 100) ?? "",
-    waitingHours: msg.created_at
-      ? Math.round((Date.now() - new Date(msg.created_at).getTime()) / (1000 * 60 * 60))
-      : 0,
-    urgency: msg.analysis?.urgency === "critical" ? "critical" as const :
-             msg.priority <= 2 ? "high" as const :
-             msg.priority <= 3 ? "medium" as const : "low" as const,
-    sentiment: msg.analysis?.sentiment,
+    preview: String(msg.body ?? "").slice(0, 140),
+    waitingHours: hoursSince(msg.waiting_since ?? msg.created_at),
+    urgency: urgencyOf(msg),
+    sentiment: msg.analysis?.sentiment ?? null,
     contactId: msg.contact_id,
     conversationId: msg.conversation_id,
     // contacts.lead_temperature — already on the row via prioritizeInbox's
@@ -245,19 +254,28 @@ export default async function CommunicationsOSPage() {
     leadTemperature: msg.contacts?.lead_temperature as "hot" | "warm" | "cold" | undefined,
   }))
 
-  // Build sentiment items
-  const sentimentItems = prioritizedMessages.slice(0, 15).map((msg: any) => ({
-    id: msg.id,
-    contactName: msg.contacts ? personName(msg.contacts) : "Unnamed contact",
-    contactId: msg.contact_id,
-    sentiment: (msg.analysis?.sentiment ?? "neutral") as any,
-    urgency: msg.analysis?.urgency === "critical" ? "critical" as const :
-             msg.priority <= 2 ? "high" as const :
-             msg.priority <= 3 ? "medium" as const : "low" as const,
-    trend: "stable" as const,
-    lastMessage: msg.content?.slice(0, 100) ?? "",
-    requiresAction: msg.analysis?.requiresImmediateAction ?? false,
-  }))
+  // Build sentiment items — ONE row per contact (a contact with an SMS and an email thread waiting was listed twice), the
+  // tone the model read or null ("Not analyzed"; it defaulted to "neutral" and drew a half-full bar for a message nobody
+  // read), and the message itself so the row says what the tone is about.
+  const seenContacts = new Set<string>()
+  const sentimentItems = prioritizedMessages
+    .filter((msg: any) => {
+      const key = msg.contact_id ?? msg.id
+      if (seenContacts.has(key)) return false
+      seenContacts.add(key)
+      return true
+    })
+    .slice(0, 15)
+    .map((msg: any) => ({
+      id: msg.id,
+      contactName: msg.contacts ? personName(msg.contacts) : "Unnamed contact",
+      contactId: msg.contact_id,
+      sentiment: (msg.analysis?.sentiment ?? null) as any,
+      urgency: urgencyOf(msg),
+      trend: "stable" as const,
+      lastMessage: String(msg.body ?? "").slice(0, 140),
+      requiresAction: msg.analysis?.requiresImmediateAction ?? false,
+    }))
 
   // EMPTY STATES THAT NAME THE CAUSE (wave 159 QZ, lane R5). "All caught up!" / "No sentiment data available yet" were said
   // identically to an agent with a busy inbox and to a tenant with no mailbox connected — three blank cards, no next step.
@@ -298,13 +316,18 @@ export default async function CommunicationsOSPage() {
         smsUnread,
         // Voicemail is not a channel this inbox reads yet: "—", never a reassuring 0.
         voicemailCount: null,
-        urgentCount: inboxSummary.critical,
+        // null when no awaiting message was read for urgency — the strip then claims nothing, never "0 urgent".
+        urgentCount: inboxSummary.analyzed > 0 ? inboxSummary.critical : null,
         // Computed from the messages ledger by THE ONE reply-gap rule (lib/intelligence/conversation-insights.ts averageReplyMinutes) — it was the
         // constant 45, shown identically to a busy agent and to a tenant with no messages at all. null = none measured.
         avgResponseTime: commStats?.avgResponseMinutes ?? null,
         // No earlier window is read, so there is no trend to show.
         responseTimeTrend: null,
-        oldestUnreadHours: pressureItems[0]?.waitingHours ?? 0,
+        // THE AWAITING-REPLY TILE reads the SAME list the Response Pressure panel draws — its count and its oldest wait —
+        // so the tile and the list cannot disagree (it printed the wait of the FIRST row after an urgency sort as "Oldest").
+        awaitingReply: prioritizedResult.success
+          ? { count: pressureItems.length, oldestHours: pressureItems.length ? Math.max(...pressureItems.map((p: { waitingHours: number }) => p.waitingHours)) : null }
+          : null,
         // Social media stats
         socialChannels,
         totalSocialUnread,

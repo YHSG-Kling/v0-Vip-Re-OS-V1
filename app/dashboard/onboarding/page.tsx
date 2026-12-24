@@ -58,6 +58,28 @@ async function nonAgentOnboarding(
   const brokerageName = (brokerage as { name?: string | null } | null)?.name || 'Your brokerage'
   const totalAgents = agentsCount.error ? null : agentsCount.count ?? 0
   const shown = roster.agents.slice(0, 8)
+  // The agents with NO record are named (lane SD) — read only in that state, two hops (agents → users; agents.id and users.id
+  // are disjoint, CLAUDE.md §3), every error read. null = the names could not be read (said so, never an empty list).
+  let unrecorded: Array<{ agentId: string; name: string }> | null = []
+  if (!roster.readFailed && roster.totalAgents === 0 && (totalAgents ?? 0) > 0) {
+    const { data: agentRows, error: agentRowsError } = await supabase
+      .from('agents').select('id, user_id').eq('brokerage_id', brokerageId).order('created_at', { ascending: true }).limit(8)
+    const userIds = ((agentRows ?? []) as Array<{ user_id: string | null }>).map((a) => a.user_id).filter((v): v is string => !!v)
+    const { data: userRows, error: userRowsError } = userIds.length
+      ? await supabase.from('users').select('id, first_name, last_name, email').in('id', userIds)
+      : { data: [], error: null }
+    if (agentRowsError || userRowsError) {
+      console.error('[Onboarding] agent names read failed:', (agentRowsError ?? userRowsError)?.message)
+      unrecorded = null
+    } else {
+      const byId = new Map(((userRows ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; email: string | null }>).map((u) => [u.id, u]))
+      unrecorded = ((agentRows ?? []) as Array<{ id: string; user_id: string | null }>).map((a) => {
+        const u = a.user_id ? byId.get(a.user_id) : undefined
+        const name = [u?.first_name, u?.last_name].filter(Boolean).join(' ').trim() || u?.email || 'Unnamed agent'
+        return { agentId: a.id, name }
+      })
+    }
+  }
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-4xl">
@@ -77,27 +99,57 @@ async function nonAgentOnboarding(
         </Button>
       </div>
 
+      {/* The status boxes sit at the header's left edge (max-w-lg wrapper): SurfaceState centres itself, which inside this
+          left-aligned page left it floating between the header and the page centre (lane SD). */}
       {roster.readFailed || totalAgents === null ? (
-        <SurfaceState
-          kind="unknown"
-          title="Agent onboarding could not be read just now"
-          detail="No progress is shown because the read failed — not because your agents have none."
-          next={{ label: 'Open the full onboarding table', href: '/dashboard/onboarding/admin/agents' }}
-        />
+        <div className="max-w-lg">
+          <SurfaceState
+            kind="unknown"
+            title="Agent onboarding could not be read just now"
+            detail="No progress is shown because the read failed — not because your agents have none."
+          />
+        </div>
       ) : totalAgents === 0 ? (
-        <SurfaceState
-          kind="empty"
-          title="No agents yet"
-          detail="Invite your first agent to start their onboarding. Their progress appears here as they work through it."
-          next={{ label: 'Invite agent', href: '/dashboard/admin/users' }}
-        />
+        <div className="max-w-lg">
+          <SurfaceState
+            kind="empty"
+            title="No agents yet"
+            detail="Invite your first agent to start their onboarding. Their progress appears here as they work through it."
+            next={{ label: 'Invite agent', href: '/dashboard/admin/users' }}
+          />
+        </div>
       ) : roster.totalAgents === 0 ? (
-        <SurfaceState
-          kind="empty"
-          title={`${pluralize(totalAgents, 'agent')}, none with an onboarding record yet`}
-          detail="An agent's onboarding record is created with their seat. Open the onboarding table to see who is missing one."
-          next={{ label: 'See agent onboarding progress', href: '/dashboard/onboarding/admin/agents' }}
-        />
+        // WAVE 159 round QZ (lane SD): this was a centred box that said "a record is created with each seat" beside 7 agents with
+        // none, named nobody, and repeated the "See agent onboarding progress" button above it. A record is written by the seat
+        // invitation (lib/kernel/users.ts inviteTenantMember) and when the agent first opens onboarding
+        // (lib/kernel/agent-onboarding.ts) — so an agent seated any other way has none until they open it. The card says that,
+        // and names who has none. There is no admin "create record" action to offer; none is invented here.
+        <Card data-onboarding-roster="no-records">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Your agents</CardTitle>
+            <CardDescription>
+              {pluralize(totalAgents, 'agent')}, none with an onboarding record yet. A record starts when an agent is invited to a
+              seat, or when they first open their onboarding; until then there is no progress to show.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {unrecorded === null ? (
+              <p className="text-sm text-muted-foreground">The agents&apos; names could not be read just now.</p>
+            ) : (
+              <ul className="divide-y" data-onboarding-roster="unrecorded">
+                {unrecorded.map((a) => (
+                  <li key={a.agentId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                    <span className="font-medium">{a.name}</span>
+                    <span className="text-muted-foreground">No record yet</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {unrecorded !== null && totalAgents > unrecorded.length && (
+              <p className="pt-2 text-xs text-muted-foreground">Showing {unrecorded.length} of {totalAgents}.</p>
+            )}
+          </CardContent>
+        </Card>
       ) : (
         <Card>
           <CardHeader className="pb-2">

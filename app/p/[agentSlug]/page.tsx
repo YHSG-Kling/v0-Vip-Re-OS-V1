@@ -9,7 +9,8 @@ import {
 } from "lucide-react"
 import { ProfileLeadCaptureForm } from "./profile-lead-capture-form"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
-import { tenantPageMetadata } from "@/lib/platform/product-brand"
+import { tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
+import { HomeCover } from "@/app/components/portal/HomeCover"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 60
@@ -30,6 +31,7 @@ interface AgentProfileData {
   email: string | null
   brokerageName: string | null
   brokeragePhone: string | null
+  brokerageLogoUrl: string | null
   primaryColor: string | null
   totalSalesLifetime: number | null
   listingsActive: number | null
@@ -95,10 +97,10 @@ async function loadProfile(slug: string): Promise<{
   const [{ data: user }, { data: brokerage }, { data: listings }, { data: reviews }] =
     await Promise.all([
       svc.from("users").select("first_name, last_name, email, phone").eq("id", agent.user_id).maybeSingle(),
-      svc.from("brokerages").select("name, phone, primary_color, slug, widget_enabled").eq("id", agent.brokerage_id).maybeSingle(),
+      svc.from("brokerages").select("name, phone, logo_url, primary_color, slug, widget_enabled").eq("id", agent.brokerage_id).maybeSingle(),
       svc
         .from("listings")
-        .select("id, address, city, state, list_price, bedrooms, bathrooms, sqft, status")
+        .select("id, address, city, state, list_price, bedrooms, bathrooms, sqft, status, primary_photo_url")
         .eq("agent_id", agent.id)
         // C12 (wave 147, lane 147F — owner ruling 8): the public profile NARROWS the shared public set to `active` and,
         // like every public reader, never shows an ARCHIVED listing (`deleted_at` — it was missing here).
@@ -149,6 +151,7 @@ async function loadProfile(slug: string): Promise<{
       email: user?.email ?? null,
       brokerageName: brokerage?.name ?? null,
       brokeragePhone: brokerage?.phone ?? null,
+      brokerageLogoUrl: (brokerage as { logo_url?: string | null } | null)?.logo_url ?? null,
       primaryColor: brokerage?.primary_color ?? "#0f172a",
       totalSalesLifetime: agent.total_sales_lifetime ?? null,
       listingsActive: agent.listings_active ?? null,
@@ -191,7 +194,10 @@ export default async function AgentPublicProfilePage({
   const { profile, listings, reviews, averageRating, chat } = data
   const brand = profile.primaryColor ?? "#0f172a"
   const phoneDisplay = profile.phoneMobile ?? profile.phoneOffice
-  const initials = profile.fullName.split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase()
+  const initials = tenantInitials(profile.fullName)
+  const firstName = profile.fullName.split(" ")[0]
+  // The brokerage's mark on a listing with no photo yet (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
+  const mark: TenantMark | null = tenantMarkFrom(profile.brokerageName ? { displayName: profile.brokerageName, visual: { logoUrl: profile.brokerageLogoUrl, primaryColor: brand } } : null)
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -251,36 +257,104 @@ export default async function AgentPublicProfilePage({
               </div>
             )}
 
+            {/* Each action IS its link (Button asChild): a <button> inside an <a> was a dead control to a keyboard and a screen
+                reader — the capture's dead-control scan named "Email" (wave 159 round QZ, lane SE). The address is the one this
+                page publishes for the agent (users.email); with none on file there is no Email action. */}
             <div className="flex flex-wrap gap-2 mt-4">
               {phoneDisplay && (
-                <a href={`tel:${phoneDisplay}`}>
-                  <Button size="sm" variant="outline" className="gap-1.5">
-                    <Phone className="h-3.5 w-3.5" />
-                    Call
-                  </Button>
-                </a>
+                <Button asChild size="sm" variant="outline" className="gap-1.5">
+                  <a href={`tel:${phoneDisplay}`}>
+                    <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                    Call {firstName}
+                  </a>
+                </Button>
               )}
               {profile.email && (
-                <a href={`mailto:${profile.email}`}>
-                  <Button size="sm" variant="outline" className="gap-1.5">
-                    <Mail className="h-3.5 w-3.5" />
-                    Email
-                  </Button>
-                </a>
-              )}
-              <Link href={`/home-value/${agentSlug}`}>
-                <Button size="sm" style={{ backgroundColor: brand }} className="gap-1.5 text-white">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  What's My Home Worth?
+                <Button asChild size="sm" variant="outline" className="gap-1.5">
+                  <a href={`mailto:${profile.email}`} data-agent-email="">
+                    <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                    Email {firstName}
+                  </a>
                 </Button>
-              </Link>
+              )}
+              <Button asChild size="sm" style={{ backgroundColor: brand }} className="gap-1.5 text-white">
+                <Link href={`/home-value/${agentSlug}`}>
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  What&apos;s My Home Worth?
+                </Link>
+              </Button>
             </div>
           </div>
         </div>
       </header>
 
+      {/* THE PAGE, REBALANCED (wave 159 round QZ, lane SE). At 1440 the contact form sat in the narrow right third, where its
+          consent text (held verbatim — counsel's copy) wrapped to ~1,900 px while the left two thirds held two small listing
+          cards over empty space. The form now has the WIDE column, where the same words take half the height; the listings
+          (now with a cover each) and the brokerage card take the right one. On a phone the listings still come first and the
+          form last. */}
       <main className="max-w-5xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="md:col-span-2 space-y-6">
+        <aside className="space-y-4 md:col-start-3 md:row-start-1" aria-label={`${firstName}'s listings and brokerage`}>
+          {/* Active Listings — a listing with no photo yet shows the titled cover, never a blank box */}
+          {listings.length > 0 && (
+            <Card>
+              <CardContent className="p-5">
+                <h2 className="text-base font-semibold mb-3 flex items-center gap-2">
+                  <HomeIcon className="h-4 w-4" aria-hidden="true" />
+                  Active Listings
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-3">
+                  {listings.map((l) => (
+                    <Link
+                      key={l.id}
+                      href={`/listings/${l.id}`}
+                      className="block overflow-hidden rounded-lg border hover:shadow-md transition-shadow text-sm"
+                    >
+                      <HomeCover
+                        photoUrl={l.primary_photo_url ?? null}
+                        title={l.address}
+                        subtitle={[l.city, l.state].filter(Boolean).join(", ") || null}
+                        brand={mark}
+                        note="Photos coming soon"
+                        className="aspect-[4/3]"
+                      />
+                      <div className="p-3">
+                        <p className="font-semibold" style={{ color: brand }}>
+                          {fmtPrice(l.list_price)}
+                        </p>
+                        <p className="text-xs text-gray-700 mt-0.5">{l.address}</p>
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-gray-600 mt-1">
+                          {l.bedrooms != null && <span>{l.bedrooms} bd</span>}
+                          {l.bathrooms != null && <span>· {l.bathrooms} ba</span>}
+                          {l.sqft != null && <span>· {l.sqft.toLocaleString()} sqft</span>}
+                        </div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          <Card>
+            <CardContent className="p-4 text-xs text-gray-600 space-y-2">
+              <p className="font-semibold uppercase tracking-wide text-gray-700">Brokerage</p>
+              <p>{profile.brokerageName ?? "—"}</p>
+              {profile.brokeragePhone && (
+                <p>
+                  <a href={`tel:${profile.brokeragePhone}`} className="inline-flex items-center gap-1 hover:underline">
+                    <Phone className="h-3 w-3" aria-hidden="true" /> {profile.brokeragePhone}
+                  </a>
+                </p>
+              )}
+              {profile.licenseState && profile.licenseNumber && (
+                <p>License: {profile.licenseNumber} · {profile.licenseState}</p>
+              )}
+            </CardContent>
+          </Card>
+        </aside>
+
+        <div className="md:col-span-2 md:col-start-1 md:row-start-1 space-y-6">
           {/* About */}
           {profile.bio && (
             <Card>
@@ -320,40 +394,6 @@ export default async function AgentPublicProfilePage({
                     <p className="text-xs text-gray-500 mt-0.5">Average Rating</p>
                   </div>
                 )}
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Active Listings */}
-          {listings.length > 0 && (
-            <Card>
-              <CardContent className="p-6">
-                <h2 className="text-base font-semibold mb-3 flex items-center gap-2">
-                  <HomeIcon className="h-4 w-4" />
-                  Active Listings
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {listings.map((l) => (
-                    <Link
-                      key={l.id}
-                      href={`/listings/${l.id}`}
-                      className="border rounded p-3 hover:bg-gray-50 transition-colors text-sm"
-                    >
-                      <p className="font-semibold" style={{ color: brand }}>
-                        {fmtPrice(l.list_price)}
-                      </p>
-                      <p className="text-xs text-gray-700 mt-0.5">{l.address}</p>
-                      <p className="text-xs text-gray-500 mt-0.5">
-                        {[l.city, l.state].filter(Boolean).join(", ")}
-                      </p>
-                      <div className="flex items-center gap-2 text-xs text-gray-500 mt-2">
-                        {l.bedrooms != null && <span>{l.bedrooms} bd</span>}
-                        {l.bathrooms != null && <span>· {l.bathrooms} ba</span>}
-                        {l.sqft != null && <span>· {l.sqft.toLocaleString()} sqft</span>}
-                      </div>
-                    </Link>
-                  ))}
-                </div>
               </CardContent>
             </Card>
           )}
@@ -404,15 +444,13 @@ export default async function AgentPublicProfilePage({
               </CardContent>
             </Card>
           )}
-        </div>
 
-        {/* Lead capture sidebar */}
-        <aside className="space-y-4">
-          <Card style={{ borderTopColor: brand, borderTopWidth: 3 }}>
-            <CardContent className="p-5">
-              <h3 className="text-base font-semibold mb-1">Get in touch with {profile.fullName.split(" ")[0]}</h3>
-              <p className="text-xs text-gray-600 mb-4">
-                Drop your details and {profile.fullName.split(" ")[0]} will reach out within 24 hours.
+          {/* Get in touch — the one form on this page, in the wide column */}
+          <Card id="contact" style={{ borderTopColor: brand, borderTopWidth: 3 }}>
+            <CardContent className="p-5 sm:p-6">
+              <h2 className="text-lg font-semibold mb-1">Get in touch with {firstName}</h2>
+              <p className="text-sm text-gray-600 mb-4">
+                Tell {firstName} a little about what you&apos;re looking for, and {firstName} will reply by email or phone.
               </p>
               <ProfileLeadCaptureForm
                 agentId={profile.agentId}
@@ -424,27 +462,19 @@ export default async function AgentPublicProfilePage({
               />
             </CardContent>
           </Card>
-
-          <Card>
-            <CardContent className="p-4 text-xs text-gray-500 space-y-2">
-              <p className="font-semibold uppercase tracking-wide text-gray-700">Brokerage</p>
-              <p>{profile.brokerageName ?? "—"}</p>
-              {profile.brokeragePhone && (
-                <p className="flex items-center gap-1">
-                  <Phone className="h-3 w-3" /> {profile.brokeragePhone}
-                </p>
-              )}
-              {profile.licenseState && profile.licenseNumber && (
-                <p className="text-[10px]">License: {profile.licenseNumber} · {profile.licenseState}</p>
-              )}
-            </CardContent>
-          </Card>
-        </aside>
+        </div>
       </main>
+
+      <footer className="border-t bg-white">
+        <div className="max-w-5xl mx-auto px-6 py-4 text-xs text-gray-600 text-center">
+          Equal Housing Opportunity. Real estate services provided by {profile.brokerageName ?? "the listed brokerage"}.
+        </div>
+      </footer>
 
       {/* LIVE AI — the agent's OWN assistant answers here (tier rule:
           agent site/call → agent identity; cascade falls back team →
-          brokerage only when the agent hasn't configured one). */}
+          brokerage only when the agent hasn't configured one). Mounted LAST: its clearance block is the page's bottom margin,
+          so the Equal Housing line scrolls clear of the bubble at 390 (wave 159 round QZ, lane SE). */}
       {chat.brokerageSlug && chat.widgetEnabled && (
         <SiteChatLauncher
           brokerageSlug={chat.brokerageSlug}
@@ -454,12 +484,6 @@ export default async function AgentPublicProfilePage({
           livePublicId={chat.livePublicId}
         />
       )}
-
-      <footer className="border-t bg-white">
-        <div className="max-w-5xl mx-auto px-6 py-4 text-[10px] text-gray-500 text-center">
-          Equal Housing Opportunity. Real estate services provided by {profile.brokerageName ?? "the listed brokerage"}.
-        </div>
-      </footer>
     </div>
   )
 }

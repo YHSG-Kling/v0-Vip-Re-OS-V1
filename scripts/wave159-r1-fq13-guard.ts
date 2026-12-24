@@ -262,11 +262,11 @@ async function main() {
     const item = { key: "human_intervention:dana", category: "human_intervention", severity: "high", title: "Reply to Dana's question about the inspection", why: "A client asked and nobody answered.", count: 1, exposureCents: null, oldestAt: "2026-12-14T00:00:00.000Z", evidence: { table: "agent_client_messages", filter: "status=pending", count: 1, via: "Command Center clientDecisions" }, door: { label: "Decide now", href: "/dashboard/admin/command-center#approval-queue" }, managers: ["campaign_orchestrator"] }
     const v = compose ? compose({ scope: "brokerage", activity: counted(7), readings: { ...allPublished, human_intervention: { status: "published", items: [item] } } }) : null
     const t = panelText(v)
-    const line = (t.match(/Opportunities needing a human: 1 above · [^·]*?(?= [A-Z][a-z]+ [a-z]+:| Campaign overspend| Agent capacity|$)/) ?? [""])[0]
+    const line = (t.match(/Decisions needing a person: 1 above · [^·]*?(?= [A-Z][a-z]+ [a-z]+:| Campaign overspend| Agent capacity|$)/) ?? [""])[0]
     check("R3 POSITIVE CONTROL the hero names the manager assigned to the item (Campaign Orchestrator), not the category's checker",
       /Campaign Orchestrator/.test(t), t.slice(0, 300))
     check("R3 NEGATIVE the \"Handled automatically\" area line names the SAME manager (\"assigned to Campaign Orchestrator\") — never \"checked by Deal Coordinator\" for that item",
-      /Opportunities needing a human: 1 above · assigned to Campaign Orchestrator/.test(t) && !/Opportunities needing a human: 1 above · checked by Deal Coordinator/.test(t), line || t.slice(t.indexOf("Opportunities needing"), t.indexOf("Opportunities needing") + 160))
+      /Decisions needing a person: 1 above · assigned to Campaign Orchestrator/.test(t) && !/Decisions needing a person: 1 above · checked by Deal Coordinator/.test(t), line || t.slice(t.indexOf("Decisions needing a person"), t.indexOf("Decisions needing a person") + 160))
 
     const clear = compose ? compose({ scope: "brokerage", activity: counted(0), readings: allPublished }) : null
     const setup = { done: 3, total: 15, next: { title: "Add the markets you work", why: "New leads stop arriving until a market is set.", href: "/dashboard/settings/lead-markets", label: "Open lead markets" } }

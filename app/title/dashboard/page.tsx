@@ -3,10 +3,9 @@ import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Clock, Calendar, Package, CheckCircle2 } from 'lucide-react'
 import Link from 'next/link'
 import { TitleCommandStrip } from '@/app/title/components/os/title-command-strip'
-import { TitleOperationsPanel, titleFileBuckets, titleFileBucket, titleBanner, openFileCount, TITLE_ORDER_ISSUE_STATUSES } from '@/app/title/components/os/title-operations-panel'
+import { TitleOperationsPanel, titleFileBuckets, titleFileBucket, titleBanner, TITLE_ORDER_ISSUE_STATUSES } from '@/app/title/components/os/title-operations-panel'
 import { ExternalActiveFilesPanel } from '@/app/(external-portal)/components/os/external-active-files-panel'
 import { ExternalDocStatusPanel } from '@/app/(external-portal)/components/os/external-doc-status-panel'
 import { ExternalBatchActionsPanel } from '@/app/(external-portal)/components/os/external-batch-actions-panel'
@@ -114,7 +113,17 @@ export default async function TitleDashboardPage() {
     const diff = (new Date(t.close_date).getTime() - now) / 86_400_000
     return diff >= 0 && diff <= 14
   })
-  const banner = titleBanner(buckets, { issuesChecked, closingSoon: upcoming.length })
+  // The alert names the files it is about (it said "these files" over one file and named none) — the addresses of the
+  // files in the SAME bucket the count came from.
+  const addressesIn = (bucket: string) => transactions
+    .filter((t: any) => titleFileBucket({ status: t.status, hasTitleIssue: issueFiles.has(t.id) }) === bucket)
+    .map((t: any) => String(t.property_address || 'Address not recorded yet'))
+  const banner = titleBanner(buckets, {
+    issuesChecked,
+    closingSoon: upcoming.length,
+    issueAddresses: addressesIn('issue'),
+    pendingAddresses: addressesIn('pending'),
+  })
 
   // The doc-status and batch panels read this title company's documents and title-visible milestones through
   // getTitleTransactionDetail, which re-gates each file through portal-auth requireTitleVendorActor(transactionId).
@@ -176,68 +185,52 @@ export default async function TitleDashboardPage() {
         <>
           <TitleCommandStrip banner={banner} />
 
+          {/* TOMBSTONE (wave 159 round QZ, lane SF): four stat tiles — Files assigned / Open / Pending / Closed — stood beside
+              the Operations overview and printed four of its rows again. Survivor: TitleOperationsPanel
+              (app/title/components/os/title-operations-panel.tsx), which states "N files assigned to you · N open" and every
+              bucket. Its neighbour is now the per-file list the counts are about. */}
           <div className="grid lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-1">
+            <div className="min-w-0 lg:col-span-1">
               <TitleOperationsPanel buckets={buckets} closingSoon={upcoming.length} />
             </div>
-            <div className="lg:col-span-2">
-              {/* The same buckets as the panel and the banner — one set, one count. */}
-              <div className="grid grid-cols-2 gap-4">
-                {[
-                  { label: 'Files assigned', value: buckets.total, icon: Package, color: 'text-blue-600' },
-                  { label: 'Open', value: openFileCount(buckets), icon: Calendar, color: 'text-orange-700' },
-                  { label: 'Pending', value: buckets.pending, icon: Clock, color: 'text-yellow-700' },
-                  { label: 'Closed', value: buckets.closed, icon: CheckCircle2, color: 'text-green-700' },
-                ].map((stat) => (
-                  <Card key={stat.label}>
-                    <CardContent className="p-4 flex items-center gap-3">
-                      <stat.icon className={`w-8 h-8 ${stat.color}`} aria-hidden="true" />
-                      <div>
-                        <p className="text-2xl font-bold">{stat.value}</p>
-                        <p className="text-xs text-muted-foreground">{stat.label}</p>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
+            {/* Active Files lists the OPEN files as rows (address, closing date, status) — it held only the 14-day
+                closings before, so "Active Files (0)" sat beside a pending file. */}
+            <div className="min-w-0 lg:col-span-2">
+              <ExternalActiveFilesPanel partnerType="title" partnerId={titleCompanyId} files={openFiles.map((t: any) => ({
+                id: t.id,
+                transactionId: t.id,
+                propertyAddress: t.property_address || 'Address not recorded yet',
+                clientName: t.client_name,
+                status: issueFiles.has(t.id) ? 'attention_needed' : t.status,
+                closeDate: t.close_date,
+                urgency: issueFiles.has(t.id) || t.status === 'pending' ? 'high' : 'medium',
+                actionRequired: issueFiles.has(t.id) || t.status === 'pending',
+              }))} />
             </div>
           </div>
 
-          {upcoming.length > 0 && (
-            <Card>
-              <CardHeader><CardTitle className="text-base">Closings in the next 14 days</CardTitle></CardHeader>
-              <CardContent>
-                <div className="space-y-2">
-                  {upcoming.map((t: any) => (
-                    <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 p-2 bg-orange-50 rounded-lg border border-orange-100">
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium">{t.property_address || 'Address not recorded yet'}</p>
-                        {t.client_name && <p className="text-xs text-muted-foreground">{t.client_name}</p>}
-                      </div>
-                      <div className="text-right">
-                        <p className="text-xs font-semibold text-orange-700">{new Date(t.close_date).toLocaleDateString('en-US')}</p>
-                        <Badge variant="outline" className="text-xs">{words(t.status)}</Badge>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Active Files lists the OPEN files as rows (address, closing date, status) — it held only the 14-day
-              closings before, so "Active Files (0)" sat beside a pending file. */}
           <div className="grid lg:grid-cols-2 gap-6">
-            <ExternalActiveFilesPanel partnerType="title" partnerId={titleCompanyId} files={openFiles.map((t: any) => ({
-              id: t.id,
-              transactionId: t.id,
-              propertyAddress: t.property_address || 'Address not recorded yet',
-              clientName: t.client_name,
-              status: issueFiles.has(t.id) ? 'attention_needed' : t.status,
-              closeDate: t.close_date,
-              urgency: issueFiles.has(t.id) || t.status === 'pending' ? 'high' : 'medium',
-              actionRequired: issueFiles.has(t.id) || t.status === 'pending',
-            }))} />
+            {upcoming.length > 0 && (
+              <Card className="min-w-0">
+                <CardHeader><CardTitle className="text-base">Closings in the next 14 days</CardTitle></CardHeader>
+                <CardContent>
+                  <div className="space-y-2">
+                    {upcoming.map((t: any) => (
+                      <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 p-2 bg-orange-50 rounded-lg border border-orange-100">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium break-words">{t.property_address || 'Address not recorded yet'}</p>
+                          {t.client_name && <p className="text-xs text-muted-foreground">{t.client_name}</p>}
+                        </div>
+                        <div className="text-right">
+                          <p className="text-xs font-semibold text-orange-700">{new Date(t.close_date).toLocaleDateString('en-US')}</p>
+                          <Badge variant="outline" className="text-xs">{words(t.status)}</Badge>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
             <ExternalDocStatusPanel partnerType="title" partnerId={titleCompanyId} documents={titleDocuments} />
           </div>
 
@@ -251,19 +244,22 @@ export default async function TitleDashboardPage() {
         </>
       )}
 
-      {/* Labels wrap inside their buttons; one column below 420 px ("Closing Schedule" started outside its button). */}
+      {/* Labels wrap inside their buttons; one column below 420 px ("Closing Schedule" started outside its button). Each is
+          ONE link drawn as a button (Button asChild) — a <button> inside an <a> is two controls for one action.
+          "Client portal" opened /portal/title — the title company's own "Title & Escrow Portal" (getTitleDashboard,
+          gated by lib/kernel/portal-auth.ts requireTitleVendorActor), not a client's portal; it is named for what it opens. */}
       <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-3">
         {[
           { label: 'Title orders', href: '/title/orders' },
           { label: 'Order status', href: '/title/status' },
           { label: 'Documents', href: '/title/documents' },
           { label: 'Closing schedule', href: '/title/closing' },
-          { label: 'Client portal', href: '/portal/title' },
+          { label: 'Title & escrow portal', href: '/portal/title' },
           { label: 'Settings', href: '/title/settings' },
         ].map((a) => (
-          <Link key={a.href} href={a.href}>
-            <Button variant="outline" size="sm" className="w-full h-auto min-h-touch whitespace-normal text-center">{a.label}</Button>
-          </Link>
+          <Button key={a.href} asChild variant="outline" size="sm" className="w-full h-auto min-h-touch whitespace-normal text-center">
+            <Link href={a.href}>{a.label}</Link>
+          </Button>
         ))}
       </div>
     </div>

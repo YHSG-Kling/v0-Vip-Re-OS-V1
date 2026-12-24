@@ -1240,7 +1240,7 @@ export interface PhoneTestReadiness {
 /** PURE, FAIL-CLOSED: the test feature runs only when EVERY lane the tenant's
  *  active numbers need is carrier-registered. No numbers → not ready. */
 export function assessPhoneTestReadiness(state: A2pState, numbers: ReadonlyArray<{ phone_number: string }>): PhoneTestReadiness {
-  if (!numbers.length) return { ready: false, lanes: [], reason: "No active phone number — provision or port one first." }
+  if (!numbers.length) return { ready: false, lanes: [], reason: "No active phone number yet — buy or port a number first." }
   const needTollfree = numbers.some((n) => isTollFreeNumber(n.phone_number))
   const needLocal = numbers.some((n) => !isTollFreeNumber(n.phone_number))
   const lanes: PhoneTestReadiness["lanes"] = []

@@ -229,7 +229,7 @@ export async function getTelephoneControlsAction(): Promise<{ ok: true; connectC
   const { twilioConnectAppSid, TWILIO_CONNECT_NOT_SET_UP } = await import("@/lib/voice/twilio-tenancy")
   const svc = createServiceClient()
   const s = sess.s
-  const owners: Array<{ owner: TelephoneOwner; label: string; teamId: string | null }> = [{ owner: { type: "agent", id: s.userId }, label: "You", teamId: null }]
+  const owners: Array<{ owner: TelephoneOwner; label: string; teamId: string | null }> = [{ owner: { type: "agent", id: s.userId }, label: "Your own account", teamId: null }]
   const { data: led, error: lErr } = await svc.from("teams").select("id, name").eq("team_lead_id", s.userId).eq("brokerage_id", s.brokerageId)
   if (lErr) return { ok: false, error: lErr.message }
   for (const t of (led ?? []) as any[]) owners.push({ owner: { type: "team", id: String(t.id) }, label: `Team ${t.name ?? ""}`.trim(), teamId: String(t.id) })

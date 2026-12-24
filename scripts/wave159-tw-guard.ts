@@ -63,7 +63,7 @@ import { registerHooks } from "node:module"
 import { readFileSync, existsSync, statSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
-import { stripComments, blankStrings } from "./strip-comments"
+import { stripComments, blankStrings, blankComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 
 const ROOT = process.cwd()
@@ -318,7 +318,10 @@ async function main() {
     const st2 = TC.issueConnectState({ userId: U.A, brokerageId: B1, owner: ownerA, nonce: NONCE })
     G.__TW.jar.set(TC.TWILIO_CONNECT_NONCE_COOKIE, NONCE)
     check("TR-S3 POSITIVE the Authorize URL named on the Connect App is the integrations OAuth door's twilio-connect slot (one door for every integration authorization)",
-      TT.TWILIO_CONNECT_AUTHORIZE_PATH === `/api/integrations/oauth/${TT.TWILIO_CONNECT_PROVIDER}` && /\$\{TWILIO_CONNECT_AUTHORIZE_PATH\}/.test(raw("lib/voice/twilio-tenancy.ts")), TT.TWILIO_CONNECT_AUTHORIZE_PATH)
+      // Pin moved (wave 159 round QZ, lane SD): the second half asked the end-user not-set-up message to interpolate this constant —
+      // the setup text the owner ruled off the screen (TR-S3 NEGATIVE below). The rule is the same: ONE constant names the door,
+      // and the code that hands out the Connect state uses it (the nonce cookie is scoped to that path), comments blanked.
+      TT.TWILIO_CONNECT_AUTHORIZE_PATH === `/api/integrations/oauth/${TT.TWILIO_CONNECT_PROVIDER}` && /path: TWILIO_CONNECT_AUTHORIZE_PATH\b/.test(blankComments(raw("app/actions/voice-tenancy.ts"))), TT.TWILIO_CONNECT_AUTHORIZE_PATH)
     const slot = (provider: string) => ({ params: Promise.resolve({ provider }) })
     const url = `https://os.example.test${TT.TWILIO_CONNECT_AUTHORIZE_PATH}?AccountSid=${AC_A}&state=${encodeURIComponent(st2)}`
     const res = await settle(() => AUTH.GET(new NextRequest(url), slot(TT.TWILIO_CONNECT_PROVIDER)))
@@ -352,8 +355,12 @@ async function main() {
       start?.ok === true && String(start.url).startsWith(`https://www.twilio.com/authorize/${CN}?state=`) && typeof cookie === "string" && cookie.length >= 16 && !String(start.url).includes(cookie) && byoRows(mem2).length === 1, { start, cookie: !!cookie })
     delete process.env.TWILIO_CONNECT_APP_SID
     const noApp = await VA.startTelephoneConnectAction({ scope: "agent" })
-    check("TR-S3 NEGATIVE with no Connect App configured the start says so PLAINLY and who sets it up (the platform team, TWILIO_CONNECT_APP_SID) — no URL, no success",
-      noApp?.ok === false && noApp?.notSetUp === true && /isn't set up/.test(noApp.error) && /platform team/.test(noApp.error) && /TWILIO_CONNECT_APP_SID/.test(noApp.error), noApp)
+    // Pin updated (wave 159 round QZ, lane SD — owner ruling: the screen speaks to the person who can act and never prints env-var
+    // names, routes or setup text to an end user): the same rule — plain, names who acts (the platform) and what works meanwhile
+    // (the platform-managed number) — with the developer details now asserted ABSENT. They live in lib/voice/twilio-tenancy.ts.
+    check("TR-S3 NEGATIVE with no Connect App configured the start says so PLAINLY and who acts (the platform) and what works meanwhile — no URL, no success, and no env-var name, route or 'isn't available' on screen",
+      noApp?.ok === false && noApp?.notSetUp === true && /platform still has to finish connecting Twilio/.test(noApp.error) && /platform-managed number/.test(noApp.error)
+        && !/TWILIO_[A-Z_]+|\/api\/|isn't available|not available/.test(noApp.error), noApp)
     process.env.TWILIO_CONNECT_APP_SID = CN
     G.__TW.session = null; G.__TW.jar.clear()
   }

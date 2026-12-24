@@ -59,6 +59,24 @@ interface WeeklyReport {
   focus_evidence?: string[]
   /** When last week's focus did not move: how the next approach was picked, and the agent's own record behind it. */
   next_plan?: { basis: "learned" | "untried" | "standard" | "ask"; label: string; evidence: string[] } | null
+  /** The focus is one of the headline's things to fix: it reads "Fix first", the rest "Also to fix" (lib/kernel/agent-coaching.ts). */
+  focus_is_fix?: boolean
+  /** Where the focus is learned (a course focus): the Academy. */
+  focus_door?: { label: string; href: string } | null
+}
+
+/** PURE — the cards that share an earlier card's playbook (the same stage and the same playbook), by the earlier card's name.
+ *  A playbook is written per STAGE, so two clients in one stage read the same one; it is shown in full once, and every later card
+ *  folds its copy (wave 159 round QZ, lane SA — the review, coaching: buyer cards repeated the same talking points, signals and
+ *  "Next:" down a 1,000 px column). */
+function playbookFolds<T>(items: readonly T[], keyOf: (item: T) => string, nameOf: (item: T) => string): Array<{ collapsed: boolean; sameAs: string | null }> {
+  const firstByKey = new Map<string, string>()
+  return items.map((item, i) => {
+    const key = keyOf(item)
+    const earlier = firstByKey.get(key) ?? null
+    if (!earlier) firstByKey.set(key, nameOf(item))
+    return { collapsed: i > 0, sameAs: earlier }
+  })
 }
 
 interface BuyerCoachingItem {
@@ -186,7 +204,13 @@ function StageCoachingCard({
   stage,
   coaching,
   type,
+  collapsed = false,
+  sameAs = null,
 }: {
+  /** After the first card the playbook folds behind one control; the next step stays in view. */
+  collapsed?: boolean
+  /** An earlier card in this list already shows this exact playbook (playbookFolds). */
+  sameAs?: string | null
   /** contacts.id for a buyer, listings.id for a seller — the task is filed against it. */
   entityId: string
   name: string
@@ -238,67 +262,85 @@ function StageCoachingCard({
         <CardDescription>{coaching.coaching_headline}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {/* Talking Points */}
-        <div>
-          <h4 className="mb-2 text-sm font-medium text-foreground">Talking Points</h4>
-          <ul className="space-y-1">
-            {coaching.suggested_talking_points.map((point, i) => (
-              <li key={i} className="flex items-start gap-2 text-sm text-muted-foreground">
-                <ChevronRight className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
-                {point}
-              </li>
-            ))}
-          </ul>
-        </div>
+        {(() => {
+          const details = (
+            <>
+            {/* Talking Points */}
+            <div>
+              <h4 className="mb-2 text-sm font-medium text-foreground">Talking Points</h4>
+              <ul className="space-y-1">
+                {coaching.suggested_talking_points.map((point, i) => (
+                  <li key={i} className="flex items-start gap-2 text-sm text-muted-foreground">
+                    <ChevronRight className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
+                    {point}
+                  </li>
+                ))}
+              </ul>
+            </div>
 
-        {/* Objections Accordion */}
-        {coaching.common_objections.length > 0 && (
-          <Accordion type="single" collapsible className="w-full">
-            <AccordionItem value="objections" className="border-none">
-              <AccordionTrigger className="py-2 text-sm font-medium">
-                Common Objections ({coaching.common_objections.length})
-              </AccordionTrigger>
-              <AccordionContent>
-                <div className="space-y-3">
-                  {coaching.common_objections.map((obj, i) => (
-                    <div key={i} className="rounded-lg bg-muted/50 p-3">
-                      <p className="text-sm font-medium text-foreground">"{obj.objection}"</p>
-                      <p className="mt-1 text-sm text-muted-foreground">{obj.response}</p>
+            {/* Objections Accordion */}
+            {coaching.common_objections.length > 0 && (
+              <Accordion type="single" collapsible className="w-full">
+                <AccordionItem value="objections" className="border-none">
+                  <AccordionTrigger className="py-2 text-sm font-medium">
+                    Common Objections ({coaching.common_objections.length})
+                  </AccordionTrigger>
+                  <AccordionContent>
+                    <div className="space-y-3">
+                      {coaching.common_objections.map((obj, i) => (
+                        <div key={i} className="rounded-lg bg-muted/50 p-3">
+                          <p className="text-sm font-medium text-foreground">"{obj.objection}"</p>
+                          <p className="mt-1 text-sm text-muted-foreground">{obj.response}</p>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              </AccordionContent>
-            </AccordionItem>
-          </Accordion>
-        )}
+                  </AccordionContent>
+                </AccordionItem>
+              </Accordion>
+            )}
 
-        {/* Success / Risk Signals */}
-        <div className="flex gap-4">
-          {coaching.success_signals.length > 0 && (
-            <div className="flex-1">
-              <h4 className="mb-1 text-xs font-medium text-green-700">Success Signals</h4>
-              <ul className="space-y-1">
-                {coaching.success_signals.slice(0, 2).map((signal, i) => (
-                  <li key={i} className="text-xs text-green-700">
-                    {signal}
-                  </li>
-                ))}
-              </ul>
+            {/* Success / Risk Signals */}
+            <div className="flex gap-4">
+              {coaching.success_signals.length > 0 && (
+                <div className="flex-1">
+                  <h4 className="mb-1 text-xs font-medium text-green-700">Success Signals</h4>
+                  <ul className="space-y-1">
+                    {coaching.success_signals.slice(0, 2).map((signal, i) => (
+                      <li key={i} className="text-xs text-green-700">
+                        {signal}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {coaching.risk_signals.length > 0 && (
+                <div className="flex-1">
+                  <h4 className="mb-1 text-xs font-medium text-red-600">Risk Signals</h4>
+                  <ul className="space-y-1">
+                    {coaching.risk_signals.slice(0, 2).map((signal, i) => (
+                      <li key={i} className="text-xs text-red-600">
+                        {signal}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
-          )}
-          {coaching.risk_signals.length > 0 && (
-            <div className="flex-1">
-              <h4 className="mb-1 text-xs font-medium text-red-600">Risk Signals</h4>
-              <ul className="space-y-1">
-                {coaching.risk_signals.slice(0, 2).map((signal, i) => (
-                  <li key={i} className="text-xs text-red-600">
-                    {signal}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
+            </>
+          )
+          return collapsed ? (
+            <Accordion type="single" collapsible className="w-full" data-playbook-folded={sameAs ? "same" : "stage"}>
+              <AccordionItem value="playbook" className="border-none">
+                <AccordionTrigger className="py-2 text-sm font-medium">
+                  {sameAs ? `Same playbook as ${sameAs}: show it` : "Show the playbook for this stage"}
+                </AccordionTrigger>
+                <AccordionContent>
+                  <div className="space-y-4">{details}</div>
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
+          ) : details
+        })()}
 
         {/* Next Action */}
         {coaching.next_action_prompt && (
@@ -488,11 +530,17 @@ export function CoachingDashboardClient({
   }
 
   return (
-    <div className="bg-background p-4 sm:p-6">
+    // ONE page background (lane SA — the review: a white-to-cream seam cut in above "Your articles"): this panel no longer paints
+    // its own white over the page, so the cards after it (app/dashboard/coaching/page.tsx) sit on the same ground.
+    <div className="p-4 sm:p-6">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-foreground">Training & Coaching</h1>
         <p className="text-muted-foreground">
-          What to work on next from your own recent work, the courses and templates that teach it, and a playbook for each client by stage
+          {/* The subtitle promises only what this page shows (lane SA — the review: "the courses and templates that teach it" over a
+              page with none): courses and templates when a coaching moment or the focus carries one. */}
+          {localMoments.some((m) => m.course || m.template) || weeklyReport?.focus_door
+            ? "What to work on next from your own recent work, the courses and templates that teach it, and a playbook for each client by stage"
+            : "What to work on next from your own recent work, and a playbook for each client by stage"}
         </p>
         {/* AI off is said ONCE, in one plain line that names who can turn it on (wave 159 round QZ, lane FR-C). */}
         {aiOff && (
@@ -624,28 +672,18 @@ export function CoachingDashboardClient({
                     </ul>
                   </div>}
 
-                  {/* Gaps — like Wins, no heading over nothing; the focused gap is the Top Recommendation below, said once. */}
-                  {(weeklyReport.gaps?.length ?? 0) > 0 && <div>
-                    <h4 className="mb-2 flex items-center gap-1 text-sm font-medium text-amber-700">
-                      <AlertTriangle className="h-4 w-4" />
-                      Areas to Improve
-                    </h4>
-                    <ul className="space-y-1">
-                      {weeklyReport.gaps.map((gap, i) => (
-                        <li key={i} className="text-sm text-muted-foreground">
-                          • {gap}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>}
-
                   {/* Top Recommendation */}
                   <div className="rounded-lg bg-primary/10 p-3">
                     <h4 className="mb-1 flex items-center gap-1 text-sm font-medium text-primary">
                       <Target className="h-4 w-4" />
-                      Top Recommendation
+                      {weeklyReport.focus_is_fix ? "Fix first" : "Top Recommendation"}
                     </h4>
                     <p className="text-sm text-foreground">{weeklyReport.top_recommendation}</p>
+                    {weeklyReport.focus_door && (
+                      <Button asChild size="sm" variant="outline" className="mt-2 h-auto min-h-9 w-full whitespace-normal">
+                        <Link href={weeklyReport.focus_door.href}>{weeklyReport.focus_door.label}</Link>
+                      </Button>
+                    )}
                     {weeklyReport.why_this_focus && (
                       <p className="mt-2 text-xs text-muted-foreground">Why this one: {weeklyReport.why_this_focus}</p>
                     )}
@@ -665,6 +703,22 @@ export function CoachingDashboardClient({
                       </div>
                     )}
                   </div>
+
+                  {/* Gaps — like Wins, no heading over nothing. The focused gap is the recommendation above, said once; when it is one of the
+                      headline's things to fix, this list is "Also to fix", so the two add up to the headline's count (lane SA). */}
+                  {(weeklyReport.gaps?.length ?? 0) > 0 && <div>
+                    <h4 className="mb-2 flex items-center gap-1 text-sm font-medium text-amber-700">
+                      <AlertTriangle className="h-4 w-4" />
+                      {weeklyReport.focus_is_fix ? "Also to fix" : "Areas to Improve"}
+                    </h4>
+                    <ul className="space-y-1">
+                      {weeklyReport.gaps.map((gap, i) => (
+                        <li key={i} className="text-sm text-muted-foreground">
+                          • {gap}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>}
 
                   {/* Deal Focus — shown only when it says something the top recommendation above does not. */}
                   {weeklyReport.deal_focus && weeklyReport.deal_focus !== weeklyReport.top_recommendation && (
@@ -767,16 +821,22 @@ export function CoachingDashboardClient({
                       </div>
                     )
                   ) : (
-                    buyerCoaching.map((item) => (
-                      <StageCoachingCard
-                        key={item.contact.id}
-                        entityId={item.contact.id}
-                        name={`${item.contact.first_name} ${item.contact.last_name}`}
-                        stage={item.contact.buyer_stage}
-                        coaching={item.coaching}
-                        type="buyer"
-                      />
-                    ))
+                    (() => {
+                      const buyerName = (item: BuyerCoachingItem) => `${item.contact.first_name} ${item.contact.last_name}`
+                      const folds = playbookFolds(buyerCoaching, (item) => `${item.contact.buyer_stage}|${item.coaching.coaching_headline}`, buyerName)
+                      return buyerCoaching.map((item, i) => (
+                        <StageCoachingCard
+                          key={item.contact.id}
+                          entityId={item.contact.id}
+                          name={buyerName(item)}
+                          stage={item.contact.buyer_stage}
+                          coaching={item.coaching}
+                          type="buyer"
+                          collapsed={folds[i].collapsed}
+                          sameAs={folds[i].sameAs}
+                        />
+                      ))
+                    })()
                   )}
                 </TabsContent>
 
@@ -793,16 +853,21 @@ export function CoachingDashboardClient({
                       <p className="text-muted-foreground">No active sellers in pipeline</p>
                     </div>
                   ) : (
-                    sellerCoaching.map((item) => (
-                      <StageCoachingCard
-                        key={item.listing.id}
-                        entityId={item.listing.id}
-                        name={item.listing.property_address}
-                        stage={item.listing.lifecycle_stage || "pre_listing"}
-                        coaching={item.coaching}
-                        type="seller"
-                      />
-                    ))
+                    (() => {
+                      const folds = playbookFolds(sellerCoaching, (item) => `${item.listing.lifecycle_stage || "pre_listing"}|${item.coaching.coaching_headline}`, (item) => item.listing.property_address)
+                      return sellerCoaching.map((item, i) => (
+                        <StageCoachingCard
+                          key={item.listing.id}
+                          entityId={item.listing.id}
+                          name={item.listing.property_address}
+                          stage={item.listing.lifecycle_stage || "pre_listing"}
+                          coaching={item.coaching}
+                          type="seller"
+                          collapsed={folds[i].collapsed}
+                          sameAs={folds[i].sameAs}
+                        />
+                      ))
+                    })()
                   )}
                 </TabsContent>
 

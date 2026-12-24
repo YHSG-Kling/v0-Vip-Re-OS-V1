@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Sparkles, AlertTriangle, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import { monitorTransactionRisks } from "@/app/actions/ai-transaction-coordinator"
+import { aiOffNotice } from "@/lib/ai/ai-error"
 
 type RiskRow = {
   transactionId: string
@@ -50,8 +51,11 @@ const RISK_TONE: Record<string, string> = {
  * `aiConfigured` is decided on the SERVER (the page reads whether a model provider key exists — the same test
  * lib/platform/deal-room-demo.ts makes) and only the boolean crosses to the client. Without a provider the scan cannot run,
  * so the card says so and the button is disabled — a button that can only fail is not offered as if it would work.
+ * `aiOffLine` is that sentence, worded on the SERVER for this viewer and brokerage by the ONE AI-off notice
+ * (lib/ai/ai-error.ts aiOffNotice — it names who can turn AI on). It replaced "no AI provider is configured", system wording
+ * with no next step for an agent (wave 159 round QZ, lane SC).
  */
-export function PortfolioRiskScan({ agentId, aiConfigured = true }: { agentId: string; aiConfigured?: boolean }) {
+export function PortfolioRiskScan({ agentId, aiConfigured = true, aiOffLine = aiOffNotice("The AI risk scan") }: { agentId: string; aiConfigured?: boolean; aiOffLine?: string }) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [result, setResult] = useState<ScanResult | null>(null)
@@ -95,7 +99,7 @@ export function PortfolioRiskScan({ agentId, aiConfigured = true }: { agentId: s
             </p>
             {!aiConfigured && (
               <p role="status" className="text-sm text-muted-foreground">
-                The AI risk scan is unavailable here — no AI provider is configured.
+                {aiOffLine}
               </p>
             )}
           </div>

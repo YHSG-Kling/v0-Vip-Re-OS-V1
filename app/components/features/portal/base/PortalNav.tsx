@@ -1,11 +1,11 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
 import { usePathname } from "next/navigation"
 import Link from "next/link"
 import { cn } from "@/lib/utils"
+import { TabStripCues, useActiveTabStrip } from "@/app/components/ui/tabs"
 import {
-  BarChart3, BookOpen, Briefcase, Building2, Calendar, ChevronLeft, ChevronRight, Clock, DollarSign, Eye, FileText, GraduationCap,
+  BarChart3, BookOpen, Briefcase, Building2, Calendar, Clock, DollarSign, Eye, FileText, GraduationCap,
   HelpCircle, Home, MessageCircle, MessageSquare, Plug, Route, Search, Share2, TrendingUp, Users,
   type LucideIcon,
 } from "lucide-react"
@@ -77,40 +77,9 @@ export function activePortalNavHref(items: ReadonlyArray<Pick<NavItem, "href">>,
 export default function PortalNav({ items }: PortalNavProps) {
   const pathname = usePathname()
   const activeHref = activePortalNavHref(items, pathname)
-  const scroller = useRef<HTMLDivElement>(null)
-  // The scroll cue (phones only — at md and up the tabs WRAP, so none is ever cut). Until measured, assume more tabs sit to
-  // the right: the cue is a hint, and a nav that hides its last tabs with no hint is the defect being fixed.
-  const [edges, setEdges] = useState({ left: false, right: items.length > 3 })
-  const measure = useCallback(() => {
-    const el = scroller.current
-    if (!el) return
-    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 })
-  }, [])
-  useEffect(() => {
-    const el = scroller.current
-    if (!el) return
-    // Bring the active tab into view (scrolling the strip only, never the page) — at 360 "Properties" was off-screen.
-    // Lane FQ3 (round QZ pass 2, measured on the running app): the strip still sat at 0 at 360 and 390. Assigning scrollLeft
-    // under `scroll-smooth` STARTS an animation (a capture, or a font swap that reflows the tabs, catches it at 0), and
-    // offsetLeft was measured against the padded container, not the strip. The tab is now centred from the rendered boxes,
-    // INSTANTLY, and again on the next frame and once the web fonts settle.
-    const center = () => {
-      const active = el.querySelector<HTMLElement>('[aria-current="page"]')
-      if (active && el.scrollWidth > el.clientWidth) {
-        const strip = el.getBoundingClientRect(), tab = active.getBoundingClientRect()
-        el.scrollTo({ left: Math.max(0, el.scrollLeft + (tab.left - strip.left) - (strip.width - tab.width) / 2), behavior: "instant" })
-      }
-      measure()
-    }
-    center()
-    const frame = requestAnimationFrame(center)
-    let live = true
-    document.fonts?.ready.then(() => { if (live) center() }).catch(() => {})
-    el.addEventListener("scroll", measure, { passive: true })
-    window.addEventListener("resize", measure)
-    return () => { live = false; cancelAnimationFrame(frame); el.removeEventListener("scroll", measure); window.removeEventListener("resize", measure) }
-  }, [measure, activeHref])
-  const nudge = (dir: 1 | -1) => scroller.current?.scrollBy({ left: dir * Math.round((scroller.current?.clientWidth ?? 240) * 0.7), behavior: "smooth" })
+  // Round QZ (lanes FE, FQ3, SB): the active tab is brought into view and a cut edge is cued — the one behaviour, in
+  // app/components/ui/tabs.tsx useActiveTabStrip. Until measured, more tabs are assumed to the right.
+  const { ref: scroller, edges, nudge } = useActiveTabStrip({ active: '[aria-current="page"]', activeKey: activeHref, moreAtStart: items.length > 3 })
 
   // Lane 90D (test:rendered-empty-states): an empty nav rendered a bare border
   // line. buildPortalNav never returns [] for a resolved view, so this only
@@ -145,18 +114,7 @@ export default function PortalNav({ items }: PortalNavProps) {
             )
           })}
         </div>
-        {edges.left && (
-          <button type="button" onClick={() => nudge(-1)} aria-label="Show earlier tabs" data-portal-nav-cue="left"
-            className="absolute inset-y-0 left-0 flex w-10 items-center justify-start bg-gradient-to-r from-background via-background/90 to-transparent pl-1 text-muted-foreground md:hidden">
-            <ChevronLeft className="h-5 w-5" aria-hidden="true" />
-          </button>
-        )}
-        {edges.right && (
-          <button type="button" onClick={() => nudge(1)} aria-label="Show more tabs" data-portal-nav-cue="right"
-            className="absolute inset-y-0 right-0 flex w-12 items-center justify-end bg-gradient-to-l from-background via-background/90 to-transparent pr-1 text-muted-foreground md:hidden">
-            <ChevronRight className="h-5 w-5" aria-hidden="true" />
-          </button>
-        )}
+        <TabStripCues edges={edges} nudge={nudge} attr="data-portal-nav-cue" />
       </div>
     </nav>
   )

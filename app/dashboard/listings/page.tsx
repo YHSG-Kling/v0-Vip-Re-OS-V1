@@ -17,6 +17,10 @@ import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 import { isInEscrow } from "@/lib/transactions/transaction-status"
 import { statusLabel } from "@/lib/kernel/status-override"
 import { resolveClosingDates } from "@/lib/transactions/closing-dates"
+// The ONE definition of who is on a deal (every side) — the rule the Transactions door scopes an agent's deals by — and the
+// ONE closing countdown (overdue included) every board prints (wave 159 round QZ, lane SC).
+import { agentsOnDeal } from "@/lib/transactions/role-guard"
+import { closingCountdown } from "@/lib/kernel/closing-war-room"
 // The ONE AI-off line (names who can turn it on) and the tenant-admin roster that decides whether this viewer asks their broker
 // or asks support (wave 159 round QZ, lane FR-C).
 import { aiOffNotice, AI_OFF_SUPPORT_HREF } from "@/lib/ai/ai-error"
@@ -98,11 +102,20 @@ type ListingDeal = { id: string; status: string; price: number | null; closingDa
  * contract price and closing day, counts under Pending/Contract, and leaves Active Listings, Total Volume and the days-on-
  * market average. The listing row itself is not rewritten here (a page render is not a lifecycle transition).
  */
-function dealsByListing(rows: Array<Record<string, any>>): Record<string, ListingDeal> {
+/*
+ * WAVE 159 · ROUND QZ · LANE SC — ONE SOURCE WITH TRANSACTIONS. This board is the viewer's OWN listings, and a deal drives a
+ * row only when the viewer is ON that deal (agentsOnDeal — agent_id, buyer_agent_id or seller_agent_id): the same rule the
+ * Transactions door (app/actions/transactions.ts getTransactions, `agents: ["agent_id", "buyer_agent_id", "seller_agent_id"]`)
+ * and the live row policy `agent_read_own_transactions` apply to an agent's deals. The read below used to take every deal on
+ * the listing that row security let through, so a colleague's deal on Jordan's listing read "Under Contract · $384,000 ·
+ * Open the deal" here while Jordan's Transactions screen — rightly — did not list it: two screens, one fact, two answers.
+ */
+function dealsByListing(rows: Array<Record<string, any>>, viewerAgentId: string): Record<string, ListingDeal> {
   const out: Record<string, ListingDeal> = {}
   for (const t of rows) {
     const status = String(t.status ?? "").toLowerCase()
     if (!t.listing_id || !isInEscrow(status) || out[t.listing_id]) continue
+    if (!agentsOnDeal(t).includes(viewerAgentId)) continue
     const c = resolveClosingDates(t)
     const day = c.anticipated?.date ?? c.contractual?.date ?? null
     const price = t.purchase_price == null ? null : Number(t.purchase_price)
@@ -227,13 +240,14 @@ export default async function ListingsPage() {
   const { data: dealRows, error: dealsError } = listingIds.length > 0
     ? await supabase
         .from("transactions")
-        .select("id, listing_id, status, purchase_price, estimated_close_date, close_date, actual_close_date, contract_closing_date, contract_closing_terms, contract_closing_source")
+        .select("id, listing_id, agent_id, buyer_agent_id, seller_agent_id, status, purchase_price, estimated_close_date, close_date, actual_close_date, contract_closing_date, contract_closing_terms, contract_closing_source")
         .in("listing_id", listingIds)
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
     : { data: [], error: null }
   const dealsUnavailable = !!dealsError
-  const dealByListing = dealsUnavailable ? {} : dealsByListing((dealRows ?? []) as Array<Record<string, any>>)
+  const dealByListing = dealsUnavailable ? {} : dealsByListing((dealRows ?? []) as Array<Record<string, any>>, agentId)
+  const today = new Date()
 
   // Calculate stats. A listing whose deal is in escrow is under contract whatever its own row still says.
   const activeListings = board.filter(l => l.status === "active" && !dealByListing[l.id])
@@ -498,13 +512,27 @@ export default async function ListingsPage() {
                                   <p className="text-xs text-muted-foreground">
                                     {deal.price != null ? "Contract price" : ""}
                                     {deal.price != null && listing.list_price != null ? ` · listed at $${listing.list_price.toLocaleString()}` : ""}
-                                    {deal.closingDay ? `${deal.price != null ? " · " : ""}closing ${formatDay(deal.closingDay)}${deal.closingExpected ? " (expected)" : ""}` : ""}
+                                    {deal.closingDay && !closingCountdown(deal.closingDay, today)?.overdue ? `${deal.price != null ? " · " : ""}closing ${formatDay(deal.closingDay)}${deal.closingExpected ? " (expected)" : ""}` : ""}
                                   </p>
+                                  {/* A closing day that has PASSED on a deal still in escrow is overdue, and says what to do — it read
+                                      "closing 12/23/2026 (expected)" on 12/24 as if it were still ahead (wave 159 round QZ, lane SC). */}
+                                  {deal.closingDay && closingCountdown(deal.closingDay, today)?.overdue && (
+                                    <p className="text-xs font-medium text-red-700" data-closing-overdue>
+                                      {`${deal.closingExpected ? "Expected close" : "Closing date"} ${formatDay(deal.closingDay)} has passed — update the date or close the deal`}
+                                    </p>
+                                  )}
                                 </>
                               ) : (
-                                <p className="text-lg font-bold text-foreground">
-                                  {listing.list_price != null ? `$${listing.list_price.toLocaleString()}` : "Price not set"}
-                                </p>
+                                <>
+                                  <p className="text-lg font-bold text-foreground">
+                                    {listing.list_price != null ? `$${listing.list_price.toLocaleString()}` : "Price not set"}
+                                  </p>
+                                  {/* Under contract by its own row, with no deal the viewer is on: said, so the gap to the
+                                      Transactions screen (which lists only the viewer's deals) is explained, not silent. */}
+                                  {listing.status === "pending" && !dealsUnavailable && (
+                                    <p className="text-xs text-muted-foreground" data-no-own-deal>No deal of yours on Transactions yet</p>
+                                  )}
+                                </>
                               )}
                               <div className="flex items-center sm:justify-end gap-3 mt-0.5 text-xs text-muted-foreground">
                                 {listing.showing_count != null && listing.showing_count > 0 && (

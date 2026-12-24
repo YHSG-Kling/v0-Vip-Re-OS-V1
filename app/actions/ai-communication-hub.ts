@@ -758,20 +758,39 @@ export async function prioritizeInbox(params: {
   const supabase = await createClient()
 
   try {
-    // Get unread/unresponded messages — scoped to caller's agent record
-    const { data: messages } = await supabase
+    // THE AWAITING-REPLY QUEUE (wave 159 round QZ, lane SF). This read was the 50 newest INBOUND messages — "inbound +
+    // recency approximates the unanswered queue" — so a thread the agent answered the same day still sat in "Messages
+    // awaiting your response" for weeks, one row per message. Now both directions of the caller's threads are read (light
+    // columns), the ONE rule (lib/intelligence/conversation-insights.ts threadsAwaitingReply — the same thread key and
+    // agent-side test as the average reply time) keeps the threads whose last word is the contact's, and only those rows
+    // are loaded in full and analyzed. Scoped to the caller's agent record, as before. A refused read is a failure, never
+    // an empty inbox (CLAUDE.md §3).
+    // Imported here, not at the top: line pointers into this file (app/actions/workflows.ts:438 → :54 sendMessage) stay true.
+    const { threadsAwaitingReply } = await import("@/lib/intelligence/conversation-insights")
+    const { data: thread, error: threadError } = await supabase
       .from("messages")
-      // messages has no `responded` column — inbound + recency approximates the
-      // unanswered queue.
+      .select("id, conversation_id, contact_id, direction, sender_type, created_at")
+      .eq("agent_id", effAgentId)
+      .order("created_at", { ascending: false })
+      .limit(500)
+    if (threadError) return { success: false, error: threadError.message, prioritizedMessages: [] }
+
+    const awaiting = threadsAwaitingReply(thread ?? []).slice(0, params.limit || 50)
+    if (awaiting.length === 0) {
+      return { success: true, prioritizedMessages: [], summary: { total: 0, critical: 0, highPriority: 0, requiresAction: 0, analyzed: 0 }, message: "Inbox clear!" }
+    }
+    const waitingSinceById = new Map(awaiting.map((a) => [a.latest.id, { waitingSince: a.waitingSince, unanswered: a.unanswered }]))
+    const { data: rows, error: rowsError } = await supabase
+      .from("messages")
       .select("*, contacts(*)")
       .eq("agent_id", effAgentId)
-      .eq("direction", "inbound")
-      .order("created_at", { ascending: false })
-      .limit(params.limit || 50)
-
-    if (!messages || messages.length === 0) {
-      return { success: true, prioritizedMessages: [], message: "Inbox clear!" }
-    }
+      .in("id", awaiting.map((a) => a.latest.id))
+    if (rowsError) return { success: false, error: rowsError.message, prioritizedMessages: [] }
+    const messages = (rows ?? []).map((m: any) => ({
+      ...m,
+      waiting_since: waitingSinceById.get(m.id)?.waitingSince ?? m.created_at,
+      unanswered_count: waitingSinceById.get(m.id)?.unanswered ?? 1,
+    }))
 
     // Analyze and prioritize each message
     const prioritized = await Promise.all(
@@ -783,11 +802,13 @@ export async function prioritizeInbox(params: {
         })
 
         // Union narrowing: check success before accessing analysis
+        // Not analyzed (the model is unavailable or refused): analysis null, and the screen says "Not analyzed" — the
+        // priority below only orders the list, it is never shown as an urgency nobody measured.
         if (!sentiment.success || !sentiment.analysis) {
           return {
             ...msg,
             analysis: null,
-            priority: 3, // default priority if analysis fails
+            priority: 3, // ordering only
           }
         }
 
@@ -799,8 +820,8 @@ export async function prioritizeInbox(params: {
       })
     )
 
-    // Sort by priority (1 = highest)
-    const sorted = prioritized.sort((a, b) => a.priority - b.priority)
+    // Sort by priority (1 = highest), then the longest wait first
+    const sorted = prioritized.sort((a, b) => a.priority - b.priority || String(a.waiting_since).localeCompare(String(b.waiting_since)))
 
     return {
       success: true,
@@ -810,6 +831,8 @@ export async function prioritizeInbox(params: {
         critical: sorted.filter(m => m.analysis?.urgency === "critical").length,
         highPriority: sorted.filter(m => m.priority <= 2).length,
         requiresAction: sorted.filter(m => m.analysis?.requiresImmediateAction).length,
+        // How many were read for tone at all: 0 means the urgency counts above were never measured.
+        analyzed: sorted.filter(m => m.analysis).length,
       },
     }
   } catch (error) {

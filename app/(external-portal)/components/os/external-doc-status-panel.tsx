@@ -221,11 +221,13 @@ export function ExternalDocStatusPanel({
     }
   }
 
+  // min-w-0: this card sits in a grid column beside ExternalActiveFilesPanel; a grid item's min-width is auto, so a nowrap
+  // file name set its width and the empty-state line ran off a 390 px screen (wave 159 round QZ, lane SF).
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="min-w-0 text-base flex items-center gap-2">
             <FileText className="h-4 w-4" />
             {getDocumentTitle()}
           </CardTitle>
@@ -262,18 +264,18 @@ export function ExternalDocStatusPanel({
                   className="p-3 bg-muted/50 rounded-lg cursor-pointer hover:bg-muted transition-colors"
                   onClick={() => setExpandedDoc(expandedDoc === doc.id ? null : doc.id)}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-1 min-w-0 basis-40">
                       {getStatusIcon(doc.status)}
                       <div className="min-w-0">
-                        <p className="text-sm font-medium truncate">
+                        <p className="text-sm font-medium break-words">
                           {doc.name}
                           {doc.required && <span className="text-red-600 ml-1">*</span>}
                         </p>
                         <p className="text-xs text-muted-foreground">{doc.type}</p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       {getStatusBadge(doc.status)}
                       {doc.status === "pending" && (onUpload || uploadHrefFor(doc)) && (
                         <Button

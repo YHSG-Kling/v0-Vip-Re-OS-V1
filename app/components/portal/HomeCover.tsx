@@ -34,6 +34,12 @@ export interface HomeCoverProps {
    * FLOW — the overlay `children` are drawn only over a photo. A photo that fails to load falls back to this row too.
    */
   compact?: { note?: ReactNode; aside?: ReactNode }
+  /**
+   * On the tall titled cover (no photo), a short line at its top — "Photos coming soon" on the PUBLIC listing cards (wave 159
+   * round QZ, lane SE: the tenant website, the agent page and a listing's "similar homes" drew a blank grey box where the photo
+   * belongs). Never drawn over a photo.
+   */
+  note?: ReactNode
 }
 
 /** The tenant's logo when it has one, else its initials — the mark on a cover and in the portal header. */
@@ -60,7 +66,7 @@ export function TenantMarkBadge({ brand, size = "sm" }: { brand: TenantMark; siz
   )
 }
 
-export function HomeCover({ photoUrl, title, subtitle, brand, className = "", children, compact }: HomeCoverProps) {
+export function HomeCover({ photoUrl, title, subtitle, brand, className = "", children, compact, note }: HomeCoverProps) {
   const [broken, setBroken] = useState(false)
   const src = typeof photoUrl === "string" && photoUrl.trim() && !photoUrl.startsWith("/placeholder") ? photoUrl : null
 
@@ -94,8 +100,13 @@ export function HomeCover({ photoUrl, title, subtitle, brand, className = "", ch
       style={{ backgroundColor: color, backgroundImage: "linear-gradient(135deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0) 55%, rgba(0,0,0,0.18) 100%)", color: ink }}
       data-home-cover="titled"
       role="img"
-      aria-label={brand ? `${title} — ${brand.name}` : title}
+      aria-label={[title, brand?.name, typeof note === "string" ? note : null].filter(Boolean).join(" — ")}
     >
+      {note ? (
+        <p className="absolute left-4 top-4 rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide ring-1 ring-current/40" data-home-cover-note="">
+          {note}
+        </p>
+      ) : null}
       <div className="absolute inset-x-0 bottom-0 space-y-1 p-4 pr-24">
         {brand ? (
           <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide opacity-90">

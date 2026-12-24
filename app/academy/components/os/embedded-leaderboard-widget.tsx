@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from "react"
 import { Card, CardContent } from "@/components/ui/card"
-import { Badge } from "@/components/ui/badge"
 import { Trophy, Loader2, ArrowRight } from "lucide-react"
 import Link from "next/link"
 import { getLeaderboardWidget } from "@/app/actions/gamification"
@@ -35,7 +34,9 @@ export function EmbeddedLeaderboardWidget({ agentId }: EmbeddedLeaderboardWidget
   // saying "Rankings load as activity is logged" over ~1,200 px of blank column. It is now a single row under the hero: the
   // viewer's place, the leader, and the link to the full board; with no ranking yet it says what a ranking counts.
   const name = (r: any) => `${r?.agents?.users?.first_name || ""} ${r?.agents?.users?.last_name || ""}`.trim() || "Agent"
-  const pts = (r: any) => Number(r?.agents?.gamification_points ?? r?.metric_value ?? 0)
+  // ONE UNIT IN THE ROW (lane SA): the row is this month's board, so the leader's points are the month's metric_value — the same
+  // unit as "#N this month · X pts" beside it — never the all-time gamification_points the tier is read from.
+  const pts = (r: any) => Number(r?.metric_value ?? 0)
   const rankings: any[] = widgetData?.rankings ?? []
   const leader = rankings[0]
   const mine = widgetData?.current_agent ?? null
@@ -62,11 +63,8 @@ export function EmbeddedLeaderboardWidget({ agentId }: EmbeddedLeaderboardWidget
                   Leader: {name(leader)} · {pts(leader).toLocaleString()} pts
                 </span>
               )}
-              {mine?.tier && (
-                <Badge variant="secondary" className="gap-1">
-                  {mine.tier}
-                </Badge>
-              )}
+              {/* No tier chip here: the tier is the all-time ladder, said once in the hero above (academy-command-strip.tsx); beside
+                  "#2 this month · 170 pts" an all-time "Unranked" read as a contradiction (the review, Academy). */}
             </>
           ) : (
             <span className="text-muted-foreground">No ranking yet this month — the board ranks the points agents earn this month.</span>

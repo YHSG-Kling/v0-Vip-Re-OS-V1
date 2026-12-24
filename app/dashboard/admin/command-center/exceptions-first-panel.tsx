@@ -104,6 +104,15 @@ const SEVERITY: Readonly<Record<ExceptionSeverity, { label: string; pill: string
   medium: { label: "This week", pill: "bg-info/10 text-info", solid: "bg-vip-blue text-white", edge: "border-l-info" },
 }
 
+/** The same urgency for an item this viewer may NOT decide (wave 159 round QZ, lane SA — the review, team lead at 1440: the hero
+ *  said "Not yours to decide" under "Next best action / Act today"). "Needs you now" and "Act today" tell the reader to act; on
+ *  an item someone else decides they state how urgent it is, never an instruction. Which items those are is the rail's answer
+ *  (nextActionVerdictFor → `verdict` for the hero, `notYours` for every row), not a second rule. */
+const SEVERITY_FOR_OTHERS: Readonly<Record<ExceptionSeverity, string>> = { critical: "Urgent", high: "High priority", medium: "This week" }
+
+/** What a row whose drafts this viewer may not decide asks of them, and where its door goes: following it, and who decides. */
+const FOLLOW_ONLY = { part: "Follow only — someone else decides", door: "See who decides", href: "#authority-inspector" } as const
+
 /** Per category: what it means for the client or the business (the fallback "why"), where the signal came from (the
  *  source line), and what the person is being asked for (consent / approval / review). */
 const CATEGORY_WORDS: Readonly<Record<ExceptionCategoryKey, { why: string; source: string; ask: string }>> = {
@@ -541,9 +550,11 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               <FocusRings />
               <div className="p-6 sm:p-8">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full border border-vip-champagne/60 px-3 py-1 text-caption font-semibold uppercase tracking-[0.14em] text-vip-champagne">Next best action</span>
+                  {/* The eyebrow and the urgency read the SAME verdict as the door below: an item the rail hands to someone else is
+                      not this viewer's next action, and its urgency is stated, not ordered. */}
+                  <span className="rounded-full border border-vip-champagne/60 px-3 py-1 text-caption font-semibold uppercase tracking-[0.14em] text-vip-champagne">{verdict && !verdict.mayDecide ? "Waiting on someone else" : "Next best action"}</span>
                   <span className="text-sm text-vip-porcelain/85">{EXCEPTION_CATEGORIES[top.category].label}</span>
-                  <span className={`rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[top.severity].solid}`}>{SEVERITY[top.severity].label}</span>
+                  <span className={`rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[top.severity].solid}`}>{verdict && !verdict.mayDecide ? SEVERITY_FOR_OTHERS[top.severity] : SEVERITY[top.severity].label}</span>
                 </div>
                 <h2 id="next-best-action" className="mt-5 max-w-2xl font-display text-feature font-normal tracking-[-0.01em]">{plainOr(top.title, EXCEPTION_CATEGORIES[top.category].label)}</h2>
                 <p className="mt-3 max-w-2xl text-body leading-relaxed text-vip-porcelain/85">{plainOr(top.why, CATEGORY_WORDS[top.category].why)}</p>
@@ -716,10 +727,11 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                         <p className="mt-0.5 text-caption text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
                       </td>
                       <td className="px-3 py-3.5"><span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x)}</span></td>
-                      <td className="px-3 py-3.5 text-foreground">{CATEGORY_WORDS[x.category].ask}</td>
-                      <td className="px-3 py-3.5"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span></td>
+                      {/* Your part and the door read the rail's verdict for THIS row (notYours) — the hero's verdict, row by row. */}
+                      <td className="px-3 py-3.5 text-foreground" data-row-verdict={others.has(x.key) ? "not-yours" : "yours"}>{others.has(x.key) ? FOLLOW_ONLY.part : CATEGORY_WORDS[x.category].ask}</td>
+                      <td className="px-3 py-3.5"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{others.has(x.key) ? SEVERITY_FOR_OTHERS[x.severity] : SEVERITY[x.severity].label}</span></td>
                       <td className="px-5 py-3.5 text-right">
-                        <a href={x.door.href} className={`inline-flex min-h-touch items-center whitespace-nowrap font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{plainOr(x.door.label, "Open")}<span className="sr-only">: {plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</span></a>
+                        <a href={others.has(x.key) ? FOLLOW_ONLY.href : x.door.href} className={`inline-flex min-h-touch items-center whitespace-nowrap font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{others.has(x.key) ? FOLLOW_ONLY.door : plainOr(x.door.label, "Open")}<span className="sr-only">: {plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</span></a>
                       </td>
                     </tr>
                   ))}
@@ -730,12 +742,13 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 {exceptions.map((x) => (
                   <li key={x.key} className={`space-y-2 border-l-[3px] px-5 py-4 ${SEVERITY[x.severity].edge}`}>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span>
+                      <span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{others.has(x.key) ? SEVERITY_FOR_OTHERS[x.severity] : SEVERITY[x.severity].label}</span>
                       <span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x)}</span>
                     </div>
                     <p className="font-medium text-foreground">{plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</p>
                     <p className="text-caption text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
-                    <a href={x.door.href} className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{CATEGORY_WORDS[x.category].ask}</a>
+                    {others.has(x.key) && <p className="text-caption text-foreground" data-row-verdict="not-yours">{FOLLOW_ONLY.part}</p>}
+                    <a href={others.has(x.key) ? FOLLOW_ONLY.href : x.door.href} className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{others.has(x.key) ? FOLLOW_ONLY.door : CATEGORY_WORDS[x.category].ask}</a>
                   </li>
                 ))}
               </ol>

@@ -81,7 +81,7 @@ export function ScopedExpenseEntry({ teams, canLogAgentScope, offices }: {
           Log Operating Expense
         </CardTitle>
         <CardDescription>
-          Company expenses feed the monthly P&amp;L expense lines above; with more than one office, each is recorded to its office and all offices roll up to the company total. Team expenses stay on the team&apos;s own book and agent expenses on the agent&apos;s — neither rolls up.
+          Company expenses feed your monthly P&amp;L once a deal closes; with more than one office, each is recorded to its office and all offices roll up to the company total. Team expenses stay on the team&apos;s own book and agent expenses on the agent&apos;s — neither rolls up.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

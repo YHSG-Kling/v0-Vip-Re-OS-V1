@@ -9,7 +9,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
-import { loadTimeToValue, composeTimeToValueLine, type TimeToValueRead } from "@/lib/intelligence/time-to-value-radar"
+import { loadTimeToValue, composeTimeToValueLine, countDraftsWaiting, type TimeToValueRead } from "@/lib/intelligence/time-to-value-radar"
 
 export async function getMyTimeToValue(): Promise<
   { success: true; read: TimeToValueRead; line: string } | { success: false; error: string }
@@ -21,6 +21,9 @@ export async function getMyTimeToValue(): Promise<
   if (!(profile as any)?.brokerage_id) return { success: false, error: "No brokerage on user" }
 
   const agentsId = await resolveAgentId(supabase, user.id).catch(() => null)
-  const read = await loadTimeToValue(createServiceClient(), (profile as any).brokerage_id, user.id, agentsId)
-  return { success: true, read, line: composeTimeToValueLine(read) }
+  const svc = createServiceClient()
+  const read = await loadTimeToValue(svc, (profile as any).brokerage_id, user.id, agentsId)
+  // The zero-hours line names waiting drafts only when there are some (countDraftsWaiting; null = not read, never "none").
+  const draftsWaiting = read.hoursSaved <= 0 ? await countDraftsWaiting(svc, (profile as any).brokerage_id, user.id) : null
+  return { success: true, read, line: composeTimeToValueLine(read, { draftsWaiting }) }
 }

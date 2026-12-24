@@ -12,6 +12,7 @@ import { useState, useTransition } from "react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { runTeamCommand } from "@/app/actions/command-center"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
 // Every example is GENERIC (wave 159 round QZ, fix lane FQ1): the chips named "the Hendersons", "44 Birch" and "12 Oak Street"
 // on every tenant — an empty brokerage included — so they read as records this brokerage holds. A chip is a shape of question,
@@ -33,8 +34,12 @@ export function CommandBar() {
     if (!q || pending) return
     setResult(null)
     start(async () => {
-      const r = await runTeamCommand(q)
-      setResult(r)
+      try {
+        const r = await runTeamCommand(q)
+        setResult(r)
+      } catch {
+        setResult({ ok: false, spoken: SERVER_UNREACHABLE_LINE })
+      }
     })
   }
 

@@ -17,6 +17,7 @@ import { ShieldCheck, Loader2, Undo2 } from "lucide-react"
 import { MANAGERS, type ManagerKey } from "@/lib/kernel/manager-registry"
 import { revokeAutonomyGrantAction, type EarnedGrant } from "@/app/actions/document-kernel-review"
 import { plainLabel } from "@/app/components/layout/plain-label"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
 // WAVE 159 (159K1): the part after the colon is a stored key (a platform, a deadline type) — said in words via the shell's one
 // display vocabulary (plainLabel), never with its underscores swapped for spaces.
@@ -33,14 +34,18 @@ function describeShape(shape: string): string {
 export function EarnedAutonomyPanel({ grants: initial }: { grants: EarnedGrant[] }) {
   const [grants, setGrants] = useState<EarnedGrant[]>(initial)
   const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const [, startTransition] = useTransition()
 
   const revoke = (shape: string) => {
     setBusy(shape)
+    setError(null)
     startTransition(async () => {
       try {
         const r = await revokeAutonomyGrantAction({ shape })
         if (r.ok) setGrants((prev) => prev.filter((g) => g.shape !== shape))
+      } catch {
+        setError(SERVER_UNREACHABLE_LINE)
       } finally {
         setBusy(null)
       }
@@ -108,6 +113,7 @@ export function EarnedAutonomyPanel({ grants: initial }: { grants: EarnedGrant[]
             })}
           </ul>
         )}
+        {error && <p role="status" className="mt-2 text-sm text-destructive">{error}</p>}
       </CardContent>
     </Card>
   )

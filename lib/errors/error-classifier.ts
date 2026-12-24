@@ -272,3 +272,9 @@ export function reportBoundaryError(boundary: string, error: Error & { digest?: 
   }
   return true
 }
+
+/** THE ONE SENTENCE FOR A CALL THAT NEVER REACHED THE SERVER (wave 159 round QZ, lane SA). A server action called inside a
+ *  transition rejects ("Failed to fetch") when the connection drops; uncaught, React throws that rejection to the error boundary
+ *  and the whole page becomes "Something went wrong" over one card's button. A Command Center transition catches it and says
+ *  this in its own card instead: nothing was changed, the rest of the page stays usable, and the person can try again. */
+export const SERVER_UNREACHABLE_LINE = "That could not reach the server — nothing was changed. Try again."

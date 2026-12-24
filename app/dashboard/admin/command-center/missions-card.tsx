@@ -23,6 +23,7 @@ import type { MissionVerdictLine } from "@/lib/kernel/mission-controller"
 import type { DelegationRow } from "@/lib/kernel/manager-delegation"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
 import { plainLabel, PRIORITY_LABEL } from "@/app/components/layout/plain-label"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
 // WAVE 159 (159K1, COPY-AUDIT): what kind of answer an objective came back as (lib/kernel/broker-objectives.ts parse kinds), in words.
 const OBJECTIVE_KIND_LABEL: Record<string, string> = { investigation: "Investigation", directive: "Proposal for your approval", delegation: "Delegated to the managers" }
@@ -163,10 +164,14 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
   const decideDelegation = (delegationId: string, decision: DelegationDecision) => {
     setNote(null)
     startTransition(async () => {
-      const reason = window.prompt(decision === "dissent" ? "What is the objection?" : `Why ${decision} this delegation?`) ?? ""
-      const r = await decideDelegationAction({ delegationId, decision, reason })
-      setNote(r.ok ? `Delegation is now ${r.data.status.toLowerCase()}.` : r.error)
-      if (r.ok) router.refresh()
+      try {
+        const reason = window.prompt(decision === "dissent" ? "What is the objection?" : `Why ${decision} this delegation?`) ?? ""
+        const r = await decideDelegationAction({ delegationId, decision, reason })
+        setNote(r.ok ? `Delegation is now ${r.data.status.toLowerCase()}.` : r.error)
+        if (r.ok) router.refresh()
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   const line = (m: MissionRow) => <MissionLine key={m.id} m={m} label={label} pending={pending} onDecide={decide} onBlock={block} onControl={control} verdict={verdicts[m.id]} delegations={delegations[m.id] ?? []} onDelegation={decideDelegation} />
@@ -174,33 +179,45 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
   const decide = (missionId: string, decision: "approve" | "cancel") => {
     setNote(null)
     startTransition(async () => {
-      const reason = window.prompt(decision === "approve" ? "Why approve / resume this mission?" : "Why reject this mission?") ?? ""
-      const r = await decideMissionAction({ missionId, decision, reason })
-      const cascade = r.ok ? r.data.cascade : undefined
-      const cascadeNote = cascade && (cascade.approved.length || cascade.refused.length)
-        ? ` ${cascade.approved.length} child mission(s) approved with it${cascade.refused.length ? `; ${cascade.refused.length} refused by their own gate — ${cascade.refused.map((c) => `${c.owner}: ${c.reason}`).join("; ")}` : ""}.`
-        : ""
-      setNote(r.ok ? `Mission is now ${stateWords(r.data.state)}.${cascadeNote}` : r.error)
-      if (r.ok) router.refresh()
+      try {
+        const reason = window.prompt(decision === "approve" ? "Why approve / resume this mission?" : "Why reject this mission?") ?? ""
+        const r = await decideMissionAction({ missionId, decision, reason })
+        const cascade = r.ok ? r.data.cascade : undefined
+        const cascadeNote = cascade && (cascade.approved.length || cascade.refused.length)
+          ? ` ${cascade.approved.length} child mission(s) approved with it${cascade.refused.length ? `; ${cascade.refused.length} refused by their own gate — ${cascade.refused.map((c) => `${c.owner}: ${c.reason}`).join("; ")}` : ""}.`
+          : ""
+        setNote(r.ok ? `Mission is now ${stateWords(r.data.state)}.${cascadeNote}` : r.error)
+        if (r.ok) router.refresh()
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   const block = (missionId: string, clear: boolean) => {
     setNote(null)
     startTransition(async () => {
-      const key = clear ? (active.find((m) => m.id === missionId)?.blockers ?? []).find((b) => !b.cleared_at)?.key ?? "" : (window.prompt("Blocker key (e.g. lender_docs)") ?? "").trim()
-      if (!key) { setNote("A blocker needs a key."); return }
-      const reason = window.prompt(clear ? "Why is it unblocked?" : "What is it blocked on?") ?? ""
-      const r = await blockMissionAction({ missionId, key, reason, clear })
-      setNote(r.ok ? (clear ? "Blocker cleared." : "Mission blocked — its owner manager is told.") : r.error)
-      if (r.ok) router.refresh()
+      try {
+        const key = clear ? (active.find((m) => m.id === missionId)?.blockers ?? []).find((b) => !b.cleared_at)?.key ?? "" : (window.prompt("Blocker key (e.g. lender_docs)") ?? "").trim()
+        if (!key) { setNote("A blocker needs a key."); return }
+        const reason = window.prompt(clear ? "Why is it unblocked?" : "What is it blocked on?") ?? ""
+        const r = await blockMissionAction({ missionId, key, reason, clear })
+        setNote(r.ok ? (clear ? "Blocker cleared." : "Mission blocked — its owner manager is told.") : r.error)
+        if (r.ok) router.refresh()
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   const control = (missionId: string) => {
     setNote(null)
     startTransition(async () => {
-      const r = await controlMissionAction({ missionId })
-      setNote(r.ok ? `Controller: ${r.data.line}${r.data.moved ? ` — moved to ${stateWords(r.data.state)}.` : ""}` : r.error)
-      if (r.ok) router.refresh()
+      try {
+        const r = await controlMissionAction({ missionId })
+        setNote(r.ok ? `Controller: ${r.data.line}${r.data.moved ? ` — moved to ${stateWords(r.data.state)}.` : ""}` : r.error)
+        if (r.ok) router.refresh()
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   // WAVE 108E — the broker's plain-words objective (investigation / proposal / delegation).
@@ -209,18 +226,26 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
   const submitObjective = () => {
     setNote(null); setAnswer(null)
     startTransition(async () => {
-      const r = await submitBrokerObjectiveAction({ text: ask })
-      if (!r.ok) { setNote(r.error); return }
-      setAnswer({ headline: r.data.headline, lines: r.data.lines, kind: r.data.kind, state: r.data.state })
-      setAsk(""); router.refresh()
+      try {
+        const r = await submitBrokerObjectiveAction({ text: ask })
+        if (!r.ok) { setNote(r.error); return }
+        setAnswer({ headline: r.data.headline, lines: r.data.lines, kind: r.data.kind, state: r.data.state })
+        setAsk(""); router.refresh()
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   const create = () => {
     setNote(null)
     startTransition(async () => {
-      const r = await createMissionAction({ objective, ownerManager: owner as ManagerKey, missionType: type as MissionType })
-      setNote(r.ok ? `Mission proposed: "${r.data.objective}" (${label(r.data.owner_manager)} owns it).` : r.error)
-      if (r.ok) { setObjective(""); router.refresh() }
+      try {
+        const r = await createMissionAction({ objective, ownerManager: owner as ManagerKey, missionType: type as MissionType })
+        setNote(r.ok ? `Mission proposed: "${r.data.objective}" (${label(r.data.owner_manager)} owns it).` : r.error)
+        if (r.ok) { setObjective(""); router.refresh() }
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
 

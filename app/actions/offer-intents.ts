@@ -36,6 +36,8 @@ import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { isValidUUID } from "@/lib/validations"
 
 export interface OfferIntentRow {
+  /** The brokerage listing\'s list price; null for a home that is not a brokerage listing, or a price that could not be read. */
+  list_price?: number | null
   id: string
   contact_id: string
   contact_name: string
@@ -81,6 +83,15 @@ async function rosterReachOverAgent(svc: ReturnType<typeof createServiceClient>,
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
   const reach = await assertOverseesAgentWork(svc, { userId: scope.userId, brokerageId: scope.brokerageId, userType: scope.userType }, { agentId }, "buyer")
   return reach.ok ? { ok: true } : { ok: false, error: reach.error }
+}
+
+/** The list price of each brokerage listing a request names, tenant-pinned. A refused read is null ("unavailable"), logged. */
+async function listPricesFor(svc: ReturnType<typeof createServiceClient>, brokerageId: string, rows: Array<{ listing_id?: string | null }>): Promise<Map<string, number>> {
+  const ids = [...new Set(rows.map((r) => r.listing_id).filter(Boolean))] as string[]
+  if (!ids.length) return new Map()
+  const { data, error } = await svc.from("listings").select("id, list_price").eq("brokerage_id", brokerageId).in("id", ids)
+  if (error) { console.error("[offer-intents] list price read refused:", error.message); return new Map() }
+  return new Map(((data ?? []) as any[]).filter((l) => l.list_price !== null && l.list_price !== undefined).map((l) => [l.id as string, Number(l.list_price)]))
 }
 
 /**
@@ -135,9 +146,11 @@ export async function listPendingOfferIntentsForAgent(): Promise<
     ((contactsError ? [] : (contacts ?? [])) as any[]).map((c) => [c.id, [c.first_name, c.last_name].filter(Boolean).join(" ") || "Buyer"]),
   )
 
+  const prices = await listPricesFor(svc, scope.brokerageId, rows)
   return {
     success: true,
     intents: rows.map((r) => ({
+      list_price: prices.get(r.listing_id) ?? null,
       id: r.id,
       contact_id: r.contact_id,
       contact_name: nameById.get(r.contact_id) ?? missingName,
@@ -188,10 +201,11 @@ export async function listOfferIntentsForContact(
     return { success: false, error: "Could not load offer requests" }
   }
   const name = [contact.first_name, contact.last_name].filter(Boolean).join(" ") || "Buyer"
+  const prices = await listPricesFor(svc, scope.brokerageId, (data ?? []) as any[])
   return {
     success: true,
     intents: ((data ?? []) as any[]).map((r) => ({
-      id: r.id, contact_id: r.contact_id, contact_name: name,
+      id: r.id, contact_id: r.contact_id, contact_name: name, list_price: prices.get(r.listing_id) ?? null,
       listing_id: r.listing_id ?? null, property_address: r.property_address ?? null,
       status: r.status, source: r.source, offer_id: r.offer_id ?? null,
       created_at: r.created_at, acknowledged_at: r.acknowledged_at ?? null,

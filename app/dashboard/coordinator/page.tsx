@@ -183,8 +183,17 @@ export default async function CoordinatorDashboard({
     // blank); the deals are called "Deals" everywhere (copy, sidebar, tab); and the admin's path names the screen that holds
     // the fix — User Management's "Set up coordinator profile" button.
     const assigned = viewerIsCoordinator ? await readAssignedDeals({ userId: user.id, brokerageId: ctx.brokerageId, userType: ctx.userType }) : null
+    // WAVE 159 · ROUND QZ · LANE SC — ONE CARD, ONE STORY. Deals reach a coordinator through their coordinator PROFILE
+    // (resolveAssignedWork → transaction_coordinators rows; transactions.coordinator_id FKs that table), so with no profile the
+    // assigned list is empty by construction. The card used to promise "Until then, Deals lists the deals assigned to you" and
+    // offer "Open your deals" beside a second card saying deals appear only once the profile exists — the screen contradicted
+    // itself and the button led to a list that had to be empty. The "meanwhile" line and the Deals link are now offered only
+    // when deals ARE assigned (they are listed in this card); otherwise the card says plainly that none can be yet. One centered
+    // card holds it all (the two unequal cards left ~450px blank at 1440).
+    const assignedDeals = assigned && assigned.ok ? assigned.deals : []
+    const offerDeals = !viewerIsCoordinator || assignedDeals.length > 0
     return (
-      <div className={`mx-auto p-4 sm:p-6 ${assigned ? "max-w-5xl grid gap-6 lg:grid-cols-2 lg:items-start" : "max-w-2xl"}`}>
+      <div className="mx-auto max-w-2xl p-4 sm:p-6">
         <Card className="border-amber-200">
           <CardHeader>
             <div className="flex items-start gap-3">
@@ -212,8 +221,35 @@ export default async function CoordinatorDashboard({
           <CardContent className="space-y-4">
             {viewerIsCoordinator && (
               <p className="text-sm text-foreground">
-                {`${who} can set it up on the User Management page, with the "Set up coordinator profile" button beside your name. Until then, Deals lists the deals assigned to you.`}
+                {`${who} can set it up on the User Management page, with the "Set up coordinator profile" button beside your name.`}
               </p>
+            )}
+            {assigned && (
+              <div data-testid="assigned-deals" className="space-y-2 border-t pt-4">
+                <h2 className="text-sm font-semibold leading-tight">Deals assigned to you</h2>
+                {!assigned.ok ? (
+                  <p className="text-sm text-red-800" role="alert">
+                    We couldn&apos;t read the deals assigned to you, so none are shown.{" "}
+                    <Link href="/dashboard/coordinator" className="underline underline-offset-2">Try again</Link>
+                  </p>
+                ) : assigned.deals.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    There are no deals assigned to you yet. Deals are assigned to a coordinator profile, so they appear here —
+                    with their address, stage and closing date — once yours is set up.
+                  </p>
+                ) : (
+                  <ul className="divide-y" aria-label="Deals assigned to you">
+                    {assigned.deals.map((d) => (
+                      <li key={d.id} className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                        <Link href={`/dashboard/transactions/${d.id}`} className="min-w-0 font-medium break-words hover:underline">{d.address}</Link>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {`${statusWords(d.status)} · ${d.closeDate ? `closes ${closeDay(d.closeDate)}` : "no closing date yet"}`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
               {/* Lane 90A: the roster, not a literal — a broker owner / admin / team lead may set up a TC too */}
@@ -224,44 +260,14 @@ export default async function CoordinatorDashboard({
               ) : viewerIsCoordinator ? (
                 <AskAdminSetupButton />
               ) : null}
-              <Button variant={viewerIsAdmin || viewerIsCoordinator ? "outline" : "default"} asChild>
-                <Link href="/dashboard/transactions">{viewerIsAdmin ? "Open active deals" : "Open your deals"}</Link>
-              </Button>
+              {offerDeals && (
+                <Button variant={viewerIsAdmin || viewerIsCoordinator ? "outline" : "default"} asChild>
+                  <Link href="/dashboard/transactions">{viewerIsAdmin ? "Open active deals" : "Open your deals"}</Link>
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>
-        {assigned && (
-          <Card data-testid="assigned-deals">
-            <CardHeader>
-              <h2 className="text-base font-semibold leading-tight">Deals assigned to you</h2>
-              <CardDescription>The deals you coordinate — address, stage and closing date.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              {!assigned.ok ? (
-                <p className="text-sm text-red-800" role="alert">
-                  We couldn&apos;t read the deals assigned to you, so none are shown.{" "}
-                  <Link href="/dashboard/coordinator" className="underline underline-offset-2">Try again</Link>
-                </p>
-              ) : assigned.deals.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No deals are assigned to you yet. Deals are assigned to a coordinator profile, so they appear here once yours is
-                  set up — use &ldquo;Ask an admin to set me up&rdquo; to request it.
-                </p>
-              ) : (
-                <ul className="divide-y" aria-label="Deals assigned to you">
-                  {assigned.deals.map((d) => (
-                    <li key={d.id} className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                      <Link href={`/dashboard/transactions/${d.id}`} className="min-w-0 font-medium break-words hover:underline">{d.address}</Link>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {`${statusWords(d.status)} · ${d.closeDate ? `closes ${closeDay(d.closeDate)}` : "no closing date yet"}`}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-        )}
       </div>
     )
   }

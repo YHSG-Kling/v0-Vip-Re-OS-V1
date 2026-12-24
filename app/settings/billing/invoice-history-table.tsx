@@ -80,8 +80,9 @@ export function InvoiceHistoryTable({ invoices, emptyWords }: InvoiceHistoryTabl
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
-          <div>
+        {/* Wraps, and the year filter never shrinks: at 360–390 px it was squeezed to "All yea" (wave 159 round QZ, lane SD). */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
             <CardTitle className="flex items-center gap-2">
               <FileText className="h-5 w-5" />
               Invoice History
@@ -89,7 +90,7 @@ export function InvoiceHistoryTable({ invoices, emptyWords }: InvoiceHistoryTabl
             <CardDescription>View and download past invoices</CardDescription>
           </div>
           <Select value={selectedYear} onValueChange={setSelectedYear}>
-            <SelectTrigger className="w-[120px]">
+            <SelectTrigger className="w-[140px] shrink-0" aria-label="Filter invoices by year">
               <SelectValue placeholder="Filter year" />
             </SelectTrigger>
             <SelectContent>

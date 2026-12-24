@@ -7,12 +7,13 @@ import { Badge } from "@/components/ui/badge"
 import { AlertTriangle, Clock, CheckCircle, DollarSign, ArrowRight, ExternalLink } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
 import Link from "next/link"
+import { lenderApplicationStage } from "@/app/lender/components/os/lender-pipeline-panel"
 
 interface LenderCommandStripProps {
   lenderId: string
 }
 
-interface PriorityAction {
+export interface PriorityAction {
   id: string
   type: "urgent" | "warning" | "info"
   title: string
@@ -34,7 +35,69 @@ interface PriorityAction {
 // borrower identity comes through the FK COLUMN embed so neither
 // `contacts.id`/`contacts.contact_id` nor any agents/users id is ever picked
 // by hand (§3). lender_applications↔contacts has ONE FK — not the PGRST201 shape.
-const STRIP_STATUSES = ["pending", "docs_needed", "approved", "processing", "underwriting"] as const
+//
+// The read covers the two stages the strip speaks for — needs review and in progress (lender-pipeline-panel.tsx
+// lenderApplicationStage) — over the live vocabulary, and the counts come from that SAME function, so the strip and the
+// pipeline panel print one number for one stage (wave 159 round QZ, lane SF: "Pending Applications 1" stood beside
+// "2 Pending").
+const STRIP_STATUSES = ["pending", "active", "docs_needed", "pre_approval", "processing", "underwriting"] as const
+
+export interface StripApplication {
+  id: string
+  status: string
+  applicationUrl: string | null
+  borrower: string | null
+}
+
+/** PURE — the strip's actions from the lender's application rows, every count through lenderApplicationStage. */
+export function lenderStripActions(rows: readonly StripApplication[]): PriorityAction[] {
+  const priorityActions: PriorityAction[] = []
+  const needsReview = rows.filter((r) => lenderApplicationStage(r.status) === "needs_review")
+  const inProgress = rows.filter((r) => lenderApplicationStage(r.status) === "in_progress")
+  const docsNeeded = inProgress.filter((r) => r.status === "docs_needed")
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+  if (needsReview.length > 0) {
+    priorityActions.push({
+      id: "needs-review",
+      type: "urgent",
+      title: "Needs your review",
+      description: `${plural(needsReview.length, "application has", "applications have")} not been reviewed yet`,
+      cta: "Review now",
+      href: "/lender/approvals?filter=pending",
+      count: needsReview.length,
+      who: namesOf(needsReview),
+      applicationUrl: needsReview.length === 1 ? needsReview[0].applicationUrl : null,
+    })
+  }
+  if (docsNeeded.length > 0) {
+    priorityActions.push({
+      id: "docs-needed",
+      type: "warning",
+      title: "Documents needed",
+      description: `${plural(docsNeeded.length, "application is", "applications are")} waiting on documents`,
+      cta: "View documents",
+      href: "/lender/documents?filter=needed",
+      count: docsNeeded.length,
+      who: namesOf(docsNeeded),
+      applicationUrl: docsNeeded.length === 1 ? docsNeeded[0].applicationUrl : null,
+    })
+  }
+  if (inProgress.length > 0) {
+    priorityActions.push({
+      id: "in-progress",
+      type: "info",
+      title: "In progress",
+      description: `${plural(inProgress.length, "loan is", "loans are")} being worked`,
+      cta: "View pipeline",
+      href: "/lender/pipeline",
+      count: inProgress.length,
+      who: namesOf(inProgress),
+      applicationUrl: inProgress.length === 1 ? inProgress[0].applicationUrl : null,
+    })
+  }
+  return priorityActions
+}
 
 /** "Dana Reed", or "Dana Reed +2 more", or null when no row names a borrower. */
 function namesOf(rows: Array<{ borrower: string | null }>): string | null {
@@ -84,54 +147,7 @@ export function LenderCommandStrip({ lenderId }: LenderCommandStripProps) {
         }
       })
 
-      const pendingApps = rows.filter((r) => r.status === "pending")
-      const docsNeeded = rows.filter((r) => r.status === "docs_needed")
-      const activeLoans = rows.filter((r) => ["approved", "processing", "underwriting"].includes(r.status))
-
-      // Check for pending loan applications
-      if (pendingApps.length > 0) {
-        priorityActions.push({
-          id: "pending-apps",
-          type: "urgent",
-          title: "Pending Applications",
-          description: `${pendingApps.length} application${pendingApps.length === 1 ? "" : "s"} need${pendingApps.length === 1 ? "s" : ""} review`,
-          cta: "Review Now",
-          href: "/lender/approvals?filter=pending",
-          count: pendingApps.length,
-          who: namesOf(pendingApps),
-          applicationUrl: pendingApps.length === 1 ? pendingApps[0].applicationUrl : null,
-        })
-      }
-
-      // Check for applications needing documents
-      if (docsNeeded.length > 0) {
-        priorityActions.push({
-          id: "docs-needed",
-          type: "warning",
-          title: "Documents Needed",
-          description: `${docsNeeded.length} application${docsNeeded.length === 1 ? "" : "s"} awaiting documents`,
-          cta: "View",
-          href: "/lender/documents?filter=needed",
-          count: docsNeeded.length,
-          who: namesOf(docsNeeded),
-          applicationUrl: docsNeeded.length === 1 ? docsNeeded[0].applicationUrl : null,
-        })
-      }
-
-      // Check for active loans
-      if (activeLoans.length > 0) {
-        priorityActions.push({
-          id: "active-loans",
-          type: "info",
-          title: "Active Pipeline",
-          description: `${activeLoans.length} loan${activeLoans.length === 1 ? "" : "s"} in progress`,
-          cta: "View Pipeline",
-          href: "/lender/pipeline",
-          count: activeLoans.length,
-          who: namesOf(activeLoans),
-          applicationUrl: activeLoans.length === 1 ? activeLoans[0].applicationUrl : null,
-        })
-      }
+      priorityActions.push(...lenderStripActions(rows))
 
       setActions(priorityActions)
       setLoading(false)
@@ -181,20 +197,31 @@ export function LenderCommandStrip({ lenderId }: LenderCommandStripProps) {
     )
   }
 
+  return <LenderCommandStripView actions={actions} />
+}
+
+/**
+ * The strip's populated state, PURE (a guard renders it). "Open application" was a <Button> nested inside an <a> — an
+ * interactive element inside another, which the capture marked as a dead control; it is now ONE anchor drawn as a button
+ * (Button asChild), and so is the primary action's link. The other actions are named with their counts instead of "+1 more".
+ */
+export function LenderCommandStripView({ actions }: { actions: readonly PriorityAction[] }) {
+  if (actions.length === 0) return null
   const primaryAction = actions[0]
+  const others = actions.slice(1)
 
   return (
     <Card className={`border-${primaryAction.type === "urgent" ? "destructive" : primaryAction.type === "warning" ? "yellow-500" : "primary"}/20 bg-gradient-to-r from-${primaryAction.type === "urgent" ? "destructive" : primaryAction.type === "warning" ? "yellow-500" : "primary"}/5 to-transparent`}>
       <CardContent className="p-4">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-4">
+          <div className="flex min-w-0 items-center gap-4">
             {primaryAction.type === "urgent" && <AlertTriangle className="h-6 w-6 text-destructive" />}
             {primaryAction.type === "warning" && <Clock className="h-6 w-6 text-yellow-700" />}
             {primaryAction.type === "info" && <DollarSign className="h-6 w-6 text-primary" />}
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-semibold">{primaryAction.title}</h3>
-                {primaryAction.count && (
+                {!!primaryAction.count && (
                   <Badge variant={primaryAction.type === "urgent" ? "destructive" : "secondary"}>
                     {primaryAction.count}
                   </Badge>
@@ -208,24 +235,26 @@ export function LenderCommandStrip({ lenderId }: LenderCommandStripProps) {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {primaryAction.applicationUrl && (
-              <a href={primaryAction.applicationUrl} target="_blank" rel="noopener noreferrer">
-                <Button variant="outline" size="sm">
+              <Button asChild variant="outline" size="sm">
+                <a href={primaryAction.applicationUrl} target="_blank" rel="noopener noreferrer" data-control="open-application">
                   Open application
-                  <ExternalLink className="ml-2 h-3.5 w-3.5" />
-                </Button>
-              </a>
-            )}
-            <Link href={primaryAction.href}>
-              <Button variant={primaryAction.type === "urgent" ? "destructive" : "default"} size="sm">
-                {primaryAction.cta}
-                <ArrowRight className="ml-2 h-4 w-4" />
+                  <ExternalLink className="ml-2 h-3.5 w-3.5" aria-hidden="true" />
+                </a>
               </Button>
-            </Link>
-            {actions.length > 1 && (
-              <Badge variant="outline" className="text-xs">
-                +{actions.length - 1} more
-              </Badge>
             )}
+            <Button asChild variant={primaryAction.type === "urgent" ? "destructive" : "default"} size="sm">
+              <Link href={primaryAction.href}>
+                {primaryAction.cta}
+                <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
+              </Link>
+            </Button>
+            {others.map((a) => (
+              <Button key={a.id} asChild variant="ghost" size="sm">
+                <Link href={a.href}>
+                  {a.title}: {a.count}
+                </Link>
+              </Button>
+            ))}
           </div>
         </div>
       </CardContent>

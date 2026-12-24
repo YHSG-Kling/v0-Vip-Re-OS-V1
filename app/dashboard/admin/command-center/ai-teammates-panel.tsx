@@ -31,6 +31,7 @@ import {
   setAiTeammateStatusAction,
   type AiTeammateView,
 } from "@/app/actions/ai-teammates"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
 interface FormState {
   id: string | null // null = creating
@@ -101,15 +102,19 @@ export function AiTeammatesPanel({
       autonomy: form.autonomy,
     }
     startSaving(async () => {
-      const r = form.id
-        ? await updateAiTeammateAction({ id: form.id, ...input })
-        : await createAiTeammateAction(input)
-      if (!r.ok) { setError(r.error); return }
-      setTeammates((prev) => form.id
-        ? prev.map((t) => (t.id === form.id ? r.teammate : t))
-        : [...prev, r.teammate])
-      if (r.autonomyNote) setNote(r.autonomyNote)
-      setForm(null)
+      try {
+        const r = form.id
+          ? await updateAiTeammateAction({ id: form.id, ...input })
+          : await createAiTeammateAction(input)
+        if (!r.ok) { setError(r.error); return }
+        setTeammates((prev) => form.id
+          ? prev.map((t) => (t.id === form.id ? r.teammate : t))
+          : [...prev, r.teammate])
+        if (r.autonomyNote) setNote(r.autonomyNote)
+        setForm(null)
+      } catch {
+        setError(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
 
@@ -122,6 +127,8 @@ export function AiTeammatesPanel({
         setTeammates((prev) => status === "retired"
           ? prev.filter((x) => x.id !== t.id)
           : prev.map((x) => (x.id === t.id ? r.teammate : x)))
+      } catch {
+        setError(SERVER_UNREACHABLE_LINE)
       } finally {
         setBusyId(null)
       }

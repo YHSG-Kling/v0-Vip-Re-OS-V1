@@ -421,12 +421,12 @@ async function main() {
   })
 
   section("D · the studio — the catalog's words, its flow, its cards, the Create panel, the calculator")
-  await t("D1 NEGATIVE · a piece that rides NO channel and carries only a production record is \"Not sent, status not recorded\" (a draft), never \"Outcome unknown\" beside \"Channels: none yet\"; a piece with a channel, a send receipt or no channel record stays unknown", () => {
+  await t("D1 NEGATIVE · a piece that rides NO channel and carries only a production record is \"Draft, status not recorded\" (a draft), never \"Outcome unknown\" beside \"Channels: none yet\"; a piece with a channel, a send receipt or no channel record stays unknown", () => {
     const life = need(CAT?.contentCatalogProofSeam ?? CAT, "catalogLifecycle", "contentCatalogProofSeam")
     const row = (o: any) => ({ status: "outcome_unknown", receipts: [{ kind: "produced", ref: null, at: "2026-12-01T10:00:00Z" }], scheduledAt: null, ...o })
     const now = "2026-12-20T10:00:00Z"
     const a = life(row({ channels: [] }), now), b = life(row({ channels: ["email"] }), now), c = life(row({ channels: [], receipts: [{ kind: "sent", ref: "m-1", at: "2026-12-02T10:00:00Z" }] }), now), d = life(row({}), now)
-    return [a.stage === "draft" && a.label === "Not sent, status not recorded" && !/approved/i.test(a.label + a.evidence) && b.stage === "unknown" && c.stage === "unknown" && d.stage === "unknown", { a: a.label, b: b.stage, c: c.stage, d: d.stage }]
+    return [a.stage === "draft" && a.label === "Draft, status not recorded" && !/approved/i.test(a.label + a.evidence) && b.stage === "unknown" && c.stage === "unknown" && d.stage === "unknown", { a: a.label, b: b.stage, c: c.stage, d: d.stage }]
   })
   const seamC = CC?.contentCommandCenterProofSeam ?? { __err: CC?.__err ?? "contentCommandCenterProofSeam absent" }
   await t("D2 NEGATIVE · step 06 counts the pieces HANDED OFF (sent, delivered, recovered) and how many a delivery receipt proves — a production record is not a receipt", () => {

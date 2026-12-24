@@ -75,7 +75,7 @@ import {
   launchAdCampaign,
   updateCampaignStatus,
 } from "@/lib/ads/ad-creator"
-import type { TargetingConfig } from "@/lib/ads/ad-creator-types"
+import { adCallToActionLabel, adCampaignAccountNotice, adObjectiveLabel, type TargetingConfig } from "@/lib/ads/ad-creator-types"
 import {
   createAudience,
   approveAudience,
@@ -180,6 +180,8 @@ interface AdsDashboardClientProps {
   assistant?: ReactNode
   audiences: Audience[]
   adConnections?: Array<{ platform: string; connected: boolean; truth?: ConnectionTruth; accountId: string | null }>
+  /** Campaign id → the connection truth of the account it runs on (page.tsx, lib/ads/connection-status.ts adConnectionForCampaign). */
+  campaignAccountTruth?: Record<string, ConnectionTruth>
   audienceTemplates?: AudienceTemplate[]
   /** Streaming-TV lane (Vibe.co): honest connector posture + TV-eligible creative. */
   vibeConnected?: boolean
@@ -327,17 +329,22 @@ function AdAccountConnectCard({ connections }: { connections: Array<{ platform: 
           const meta = AD_PLATFORM_META[c.platform]
           const href = adAccountConnectHref(c.platform) as string
           return (
-            <div key={c.platform} className="flex w-full flex-wrap items-center gap-3 rounded-md border p-3 sm:w-auto sm:min-w-[280px]">
-              <Badge className={c.connected ? "bg-green-100 text-green-800" : c.truth === "saved_unconfirmed" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}>
-                {CONNECTION_TRUTH_LABEL[c.truth]}
-              </Badge>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium break-words">{meta.label}</div>
+            // Wave 159 round QZ (lane SF): the platform name on its own line, then status and Connect on the row under it.
+            // Badge, name and button side by side left the name a ~70px column at 390, so "Meta Ads (Facebook & Instagram)"
+            // broke mid-word.
+            <div key={c.platform} className="flex w-full min-w-0 flex-col gap-2 rounded-md border p-3 sm:w-auto sm:min-w-[280px]">
+              <div className="min-w-0">
+                <div className="text-sm font-medium">{meta.label}</div>
                 {c.connected && c.accountId && <div className="text-[11px] text-muted-foreground truncate">Account {c.accountId}</div>}
               </div>
-              <Button asChild size="sm" variant={c.connected ? "outline" : "default"}>
-                <a href={href} aria-label={`${c.connected ? "Reconnect" : "Connect"} ${meta.label}`}>{c.connected ? "Reconnect" : "Connect"}</a>
-              </Button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Badge className={c.connected ? "bg-green-100 text-green-800" : c.truth === "saved_unconfirmed" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}>
+                  {CONNECTION_TRUTH_LABEL[c.truth]}
+                </Badge>
+                <Button asChild size="sm" variant={c.connected ? "outline" : "default"}>
+                  <a href={href} aria-label={`${c.connected ? "Reconnect" : "Connect"} ${meta.label}`}>{c.connected ? "Reconnect" : "Connect"}</a>
+                </Button>
+              </div>
             </div>
           )
         })}
@@ -355,6 +362,7 @@ export function AdsDashboardClient({
   performanceData,
   audiences: initialAudiences,
   adConnections = [],
+  campaignAccountTruth = {},
   audienceTemplates = [],
   vibeConnected = false,
   ctvEligibleVideos = [],
@@ -932,8 +940,9 @@ export function AdsDashboardClient({
 
         {/* Main Tabs */}
         <Tabs value={mainTab} onValueChange={setMainTab}>
-          {/* At 390 the tab strip scrolls inside itself — the page never scrolls sideways (lane R4). */}
-          <TabsList className="mb-4 flex h-auto w-full justify-start overflow-x-auto sm:w-auto">
+          {/* At 390 the tabs WRAP onto a second row (lane SF): an inner scroller hid "Audiences" and "Performance" with no
+              cue that they existed. The page never scrolls sideways. */}
+          <TabsList className="mb-4 flex h-auto w-full flex-wrap justify-start sm:w-auto">
             <TabsTrigger value="campaigns">
               <Megaphone className="h-4 w-4 mr-2" />
               Ad Campaigns ({campaigns.length})
@@ -993,7 +1002,7 @@ export function AdsDashboardClient({
 
             {/* Status Tabs */}
             <Tabs value={statusFilter} onValueChange={setStatusFilter}>
-              <TabsList className="flex h-auto w-full justify-start overflow-x-auto sm:w-auto">
+              <TabsList className="flex h-auto w-full flex-wrap justify-start sm:w-auto">
                 <TabsTrigger value="all">All ({statusCounts.all})</TabsTrigger>
                 <TabsTrigger value="draft">Draft ({statusCounts.draft})</TabsTrigger>
                 <TabsTrigger value="approved">Approved ({statusCounts.approved})</TabsTrigger>
@@ -1029,6 +1038,13 @@ export function AdsDashboardClient({
                     const hasApprovedCreatives = campaign.ad_creative_variations?.some(
                       (c) => c.approval_status === "approved"
                     )
+                    // The latest result synced for this campaign — the "as of" of everything this card says it did.
+                    const lastResultAt = perf.reduce<string | null>((m, p) => (p.captured_at && (!m || p.captured_at > m) ? p.captured_at : m), null)
+                    const accountNotice = adCampaignAccountNotice({
+                      status: campaign.status, platform: campaign.platform,
+                      accountTruth: campaignAccountTruth[campaign.id], lastResultAt,
+                    })
+                    const objectiveLabel = adObjectiveLabel(campaign.objective)
 
                     return (
                       <Card
@@ -1037,25 +1053,36 @@ export function AdsDashboardClient({
                         className={isHighlighted ? "ring-2 ring-emerald-500 shadow-lg" : undefined}
                       >
                         <CardHeader className="pb-2">
-                          <div className="flex items-start justify-between">
-                            <div>
-                              <div className="flex items-center gap-2 mb-1">
-                                <CardTitle className="text-lg">{campaign.campaign_name}</CardTitle>
-                                <Badge className={`${statusConfig.bgColor} ${statusConfig.color}`}>
-                                  {statusConfig.icon}
-                                  <span className="ml-1 capitalize">{campaign.status.replace("_", " ")}</span>
-                                </Badge>
+                          {/* Wave 159 round QZ (lane SF): below 640px the header STACKS — title, then badges, then a
+                              wrapping action row. Side by side, the three draft actions (~330px) squeezed the title to a
+                              word per line and pushed the row 270px past a 390 screen (the page scrolled to 657px). */}
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                            <div className="min-w-0">
+                              <div className="mb-1 flex flex-wrap items-center gap-2">
+                                <CardTitle className="text-lg break-words">{campaign.campaign_name}</CardTitle>
+                                {accountNotice ? (
+                                  <Badge className="bg-amber-100 text-amber-800">
+                                    <AlertCircle className="h-3 w-3" aria-hidden />
+                                    <span className="ml-1">{accountNotice.badge}</span>
+                                  </Badge>
+                                ) : (
+                                  <Badge className={`${statusConfig.bgColor} ${statusConfig.color}`}>
+                                    {statusConfig.icon}
+                                    <span className="ml-1 capitalize">{campaign.status.replace("_", " ")}</span>
+                                  </Badge>
+                                )}
                                 <Badge className={PLATFORM_COLORS[campaign.platform] || "bg-gray-100 text-gray-700"}>
                                   {campaign.platform}
                                 </Badge>
                               </div>
                               <CardDescription>
-                                {campaign.objective} &middot; Budget: $
+                                {objectiveLabel && <>{objectiveLabel} · </>}Budget: $
                                 {(campaign.daily_budget || campaign.lifetime_budget || 0).toLocaleString()}
                                 {campaign.daily_budget ? "/day" : " lifetime"}
                               </CardDescription>
+                              {accountNotice && <p className="mt-1 text-xs text-amber-800">{accountNotice.detail}</p>}
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
                               {campaign.status === "draft" && (
                                 <>
                                   <Button
@@ -1124,7 +1151,7 @@ export function AdsDashboardClient({
                         <CardContent>
                           {/* Performance Summary */}
                           {perf.length > 0 && (
-                            <div className="flex items-center gap-4 text-sm text-muted-foreground mb-4">
+                            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
                               <span>${campaignSpend.toLocaleString()} spent</span>
                               <span>{campaignImpressions.toLocaleString()} impressions</span>
                               <span>{campaignClicks.toLocaleString()} clicks</span>
@@ -1162,9 +1189,9 @@ export function AdsDashboardClient({
                                             {creative.primary_text}
                                           </p>
                                         )}
-                                        {creative.call_to_action && (
+                                        {adCallToActionLabel(creative.call_to_action) && (
                                           <Badge variant="outline" className="text-xs mb-2">
-                                            {creative.call_to_action}
+                                            {adCallToActionLabel(creative.call_to_action)}
                                           </Badge>
                                         )}
                                         <div className="flex items-center gap-2 mt-2">
@@ -1175,6 +1202,7 @@ export function AdsDashboardClient({
                                                 variant="outline"
                                                 onClick={() => handleApproveCreative(creative.id)}
                                                 disabled={isLoading}
+                                                aria-label={`Approve ${creative.variation_name || "this variation"}`}
                                               >
                                                 <Check className="h-4 w-4" />
                                               </Button>
@@ -1183,6 +1211,7 @@ export function AdsDashboardClient({
                                                 variant="outline"
                                                 onClick={() => handleRejectCreative(creative.id)}
                                                 disabled={isLoading}
+                                                aria-label={`Reject ${creative.variation_name || "this variation"}`}
                                               >
                                                 <X className="h-4 w-4" />
                                               </Button>

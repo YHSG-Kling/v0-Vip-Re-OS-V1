@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
 import { Users, TrendingUp, TrendingDown, AlertTriangle, ArrowRight } from "lucide-react"
+import { tierChipLabel } from "@/lib/gamification/tiers"
 
 interface TeamMember {
   id: string
@@ -89,9 +90,11 @@ export function TeamHeatmapPanel({
                 {getTrendIcon(member.trend)}
               </div>
               <div className="flex items-center gap-2">
-                <Badge variant="secondary" className="text-xs">
-                  {member.tier}
-                </Badge>
+                {tierChipLabel(member.tier) && (
+                  <Badge variant="secondary" className="text-xs">
+                    {tierChipLabel(member.tier)}
+                  </Badge>
+                )}
                 <span className="font-medium">{member.points} pts</span>
               </div>
             </div>

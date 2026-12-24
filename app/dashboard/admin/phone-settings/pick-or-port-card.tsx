@@ -6,8 +6,14 @@
  *
  * One choice, two paths, one outcome:
  *   PICK — a new LOCAL number near the office. The picker already exists (the
- *          "Add a Number" card, id="pick-a-number", wave 82D); this card sends
- *          the person there rather than drawing a second picker.
+ *          number search in phone-settings-client.tsx, wave 82D); it now opens
+ *          INLINE here as `pickPanel` (wave 159 round QZ, lane SD). The step had
+ *          two number cards — this one and a separate "Add a Number" card — and
+ *          three controls for one action (Pick a local number, "Go to the number
+ *          search below", Find local numbers). TOMBSTONE: the scroll-to button
+ *          and the second card are gone; SURVIVOR: this card, whose Pick path is
+ *          the search itself. The search code is still the client's (its state
+ *          and purchase flow are unchanged); no second picker was drawn.
  *   PORT — keep the number clients already call. Twilio's Porting API files the
  *          request; Twilio e-mails the Letter of Authorization to the person
  *          who signs; an hourly check follows the port and connects the number
@@ -17,7 +23,7 @@
  * Every refusal from the server is shown as written — never "done" when it wasn't.
  */
 
-import { useEffect, useState, useTransition } from "react"
+import { useEffect, useState, useTransition, type ReactNode } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -37,7 +43,7 @@ const PHASE_TONE: Record<string, string> = {
   waiting_for_signature: "border-amber-200 bg-amber-50 text-amber-800",
 }
 
-export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) {
+export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPortAgentOption[]; pickPanel?: ReactNode }) {
   const [mode, setMode] = useState<"pick" | "port">("pick")
   const [ports, setPorts] = useState<PortInStatusView[]>([])
   const [defaultDate, setDefaultDate] = useState("")
@@ -98,18 +104,18 @@ export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) 
       <CardContent className="space-y-3 text-sm">
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={mode === "pick" ? "default" : "outline"} onClick={() => setMode("pick")}>Pick a local number</Button>
-          <Button size="sm" variant={mode === "port" ? "default" : "outline"} onClick={() => setMode("port")}>Port my number</Button>
+          {/* Porting is the secondary path: a quiet link-style button beside the main one. */}
+          <Button size="sm" variant={mode === "port" ? "default" : "ghost"} onClick={() => setMode("port")}>Port my number instead</Button>
         </div>
 
         {mode === "pick" && (
-          <div className="rounded border p-3 text-xs space-y-2">
-            <p className="flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" />
-              We search your own area code first, then the numbers nearest your office (by distance), then your city and state.
-              Toll-free is optional and off by default.
+          <div className="rounded border p-3 space-y-3">
+            {/* shrink-0: at 390 px the pin was squeezed to a dot beside the long sentence. */}
+            <p className="flex items-start gap-1.5 text-xs"><MapPin className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>We search your own area code first, then the numbers nearest your office (by distance), then your city and state.
+              Toll-free is optional and off by default.</span>
             </p>
-            <Button size="sm" variant="outline" onClick={() => document.getElementById("pick-a-number")?.scrollIntoView({ behavior: "smooth" })}>
-              Go to the number search below
-            </Button>
+            {pickPanel}
           </div>
         )}
 

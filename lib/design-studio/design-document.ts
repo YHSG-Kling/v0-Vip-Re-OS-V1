@@ -2234,7 +2234,7 @@ export function printQaPanelHtml(doc: DesignDocument, brand: DesignBrand, opts: 
     const ctx: SvgContext = { brand, listing: opts.listing ?? null, facts: opts.facts ?? null, images: editorImages(doc, brand), mode: "editor" }
     // (round QZ pass 2, lane FQ2: the four folded views WRAP to the column — the row scrolled sideways with no cue, and "Cover
     // opened" sat cut off at the card's right edge; reviewer S2)
-    previews = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px" aria-label="Folded previews">${TRIFOLD_LETTER_SHEET.foldedViews.map((v, i) => `<figure style="margin:0;flex:none"><div style="border-radius:4px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.25)">${trifoldPreviewSvg(doc, i, ctx, { pixelHeight: 120 }) ?? ""}</div><figcaption style="margin-top:3px;font-size:11px;${quiet}">${esc(v.label)}</figcaption></figure>`).join("")}</div>`
+    previews = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px" aria-label="Folded previews">${TRIFOLD_LETTER_SHEET.foldedViews.map((v, i) => `<figure style="margin:0;flex:none"><div style="width:fit-content;line-height:0;border-radius:4px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.25)">${trifoldPreviewSvg(doc, i, ctx, { pixelHeight: 120 }) ?? ""}</div><figcaption style="margin-top:3px;font-size:11px;${quiet}">${esc(v.label)}</figcaption></figure>`).join("")}</div>`
     // the page being edited, UNFOLDED as the printer sees it: bleed, trim, each panel's safe zone and this side's own creases
     const pi = Math.max(0, Math.min(doc.pages.length - 1, Math.trunc(Number(opts.pageIndex ?? 0)) || 0))
     const sideName = fm.find((s) => s.page === pi)?.side === "inside" ? "Inside" : "Outside"
@@ -2244,9 +2244,12 @@ export function printQaPanelHtml(doc: DesignDocument, brand: DesignBrand, opts: 
   }
   return `<section aria-label="Print check" style="border:1px solid ${tone("border")};border-radius:12px;padding:12px;font-size:12px;line-height:1.4">`
     + `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h4 style="margin:0;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;${quiet}">Print check</h4><span style="border-radius:9999px;padding:1px 8px;font-weight:600;color:${pill[0]};border:1px solid ${pill[0]}">${esc(pill[1])}</span></div>`
-    + folded + previews
+    // round QZ (lane SB, reviewer S1: at 1440 the issues behind "Fix N issues" sat below a paragraph of panel and fold
+    // measurements, off the first screen): the findings FIRST, the previews next, the measurements behind "Panel sizes"
     + (shown.length ? `<ul style="list-style:none;margin:8px 0 0;padding:0;display:grid;gap:2px">${shown.map(row).join("")}</ul>` : `<p style="margin:8px 0 0">Nothing crosses a fold or the trim, every code has its quiet zone and the fine print is legible.</p>`)
     + (list.length > shown.length ? `<p style="margin:4px 0 0;${quiet}">and ${list.length - shown.length} more</p>` : "")
+    + previews
+    + (folded ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">Panel sizes</summary>${folded}</details>` : "")
     + `<p style="margin:8px 0 0;${quiet}">Checked ${r.checked.layers} layers on ${r.checked.pages} page${r.checked.pages === 1 ? "" : "s"}${r.checked.folds ? ` and ${r.checked.folds} folds` : ""}. Not checked here: ${esc(r.notChecked.join("; "))}.</p>`
     + `</section>`
 }

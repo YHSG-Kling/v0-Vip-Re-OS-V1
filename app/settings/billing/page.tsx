@@ -27,6 +27,9 @@ import { loadUsageOverview } from "@/app/actions/usage-overview"
 // its own "Upgrade Plan" button, so importing it here as well was a second
 // reference to a component this page never mounts.
 import { CurrentPlanCard } from "./current-plan-card"
+// The payment portal button moved here from Billing & Tiering's header (wave 159 round QZ, lane SD): this is the tenant's
+// billing page (plan, invoices and now the payment card), and that page links to it once instead of offering two routes.
+import { ManageBillingButton } from "@/app/dashboard/admin/billing/manage-billing-button"
 import type { PlanFacts } from "./current-plan-card"
 import { UsageSection } from "./usage-section"
 import { InvoiceHistoryTable } from "./invoice-history-table"
@@ -128,13 +131,16 @@ export default async function BillingSettingsPage() {
 
   return (
     <div className="container mx-auto p-6 space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Billing & Subscription</h1>
-        <p className="text-muted-foreground mt-1">
-          {billing.ok && billing.payerName
-            ? `The plan, seats, usage and invoices for ${billing.payerName}.`
-            : "Your brokerage's plan, seats, usage and invoices."}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-3xl font-bold tracking-tight">Billing & Subscription</h1>
+          <p className="text-muted-foreground mt-1">
+            {billing.ok && billing.payerName
+              ? `The plan, seats, usage and invoices for ${billing.payerName}.`
+              : "Your brokerage's plan, seats, usage and invoices."}
+          </p>
+        </div>
+        <ManageBillingButton />
       </div>
 
       {/* Current Plan Card */}

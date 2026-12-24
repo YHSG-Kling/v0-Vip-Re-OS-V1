@@ -222,7 +222,7 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
           <Button variant="ghost" size="icon" className={ICON_BUTTON} onClick={toggleAiAssistant} title="AI Copilot · ask anything" aria-label="Open AI assistant">
             <Sparkles className="h-5 w-5" aria-hidden="true" />
           </Button>
-          {voiceLauncher && <FloatingVoiceFAB placement="header" />}
+          {voiceLauncher && <FloatingVoiceFAB />}
           <Button variant="ghost" size="icon" className={`${ICON_BUTTON} hidden sm:inline-flex`} onClick={toggleInbox} title="Inbox · press U anywhere" aria-label="Open inbox">
             <Inbox className="h-5 w-5" aria-hidden="true" />
           </Button>

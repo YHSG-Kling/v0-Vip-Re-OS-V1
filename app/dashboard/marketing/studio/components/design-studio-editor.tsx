@@ -1230,6 +1230,7 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
         <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-white/10 bg-vip-ink/95 px-4 py-3 backdrop-blur">
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-vip-champagne">Design Studio · review</p>
+            {brand?.brokerageName ? <p className="text-xs text-white/65">{brand.brokerageName}</p> : null}
             <h2 id="ds-read-title" className="truncate font-display text-lg leading-tight">{doc.title}</h2>
           </div>
           <button type="button" onClick={onClose} aria-label="Close the Design Studio" className={btnIcon}><X className="h-5 w-5" aria-hidden /></button>
@@ -1741,11 +1742,6 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
   )
   const documentInspector = (
     <div className="space-y-5">
-      <PanelSection title="Page">
-        <p className="text-sm text-vip-porcelain">{page.name}</p>
-        <p className="text-xs text-white/55">{size.label}{size.print ? " · 0.125 in bleed" : ""}{designFolds(doc.size, pageIndex).length ? ` · ${designFolds(doc.size, pageIndex).length} folds` : ""}</p>
-        <div className="mt-2">{swatchRow(page.background, (c) => apply({ ...doc, pages: doc.pages.map((p, i) => (i === pageIndex ? { ...p, background: c ?? "white" } : p)) }), false, "Background")}</div>
-      </PanelSection>
       {/* round QZ (lane FD): "Fix N issues" in the top bar scrolls here and focuses it */}
       <div id="ds-export-check" tabIndex={-1} className="scroll-mt-4 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-vip-champagne">
       {/* round QZ pass 2 (lane FQ2): the blocker count was said four times at 1440 ("Fix 6 issues", this heading, this sentence and
@@ -1757,6 +1753,11 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
         {doc && brand ? <div className="mt-3" onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-qa-page]"); if (b) { setPageIndex(Number(b.getAttribute("data-qa-page")) || 0); const lid = b.getAttribute("data-qa-layer"); setSel(lid ? [lid] : []) } }} dangerouslySetInnerHTML={{ __html: qaHtml }} /> : null}
       </PanelSection>
       </div>
+      <PanelSection title="Page">
+        <p className="text-sm text-vip-porcelain">{page.name}</p>
+        <p className="text-xs text-white/55">{size.label}{size.print ? " · 0.125 in bleed" : ""}{designFolds(doc.size, pageIndex).length ? ` · ${designFolds(doc.size, pageIndex).length} folds` : ""}</p>
+        <div className="mt-2">{swatchRow(page.background, (c) => apply({ ...doc, pages: doc.pages.map((p, i) => (i === pageIndex ? { ...p, background: c ?? "white" } : p)) }), false, "Background")}</div>
+      </PanelSection>
       <PanelSection title="Approval">
         <p className="flex items-center gap-2 text-sm text-vip-porcelain"><BadgeCheck className="h-4 w-4 text-vip-champagne" aria-hidden />{approvalWord}</p>
         {/* not gold while the export has blockers — "Fix N issues" is the one primary then */}
@@ -1824,12 +1825,12 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
         <span className="mx-1 h-6 w-px bg-white/10" aria-hidden />
         <span className="flex items-center gap-2 pr-1">
           <span className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-vip-champagne to-vip-champagne/75 text-vip-midnight shadow-inner" aria-hidden><Sparkles className="h-4 w-4" /></span>
-          <span className="hidden text-[11px] font-semibold uppercase tracking-[0.16em] text-vip-champagne min-[1400px]:inline">Design Studio</span>
+          <span className="hidden min-[1400px]:block"><span className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-vip-champagne">Design Studio</span>{brand?.brokerageName ? <span className="block max-w-[14rem] truncate text-[11px] text-white/65">{brand.brokerageName}</span> : null}</span>
         </span>
         <label className="sr-only" htmlFor="ds-title">Design title</label>
         <h2 id="ds-dialog-title" className="sr-only">{doc.title}</h2>
         <p className="sr-only" aria-live="polite">{kbFocus ? (sel.length === 1 && selected ? `Selected: ${selected.name}` : sel.length > 1 ? `${sel.length} layers selected` : "") : ""}</p>
-        <input id="ds-title" value={doc.title} maxLength={DESIGN_LIMITS.title} onChange={(e) => apply({ ...doc, title: e.target.value }, "title")} className={`h-9 w-[min(24vw,340px)] min-w-0 truncate rounded-md border border-transparent bg-transparent px-2 font-display text-[17px] text-vip-porcelain hover:border-white/10 focus:border-vip-champagne/60 focus:bg-black/20 focus:outline-none`} />
+        <input id="ds-title" value={doc.title} maxLength={DESIGN_LIMITS.title} onChange={(e) => apply({ ...doc, title: e.target.value }, "title")} className={`h-9 w-[min(24vw,340px)] min-w-0 truncate rounded-md border border-transparent bg-transparent px-2 font-display text-[17px] text-vip-porcelain hover:border-white/10 focus:border-vip-champagne/60 focus:bg-black/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-vip-champagne`} />
         <span className="hidden rounded-md bg-white/[0.06] px-2 py-1 text-[11px] text-white/65 2xl:inline">{DESIGN_ARTIFACT_TYPES[doc.artifactType]?.label ?? doc.artifactType} · {size.label}</span>
         <span className="mx-1 h-6 w-px bg-white/10" aria-hidden />
         <button type="button" onClick={undo} disabled={!hist.past.length} aria-label="Undo" title="Undo (Ctrl+Z)" className={btnIcon}><Undo2 className="h-4 w-4" aria-hidden /></button>
@@ -1897,6 +1898,10 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
                 >
                   <div aria-hidden data-ds-page className="pointer-events-none absolute inset-0" dangerouslySetInnerHTML={{ __html: svg }} />
                 </div>
+                {/* round QZ (lane SB): an empty photo slot offers its own step — it opens Your photos with the slot selected */}
+                {page.layers.map((l) => (l.kind === "image" && l.role === "photo" && !l.src && !l.hidden && !sel.includes(l.id) ? (
+                  <button key={`slot-${l.id}`} data-chrome type="button" onClick={() => { setSel([l.id]); setPanel("photos") }} className={`${btnPrimary} absolute z-10 -translate-x-1/2 whitespace-nowrap`} style={{ left: (l.x + l.w / 2) * scale, top: (l.y + l.h * 0.18) * scale }}><Images className="h-4 w-4" aria-hidden />Add photo</button>
+                ) : null))}
                 {/* folds (a tri-fold's creases): no words and no fine print may cross one — the save refuses it */}
                 {designFolds(doc.size, pageIndex).map((f) => <div key={`fold-${f}`} aria-hidden title="Fold" className="pointer-events-none absolute top-0 h-full border-l border-dashed border-vip-caution/80" style={{ left: f * scale }} />)}
                 {/* safe area */}

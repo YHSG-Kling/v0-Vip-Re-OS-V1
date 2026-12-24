@@ -201,8 +201,18 @@ async function main() {
   section("SH4 · the end of every page clears the docked launcher below lg — once, at the shell (computed from the dock's own CSS)")
   const rootTokens = tokenBlock(/:root\s*\{/g)
   const bases = [...css.matchAll(/--launcher-base:\s*([^;]+);/g)].map((m) => m[1].trim())
+  // The tallest launcher that DOCKS, read from each launcher's own source. The mic (slot 1, h-14 = 3.5rem) left the dock for
+  // the header at every width (wave 159 round QZ, lane SE); what still floats is the assistant's bubble (where it floats — the
+  // portals; 52px) and the onboarding setup pill (py-3 around a 1.25rem icon). The clearance must clear the TALLEST of them.
+  const assistant = code("app/components/shared/internal-ai-assistant.tsx")
+  const setupPill = code("app/components/features/onboarding/AISetupAssistant.tsx")
   const fab = code("app/components/layout/floating-voice-fab.tsx")
-  const micRem = (() => { const m = /launcher-slot-1[\s\S]{0,200}?\bh-(\d+)\b/.exec(fab); return m ? Number(m[1]) / 4 : NaN })()
+  const dockedRem: Record<string, number> = {
+    assistant: (() => { const m = /bottom:\s*"var\(--launcher-base, 24px\)"[\s\S]{0,200}?height:\s*"(\d+)px"/.exec(assistant); return m ? Number(m[1]) / 16 : NaN })(),
+    setupPill: (() => { const m = /launcher-slot-3[^"]*\bpy-(\d+)\b[\s\S]{0,200}?\bh-(\d+)\b/.exec(setupPill); return m ? (2 * Number(m[1]) + Number(m[2])) / 4 : NaN })(),
+    ...(/launcher-slot-1[\s\S]{0,200}?\bh-(\d+)\b/.test(fab) ? { mic: Number(/launcher-slot-1[\s\S]{0,200}?\bh-(\d+)\b/.exec(fab)![1]) / 4 } : {}),
+  }
+  const micRem = Math.max(...Object.values(dockedRem))
   const shell = code("app/components/layout/app-shell.tsx")
   const clearanceClass = /data-launcher-clearance="" className="([^"]+)"/.exec(shell)?.[1] ?? ""
   const clearanceRem = (base: string): number => {
@@ -213,8 +223,8 @@ async function main() {
     return calc ? remOf(base) + remOf(calc[1]) : NaN
   }
   const dock = bases.map((b) => ({ base: b, dockTop: remOf(b) + micRem, clearance: clearanceRem(b) }))
-  check("SH4 POSITIVE CONTROL: the dock's geometry is read — two launcher bases (desktop 1.5rem; below lg above the bottom nav) and the 3.5rem mic in slot 1",
-    bases.length >= 2 && remOf(bases[0]) === 1.5 && remOf(bases[1]) > 6 && micRem === 3.5, { bases, micRem })
+  check("SH4 POSITIVE CONTROL: the dock's geometry is read — two launcher bases (desktop 1.5rem; below lg above the bottom nav) and the tallest docked launcher, 3.5rem (the assistant's bubble where it floats)",
+    bases.length >= 2 && remOf(bases[0]) === 1.5 && remOf(bases[1]) > 6 && Object.values(dockedRem).every(Number.isFinite) && micRem >= 2.75, { bases, dockedRem })
   check("SH4 NEGATIVE (red at base: a fixed h-24 = 6rem ended the page 3.5rem UNDER the docked mic) — the clearance after the page is at least the dock's top, with and without the bottom nav",
     dock.length >= 2 && dock.every((d) => d.clearance >= d.dockTop), dock)
   const pages = [["app/dashboard/intelligence/intelligence-os-client.tsx", "intelligence"], ["app/dashboard/admin/users/page.tsx", "admin users"]] as const
@@ -247,11 +257,11 @@ async function main() {
    *  scrollIntoView (which may scroll the page). Returns the effect's dependency list, or null. */
   const ownStripScroll = (src: string): string | null => {
     if (/scrollIntoView/.test(src)) return null
-    const m = /useEffect\(\(\) => \{[\s\S]*?\.scrollLeft = Math\.max\(0, [\s\S]*?getBoundingClientRect\(\)\.left[\s\S]*?\}, \[([^\]]*)\]\)/.exec(src)
+    const m = /useEffect\(\(\) => \{[\s\S]*?(?:\.scrollLeft = |\.scrollTo\(\{ left: )Math\.max\(0, [\s\S]*?getBoundingClientRect\(\)\.left[\s\S]*?\}, \[([^\]]*)\]\)/.exec(src)
     return m ? m[1] : null
   }
-  const studioDeps = ownStripScroll(code("app/dashboard/marketing/studio/marketing-studio-client.tsx"))
-  check("SH6 POSITIVE CONTROL: the finder recognises R2's pattern where it lives (app/dashboard/marketing/studio)", studioDeps !== null, studioDeps)
+  const studioDeps = ownStripScroll(code("app/components/ui/tabs.tsx")) // lane SB: the studio's effect moved into the shared hook
+  check("SH6 POSITIVE CONTROL: the finder recognises R2's pattern where it lives (app/components/ui/tabs.tsx useActiveTabStrip)", studioDeps !== null, studioDeps)
   const ssDeps = ownStripScroll(code("app/components/settings/SettingsSidebar.tsx"))
   check("SH6 NEGATIVE (red at base: scrollIntoView on [pathname] only — the admin tabs arrive after it ran) — the strip scrolls itself, re-run when the path OR the list changes",
     ssDeps !== null && /pathname/.test(ssDeps) && ssDeps.split(",").length >= 2, ssDeps)

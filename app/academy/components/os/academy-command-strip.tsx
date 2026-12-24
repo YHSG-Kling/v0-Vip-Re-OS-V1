@@ -8,6 +8,7 @@ import { GraduationCap, Sparkles, Loader2, Trophy } from "lucide-react"
 import { isAuthoredAcademyType } from "@/lib/education/delivery-format"
 import { POINT_EARNING_ACTIONS, POINT_VALUES } from "@/lib/gamification/award-points"
 import { DEFAULT_PRODUCT_BRAND, brandTileInitials } from "@/lib/platform/product-brand"
+import { tierChipLabel, nextTierForPoints } from "@/lib/gamification/tiers"
 
 interface AcademyCommandStripProps {
   agentName: string
@@ -60,12 +61,17 @@ export function AcademyCommandStrip({
           {currentPoints !== undefined && (
             <div className="flex items-center gap-2">
               <Trophy className="h-5 w-5 shrink-0 text-amber-300" />
-              <span className="font-semibold whitespace-nowrap">{currentPoints.toLocaleString()} pts</span>
-              {currentTier && (
+              {/* The unit is said (lane SA — the review: "230 pts Unranked" beside "#2 this month · 170 pts"): these are ALL-TIME
+                  points, the ladder the tier is read from; the ranking row below counts this month's. Below the first rung there is
+                  no "Unranked" chip — the distance to Bronze is the standing (tierChipLabel / nextTierForPoints, lib/gamification/tiers.ts). */}
+              <span className="font-semibold whitespace-nowrap">{currentPoints.toLocaleString()} pts all time</span>
+              {tierChipLabel(currentTier) ? (
                 <Badge variant="secondary" className="bg-white/20 text-white border-0">
-                  {currentTier}
+                  {tierChipLabel(currentTier)} tier
                 </Badge>
-              )}
+              ) : currentPoints > 0 && nextTierForPoints(currentPoints) ? (
+                <span className="text-sm text-white/80 whitespace-nowrap">{`${nextTierForPoints(currentPoints)!.pointsToGo.toLocaleString()} pts to ${nextTierForPoints(currentPoints)!.label}`}</span>
+              ) : null}
             </div>
           )}
 

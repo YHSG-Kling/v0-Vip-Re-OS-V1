@@ -296,9 +296,14 @@ async function main() {
   } catch (e) { compiled = `COMPILE FAILED ${String((e as Error).message).slice(0, 200)}` }
   check("QZ01 POSITIVE app/globals.css hides every [data-floating-launcher] while an aria-modal dialog or a dialog / sheet / drawer overlay is open — and the rule survives the Tailwind build",
     RULE.test(css) && /\[data-slot="dialog-overlay"\]/.test(css) && /:has\(\[aria-modal="?true"?\]\)/.test(compiled) && /data-floating-launcher/.test(compiled), compiled.slice(0, 120))
-  const launchers = ["app/components/shared/internal-ai-assistant.tsx", "app/components/layout/floating-voice-fab.tsx", "app/components/features/portal/ai/PortalChatLauncher.tsx", "app/components/features/portal/ai/PortalAIAssistant.tsx", "app/components/features/onboarding/AISetupAssistant.tsx"]
+  // The voice mic (app/components/layout/floating-voice-fab.tsx) left this list in wave 159 round QZ, lane SE: it is the header's
+  // icon button at every width now and floats nowhere, so there is nothing for a dialog to hide — checked below, not assumed.
+  const launchers = ["app/components/shared/internal-ai-assistant.tsx", "app/components/features/portal/ai/PortalChatLauncher.tsx", "app/components/features/portal/ai/PortalAIAssistant.tsx", "app/components/features/onboarding/AISetupAssistant.tsx"]
   const unmarked = launchers.filter((f) => !/data-floating-launcher=""/.test(code(f)))
-  check("QZ01 POSITIVE every floating launcher carries the marker (the assistant that covered the gallery card, the voice launcher, the portal chat launchers, the setup assistant)", unmarked.length === 0, unmarked)
+  const micCode = code("app/components/layout/floating-voice-fab.tsx")
+  const micFloats = /\bfixed\b|\blauncher-slot-\d\b|position:\s*"fixed"/.test(micCode)
+  check("QZ01 POSITIVE every floating launcher carries the marker (the assistant that covered the gallery card, the portal chat launchers, the setup assistant) — and the voice mic, unmarked, floats nowhere",
+    unmarked.length === 0 && !!micCode && (!micFloats || /data-floating-launcher=""/.test(micCode)), { unmarked, micFloats })
 
   section("C7 · QZ01 an avatar is never an empty circle")
   const AV = await load("app/components/ui/avatar.tsx")

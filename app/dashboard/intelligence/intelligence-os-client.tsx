@@ -26,6 +26,8 @@ interface Pattern {
   status: "active" | "acknowledged" | "dismissed"
   recommendedAction: string
   predictedEvent?: string
+  /** The prediction in words (pattern_predictions.prediction_label) — what the card shows; predictedEvent is its internal key. */
+  predictionLabel?: string | null
   predictedWithinDays?: number
   probability?: number
 }
@@ -227,7 +229,7 @@ export function IntelligenceOSClient({
         </TabsList>
 
         <TabsContent value="overview" className="space-y-6">
-          <div className="grid gap-6 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 [&>*]:min-w-0">
             {/* Left Column - Radar & Insights */}
             <div className="space-y-6">
               <PatternRadar
@@ -267,18 +269,23 @@ export function IntelligenceOSClient({
               ) : (
                 <TopAgentsCard rankings={leaderboardRankings} periodLabel={periodLabel} />
               )}
-              <LeaderboardPanel
-                rankings={leaderboardRankings}
-                currentUserRank={currentUserRank}
-                metricType="points"
-                periodLabel={periodLabel}
-              />
+              {/* ONE BOARD PER VIEW (wave 159 round QZ, lane SA — the review: "Top agents this month" and "Leaderboard" listed the
+                  same agents one above the other). A seat with no points reads the brokerage's top agents (TopAgentsCard) and the full
+                  board is on the Team tab; an agent's rail is their own progress, so the board beside it is not a repeat. */}
+              {pointsData ? (
+                <LeaderboardPanel
+                  rankings={leaderboardRankings}
+                  currentUserRank={currentUserRank}
+                  metricType="points"
+                  periodLabel={periodLabel}
+                />
+              ) : null}
             </div>
           </div>
         </TabsContent>
 
         <TabsContent value="patterns" className="space-y-6">
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 [&>*]:min-w-0">
             <BehaviorPatternsPanel patterns={filteredPatterns} />
             <ExceptionPatternsPanel exceptions={exceptionPatterns} checked={exceptionsChecked} />
           </div>
@@ -289,7 +296,7 @@ export function IntelligenceOSClient({
         </TabsContent>
 
         <TabsContent value="team" className="space-y-6">
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 [&>*]:min-w-0">
             <TeamHeatmapPanel
               teamMembers={teamMembers}
               totalAgents={totalAgents}
@@ -305,7 +312,7 @@ export function IntelligenceOSClient({
         </TabsContent>
 
         <TabsContent value="quality" className="space-y-6">
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 [&>*]:min-w-0">
             <AIQualityPanel
               thisWeekMetrics={aiQualityMetrics.thisWeekMetrics}
               weekOverWeekChange={aiQualityMetrics.weekOverWeekChange}

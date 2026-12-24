@@ -445,8 +445,10 @@ async function main() {
     }, { user: userOf(U_T) })
     const r = await runPage(mod.default, world)
     const t = visible(r.html)
-    check("16 RLS-visible deals, 1 assigned → the screen counts 1 file (\"Files assigned 1\"), never 16",
-      /Files assigned 1\b/.test(t) && !/\b16\b/.test(t), t.slice(0, 500))
+    // Pin moved by wave 159 round QZ lane SF: the four stat tiles ("Files assigned 1") repeated the Operations overview and
+    // were removed; the overview's own line states the same count ("1 file assigned to you"). The rule is unchanged.
+    check("16 RLS-visible deals, 1 assigned → the screen counts 1 file (\"1 file assigned to you\"), never 16",
+      /\b1 file assigned to you\b/.test(t) && !/\b16\b/.test(t), t.slice(0, 500))
     const refused = await runPage(mod.default, fakeDb({ ...Object.fromEntries(Object.entries({
       user_role_assignments: [{ user_id: U_T, role: "vendor", vendor_id: T1, brokerage_id: B1 }],
       vendors: [{ id: T1, name: "Keystone Title & Escrow", category: "title", brokerage_id: B1, phone: null }],

@@ -4,10 +4,10 @@ import { getBrokeragePhoneSettings, getPhoneAllowanceStatusAction, getTenantPhon
 import { getVoiceUsageAction, getTwilioByoStatusAction, getTelephoneControlsAction } from "@/app/actions/voice-tenancy"
 import { TwilioByoCard, TelephoneConnectCard } from "./twilio-byo-card"
 import { AgentPortInCard, type PortInAgentOption } from "./agent-port-in-card"
-import { PickOrPortCard } from "./pick-or-port-card"
 import { GENERIC_VOICES } from "@/lib/voice/voice-resolver"
 import { PhoneSettingsClient } from "./phone-settings-client"
 import { Phone } from "lucide-react"
+import { TIER_LABELS, isCanonicalTier } from "@/lib/kernel/tier-role-matrix"
 
 const CRED_TIER_LABEL: Record<string, string> = {
   byo: "Your own Twilio account (BYO)",
@@ -23,6 +23,14 @@ function monthLabel(ym: string): string {
   return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })
 }
 const n = (v: number) => v.toLocaleString("en-US")
+/** The texts figure's source, said beside it: the inbox count (sent and received, every line), and — when the brokerage has no
+ *  number of its own — why texts exist anyway. */
+function textsSourceLine(texts: number, ownNumbers: number): string {
+  const base = "Texts are counted from your inbox: every text sent or received at the brokerage this month, on any line."
+  return texts > 0 && ownNumbers === 0
+    ? `${base} The brokerage has no number of its own yet, so these ${n(texts)} were sent or received on other lines (an agent's own connected text account, for one).`
+    : base
+}
 
 export const dynamic = "force-dynamic"
 export const metadata = { title: "Phone & ISA Voice" }
@@ -133,7 +141,14 @@ export default async function PhoneSettingsPage() {
             <div>
               <p className="text-sm font-semibold">Plan allowance — {monthLabel(meterRes.month)}</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                What your {meterRes.tier.replace("_", " ")} plan includes, and what is billed on top.
+                {/* The plan named in words (it printed "multi location", the key with its underscore swapped out). */}
+                What your {isCanonicalTier(meterRes.tier) ? TIER_LABELS[meterRes.tier] : "current"} plan includes, and what is billed on top.
+              </p>
+              {/* Where the text count comes from (wave 159 round QZ, lane SD): lib/billing/phone-plan-resolve.ts loadTenantPhoneMeter
+                  counts the brokerage's inbox (messages, type sms, this month) — sent AND received, on every line. "8 texts used"
+                  beside "no number yet" read as a contradiction; the count is real, so it is labelled, never zeroed. */}
+              <p className="text-xs text-muted-foreground mt-0.5" data-testid="phone-meter-texts-source">
+                {textsSourceLine(phoneMeter.smsSegments, phoneMeter.activeNumbers)}
               </p>
             </div>
             <div className="flex items-center gap-x-5 gap-y-1 text-sm flex-wrap">
@@ -173,19 +188,22 @@ export default async function PhoneSettingsPage() {
           your own Twilio account and binding a number you already own to an agent go under Advanced (wave 159, lane R4). */}
       <PhoneSettingsClient
         initialSettings={settings} genericVoices={GENERIC_VOICES} allowanceStatus={allowanceStatus} isaVoiceConsent={isaVoiceConsent}
-        pickOrPort={<PickOrPortCard agents={portInAgents} />}
+        portInAgents={portInAgents}
         advanced={
+          // Keys: React Flight sends this fragment's children as a LIST, and the client logged "Each child in a list should have a
+          // unique key prop … passed a child from PhoneSettingsPage" on every load (wave 159 round QZ, lane SD).
           <>
             {showByo && (
               <TwilioByoCard
+                key="byo-twilio"
                 initialConfigured={byoConfigured}
                 initialSidLast4={byoRes?.ok ? byoRes.accountSidLast4 : null}
               />
             )}
             {telephone?.ok && brokerageTelephone.length > 0 && (
-              <TelephoneConnectCard views={brokerageTelephone} connectConfigured={telephone.connectConfigured} notSetUpMessage={telephone.notSetUpMessage} />
+              <TelephoneConnectCard key="twilio-connect" views={brokerageTelephone} connectConfigured={telephone.connectConfigured} notSetUpMessage={telephone.notSetUpMessage} />
             )}
-            <AgentPortInCard agents={portInAgents} />
+            <AgentPortInCard key="agent-port-in" agents={portInAgents} />
           </>
         }
       />

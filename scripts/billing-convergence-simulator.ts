@@ -210,8 +210,11 @@ async function main() {
   const vendorSubSrc = src("lib/kernel/vendor-subscription.ts")
   check("vendor status mapper imports the shared normalizer (no drift)",
     /from ['"]@\/lib\/billing\/stripe-status['"]/.test(vendorSubSrc) && /normalizeStripeStatus\(/.test(vendorSubSrc))
-  const pageSrc = src("app/dashboard/admin/billing/page.tsx")
-  check("the Manage-billing button is wired into the tenant billing page", /ManageBillingButton/.test(pageSrc))
+  // Pin moved (wave 159 round QZ, lane SD): the portal button moved from Billing & Tiering's header to the tenant's billing page,
+  // /settings/billing (Billing & Tiering links there once — it had two routes to one thing). Same rule: the tenant billing page
+  // renders it (comments stripped, so a tombstone naming it does not count).
+  const pageSrc = blankComments(src("app/settings/billing/page.tsx"))
+  check("the Manage-billing button is wired into the tenant billing page", /<ManageBillingButton \/>/.test(pageSrc))
 
   // ─── wave 140J ──────────────────────────────────────────────────────────────
   const { buildSubscriptionRow } = await import("../lib/kernel/tenant-creation")

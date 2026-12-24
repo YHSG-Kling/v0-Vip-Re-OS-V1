@@ -11,12 +11,14 @@ import { generateStandupAudio } from "@/app/actions/standup-audio"
 import { getManagerSessionDetail } from "@/app/actions/admin/manager-evals"
 import type { CommandCenterData, CommandCenterAction, CommandCenterSession, ManagerSessionDetail } from "@/lib/kernel/command-center"
 import { MANAGERS } from "@/lib/kernel/manager-registry"
+import { adCallToActionLabel } from "@/lib/ads/ad-creator-types"
 import { plainLabel, CHANNEL_LABEL, PRIORITY_LABEL, SEVERITY_LABEL } from "@/app/components/layout/plain-label"
 import { ManagerTalkFeed } from "./manager-talk-feed"
 import { ManagerActivityFeed } from "./manager-activity-feed"
 import { CommandBar } from "./command-bar"
 import { TwinScenarioPanel } from "./twin-scenario-panel"
 import { NetworkBenchmarksCard } from "./network-benchmarks-card"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
 
 const SESSION_BADGE: Record<string, string> = {
@@ -1181,7 +1183,8 @@ function AdActionPreview({ input, actionType }: { input: Record<string, unknown>
 function AdCreativePreview({ input }: { input: Record<string, unknown> }) {
   const headline = (input.headline as string | null) ?? ""
   const primary = (input.primary_text as string | null) ?? ""
-  const cta = (input.call_to_action as string | null) ?? ""
+  // The ONE CTA label (lib/ads/ad-creator-types.ts adCallToActionLabel — wave 159 round QZ, lane SF): "Sign up", never "SIGN_UP".
+  const cta = adCallToActionLabel(typeof input.call_to_action === "string" ? input.call_to_action : null) ?? ""
   const media = (input.media_asset_url as string | null) ?? null
   const dest = (input.destination_url as string | null) ?? null
   return (
@@ -1680,10 +1683,16 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
     setError(null)
     setRunning(kind)
     startTransition(async () => {
-      const res = kind === "approve"
-        ? await approveAgentAction({ queue: action.queue, actionId: action.id, ...(isClientMsg || isExpiredHold ? { editedBody } : {}), ...(action.authority?.revision ? { revision: action.authority.revision } : {}) })
-        : await rejectAgentAction({ queue: action.queue, actionId: action.id, ...(action.authority?.revision ? { revision: action.authority.revision } : {}) })
+      // A decision that never reached the server is this card's error, never the page's (wave 159 round QZ, lane SA): an
+      // uncaught rejection here threw to the error boundary and took the whole Command Center down. Nothing was decided.
+      let res: Parameters<typeof decisionOutcomeOf>[1] | null
+      try {
+        res = kind === "approve"
+          ? await approveAgentAction({ queue: action.queue, actionId: action.id, ...(isClientMsg || isExpiredHold ? { editedBody } : {}), ...(action.authority?.revision ? { revision: action.authority.revision } : {}) })
+          : await rejectAgentAction({ queue: action.queue, actionId: action.id, ...(action.authority?.revision ? { revision: action.authority.revision } : {}) })
+      } catch { res = null }
       setRunning(null)
+      if (!res) return setError(SERVER_UNREACHABLE_LINE)
       const out = decisionOutcomeOf(kind, res, edited)
       if (out.kind === "done") onResolved(action, out.verdict, out.note)
       else setError(out.message)
@@ -1913,8 +1922,12 @@ function HeldSendTotalsLine({ totals, shown, onMore }: { totals: CommandCenterDa
       {shown < totals.listed && (
         <Button size="sm" variant="outline" disabled={pending} onClick={() => startTransition(async () => {
           setErr(null)
-          const r = await listHeldSendPageAction({ offset: shown, limit: 50 })
-          if (r.ok) onMore(r.items as CommandCenterAction[]); else setErr(r.error)
+          try {
+            const r = await listHeldSendPageAction({ offset: shown, limit: 50 })
+            if (r.ok) onMore(r.items as CommandCenterAction[]); else setErr(r.error)
+          } catch {
+            setErr("More held messages could not be loaded just now — try again.")
+          }
         })}>{pending ? "…" : "Load more held messages"}</Button>
       )}
       {err && <span className="text-red-600">{err}</span>}
@@ -1999,24 +2012,32 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
   function saveCoverage(clear: boolean) {
     setCoverageMsg(null)
     start(async () => {
-      const r = await setDecisionCoverageAction({
-        awayFrom: clear || !from ? null : new Date(`${from}T00:00:00`).toISOString(),
-        awayUntil: clear || !until ? null : new Date(`${until}T23:59:59`).toISOString(),
-        backupUserIds: [backup1, backup2].filter(Boolean),
-        // Kept as recorded — this form does not edit them, and the door replaces the whole record.
-        competencies: me.competencies,
-      })
-      if (r.ok) { if (clear) { setFrom(""); setUntil("") } setCoverageMsg(clear ? "Saved — you are available again." : "Saved.") }
-      else setCoverageMsg(r.error)
+      try {
+        const r = await setDecisionCoverageAction({
+          awayFrom: clear || !from ? null : new Date(`${from}T00:00:00`).toISOString(),
+          awayUntil: clear || !until ? null : new Date(`${until}T23:59:59`).toISOString(),
+          backupUserIds: [backup1, backup2].filter(Boolean),
+          // Kept as recorded — this form does not edit them, and the door replaces the whole record.
+          competencies: me.competencies,
+        })
+        if (r.ok) { if (clear) { setFrom(""); setUntil("") } setCoverageMsg(clear ? "Saved — you are available again." : "Saved.") }
+        else setCoverageMsg(r.error)
+      } catch {
+        setCoverageMsg(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   function recordGrant() {
     setGrantMsg(null)
     start(async () => {
-      const now = new Date()
-      const r = await recordMachineGrantAction({ purposes, channels, audiences, maxPerDay: cap, effectiveFrom: now.toISOString(), expiresAt: new Date(now.getTime() + days * 86_400_000).toISOString() })
-      if (r.ok) { setGrantMsg("Recorded. The AI ISA still checks consent, quiet hours and the daily cap on every message."); setPurposes([]) }
-      else setGrantMsg(r.error)
+      try {
+        const now = new Date()
+        const r = await recordMachineGrantAction({ purposes, channels, audiences, maxPerDay: cap, effectiveFrom: now.toISOString(), expiresAt: new Date(now.getTime() + days * 86_400_000).toISOString() })
+        if (r.ok) { setGrantMsg("Recorded. The AI ISA still checks consent, quiet hours and the daily cap on every message."); setPurposes([]) }
+        else setGrantMsg(r.error)
+      } catch {
+        setGrantMsg(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   // ONE CLICK (wave 159 round QZ, lane QA): the routine class the server offers, recorded by THIS person through the same door —
@@ -2025,8 +2046,12 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
     if (!voiceDropGap) return
     setGrantMsg(null)
     start(async () => {
-      const r = await addVoiceDropsToStandingPolicyAction(voiceDropGap.grantId)
-      setGrantMsg(r.ok ? "Voice drops added to the standing policy." : r.error)
+      try {
+        const r = await addVoiceDropsToStandingPolicyAction(voiceDropGap.grantId)
+        setGrantMsg(r.ok ? "Voice drops added to the standing policy." : r.error)
+      } catch {
+        setGrantMsg(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
 
@@ -2034,17 +2059,25 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
     if (!routineGrant) return
     setGrantMsg(null)
     start(async () => {
-      const now = new Date()
-      const r = await recordMachineGrantAction({ purposes: [...routineGrant.purposes], channels: [...routineGrant.channels], audiences: [...routineGrant.audiences], maxPerDay: routineGrant.maxPerDay, effectiveFrom: now.toISOString(), expiresAt: new Date(now.getTime() + routineGrant.days * 86_400_000).toISOString() })
-      setGrantMsg(r.ok ? "Recorded. Routine AI ISA messages now go out under it; consent, quiet hours and unsubscribes are still checked on every one." : r.error)
+      try {
+        const now = new Date()
+        const r = await recordMachineGrantAction({ purposes: [...routineGrant.purposes], channels: [...routineGrant.channels], audiences: [...routineGrant.audiences], maxPerDay: routineGrant.maxPerDay, effectiveFrom: now.toISOString(), expiresAt: new Date(now.getTime() + routineGrant.days * 86_400_000).toISOString() })
+        setGrantMsg(r.ok ? "Recorded. Routine AI ISA messages now go out under it; consent, quiet hours and unsubscribes are still checked on every one." : r.error)
+      } catch {
+        setGrantMsg(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   function revoke(id: string) {
     setGrantMsg(null)
     start(async () => {
-      const r = await revokeMachineGrantAction(id, revokeWhy[id] ?? "")
-      if (r.ok) { setGrantMsg("Revoked. The AI ISA releases nothing more under it.") }
-      else setGrantMsg(r.error)
+      try {
+        const r = await revokeMachineGrantAction(id, revokeWhy[id] ?? "")
+        if (r.ok) { setGrantMsg("Revoked. The AI ISA releases nothing more under it.") }
+        else setGrantMsg(r.error)
+      } catch {
+        setGrantMsg(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
 

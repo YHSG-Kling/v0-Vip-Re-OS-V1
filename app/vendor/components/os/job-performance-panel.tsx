@@ -6,8 +6,21 @@ import { Progress } from "@/components/ui/progress"
 import { Star, TrendingUp, CheckCircle } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
 
+interface PanelBooking {
+  status?: string | null
+  created_at?: string | null
+  completed_at?: string | null
+  scheduled_date?: string | null
+}
+
 interface JobPerformancePanelProps {
   vendorId: string
+  /**
+   * The vendor's bookings as the page already read them (app/vendor/dashboard/page.tsx → getAllVendorBookings). Given,
+   * the panel counts THESE rows rather than running a second, unlimited vendor_bookings read whose error it dropped —
+   * so its "Completed" is the tile's "Completed" (wave 159 round QZ, lane SF: one reader per screen).
+   */
+  bookings?: readonly PanelBooking[]
 }
 
 interface PerformanceMetrics {
@@ -20,7 +33,7 @@ interface PerformanceMetrics {
   lastMonth: number
 }
 
-export function JobPerformancePanel({ vendorId }: JobPerformancePanelProps) {
+export function JobPerformancePanel({ vendorId, bookings: pageBookings }: JobPerformancePanelProps) {
   const [metrics, setMetrics] = useState<PerformanceMetrics | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -28,11 +41,13 @@ export function JobPerformancePanel({ vendorId }: JobPerformancePanelProps) {
     async function loadMetrics() {
       const supabase = createClient()
 
-      // Get all bookings for this vendor
-      const { data: bookings } = await supabase
-        .from("vendor_bookings")
-        .select("id, status, created_at, completed_at, scheduled_date")
-        .eq("vendor_id", vendorId)
+      // The page's rows when it passed them; otherwise this vendor's bookings (the panel's original read).
+      const bookings: readonly PanelBooking[] | null = pageBookings
+        ? pageBookings
+        : (await supabase
+            .from("vendor_bookings")
+            .select("id, status, created_at, completed_at, scheduled_date")
+            .eq("vendor_id", vendorId)).data
 
       // Get vendor rating — the vendor_ratings review rollup; null = not yet rated (never 0 stars).
       // TOMBSTONE: read vendors.rating; survivor: the rollup (pattern of app/dashboard/vendors/page.tsx).
@@ -92,7 +107,7 @@ export function JobPerformancePanel({ vendorId }: JobPerformancePanelProps) {
     }
 
     loadMetrics()
-  }, [vendorId])
+  }, [vendorId, pageBookings])
 
   if (loading) {
     return (

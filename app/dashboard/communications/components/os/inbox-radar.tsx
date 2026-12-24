@@ -7,7 +7,6 @@ import {
   MessageSquare, 
   Phone, 
   Clock, 
-  AlertTriangle,
   TrendingUp,
   TrendingDown,
   Facebook,
@@ -15,8 +14,10 @@ import {
   Linkedin,
   Twitter,
   Youtube,
-  Globe
+  Globe,
+  Reply
 } from "lucide-react"
+import { formatWaitTime } from "./response-pressure-panel"
 
 // Social platform icons mapping
 const SOCIAL_ICONS: Record<string, typeof Facebook> = {
@@ -42,11 +43,14 @@ interface InboxRadarProps {
   smsUnread: number
   /** null: voicemail is not tracked for this inbox — "—", never a reassuring 0. */
   voicemailCount: number | null
-  urgentCount: number
   /** Minutes; null when no reply was measured in the window — "—" and "no replies in 30 days", never an invented number. */
   avgResponseTime: number | null
   responseTimeTrend: "up" | "down" | "stable" | null
-  oldestUnreadHours: number
+  /**
+   * The awaiting-reply queue the Response Pressure panel draws (wave 159 round QZ, lane SF): how many threads wait on the
+   * agent and the longest wait, both read from THAT list so the tile and the panel say one thing. null: the read failed.
+   */
+  awaitingReply: { count: number; oldestHours: number | null } | null
   // Social media channel counts
   socialChannels?: SocialChannelCount[]
   totalSocialUnread?: number
@@ -57,10 +61,9 @@ export function InboxRadar({
   emailUnread,
   smsUnread,
   voicemailCount,
-  urgentCount,
   avgResponseTime,
   responseTimeTrend,
-  oldestUnreadHours,
+  awaitingReply,
   socialChannels = [],
   totalSocialUnread = 0,
 }: InboxRadarProps) {
@@ -87,12 +90,14 @@ export function InboxRadar({
     <div className="space-y-4">
       {/* Primary Channels */}
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
-        {/* Total Unread */}
+        {/* Unread — conversations.unread_count, every channel. It is NOT the awaiting-reply count: a message can be read
+            and still unanswered, so the two tiles are named for what each counts (wave 159 round QZ, lane SF — this tile
+            read "Total Inbox", which a person took for the size of the queue below it). */}
         <Card className="border-l-4 border-l-primary">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
               <Inbox className="h-4 w-4" />
-              Total Inbox
+              Unread
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -143,19 +148,27 @@ export function InboxRadar({
           </CardContent>
         </Card>
 
-        {/* Urgent */}
-        <Card className={urgentCount > 0 ? "border-destructive bg-destructive/5" : ""}>
+        {/* Awaiting your reply — the SAME list the Response Pressure panel draws, with its one age. It replaced an "Urgent"
+            tile whose 0 was printed whether or not any message had been read for urgency; urgency now lives where it is
+            measured — the Critical count in Sentiment & Urgency and the strip's "N urgent" badge. */}
+        <Card className={awaitingReply && awaitingReply.count > 0 ? "border-amber-500/60" : ""}>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4" />
-              Urgent
+              <Reply className="h-4 w-4" />
+              Awaiting your reply
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className={`text-3xl font-bold ${urgentCount > 0 ? "text-destructive" : ""}`}>
-              {urgentCount}
+            <div className="text-3xl font-bold" data-awaiting-reply={awaitingReply ? awaitingReply.count : "unread"}>
+              {awaitingReply ? awaitingReply.count : "—"}
             </div>
-            <p className="text-xs text-muted-foreground mt-1">need attention</p>
+            <p className={`text-xs mt-1 ${awaitingReply?.oldestHours != null ? getUrgencyColor(awaitingReply.oldestHours) : "text-muted-foreground"}`}>
+              {awaitingReply == null
+                ? "could not be read just now"
+                : awaitingReply.oldestHours != null
+                  ? `oldest waiting ${formatWaitTime(awaitingReply.oldestHours)}`
+                  : "nobody is waiting on you"}
+            </p>
           </CardContent>
         </Card>
 
@@ -175,14 +188,7 @@ export function InboxRadar({
               {responseTimeTrend === "down" && <TrendingDown className="h-4 w-4 text-green-600" />}
               {responseTimeTrend === "up" && <TrendingUp className="h-4 w-4 text-destructive" />}
             </div>
-            {avgResponseTime === null && (
-              <p className="text-xs text-muted-foreground mt-1">no replies in 30 days</p>
-            )}
-            {oldestUnreadHours > 0 && (
-              <p className={`text-xs mt-1 ${getUrgencyColor(oldestUnreadHours)}`}>
-                Oldest: {oldestUnreadHours}h ago
-              </p>
-            )}
+            <p className="text-xs text-muted-foreground mt-1">{avgResponseTime === null ? "no replies in 30 days" : "last 30 days"}</p>
           </CardContent>
         </Card>
       </div>

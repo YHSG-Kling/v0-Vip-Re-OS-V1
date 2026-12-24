@@ -31,6 +31,9 @@ import { AuditFeedPanel } from "@/app/dashboard/compliance/components/os/audit-f
 import { AIComplianceReviewPanel } from "@/app/dashboard/compliance/components/os/ai-compliance-review-panel"
 import { PolicyReportingPanel } from "@/app/dashboard/compliance/components/os/policy-reporting-panel"
 import { CdaReviewPanel } from "@/app/dashboard/compliance/components/os/cda-review-panel"
+// The CDA queue's own reader — the panel's — asked here too, so an EMPTY queue joins the "nothing open" line instead of drawing
+// a tall card that says so (wave 159 round QZ, lane SC). A refused read is named in "Couldn't load", never folded as clear.
+import { listCdasForComplianceReviewAction } from "@/app/actions/cda-portal-list"
 import { complianceWindowReviewed, NOTHING_REVIEWED_SENTENCE } from "@/lib/compliance/compliance-flag-policy"
 // No enum token on screen (lane R3): a stored key (`broker_admin`, `fair_housing`, `high`) is read through the one
 // formatter for it — userTypeLabel for a role, formatFieldName for any other key — never printed raw.
@@ -55,7 +58,7 @@ export default async function ComplianceDashboardPage() {
   // → submitComplianceReviewDecision writes compliance_flags) while never LISTING
   // one, so the officer could close a flag they had no way to see. Both come from
   // getComplianceOfficerDashboard, which is brokerage-scoped via requireCaller().
-  const [pendingApprovals, violations, monthlyReport, transactionComplianceLogs, certStatus, complianceRiskScore, officerLedger] = await Promise.all([
+  const [pendingApprovals, violations, monthlyReport, transactionComplianceLogs, certStatus, complianceRiskScore, officerLedger, cdaQueue] = await Promise.all([
     getPendingApprovals(),
     getComplianceViolations(),
     generateComplianceReport({
@@ -68,6 +71,7 @@ export default async function ComplianceDashboardPage() {
     user ? calculateComplianceRiskScore().catch(() => ({ ok: false as const, error: "The risk score could not be computed." })) : Promise.resolve(null),
     // A thrown read is a FAILED read, not an empty queue: it carries `error`, and the page says so.
     getComplianceOfficerDashboard().catch(() => ({ pendingReviews: [], recentViolations: [], error: "The review queue could not be read." })),
+    listCdasForComplianceReviewAction().catch(() => ({ success: false as const, error: "The CDA queue could not be read." })),
   ])
 
   // Document access audit — the reader for document_audit_trail (wave 46 lane
@@ -324,7 +328,9 @@ export default async function ComplianceDashboardPage() {
   // line; each area whose read FAILED is named in "Couldn't load" — never folded into the clear list (fail closed).
   if (logsUnread) unread.push("Flagged files", "Pending disclosures", "Exceptions")
   if (documentAccessAudit.error) unread.push("Document access")
+  if (!cdaQueue.success) unread.push("Commission disbursement authorizations")
   const show = {
+    cda: cdaQueue.success && cdaQueue.items.length > 0,
     reg: regChanges.length > 0,
     flagged: !logsUnread && flaggedFiles.length > 0,
     disclosures: !logsUnread && missingDisclosures.length > 0,
@@ -338,9 +344,18 @@ export default async function ComplianceDashboardPage() {
   const AREA: Array<[keyof typeof show, string]> = [
     ["flagged", "Flagged files"], ["disclosures", "Pending disclosures"], ["exceptions", "Exceptions"], ["audit", "Audit feed"],
     ["reg", "Regulatory changes"], ["retention", "Retention schedule"], ["scans", "Document scans"], ["tasks", "Field obligations"],
-    ["access", "Document access"],
+    ["access", "Document access"], ["cda", "Commission disbursement authorizations"],
   ]
   const nothingOpenIn = AREA.filter(([k, label]) => !show[k] && !unread.includes(label)).map(([, label]) => label)
+
+  // ── THE QUIET WINDOW, SAID ONCE (wave 159 round QZ, lane SC) ──────────────────────────────────────────────────────────
+  // With nothing reviewed, nothing logged and nothing waiting, four cards said the same "nothing": the risk score ("Not
+  // scored"), the radar (two "Not measured" rows), the "Nothing open in" line and the CDA card. They fold into ONE card that
+  // still states each measurement — the score is not scored, the radar is not measured, which areas were read and are clear,
+  // which could not be read — and points at the one useful step. Nothing is dropped: the moment any of them has something to
+  // say (a review, a log, a pending item, a flagged file), the individual cards return.
+  const quietWindow = !!riskScore && !windowReviewed && allLogs.length === 0 && complianceRate === null
+    && reviewBacklog === 0 && flaggedFiles.length === 0 && openExceptions === 0 && missingDisclosures.length === 0
 
   return (
     <div className="container mx-auto p-4 sm:p-6 space-y-6">
@@ -429,7 +444,46 @@ export default async function ComplianceDashboardPage() {
           </CardContent>
         </Card>
       )}
-      {riskScore && !windowReviewed && (
+      {quietWindow && (
+        <Card id={show.cda ? undefined : "cda-queue"} className="border-slate-300 bg-slate-50" data-testid="compliance-nothing-to-report">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <Shield className="h-4 w-4 text-slate-600" aria-hidden />
+              Nothing to report yet
+            </CardTitle>
+            <CardDescription>Whole brokerage, last 30 days</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <p data-testid="risk-score-not-scored">
+              <span className="font-medium">Risk score:</span> {NOTHING_REVIEWED_SENTENCE} It appears once the first review is recorded.
+            </p>
+            <p>
+              <span className="font-medium">Risk radar:</span> critical pressure and the compliance rate are not measured — no
+              compliance check has run on a file or a communication.
+            </p>
+            {nothingOpenIn.length > 0 && (
+              <p className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-green-600 mt-0.5 shrink-0" aria-hidden />
+                <span><span className="font-medium">Nothing open in:</span> {nothingOpenIn.join(" · ")}</span>
+              </p>
+            )}
+            {unread.length > 0 && (
+              <p className="flex items-start gap-2 text-red-800" role="alert">
+                <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden />
+                <span>
+                  <span className="font-medium">Couldn&apos;t load:</span> {unread.join(" · ")} — not counted as clear.{" "}
+                  <Link href="/dashboard/compliance" className="underline underline-offset-2">Try again</Link>
+                </span>
+              </p>
+            )}
+            <p className="text-muted-foreground">
+              Start the record by checking a piece of content in{" "}
+              <Link href="#ai-compliance-review" className="underline underline-offset-2">AI Compliance Review</Link> below.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+      {riskScore && !windowReviewed && !quietWindow && (
         <Card className="border-slate-300 bg-slate-50" data-testid="risk-score-not-scored">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium flex items-center gap-2">
@@ -622,8 +676,8 @@ export default async function ComplianceDashboardPage() {
       )}
 
       {/* Areas with nothing open, named once; areas that could not be read, named as such */}
-      {(nothingOpenIn.length > 0 || unread.length > 0) && (
-        <Card>
+      {!quietWindow && (nothingOpenIn.length > 0 || unread.length > 0) && (
+        <Card id={show.cda ? undefined : "cda-queue"}>
           <CardContent className="p-4 space-y-2 text-sm">
             {nothingOpenIn.length > 0 && (
               <p className="flex items-start gap-2">
@@ -651,7 +705,7 @@ export default async function ComplianceDashboardPage() {
           columns, not three: with the usual four cards, three columns left the CDA card alone on a row at 1440 with two
           thirds of the row blank beside it (lane FQ5); two columns pair them. */}
       <div className="columns-1 gap-6 lg:columns-2 [&>*]:mb-6 [&>*]:break-inside-avoid">
-        <ComplianceRiskRadar
+        {!quietWindow && <ComplianceRiskRadar
           measured={windowReviewed || allLogs.length > 0}
           flaggedFiles={flaggedFiles.length}
           openExceptions={openExceptions}
@@ -659,14 +713,16 @@ export default async function ComplianceDashboardPage() {
           criticalPressure={criticalPressure}
           reviewBacklog={reviewBacklog}
           complianceRate={complianceRate}
-        />
+        />}
         {show.flagged && <FlaggedFilesPanel flaggedFiles={flaggedFiles} />}
         {show.disclosures && <MissingDisclosuresPanel missingDisclosures={missingDisclosures} />}
         {show.exceptions && <ExceptionReviewPanelWrapper exceptions={exceptions} />}
         {/* id target for command-palette-items.ts "View pending CDAs" → /dashboard/compliance#cda-queue (anchor-census 4a) */}
-        <div id="cda-queue">
-          <CdaReviewPanel />
-        </div>
+        {show.cda && (
+          <div id="cda-queue">
+            <CdaReviewPanel />
+          </div>
+        )}
         {show.audit && <AuditFeedPanel auditEvents={auditEvents || []} />}
         <AIComplianceReviewPanel />
         <PolicyReportingPanel

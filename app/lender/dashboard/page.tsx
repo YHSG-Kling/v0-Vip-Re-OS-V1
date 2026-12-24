@@ -213,9 +213,9 @@ export default async function LenderDashboardPage() {
                   { label: 'Underwriting', href: '/lender/underwriting' },
                   { label: 'Documents', href: '/lender/documents' },
                 ].map((action) => (
-                  <Link key={action.href} href={action.href}>
-                    <Button variant="outline" size="sm" className="w-full h-auto min-h-touch whitespace-normal text-center">{action.label}</Button>
-                  </Link>
+                  <Button key={action.href} asChild variant="outline" size="sm" className="w-full h-auto min-h-touch whitespace-normal text-center">
+                    <Link href={action.href}>{action.label}</Link>
+                  </Button>
                 ))}
               </CardContent>
             </Card>

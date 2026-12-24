@@ -68,6 +68,9 @@ type Mode = "request_changes" | "manual_override" | "send_to_title" | null
 export function CdaReviewPanel() {
   const [items, setItems] = useState<CdaReviewItem[]>([])
   const [loading, setLoading] = useState(true)
+  // A refused read is NOT an empty queue (CLAUDE.md §4 fail closed — wave 159 round QZ, lane SC): it used to be dropped
+  // (`if (res.success)` and nothing else), so a failed read drew "No commission disbursement authorization is waiting".
+  const [loadFailed, setLoadFailed] = useState(false)
   const [pending, startTransition] = useTransition()
 
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -82,7 +85,7 @@ export function CdaReviewPanel() {
   async function reload() {
     setLoading(true)
     const res = await listCdasForComplianceReviewAction()
-    if (res.success) setItems(res.items)
+    if (res.success) { setItems(res.items); setLoadFailed(false) } else setLoadFailed(true)
     setLoading(false)
   }
 
@@ -233,6 +236,11 @@ export function CdaReviewPanel() {
         {loading ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+          </div>
+        ) : loadFailed ? (
+          <div className="space-y-2 text-sm text-red-800" role="alert" data-cda-read-failed>
+            <p>We couldn&apos;t read the authorizations waiting for review, so none are shown. Nothing was changed.</p>
+            <Button size="sm" variant="outline" onClick={() => void reload()}>Try again</Button>
           </div>
         ) : items.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-center">
