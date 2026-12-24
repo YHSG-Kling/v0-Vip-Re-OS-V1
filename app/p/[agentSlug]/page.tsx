@@ -9,7 +9,7 @@ import {
 } from "lucide-react"
 import { ProfileLeadCaptureForm } from "./profile-lead-capture-form"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
-import { listingPhotoUrl, tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
+import { listingPhotoUrl, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
 import { HomeCover } from "@/app/components/portal/HomeCover"
 
 export const dynamic = "force-dynamic"
@@ -155,7 +155,8 @@ async function loadProfile(slug: string): Promise<{
       brokerageName: brokerage?.name ?? null,
       brokeragePhone: brokerage?.phone ?? null,
       brokerageLogoUrl: (brokerage as { logo_url?: string | null } | null)?.logo_url ?? null,
-      primaryColor: brokerage?.primary_color ?? "#0f172a",
+      // The website's own rule (siteBrandColor): a #rrggbb value, else the neutral navy — an unchecked stored value was painted as is.
+      primaryColor: siteBrandColor(brokerage?.primary_color).color,
       totalSalesLifetime: agent.total_sales_lifetime ?? null,
       listingsActive: agent.listings_active ?? null,
     },
@@ -195,7 +196,7 @@ export default async function AgentPublicProfilePage({
   if (!data) notFound()
 
   const { profile, listings, reviews, averageRating, chat } = data
-  const brand = profile.primaryColor ?? "#0f172a"
+  const brand = siteBrandColor(profile.primaryColor).color
   // THE AGENT'S OWN NUMBER, in the one order the brand cascade uses (lib/branding/resolve-brand-context.ts `phone`, lane SH —
   // SH13): agents.phone_office, then agents.phone_mobile, then users.phone (the number the client portal shows). This page read
   // mobile-then-office and dropped users.phone it had selected, so an agent whose only number is their seat's showed no Call
@@ -489,7 +490,7 @@ export default async function AgentPublicProfilePage({
       {chat.brokerageSlug && chat.widgetEnabled && (
         <SiteChatLauncher
           brokerageSlug={chat.brokerageSlug}
-          accentColor={profile.primaryColor ?? "#0f172a"}
+          accentColor={brand}
           assistantLabel={chat.assistantName}
           widgetQuery={`agent=${agentSlug}`}
           livePublicId={chat.livePublicId}
