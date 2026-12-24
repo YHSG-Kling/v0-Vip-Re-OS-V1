@@ -254,8 +254,9 @@ function StageCoachingCard({
   return (
     <Card className="mb-4">
       <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base font-medium">{name}</CardTitle>
+        {/* Wraps with a gap (lane UB — the review: at 360 "Grace Abernathy" touched "Ready to offer"). */}
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1" data-playbook-card-header="">
+          <CardTitle className="min-w-0 text-base font-medium">{name}</CardTitle>
           {/* The stage in the ladder's own words (lib/contacts/buyer-stage.ts), never the stored key in capitals. */}
           <Badge className={stageBadgeColor}>{type === "buyer" && isBuyerStage(stage) ? BUYER_STAGE_LABELS[stage] : plainLabel(WORDS_ONLY, stage)}</Badge>
         </div>
@@ -349,26 +350,28 @@ function StageCoachingCard({
               <span className="font-medium">Next: </span>
               {coaching.next_action_prompt}
             </p>
+            {/* A compact text button, not a full-width one (lane UB — the review: five full-width "Add as task" buttons carried
+                the same weight as the page's one primary, the Academy fix). */}
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
-              className="w-full"
+              className="-ml-2 h-auto min-h-touch px-2 text-primary hover:text-primary sm:min-h-8"
               onClick={addNextActionAsTask}
               disabled={addingTask || taskAdded}
             >
               {taskAdded ? (
                 <>
-                  <CheckCircle2 className="mr-2 h-3.5 w-3.5" />
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                   Added to your tasks
                 </>
               ) : addingTask ? (
                 <>
-                  <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                   Adding…
                 </>
               ) : (
                 <>
-                  <Target className="mr-2 h-3.5 w-3.5" />
+                  <Target className="h-3.5 w-3.5" aria-hidden="true" />
                   Add as task
                 </>
               )}
@@ -435,11 +438,15 @@ export function CoachingDashboardClient({
   const [aiInsights, setAiInsights] = useState<any>(null)
   const [aiInsightsLoading, setAiInsightsLoading] = useState(false)
   const [aiInsightsLoaded, setAiInsightsLoaded] = useState(false)
+  const [aiInsightsUnread, setAiInsightsUnread] = useState(false)
 
   // `force` lets an explicit retry re-run. Without it the tab click set
   // goalCoachingLoaded=true, so the retry button in the empty state hit the guard on
   // the first line and returned immediately — a button that could never do anything.
   function loadGoalCoaching(force = false) {
+    // Goal coaching is a model call (app/actions/ai-agent-goals.ts aiCoachGoalProgress → generateObject), refused with no AI
+    // provider: with AI off it is never asked for, and its tab is not offered (lane UB).
+    if (aiOff) return
     if (goalCoachingLoaded && !force) return
     setGoalCoachingLoading(true)
     aiCoachGoalProgress({ agentId, brokerageId }).then((res) => {
@@ -461,7 +468,11 @@ export function CoachingDashboardClient({
       // getAgentCoachingInsights returns a bare [] on a query error and the rollup object
       // on success. `[]` is truthy, so `res ?? null` rendered the populated branch with an
       // undefined score and zero conversations — a failure dressed up as "0 out of 0".
-      const rollup = res && !Array.isArray(res) ? res : null
+      // A rollup over NO conversation is the same zero (an average of nothing printed as "0/100") — none, not a score (lane UB);
+      // a refused read is said as unread, never as "none analyzed".
+      const unread = !res || Array.isArray(res)
+      const rollup = !unread && ((res as { conversations?: unknown[] }).conversations?.length ?? 0) > 0 ? res : null
+      setAiInsightsUnread(unread)
       setAiInsights(rollup)
       setAiInsightsLoaded(true)
       setAiInsightsLoading(false)
@@ -543,11 +554,14 @@ export function CoachingDashboardClient({
             : "What to work on next from your own recent work, and a playbook for each client by stage"}
         </p>
         {/* AI off is said ONCE, in one plain line that names who can turn it on (wave 159 round QZ, lane FR-C). */}
+        {/* The icon stays on the sentence's first line (lane UB: at 360 the wrapping row put it on a line of its own). */}
         {aiOff && (
-          <p role="status" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground" data-ai-off>
-            <Brain className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{aiOff.line}</span>
-            {aiOff.supportHref && <Link href={aiOff.supportHref} className="font-medium text-foreground underline underline-offset-2">Ask support</Link>}
+          <p role="status" className="mt-2 flex items-start gap-2 text-sm text-muted-foreground" data-ai-off>
+            <Brain className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">
+              {aiOff.line}
+              {aiOff.supportHref && <> <Link href={aiOff.supportHref} className="font-medium text-foreground underline underline-offset-2">Ask support</Link></>}
+            </span>
           </p>
         )}
       </div>
@@ -637,14 +651,24 @@ export function CoachingDashboardClient({
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
-        {/* LEFT — Weekly Report Card (1/4 width) */}
-        <div className="lg:col-span-1">
-          <Card className="lg:sticky lg:top-6">
+        {/* LEFT — the Weekly Report, then the Interventions under it (1/4 width). Lane UB (the review: the report column ended
+            about 500 px above the playbooks at 1440, a tall blank under the score). TOMBSTONE: lane FQ6's `lg:sticky lg:top-6` on
+            the report card is gone — the card is taller than a laptop viewport (about 1,090 px at 1440), so while it stuck its own
+            bottom ("Also to fix" and the report button) sat below the fold until the grid ended, and a capture drew it as that
+            blank. The column now carries content instead: the Interventions card that stood first in the right column. Nothing in
+            the grid sticks at any width (FQ6's rule, nothing sticky below lg, holds a fortiori). */}
+        <div className="space-y-6 lg:col-span-1" data-coaching-report-column="">
+          <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Trophy className="h-5 w-5 text-amber-600" />
                 Weekly Report
               </CardTitle>
+              {/* Its real source (lane UB): the report is worked out by lib/kernel/agent-coaching.ts from the agent's own rows and
+                  calls no model, so AI being off neither stops it nor its button. */}
+              <CardDescription className="text-xs" data-weekly-report-source="">
+                Worked out from your own deals, showings, calls and training. No AI writes it{aiOff ? ", so it keeps updating while AI is off" : ""}.
+              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               {weeklyReport ? (
@@ -670,6 +694,11 @@ export function CoachingDashboardClient({
                         </li>
                       ))}
                     </ul>
+                    {/* What works is what the team can learn from: one link down to "Your articles" (lane UB — the review: the
+                        articles form sat at the bottom with no link to the coaching above it). */}
+                    <a href="#your-articles" className="mt-1 inline-flex min-h-touch items-center text-xs font-medium text-primary underline-offset-2 hover:underline sm:min-h-0">
+                      Write it up for your team
+                    </a>
                   </div>}
 
                   {/* Top Recommendation */}
@@ -763,6 +792,63 @@ export function CoachingDashboardClient({
               </Button>
             </CardContent>
           </Card>
+
+          {/* Proactive Interventions — under the report (lane UB; it stood first in the right column). A deal lands here when its
+              health check finds it at risk (app/api/cron/deal-health-scan/route.ts writes proactive_interventions for an at-risk or
+              critical deal). Empty, it is one line that says so and where to look next — no "(0)" over "No active interventions". */}
+          <Card data-coaching-interventions="">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <AlertTriangle className="h-5 w-5 text-orange-600" aria-hidden="true" />
+                {localInterventions.length > 0 ? `Interventions (${localInterventions.length})` : "Interventions"}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {localInterventions.length === 0 ? (
+                <p className="text-sm text-muted-foreground" data-empty-next-step="">
+                  No deal needs you to step in. A deal shows here when its health check finds it at risk.{" "}
+                  <Link href="/dashboard/transactions" className="font-medium text-foreground underline underline-offset-2">See your deals</Link>
+                </p>
+              ) : (
+                localInterventions.map((intervention) => (
+                  <div
+                    key={intervention.id}
+                    className="rounded-lg border bg-card p-3"
+                  >
+                    <div className="mb-2 flex items-start justify-between">
+                      <Badge
+                        variant="outline"
+                        className={`capitalize ${severityColors[intervention.severity] ?? ""}`}
+                      >
+                        {intervention.severity}
+                      </Badge>
+                    </div>
+                    <p className="mb-1 text-sm font-medium text-foreground">
+                      {intervention.issue_detected}
+                    </p>
+                    <p className="mb-2 text-xs text-muted-foreground">
+                      {intervention.ai_recommendation}
+                    </p>
+                    {/* A compact text button (lane UB — the review: full-width outline buttons competed with the one primary). */}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="-ml-2 h-auto min-h-touch px-2 sm:min-h-8"
+                      onClick={() => handleResolveIntervention(intervention.id)}
+                      disabled={resolvingId === intervention.id}
+                    >
+                      {resolvingId === intervention.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      Mark resolved
+                    </Button>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
         </div>
 
         {/* CENTER — Stage Playbooks (2/4 width). No inner max-height scroll on any tab or side card (wave 159 round QZ, lane FQ6):
@@ -772,7 +858,10 @@ export function CoachingDashboardClient({
             <CardHeader>
               <CardTitle>Stage Playbooks</CardTitle>
               <CardDescription>
-                {aiOff ? "A standard playbook for each client's journey stage" : "AI coaching tailored to each client's journey stage"}
+                {/* With AI off a playbook is not refreshed: the engines serve the one on file as it stands, or the standard one when
+                    none is on file (lib/intelligence/coaching-engine.ts, lib/seller-coaching/coaching-generator.ts — lane FR-C). "A
+                    standard playbook" was true only of the second (lane UB). */}
+                {aiOff ? "The playbook on file for each client's journey stage, or the standard one where none is on file" : "AI coaching tailored to each client's journey stage"}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -787,16 +876,20 @@ export function CoachingDashboardClient({
                     Sellers ({sellerCoaching.length})
                   </TabsTrigger>
                   {/* Arrow, not a bare reference — a bare handler would pass the
-                      MouseEvent as `force` (truthy) and refetch on every tab click. */}
-                  <TabsTrigger value="goals" className="text-xs gap-1" onClick={() => loadGoalCoaching()}>
-                    <TrendingUp className="h-3.5 w-3.5" />
+                      MouseEvent as `force` (truthy) and refetch on every tab click.
+                      With AI off the tab is not offered (lane UB): goal coaching is a model call the missing provider refuses, and
+                      the banner above names it among what is off. */}
+                  <TabsTrigger value="goals" className="text-xs gap-1" onClick={() => loadGoalCoaching()} disabled={!!aiOff} data-ai-needed={aiOff ? "off" : undefined}>
+                    <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
                     Goal Coaching
                   </TabsTrigger>
                   {/* Arrow, not a bare reference — a bare handler passes the MouseEvent as
-                      `force` (truthy) and refetches on every tab click. */}
+                      `force` (truthy) and refetches on every tab click.
+                      With AI off this tab only READS analyses made while AI was on (app/actions/ai-predictions.ts
+                      getAgentCoachingInsights reads conversation_intelligence; no model call), so it says "Past insights" (lane UB). */}
                   <TabsTrigger value="insights" className="text-xs gap-1" onClick={() => loadAiInsights()}>
-                    <Brain className="h-3.5 w-3.5" />
-                    AI Insights
+                    <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                    {aiOff ? "Past insights" : "AI Insights"}
                   </TabsTrigger>
                 </TabsList>
 
@@ -985,6 +1078,13 @@ export function CoachingDashboardClient({
 
                 {/* AI Insights Tab */}
                 <TabsContent value="insights" className="space-y-4">
+                  {/* Their real source, with AI off (lane UB): every row here was written by the AI analysis of a conversation
+                      (app/actions/ai-predictions.ts analyzeConversation), which cannot run without a provider. */}
+                  {aiOff && !aiInsightsLoading && aiInsights ? (
+                    <p className="text-xs text-muted-foreground" data-insight-source="">
+                      From the AI analysis of your conversations, made before it was turned off. New conversations are not analyzed until it is back on.
+                    </p>
+                  ) : null}
                   {aiInsightsLoading ? (
                     <div className="flex items-center gap-2 py-8 justify-center text-muted-foreground text-sm">
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -993,7 +1093,7 @@ export function CoachingDashboardClient({
                   ) : !aiInsights ? (
                     <div className="py-12 text-center space-y-3">
                       <Brain className="mx-auto h-12 w-12 text-muted-foreground/40" />
-                      <p className="text-muted-foreground text-sm">No conversation intelligence yet.</p>
+                      <p className="text-muted-foreground text-sm">{aiInsightsUnread ? "Your conversation insights could not be read just now." : aiOff ? "No conversation was analyzed before AI was turned off, so there is nothing to show." : "No conversation intelligence yet."}</p>
                     </div>
                   ) : (
                     <>
@@ -1059,74 +1159,24 @@ export function CoachingDashboardClient({
           </Card>
         </div>
 
-        {/* RIGHT — Live Intelligence Feed (1/4 width) */}
+        {/* RIGHT — Live Intelligence Feed (1/4 width): Call Behavior and Suggestions. The Interventions card moved under the
+            Weekly Report (lane UB; survivor: the card marked data-coaching-interventions in the left column above). */}
         <div className="space-y-6 lg:col-span-1">
-          {/* Proactive Interventions */}
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <AlertTriangle className="h-5 w-5 text-orange-600" />
-                Interventions ({localInterventions.length})
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {localInterventions.length === 0 ? (
-                <p className="py-4 text-center text-sm text-muted-foreground">
-                  No active interventions
-                </p>
-              ) : (
-                localInterventions.map((intervention) => (
-                  <div
-                    key={intervention.id}
-                    className="rounded-lg border bg-card p-3"
-                  >
-                    <div className="mb-2 flex items-start justify-between">
-                      <Badge
-                        variant="outline"
-                        className={severityColors[intervention.severity]}
-                      >
-                        {intervention.severity}
-                      </Badge>
-                    </div>
-                    <p className="mb-1 text-sm font-medium text-foreground">
-                      {intervention.issue_detected}
-                    </p>
-                    <p className="mb-3 text-xs text-muted-foreground">
-                      {intervention.ai_recommendation}
-                    </p>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="w-full"
-                      onClick={() => handleResolveIntervention(intervention.id)}
-                      disabled={resolvingId === intervention.id}
-                    >
-                      {resolvingId === intervention.id ? (
-                        <Loader2 className="mr-2 h-3 w-3 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="mr-2 h-3 w-3" />
-                      )}
-                      Mark Resolved
-                    </Button>
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Call behavior — the aggregate pattern across this week's analyzed
-              calls (them-first score, talk/listen ratio). Sourced from
-              getCoachingTips; the per-call insight list lives on
-              /dashboard/voice/isa and is deliberately not duplicated here. */}
+          {/* Call Behavior — the notes the analysis of each recorded call wrote (getCoachingTips reads call_coaching_insights, last 7
+              days, not dismissed). Their real source (lane UB): lib/voice/call-coaching.ts projects them from a call's AI analysis
+              (lib/voice/call-analysis.ts, app/actions/ai-voice-transcription.ts), so they are per-call notes, not "patterns", and
+              with AI off nothing new arrives — any shown were made while it was on. The per-call list lives on /dashboard/voice/isa. */}
           {callCoachingTips.length > 0 && (
             <Card>
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <Gauge className="h-5 w-5 text-sky-600" />
+                  <Gauge className="h-5 w-5 text-sky-600" aria-hidden="true" />
                   Call Behavior ({callCoachingTips.length})
                 </CardTitle>
-                <CardDescription className="text-xs">
-                  Patterns across the calls analyzed in the last 7 days
+                <CardDescription className="text-xs" data-call-notes-source="">
+                  {aiOff
+                    ? "From the AI analysis of your calls in the last 7 days, made before it was turned off. New calls are not analyzed until it is back on."
+                    : "From the AI analysis of your calls in the last 7 days"}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -1137,9 +1187,9 @@ export function CoachingDashboardClient({
                       <Badge variant="outline" className="max-w-full whitespace-normal text-left capitalize">{String(tip.category ?? "").replace(/_/g, " ")}</Badge>
                       <Badge
                         variant="outline"
-                        className={tip.priority === "high"
+                        className={`capitalize ${tip.priority === "high"
                           ? "border-red-200 bg-red-50 text-red-700"
-                          : "border-amber-200 bg-amber-50 text-amber-700"}
+                          : "border-amber-200 bg-amber-50 text-amber-700"}`}
                       >
                         {tip.priority}
                       </Badge>
@@ -1152,18 +1202,21 @@ export function CoachingDashboardClient({
             </Card>
           )}
 
-          {/* Smart Suggestions */}
-          <Card>
+          {/* Smart Suggestions. Empty, one line says so and where they come from, with the next step (lane UB — the review: "(0)"
+              over "No pending suggestions" gave none). They are written as the agent works a contact or a message
+              (app/actions/contact-details.ts, app/actions/ai-reply-coach.ts, app/api/providers/inbound/route.ts). */}
+          <Card data-coaching-suggestions="">
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
-                <Lightbulb className="h-5 w-5 text-yellow-700" />
-                Suggestions ({localSuggestions.length})
+                <Lightbulb className="h-5 w-5 text-yellow-700" aria-hidden="true" />
+                {localSuggestions.length > 0 ? `Suggestions (${localSuggestions.length})` : "Suggestions"}
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               {localSuggestions.length === 0 ? (
-                <p className="py-4 text-center text-sm text-muted-foreground">
-                  No pending suggestions
+                <p className="text-sm text-muted-foreground" data-empty-next-step="">
+                  No suggestion is waiting. Suggestions come in as you work your contacts and their messages.{" "}
+                  <Link href="/crm" className="font-medium text-foreground underline underline-offset-2">Open your contacts</Link>
                 </p>
               ) : (
                 localSuggestions.map((suggestion) => (
@@ -1176,29 +1229,33 @@ export function CoachingDashboardClient({
                       {/* WAVE 159 round Z (lane ZP, running app): priority is the word the CHECK admits (low | medium | high); "P{priority}" printed "Phigh" */}
                       {suggestion.priority ? <Badge variant="secondary" className="capitalize">{String(suggestion.priority).replace(/_/g, " ")}</Badge> : null}
                     </div>
-                    <p className="mb-3 text-xs text-muted-foreground">{suggestion.description}</p>
-                    <div className="flex gap-2">
-                      {/* Secondary: the Fix first action above is the page's one primary (wave 159 round QZ pass 6, lane TA). */}
+                    {suggestion.description ? <p className="mb-2 text-xs text-muted-foreground">{suggestion.description}</p> : null}
+                    <div className="flex items-center justify-between gap-2">
+                      {/* A compact text button: the Fix first action above is the page's one filled primary (wave 159 round QZ pass 6,
+                          lane TA; pass 7, lane UB — the review: three full-width "Mark done" buttons competed with it). */}
                       <Button
                         size="sm"
-                        variant="outline"
-                        className="flex-1"
+                        variant="ghost"
+                        className="-ml-2 h-auto min-h-touch px-2 sm:min-h-8"
                         onClick={() => handleSuggestionAction(suggestion.id, "executed")}
                         disabled={executingId === suggestion.id}
                       >
                         {executingId === suggestion.id ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                         ) : (
-                          "Mark done"
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
+                        Mark done
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
+                        className="h-auto min-h-touch px-2 sm:min-h-8"
+                        aria-label={`Dismiss: ${suggestion.title}`}
                         onClick={() => handleSuggestionAction(suggestion.id, "ignored")}
                         disabled={executingId === suggestion.id}
                       >
-                        <XCircle className="h-4 w-4" />
+                        <XCircle className="h-4 w-4" aria-hidden="true" />
                       </Button>
                     </div>
                   </div>

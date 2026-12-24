@@ -9,8 +9,9 @@
  *      A1 the kernel's production win says the closings are THIS YEAR's (composeCoachingBrief) — the Weekly Report drew
  *         "2 closings booked ($22,572 GCI year-to-date)" under "This Week's Wins".
  *      A2 the Weekly Report heads its wins "What's working", never "This Week's Wins" (the wins are 90-day / YTD measures).
- *      A3 the page does not stretch to the viewport (no min-h-screen on its root), the Weekly Report card is sticky only at
- *         lg (below lg a sticky card is a layer the fixed bottom nav covers), and the "Generate New Report" label wraps.
+ *      A3 the page does not stretch to the viewport (no min-h-screen on its root), nothing sticky below lg (a sticky card is a
+ *         layer the fixed bottom nav covers) — and, since wave 159 round QZ pass 7 (lane UB), nothing sticky at all: the report
+ *         column carries the Interventions card instead — and the "Generate New Report" label wraps.
  *      A4 the competency evidence line names the window its strengths/improvements were counted over ("in the last 90
  *         days"), because Call Behavior on the same page lists the last 7 days.
  *   B. ACADEMY
@@ -231,8 +232,14 @@ async function main() {
       const cls = classTokens(html)
       check("A3 POSITIVE CONTROL the class reader sees a bare `sticky` and `min-h-screen` in a specimen", classTokens('<div class="min-h-screen p-4"><div class="sticky top-6"></div></div>').includes("sticky") && classTokens('<div class="min-h-screen"></div>').includes("min-h-screen"))
       check("A3 NEGATIVE (red at base) — the coaching page's root does not stretch to the viewport (no min-h-screen)", cls.length > 0 && !cls.includes("min-h-screen"), cls.filter((c) => /min-h/.test(c)))
-      check("A3 NEGATIVE (red at base) — the Weekly Report is sticky only at lg (no bare sticky / top-6: below lg it was a layer the bottom nav covered)",
-        cls.length > 0 && !cls.includes("sticky") && !cls.includes("top-6") && cls.includes("lg:sticky"), cls.filter((c) => /sticky|top-6/.test(c)))
+      // PIN MOVED (wave 159 round QZ pass 7, lane UB). The rule held here — nothing sticky below lg (a bare sticky / top-6 was a
+      // layer the bottom nav covered) — is unchanged and still asserted. Its second conjunct (an `lg:sticky` must exist) was this
+      // lane's own waypoint: the lg-only sticky answered the blank under the report beside the long playbook column, but the card is
+      // taller than a laptop viewport (about 1,090 px at 1440), so while it stuck its own bottom sat below the fold, and every
+      // full-page capture drew the blank anyway. The column now carries the Interventions card under the report and nothing sticks
+      // at any width — which this asserts (no sticky token, prefixed or not), with test:wave159-ub C1/C2 holding the new layout.
+      check("A3 NEGATIVE (red at base) — nothing in the coaching grid is sticky below lg (no bare sticky / top-6: below lg it was a layer the bottom nav covered), nor at lg since lane UB (the report column carries the Interventions card instead)",
+        cls.length > 0 && !cls.includes("sticky") && !cls.includes("top-6") && !cls.some((c) => /(^|:)sticky$/.test(c)), cls.filter((c) => /sticky|top-6/.test(c)))
       const genBtn = openTagBefore(html, "Generate New Report", "button")
       check("A3 the \"Generate New Report\" label wraps instead of overflowing its button at 1280", /whitespace-normal/.test(genBtn) && /h-auto/.test(genBtn), genBtn)
     } else check("A2 the coaching client renders", false, CC.__err)

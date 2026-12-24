@@ -108,10 +108,11 @@ export function MyArticlesPanel({ articles }: { articles: MyArticle[] }) {
   const [msg, setMsg] = useState<string | null>(null)
   const reset = () => { setTitle(""); setBody(""); setEditing(null) }
   return (
-    <Card>
+    // The Weekly Report's "What's working" links here (#your-articles — lane UB: the form sat below the coaching with no link to it).
+    <Card id="your-articles" className="scroll-mt-6">
       <CardHeader>
         <CardTitle>Your articles</CardTitle>
-        <CardDescription>Write something your team could learn from. You save a draft and send it for review; once a reviewer approves it, your team can read it. It stays with your team unless your broker widens it.</CardDescription>
+        <CardDescription>Write up something that works for you, like a win in your Weekly Report, so your team can learn from it. You save a draft and send it for review; once a reviewer approves it, your team can read it. It stays with your team unless your broker widens it.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="space-y-2">

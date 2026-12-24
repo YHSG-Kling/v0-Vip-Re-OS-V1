@@ -193,6 +193,14 @@ export default async function CoachingPage() {
   // static ones (the coaching engines no longer call — or throw — without a provider) and the page says so in one plain line
   // that names who can turn it on: an agent asks their broker; a tenant admin asks support. Role and brokerage name are the
   // SESSION's own rows; a refused read only drops the name ("your brokerage") and the support link — never the notice.
+  // WHAT IS OFF, EXACTLY (wave 159 round QZ pass 7, lane UB — the review: "AI coaching is turned off" stood over a live report
+  // button, an "AI Insights" tab and call notes). With no AI_GATEWAY_API_KEY every model call throws (lib/ai/generate.ts
+  // resolveGatewayModel, lib/ai/models.ts), and on this page three things call one: refreshing a stage playbook
+  // (lib/intelligence/coaching-engine.ts, lib/seller-coaching/coaching-generator.ts — the playbook on file or the standard one
+  // is served instead), goal coaching (app/actions/ai-agent-goals.ts aiCoachGoalProgress — refused), and the analysis of a call or
+  // conversation that feeds Call Behavior and the insights tab (lib/voice/call-analysis.ts, app/actions/ai-voice-transcription.ts,
+  // app/actions/ai-predictions.ts analyzeConversation — no new notes). The Weekly Report calls none
+  // (lib/kernel/agent-coaching.ts runAgentCoachingForAgent), so it is not named and its button stays live.
   let aiOff: { line: string; supportHref: string | null } | null = null
   if (!process.env.AI_GATEWAY_API_KEY) {
     const [{ data: me }, { data: firm }] = await Promise.all([
@@ -201,7 +209,7 @@ export default async function CoachingPage() {
     ])
     const viewerIsTenantAdmin = TENANT_ADMIN_USER_TYPES.has(String((me as { user_type?: string | null } | null)?.user_type ?? "").toLowerCase())
     aiOff = {
-      line: aiOffNotice("AI coaching", { brokerageName: (firm as { name?: string | null } | null)?.name ?? null, viewerIsTenantAdmin }),
+      line: aiOffNotice("AI playbook updates, goal coaching and conversation analysis", { plural: true, brokerageName: (firm as { name?: string | null } | null)?.name ?? null, viewerIsTenantAdmin }),
       supportHref: viewerIsTenantAdmin ? AI_OFF_SUPPORT_HREF : null,
     }
   }
