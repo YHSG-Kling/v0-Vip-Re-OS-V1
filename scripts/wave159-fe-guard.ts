@@ -208,8 +208,10 @@ async function main() {
       !!pick && pick(items, "/portal/c1/properties/") === "/portal/c1/properties" && pick(items, "/portal/c1/propertiesx") === "/portal/c1" && pick(items, "/elsewhere") === null,
       pick ? null : absent("activePortalNavHref"))
     check("A3 the active tab is announced (aria-current=\"page\") and the nav is named", /aria-current="page"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Properties/.test(onProps) && /<nav[^>]*aria-label="Portal"/.test(onProps))
-    check("A4 cut tabs are signalled: below md a \"Show more tabs\" cue renders when the strip holds more than three tabs; from md the strip wraps",
-      /data-portal-nav-cue="right"/.test(onProps) && /aria-label="Show more tabs"/.test(onProps) && /class="[^"]*\bmd:flex-wrap\b[^"]*"[^>]*data-portal-nav-strip=""/.test(onProps))
+    // Round QZ pass 6 (lane TB) moved this pin to the survivor rule: the chevron cue still cut a label under it at 360/390 and the
+    // md wrap stacked fifteen tabs in three rows, so cut tabs are now reachable from a "More" menu on ONE row at every width.
+    check("A4 cut tabs are reachable: the strip is ONE row at every width (no wrap) and carries the \"More\" control the tabs that do not fit fold into",
+      /data-strip-more=""/.test(onProps) && /<a\b[^>]*data-strip-item=""/.test(onProps) && /data-portal-nav-strip=""/.test(onProps) && !/\bmd:flex-wrap\b/.test(onProps))
   }
 
   // ═══ B. BUYER ═══════════════════════════════════════════════════════════════════════════════════════════════════════

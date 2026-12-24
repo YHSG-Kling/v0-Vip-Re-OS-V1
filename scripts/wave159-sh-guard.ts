@@ -260,8 +260,10 @@ async function main() {
     const m = /useEffect\(\(\) => \{[\s\S]*?(?:\.scrollLeft = |\.scrollTo\(\{ left: )Math\.max\(0, [\s\S]*?getBoundingClientRect\(\)\.left[\s\S]*?\}, \[([^\]]*)\]\)/.exec(src)
     return m ? m[1] : null
   }
-  const studioDeps = ownStripScroll(code("app/components/ui/tabs.tsx")) // lane SB: the studio's effect moved into the shared hook
-  check("SH6 POSITIVE CONTROL: the finder recognises R2's pattern where it lives (app/components/ui/tabs.tsx useActiveTabStrip)", studioDeps !== null, studioDeps)
+  // Round QZ pass 6 (lane TB): the shared hook no longer scrolls (useTabStripFit folds what does not fit into "More"), so the
+  // positive control is R2's pattern itself, as a specimen — the finder must still recognise it.
+  const studioDeps = ownStripScroll("useEffect(() => { const on = el.querySelector(sel); const box = el.getBoundingClientRect(); el.scrollTo({ left: Math.max(0, el.scrollLeft + on.getBoundingClientRect().left - box.left) }) }, [pathname, items])")
+  check("SH6 POSITIVE CONTROL: the finder recognises R2's pattern (a specimen of the strip scrolling its own lit item into view)", studioDeps !== null, studioDeps)
   const ssDeps = ownStripScroll(code("app/components/settings/SettingsSidebar.tsx"))
   check("SH6 NEGATIVE (red at base: scrollIntoView on [pathname] only — the admin tabs arrive after it ran) — the strip scrolls itself, re-run when the path OR the list changes",
     ssDeps !== null && /pathname/.test(ssDeps) && ssDeps.split(",").length >= 2, ssDeps)

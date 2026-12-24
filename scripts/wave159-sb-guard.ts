@@ -54,9 +54,12 @@ const load = async (p: string): Promise<any> => { try { return await import(path
 async function main() {
   console.log("\n═══ A · one tab-strip behaviour ═══")
   const tabs = code("app/components/ui/tabs.tsx"), nav = code("app/components/features/portal/base/PortalNav.tsx"), studio = code("app/dashboard/marketing/studio/marketing-studio-client.tsx")
-  const uses = (s: string) => /useActiveTabStrip\(\{/.test(s) && /<TabStripCues\b/.test(s) && !/\.scrollLeft = |\.scrollTo\(/.test(s)
-  check("A1 NEGATIVE · the studio and the portal nav use the ONE hook and cue, with no scroll code of their own", uses(studio) && uses(nav))
-  check("A2 NEGATIVE · the hook brings the active item into view instantly and cues a cut edge with a named button", /function useActiveTabStrip\b/.test(tabs) && /behavior: 'instant'/.test(tabs) && /aria-label="Show more tabs"/.test(tabs))
+  // Round QZ pass 6 (lane TB) moved these two pins to the survivor: the ONE strip behaviour is now useTabStripFit + TabStripMore
+  // (a cut label under a chevron was still a cut label), and the rule they hold is unchanged — one behaviour, used by both, with
+  // no strip code of their own; the active tab is always shown and a tab that does not fit is reachable from a named control.
+  const uses = (s: string) => /useTabStripFit\(\{/.test(s) && /<TabStripMore\b/.test(s) && !/\.scrollLeft = |\.scrollTo\(|\.hidden = /.test(s)
+  check("A1 NEGATIVE · the studio and the portal nav use the ONE hook and menu, with no strip code of their own", uses(studio) && uses(nav))
+  check("A2 NEGATIVE · the hook always shows the active item and folds the rest into a named More control", /function useTabStripFit\b/.test(tabs) && /function fitStripItems\b/.test(tabs) && /keep\.add\(activeIndex\)/.test(tabs) && /data-strip-more=""/.test(tabs) && /aria-label=\{`\$\{label\}: /.test(tabs))
   const zeroes = (s: string) => /he\.scrollLeft > 0\) he\.scrollLeft = 0/.test(s)
   const cap = code("scripts/preview/capture.ts")
   check("A3 POSITIVE CONTROL · the finder recognises the zeroing statement", zeroes("if (he.scrollLeft > 0) he.scrollLeft = 0"))
@@ -91,7 +94,7 @@ async function main() {
   check("D1 NEGATIVE · the card states the counter from the offer rows: price, what the buyer offered, changed earnest, closing", full === "Seller countered $527,500 (your buyer offered $512,000) · earnest money $15,000 (was $10,000) · closes Feb 2, 2027", full)
   check("D2 NEGATIVE · with no price on the record it invents none", line({ ...terms, price: null }) === "Seller countered — open History for terms" && line(null) === "Seller countered — open History for terms", line(null))
   check("D3 NEGATIVE · an unchanged price is said to be unchanged, and a response deadline shows only when the row has one", /price unchanged at \$512,000/.test(line({ ...terms, price: 512000 })) && !/respond by/.test(full) && /respond by Jan 3, 2027/.test(line({ ...terms, respondBy: "2027-01-03T17:00:00Z" })))
-  check("D4 NEGATIVE · the chain reader selects the terms the card states, and the card mounts the sentence", /metadata, offer_price, closing_date, earnest_money, response_deadline"/.test(code("lib/offers/outside-offer-loop.ts")) && /sellerCounterLine\(thread\.headTerms\)/.test(code("app/dashboard/offers/outside-offer-threads.tsx")))
+  check("D4 NEGATIVE · the chain reader selects the terms the card states, and the card mounts the sentence", /metadata, offer_price, closing_date, earnest_money, response_deadline"/.test(code("lib/offers/outside-offer-loop.ts")) && /sellerCounterLine\(thread\.headTerms(?:, [\w.?]+)?\)/.test(code("app/dashboard/offers/outside-offer-threads.tsx")))
   const oi = code("app/actions/offer-intents.ts")
   check("D5 NEGATIVE · a request carries its brokerage listing's list price, read inside the tenant, and the row prints it or says why not",
     /from\("listings"\)\.select\("id, list_price"\)\.eq\("brokerage_id", brokerageId\)/.test(oi) && /data-request-price=""/.test(code("app/components/offer/buyer-offer-requests-list.tsx")))

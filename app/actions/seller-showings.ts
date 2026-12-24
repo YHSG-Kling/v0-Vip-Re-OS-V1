@@ -851,3 +851,44 @@ export async function getShowingFeedbackCards(listingId: string) {
 
   return rows
 }
+
+/**
+ * RECORD THE BUYER'S AGENT on a showing that has none (round QZ pass 6, lane TB). The listing's showings page printed "Buyer's
+ * agent not recorded" with no way to record it — and Collect Feedback goes to that agent, so a showing booked by phone could never
+ * be asked for feedback. No writer existed (§1.2: build the missing half). The same door as the other writers here: session
+ * tenant, the listing's reach with `act "deal"`, the row pinned to the session tenant AND its listing, an empty field refused,
+ * an existing agent never overwritten (`buyer_agent_name is null`), and the update COUNTED — zero rows is said, never success.
+ */
+export async function recordShowingBuyerAgent(params: { showingId: string; name: string; email?: string | null; phone?: string | null }) {
+  const auth = await requireCaller()
+  if (!auth.ok) return { success: false as const, error: auth.error }
+  if (!isValidUUID(params.showingId)) return { success: false as const, error: "Invalid showing ID" }
+  const name = String(params.name ?? "").trim().slice(0, 120)
+  const email = String(params.email ?? "").trim().toLowerCase().slice(0, 254)
+  const phone = String(params.phone ?? "").trim().slice(0, 40)
+  if (!name) return { success: false as const, error: "Enter the buyer's agent's name." }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { success: false as const, error: "That email address doesn't look right." }
+
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: row, error: readErr } = await svc.from("showings").select("id, listing_id, buyer_agent_name").eq("id", params.showingId).eq("brokerage_id", auth.brokerageId).maybeSingle()
+  if (readErr) return { success: false as const, error: "This showing could not be read — nothing was changed." }
+  if (!row) return { success: false as const, error: "Showing not found in your brokerage" }
+  const listingId = (row as { listing_id?: string | null }).listing_id ?? null
+  { const reach = await showingListingReach(auth, listingId, "deal"); if (!reach.ok) return { success: false as const, error: reach.error } }
+  if ((row as { buyer_agent_name?: string | null }).buyer_agent_name?.trim()) return { success: false as const, error: "This showing already has a buyer's agent on record." }
+
+  const { data: updated, error } = await svc
+    .from("showings")
+    .update({ buyer_agent_name: name, buyer_agent_email: email || null, buyer_agent_phone: phone || null, updated_at: new Date().toISOString() })
+    .eq("id", params.showingId)
+    .eq("brokerage_id", auth.brokerageId)
+    .eq("listing_id", listingId!)
+    .is("buyer_agent_name", null)
+    .select("id, buyer_agent_name, buyer_agent_email, buyer_agent_phone")
+  if (error) return { success: false as const, error: `The buyer's agent was not saved: ${error.message}` }
+  if (!updated || updated.length === 0) return { success: false as const, error: "The buyer's agent was not saved — the showing changed since you opened it. Reload and try again." }
+  revalidatePath(`/dashboard/listings/${listingId}/showings`)
+  const u = updated[0] as { buyer_agent_name: string | null; buyer_agent_email: string | null; buyer_agent_phone: string | null }
+  return { success: true as const, buyerAgent: { name: u.buyer_agent_name, email: u.buyer_agent_email, phone: u.buyer_agent_phone } }
+}
