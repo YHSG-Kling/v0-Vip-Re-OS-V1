@@ -59,6 +59,20 @@ const RESUME = argv.includes("--resume")
 if (!OUT) { console.error("--out is required"); process.exit(2) }
 mkdirSync(OUT, { recursive: true })
 
+/** Did the APP's own server stop answering during this shot? An app-origin request (recorded as `METHOD /path`, the origin
+ *  stripped) refused or emptied means `next dev` went down mid-shot (a memory-guard restart): the page can answer 200 and still
+ *  be missing what those requests would have drawn. 2026-12-24, pass 6: twelve shots (command-center-owner at five widths,
+ *  studio-editor-conflict@1024, which then showed the template picker instead of the merge dialog, ...) carried such refusals
+ *  and read as captured. A request to another origin keeps its full URL and is not counted. */
+function serverLostDuringShot(failedRequests: readonly string[]): boolean {
+  return failedRequests.some((r) => /^[A-Z]+ \/\S* — net::ERR_(CONNECTION_REFUSED|EMPTY_RESPONSE|CONNECTION_RESET)\b/.test(r))
+}
+// Positive control (CLAUDE.md §2): the detector must see an app-origin refusal and must not count another origin or an HTTP status.
+if (!(serverLostDuringShot(["POST /dashboard/admin/command-center — net::ERR_CONNECTION_REFUSED"])
+  && serverLostDuringShot(["GET /api/dashboard/badge-counts — net::ERR_EMPTY_RESPONSE"])
+  && !serverLostDuringShot(["GET https://cdn.example.com/x.js — net::ERR_CONNECTION_REFUSED"])
+  && !serverLostDuringShot(["404 GET /api/x", "GET /x — net::ERR_ABORTED"]))) throw new Error("capture.ts: serverLostDuringShot control failed")
+
 export interface ShotRecord {
   page: string; title: string; tree: string; persona: string | null; variant: "data" | "empty" | "error"; width: number; file: string
   status: number | null; finalUrl: string; redirected: boolean; ms: number
@@ -91,6 +105,8 @@ export interface ShotRecord {
   layoutCounts?: LayoutFindings["counts"]
   /** the page's content height beside what the screenshot holds: `truncatedAtPx` is set when the image stops short */
   captureHeight?: { contentPx: number; capturedPx: number; truncatedAtPx: number | null }
+  /** the app's own server stopped answering during this shot (serverLostDuringShot) — a capture defect, retaken by --resume */
+  serverLost?: true
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -460,6 +476,7 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
       occluded: layout.occluded, ellipsisTexts: layout.ellipsisTexts, innerHorizontalScroll: layout.innerHorizontalScroll, layoutCounts: layout.counts,
     } : {}),
     captureHeight,
+    ...(serverLostDuringShot(failedRequests) ? { serverLost: true as const } : {}),
   }
 }
 
@@ -498,7 +515,9 @@ async function main() {
   // A resume keeps a prior shot only if its IMAGE is on disk. WAS `s.status !== null`: the record names its file before the
   // screenshot is known to have been written (page.screenshot's failure is caught to false), so a shot lost to a dev-server
   // restart read as captured and a resume never re-took it (admin-phone-settings@1440, pass-6 capture, 2026-12-24).
-  const shots: ShotRecord[] = RESUME ? prior.filter((s) => s.status !== null && !!s.file && existsSync(join(OUT, s.file))) : prior.filter((s) => ONLY.length > 0 && !ONLY.includes(s.page))
+  // ... and only if the app's server stayed up through it (serverLostDuringShot, read from failedRequests so a record written
+  // before the flag existed is judged the same way).
+  const shots: ShotRecord[] = RESUME ? prior.filter((s) => s.status !== null && !!s.file && existsSync(join(OUT, s.file)) && !serverLostDuringShot(s.failedRequests ?? [])) : prior.filter((s) => ONLY.length > 0 && !ONLY.includes(s.page))
   const have = (page: string, width: number, variant: "data" | "empty" | "error") => RESUME && shots.some((s) => s.page === page && s.width === width && s.variant === variant)
   let browser = await chromium.launch()
   // a headless Chromium that died (it sets its own OOM score above the dev server's) is relaunched, never silently skipped
