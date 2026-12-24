@@ -8,7 +8,8 @@
  * does NOT surface (it prints "Compiled successfully" and then exits 1 later). This guard
  * catches that class in seconds so it never reaches a slow build — it twice slipped through
  * (a type re-export, then const arrays) because earlier checks grepped "Compiled successfully"
- * instead of the exit code.
+ * instead of the exit code. A third shape reached a dev capture: a LOCAL `export type { X }`
+ * (check 1b).
  */
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -107,8 +108,9 @@ for (const f of useServerFiles) {
     // red CI build: the rule above only ever matched const/class/let/var/enum, so a
     // plain `export function qrDisplayName(...)` in a "use server" module sailed
     // past a guard whose whole job is this build-breaker, and tsc cannot see it
-    // either (the constraint is Next's, not TypeScript's). `export default` and
-    // type-only exports are erased and stay legal.
+    // either (the constraint is Next's, not TypeScript's). `export default`,
+    // `export interface`, `export type X = …` and `export type { … } from "…"` are
+    // erased and stay legal — but a LOCAL `export type { X }` is NOT (check 1b below).
     const fn = /^export\s+function\s+([A-Za-z0-9_]+)/.exec(line)
     if (fn) {
       violations.push(
@@ -118,6 +120,58 @@ for (const f of useServerFiles) {
       )
     }
   })
+}
+
+// ── CHECK 1b: no LOCAL type re-export in a "use server" file ────────────────
+//
+// This guard's comment above said "type-only exports are erased and stay legal". One
+// form is not. A LOCAL `export type { X }` (no `from`) of an imported binding is listed
+// by Next's server-action compiler as an ACTION export; a client component that imports
+// X through the action file then makes the page's action manifest import a value that
+// does not exist, and the page fails to compile. Measured 2026-12-24 (pass-6 capture at
+// 160e159d4): app/actions/brokerage-transfer.ts `export type { DealMobilityChoice }` made
+// /settings/users answer 500 in all eight shots ("Export DealMobilityChoice doesn't exist
+// in target module", 51 times in the dev log), and the broken compile took twin-studio,
+// website-settings and /login down with it until the server recovered. tsc passed. The
+// `export type { X } from "…"` form IS erased: the superadmin brokerage-detail page
+// compiles a panel that imports PortalClientRow through exactly that form and answered
+// 200 in the same capture. `export { type X }` in a local list is the same shape.
+// Scanned on comment-stripped source (§2: a tombstone that quotes the form is not one).
+export function localTypeReExports(src: string): Array<{ name: string; line: number }> {
+  const code = stripComments(src)
+  const out: Array<{ name: string; line: number }> = []
+  const re = /^export\s+(type\s*)?\{([^}]*)\}(?!\s*from\b)/gm
+  let m: RegExpExecArray | null
+  while ((m = re.exec(code))) {
+    const line = code.slice(0, m.index).split("\n").length
+    const specs = m[2].split(",").map((x) => x.trim()).filter(Boolean)
+    for (const spec of specs) {
+      const typed = !!m[1] || /^type\s+/.test(spec)
+      if (!typed) continue
+      const name = spec.replace(/^type\s+/, "").split(/\s+as\s+/).pop()!.trim()
+      out.push({ name, line })
+    }
+  }
+  return out
+}
+
+// POSITIVE CONTROL (§2): the local forms — one line, multi-line, inline `type` — MUST be
+// found; the `from` forms, a comment quoting the form, and declarations MUST NOT.
+const localTypeDetectorOk =
+  JSON.stringify(localTypeReExports('import { f, type A } from "x"\nexport type { A }\n').map((x) => x.name)) === '["A"]' &&
+  JSON.stringify(localTypeReExports('export type {\n  A,\n  B,\n}\n').map((x) => x.name)) === '["A","B"]' &&
+  JSON.stringify(localTypeReExports('export { type A, b }\n').map((x) => x.name)) === '["A"]' &&
+  localTypeReExports('"use server"\nexport type { A }\n')[0]?.line === 2 &&
+  localTypeReExports('export type { A } from "x"\n').length === 0 &&
+  localTypeReExports('export type {\n  A,\n} from "x"\n').length === 0 &&
+  localTypeReExports('// export type { A }\n/* export type { B } */\n').length === 0 &&
+  localTypeReExports('export type A = B\nexport interface C { d: string }\nexport { f }\n').length === 0
+
+const localTypeViolations: string[] = []
+for (const f of useServerFiles) {
+  for (const v of localTypeReExports(readFileSync(join(root, f), "utf8"))) {
+    localTypeViolations.push(`${f}:${v.line}  export type { ${v.name} } — a local type re-export is listed as an action export; write \`export type { ${v.name} } from "…"\` or import the type from where it is declared`)
+  }
 }
 
 // ── CHECK 2: no PLATFORM-WIDE cron sweep may be a "use server" export ────────
@@ -167,12 +221,19 @@ const detectorOk =
 console.log("\n[use-server export guard — a 'use server' file may only export async functions]")
 console.log(`  scanned ${files.length} .ts files under app/, lib/ and the root; ${useServerFiles.length} carry a top-level "use server" directive (${useServerFiles.filter((f) => f.startsWith("lib/")).length} of them under lib/)`)
 console.log(`  ${directiveDetectorOk ? "✓" : "✗"} directive detector: sees a directive under a doc block, ignores prose / post-import / absent`)
-const allOk = violations.length === 0 && cronViolations.length === 0 && detectorOk && directiveDetectorOk
+const allOk = violations.length === 0 && cronViolations.length === 0 && detectorOk && directiveDetectorOk && localTypeViolations.length === 0 && localTypeDetectorOk
 if (violations.length === 0) {
   console.log("  ✓ no non-async value exports in any top-level 'use server' file")
 } else {
   console.log(`  ✗ ${violations.length} non-async value export(s) in 'use server' file(s):`)
   for (const v of violations) console.log(`     - ${v}`)
+}
+console.log(`  ${localTypeDetectorOk ? "✓" : "✗"} local-type-re-export detector: finds one-line, multi-line and inline \`type\` local lists; ignores the \`from\` form, comments and declarations`)
+if (localTypeViolations.length === 0) {
+  console.log("  ✓ no local `export type { … }` in any top-level 'use server' file")
+} else {
+  console.log(`  ✗ ${localTypeViolations.length} local type re-export(s) a "use server" compile lists as actions:`)
+  for (const v of localTypeViolations) console.log(`     - ${v}`)
 }
 console.log(`  ${detectorOk ? "✓" : "✗"} cron-tick detector: matches CronTick exports, ignores getCronHealth and non-exported helpers`)
 if (cronViolations.length === 0) {
@@ -183,10 +244,10 @@ if (cronViolations.length === 0) {
 }
 console.log("\n──────────────────────────────────────────────────")
 if (allOk) {
-  console.log(" RESULT: 4 passed, 0 failed")
+  console.log(" RESULT: 6 passed, 0 failed")
   console.log(" ✅ USE_SERVER_EXPORTS_PASS — no RSC page-data build-breaker, no ungated cron sweep")
 } else {
-  const checks = [violations.length === 0, cronViolations.length === 0, detectorOk, directiveDetectorOk]
+  const checks = [violations.length === 0, cronViolations.length === 0, detectorOk, directiveDetectorOk, localTypeViolations.length === 0, localTypeDetectorOk]
   console.log(` RESULT: ${checks.filter(Boolean).length} passed, ${checks.filter((c) => !c).length} failed`)
   process.exit(1)
 }

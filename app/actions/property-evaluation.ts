@@ -19,7 +19,8 @@ import {
   type EvaluationAudience,
 } from "@/lib/property/property-evaluation"
 
-export type { PropertyEvaluation, EvaluationAudience }
+// The `from` form: a local `export type { X }` in a "use server" file is listed as an action export (scripts/use-server-export-guard.ts check 1b).
+export type { PropertyEvaluation, EvaluationAudience } from "@/lib/property/property-evaluation"
 
 /**
  * WHY THE TENANT IS RESOLVED HERE AND NOT ACCEPTED FROM THE CALLER.

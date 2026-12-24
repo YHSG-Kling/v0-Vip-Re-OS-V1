@@ -495,7 +495,10 @@ async function memoryGuard(limitGb = RSS_LIMIT_GB): Promise<void> {
 async function main() {
   const manifestPath = join(OUT, "manifest.json")
   const prior: ShotRecord[] = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")).shots ?? [] : []
-  const shots: ShotRecord[] = RESUME ? prior.filter((s) => s.status !== null) : prior.filter((s) => ONLY.length > 0 && !ONLY.includes(s.page))
+  // A resume keeps a prior shot only if its IMAGE is on disk. WAS `s.status !== null`: the record names its file before the
+  // screenshot is known to have been written (page.screenshot's failure is caught to false), so a shot lost to a dev-server
+  // restart read as captured and a resume never re-took it (admin-phone-settings@1440, pass-6 capture, 2026-12-24).
+  const shots: ShotRecord[] = RESUME ? prior.filter((s) => s.status !== null && !!s.file && existsSync(join(OUT, s.file))) : prior.filter((s) => ONLY.length > 0 && !ONLY.includes(s.page))
   const have = (page: string, width: number, variant: "data" | "empty" | "error") => RESUME && shots.some((s) => s.page === page && s.width === width && s.variant === variant)
   let browser = await chromium.launch()
   // a headless Chromium that died (it sets its own OOM score above the dev server's) is relaunched, never silently skipped
