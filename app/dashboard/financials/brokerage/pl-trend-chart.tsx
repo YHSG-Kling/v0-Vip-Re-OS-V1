@@ -10,7 +10,38 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts"
+import { useState, type FocusEvent } from "react"
 import { axisCompactDollars, usd } from "@/lib/format/money"
+
+/**
+ * A chart's tooltip shows only while the chart is ENGAGED — pointed at, touched, or holding keyboard focus — and never after
+ * (wave 159 round QZ, lane TC). recharts 3 opens the tooltip on the first point when the chart wrapper takes focus
+ * (state/keyboardEventsMiddleware.js focusAction) and has no blur handler, so once focus moved on, "Jan 26" and "Dec 26" stayed
+ * open over the data for good. The brokerage books' three charts bind this; a disengaged chart forces `active={false}`, an
+ * engaged one leaves recharts to decide (`undefined`).
+ */
+export function useEngagedTooltip(): {
+  active: false | undefined
+  bind: {
+    onMouseEnter: () => void
+    onMouseLeave: () => void
+    onTouchStart: () => void
+    onFocus: () => void
+    onBlur: (e: FocusEvent<HTMLDivElement>) => void
+  }
+} {
+  const [engaged, setEngaged] = useState(false)
+  return {
+    active: engaged ? undefined : false,
+    bind: {
+      onMouseEnter: () => setEngaged(true),
+      onMouseLeave: () => setEngaged(false),
+      onTouchStart: () => setEngaged(true),
+      onFocus: () => setEngaged(true),
+      onBlur: (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setEngaged(false) },
+    },
+  }
+}
 
 interface PLTrendChartProps {
   data: Array<{
@@ -33,6 +64,7 @@ export function PLTrendChart({ data }: PLTrendChartProps) {
   // lib/format/money.ts `axisCompactDollars` and `usd` (both imported above).
   const formatCurrency = axisCompactDollars
   const formatTooltipCurrency = usd
+  const engaged = useEngagedTooltip()
 
   const chartData = data.map(item => ({
     period: item.period_label,
@@ -61,7 +93,7 @@ export function PLTrendChart({ data }: PLTrendChartProps) {
           </li>
         ))}
       </ul>
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1" {...engaged.bind}>
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={chartData}>
           <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
@@ -78,6 +110,7 @@ export function PLTrendChart({ data }: PLTrendChartProps) {
             axisLine={false}
           />
           <Tooltip
+            active={engaged.active}
             formatter={((value: number, name: string) => [
               formatTooltipCurrency(value),
               name === "gci" ? "GCI" : name === "brokerageNet" ? "Company dollar" : "Agent payouts",

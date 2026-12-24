@@ -22,6 +22,7 @@ import {
 import { useAuth } from "@/lib/auth/useAuth"
 import { createClient } from "@/lib/supabase/client"
 import { VIDEO_FINISHED_STATUSES, VIDEO_IN_PROGRESS_STATUSES } from "@/lib/video/video-status"
+import type { YouTubeQueueStatus } from "@/app/actions/youtube-backfill"
 
 interface VideoProject {
   id: string
@@ -354,32 +355,48 @@ export function VideosDashboard({ approvedScripts = null }: { approvedScripts?: 
  *   · one label for the one destination: "Create video" (the header said "Create Video", the AI Videos card "Create" and
  *     the empty state "Create Script" — three names for /dashboard/videos/create);
  *   · the header wraps below sm, "Create video" first, so the primary action is never pushed off a phone screen;
- *   · "Send approved videos to YouTube" queues APPROVED videos — with none it is disabled and says why ("Approve a video
- *     first") instead of offering an action that can only come back with nothing to send.
+ *   · "Send approved videos to YouTube" queues APPROVED, FINISHED videos — with none it is disabled and says why instead of
+ *     offering an action that can only come back with nothing to send.
+ *   · (lane TC) the gate reads FINISHED VIDEOS, not approved scripts: it counted approved scripts and stood enabled beside
+ *     "No AI video made yet". It now takes app/actions/youtube-backfill.ts youtubeQueueStatusAction — the queue's own reader
+ *     behind the queue's own gate — and is offered only to a viewer the queue would serve (the tenant-admin roster).
  */
 
 export const CREATE_VIDEO_LABEL = "Create video"
-export const APPROVE_FIRST_HINT = "Approve a video first"
+/** The approved script card's own next step (lane TC) — it opens the script, where "Generate video" films it. */
+export const FILM_SCRIPT_LABEL = "Film this script"
+export const APPROVE_FIRST_HINT = "Approve a script, then film it — only finished videos go to YouTube"
+export const FILM_FIRST_HINT = "Film your approved script first — only finished videos go to YouTube"
+export const ALL_QUEUED_HINT = "Every finished video is already queued or on YouTube"
+export const QUEUE_STATUS_UNREAD_HINT = "Couldn't check your finished videos — reload the page to try again"
 export const VIDEO_LIBRARY_EMPTY_COPY =
   "No videos yet — pick a topic and the AI writes a fair-housing-checked script, then films it with a stock presenter and voice, or your own twin avatar."
 
-/** PURE — may the YouTube queue be offered, and if not, why. */
-export function youtubeQueueGate(approvedCount: number | null | undefined): { disabled: boolean; hint: string | null } {
-  return typeof approvedCount === "number" && approvedCount > 0
-    ? { disabled: false, hint: null }
-    : { disabled: true, hint: APPROVE_FIRST_HINT }
+/**
+ * PURE — is the YouTube queue offered, may it be pressed, and if not, why. Shown only to a viewer the queue serves; while the
+ * status is unknown it is not drawn (it can only be pressed once there is a finished video to send); a refused read is SAID.
+ */
+export function youtubeQueueGate(status: YouTubeQueueStatus | undefined /* undefined: not answered yet */, approvedScripts: number): { show: boolean; disabled: boolean; hint: string | null } {
+  if (status === undefined) return { show: false, disabled: true, hint: null }
+  if (!status.success) return { show: true, disabled: true, hint: QUEUE_STATUS_UNREAD_HINT }
+  if (!status.canQueue) return { show: false, disabled: true, hint: null }
+  if (status.finishedVideos === 0) return { show: true, disabled: true, hint: approvedScripts > 0 ? FILM_FIRST_HINT : APPROVE_FIRST_HINT }
+  if (status.notYetQueued === 0) return { show: true, disabled: true, hint: ALL_QUEUED_HINT }
+  return { show: true, disabled: false, hint: null }
 }
 
 export function VideoLibraryHeader({
-  approvedCount,
+  approvedScripts,
+  queueStatus,
   onCreate,
   onQueueYouTube,
 }: {
-  approvedCount: number
+  approvedScripts: number
+  queueStatus: YouTubeQueueStatus | undefined
   onCreate: () => void
   onQueueYouTube: () => void
 }) {
-  const gate = youtubeQueueGate(approvedCount)
+  const gate = youtubeQueueGate(queueStatus, approvedScripts)
   return (
     <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">
@@ -391,22 +408,24 @@ export function VideoLibraryHeader({
           <Plus className="mr-2 h-4 w-4" />
           {CREATE_VIDEO_LABEL}
         </Button>
-        <div className="flex flex-col items-start gap-1">
-          <Button
-            variant="outline"
-            disabled={gate.disabled}
-            aria-describedby={gate.hint ? "youtube-queue-hint" : undefined}
-            onClick={onQueueYouTube}
-          >
-            <Share2 className="mr-2 h-4 w-4" />
-            Send approved videos to YouTube
-          </Button>
-          {gate.hint && (
-            <span id="youtube-queue-hint" className="text-xs text-muted-foreground">
-              {gate.hint}
-            </span>
-          )}
-        </div>
+        {gate.show && (
+          <div className="flex max-w-xs flex-col items-start gap-1">
+            <Button
+              variant="outline"
+              disabled={gate.disabled}
+              aria-describedby={gate.hint ? "youtube-queue-hint" : undefined}
+              onClick={onQueueYouTube}
+            >
+              <Share2 className="mr-2 h-4 w-4" />
+              Send approved videos to YouTube
+            </Button>
+            {gate.hint && (
+              <span id="youtube-queue-hint" className="text-xs text-muted-foreground">
+                {gate.hint}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )

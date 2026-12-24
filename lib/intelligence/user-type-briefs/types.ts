@@ -70,6 +70,19 @@ export function parseMarketPulseMetrics(market_pulse: string): BriefMetric[] {
   return []
 }
 
+/**
+ * The empty-brief headline's opening words — every role's quiet-day line starts with them
+ * (lib/intelligence/user-type-briefs/tc-compliance-lender-vendor.ts QUIET_DAY_LINE and its fallback). TodaysFocusCard reads
+ * it so a headline that already says "Quiet day — nothing is waiting…" is not followed by a second "Nothing new in today's
+ * brief…" sentence (wave 159 round QZ, lane TC).
+ */
+export const QUIET_DAY_PREFIX = "Quiet day — "
+
+/** PURE — does this headline already say the day is quiet? */
+export function summarySaysQuietDay(summary: string | null | undefined): boolean {
+  return typeof summary === "string" && summary.trim().startsWith(QUIET_DAY_PREFIX)
+}
+
 export interface UserTypeBrief {
   userId: string
   userType: string

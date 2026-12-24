@@ -33,6 +33,10 @@ interface MarginBreakdownPanelProps {
    *  expenses; the brokerage books page passes its own words because its deductions are the ledger's payouts and
    *  costs only, and its P&L card states net profit separately (wave 159 QZ, lane FQ5). */
   netLabel?: string
+  /** The card's subtitle. Default "From gross to net"; the brokerage books say "before operating expenses" (lane TC). */
+  description?: string
+  /** The trend said in words, shown under the header in place of the bare `netMarginTrend` chip (lane TC). */
+  netMarginTrendNote?: string | null
 }
 
 export function MarginBreakdownPanel({
@@ -42,6 +46,8 @@ export function MarginBreakdownPanel({
   netMarginTrend,
   bySource,
   netLabel = "Net Profit",
+  description = "From gross to net",
+  netMarginTrendNote,
 }: MarginBreakdownPanelProps) {
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat("en-US", {
@@ -85,14 +91,14 @@ export function MarginBreakdownPanel({
             </div>
             <div>
               <CardTitle className="text-base">Margin Breakdown</CardTitle>
-              <CardDescription>From gross to net</CardDescription>
+              <CardDescription>{description}</CardDescription>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className={`text-xl font-bold ${getMarginColor(netMargin)}`}>
               {formatPercent(netMargin)}
             </span>
-            {netMarginTrend !== undefined && (
+            {netMarginTrend !== undefined && netMarginTrendNote === undefined && (
               <Badge
                 variant="outline"
                 className={`text-xs flex items-center gap-1 ${
@@ -108,6 +114,7 @@ export function MarginBreakdownPanel({
             )}
           </div>
         </div>
+        {netMarginTrendNote && <p className="text-xs text-muted-foreground" data-margin-trend-note>{netMarginTrendNote}</p>}
       </CardHeader>
       <CardContent className="space-y-4">
         {/* Waterfall Breakdown */}

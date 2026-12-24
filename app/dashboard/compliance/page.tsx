@@ -359,17 +359,21 @@ export default async function ComplianceDashboardPage() {
 
   return (
     <div className="container mx-auto p-4 sm:p-6 space-y-6">
-      {/* Header — whose compliance this is */}
+      {/* Header — whose compliance this is. The page's name is the header bar's title, so the h1 is for screen readers only:
+          a visible "Compliance Command" under the bar's "Compliance Command" said it twice (wave 159 round QZ, lane TC). It
+          keeps the menu's words (lane R3-FQ5). Below 1024px the bar already names the brokerage above its title, so the scope
+          line says only "Whole brokerage" there — "Larkhaven Realty Group" twice at 390 was the same repeat. */}
       <div className="min-w-0">
-        {brokerageName && <p className="text-sm font-medium text-muted-foreground">{brokerageName} · whole brokerage</p>}
-        <h1 className="text-2xl sm:text-3xl font-bold flex items-center gap-2">
-          <Shield className="w-7 h-7 text-primary shrink-0" aria-hidden />
-          {/* The menu's name for this page, so the header bar and the h1 say the same words (lane R3-FQ5: the header read
-              "Compliance Command" over an h1 "Compliance Command Center"). */}
-          Compliance Command
-        </h1>
-        <p className="text-muted-foreground mt-1">
-          Risk-first compliance monitoring and content moderation
+        <h1 className="sr-only">Compliance Command</h1>
+        <p className="text-sm font-medium text-muted-foreground" data-compliance-scope>
+          {brokerageName ? (
+            <>
+              <span className="hidden lg:inline">{brokerageName} · whole brokerage</span>
+              <span className="lg:hidden">Whole brokerage</span>
+            </>
+          ) : (
+            "Whole brokerage"
+          )}
         </p>
       </div>
 
@@ -380,6 +384,8 @@ export default async function ComplianceDashboardPage() {
         complianceRate={complianceRate}
         totalCommunications={monthlyReport.totalCommunications}
         blockingIssues={blockingIssues}
+        quiet={quietWindow ? { clear: nothingOpenIn, unread } : null}
+        anchorId={quietWindow && !show.cda ? "cda-queue" : undefined}
       />
 
       {/* Governance & records — the single hub for the compliance workflow
@@ -444,45 +450,10 @@ export default async function ComplianceDashboardPage() {
           </CardContent>
         </Card>
       )}
-      {quietWindow && (
-        <Card id={show.cda ? undefined : "cda-queue"} className="border-slate-300 bg-slate-50" data-testid="compliance-nothing-to-report">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium flex items-center gap-2">
-              <Shield className="h-4 w-4 text-slate-600" aria-hidden />
-              Nothing to report yet
-            </CardTitle>
-            <CardDescription>Whole brokerage, last 30 days</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2 text-sm">
-            <p data-testid="risk-score-not-scored">
-              <span className="font-medium">Risk score:</span> {NOTHING_REVIEWED_SENTENCE} It appears once the first review is recorded.
-            </p>
-            <p>
-              <span className="font-medium">Risk radar:</span> critical pressure and the compliance rate are not measured — no
-              compliance check has run on a file or a communication.
-            </p>
-            {nothingOpenIn.length > 0 && (
-              <p className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 text-green-600 mt-0.5 shrink-0" aria-hidden />
-                <span><span className="font-medium">Nothing open in:</span> {nothingOpenIn.join(" · ")}</span>
-              </p>
-            )}
-            {unread.length > 0 && (
-              <p className="flex items-start gap-2 text-red-800" role="alert">
-                <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden />
-                <span>
-                  <span className="font-medium">Couldn&apos;t load:</span> {unread.join(" · ")} — not counted as clear.{" "}
-                  <Link href="/dashboard/compliance" className="underline underline-offset-2">Try again</Link>
-                </span>
-              </p>
-            )}
-            <p className="text-muted-foreground">
-              Start the record by checking a piece of content in{" "}
-              <Link href="#ai-compliance-review" className="underline underline-offset-2">AI Compliance Review</Link> below.
-            </p>
-          </CardContent>
-        </Card>
-      )}
+      {/* TOMBSTONE (§1.3, wave 159 round QZ, lane TC): the quiet window's own "Nothing to report yet" card lived here. It
+          folded into the banner above — app/dashboard/compliance/components/os/compliance-command-strip.tsx `quiet` — which
+          still states the score and radar (not measured), what is clear ("Nothing open in:") and what could not be read
+          ("Couldn't load:"), and answers for #cda-queue while the CDA panel is not drawn. */}
       {riskScore && !windowReviewed && !quietWindow && (
         <Card className="border-slate-300 bg-slate-50" data-testid="risk-score-not-scored">
           <CardHeader className="pb-2">

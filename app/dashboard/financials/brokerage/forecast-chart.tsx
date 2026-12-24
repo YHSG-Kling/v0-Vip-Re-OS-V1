@@ -12,6 +12,7 @@ import {
 } from "recharts"
 import { axisCompactDollars, usd } from "@/lib/format/money"
 import { monthTick } from "@/lib/finance/brokerage-books-figures"
+import { useEngagedTooltip } from "./pl-trend-chart"
 
 interface ForecastChartProps {
   data: Array<{
@@ -27,6 +28,8 @@ export function ForecastChart({ data }: ForecastChartProps) {
   // lib/format/money.ts `axisCompactDollars` and `usd` (both imported above).
   const formatCurrency = axisCompactDollars
   const formatTooltipCurrency = usd
+  // The tooltip shows only while the chart is engaged — it stayed open on "Dec 26" after keyboard focus left (lane TC).
+  const engaged = useEngagedTooltip()
 
   // A "YYYY-MM" key is a calendar month, not an instant: `new Date("2026-12")` is midnight UTC, which a viewer west of
   // Greenwich read as "Nov 26" (wave 159 QZ, lane FQ5). monthTick parses the month itself.
@@ -50,7 +53,7 @@ export function ForecastChart({ data }: ForecastChartProps) {
   }
 
   return (
-    <div className="h-64">
+    <div className="h-64" {...engaged.bind}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={chartData} barCategoryGap="20%">
           <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
@@ -69,6 +72,7 @@ export function ForecastChart({ data }: ForecastChartProps) {
           {/* Recharts hands the formatter each series' NAME ("Projected" / "Closed"), not its dataKey — the old test against
               "projected" never matched, so both rows read "Actual" (wave 159 QZ, lane FQ5). The name is printed as given. */}
           <Tooltip
+            active={engaged.active}
             formatter={((value: number, name: string) => [
               formatTooltipCurrency(value),
               name,

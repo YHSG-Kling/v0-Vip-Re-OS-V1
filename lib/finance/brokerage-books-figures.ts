@@ -221,6 +221,17 @@ export function bannerFromActions(actions: readonly FinancialAction[], anchor = 
   }
 }
 
+/**
+ * PURE — where the banner's "See it" lands, and whether the action list is drawn at all (wave 159 round QZ, lane TC). With ONE
+ * action the banner already says it whole ("1 item to review — Log December's operating expenses — …"), so a list holding that
+ * same one action printed it twice; the banner now links straight to the action (the expense form for the expense action).
+ * With two or more, the banner names the lead one and links to the list, which is drawn. With none, neither.
+ */
+export function booksActionsLayout(actions: readonly FinancialAction[]): { anchor: string; showList: boolean } {
+  if (actions.length === 1 && actions[0].href) return { anchor: actions[0].href, showList: false }
+  return { anchor: "#financial-actions", showList: actions.length > 1 }
+}
+
 // ─── production by office, from the same ledger ──────────────────────────────
 
 export interface LedgerOfficeRow {
@@ -329,6 +340,38 @@ export function marginTrendPoints(months: readonly BooksMonth[]): number | undef
   const withGci = months.filter((m) => m.gci > 0).map((m) => ((m.companyDollar - m.costs) / m.gci) * 100)
   if (withGci.length < 2) return undefined
   return withGci[withGci.length - 1] - withGci[withGci.length - 2]
+}
+
+/**
+ * PURE — marginTrendPoints said in words (wave 159 round QZ, lane TC). The Margin Breakdown drew it as a bare "+0.0%" chip that
+ * named neither its unit (it is percentage POINTS) nor what it compared against. Null with no trend (the line hides).
+ */
+export function marginTrendSentence(points: number | undefined): string | null {
+  if (points === undefined || !Number.isFinite(points)) return null
+  const p = Math.round(points * 10) / 10
+  if (p === 0) return "Margin unchanged from the previous month with closings."
+  return `Margin ${p > 0 ? "up" : "down"} ${Math.abs(p).toFixed(1)} points from the previous month with closings.`
+}
+
+/**
+ * PURE — the Margin Breakdown's last line names what it subtracted and what it did NOT (lane TC). The panel subtracts agent
+ * payouts, other shares and the ledger's costs — never the month-by-month operating expenses (those are the P&L card's) — and
+ * "Left after payouts and costs" read as net profit on a screen whose P&L said net profit cannot be worked out yet.
+ */
+export function marginLeftLabel(d: { otherShares: boolean; ledgerCosts: boolean }): string {
+  const parts = ["agent payouts", ...(d.otherShares ? ["referral and fee shares"] : []), ...(d.ledgerCosts ? ["ledger costs"] : [])]
+  const said = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
+  return `Left after ${said}, before operating expenses`
+}
+
+/**
+ * PURE — the Agent Caps card with NO cap on file says so in one line (wave 159 round QZ, lane TC): it drew "$0 of $0 potential"
+ * and a 0% bar, a measurement of nothing. Null when any agent has a cap, when there are no agents, or when the cap records were
+ * REFUSED (a refused read is not "nobody has a cap" — the card says the records couldn't be read).
+ */
+export function noCapsSetLine(c: { belowCap: number; atCap: number; totalAgents: number; capLedgerUnavailable: boolean }): string | null {
+  if (c.capLedgerUnavailable || c.totalAgents <= 0 || c.belowCap + c.atCap > 0) return null
+  return `No caps set for your ${c.totalAgents} agent${c.totalAgents === 1 ? "" : "s"} — the brokerage keeps its full split on every closing all year.`
 }
 
 /** An expense cell: none logged → "Not logged"; a logged zero → "$0"; a cost → "-$X". Never "-—" or "-$0". */

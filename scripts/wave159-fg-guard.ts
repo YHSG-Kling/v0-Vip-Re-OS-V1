@@ -300,11 +300,16 @@ async function main() {
   const VH = await load("app/components/features/video/VideosDashboard.tsx")
   if (fn(VH, "VideoLibraryHeader") && fn(VH, "youtubeQueueGate")) {
     const ytButton = (html: string) => { const at = html.indexOf("Send approved videos to YouTube"); const open = html.lastIndexOf("<button", at); return html.slice(open, html.indexOf(">", open) + 1) }
-    const zero = render(h(VH.VideoLibraryHeader, { approvedCount: 0, onCreate: () => {}, onQueueYouTube: () => {} }))
-    check("E2 NEGATIVE with 0 approved the queue button is disabled and says \"Approve a video first\"", /\bdisabled=""/.test(ytButton(zero)) && visible(zero).includes(VH.APPROVE_FIRST_HINT) && VH.APPROVE_FIRST_HINT === "Approve a video first", ytButton(zero))
-    const two = render(h(VH.VideoLibraryHeader, { approvedCount: 2, onCreate: () => {}, onQueueYouTube: () => {} }))
-    check("E2 POSITIVE with 2 approved the button is enabled and the hint is gone", !/\sdisabled=""/.test(ytButton(two)) && !visible(two).includes("Approve a video first"), ytButton(two))
-    check("E2 CONTROL the gate itself: 0 / null → disabled, 1 → enabled", VH.youtubeQueueGate(0).disabled && VH.youtubeQueueGate(null).disabled && !VH.youtubeQueueGate(1).disabled)
+    // PIN MOVED (wave 159 round QZ, lane TC): the gate reads FINISHED videos from the queue's own status read
+    // (app/actions/youtube-backfill.ts youtubeQueueStatusAction), not the approved-SCRIPT count, which left the button enabled
+    // beside "No AI video made yet". Same rule — with nothing to send the button is disabled and says why — on the true count;
+    // lane TC's own NEGATIVEs (test:wave159-tc V1) hold the script/video split.
+    const ready = (n: number) => ({ success: true, canQueue: true, finishedVideos: n, notYetQueued: n })
+    const zero = render(h(VH.VideoLibraryHeader, { approvedScripts: 0, queueStatus: ready(0), onCreate: () => {}, onQueueYouTube: () => {} }))
+    check("E2 NEGATIVE with 0 finished approved videos the queue button is disabled and says why (APPROVE_FIRST_HINT)", /\bdisabled=""/.test(ytButton(zero)) && visible(zero).includes(VH.APPROVE_FIRST_HINT) && /^Approve a script/.test(VH.APPROVE_FIRST_HINT), ytButton(zero))
+    const two = render(h(VH.VideoLibraryHeader, { approvedScripts: 2, queueStatus: ready(2), onCreate: () => {}, onQueueYouTube: () => {} }))
+    check("E2 POSITIVE with 2 finished approved videos the button is enabled and the hint is gone", !/\sdisabled=""/.test(ytButton(two)) && !visible(two).includes(VH.APPROVE_FIRST_HINT), ytButton(two))
+    check("E2 CONTROL the gate itself: 0 finished / a refused read → disabled, 1 → enabled", VH.youtubeQueueGate(ready(0), 0).disabled && VH.youtubeQueueGate({ success: false, error: "x" }, 0).disabled && !VH.youtubeQueueGate(ready(1), 1).disabled)
     const zv = visible(zero)
     check("E3 the header's one create label is \"Create video\", and it comes first", zv.indexOf("Create video") >= 0 && zv.indexOf("Create video") < zv.indexOf("Send approved videos") && VH.CREATE_VIDEO_LABEL === "Create video")
     const empty = render(h(VH.VideoLibraryEmptyState, { onCreate: () => {} }))
