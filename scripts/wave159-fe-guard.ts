@@ -741,11 +741,23 @@ async function main() {
     check("L2 CONTROL — a matching unexpired row IS reused (the seeded-row shape the misses vary)", hit.paid.length === 0 && hit.estimates[0]?.estimated_value_mid === 2, hit)
     const blind = await drive(world(), ask(), { refuse: ["home_value_estimates"] })
     check("L2 NEGATIVE (red at base) — a refused reuse lookup spends nothing (fail closed)", blind.r?.success === false && blind.paid.length === 0, blind.r)
+    // Integration review (2026-12-24, P2): the fallback figure is the submitter's square feet times a flat rate, not a valuation.
+    const guess = await drive(world({ home_value_estimates: [row({ methodology: "sqft_regional_average" })] }), ask())
+    check("L2 NEGATIVE — a fallback guess is NOT reused as a valuation: the next request pays for a real one", guess.r?.success === true && guess.paid.length === 1 && guess.estimates[0]?.estimated_value_mid !== 2, guess)
 
     const forged = await drive(world(), ask({ brokerageId: "b-forged" }))
     check("L3 NEGATIVE — a body brokerage beside the slug changes nothing", forged.r?.success === true && !JSON.stringify([forged.intake, forged.requests, forged.estimates, forged.paid]).includes("b-forged"), forged)
     const bodyOnly = await drive(world(), ask({ agentSlug: undefined, brokerageId: "b1" }))
     check("L3 NEGATIVE (red at base) — a body brokerage with no agent page names no tenant: refused, no write, no provider call", nothing(bodyOnly), bodyOnly)
+    // Integration review (2026-12-24, P1): the page builder published `?agent=<user id>` until this wave, and those links are
+    // embedded on agents' sites. The user id names the same agent row and passes the same opt-in; a body tenant still names nothing.
+    const UID = "0a0a0a0a-1b1b-4c2c-8d3d-4e4e4e4e4e4e"
+    const legacy = await drive(world({ agents: [{ ...agents()[0], user_id: UID }] }), ask({ agentSlug: UID, brokerageId: "b-forged" }))
+    check("L3 POSITIVE — a builder link carrying the agent's user id still reaches that agent's page, billed to their tenant", legacy.r?.success === true && JSON.stringify(legacy.paid) === '["cma:b1"]' && !JSON.stringify([legacy.intake, legacy.requests]).includes("b-forged"), legacy)
+    const stranger = await drive(world({ agents: [{ ...agents()[0], user_id: UID }] }), ask({ agentSlug: "0a0a0a0a-1b1b-4c2c-8d3d-ffffffffffff", brokerageId: "b1" }))
+    check("L3 NEGATIVE — a uuid that is no agent's user id opens nothing", nothing(stranger), stranger)
+    const builder = code("app/dashboard/tools/home-value/page.tsx")
+    check("L3 — the page builder publishes the agent's public slug when they have one (else their user id)", /select\("id, brokerage_id, user_id, public_slug"\)[\s\S]*const agentSlug = agentRow\.public_slug \|\| agentRow\.user_id/.test(builder))
 
     const unknown = await drive(world(), ask({ agentSlug: "nobody", brokerageId: "b1" }))
     const archived = await drive(world({ brokerages: [{ id: "b1", slug: "larkhaven", status: "archived", deleted_at: null }] }), ask())

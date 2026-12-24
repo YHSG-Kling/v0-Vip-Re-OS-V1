@@ -719,6 +719,10 @@ async function findUnexpiredEstimate(
     .from("home_value_estimates")
     .select("property_address, estimated_value_low, estimated_value_mid, estimated_value_high, confidence_score, methodology, comps_json, market_trend, ai_narrative, generated_at, expires_at, valuation_requests(city, state, zip_code)")
     .eq("brokerage_id", brokerageId)
+    // Only a real valuation is reused. The sqft_regional_average fallback is the submitter's own square feet times a flat rate
+    // (written when the comps lookup fails or is budget-blocked): reusing it would serve one visitor's guess — or a hostile
+    // one — to the next person who asks about that home for 30 days.
+    .eq("methodology", "ai_cma")
     .gt("expires_at", new Date().toISOString())
   if (houseNumber) query = query.ilike("property_address", `%${houseNumber}%`)
   const { data, error } = await query.order("generated_at", { ascending: false }).limit(200)
