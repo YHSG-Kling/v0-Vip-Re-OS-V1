@@ -55,7 +55,9 @@ async function liveLayer(): Promise<void> {
   let agentId: string | null = null
   const email = `seller+${tag}@demo.local`
   try {
-    await svc.from("brokerages").insert({ id: brokerageId, name: `${tag} Brokerage`, city: "Austin", state: "TX" })
+    // A published site (a slug) is the brokerage's opt-in for its agents' home-value pages (homeValuePageOptIn): without one the
+    // lead form takes nothing (2026-12-24).
+    await svc.from("brokerages").insert({ id: brokerageId, name: `${tag} Brokerage`, slug: tag.toLowerCase(), city: "Austin", state: "TX" })
     await svc.from("users").insert({ id: userId, brokerage_id: brokerageId, email: `agent+${tag}@demo.local`, first_name: "Hv", last_name: "Agent", user_type: "agent" })
     const { data: ar } = await svc.from("agents").insert({ user_id: userId, brokerage_id: brokerageId, is_active: true }).select("id").single()
     agentId = ar!.id as string

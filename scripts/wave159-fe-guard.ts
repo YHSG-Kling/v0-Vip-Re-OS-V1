@@ -780,6 +780,18 @@ async function main() {
     const lead = () => () => LEAD.captureHomeValueLead({ agentId: "a1", brokerageId: "b1", agentUserId: "u1", fullName: "Mia Hollis", email: "mia@example.test", consentToContact: true, property: { address: "9 Stored Way", city: "Port Wren", state: "FL", estimatedValue: null } })
     const leadFlood = await burst(lead, "203.0.113.2")
     check("L5 NEGATIVE (red at base) — the branded page's lead capture has the same cap", leadFlood.ok === 10 && leadFlood.last.intake.length === 0 && leadFlood.last.writes === 0, { ok: leadFlood.ok, last: leadFlood.last?.r })
+    // Integration (2026-12-24, PR review): the lead form posts the open page's agents row, and matching that row was its whole
+    // check — a paused page still took leads while the estimate door refused. It now asks the page's opt-in by agent id.
+    const leadOk = await drive(world(), lead())
+    check("L4 POSITIVE — the lead form of a page that is out records the homeowner in the page owner's tenant", leadOk.r?.success === true && leadOk.intake.length === 1 && leadOk.intake[0].brokerageId === "b1", leadOk.r)
+    const leadPaused = await drive(world({ home_value_page_configs: [{ agent_id: "a1", is_active: false }] }), lead())
+    const leadInactive = await drive(world({ agents: [{ ...agents()[0], is_active: false }] }), lead())
+    const leadArchived = await drive(world({ brokerages: [{ id: "b1", slug: "larkhaven", status: "archived", deleted_at: null }] }), lead())
+    const leadBlind = await drive(world({ home_value_page_configs: [{ agent_id: "a1", is_active: true }] }), lead(), { refuse: ["home_value_page_configs"] })
+    check("L4 NEGATIVE (red at base) — the lead form of a PAUSED page, a deactivated agent, an archived tenant or an unreadable config records nothing",
+      [leadPaused, leadInactive, leadArchived, leadBlind].every(nothing), { paused: leadPaused.r, inactive: leadInactive.r, archived: leadArchived.r, blind: leadBlind.r })
+    const leadForged = await drive(world(), () => LEAD.captureHomeValueLead({ agentId: "a1", brokerageId: "b2", agentUserId: "u1", fullName: "Mia Hollis", email: "mia@example.test", consentToContact: true, property: { address: "9 Stored Way", city: "Port Wren", state: "FL", estimatedValue: null } }))
+    check("L4 NEGATIVE — the page's agent filed under another brokerage id records nothing", nothing(leadForged), leadForged.r)
 
     const evaluate = (more: Record<string, unknown>) => () => EV.evaluatePropertyAction({ address: "9 Stored Way", city: "Port Wren", state: "FL", ...more })
     const shown = await drive(world(), evaluate({ agentSlug: "sam" }))

@@ -155,15 +155,20 @@ type PublicReader = { from(table: string): any }
  * `agents.public_slug` → that agent's brokerage, when the tenant has the page out: the agent's active home-value page config,
  * or the brokerage's published site (/site/<slug>: a live, unarchived brokerage with a slug). No slug, a deactivated agent,
  * a dead tenant or a refused read → null (decidePublicDoor refuses).
+ * `{ agentId }` asks the same question of the page already open in the homeowner's browser (its lead form posts the page's
+ * agents row): the agent row is found by id instead of by slug, and every later rule is the same one.
  */
-export async function homeValuePageOptIn(svc: PublicReader, agentSlug: string | null | undefined): Promise<(PublicDoorOptIn & { brokerageId: string; agentId: string; agentUserId: string | null }) | null> {
-  const slug = (agentSlug ?? "").trim()
-  if (!slug) return null
-  let { data: agent, error: agentError } = await svc.from("agents").select("id, user_id, brokerage_id, is_active").eq("public_slug", slug).maybeSingle()
+export async function homeValuePageOptIn(svc: PublicReader, page: string | { agentId: string } | null | undefined): Promise<(PublicDoorOptIn & { brokerageId: string; agentId: string; agentUserId: string | null }) | null> {
+  const byId = page && typeof page === "object" ? page.agentId.trim() : ""
+  const slug = byId ? "" : (typeof page === "string" ? page : "").trim()
+  if (!byId && !slug) return null
+  let { data: agent, error: agentError } = byId
+    ? await svc.from("agents").select("id, user_id, brokerage_id, is_active").eq("id", byId).maybeSingle()
+    : await svc.from("agents").select("id, user_id, brokerage_id, is_active").eq("public_slug", slug).maybeSingle()
   // Until 2026-12-24 the page builder (app/dashboard/tools/home-value/page.tsx) published `?agent=<the agent's user id>`, and
   // those links are copied and embedded on agents' own sites. A uuid that names no public slug is read as that agent's user
   // id — the same agent row, the same opt-in below, and still never a tenant from the request body.
-  if (!agentError && !agent && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slug)) {
+  if (!byId && !agentError && !agent && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slug)) {
     ;({ data: agent, error: agentError } = await svc.from("agents").select("id, user_id, brokerage_id, is_active").eq("user_id", slug).maybeSingle())
   }
   if (agentError) console.error("[home-value] public page agent read refused:", agentError.message)
