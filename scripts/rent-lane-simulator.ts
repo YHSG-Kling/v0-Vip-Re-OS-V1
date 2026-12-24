@@ -781,11 +781,11 @@ async function main(): Promise<void> {
     // The public endpoint must not take a tenant from the browser.
     const action = code(F.action)
     check("the public evaluation endpoint resolves the tenant server-side",
-      /from\("agents"\)/.test(action) && /brokerage_id/.test(action))
+      /homeValuePageOptIn\(createServiceClient\(\), params\.agentSlug\)/.test(action) && /from\("agents"\)\.select\([^)]*brokerage_id/.test(code("lib/security/public-rate-limit.ts")))
     check("the public evaluation endpoint accepts no brokerageId parameter",
       !/brokerageId\?\s*:/.test(action.split("export async function evaluatePropertyAction")[1] ?? ""))
     check("its agent read checks the refused-read path",
-      /const \{ data, error \}/.test(action) && /if \(error\)/.test(action))
+      /if \(agentError \|\| !agent\?\.brokerage_id[^\n]*return null/.test(code("lib/security/public-rate-limit.ts")))
 
     // THE RENDERERS NAME THE SOURCE.
     const portalUi = code(F.portalUi)

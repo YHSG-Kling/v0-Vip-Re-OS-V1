@@ -1046,10 +1046,6 @@
    "status": "ADJUDICATED",
    "evidence": "pre-account signup: reads only the signer's own receipts by the email being signed up; the map decides a re-prompt and is never returned - lib/legal/subscription-agreement.ts:769"
   },
-  "app/actions/calculators.ts::calculateHomeValue::f::app/actions/home-value.ts:getAgentBySlug:agents": {
-   "status": "ADJUDICATED",
-   "evidence": "public agent-slug lookup (agent landing pages are public by design) - app/actions/home-value.ts:1745"
-  },
   "app/actions/coordination.ts::endAgentSession::f::lib/intelligence/multi-agent-router.ts:endAgentSession:agent_state_machine": {
    "status": "ADJUDICATED",
    "evidence": "pre-verified: sessionBelongsToTenant(gate, sessionId) before the callee - app/actions/coordination.ts:117"

@@ -23,6 +23,8 @@ import {
 import { composeHomeValueReportEmail } from "@/lib/home-value/report-email"
 import { bestEffort } from "@/lib/db/best-effort"
 import { usd } from "@/lib/format/money"
+import { HOME_VALUE_PUBLIC_CAP, decidePublicDoor, homeValuePageOptIn, publicCallerIp } from "@/lib/security/public-rate-limit"
+import { normalizeAddress } from "@/lib/kernel/compliance/representation-gate"
 
 // ============================================================================
 // WHY THIS FILE USES THE SERVICE CLIENT FOR THE PUBLIC LANE
@@ -70,7 +72,6 @@ interface HomeValueFormData {
   email: string
   phone: string
   agentSlug?: string
-  brokerageId?: string
   utmSource?: string
   /**
    * THE ONE CONSENT COMPONENT's submission (C15 — wave 148, lane 148B). The service-delivery box ("contact me about my home
@@ -308,7 +309,6 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       email,
       phone,
     agentSlug,
-    brokerageId,
     utmSource,
     tcpaConsent,
     tcpaConsentText,
@@ -316,74 +316,31 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
   } = formData
     const consentRaw = formData.consent
 
-    // Step 1: Resolve agent from slug if provided, else get default brokerage agent
-    let resolvedAgentId: string | null = null
-    let resolvedBrokerageId = brokerageId
-
-    if (agentSlug) {
-      const { data: agentData } = await supabase
-        .from("agents")
-        .select("id, brokerage_id")
-        .eq("public_slug", agentSlug)
-        .single()
-
-      if (agentData) {
-        resolvedAgentId = agentData.id
-        resolvedBrokerageId = agentData.brokerage_id
+    // Step 1: THE PUBLIC DOOR, before any write or paid call (wave 159, lane SC3e). Cap first; then the tenant comes ONLY
+    // from what that tenant published under the agent's public slug. TOMBSTONE (§1.1): the body `brokerageId` fallback (any
+    // caller could name the tenant that was billed and received the contact) and the "brokerage's earliest active agent"
+    // assignment that only served it. Survivor: lib/security/public-rate-limit.ts homeValuePageOptIn — the slug IS the agent.
+    let owner: Awaited<ReturnType<typeof homeValuePageOptIn>> = null
+    const door = await decidePublicDoor({
+      surface: "home-value-request",
+      callerKey: await publicCallerIp(),
+      cap: HOME_VALUE_PUBLIC_CAP,
+      optIn: async () => (owner = await homeValuePageOptIn(supabase, agentSlug)),
+    })
+    const opted = owner as Awaited<ReturnType<typeof homeValuePageOptIn>>
+    if (!door.allowed || !opted) {
+      return {
+        success: false,
+        error: !door.allowed && door.reason === "rate_limited"
+          ? "Too many requests from this connection. Please try again in a few minutes."
+          : "This home value page is not available. Please open it from your agent's link.",
       }
     }
-
-    // TENANT FROM THE PAGE'S OWNER, NEVER A DEFAULT (wave 148, lane 148B — CLAUDE.md §4). TOMBSTONE: with no agent slug and
-    // no brokerage this door used to file the homeowner into "the first active brokerage" in the database — a stranger's
-    // tenant. A submission whose page names no resolvable owner is refused. A body brokerage id (the page's ?brokerage=
-    // param) is accepted only when that brokerage exists and is not deleted.
-    if (!resolvedBrokerageId) {
-      return { success: false, error: "Unable to determine brokerage" }
-    }
-    if (!resolvedAgentId) {
-      const { data: brkRow, error: brkRowErr } = await supabase.from("brokerages").select("id").eq("id", resolvedBrokerageId).is("deleted_at", null).maybeSingle()
-      if (brkRowErr) return { success: false, error: "Failed to look up your record. Please try again." }
-      if (!brkRow) return { success: false, error: "Unable to determine brokerage" }
-    }
-
-    // Agent assignment fallback — if no agent resolved from slug, assign the
-    // brokerage's primary active agent (earliest-created active agent = owner/primary).
-    // This ensures every home value contact has an agent owner immediately.
-    if (!resolvedAgentId) {
-      const { data: primaryAgent, error: primaryAgentError } = await supabase
-        .from("agents")
-        .select("id")
-        .eq("brokerage_id", resolvedBrokerageId)
-        .eq("is_active", true)
-        .order("created_at", { ascending: true })
-        .limit(1)
-        .maybeSingle()
-
-      if (primaryAgentError) {
-        console.error("[home-value] primary agent lookup refused:", primaryAgentError.message)
-      } else if (primaryAgent?.id) {
-        resolvedAgentId = primaryAgent.id
-      }
-    }
-
-    // ID CLASS. Resolved ONCE, here, and reused by the portal invite, the agent
-    // notification and the report email's signature lookup. agents.id and
-    // users.id are different id spaces: the portal invite and the notification
-    // both take a USERS id, and valuation_requests.agent_id / contacts.agent_id
-    // are AGENTS ids. Neither substitutes for the other — this resolves it.
-    let resolvedAgentUserId: string | null = null
-    if (resolvedAgentId) {
-      const { data: agentRow, error: agentRowError } = await supabase
-        .from("agents")
-        .select("user_id")
-        .eq("id", resolvedAgentId)
-        .maybeSingle()
-      if (agentRowError) {
-        console.error("[home-value] agent user_id lookup refused:", agentRowError.message)
-      } else {
-        resolvedAgentUserId = agentRow?.user_id ?? null
-      }
-    }
+    const resolvedBrokerageId: string = opted.brokerageId
+    // ID CLASS. agents.id and users.id are different id spaces: the portal invite and the notification both take a USERS
+    // id; valuation_requests.agent_id / contacts.agent_id are AGENTS ids. Both come off the one agents row above.
+    const resolvedAgentId: string = opted.agentId
+    const resolvedAgentUserId: string | null = opted.agentUserId
 
     // Step 2–3: ONE DOOR, ONE CONSENT COMPONENT (wave 148, lane 148B — owner rulings 3, 4, 12).
     // TOMBSTONE (orphan doctrine §1.1): the `.or("email.eq.<raw>,phone.eq.<raw>")` dedupe (a public form's raw input
@@ -567,7 +524,12 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     // Step 5: Generate the estimate from adjusted comparable sales (runAiCma).
     // brokerageId is required — it is what meters the comp pull against the
     // tenant. contactId lets the CMA engine attribute the run to this seller.
-    const aiValuation = await generateAIValuation({
+    // NEVER PAY TWICE FOR ONE HOME (wave 159, lane SC3e): this tenant's own unexpired estimate for the same address is
+    // linked to the new request (a copy that keeps the ORIGINAL expiry, so the 30 days never roll). A refused lookup
+    // spends nothing.
+    const reusable = await findUnexpiredEstimate(supabase, resolvedBrokerageId, { propertyAddress, city, state, zipCode })
+    if (!reusable.ok) return { success: false, error: "We could not prepare your estimate just now. Please try again." }
+    const aiValuation: StoredValuation = reusable.estimate ?? await generateAIValuation({
       propertyAddress,
       city,
       state,
@@ -615,7 +577,8 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
         comps_json: aiValuation.comps,
         market_trend: aiValuation.market_trend,
         ai_narrative: aiValuation.ai_narrative,
-        expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(), // 30 days
+        ...(aiValuation.generated_at ? { generated_at: aiValuation.generated_at } : {}),
+        expires_at: aiValuation.expires_at ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(), // 30 days
       })
       .select(
         "id, property_address, estimated_value_low, estimated_value_mid, estimated_value_high, confidence_score, methodology, market_trend, ai_narrative, comps_json",
@@ -727,6 +690,62 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
   } catch (error) {
     console.error("Error in submitHomeValueRequest:", error)
     return { success: false, error: "An unexpected error occurred" }
+  }
+}
+
+// ============================================================================
+// findUnexpiredEstimate — the same home, inside its 30 days, for THIS tenant
+// ============================================================================
+
+type StoredValuation = AIValuationResponse & { generated_at?: string | null; expires_at?: string | null }
+
+/** Street (unit kept — two condos in one building are two homes) + ZIP5, else city + state. */
+function sameHomeKey(a: { address: unknown; city: unknown; state: unknown; zip: unknown }): string | null {
+  const street = normalizeAddress(a.address)
+  if (!street) return null
+  const zip5 = String(a.zip ?? "").replace(/\D/g, "").slice(0, 5)
+  return `${street}|${zip5.length === 5 ? zip5 : normalizeAddress(`${a.city ?? ""} ${a.state ?? ""}`) ?? ""}`
+}
+
+async function findUnexpiredEstimate(
+  svc: ReturnType<typeof createServiceClient>,
+  brokerageId: string,
+  home: { propertyAddress: string; city: string; state: string; zipCode: string },
+): Promise<{ ok: true; estimate: StoredValuation | null } | { ok: false }> {
+  const wanted = sameHomeKey({ address: home.propertyAddress, city: home.city, state: home.state, zip: home.zipCode })
+  if (!wanted) return { ok: true, estimate: null }
+  const houseNumber = /\d+/.exec(home.propertyAddress)?.[0]
+  let query = svc
+    .from("home_value_estimates")
+    .select("property_address, estimated_value_low, estimated_value_mid, estimated_value_high, confidence_score, methodology, comps_json, market_trend, ai_narrative, generated_at, expires_at, valuation_requests(city, state, zip_code)")
+    .eq("brokerage_id", brokerageId)
+    .gt("expires_at", new Date().toISOString())
+  if (houseNumber) query = query.ilike("property_address", `%${houseNumber}%`)
+  const { data, error } = await query.order("generated_at", { ascending: false }).limit(200)
+  if (error) {
+    console.error("[home-value] unexpired estimate lookup refused:", error.message)
+    return { ok: false }
+  }
+  const row = ((data ?? []) as any[]).find((r) => {
+    const vr = Array.isArray(r.valuation_requests) ? r.valuation_requests[0] : r.valuation_requests
+    return sameHomeKey({ address: r.property_address, city: vr?.city, state: vr?.state, zip: vr?.zip_code }) === wanted
+      && typeof r.estimated_value_mid === "number"
+  })
+  if (!row) return { ok: true, estimate: null }
+  return {
+    ok: true,
+    estimate: {
+      estimated_value_low: row.estimated_value_low,
+      estimated_value_mid: row.estimated_value_mid,
+      estimated_value_high: row.estimated_value_high,
+      confidence_score: row.confidence_score,
+      market_trend: row.market_trend,
+      ai_narrative: row.ai_narrative,
+      comps: row.comps_json ?? [],
+      methodology: row.methodology,
+      generated_at: row.generated_at,
+      expires_at: row.expires_at,
+    },
   }
 }
 

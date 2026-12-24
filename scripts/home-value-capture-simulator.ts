@@ -13,12 +13,18 @@
  *    duplicate). Self-cleaning (reverse-delete, count == 0).
  */
 import { randomUUID } from "node:crypto"
-import { captureHomeValueLead } from "../app/actions/home-value-lead"
+import { createRequire } from "node:module"
+// The action reaches the public-door cap, which is `server-only`: neutralised before the dynamic import below.
+const _require = createRequire(import.meta.url)
+const soPath = _require.resolve("server-only")
+_require.cache[soPath] = { id: soPath, filename: soPath, loaded: true, exports: {} } as any
+type Capture = typeof import("../app/actions/home-value-lead").captureHomeValueLead
+const captureHomeValueLead: Capture = async (input) => (await import("../app/actions/home-value-lead")).captureHomeValueLead(input)
 
 let pass = 0, fail = 0
 const check = (n: string, c: boolean) => { if (c) { pass++; console.log(`  ✓ ${n}`) } else { fail++; console.log(`  ✗ ${n}`) } }
 
-const baseInput = (over: Partial<Parameters<typeof captureHomeValueLead>[0]> = {}) => ({
+const baseInput = (over: Partial<Parameters<Capture>[0]> = {}) => ({
   agentId: randomUUID(), brokerageId: randomUUID(), agentUserId: randomUUID(),
   fullName: "Dana Seller", email: "dana@demo.local", phone: "+15125550133",
   consentToContact: true,

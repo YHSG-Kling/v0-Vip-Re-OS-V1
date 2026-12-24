@@ -13,6 +13,7 @@ import { captureHomeValueLead } from "@/app/actions/home-value-lead"
 import type { PropertyEvaluation, EvaluationAudience } from "@/lib/property/property-evaluation"
 
 interface BrandingProps {
+  agentSlug: string
   agentId: string
   userId: string
   brokerageId: string
@@ -73,10 +74,9 @@ export function HomeValueClient({ branding }: { branding: BrandingProps }) {
         state: state.trim().toUpperCase(),
         zip: zip.trim() || undefined,
         audience,
-        // Investor mode pulls REAL rental comparables, which are metered against
-        // a tenant. The action resolves the brokerage from this id server-side —
-        // it deliberately does not accept a brokerage id from the browser.
-        agentId: branding.agentId,
+        // The narrative and the investor rent comps are metered against a tenant:
+        // the action resolves it from this public slug, never from a browser id.
+        agentSlug: branding.agentSlug,
       })
       setEvaluation(result)
       setStage("results")

@@ -42,7 +42,6 @@ interface QuestionLabels {
 
 interface AddressSearchFormProps {
   agentSlug?: string
-  brokerageId?: string
   /** The name the consent names — resolved on the server exactly as the submission door does (getHomeValueConsentBrand). */
   consentBrandName?: string
   utmSource?: string
@@ -62,7 +61,6 @@ const STEPS = [
 
 export function AddressSearchForm({
   agentSlug,
-  brokerageId,
   consentBrandName,
   utmSource,
   activeQuestions,
@@ -173,7 +171,6 @@ export function AddressSearchForm({
         email,
         phone,
         agentSlug,
-          brokerageId,
           utmSource,
           consent: consent.submission,
           qualificationData: {

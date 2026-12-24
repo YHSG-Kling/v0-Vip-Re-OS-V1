@@ -79,5 +79,5 @@ export default async function HomeValuePage({
   const branding = await loadAgentBranding(agentSlug)
   if (!branding) notFound()
 
-  return <HomeValueClient branding={branding} />
+  return <HomeValueClient branding={{ ...branding, agentSlug }} />
 }
