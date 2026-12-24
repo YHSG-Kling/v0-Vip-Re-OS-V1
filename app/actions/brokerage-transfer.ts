@@ -32,6 +32,7 @@ import {
   runBrokerageTransferMigration, listBrokerageTransferRequests, transferStepsPending,
   TRANSFER_TARGET_ROLES,
   openDealMobilityCase, attestDealMobility, recordDealMobilityClientAuthorization, listDealMobilityCases, reevaluateDealMobilityCase,
+  listDealMobilityChoices, type DealMobilityChoice,
   type TransferRequestRow, type TransferTargetRole, type TransferStep, type DealMobilityCaseRow, type DealMobilityResult,
 } from "@/lib/kernel/brokerage-transfer"
 
@@ -261,4 +262,29 @@ export async function listDealMobilityCasesAction(): Promise<{ ok: true; cases: 
   }
   // Each side reads its OWN half: the former brokerage its deal id, the new brokerage its new case id.
   return { ok: true, cases: readable.map((c) => { const side = c.source_brokerage_id === caller.brokerageId ? "former" as const : "new" as const; return { id: c.id, status: c.status, decision: c.decision, side, sourceTransactionId: side === "former" ? c.source_transaction_id : null, targetTransactionId: side === "new" ? c.target_transaction_id : null, reasons: c.reasons ?? [] } }) }
+}
+
+export type { DealMobilityChoice }
+
+/** WHAT A CASE CAN BE OPENED ON (wave 159 round QZ, lane TD): the departing agents with open deals, each deal by address and client,
+ *  and the brokerages that invited each agent — the pickers that replaced the card's typed "Deal ID" and "new brokerage's account
+ *  ID". Who reads which agents is the list door's own rule (listDealMobilityCasesAction above): a tenant admin the agents inside
+ *  their oversight (the ONE list scope, lib/auth/agent-work-oversight.ts), any other seat only their own deals. The tenant is the
+ *  SESSION's; nothing comes from the body. Fail closed: a permission or scope that cannot be read offers nothing. */
+export async function listDealMobilityChoicesAction(): Promise<{ ok: true; choices: DealMobilityChoice[] } | { ok: false; error: string }> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  const admin = await resolveTenantAdmin(caller.supabase, caller.userId, { user_type: caller.userType, brokerage_id: caller.brokerageId })
+  if (!admin.ok) return { ok: false, error: `Could not resolve your permissions, so no deals are offered: ${admin.error}` }
+  const r = await listDealMobilityChoices(createServiceClient(), { brokerageId: caller.brokerageId })
+  if (!r.ok) return r
+  let choices = admin.isTenantAdmin ? r.choices : r.choices.filter((c) => c.userId === caller.userId)
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (admin.isTenantAdmin && TENANT_ADMIN_USER_TYPES.has(String(caller.userType ?? "").toLowerCase())) {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listScope = await resolveAgentWorkListScope(createServiceClient(), { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    if (!listScope.ok) return { ok: false, error: listScope.error }
+    choices = choices.filter((c) => c.userId === caller.userId || agentWorkInListScope(listScope.scope, { userId: c.userId }))
+  }
+  return { ok: true, choices }
 }

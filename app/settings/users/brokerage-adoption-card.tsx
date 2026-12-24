@@ -18,7 +18,7 @@ import { Loader2, UserPlus, RefreshCw, XCircle } from "lucide-react"
 import {
   getBrokerageAdoptionPanelAction, requestBrokerageAdoptionAction, cancelBrokerageAdoptionAction, retryBrokerageAdoptionAction,
   listDealMobilityCasesAction, openDealMobilityCaseAction, attestDealMobilityAction, recordDealMobilityClientAuthorizationAction, reevaluateDealMobilityCaseAction,
-  type AdoptionPanel, type TransferRequestView,
+  type AdoptionPanel, type TransferRequestView, type DealMobilityChoice,
 } from "@/app/actions/brokerage-transfer"
 import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 import { userTypeLabel } from "@/lib/kernel/tier-role-matrix"
@@ -162,11 +162,28 @@ const MOBILITY_STATUS_WORDS: Record<string, string> = {
 }
 type MobilityCase = { id: string; status: string; decision: string; side: "former" | "new"; sourceTransactionId: string | null; targetTransactionId: string | null; reasons: string[] }
 
-export function DealMobilityCard() {
+/** The pickers' data, read on the server by listDealMobilityChoicesAction (wave 159 round QZ, lane TD); null = not offered here. */
+type MobilityChoices = { ok: true; choices: DealMobilityChoice[] } | { ok: false; error: string } | null
+
+export function DealMobilityCard({ choices }: { choices: MobilityChoices }) {
   const [cases, setCases] = useState<MobilityCase[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [dealId, setDealId] = useState("")
-  const [targetId, setTargetId] = useState("")
+  // TOMBSTONE (wave 159 round QZ, lane TD): two free-text boxes stood here — "Deal ID (from the deal's page)" and "The new
+  // brokerage's account ID" — raw internal ids, and no screen gives a person another brokerage's id. The survivor is the three
+  // pickers below, fed by lib/kernel/brokerage-transfer.ts listDealMobilityChoices: the departing agent, one of their open deals
+  // (address and client), and the brokerage they are joining (one with an open transfer request for them — proof (a) of
+  // openDealMobilityCase, which still re-checks every choice).
+  const agents = choices?.ok ? choices.choices : []
+  const [agentId, setAgentId] = useState(agents.length === 1 ? agents[0].userId : "")
+  const agent = agents.find((a) => a.userId === agentId) ?? null
+  const [dealId, setDealId] = useState(agents.length === 1 && agents[0].deals.length === 1 ? agents[0].deals[0].id : "")
+  const [targetId, setTargetId] = useState(agents.length === 1 && agents[0].destinations.length === 1 ? agents[0].destinations[0].id : "")
+  const pickAgent = (id: string) => {
+    const a = agents.find((x) => x.userId === id) ?? null
+    setAgentId(id)
+    setDealId(a && a.deals.length === 1 ? a.deals[0].id : "")
+    setTargetId(a && a.destinations.length === 1 ? a.destinations[0].id : "")
+  }
   const [statement, setStatement] = useState<Record<string, string>>({})
   const [permits, setPermits] = useState<Record<string, "yes" | "no" | "unknown">>({})
   const [released, setReleased] = useState<Record<string, boolean>>({})
@@ -183,7 +200,7 @@ export function DealMobilityCard() {
     if (!r.ok) { setError(r.error); return }
     setNotice(`${done} ${MOBILITY_DECISION_WORDS[r.decision] ?? ""}${r.reasons.length ? ` Still missing: ${r.reasons.join("; ")}.` : ""}`)
   }
-  const openCase = () => { setError(null); setNotice(null); startTransition(async () => { after(await openDealMobilityCaseAction({ transactionId: dealId.trim(), destinationBrokerageId: targetId.trim() }), "Case opened."); setDealId(""); setTargetId(""); await reload() }) }
+  const openCase = () => { setError(null); setNotice(null); startTransition(async () => { after(await openDealMobilityCaseAction({ transactionId: dealId, destinationBrokerageId: targetId, subjectUserId: agentId }), "Case opened."); setDealId(""); await reload() }) }
   const attest = (c: MobilityCase) => { setError(null); setNotice(null); startTransition(async () => { after(await attestDealMobilityAction({ caseId: c.id, contractPermitsTransfer: permits[c.id] ?? "unknown", supervisionReleased: released[c.id] === true, obligationsAcknowledged: acknowledged[c.id] === true, statement: statement[c.id] ?? "" }), "Attestation recorded."); await reload() }) }
   // The case re-reads its own facts (the destination's review, the documents) — nothing is approved by pressing this.
   const recheck = (c: MobilityCase) => { setError(null); setNotice(null); startTransition(async () => { after(await reevaluateDealMobilityCaseAction({ caseId: c.id }), "Checked again."); await reload() }) }
@@ -249,11 +266,43 @@ export function DealMobilityCard() {
         ))}
         <div id="deal-mobility-open" className="space-y-2 border-t pt-3">
           <p className="text-sm font-medium">Open a case for one deal</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1"><Label htmlFor="mob-deal">Deal ID (from the deal&apos;s page)</Label><Input id="mob-deal" value={dealId} onChange={(e) => setDealId(e.target.value)} /></div>
-            <div className="space-y-1"><Label htmlFor="mob-target">The new brokerage&apos;s account ID</Label><Input id="mob-target" value={targetId} onChange={(e) => setTargetId(e.target.value)} /></div>
-          </div>
-          <Button className="min-h-touch" onClick={openCase} disabled={pending || !dealId.trim() || !targetId.trim()}>{pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Open the case</Button>
+          {!choices || !choices.ok ? (
+            <SurfaceState kind="unknown" title="The deals a case can be opened on could not be read, so none are offered." detail={choices && !choices.ok ? choices.error : "They were not read for this view."} next={{ label: "Reload Settings → Users", href: "/settings/users" }} />
+          ) : agents.length === 0 ? (
+            <p className="text-sm text-muted-foreground" data-testid="mobility-no-open-deals">None of your agents has an open deal right now, so there is no deal to open a case for.</p>
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <Label htmlFor="mob-agent">Departing agent</Label>
+                  <select id="mob-agent" value={agentId} onChange={(e) => pickAgent(e.target.value)} className="min-h-touch w-full rounded-md border border-input bg-background px-3 text-sm">
+                    <option value="">Choose an agent…</option>
+                    {agents.map((a) => <option key={a.userId} value={a.userId}>{a.name}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="mob-deal">Their open deal</Label>
+                  <select id="mob-deal" value={dealId} onChange={(e) => setDealId(e.target.value)} disabled={!agent} className="min-h-touch w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60">
+                    <option value="">{agent ? "Choose a deal…" : "Choose the agent first"}</option>
+                    {(agent?.deals ?? []).map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="mob-target">Brokerage they are joining</Label>
+                  <select id="mob-target" value={targetId} onChange={(e) => setTargetId(e.target.value)} disabled={!agent || agent.destinations.length === 0} className="min-h-touch w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60">
+                    <option value="">{!agent ? "Choose the agent first" : agent.destinations.length === 0 ? "No transfer request for them yet" : "Choose a brokerage…"}</option>
+                    {(agent?.destinations ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </div>
+              </div>
+              {agent && agent.destinations.length === 0 ? (
+                <p className="text-sm text-muted-foreground" data-testid="mobility-no-destination">
+                  No brokerage has sent a transfer request for {agent.name} yet. A deal follows an agent only to the brokerage they are joining: once that brokerage sends a transfer request for {agent.name}, it is listed here.
+                </p>
+              ) : null}
+              <Button className="min-h-touch" onClick={openCase} disabled={pending || !agentId || !dealId || !targetId}>{pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Open the case</Button>
+            </>
+          )}
         </div>
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         {notice ? <p role="status" className="text-sm text-success">{notice}</p> : null}

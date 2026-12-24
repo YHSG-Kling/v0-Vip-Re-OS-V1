@@ -328,4 +328,26 @@ export async function updateGlobalSettings(params: {
   if (error) {
     throw error
   }
+
+  // THE WEBSITE'S HALF (wave 159 round QZ, lane TD — orphan doctrine §1.2, BUILD the missing half). The public website and the
+  // pages that draw the tenant's mark (app/site/[slug], /blog, /recruiting, /p, the rail's brand tile) read brokerages.primary_color
+  // and brokerages.logo_url; nothing in the app wrote them, so "The branding you save here updates it" on Website & branding was
+  // false — the form saved to global_settings and the website never changed. The brand color (only a #rrggbb value, the website's
+  // own rule) and the logo are carried onto the brokerage row by the same gated writer, for the same tenant. The UPDATE is
+  // `.select()`ed and counted: a write that matched no row is refused, never reported as saved (CLAUDE.md §3).
+  const site = brandMirrorFor(params.updates)
+  if (site) {
+    const { data: mirrored, error: siteError } = await svc.from("brokerages").update(site).eq("id", brokerageId).select("id")
+    if (siteError) throw siteError
+    if (!mirrored || (mirrored as unknown[]).length !== 1) throw new Error("Your website's branding was not updated: your brokerage record was not found.")
+  }
+}
+
+/** PURE — which brokerage columns a branding save carries onto the website's row (wave 159 round QZ, lane TD). Only fields the save
+ *  names: a color that is not #rrggbb is not carried (the website would ignore it and show its default); an empty logo clears it. */
+export function brandMirrorFor(updates: { primary_color?: unknown; app_logo_url?: unknown }): { primary_color?: string; logo_url?: string | null } | null {
+  const out: { primary_color?: string; logo_url?: string | null } = {}
+  if (typeof updates.primary_color === "string" && /^#[0-9a-f]{6}$/i.test(updates.primary_color.trim())) out.primary_color = updates.primary_color.trim()
+  if (updates.app_logo_url !== undefined) out.logo_url = typeof updates.app_logo_url === "string" && updates.app_logo_url.trim() ? updates.app_logo_url.trim() : null
+  return Object.keys(out).length ? out : null
 }

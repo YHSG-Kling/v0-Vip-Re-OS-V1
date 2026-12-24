@@ -2160,3 +2160,85 @@ export async function listDealMobilityCases(svc: any, input: { brokerageId: stri
   if (err) return { ok: false, error: err.message, cases: [] }
   return { ok: true, cases: [...(a.data ?? []), ...(b.data ?? [])] as DealMobilityCaseRow[] }
 }
+
+// ── WHAT A CASE CAN BE OPENED ON (wave 159 round QZ, lane TD — settings-users) ─────────────────────────────────────────────
+// The card asked the owner to type "Deal ID (from the deal's page)" and "The new brokerage's account ID": two raw ids, and no
+// screen anywhere gives a person another brokerage's id. The choices are read here and offered as pickers: the departing agent,
+// one of their OPEN deals (TRANSACTION_STATUSES_OPEN — a closed or ended deal stays with this brokerage, QZ12), by address and
+// client, and the brokerage they are joining. A destination is listed by proof (a) of openDealMobilityCase above: an OPEN transfer
+// request (OPEN_TRANSFER_STATUSES) from that brokerage for this agent out of THIS one — a record this brokerage already reads
+// (listBrokerageTransferRequests, side "source"). Proof (b), another brokerage's user invitation of the agent's email, is that
+// brokerage's own recruiting record and is NOT listed to this one (a competitor's invitations are not this tenant's to read); the
+// opener still accepts it. The kernel re-checks every choice when the case opens. READ ONLY; every read is pinned to the source
+// tenant except the destination brokerages' names, read only for the requests above; every refused read refuses in words
+// (CLAUDE.md §3 — a refusal is never "no choices").
+
+export interface DealMobilityChoice {
+  userId: string
+  name: string
+  deals: Array<{ id: string; label: string }>
+  destinations: Array<{ id: string; name: string }>
+}
+
+/** "12 Harbor Way, Port Wren — Jane Buyer"; the deal's name when it has no address; never an id. */
+export function dealMobilityDealLabel(d: { property_address?: string | null; property_city?: string | null; client_name?: string | null; deal_name?: string | null }): string {
+  const addr = [d.property_address, d.property_city].map((x) => String(x ?? "").trim()).filter(Boolean).join(", ")
+  const client = String(d.client_name ?? "").trim()
+  const head = addr || String(d.deal_name ?? "").trim() || "A deal with no address on file"
+  return client ? `${head} — ${client}` : head
+}
+
+export async function listDealMobilityChoices(svc: any, input: { brokerageId: string }): Promise<{ ok: true; choices: DealMobilityChoice[] } | { ok: false; error: string }> {
+  const src = input.brokerageId
+  if (!UUID_RE.test(String(src ?? ""))) return { ok: false, error: "No brokerage." }
+  const { data: agentRows, error: aErr } = await svc.from("agents").select("id, user_id").eq("brokerage_id", src)
+  if (aErr) return { ok: false, error: `Your agents could not be read (${aErr.message}).` }
+  const agents = ((agentRows ?? []) as Array<{ id: string; user_id: string | null }>).filter((a) => !!a.user_id)
+  if (!agents.length) return { ok: true, choices: [] }
+  const agentIds = agents.map((a) => a.id)
+  // A deal names its agent on any of its three sides — the same three openDealMobilityCase reads.
+  const dealCols = "id, agent_id, buyer_agent_id, seller_agent_id, status, property_address, property_city, client_name, deal_name"
+  const sides = await Promise.all(["agent_id", "buyer_agent_id", "seller_agent_id"].map((col) =>
+    svc.from("transactions").select(dealCols).eq("brokerage_id", src).is("deleted_at", null).in("status", [...TRANSACTION_STATUSES_OPEN]).in(col, agentIds)))
+  const dealErr = sides.find((r: any) => r.error)?.error
+  if (dealErr) return { ok: false, error: `Your open deals could not be read (${dealErr.message}).` }
+  const deals = new Map<string, Record<string, any>>()
+  for (const r of sides as Array<{ data: Array<Record<string, any>> | null }>) for (const d of r.data ?? []) deals.set(d.id, d)
+  const agentUser = new Map(agents.map((a) => [a.id, a.user_id as string]))
+  const dealsByUser = new Map<string, Array<{ id: string; label: string }>>()
+  for (const d of deals.values()) {
+    for (const aid of new Set([d.agent_id, d.buyer_agent_id, d.seller_agent_id].filter(Boolean) as string[])) {
+      const uid = agentUser.get(aid)
+      if (!uid) continue
+      const list = dealsByUser.get(uid) ?? []
+      if (!list.some((x) => x.id === d.id)) list.push({ id: d.id, label: dealMobilityDealLabel(d) })
+      dealsByUser.set(uid, list)
+    }
+  }
+  const userIds = [...dealsByUser.keys()]
+  if (!userIds.length) return { ok: true, choices: [] }
+  const { data: people, error: pErr } = await svc.from("users").select("id, first_name, last_name, email").eq("brokerage_id", src).in("id", userIds)
+  if (pErr) return { ok: false, error: `Your agents' names could not be read (${pErr.message}).` }
+  const person = new Map(((people ?? []) as Array<{ id: string; first_name?: string | null; last_name?: string | null; email?: string | null }>).map((p) => [p.id, p]))
+  // Proof (a) only: an open transfer request from the destination for this agent, out of THIS brokerage.
+  const { data: reqs, error: rErr } = await svc.from("brokerage_transfer_requests").select("subject_user_id, target_brokerage_id").eq("source_brokerage_id", src).in("subject_user_id", userIds).in("status", [...OPEN_TRANSFER_STATUSES])
+  if (rErr) return { ok: false, error: `Transfer requests for your agents could not be read (${rErr.message}).` }
+  const destByUser = new Map<string, Set<string>>()
+  const addDest = (uid: string, bid: string | null | undefined) => { if (!bid || bid === src) return; const s = destByUser.get(uid) ?? new Set<string>(); s.add(bid); destByUser.set(uid, s) }
+  for (const r of (reqs ?? []) as Array<{ subject_user_id: string; target_brokerage_id: string }>) addDest(r.subject_user_id, r.target_brokerage_id)
+  const destIds = [...new Set([...destByUser.values()].flatMap((s) => [...s]))]
+  const destName = new Map<string, string>()
+  if (destIds.length) {
+    const { data: bs, error: bErr } = await svc.from("brokerages").select("id, name, status, deleted_at").in("id", destIds)
+    if (bErr) return { ok: false, error: `The brokerages asking for your agents could not be read (${bErr.message}).` }
+    // Only an active account is a destination openDealMobilityCase accepts.
+    for (const b of (bs ?? []) as Array<{ id: string; name: string | null; status: string | null; deleted_at: string | null }>) if (b.status === "active" && !b.deleted_at) destName.set(b.id, String(b.name ?? "").trim() || "A brokerage on the platform")
+  }
+  const choices: DealMobilityChoice[] = userIds.map((uid) => {
+    const p = person.get(uid)
+    const name = [p?.first_name, p?.last_name].map((x) => String(x ?? "").trim()).filter(Boolean).join(" ") || String(p?.email ?? "").trim() || "An agent"
+    const destinations = [...(destByUser.get(uid) ?? [])].filter((id) => destName.has(id)).map((id) => ({ id, name: destName.get(id) as string })).sort((a, b) => a.name.localeCompare(b.name))
+    return { userId: uid, name, deals: (dealsByUser.get(uid) ?? []).sort((a, b) => a.label.localeCompare(b.label)), destinations }
+  }).sort((a, b) => a.name.localeCompare(b.name))
+  return { ok: true, choices }
+}

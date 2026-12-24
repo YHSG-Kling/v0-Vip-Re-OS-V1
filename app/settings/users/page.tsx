@@ -5,6 +5,7 @@ import { getSeatLedgerAction, getBillingAdminAction } from "@/app/actions/billin
 import { getResponsibilityBoardAction } from "@/app/dashboard/settings/offices/actions"
 import { SsoConnectionCard } from "./sso-connection-card"
 import { BrokerageAdoptionCard, DealMobilityCard } from "./brokerage-adoption-card"
+import { listDealMobilityChoicesAction } from "@/app/actions/brokerage-transfer"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { isNotCountedRow } from "@/lib/kernel/seat-usage"
 // Read on the SERVER so the ~1600-line generated vocabulary cache stays out of
@@ -109,6 +110,8 @@ export default async function SettingsUsersPage() {
   // a scoped viewer — a team lead — manages their own team here and nothing tenant-wide.
   const tenantWide = ledger.ok && ledger.scope === "tenant"
   const storableUserTypes = CHECK_VOCABULARIES.users?.user_type
+  // The departing-agent card's pickers (lane TD): read through the gated door, on the server, only for the whole-tenant view.
+  const mobilityChoices = tenantWide ? await listDealMobilityChoicesAction() : null
 
   return (
     <div className="space-y-6">
@@ -128,7 +131,7 @@ export default async function SettingsUsersPage() {
         <>
           {/* Adoption of an independent agent / team — roster work (wave 141A); hidden on a solo plan. */}
           <BrokerageAdoptionCard />
-          <DealMobilityCard />
+          <DealMobilityCard choices={mobilityChoices} />
           {/* SSO / SAML — team access policy lives with team management. */}
           <SsoConnectionCard />
         </>

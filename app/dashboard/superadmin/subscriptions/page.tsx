@@ -9,7 +9,6 @@ import { DUNNING_LADDER } from "@/lib/billing/dunning"
 import { RoleGateNotice, SurfaceState } from "@/app/components/shared/role-gate-notice"
 import { pluralize } from "@/lib/utils"
 import { NO_PRICE_ON_RECORD, SUBSCRIPTION_STATUS_WORDS, formatPlanCents } from "@/lib/billing/plan-catalog"
-import { PLATFORM_SCOPE_WORDS } from "@/app/config/navigation-config"
 
 export const dynamic = "force-dynamic"
 
@@ -33,7 +32,7 @@ const STATE_LABEL: Record<SubscriptionState, string> = {
  *  this is the door to fix it (it named the problem and offered no control). */
 const SET_PRICE_HREF = "/dashboard/superadmin/plans"
 const ORDER: SubscriptionState[] = ["past_due", "trial_expiring", "renewal_due", "trialing", "active", "no_subscription", "cancelled"]
-/** States in which the customer is being charged — where a missing price is an anomaly, not a fact. */
+/** States in which a subscription should carry a price — where a missing price is an anomaly, not a fact. */
 const CHARGED: ReadonlySet<SubscriptionState> = new Set<SubscriptionState>(["active", "renewal_due", "past_due"])
 const CHANNEL_WORDS: Record<string, string> = { in_app: "In app", email: "Email", sms: "Text message" }
 /** "2026-07" → "Jul 2026": a month a reader can place (the chart labelled bars "07"–"12" with no year). */
@@ -49,6 +48,15 @@ function nextDate(r: SubscriptionOversightRow): string {
   if (r.state === "no_subscription") return "No subscription to renew"
   return r.renewsOn ? `Renews ${shortDate(r.renewsOn)}` : "Renewal date not on record"
 }
+/** PURE — the read's one sentence about subscriptions with no price on record (wave 159 round QZ, lane TD). It says what the
+ *  records support: no monthly revenue can be calculated for them, and — only when other subscriptions ARE priced — that the
+ *  total above leaves them out. It never says they are "being charged": nothing on the page shows a charge. */
+function unpricedReadWords(names: readonly string[], totalMrrCents: number): string {
+  const n = names.length
+  const listed = `${names.slice(0, 3).join(", ")}${n > 3 ? ", …" : ""}`
+  return `${pluralize(n, "active subscription")} ${n === 1 ? "has" : "have"} no price on record (${listed}), so no monthly revenue can be calculated for ${n === 1 ? "it" : "them"}.${totalMrrCents > 0 ? ` The monthly recurring revenue above leaves ${n === 1 ? "it" : "them"} out.` : ""}`
+}
+
 /** A monthly price the page says out loud: no price on record is said, never printed as $0. */
 function priceOf(r: SubscriptionOversightRow): string {
   return r.priceOnRecord === false ? NO_PRICE_ON_RECORD : `${formatPlanCents(r.mrrCents)}/mo`
@@ -112,11 +120,11 @@ export default async function SuperadminSubscriptionsPage() {
     <div className="p-4 pb-28 sm:p-6 sm:pb-28 max-w-7xl mx-auto space-y-6">
       <div className="flex items-end justify-between flex-wrap gap-3">
         <div className="min-w-0">
-          {/* The scope chip its sibling (All brokerages) shows — ONE definition, PLATFORM_SCOPE_WORDS. */}
-          <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-800" title={PLATFORM_SCOPE_WORDS.detail}>
-            {PLATFORM_SCOPE_WORDS.label}
-          </span>
-          <h1 className="mt-2 text-2xl font-bold">Subscriptions — every tenant</h1>
+          {/* TOMBSTONE (wave 159 round QZ, lane TD): an in-page "Platform staff · all tenants" chip stood here, the same words
+              directly under the header's scope chip at every width. The survivor is the header's chip — navScopeChip
+              (app/config/navigation-config.ts:1736, the platform branch that returns PLATFORM_SCOPE_WORDS), drawn by the shell on
+              every platform page (app/components/layout/header.tsx:72). */}
+          <h1 className="text-2xl font-bold">Subscriptions — every tenant</h1>
           <p className="text-muted-foreground text-sm mt-1">
             Oversee and manage every subscription: trials expiring, payments past due, renewals due, churn.
           </p>
@@ -130,9 +138,7 @@ export default async function SuperadminSubscriptionsPage() {
             ) : (
               <span className="font-semibold">No monthly recurring revenue on record</span>
             )}
-            {chargedWithoutPrice.length > 0 && (
-              <span className="block text-xs text-amber-900">Leaves out {pluralize(chargedWithoutPrice.length, "active subscription")} with no price on record.</span>
-            )}
+            {/* The "leaves out N with no price on record" line that stood here is said ONCE, in the read below (lane TD). */}
           </p>
         </div>
         <nav aria-label="Related platform pages" className="flex flex-wrap items-center gap-2">
@@ -175,7 +181,10 @@ export default async function SuperadminSubscriptionsPage() {
         if (chargedWithoutPrice.length > 0) {
           reads.push({
             severity: "warn",
-            text: `${pluralize(chargedWithoutPrice.length, "active subscription")} ${chargedWithoutPrice.length === 1 ? "has" : "have"} no price on record — check plan pricing (${chargedWithoutPrice.map((r) => r.name).slice(0, 3).join(", ")}${chargedWithoutPrice.length > 3 ? ", …" : ""}). The revenue figure above leaves ${chargedWithoutPrice.length === 1 ? "it" : "them"} out, so it is lower than what is being charged.`,
+            // What the records support, and no more (wave 159 round QZ, lane TD): "lower than what is being charged" claimed a charge
+            // the page itself showed never happened ($0 collected, no invoice paid). A missing price means the monthly revenue cannot
+            // be calculated for these subscriptions; where other subscriptions are priced, the total above leaves these out.
+            text: unpricedReadWords(chargedWithoutPrice.map((r) => r.name), totalMrrCents),
           })
         }
         if (noSub.length > 0) {
@@ -225,8 +234,21 @@ export default async function SuperadminSubscriptionsPage() {
         )
       })()}
 
+      {/* Nothing collected in the window (wave 159 round QZ, lane TD): no trend to draw, so no "Revenue trend" card of zeros and
+          "not measured" — one line saying what was collected, over which months, and the churn that IS measured. The price that
+          is missing is said once, in the read above, with its one "Set plan prices" door. */}
+      {revenue && revenue.months.every((m) => m.paidCents === 0) && (
+        <section className="rounded-lg border p-4 space-y-1" aria-labelledby="revenue-this-month" data-testid="revenue-this-month">
+          <h2 id="revenue-this-month" className="text-lg font-semibold">Revenue this month</h2>
+          <p className="text-sm text-muted-foreground">
+            <span className="font-bold tabular-nums text-foreground">{fmtCents(revenue.currentMrrCents)}</span>. No revenue was collected in the last {revenue.months.length} months{revenue.months.length > 0 ? ` (${monthWords(revenue.months[0].month)} to ${monthWords(revenue.months[revenue.months.length - 1].month)})` : ""} — no invoice was paid.
+            {revenue.churnMeasured ? ` Churn ${(revenue.churnRate * 100).toFixed(1)}% (${revenue.cancelledInWindow} cancelled of ${revenue.activeCount + revenue.cancelledInWindow} in ${revenue.months.length} months).` : " Churn: not measured yet (no subscriptions to measure)."}
+          </p>
+        </section>
+      )}
+
       {/* Revenue trend — collected (paid) revenue by month + churn, from billing_invoices */}
-      {revenue && (
+      {revenue && revenue.months.some((m) => m.paidCents > 0) && (
         <section className="rounded-lg border p-4 space-y-3">
           <div className="flex items-end justify-between flex-wrap gap-2">
             <h2 className="text-lg font-semibold">Revenue trend</h2>
@@ -252,22 +274,15 @@ export default async function SuperadminSubscriptionsPage() {
             </div>
           </div>
           {/* WAVE 159 round QZ (lane FQ7): six flat $0 bars labelled 07–12 with no year were a chart of nothing — placeholder art.
-              With no collected revenue in the window the section says so, and why, and where to fix it. */}
-          {revenue.months.every((m) => m.paidCents === 0) ? (
-            <p className="text-sm text-muted-foreground">
-              No revenue was collected in the last {revenue.months.length} months{revenue.months.length > 0 ? ` (${monthWords(revenue.months[0].month)} to ${monthWords(revenue.months[revenue.months.length - 1].month)})` : ""} — no invoice was paid.
-              {chargedWithoutPrice.length > 0 ? <> Plans being charged have no price on record. <Link href={SET_PRICE_HREF} className="font-medium text-indigo-700 underline underline-offset-2">Set plan prices</Link></> : null}
-            </p>
-          ) : (
-            <div className="flex items-end gap-2 h-24">
-              {revenue.months.map((m) => (
-                <div key={m.month} className="flex-1 flex flex-col items-center gap-1">
-                  <div className="w-full rounded-t bg-emerald-500/70" style={{ height: `${Math.max(3, Math.round((m.paidCents / maxMonth) * 80))}px` }} title={`${monthWords(m.month)}: ${fmtCents(m.paidCents)} (${m.invoices} invoices)`} />
-                  <span className="text-[11px] text-muted-foreground">{monthWords(m.month)}</span>
-                </div>
-              ))}
-            </div>
-          )}
+              The window with nothing collected is the one-line "Revenue this month" above (lane TD); this card draws only money. */}
+          <div className="flex items-end gap-2 h-24">
+            {revenue.months.map((m) => (
+              <div key={m.month} className="flex-1 flex flex-col items-center gap-1">
+                <div className="w-full rounded-t bg-emerald-500/70" style={{ height: `${Math.max(3, Math.round((m.paidCents / maxMonth) * 80))}px` }} title={`${monthWords(m.month)}: ${fmtCents(m.paidCents)} (${m.invoices} invoices)`} />
+                <span className="text-[11px] text-muted-foreground">{monthWords(m.month)}</span>
+              </div>
+            ))}
+          </div>
         </section>
       )}
 

@@ -2,7 +2,7 @@
 
 import { useState, useTransition, type ReactNode } from "react"
 import { updateUser, revokeMemberAccess } from "@/app/actions/admin/update-user"
-import { seatableUserTypes, userTypeLabel } from "@/lib/kernel/tier-role-matrix"
+import { seatableUserTypes, userTypeLabel, NO_SEAT_CAP_WORDS } from "@/lib/kernel/tier-role-matrix"
 import { assignResponsibilityAction, endResponsibilityAction, type ResponsibilityBoard } from "@/app/dashboard/settings/offices/actions"
 import { setSeatSpendCapAction, type SeatLedgerView, type BillingAdminView } from "@/app/actions/billing"
 import { SeatPurchasePanel } from "@/app/dashboard/admin/billing/seat-door-card"
@@ -206,7 +206,8 @@ export function UsersManagementClient({ ledger, notCountedIds, currentUserId, ti
   )
   const rolesText = (r: LedgerRow) => (r.roles.length ? r.roles.map(userTypeLabel).join(", ") : "No role")
   const actions = (r: LedgerRow) => canActOn(r) ? (
-    <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+    // One line at lg (wave 159 round QZ, lane TD): at 1280 the two buttons stacked and nearly doubled every row's height.
+    <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap lg:justify-end">
       <Button
         variant="outline"
         size="sm"
@@ -292,7 +293,7 @@ export function UsersManagementClient({ ledger, notCountedIds, currentUserId, ti
                         <TableCell className="align-top">
                           <div className="space-y-1">{stateChip(r)}<p className="text-xs text-muted-foreground">{seatCopy(r, payerName, notCounted.has(r.userId))}</p>{warnings(r)}</div>
                         </TableCell>
-                        <TableCell className="align-top text-right">{actions(r)}</TableCell>
+                        <TableCell className="w-px whitespace-nowrap align-top text-right">{actions(r)}</TableCell>
                       </TableRow>
                     )
                   })}
@@ -443,6 +444,8 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
     setNotice({ ok, text: ok ? done : r.error ?? "That change was refused." })
     if (ok) router.refresh()
   })
+  // The roles nobody holds (the human ISA aside: nobody holding it is the AI ISA's normal state, said in its own card).
+  const emptyRoleLabels = board.ok ? board.roles.filter((r) => r.role !== "isa" && r.eligible.length === 0).map((r) => userTypeLabel(r.role)) : []
   const rolesInUse = new Map<string, number>()
   for (const r of L?.rows ?? []) if (r.state !== "removed" && r.state !== "suspended" && r.state !== "inactive") for (const role of r.roles) rolesInUse.set(role, (rolesInUse.get(role) ?? 0) + 1)
   const notCounted = new Set(notCountedIds)
@@ -468,7 +471,8 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
                 : `People, roles, seats${billing.ok ? " and billing" : ""} for ${payerName}. You see everyone in this account.`}
             </p>
           </div>
-          {inviteButton && <div className="shrink-0">{inviteButton}</div>}
+          {/* One Invite someone (lane TD): when the "Add your team" banner below leads with it, the hero does not repeat it. */}
+          {inviteButton && !sparse && <div className="shrink-0">{inviteButton}</div>}
         </div>
         <nav aria-label="Business administration sections" className="mt-4 flex flex-wrap gap-2 text-xs">
           {[["people", "People and seats"], ["assignments", "Roles and assignments"], ["subscription", planTitle], ["invoices", invoicesTitle], ["structure", structureTitle]].map(([id, label]) => (
@@ -483,7 +487,7 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
         <section aria-labelledby="add-your-team" className="flex flex-col gap-3 rounded-lg border border-vip-blue/30 bg-vip-blue/5 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="add-your-team">
           <div className="min-w-0">
             <h2 id="add-your-team" className="font-medium text-vip-midnight">Add your team</h2>
-            <p className="text-sm text-muted-foreground">Invite agents, a transaction coordinator or a compliance officer. Only producing agents use a revenue seat.</p>
+            <p className="text-sm text-muted-foreground">Invite agents, a transaction coordinator or a compliance officer. Producing agents and account holders use a revenue seat.</p>
           </div>
           {inviteButton && <div className="shrink-0">{inviteButton}</div>}
         </section>
@@ -518,9 +522,19 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
         {!board.ok ? (
           <p role="alert" className="rounded-md border border-vip-sand bg-white p-4 text-sm text-vip-caution">Assignments could not be shown: {board.error ?? "they could not be read"}.</p>
         ) : (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {board.roles.map((r) => <ResponsibilityCard key={r.role} role={r} board={board} pending={pending} run={run} canChangeRoles={rolesChangeableIn(ledger)} />)}
-          </div>
+          <>
+            {/* Said once (wave 159 round QZ, lane TD): three role cards each repeated "Nobody holds this role yet — invite one with
+                Invite someone at the top of this page, or change a person's role in People and seats." With two or more roles
+                nobody holds, the next step is one line here and each card says only that nobody holds it. */}
+            {emptyRoleLabels.length > 1 && (
+              <p className="text-sm text-muted-foreground" data-testid="roles-nobody-holds">
+                {`Nobody holds ${listWords(emptyRoleLabels)} yet — ${rolesChangeableIn(ledger) ? "invite them with Invite someone at the top of this page, or change a person's role in People and seats." : "your broker or a brokerage admin gives a person these roles."}`}
+              </p>
+            )}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {board.roles.map((r) => <ResponsibilityCard key={r.role} role={r} board={board} pending={pending} run={run} canChangeRoles={rolesChangeableIn(ledger)} nextStepSaidAbove={emptyRoleLabels.length > 1} />)}
+            </div>
+          </>
         )}
         {board.ok && !board.aggregate && (
           <p className="text-xs text-muted-foreground" data-testid="assignments-scope-note">
@@ -547,7 +561,7 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
               <div><dt className="text-xs text-muted-foreground">Renews</dt><dd className="font-medium text-vip-ink">{billing.cancelAt ? `Ends ${dateLabel(billing.cancelAt)}` : dateLabel(billing.renewsOn)}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Paid by</dt><dd className="font-medium text-vip-ink">{payerName} (sponsor of record)</dd></div>
               <div><dt className="text-xs text-muted-foreground">Card payments</dt><dd className="font-medium text-vip-ink">{billing.mode === "sandbox" ? "Test mode" : billing.mode === "live" ? "Live" : "Not set up yet"}</dd></div>
-              <div><dt className="text-xs text-muted-foreground">Revenue seats in use</dt><dd className="font-medium text-vip-ink">{billing.seatsInUse ?? "—"}{billing.seatLimit !== null ? ` of ${billing.seatLimit}` : " (custom)"}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Revenue seats in use</dt><dd className="font-medium text-vip-ink">{billing.seatsInUse ?? "—"}{billing.seatLimit !== null ? ` of ${billing.seatLimit}` : ` · ${NO_SEAT_CAP_WORDS}`}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Seat packages</dt><dd className="font-medium text-vip-ink">{billing.seatPackages}{billing.packageSize ? ` × ${billing.packageSize} seats` : ""}{billing.packagePriceCents !== null ? ` · ${usdLabel(billing.packagePriceCents)} a month each` : ""}</dd></div>
               <div className="col-span-2"><dt className="text-xs text-muted-foreground">Monthly seat-spend cap</dt><dd className="font-medium text-vip-ink">{billing.capCents === null ? "None recorded — live seat purchases are refused until one is set" : usdLabel(billing.capCents)}</dd></div>
             </dl>
@@ -621,7 +635,7 @@ function SpendCapForm({ current, pending, run }: { current: number | null; pendi
     <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); const v = dollars.trim(); run(() => setSeatSpendCapAction(v === "" ? null : Math.round(Number(v) * 100)), v === "" ? "The seat-spend cap was cleared." : `The seat-spend cap is now $${v} a month.`) }}>
       <div>
         <Label htmlFor="seat-cap" className="text-xs">Monthly seat-spend cap (dollars)</Label>
-        <Input id="seat-cap" inputMode="numeric" className="h-8 w-36" value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="No cap" />
+        <Input id="seat-cap" inputMode="numeric" className="h-8 w-36" value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="Set a cap, e.g. 500" />
       </div>
       <Button type="submit" size="sm" variant="outline" disabled={pending}>Save cap</Button>
     </form>
@@ -637,7 +651,12 @@ function rolesChangeableIn(ledger: SeatLedgerView): boolean {
   return ledger.ok && ledger.scope === "tenant"
 }
 
-function ResponsibilityCard({ role, board, pending, run, canChangeRoles = false }: { role: ResponsibilityBoard["roles"][number]; board: ResponsibilityBoard; pending: boolean; run: (fn: () => Promise<{ ok?: boolean; error?: string }>, done: string) => void; canChangeRoles?: boolean }) {
+/** "A", "A and B", "A, B and C". */
+function listWords(items: readonly string[]): string {
+  return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`
+}
+
+function ResponsibilityCard({ role, board, pending, run, canChangeRoles = false, nextStepSaidAbove = false }: { role: ResponsibilityBoard["roles"][number]; board: ResponsibilityBoard; pending: boolean; run: (fn: () => Promise<{ ok?: boolean; error?: string }>, done: string) => void; canChangeRoles?: boolean; nextStepSaidAbove?: boolean }) {
   const [userId, setUserId] = useState("")
   const [where, setWhere] = useState(board.aggregate ? "tenant:" : board.offices[0] ? `location:${board.offices[0].id}` : board.teams[0] ? `team:${board.teams[0].id}` : "")
   const [standing, setStanding] = useState("primary")
@@ -660,7 +679,8 @@ function ResponsibilityCard({ role, board, pending, run, canChangeRoles = false 
         <h3 className="font-medium text-vip-midnight">{label}</h3>
         <span className="text-xs text-muted-foreground">{`${people} ${people === 1 ? "person holds" : "people hold"} this role${inBrokerage}`}</span>
       </div>
-      {role.holders.length === 0 ? <p className="text-xs text-muted-foreground">No office or team has a {lower} assigned yet.</p> : (
+      {/* With nobody holding the role, "no office or team has one assigned" is implied — the line below says it once. */}
+      {role.holders.length === 0 ? (people === 0 ? null : <p className="text-xs text-muted-foreground">No office or team has a {lower} assigned yet.</p>) : (
         <ul className="divide-y divide-vip-sand text-sm">
           {role.holders.map((h) => (
             <li key={`${h.membershipId}-${h.standing}`} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
@@ -671,7 +691,7 @@ function ResponsibilityCard({ role, board, pending, run, canChangeRoles = false 
           ))}
         </ul>
       )}
-      {people === 0 ? <p className="text-xs text-muted-foreground">{role.role === "isa" ? "Nobody here is a human ISA. The AI ISA works every lead on its own and needs no assignment." : canChangeRoles ? "Nobody holds this role yet — invite one with Invite someone at the top of this page, or change a person's role in People and seats." : "Nobody holds this role yet. Your broker or a brokerage admin gives a person this role."}</p> : !canAssignSomewhere ? (
+      {people === 0 ? <p className="text-xs text-muted-foreground">{role.role === "isa" ? "Nobody here is a human ISA. The AI ISA works every lead on its own and needs no assignment." : nextStepSaidAbove ? "Nobody holds this role yet." : canChangeRoles ? "Nobody holds this role yet — invite one with Invite someone at the top of this page, or change a person's role in People and seats." : "Nobody holds this role yet. Your broker or a brokerage admin gives a person this role."}</p> : !canAssignSomewhere ? (
         <p className="text-xs text-muted-foreground">{`Your broker or a brokerage admin assigns who covers ${lower} work.`}</p>
       ) : (
         <form className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-6" onSubmit={(e) => {
