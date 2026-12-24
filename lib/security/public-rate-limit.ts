@@ -173,6 +173,9 @@ export async function homeValuePageOptIn(svc: PublicReader, agentSlug: string | 
   if (brokerageError || !brokerage || brokerage.status === "archived") return null
   const { data: config, error: configError } = await svc.from("home_value_page_configs").select("is_active").eq("agent_id", agent.id).maybeSingle()
   if (configError) console.error("[home-value] public page config read refused:", configError.message)
+  // The agent paused their page in the builder (is_active written by savePageConfig): that wins over the tenant's site. An
+  // unreadable config could be hiding a pause, so it refuses too (fail closed).
+  if (configError || config?.is_active === false) return null
   const basis = config?.is_active === true ? "home_value_page_configs.is_active" : brokerage.slug ? "brokerages published site (/site/<slug>)" : null
   if (!basis) return null
   return { brokerageId: agent.brokerage_id, agentId: agent.id, agentUserId: agent.user_id ?? null, basis }
