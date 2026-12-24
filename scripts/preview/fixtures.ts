@@ -18,8 +18,14 @@ export function fx(section: string, n: number): string {
   return `0000${s}${String(1).padStart(2, "0")}-0000-4000-8000-${String(n).padStart(12, "0")}`
 }
 
-/** Fixed "now" for relative dates (the capture day). */
-export const NOW = Date.parse("2026-12-14T15:00:00.000Z")
+/**
+ * "Now" for relative dates (the capture day). Fixed for the guards that import these fixtures (deterministic). A capture
+ * run sets PREVIEW_NOW to its own day: the app under capture reads the REAL clock, and a fixture world frozen on Dec 14
+ * photographed ten days later showed a "scheduled" open house that had ended and an expected close already passed — dates
+ * no live writer produces relative to its own clock (round QZ pass 5, the 1d67 captures).
+ */
+const PREVIEW_NOW = process.env.PREVIEW_NOW ? Date.parse(process.env.PREVIEW_NOW) : NaN
+export const NOW = Number.isFinite(PREVIEW_NOW) ? PREVIEW_NOW : Date.parse("2026-12-14T15:00:00.000Z")
 export const iso = (daysFromNow: number, hour = 15) => new Date(NOW + daysFromNow * 86_400_000 + (hour - 15) * 3_600_000).toISOString()
 export const day = (daysFromNow: number) => iso(daysFromNow).slice(0, 10)
 
