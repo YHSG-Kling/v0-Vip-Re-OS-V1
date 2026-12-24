@@ -159,7 +159,13 @@ type PublicReader = { from(table: string): any }
 export async function homeValuePageOptIn(svc: PublicReader, agentSlug: string | null | undefined): Promise<(PublicDoorOptIn & { brokerageId: string; agentId: string; agentUserId: string | null }) | null> {
   const slug = (agentSlug ?? "").trim()
   if (!slug) return null
-  const { data: agent, error: agentError } = await svc.from("agents").select("id, user_id, brokerage_id, is_active").eq("public_slug", slug).maybeSingle()
+  let { data: agent, error: agentError } = await svc.from("agents").select("id, user_id, brokerage_id, is_active").eq("public_slug", slug).maybeSingle()
+  // Until 2026-12-24 the page builder (app/dashboard/tools/home-value/page.tsx) published `?agent=<the agent's user id>`, and
+  // those links are copied and embedded on agents' own sites. A uuid that names no public slug is read as that agent's user
+  // id — the same agent row, the same opt-in below, and still never a tenant from the request body.
+  if (!agentError && !agent && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slug)) {
+    ;({ data: agent, error: agentError } = await svc.from("agents").select("id, user_id, brokerage_id, is_active").eq("user_id", slug).maybeSingle())
+  }
   if (agentError) console.error("[home-value] public page agent read refused:", agentError.message)
   if (agentError || !agent?.brokerage_id || agent.is_active === false) return null
   const { data: brokerage, error: brokerageError } = await svc.from("brokerages").select("id, slug, status").eq("id", agent.brokerage_id).is("deleted_at", null).maybeSingle()
