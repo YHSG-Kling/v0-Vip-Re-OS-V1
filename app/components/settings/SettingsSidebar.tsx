@@ -74,6 +74,9 @@ export function SettingsSidebar() {
   // moves the strip by most of its width. Every section is reachable by Tab (focus scrolls the strip to the link), so the arrows
   // are a pointer's affordance: out of the tab order and out of the accessibility tree, never a second way to name a section.
   const [beyond, setBeyond] = useState<{ before: boolean; after: boolean }>({ before: false, after: false });
+  // Whether the strip has been measured yet (lane WK): until it is — the server's paint, before hydration — no arrow is drawn,
+  // and the right edge keeps the fade it always had (STRIP_FADE below), so a chip cut at the edge still reads "more this way".
+  const [measured, setMeasured] = useState(false);
   useEffect(() => {
     const strip = stripRef.current;
     if (!strip) return;
@@ -81,6 +84,7 @@ export function SettingsSidebar() {
       const before = strip.scrollLeft > 4;
       const after = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 4;
       setBeyond((prev) => (prev.before === before && prev.after === after ? prev : { before, after }));
+      setMeasured(true);
     };
     read();
     strip.addEventListener('scroll', read, { passive: true });
@@ -94,6 +98,21 @@ export function SettingsSidebar() {
   };
   const CUE = 'absolute inset-y-0 flex w-12 items-center text-gray-700';
   const CUE_CHIP = 'grid h-8 w-8 place-items-center rounded-full border border-gray-200 bg-white shadow-sm';
+  // THE ARROWS NEVER SIT ON A LABEL (wave 159 round QZ pass 9i, lane WK — the review of /settings/phone at 390: "CRM Sync" read
+  // "RM Sync" under the left arrow and "Brand Voice" ran into the right one). The strip FADES OUT before each arrow that is drawn:
+  // fully transparent under the arrow's 3rem, back to full at 4.5rem, so a label scrolled toward an arrow fades away beside it and
+  // is never drawn beneath it. The fade follows the arrows (none at an edge with nothing past it — the last section is no longer
+  // faded at the end of the strip once it is measured; before that, the right edge fades as it always did). Every label stays
+  // reachable: the arrows move the strip, a swipe scrolls it, and the strip's scroll padding (4.5rem each side) keeps a label
+  // that snaps or takes focus clear of the arrow zones.
+  const fadeAfter = beyond.after || !measured;
+  const STRIP_FADE = beyond.before && fadeAfter
+    ? '[mask-image:linear-gradient(to_right,transparent_3rem,black_4.5rem,black_calc(100%_-_4.5rem),transparent_calc(100%_-_3rem))]'
+    : beyond.before
+      ? '[mask-image:linear-gradient(to_right,transparent_3rem,black_4.5rem)]'
+      : fadeAfter
+        ? '[mask-image:linear-gradient(to_right,black_calc(100%_-_4.5rem),transparent_calc(100%_-_3rem))]'
+        : '';
 
   return (
     <>
@@ -101,10 +120,11 @@ export function SettingsSidebar() {
           scrolling strip above the content — the fixed 256px rail is desktop-only (app/settings/layout.tsx stacks below lg). */}
       <nav aria-label="Settings sections" className="lg:hidden border-b border-gray-200 bg-white">
         <div className="relative">
-        {/* The fade at the right edge says the strip scrolls: a chip cut at the edge now reads as "more this way". */}
+        {/* The fade before each drawn arrow (STRIP_FADE) — a label is never drawn under an arrow; the arrow says "more this way". */}
         <ul
           ref={stripRef}
-          className="flex gap-1 px-3 py-1 whitespace-nowrap overflow-x-auto snap-x scroll-px-3 [mask-image:linear-gradient(to_right,black_88%,transparent)] pr-10"
+          className={`flex gap-1 px-3 py-1 whitespace-nowrap overflow-x-auto snap-x scroll-px-[4.5rem] pr-10 ${STRIP_FADE}`}
+          data-strip-fade={beyond.before && fadeAfter ? 'both' : beyond.before ? 'before' : fadeAfter ? 'after' : 'none'}
         >
           {items.map((item) => (
             <li key={item.href} className="snap-start">

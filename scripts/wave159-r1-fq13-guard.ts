@@ -227,8 +227,13 @@ async function main() {
     const leadText = shown(lead), brkText = shown(brk), ownText = shown(own)
     check("R1 POSITIVE CONTROL the owner may decide the whole question and reads \"You may decide this —\" (the finder reads the you-line)",
       own?.ok === true && own.you?.may === true && /You may decide this —/.test(ownText), { you: own?.you, text: ownText.slice(0, 200) })
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K4; the review, office broker: two labelled cases). Whom to ask
+    // about the rest is said in its own row now — "Rest of the brokerage: It would go to Olive Owner (owner) — ask them about anything
+    // outside …" — not as a second sentence of "You". The rule held here is unchanged: where they DO decide, whom to ask about the
+    // rest, and never "You may not decide this".
+    const askedAboutRest = /Ask Olive Owner[^.]*? about the rest of the brokerage/.test(leadText) || (/Rest of the brokerage/.test(leadText) && /It would go to Olive Owner[^.]*? — ask them about anything outside /.test(leadText))
     check("R1 NEGATIVE the Coastline Collective team lead is told where they DO decide (\"You may decide this for …\") and whom to ask about the rest — never \"You may not decide this\"",
-      lead?.ok === true && lead.you?.may === false && !!lead.you?.within && /You may decide this for /.test(leadText) && /Ask Olive Owner[^.]*? about the rest of the brokerage/.test(leadText) && !/You may not decide this/.test(leadText),
+      lead?.ok === true && lead.you?.may === false && !!lead.you?.within && /You may decide this for /.test(leadText) && askedAboutRest && !/You may not decide this/.test(leadText),
       { you: lead?.you, askWho: lead?.askWho, text: leadText.slice(0, 400) })
     check("R1 NEGATIVE the Harbor office broker likewise (\"You may decide this for clients in your office\") and their own row badge reads \"May decide · …\", never \"May not\"",
       brk?.ok === true && brk.you?.may === false && /You may decide this for /.test(brkText) && /May decide · /.test(brkText) && !/You may not decide this/.test(brkText),

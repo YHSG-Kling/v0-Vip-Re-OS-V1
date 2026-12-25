@@ -266,9 +266,14 @@ async function main() {
     check("FA1 POSITIVE the rendered inspector says whose people it shows (\"People in other offices and teams are not listed\") and names no Cedar Hills person",
       /People in other offices and teams are not listed/.test(text) && OFFICE2.every((n) => !text.includes(n)), text.slice(0, 300))
     // "You may not decide this" names who does: Ask <name>.
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K4): a seat that decides only its own part now reads two
+    // labelled cases, "You" (its part) and "Rest of the brokerage" ("It would go to Olive Owner (owner) — ask them about anything
+    // outside clients in your office."). The rule is unchanged — told why in words, and whom to ask, by name — and it is read in
+    // either wording: the old "Ask Olive Owner …" sentence, or the second row naming Olive Owner and telling the broker to ask them.
+    const askedByName = /Ask Olive Owner/.test(text) || (/Rest of the brokerage/.test(text) && /It would go to Olive Owner[^.]*— ask them about anything outside /.test(text))
     check("FA1b POSITIVE the office broker who may not decide a brokerage-wide question is told why in words and whom to ask (\"Ask Olive Owner …\")",
-      brk?.ok === true && brk.you?.may === false && /whole brokerage/.test(String(brk.you?.why)) && /Olive Owner/.test(String(brk.askWho)) && /Ask Olive Owner/.test(text),
-      { you: brk?.you, askWho: brk?.askWho })
+      brk?.ok === true && brk.you?.may === false && /whole brokerage/.test(String(brk.you?.why)) && /Olive Owner/.test(String(brk.askWho)) && askedByName,
+      { you: brk?.you, askWho: brk?.askWho, text: text.slice(text.indexOf("You may"), text.indexOf("You may") + 400) })
   }
 
   // ═══ FA6 — the compliance officer's reason names the scope ══════════════════════════════════════════════════════════════

@@ -347,8 +347,15 @@ async function main() {
     check("WF6 POSITIVE CONTROL the finder sees the base block as a bare link (no item named)", !/data-approvals-page-item=/.test('<p data-approvals-page-yours="1"><a href="/approvals">Open the Approvals page</a></p>'))
     check("WF6 NEGATIVE (red at base) — the rail names it from what the loader holds: \"Newsletter “First-home path” · proposed 30 hours ago · overdue\" (its kind, its campaign name, the card's age words)",
       /Newsletter “First-home path” · proposed 30 hours ago · overdue/.test(visible(block).replace(/&ldquo;|&rdquo;/g, "")) || /Newsletter “First-home path” · proposed 30 hours ago · overdue/.test(visible(block)), visible(block))
-    check("WF6 NEGATIVE (red at base) — decisionRailFor carries the item (kind, name, age, overdue) and no body: the rail of a review seat still holds no card and no draft",
-      !!r && r.actions.length === 0 && r.authority.approvalsPage?.items?.length === 1 && r.authority.approvalsPage.items[0].subject === "First-home path" && r.authority.approvalsPage.items[0].overdue === true && !/A note from Jordan/.test(rail),
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K6; the review, team lead: "no newsletter preview in the row").
+    // The rule held here is unchanged — the rail of a review seat holds no card, and the item is named from what the loader holds —
+    // and its one piece of the draft is now the newsletter's bounded opening (the stored preview, cut to APPROVALS_PAGE_OPENING),
+    // never a card; an item the Approvals page does not admit carries none (decisionRailFor gives it no item at all).
+    const bound = Number(EF.APPROVALS_PAGE_OPENING ?? 0)
+    const notAdmitted = railFor ? railFor({ actions: [NL], userType: "team_lead", isPlatform: false }) : null
+    check("WF6 NEGATIVE (red at base) — decisionRailFor carries the item (kind, name, age, overdue) and, of the draft, only its bounded opening: the rail of a review seat still holds no card, and an item it is not admitted for carries no body",
+      !!r && r.actions.length === 0 && r.authority.approvalsPage?.items?.length === 1 && r.authority.approvalsPage.items[0].subject === "First-home path" && r.authority.approvalsPage.items[0].overdue === true
+        && bound > 0 && r.authority.approvalsPage.items[0].opening === "A note from Jordan about rates." && !!notAdmitted && notAdmitted.actions.length === 0 && !notAdmitted.authority.approvalsPage,
       r ? r.authority.approvalsPage : absent("decisionRailFor"))
     check("WF6 POSITIVE the one link is still the one link (lane WC): the Approvals page, \"Open the Approvals page\"; no button, no heading",
       (block.match(/<a\b/g) ?? []).length === 1 && /<a href="\/approvals"[^>]*>Open the Approvals page/.test(block) && !/<h3\b/.test(block))

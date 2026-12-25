@@ -24,11 +24,13 @@ const PLAIN_REVIEW_LINE: Readonly<Record<string, string>> = {
 const plainReviewLine = (line: string): string => PLAIN_REVIEW_LINE[line] ?? line
 
 export function QuarterlyReviewCard({ review, pulse }: { review: QuarterlyReview; pulse: PulseEntry[] }) {
+  // BODY-SIZED (wave 159 round QZ pass 9i, lane WK — the review, owner: the quarter review's text was 12px): the lines are 14px,
+  // the section labels the page's caption token and the badge its own 12px (no 10px override), the title a step above the lines. The words are unchanged.
   const section = (label: string, lines: string[]) =>
     lines.length > 0 ? (
       <div>
-        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-        <ul className="mt-1 space-y-0.5 text-xs">
+        <p className="text-caption font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+        <ul className="mt-1 space-y-1 text-sm">
           {lines.map((l, i) => <li key={i}>{plainReviewLine(l)}</li>)}
         </ul>
       </div>
@@ -37,9 +39,9 @@ export function QuarterlyReviewCard({ review, pulse }: { review: QuarterlyReview
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center gap-2">
+        <CardTitle className="text-base flex flex-wrap items-center gap-2">
           <CalendarRange className="h-4 w-4 text-emerald-700" /> {review.headline}
-          <Badge className="bg-emerald-100 text-emerald-800 text-[10px]">quarterly review</Badge>
+          <Badge className="bg-emerald-100 text-emerald-800">quarterly review</Badge>
         </CardTitle>
       </CardHeader>
       <CardContent className="grid gap-3 md:grid-cols-2">
@@ -61,13 +63,13 @@ export function QuarterlyReviewCard({ review, pulse }: { review: QuarterlyReview
         {section("Teamwork", review.teamwork ?? [])}
         {section("Not in use yet", review.gaps)}
         {section("Next moves", review.nextMoves)}
-        {pulse.length === 0 && <p className="md:col-span-2 text-xs text-muted-foreground">Nothing flagged this week — no one on the team shows a stall in their recent activity.</p>}
+        {pulse.length === 0 && <p className="md:col-span-2 text-sm text-muted-foreground">Nothing flagged this week — no one on the team shows a stall in their recent activity.</p>}
         {pulse.length > 0 && (
           <div className="md:col-span-2 rounded-md border bg-amber-50/50 p-2">
-            <p className="text-[11px] font-medium uppercase tracking-wide text-amber-900 flex items-center gap-1">
+            <p className="text-caption font-medium uppercase tracking-wide text-amber-900 flex items-center gap-1">
               <HandHeart className="h-3 w-3" /> Who needs a hand this week
             </p>
-            <AgentPulseLines pulse={pulse} className="mt-1 space-y-0.5 text-xs" />
+            <AgentPulseLines pulse={pulse} className="mt-1 space-y-1 text-sm" />
           </div>
         )}
       </CardContent>

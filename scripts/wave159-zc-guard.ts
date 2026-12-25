@@ -160,7 +160,10 @@ const ago = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString()
 const A = (o: Record<string, unknown>) => ({ brokerageId: BA, status: "proposed", managedAgentSessionId: null, ...o })
 const RAIL_ACTIONS: any[] = [
   A({ id: id("7", 1), queue: "client_message", actionType: "client_message", managerKey: "deal_coordinator", managerLabel: "Deal Coordinator", proposedAt: ago(30), ageHours: 30, slaLevel: "breached",
-    rationale: "RATIONALE-ONE the seller has not heard from us in four days.", actionInput: { audience: "seller", channel: "email", subject: "Subject one", body: BODY_A1, confidence: 0.82, recipient_contact_id: C_A1, agent_kind: "deal_coordinator" }, compliance: { status: "cleared", findings: [] } }),
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K1): the loader's real shape for a client message — `rationale`
+    // is the sentence lib/kernel/command-center.ts composes, and the producer's own reason (agent_client_messages.rationale) rides
+    // as `actionInput.briefing`. The card quotes the recorded reason, so the marker is where the loader puts the manager's words.
+    rationale: "Why now: Milestone update · deal coordinator drafted a seller update via email — review/edit before it reaches the client.", actionInput: { briefing: "RATIONALE-ONE the seller has not heard from us in four days.", audience: "seller", channel: "email", subject: "Subject one", body: BODY_A1, confidence: 0.82, recipient_contact_id: C_A1, agent_kind: "deal_coordinator" }, compliance: { status: "cleared", findings: [] } }),
   A({ id: id("7", 2), queue: "held_send", actionType: "held_send", managerKey: "ai_isa", managerLabel: "AI ISA", proposedAt: ago(80), ageHours: 80, slaLevel: "breached", status: "expired",
     rationale: "RATIONALE-TWO the conversation moved on.", actionInput: { channel: "sms", to: "Fixture Buyer", body: BODY_A2, expires_at: ago(8), review_window_days: 3, proposed_by: "ai_isa" } }),
   A({ id: id("7", 3), queue: "transaction_task", actionType: "transaction_task", managerKey: "deal_coordinator", managerLabel: "Deal Coordinator", proposedAt: ago(3), ageHours: 3, slaLevel: "ok",
@@ -243,14 +246,26 @@ async function main() {
     // confidence says "No estimate given by the manager". The rule is unchanged: every card carries why / next step / deadline /
     // freshness / confidence / owner, freshness is the loader's age (never the model's words), and confidence is the manager's own
     // number or plainly none — never invented. (Whether the unscored row may be left out is owner item OI-P7-5, still open.)
-    const fields = ["Why, in the manager's words", "Its reasoning, not a checked fact.", "Next step:", "Deadline", "Proposed", "Confidence", "Owner"]
-    check("Z01 POSITIVE every card carries the decision contract — why (labelled as the manager's reasoning), next step, deadline, source freshness, confidence, owner",
-      fields.every((f) => (owner.text.split(f).length - 1) >= 3), fields.map((f) => `${f}:${owner.text.split(f).length - 1}`))
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K1 / K2; the review: "Why, in the manager's words" restated the
+    // task on cards where nobody recorded a reason, and "Confidence: No estimate given by the manager" was a row of filler). The rule
+    // held here is the decision contract, unchanged where it is a fact the card always has (next step, deadline, freshness, owner —
+    // every card), and now exact where it depends on what was recorded: the "Why" block on exactly the cards whose reason was
+    // RECORDED (the client message's producer, the held send's gate — 2 of the 3), and the Confidence row on exactly the card whose
+    // manager gave a figure (1 of 3). Never invented, never filler.
+    const fields = ["Next step:", "Deadline", "Proposed", "Owner"]
+    const count = (f: string) => owner.text.split(f).length - 1
+    check("Z01 POSITIVE every card carries the decision contract — next step, deadline, source freshness, owner; the manager's reasoning (labelled so) on each card whose reason was recorded, and confidence where a figure was given",
+      fields.every((f) => count(f) >= 3) && count("Why, in the manager's words") === 2 && count("Its reasoning, not a checked fact.") === 2 && count("Confidence") === 1,
+      [...fields, "Why, in the manager's words", "Its reasoning, not a checked fact.", "Confidence"].map((f) => `${f}:${count(f)}`))
+    check("Z01 NEGATIVE a reason the loader COMPOSED is never quoted as the manager's words — the deal task's built sentence and the client message's \"review/edit before it reaches the client\" are not on the page",
+      /Financing contingency lapses in 5 days/.test(owner.text) && !/RATIONALE-THREE/.test(owner.text) && !/review\/edit before it reaches the client/.test(owner.text) && /RATIONALE-TWO/.test(owner.text), owner.text.slice(0, 600))
     const firstCard = owner.text.slice(owner.text.indexOf("Why, in the manager's words"))
     check("Z01 POSITIVE the model's reason sits INSIDE the reasoning block (between its caption and 'not a checked fact'), and freshness is the loader's age — never the model's words",
       /Why, in the manager's words RATIONALE-ONE[^]*?Its reasoning, not a checked fact\./.test(firstCard) && /Proposed 30 hours ago/.test(owner.text) && !/Proposed[^.]{0,40}RATIONALE/.test(owner.text) && !/Source freshness/.test(owner.text))
     check("Z01 POSITIVE confidence is the manager's own number when it gave one, and says plainly that none was given when it did not — never invented",
-      /Confidence 82%, the manager's own estimate/.test(owner.text) && /Confidence No estimate given by the manager/.test(owner.text) && !/Confidence Not scored/.test(owner.text))
+      // PIN MOVED (lane WK — K2): "says plainly that none was given" is now said by the row's absence (owner item OI-P7-5: the row
+      // stays when a value exists) — no "No estimate given" filler, and still never "Not scored".
+      /Confidence 82%, the manager's own estimate/.test(owner.text) && !/No estimate given by the manager/.test(owner.text) && !/Confidence Not scored/.test(owner.text))
     check("Z01 POSITIVE deadlines and states are explicit — overdue by hours, an expired hold says 'Not sent', a fresh item says when it is due",
       /Deadline 6 hours overdue/.test(owner.text) && /Not sent/.test(owner.text) && /Deadline Window closed; not sent/.test(owner.text) && /Deadline Due in 21 hours/.test(owner.text))
     check("Z01 POSITIVE Approve / Edit / Reject: Edit is offered exactly where the door takes an edited body (the client message, the expired hold) and nowhere else",
@@ -292,8 +307,15 @@ async function main() {
     check(`Z01 NEGATIVE no workspace or door link leads nowhere — all ${hrefs.length} links resolve to a page that already exists (no duplicate page was made; positive control: a made-up path is caught)`,
       hrefs.length >= 8 && missing.length === 0 && !routeSet.has("/dashboard/command-center-workspaces"), { missing })
     const leaks = LEAKS(owner.text)
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K1): a content queue's card (this social post — its rationale
+    // is a sentence the loader composes) no longer quotes a rationale at all, so the bare key cannot reach it by that road. The rule
+    // held here is unchanged — no stored key reaches the page, and where a reason IS quoted a bare key is replaced by plain words —
+    // and the replacement is now judged where a reason is still quoted: an agent_actions queue's own rationale (the same bare key on
+    // a marketing-asset card).
+    const keyed = render("broker_owner", false, [{ ...RAIL_ACTIONS[3], id: id("7", 5), queue: "asset", actionType: "asset_approval" }])
     check("Z01 NEGATIVE no stored key, enum, UUID or manager key reaches the page — the rationale that was a bare key ('client_message') is replaced by plain words (positive control: the finder sees all three in a specimen)",
-      leakFree(leaks) && leakFree(LEAKS(blocked.text)) && !leakFree(LEAKS("queued client_message for deal_coordinator 11111111-0000-4000-8000-000000000001")) && /Campaign Orchestrator proposed this\. Its stated reason is not in plain words/.test(blocked.text), { owner: leaks, blocked: LEAKS(blocked.text) })
+      leakFree(leaks) && leakFree(LEAKS(blocked.text)) && leakFree(LEAKS(keyed.text)) && !leakFree(LEAKS("queued client_message for deal_coordinator 11111111-0000-4000-8000-000000000001"))
+        && /Campaign Orchestrator proposed this\. Its stated reason is not in plain words/.test(keyed.text) && !/client_message/.test(blocked.text), { owner: leaks, blocked: LEAKS(blocked.text), keyed: LEAKS(keyed.text) })
     check("Z01 NEGATIVE user-facing words say 'telephone', never 'telephony'", !/telephony/i.test(owner.text) && !/telephony/i.test(visibleText(clientCode)))
   }
 

@@ -307,9 +307,17 @@ async function main() {
       // count stays the rail's figure and chip, the kinds the rail's line. The rule — counted as theirs, said, and linked — holds.
       /Decisions for you 1/.test(vy) && /Waiting on you: 1 · 1 overdue/.test(vy) && !/Waiting on someone else: \d/.test(vy) && /data-approvals-page-yours="1"/.test(yes)
         && /<a href="\/approvals"[^>]*>Open the Approvals page/.test(yes) && /1 newsletter is yours to decide on the Approvals page\./.test(vy), vy.slice(0, 600))
-    check("VE6 NEGATIVE (red at base) — still no card and no draft reaches the lead (the Command Center door refuses the seat): the rail is review mode with no actions",
-      !!r && r.authority.mode === "review" && r.authority.canDecide === false && r.actions.length === 0 && r.authority.approvalsPage?.yours === 1 && r.authority.totals?.waiting === 0 && !/A note from Jordan/.test(vy),
-      r ? { mode: r.authority.mode, actions: r.actions.length, ap: r.authority.approvalsPage, waiting: r.authority.totals?.waiting } : absent("decisionRailFor"))
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K6; the review, team lead: "no newsletter preview in the row";
+    // the lane rule: "the decision row shows the newsletter's opening, a short excerpt from stored content"). The rule held here is
+    // unchanged — no CARD reaches the lead (review mode, no actions) — and the draft that reaches them is now exactly the bounded
+    // opening of the newsletter the Approvals page admits them for: at most APPROVALS_PAGE_OPENING characters on the item, the row
+    // shows an excerpt of it, and with no Approvals-page answer (`no`) nothing of the draft reaches the lead at all.
+    const bound = Number(EF.APPROVALS_PAGE_OPENING ?? 0)
+    const opening = String(r?.authority.approvalsPage?.items?.[0]?.opening ?? "")
+    check("VE6 NEGATIVE (red at base) — still no card reaches the lead (the Command Center door refuses the seat): the rail is review mode with no actions; of the draft, only the bounded opening of the item the Approvals page admits — never the whole issue, and nothing when it does not admit them",
+      !!r && r.authority.mode === "review" && r.authority.canDecide === false && r.actions.length === 0 && r.authority.approvalsPage?.yours === 1 && r.authority.totals?.waiting === 0
+        && bound > 0 && opening.length > 0 && opening.length <= bound && /A note from Jordan/.test(opening) && !/Reply and I will set up a call/.test(vy) && !/A note from Jordan/.test(vn),
+      r ? { mode: r.authority.mode, actions: r.actions.length, ap: r.authority.approvalsPage, waiting: r.authority.totals?.waiting, bound } : absent("decisionRailFor"))
     const owner = railFor ? railFor({ actions: [NL_FULL], userType: "broker_owner", isPlatform: false, approvalsPage: ["a2"] }) : null
     check("VE6 POSITIVE CONTROL an approver seat decides it HERE: the set is not read for it (one card, nothing double-counted)", !!owner && owner.actions.length === 1 && !owner.authority.approvalsPage, owner ? { n: owner.actions.length, ap: owner.authority.approvalsPage ?? null } : null)
     const verdictFor = fn(EF, "nextActionVerdictFor")
@@ -358,17 +366,22 @@ async function main() {
     const goes = visible(/<dt[^>]*>It would go to<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? "")
     const why = visible(/<dt[^>]*>Why<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? "")
     const you = visible(/<dt[^>]*>You<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? "")
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K4; the review, office broker: two labelled cases). A seat that
+    // decides only its office reads "You" (its office) and "Rest of the brokerage" (the pick, and whom to ask) — the pick's line is
+    // read under either label, so the rule below (the person, no ranking reason) is judged on the same words.
+    const rest = visible(/<dt[^>]*>Rest of the brokerage<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? "")
     check("VE7 POSITIVE CONTROL the finder recognises the base line's second reason in a specimen", /no client is named here/.test("Dana Whitfield (owner) — no client is named here, so it goes to the seat that covers the whole brokerage."))
     // PIN MOVED (wave 159 round QZ pass 9f, lane WH — test:wave159-wh H6; the review, office: "You may decide this …" and then
     // "It would go to Dana Whitfield (owner)" with nothing joining them). The rule is unchanged — "It would go to" names the person
     // the selection picks and carries NO ranking reason (that stays the one reason under "Why") — and it now says, in ONE clause,
     // why the pick is not this viewer when the viewer decides inside their own scope: the question covers the whole brokerage.
-    const goesTail = goes.startsWith("Dana Whitfield (owner)") ? goes.slice("Dana Whitfield (owner)".length) : null
-    check("VE7 NEGATIVE (red at base) — \"It would go to\" is the person and no ranking reason; the one reason is under \"Why\"",
-      goesTail !== null && (goesTail === "" || /^ — this question covers the whole brokerage, not only clients in your office$/.test(goesTail))
-        && !/tied|tie-break|order|load|skill|assigned|only person/.test(goesTail) && /^Dana Whitfield \(owner\) — tied with/.test(why), { goes, why })
-    check("VE7 POSITIVE what lane FR-A's sentence told the broker is still said, by \"You\": they decide it for their office, and whom to ask about the rest",
-      /^You may decide this for clients in your office — .*Ask Dana Whitfield \(owner\) about the rest of the brokerage\.$/.test(you), you)
+    const pick = rest.startsWith("It would go to ") ? rest.slice("It would go to ".length) : goes
+    const goesTail = pick.startsWith("Dana Whitfield (owner)") ? pick.slice("Dana Whitfield (owner)".length) : null
+    check("VE7 NEGATIVE (red at base) — the person the selection picks is named with no ranking reason; the one reason is under \"Why\"",
+      goesTail !== null && (goesTail === "" || /^ — this question covers the whole brokerage, not only clients in your office$/.test(goesTail) || /^ — ask them about anything outside clients in your office\.$/.test(goesTail))
+        && !/tied|tie-break|order|load|skill|assigned|only person/.test(goesTail) && /^Dana Whitfield \(owner\) — tied with/.test(why), { goes, rest, why })
+    check("VE7 POSITIVE what lane FR-A's sentence told the broker is still said: \"You\" — they decide it for their office — and whom to ask about the rest of the brokerage",
+      /^You may decide this for clients in your office — /.test(you) && (/Ask Dana Whitfield \(owner\) about the rest of the brokerage\.$/.test(you) || /^It would go to Dana Whitfield \(owner\) — ask them about anything outside clients in your office\.$/.test(rest)), { you, rest })
     // pickWhy is module-private: its text is lifted from stripped source and run on candidate rows (types dropped by a regex).
     const auth = code(P.AUTH)
     const src = /function pickWhy\(ranked: DecisionCandidate\[\]\): string \{[\s\S]*?\n\}\n/.exec(auth)?.[0] ?? ""

@@ -50,9 +50,11 @@ export function PolicyDecisionsPanel({ groups, whole = false }: { groups: Policy
   // decisions" card, and "amber or red verdict on the policy ledger" — the system's own colors and table name). The empty state is
   // one bordered line with the same scope rule (a narrower seat is told what is not checked here, never "came back clean"); the
   // subtitle says what the list holds in the words its rows use ("Needs a look", "Blocked" — DECISION_LABEL above).
+  // THE WARNING EDGE FOLLOWS THE STATE (wave 159 round QZ pass 9i, lane WK — the review, office broker: an orange edge on a card
+  // that said nothing was flagged). The amber edge marks a card that holds something flagged; the empty line is drawn plain.
   if (total === 0) {
     return (
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-panel border border-border border-l-4 border-l-amber-500 bg-card px-4 py-3" data-policy-card="empty">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-panel border border-border bg-card px-4 py-3" data-policy-card="empty">
         <h2 className="text-sm font-semibold">Policy decisions</h2>
         <p className="text-sm text-muted-foreground" data-policy-empty={whole ? "whole" : "scoped"}>
           {whole
@@ -64,7 +66,9 @@ export function PolicyDecisionsPanel({ groups, whole = false }: { groups: Policy
   }
 
   return (
-    <Card className="border-l-4 border-l-amber-500">
+    // Flagged work needs a person, so this card never folds away on a narrow screen (exceptions-first-panel.tsx LOWER_FOLD reads
+    // data-needs-person — lane WK).
+    <Card className="border-l-4 border-l-amber-500" data-policy-card="flagged" data-needs-person="">
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between">
           <div>
