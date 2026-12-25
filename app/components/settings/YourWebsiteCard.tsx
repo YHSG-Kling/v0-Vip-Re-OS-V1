@@ -19,7 +19,7 @@ import {
   type PresenceDomainProofView,
 } from "@/app/actions/custom-domains"
 import { setTelephoneSpendCapAction } from "@/app/actions/phone-provisioning"
-import type { PresenceLine, PresenceOwnerKind, PresenceState } from "@/lib/kernel/tenant-creation"
+import type { PresenceBoard, PresenceLine, PresenceOwnerKind, PresenceState } from "@/lib/kernel/tenant-creation"
 import { StatusChip } from "@/app/components/shared/StatusChip"
 
 // "Your live website" — surfaces the zero-hosting public sites the OS already
@@ -383,11 +383,39 @@ function nextStepLinkLabel(href: string, line?: PresenceLine): string {
 /** A domain of its own is optional (every such line says so) — it is counted and labeled apart from the required gaps. */
 const isOptionalGap = (l: PresenceLine) => l.channel === "domain" && l.state === "not_set_up"
 
-/** PURE — the ONE next step an office, team or agent row shows (wave 159 round QZ, lane TF): the first line, in the board's order
- *  (website, telephone, domain), that is not live and is not an optional domain — the required gap. Null when nothing required is
- *  missing; the optional domain and every other line stay under the row's Details. */
+/** PURE — the REQUIRED gaps of an office, team or agent row, in the board's order (website, telephone, domain): every line that is not
+ *  live, is not an optional domain, and has something to do. The first is the row's "Next step" (wave 159 round QZ, lane TF); each
+ *  further one is said under its channel's name (lane WA: a team row read "Telephone: Not set up" with no telephone step in sight,
+ *  because the website came first). The optional domain and every line in full stay under the row's Details. */
+function presenceRowSteps(lines: readonly PresenceLine[]): PresenceLine[] {
+  return lines.filter((l) => l.state !== "live" && !isOptionalGap(l) && (!!l.nextStep || l.actions.length > 0 || !!l.nextHref))
+}
+/** PURE — the ONE next step an office, team or agent row leads with (lane TF): its first required gap. Null when nothing required
+ *  is missing. */
 function presenceRowStep(lines: readonly PresenceLine[]): PresenceLine | null {
-  return lines.find((l) => l.state !== "live" && !isOptionalGap(l) && (!!l.nextStep || l.actions.length > 0 || !!l.nextHref)) ?? null
+  return presenceRowSteps(lines)[0] ?? null
+}
+
+/** An office, team or agent row's step link: the SECONDARY style (wave 159 round QZ, lane WA). Nine dark "Add a number" buttons
+ *  competed with the page's one primary action, the gold "Pick your main number"; the Brokerage card keeps the dark style for its own
+ *  lines. The border is ink at 60% — vip-sand on white is too faint to read as a control. */
+const ROW_LINK = "inline-flex min-h-9 items-center rounded-md border border-vip-ink/60 bg-white px-3 text-xs font-medium text-vip-midnight hover:border-vip-blue hover:text-vip-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue"
+
+/** PURE — the hero's sentence, for the signed-in role (wave 159 round QZ, lane WA). It said the "websites, numbers and domains — set
+ *  up when you subscribed" over "0 of 100 included numbers in use" and team websites that were Not set up. What subscribing makes is
+ *  ONE thing on this page: the brokerage website (lib/kernel/tenant-operating-baseline.ts, its "website" item — the slug). It buys
+ *  no number and connects no domain (lib/kernel/tenant-creation.ts summarizePresencePlan: purchases 0, provider_calls 0); a team's
+ *  or an agent's website is made here (mintPresenceWebsite); and a number is bought only through the purchase door, whose gate is
+ *  the brokerage's finance seat — board.canSetCap is that same predicate (buildPresenceBoard). Everyone else's line offers a request. */
+function presenceIntro(board: PresenceBoard): string {
+  const site = board.lines.find((l) => l.owner === "tenant" && l.channel === "website")
+  const made = site?.state === "live"
+    ? `The subscription created ${board.brokerageName}'s website.`
+    : `${board.brokerageName}'s website is not live yet — it is made automatically at subscription, and platform support finishes it if it is missing.`
+  const rest = board.canSetCap
+    ? "Team and agent websites, numbers and domains are added from this page: you pick each number, and nothing is bought or changed until you confirm it."
+    : "Team and agent websites, numbers and domains are added from this page: a number is requested here, and the brokerage owner or an admin buys it. Nothing is bought or changed until a person confirms it."
+  return `${made} ${rest} Showing: ${board.reach.toLowerCase()}.`
 }
 
 /** PURE — the step EVERY row of an office, team or agent list leads with, when there are two or more rows and each one says the same
@@ -469,9 +497,8 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
             brokerage (board.brokerageName, read for the signed-in user's tenant). */}
         <p className="text-xs font-medium uppercase tracking-[0.18em] text-vip-champagne" data-testid="telephone-eyebrow">Settings · {board.brokerageName}</p>
         <h1 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">Website and telephone</h1>
-        <p className="mt-1 max-w-3xl text-sm text-vip-porcelain/80">
-          {board.brokerageName}&apos;s websites, numbers and domains — set up when you subscribed. Showing: {board.reach.toLowerCase()}. Nothing here is bought or changed until a person confirms it.
-        </p>
+        {/* What subscribing set up and who adds the rest, for the signed-in role (presenceIntro, wave 159 round QZ, lane WA). */}
+        <p className="mt-1 max-w-3xl text-sm text-vip-porcelain/80" data-testid="telephone-intro">{presenceIntro(board)}</p>
         <ul className="mt-4 flex flex-wrap gap-2 text-xs" aria-label="Where things stand">
           {(["live", "pending", "held"] as PresenceState[]).map((s) => (
             <li key={s} className="rounded-full border border-vip-blue px-3 py-1">{board.stateLabels[s]}: {board.counts[s]}</li>
@@ -547,7 +574,8 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
               )}
               <ul className="divide-y divide-vip-sand rounded-lg border border-vip-sand bg-white" data-presence-rows={kind}>
                 {group.map((o) => {
-                  const step = presenceRowStep(o.lines)
+                  const steps = presenceRowSteps(o.lines)
+                  const step = steps[0] ?? null
                   return (
                     <li key={`${o.owner}-${o.lines[0]?.ownerId}`} className="min-w-0 px-4 py-3" data-presence-row={o.name}>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -563,7 +591,7 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
                         <div className="mt-2 space-y-1 text-sm">
                           {!shared && <p className="text-vip-ink"><span className="font-medium">Next step:</span> {step.nextStep ?? step.status}{step.stepOwner ? <span className="text-muted-foreground"> — {step.stepOwner}</span> : null}</p>}
                           {step.nextHref && (
-                            <a href={step.nextHref} aria-label={isBuyLine(step) ? `Add a number for ${step.ownerName}` : undefined} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">{nextStepLinkLabel(step.nextHref, step)}</a>
+                            <a href={step.nextHref} aria-label={isBuyLine(step) ? `Add a number for ${step.ownerName}` : undefined} className={ROW_LINK}>{nextStepLinkLabel(step.nextHref, step)}</a>
                           )}
                           <LineActions line={step} pending={pending} open={open === step.key} field={field} setField={setField} setOpen={(v) => { setOpen(v ? step.key : null); setField("") }} run={run} onProof={(p) => setProofs((x) => ({ ...x, [step.key]: p }))} />
                         </div>
@@ -571,10 +599,21 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
                       ) : (
                         <p className="mt-1 text-sm text-muted-foreground">Everything required is set up.</p>
                       )}
+                      {/* Every further REQUIRED gap, under its channel's name (lane WA) — e.g. a team with no website and no number
+                          shows the website step and then "Telephone: …" with its own button, instead of leaving the number to Details. */}
+                      {steps.slice(1).map((m) => (
+                        <div key={m.key} className="mt-2 space-y-1 text-sm" data-presence-also={m.channel}>
+                          <p className="text-vip-ink"><span className="font-medium">{CHANNEL_LABEL[m.channel]}:</span> {m.nextStep ?? m.status}{m.stepOwner ? <span className="text-muted-foreground"> — {m.stepOwner}</span> : null}</p>
+                          {m.nextHref && (
+                            <a href={m.nextHref} aria-label={isBuyLine(m) ? `Add a number for ${m.ownerName}` : undefined} className={ROW_LINK}>{nextStepLinkLabel(m.nextHref, m)}</a>
+                          )}
+                          <LineActions line={m} pending={pending} open={open === m.key} field={field} setField={setField} setOpen={(v) => { setOpen(v ? m.key : null); setField("") }} run={run} onProof={(p) => setProofs((x) => ({ ...x, [m.key]: p }))} />
+                        </div>
+                      ))}
                       <details className="mt-2">
                         <summary className="cursor-pointer py-2 text-xs font-medium text-vip-blue">Details for {o.name}</summary>
                         <ul className="mt-1 divide-y divide-vip-sand rounded-md border border-vip-sand">
-                          {o.lines.map((l) => lineItem(l, { actions: l.key !== step?.key }))}
+                          {o.lines.map((l) => lineItem(l, { actions: !steps.some((s) => s.key === l.key) }))}
                         </ul>
                       </details>
                     </li>
@@ -651,7 +690,8 @@ function TelephoneCapForm({ current, pending, run }: { current: number | null; p
     <form className="mt-3" onSubmit={(e) => { e.preventDefault(); const v = dollars.trim(); run(() => setTelephoneSpendCapAction(v === "" ? null : Math.round(Number(v) * 100)), () => (v === "" ? "The telephone spending cap was cleared — paid numbers are refused until one is set." : `Paid numbers are now capped at $${v} a month.`)) }}>
       <label htmlFor="telephone-spend-cap" className="block text-xs text-vip-ink">Monthly telephone spending cap ($)</label>
       <div className="mt-1 flex items-center gap-2" data-testid="telephone-cap-row">
-        <input id="telephone-spend-cap" value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^\d]/g, "").slice(0, 6))} inputMode="numeric" className="block w-32 rounded-md border border-vip-sand px-2 py-1.5 text-sm" />
+        {/* A visible border and an example (lane WA): on vip-sand the empty field barely showed as a field at all. */}
+        <input id="telephone-spend-cap" value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^\d]/g, "").slice(0, 6))} inputMode="numeric" placeholder="e.g. 100" className="block w-32 rounded-md border border-vip-ink/60 px-2 py-1.5 text-sm placeholder:text-muted-foreground" />
         <button type="submit" disabled={pending} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine disabled:opacity-50">Save cap</button>
       </div>
     </form>

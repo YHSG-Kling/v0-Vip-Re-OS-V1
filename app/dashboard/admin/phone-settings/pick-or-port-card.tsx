@@ -18,18 +18,18 @@
  *          request; Twilio e-mails the Letter of Authorization to the person
  *          who signs; an hourly check follows the port and connects the number
  *          to the AI line the moment it completes.
- * Either way, business registration (A2P 10DLC) files itself from the
- * brokerage profile and the phone test unlocks on carrier approval.
+ * Either way, business registration (A2P 10DLC) files itself once the business
+ * profile is complete, and the phone test unlocks on carrier approval.
  * Every refusal from the server is shown as written — never "done" when it wasn't.
  */
 
 import { useEffect, useState, useTransition, type ReactNode } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
-import { PhoneIncoming, MapPin, Loader2, AlertTriangle, CheckCircle2 } from "lucide-react"
+import { MapPin, Loader2, AlertTriangle, CheckCircle2 } from "lucide-react"
 import { getPortInStatusAction, submitPortInAction, checkPortabilityAction, type PortInStatusView } from "@/app/actions/phone-port-in"
 import type { PortInRegistrationPrefill } from "@/lib/voice/number-port-in"
 
@@ -90,17 +90,11 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
 
   return (
     <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-sm flex items-center gap-2">
-          <PhoneIncoming className="h-4 w-4" />
-          Your business number — pick one or bring yours
-        </CardTitle>
-        <CardDescription className="text-xs">
-          Pick a new local number near your office, or port the number your clients already call.
-          Either way we register your business with the carriers automatically and unlock the phone
-          test the moment they approve.
-        </CardDescription>
-      </CardHeader>
+      {/* TOMBSTONE (wave 159 round QZ, lane WA): the card's own title ("Your business number — pick one or bring yours") and its
+          paragraph repeated step 1's heading and hint, and the paragraph promised "we register your business with the carriers
+          automatically" with no word of the business details the filing needs. SURVIVOR: step 1's heading and hint at
+          app/dashboard/admin/phone-settings/phone-settings-client.tsx:416 (StepHeading n={1}), which says when registration files —
+          the same rule as step 2's card. */}
       <CardContent className="space-y-3 text-sm">
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={mode === "pick" ? "default" : "outline"} onClick={() => setMode("pick")}>Pick a local number</Button>

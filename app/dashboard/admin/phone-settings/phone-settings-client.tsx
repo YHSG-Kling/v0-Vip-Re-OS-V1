@@ -88,6 +88,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
   // nearby / toll-free secondary) and the carrier-registration lane it kicks.
   const [candidates, setCandidates] = useState<Array<NumberCandidateView & { rungLabel?: string; tollFree?: boolean; registrationLane?: "10dlc" | "tollfree"; distanceMiles?: number | null }>>([])
   const [includeTollFree, setIncludeTollFree] = useState(false)
+  const [exactAreaCodeOnly, setExactAreaCodeOnly] = useState(false)
   const [searchAnchor, setSearchAnchor] = useState<string | null>(null)
   const [searching, setSearching] = useState(false)
   const [buying, setBuying] = useState<string | null>(null)
@@ -324,16 +325,23 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                 className="w-32"
               />
             </div>
-            <Button onClick={handleSuggestLocal} disabled={searching} className="gap-1.5">
+            {/* ONE search button (wave 159 round QZ, lane WA): "Exact area code only" was a second, grey-filled button that read as a
+                disabled control rather than an option. It is now a checkbox beside the toll-free one, and this button runs the exact
+                search (searchBrokerageNumbersAction, area code only) when it is ticked. */}
+            <Button onClick={exactAreaCodeOnly ? handleSearchNumbers : handleSuggestLocal} disabled={searching || (exactAreaCodeOnly && areaCode.trim().length !== 3)} className="gap-1.5">
               {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
               Find local numbers
             </Button>
-            <Button onClick={handleSearchNumbers} disabled={searching || areaCode.trim().length !== 3} variant="outline" className="gap-1.5">
-              Exact area code only
-            </Button>
           </div>
           <label className="flex items-start gap-2 text-xs text-muted-foreground">
-            <input type="checkbox" className="mt-0.5" checked={includeTollFree} onChange={(e) => setIncludeTollFree(e.target.checked)} />
+            <input type="checkbox" className="mt-0.5" checked={exactAreaCodeOnly} onChange={(e) => setExactAreaCodeOnly(e.target.checked)} data-testid="exact-area-code-only" />
+            Exact area code only — no nearby or toll-free numbers
+          </label>
+          {exactAreaCodeOnly && areaCode.trim().length !== 3 && (
+            <p className="text-xs text-muted-foreground">Type a three-digit area code to search only that area code.</p>
+          )}
+          <label className="flex items-start gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" className="mt-0.5" checked={includeTollFree} disabled={exactAreaCodeOnly} onChange={(e) => setIncludeTollFree(e.target.checked)} />
             Also show toll-free numbers (local numbers are answered more often and register for business texting more simply)
           </label>
           {searchAnchor && <p className="text-xs text-muted-foreground">Searching near: {searchAnchor}</p>}
@@ -401,7 +409,11 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
           this number search inline (pickPanel) — the same allowance badges, search, toll-free opt-in and purchase as before; the
           id="pick-a-number" anchor rides on the panel. */}
       <section className="space-y-3" aria-label="Step 1: get your main number">
-        <StepHeading n={1} title={buyingFor ? `Get a number for ${buyingFor.name}` : "Get your main number"} hint="Pick a new local number, or port the number your clients already call. Business texting registration starts on its own once a number exists." />
+        {/* The registration sentence is the filer's own rule (wave 159 round QZ, lane WA): it said registration "starts on its own once a
+            number exists", while step 2 listed EIN, business type and two URLs still needed. lib/voice/carrier-registration-loop.ts
+            carrierTickPlan files nothing until the brokerage has a number AND the business profile is complete (resolveA2pProfile —
+            lib/voice/a2p-registration.ts REQUIRED); kickCarrierRegistration at purchase refuses the same way. */}
+        <StepHeading n={1} title={buyingFor ? `Get a number for ${buyingFor.name}` : "Get your main number"} hint="Pick a new local number, or port the number your clients already call. Business texting registration files automatically once you have a number and the business details in step 2 are complete." />
         <PickOrPortCard agents={portInAgents} pickPanel={numberSearch} />
       </section>
 
@@ -495,7 +507,8 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                     <p className="truncate text-sm font-medium">
                       {v.name}{v.gender && <span className="ml-1 text-[11px] font-normal capitalize text-muted-foreground">· {v.gender}</span>}
                     </p>
-                    <p className="truncate text-[11px] text-muted-foreground">{v.description}</p>
+                    {/* Wraps (lane WA): truncated, "Confident, energetic fem…" lost the voice's own description at 390. */}
+                    <p className="text-[11px] text-muted-foreground" data-voice-description>{v.description}</p>
                   </div>
                   {generic && v.id && (
                     <Button
