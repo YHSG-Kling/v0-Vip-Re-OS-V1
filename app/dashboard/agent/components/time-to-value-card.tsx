@@ -28,7 +28,8 @@ export function TimeToValueCard() {
 
   if (!data) return null
   return (
-    <Card className={TONE[data.read.standing] ?? ""}>
+    // Padded once (p-4 inside): the card's py-6 + gap-6 left a blank band above and below the line (wave 159 round QZ pass 8, lane VF).
+    <Card className={`gap-0 py-0 ${TONE[data.read.standing] ?? ""}`}>
       <CardContent className="p-4">
         <div className="flex items-start gap-3">
           <Clock className="h-5 w-5 text-primary mt-0.5 flex-shrink-0" />

@@ -239,7 +239,10 @@ function buildAgentPriorityCtas(p: {
       // this path go live with it. A `return` here also ends the fall-through
       // the tombstone relied on; the entity fallback below is unchanged for
       // every other action_type.
-      return [{ label: "Complete task", href: `/dashboard/tasks/${id}` }]
+      // The label says what the click DOES: it opens the task, where the mark-complete control is (wave 159 round QZ pass 8,
+      // lane VF — the review: "Complete task" beside "Ask the lender to order" was a third verb for one appraisal; the
+      // button completed nothing). Same verb as "Open contact" / "Open listing" above.
+      return [{ label: "Open task", href: `/dashboard/tasks/${id}` }]
     default:
       // Fallback by entity type when AI didn't pick action_type
       if (p.entity_type === "contact") return [{ label: "Open contact", href: `/crm?contact=${id}` }]

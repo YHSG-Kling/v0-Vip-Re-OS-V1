@@ -37,17 +37,21 @@ export function AgentCommandStrip({ briefing, onRefreshBriefing, refreshing, boo
     )
   }
 
+  // A QUIET TEXT ROW, not a banner (wave 159 round QZ pass 8, lane VF — the review: a loud blue gradient bar reading "Today's
+  // briefing has your contacts and deals in one place" said nothing). TOMBSTONE: that sentence is gone; the link it framed
+  // survives right here as the "View full briefing →" text link (and the briefing's content is Today's focus,
+  // app/components/shell/todays-focus-card.tsx). A sentence is shown only when it says something: the market pulse, or —
+  // with no contacts and no deals — why the briefing is thin (lane SA).
+  const line = briefing.market_pulse
+    ? <><span className="font-medium text-foreground">Market pulse: </span>{briefing.market_pulse.slice(0, 140)}{briefing.market_pulse.length > 140 ? "…" : ""}</>
+    : emptyBook
+      ? "Your briefing fills in once you add your first contact."
+      : null
   return (
-    <div className="flex flex-col gap-2 rounded-2xl bg-gradient-to-r from-blue-700 to-indigo-800 px-4 py-3 text-white sm:flex-row sm:items-center sm:justify-between sm:px-6">
-      <p className="min-w-0 text-sm text-blue-100">
-        {briefing.market_pulse
-          ? <><span className="font-semibold text-white">Market pulse: </span>{briefing.market_pulse.slice(0, 140)}{briefing.market_pulse.length > 140 ? "…" : ""}</>
-          : emptyBook
-            ? "Your briefing fills in once you add your first contact."
-            : "Today's briefing has your contacts and deals in one place."}
-      </p>
-      <div className="flex shrink-0 items-center gap-2">
-        <Link href="/dashboard/briefing" className="text-sm text-white underline hover:text-blue-200">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1 text-sm" data-briefing-link="">
+      {line && <p className="min-w-0 text-muted-foreground">{line}</p>}
+      <div className={`${line ? "ml-auto " : ""}flex shrink-0 items-center gap-1`}>
+        <Link href="/dashboard/briefing" className="inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2 hover:no-underline">
           View full briefing →
         </Link>
         <Button
@@ -56,7 +60,7 @@ export function AgentCommandStrip({ briefing, onRefreshBriefing, refreshing, boo
           aria-label="Refresh briefing"
           onClick={onRefreshBriefing}
           disabled={refreshing}
-          className="text-white hover:bg-white/10"
+          className="text-muted-foreground"
         >
           {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
         </Button>

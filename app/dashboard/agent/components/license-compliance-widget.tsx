@@ -115,7 +115,7 @@ export function LicenseComplianceWidget({ agentId }: Props) {
   })
 
   return (
-    <Card>
+    <Card className="gap-2 py-4">
       <CardHeader className="pb-2">
         <CardTitle className="text-sm flex items-center justify-between gap-2">
           <span className="flex items-center gap-2">

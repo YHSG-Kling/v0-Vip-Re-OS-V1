@@ -199,7 +199,11 @@ async function main() {
       const empty = strip({ contacts: 0, activeDeals: 0 }), full = strip({ contacts: 12, activeDeals: 2 }), unknown = strip(undefined)
       check("D5 NEGATIVE (red at base) — with no contacts and no deals the strip does not say the briefing \"has your contacts and deals\"",
         !/has your contacts and deals/.test(empty) && /add your first contact/.test(empty), empty)
-      check("D6 POSITIVE with a book (or before it is known) the strip keeps its line", /has your contacts and deals/.test(full) && /has your contacts and deals/.test(unknown), [full, unknown])
+      // PIN MOVED (wave 159 round QZ pass 8, lane VF — the review: the blue banner's "Today's briefing has your contacts and deals in
+      // one place" said nothing). The strip is a quiet text link now; with a book (or before it is known) it keeps the LINK to the
+      // full briefing and never the empty-book line. D5's rule (no "has your contacts and deals" for an empty book) is unchanged.
+      check("D6 POSITIVE with a book (or before it is known) the strip keeps its link to the full briefing, and never says the empty book's line",
+        /View full briefing/.test(full) && /View full briefing/.test(unknown) && !/add your first contact/.test(full) && !/add your first contact/.test(unknown), [full, unknown])
     } else check("D5 AgentCommandStrip loads", false, CS.__err)
     const FI = await load("app/dashboard/agent/components/agent-financial-intelligence.tsx")
     if (fn(FI, "AgentFinancialIntelligence")) {
@@ -213,7 +217,9 @@ async function main() {
     // and its task "Confirm appraisal appointment" beside "Appraisal is not ordered". A live finding is derived from the deal.
     const fx = code("scripts/preview/fixtures.ts")
     check("D9 FIXTURE (red at base) — the preview's appraisal deal agrees with itself: no canned \"financing deadline is in 9 days\", no \"Confirm appraisal appointment\" for an unordered appraisal",
-      fx.length > 0 && !/financing deadline is in 9 days/.test(fx) && !/Confirm appraisal appointment/.test(fx) && /Order the appraisal for 157 Tidewater Drive/.test(fx))
+      // PIN MOVED (wave 159 round QZ pass 8, lane VF): the task now carries the live rule's verb — the lender orders the appraisal —
+      // "Ask the lender to order the appraisal for 157 Tidewater Drive". Same rule: a task that orders the unordered appraisal.
+      fx.length > 0 && !/financing deadline is in 9 days/.test(fx) && !/Confirm appraisal appointment/.test(fx) && /Ask the lender to order the appraisal for 157 Tidewater Drive/.test(fx))
   }
 
   // ═══ E. COACHING ═══════════════════════════════════════════════════════════════════════════════════════════════════════
