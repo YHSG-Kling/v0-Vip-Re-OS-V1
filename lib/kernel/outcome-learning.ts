@@ -85,23 +85,27 @@ export function summarizeRejectionFeedback(rows: DecidedProposal[], cap = 3): Re
 export async function computeManagerOutcomes(
   brokerageId: string, client?: Svc,
 ): Promise<Record<string, ManagerOutcome>> {
-  const supabase = client ?? createServiceClient()
-  const { data } = await supabase.from("agent_client_messages")
+  return scoreOutcomes(await readDecidedProposals(client ?? createServiceClient(), brokerageId))
+}
+
+/** A REFUSED READ IS NOT AN EMPTY RECORD (wave 159 round QZ, integrator, from lane WK2's cross-lane note). supabase-js resolves
+ *  a refusal, and `data ?? []` turned it into "no decisions yet" — which isManagerTrusted reads as trusted (a thin sample), so
+ *  idle-hands would hand unasked work to a manager whose rejection record it could not read, and the trust card would say the
+ *  team has no decisions. It throws instead; each caller fails closed (idle-hands pauses every manager's unasked work; the
+ *  Command Center draws no trust card). */
+async function readDecidedProposals(supabase: Svc, brokerageId: string): Promise<DecidedProposal[]> {
+  const { data, error } = await supabase.from("agent_client_messages")
     .select("agent_kind, status, approved_by, send_error")
     .eq("brokerage_id", brokerageId).in("status", ["approved", "sent", "rejected"])
     .order("proposed_at", { ascending: false }).limit(200)
-  return scoreOutcomes(((data ?? []) as DecidedProposal[]))
+  if (error) throw new Error(`manager outcome record unreadable: ${error.message}`)
+  return (data ?? []) as DecidedProposal[]
 }
 
 /** The trust meter's full payload: per-manager rates + the human's recent reasons. */
 export async function computeManagerTrust(
   brokerageId: string, client?: Svc,
 ): Promise<{ outcomes: Record<string, ManagerOutcome>; feedback: Record<string, string[]> }> {
-  const supabase = client ?? createServiceClient()
-  const { data } = await supabase.from("agent_client_messages")
-    .select("agent_kind, status, approved_by, send_error")
-    .eq("brokerage_id", brokerageId).in("status", ["approved", "sent", "rejected"])
-    .order("proposed_at", { ascending: false }).limit(200)
-  const rows = (data ?? []) as DecidedProposal[]
+  const rows = await readDecidedProposals(client ?? createServiceClient(), brokerageId)
   return { outcomes: scoreOutcomes(rows), feedback: summarizeRejectionFeedback(rows) }
 }

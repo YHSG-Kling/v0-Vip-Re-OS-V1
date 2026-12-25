@@ -79,7 +79,8 @@ export async function runIdleHands(
   }
 
   // The idle rule's input: open proposals per manager (the human-facing backlog).
-  const { data: open } = await supabase.from("agent_client_messages")
+  // FAIL CLOSED (wave 159 round QZ, integrator): a refused read resolved as an empty backlog, so every manager read as idle.
+  const { data: open, error: openErr } = await supabase.from("agent_client_messages")
     .select("agent_kind").eq("brokerage_id", brokerageId).eq("status", "proposed").limit(500)
   const backlog: Record<string, number> = {}
   for (const p of (open ?? []) as Array<{ agent_kind: string }>) {
@@ -90,10 +91,16 @@ export async function runIdleHands(
   // A manager whose drafts keep getting rejected loses the right to UNASKED work.
   const { computeManagerOutcomes } = await import("@/lib/kernel/outcome-learning")
   const { isManagerTrusted } = await import("@/lib/kernel/outcome-learning")
-  const outcomes = await computeManagerOutcomes(brokerageId, supabase)
+  // FAIL CLOSED (wave 159 round QZ, integrator): an unreadable backlog or outcome record is not "idle" and not "trusted" — no
+  // manager takes unasked work this pass, and the reason is logged. The next pass reads again.
+  if (openErr) console.error(`[idle-hands] ${brokerageId}: open proposals unreadable (${openErr.message}) — unasked work paused`)
+  const outcomes = await computeManagerOutcomes(brokerageId, supabase).catch((e: unknown) => {
+    console.error(`[idle-hands] ${brokerageId}: ${e instanceof Error ? e.message : String(e)} — unasked work paused`)
+    return null
+  })
   const mayAct = (m: ManagerKey): boolean => {
-    if (!isManagerIdle(backlog, m)) { result.skippedBusy.push(m); return false }
-    if (!isManagerTrusted(outcomes, m)) { result.skippedUntrusted.push(m); return false }
+    if (openErr || !isManagerIdle(backlog, m)) { result.skippedBusy.push(m); return false }
+    if (!outcomes || !isManagerTrusted(outcomes, m)) { result.skippedUntrusted.push(m); return false }
     return true
   }
 
