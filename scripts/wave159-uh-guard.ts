@@ -212,8 +212,10 @@ async function main() {
     check("U2 NEGATIVE (red at base) — no summary tile restates the roster, the sessions or the approvals: no \"Running now\", \"Errored\", \"Pending approvals\", \"SLA breached\" tile",
       !TILE.test(text.replace(/Managers on duty Campaign Orchestrator/g, "")) && !/<Stat\b/.test(tokens(P.CC)) && !/\bfunction Stat\(/.test(tokens(P.CC)), text.slice(0, 600))
     const duty = [...html.matchAll(/data-on-duty="([^"]+)"/g)].map((m) => m[1])
-    check("U2 POSITIVE the survivors still carry each number once: the on-duty section lists both managers (2 pending, 2 breached, 1 running · 1 idle) — the roster the tiles counted",
-      duty.length === 2 && /Campaign Orchestrator 2 pending 2 breached 1 running/.test(text) && /Other AI sessions 0 pending 1 idle/.test(text), { duty, text: text.slice(0, 400) })
+    // PIN MOVED (wave 159 round QZ pass 9, lane WC): the on-duty card says "N overdue", the rail's own word for slaLevel "breached"
+    // (the review: "breached" is jargon). Same roster, same counts, each once.
+    check("U2 POSITIVE the survivors still carry each number once: the on-duty section lists both managers (2 pending, 2 overdue, 1 running · 1 idle) — the roster the tiles counted",
+      duty.length === 2 && /Campaign Orchestrator 2 pending 2 overdue 1 running/.test(text) && /Other AI sessions 0 pending 1 idle/.test(text), { duty, text: text.slice(0, 400) })
   }
 
   // ═══ U3 — the standup's summary ════════════════════════════════════════════════════════════════════════════════════════
@@ -280,8 +282,11 @@ async function main() {
     const all = panel({ view: view({ exceptions: two }) })
     const sub = (html: string) => visible((/<p[^>]*data-ranked-over=""[^>]*>([\s\S]*?)<\/p>/.exec(html) ?? /<p[^>]*>(Ranked by urgency[,\s][^<]*)<\/p>/.exec(html))?.[1] ?? "")
     check("U6 POSITIVE CONTROL with every area checked the subtitle is unchanged (\"Ranked by urgency, every area\")", sub(all) === "Ranked by urgency, every area", sub(all))
+    // PIN MOVED (wave 159 round QZ pass 9, lane WC — the review, team lead: three "… is not shown in this view" lines): two or more
+    // withheld areas read as ONE sentence that names each. The rule is unchanged — the 3 not checked ARE listed below, by name.
+    const notShown = visible((/<ul[^>]*aria-label="Areas not checked"[^>]*>([\s\S]*?)<\/ul>/.exec(team) ?? ["", ""])[1])
     check("U6 NEGATIVE (red at base) — the team lead's list, 2 areas checked and 3 not: \"Ranked by urgency across the 2 areas checked for your team — 3 not checked, listed below\", and the 3 ARE listed below",
-      sub(team) === "Ranked by urgency across the 2 areas checked for your team — 3 not checked, listed below" && ORDER.slice(2, 5).every((k) => visible(team).includes(`${LABEL(k)} is not shown in this view`)), [sub(team), visible(team).slice(-500)])
+      sub(team) === "Ranked by urgency across the 2 areas checked for your team — 3 not checked, listed below" && /^3 areas are not shown in this view/.test(notShown) && ORDER.slice(2, 5).every((k) => notShown.includes(LABEL(k))), [sub(team), notShown])
   }
 
   // ═══ U7 — the eyebrow ══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -350,9 +355,16 @@ async function main() {
       hasClass(root, "mx-4") && hasClass(root, "sm:mx-6") && !hasClass(root, "p-6") && !hasClass(root, "max-w-6xl"), root)
     const page = code(P.PAGE)
     const bareGutter = (src: string) => [...src.matchAll(/className=(?:"([^"]*)"|\{"([^"]*)")/g)].map((m) => m[1] ?? m[2] ?? "").filter((c) => /(^|\s)mx-6(\s|$)/.test(c))
+    // Every page-level wrapper: a className that sets a horizontal margin and the card spacing (mt-4) — a bare one included.
+    const pageWrappers = (src: string) => [...src.matchAll(/className=(?:"([^"]*)"|\{"([^"]*)")/g)].map((m) => m[1] ?? m[2] ?? "").filter((c) => /(^|\s)(?:sm:)?mx-\d/.test(c) && /(^|\s)mt-4(\s|$)/.test(c))
+    check("U10 POSITIVE CONTROL the wrapper scan sees a page wrapper that is off the gutter (\"mx-6 mt-4\", \"mx-4 mt-4\")", pageWrappers(`<div className="mx-6 mt-4"><div className="mx-4 mt-4">`).filter((c) => !(/(^|\s)mx-4(\s|$)/.test(c) && /(^|\s)sm:mx-6(\s|$)/.test(c))).length === 2)
     check("U10 POSITIVE CONTROL the gutter scan flags a bare phone gutter (\"mx-6 mt-4\")", bareGutter(`<div className="mx-6 mt-4">`).length === 1)
     check("U10 NEGATIVE (red at base) — every card on page.tsx sits on the panel's gutter: no bare mx-6 at phone width (the halt banner, the trust meter, the Deal Play line, the offices strip)",
-      bareGutter(page).length === 0 && (page.match(/mx-4[^"]*sm:mx-6/g) ?? []).length >= 6, bareGutter(page))
+      // PIN MOVED (wave 159 round QZ pass 9, lane WC): "Who may decide" moved into the panel's cards beside the rail (on the panel's
+      // own gutter) and the "Offices in this view" box into the masthead, so two page-level wrappers are gone. The rule is the
+      // same — no bare mx-6, and every page-level card wrapper (each `mx-… mt-4` div, section or details) is on mx-4 / sm:mx-6 —
+      // now derived from the wrappers themselves rather than a fixed count, with at least the five that remain.
+      bareGutter(page).length === 0 && pageWrappers(page).length >= 5 && pageWrappers(page).every((c) => /(^|\s)mx-4(\s|$)/.test(c) && /(^|\s)sm:mx-6(\s|$)/.test(c)), { bare: bareGutter(page), wrappers: pageWrappers(page) })
     const lead = panel({ shape: "team", notYours: ["human_intervention:sla_breached"], suggestion: { title: "check in with Dana Reyes", why: "No contact logged in 9 days.", href: "#your-agents", label: "See your agents", action: null } })
     const art = tagWith(lead, /data-hero="others-decide"/)
     const grid = (/<article[^>]*data-hero="others-decide"[^>]*>\s*(<div[^>]*>)/.exec(lead) ?? ["", ""])[1]

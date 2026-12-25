@@ -8,7 +8,7 @@ import Link from "next/link"
 import { computeManagerTrust } from "@/lib/kernel/outcome-learning"
 import { loadDealPlayLift } from "@/lib/kernel/deal-play-outcomes"
 import { createServiceClient } from "@/lib/supabase/service"
-import { CommandCenterClient, DecisionQueueProvider, DecisionRail, AuthorityControls, type AuthorityControlsProps } from "./command-center-client"
+import { CommandCenterClient, DecisionQueueProvider, DecisionRail, DecisionsJump, AuthorityControls, type AuthorityControlsProps } from "./command-center-client"
 import { TrustMeter } from "./trust-meter"
 import { EarnedAutonomyPanel } from "./earned-autonomy-panel"
 import { AutonomyAccuracyCard } from "./autonomy-accuracy-card"
@@ -522,6 +522,10 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     }
   }
   const rail = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin, delegated, approvalsPage })
+  // "Where it is decided" reads the SAME rail (wave 159 round QZ pass 9, lane WC — the review, team lead: the inspector said
+  // "Command Center decision cards" while the hero's door was the Approvals page): what this seat decides on the Approvals page is
+  // named there too. The rule, the reason and the people open on arrival when the viewer chose a kind of decision (?authority=).
+  if (inspector) inspector = { ...inspector, open: !!authorityParam, approvalsPageKinds: rail.authority.approvalsPage?.kinds ?? null }
   // THE NEXT BEST ACTION'S VERDICT is the rail's (lane QU0 cross-lane: the dark card said "Decide now" while the rail said a broker
   // decides the same item) — "Decide now" exactly when the rail holds this viewer's card for one of the item's drafts. Only where
   // the inspector renders below: "See who decides" links to it, so without it (platform staff) the card keeps its own door.
@@ -599,6 +603,20 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // "Finish setup — N of M done" and next step, and the checklist is the first card under the hero — it sat after the panel,
   // below the fold, while an empty tenant's hero read "All clear".
   const setupLead = setupLeadFor(setupReadiness)
+  // OFFICES (wave 150, lane 150DAC — C34). A multi-location viewer reads WHICH offices this view covers and why (the hierarchy's
+  // own basis) and has the door to Settings → Offices (lane 150C's surface — linked, never copied). A scope the reader could not
+  // resolve is said in words, never shown as brokerage-wide. Said ONCE, under the masthead's scope pill (lane WC, pass 9).
+  const scopeNote = brokerageId && !isSuperadmin && (multiLocation || scopeRefusal || scopeOptions.some((o) => o.value.startsWith("location:")))
+    ? (
+      <span data-offices-in-view="">
+        {scopeBasisWords.length ? <span>Yours because {scopeBasisWords.join("; ")}. </span> : null}
+        {scopeRefusal ? <span role="status" className="text-destructive">{plainScopeBasis([scopeRefusal], scopeNames).join(" ")} </span> : null}
+        <Link href="/dashboard/settings/offices" className="inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+          Offices and access
+        </Link>
+      </span>
+    )
+    : null
   const setupCard = setupLead && setupReadiness ? <CriticalSetupMeter readiness={setupReadiness} heading="Finish your setup" foldSteps /> : null
 
   // MORE TOOLS (wave 159 round QZ, lane SC1 — the review, owner: "after the decisions come about 15 more sections of forms with
@@ -632,6 +650,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           tools. */}
       <div className="mx-4 mt-4 sm:mx-6">
         <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} notYours={notYours} elsewhere={decidedElsewhere}
+          scopeNote={scopeNote}
+          decisionsJump={isSuperadmin ? null : <DecisionsJump canDecide={rail.authority.mode === "decide" && rail.authority.canDecide} approvalsPage={rail.authority.approvalsPage?.yours ?? 0} />}
           after={<>
             {agentPulse ? <YourAgentsCard pulse={agentPulse.pulse} refused={agentPulse.refused} unit={agentPulse.unit} coachHref={coachHref} teamHref={teamHref} /> : null}
             {qbr?.ok && tenantPrincipalView && (
@@ -640,6 +660,11 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
             {autonomyAccuracy && <AutonomyAccuracyCard summary={autonomyAccuracy} />}
             {earned?.ok && earned.grants && <EarnedAutonomyPanel grants={earned.grants} />}
             {policyDecisions?.ok && policyDecisions.groups && <PolicyDecisionsPanel groups={policyDecisions.groups} whole={listScope?.kind === "tenant"} />}
+            {/* WHO MAY DECIDE reads beside the decisions it explains (wave 159 round QZ pass 9, lane WC — the review, owner at
+                1440: the left column ended ~500 px above the floated rail, and this card started under the rail). It is one of
+                the cards beside the rail now: it narrows beside it and runs the full width once the rail has ended; the hero's
+                "See who decides" still lands on it (#authority-inspector). */}
+            {inspector ? <AuthorityInspectorPanel view={inspector} /> : null}
           </>}
         />
       </div>
@@ -648,11 +673,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           <AutonomyHaltBanner reason={tenantHalt.reason} haltedAt={tenantHalt.haltedAt} />
         </div>
       )}
-      {inspector ? (
-        <div className="mx-4 mt-4 sm:mx-6">
-          <AuthorityInspectorPanel view={inspector} />
-        </div>
-      ) : null}
+      {/* TOMBSTONE — "Who may decide" (AuthorityInspectorPanel) had its own gutter wrapper here; it moved into the panel's
+          `after` cards above (lane WC, pass 9), on the panel's own gutter. Survivor: page.tsx:667, the same component and view. */}
       {/* Inside the page's gutter like every other card (wave 159 round QZ, lane QU0: it ran edge to edge, out of line) — the
           panel's own gutter, 16 px on a phone and 24 px from sm (pass 7, lane UH: it sat on 24 px under the panel's 16 px). */}
       {trust && <div className="mx-4 mt-4 sm:mx-6"><TrustMeter outcomes={trust.outcomes} feedback={trust.feedback} /></div>}
@@ -722,23 +744,11 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           <span className="text-muted-foreground"> · {lift.why}</span>
         </div>
       )}
-      {/* OFFICES (wave 150, lane 150DAC — C34). A multi-location viewer sees WHICH offices this view covers and why
-          (the hierarchy's own basis), and the door to Settings → Offices (lane 150C's surface — linked, never copied).
-          A scope the reader could not resolve is said in words, never shown as brokerage-wide. */}
-      {brokerageId && !isSuperadmin && (multiLocation || scopeRefusal || scopeOptions.some((o) => o.value.startsWith("location:"))) && (
-        <section aria-label="Offices in this view" className="mx-4 mt-4 rounded-lg border p-3 text-sm sm:mx-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p>
-              <span className="font-medium">Showing: {scopeLabel}</span>
-              {scopeBasisWords.length ? <span className="text-muted-foreground"> — {scopeBasisWords.join("; ")}</span> : null}
-            </p>
-            <Link href="/dashboard/settings/offices" className="inline-flex min-h-9 items-center rounded-md border px-3 font-medium underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-              Offices and access
-            </Link>
-          </div>
-          {scopeRefusal && <p role="status" className="mt-1 text-red-700">{plainScopeBasis([scopeRefusal], scopeNames).join(" ")}</p>}
-        </section>
-      )}
+      {/* TOMBSTONE — the "Offices in this view" box (wave 150, lane 150DAC — C34) that sat here, under the tools, moved INTO the
+          masthead in wave 159 round QZ pass 9, lane WC (the review, office broker: the scope stated four times — the header chip,
+          the shell's banner, the masthead pill and this box). Survivor: `scopeNote` (page.tsx:609), passed to ExceptionsFirstPanel
+          and rendered under its scope pill (exceptions-first-panel.tsx:636, data-scope-caption="basis") — the same basis, the same
+          refusal, the same door to Settings → Offices; the label it repeated is the pill itself. */}
       {/* The board reads the rail's queue: only a seat that may decide receives items (review seats and platform staff: rail.actions
           is empty, so no draft they may not act on reaches the browser). */}
       <CommandCenterClient
@@ -749,6 +759,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
         scopeOptions={scopeOptions}
         currentView={currentView}
         handled={handledAutomaticallyFor(data.exceptionsFirst)}
+        decide={isSuperadmin ? null : { canDecide: rail.authority.mode === "decide" && rail.authority.canDecide, approvalsPage: rail.authority.approvalsPage?.yours ?? 0 }}
       />
     </DecisionQueueProvider>
   )

@@ -25,17 +25,20 @@ export function TrustMeter({
     .sort((a, b) => (b.o!.decisions - a.o!.decisions))
 
   // Wave 150 (lane 150DAC): no decisions yet is SAID — trust is earned by counted human decisions.
+  // ONE LINE WHEN THERE IS NOTHING TO COUNT (wave 159 round QZ pass 9, lane WC — the review, team lead: an empty "Manager trust"
+  // card with a gap under it). The same words, in a one-line panel; the card's own bottom margin is gone in both states — the
+  // page's wrapper (mt-4) spaces it like every other card, so it no longer leaves a double gap.
   if (rows.length === 0) {
     return (
-      <Card className="p-4 mb-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-panel border border-border bg-card px-4 py-3" data-trust-empty="">
         <h2 className="text-sm font-semibold">Manager trust — your decisions, counted</h2>
-        <p className="mt-1 text-xs text-muted-foreground">No approvals or rejections counted yet — every decision you make in the approval queue builds each manager&apos;s record.</p>
-      </Card>
+        <p className="text-xs text-muted-foreground">No approvals or rejections counted yet — every decision you make in the approval queue builds each manager&apos;s record.</p>
+      </div>
     )
   }
 
   return (
-    <Card className="p-4 mb-4">
+    <Card className="p-4">
       <div className="flex items-center justify-between mb-3">
         <h2 className="text-sm font-semibold">Manager trust — your decisions, counted</h2>
         <span className="text-xs text-muted-foreground">
