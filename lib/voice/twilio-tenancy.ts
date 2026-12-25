@@ -556,7 +556,7 @@ export const TWILIO_CONNECT_DEAUTHORIZE_PATH = "/api/webhooks/twilio-connect-dea
  *  TOMBSTONE: the third sentence ("On the Multi-Location plan, a brokerage admin can also enter the brokerage's own Twilio
  *  credentials under Phone & ISA Voice → Advanced → Bring your own Twilio") — a path buried in a status line, shown to agents for
  *  whom it is not theirs. SURVIVORS: the link a brokerage-scope viewer gets beside the other text providers
- *  (app/dashboard/admin/phone-settings/twilio-byo-card.tsx:390, PhoneConnectForm — "Phone & ISA Voice → Advanced → Bring your own
+ *  (app/dashboard/admin/phone-settings/twilio-byo-card.tsx:399, PhoneConnectForm — "Phone & ISA Voice → Advanced → Bring your own
  *  Twilio", linked) and TwilioByoCard itself under Advanced on Phone & ISA Voice (app/dashboard/admin/phone-settings/page.tsx). */
 export const TWILIO_CONNECT_NOT_SET_UP =
   "The platform still has to finish connecting Twilio before a Twilio account can be connected here — our team is completing that step. Until then, calls and texts go out on the brokerage's own numbers."

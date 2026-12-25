@@ -185,8 +185,11 @@ async function main() {
   check("T3 NEGATIVE (red at base: one sentence for every role) — the finance seat is told it picks the numbers; a viewer outside it (a team lead) is told to request one and that someone else buys it — never that they pick it",
     own?.canSetCap === true && /\byou pick\b/i.test(ownHero) && lead?.canSetCap === false && !/\byou pick\b/i.test(leadHero) && /\brequest(?:ed|s)?\b/i.test(leadHero) && /\bbuys?\b/i.test(leadHero),
     { ownCap: own?.canSetCap, ownHero, leadCap: lead?.canSetCap, leadHero })
-  const confirmFirst = /\bnothing (?:here )?is bought or changed until\b/i
-  check("T3 POSITIVE (kept, holds on both trees) — every role is still told that nothing is bought or changed until it is confirmed",
+  // PIN MOVED (wave 159 round QZ, lane WG) — same rule, "nothing is bought until it is confirmed", told to every role. "or changed"
+  // overclaimed: a team or agent website is made by one click ("Create website" → mintPresenceWebsite, no second step), so the
+  // hero now says "bought" only; the sentence may carry "or changed" or not.
+  const confirmFirst = /\bnothing (?:here )?is bought(?: or changed)? until\b/i
+  check("T3 POSITIVE (kept, holds on both trees) — every role is still told that nothing is bought until it is confirmed",
     confirmFirst.test(ownHero) && confirmFirst.test(leadHero), { ownHero, leadHero })
 
   // Secondary row links. The expected set is derived from the board: every office / team / agent required gap that is a buy.

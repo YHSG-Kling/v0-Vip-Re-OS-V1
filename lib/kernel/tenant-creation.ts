@@ -2177,7 +2177,9 @@ function presenceNumberSpend(f: Pick<PresenceFacts, "allowance">): { words: stri
   if (!a) return { words: "The plan's numbers could not be read — nothing is bought until they can be.", paid: null, blocked: true, firstStep: "Add a number once the plan's numbers can be read." }
   if (a.maxNumbers !== null && a.activeNumbers + 1 > a.maxNumbers) return { words: `Your plan allows ${a.maxNumbers} numbers and all are in use — another needs a plan upgrade.`, paid: true, blocked: true, firstStep: "Upgrade the plan, then add a number — every number the plan allows is in use." }
   const v = a.next
-  if (!v.paid) return { words: `Included in your plan (${a.activeNumbers} of ${a.includedNumbers} included numbers in use).`, paid: false, blocked: false, firstStep: null }
+  // The count is said ONCE, under Numbers and spending (the board's telephone.summary) — not again on every line's "Cost:" (lane WG:
+  // the review counted "0 of 100 included numbers in use" on each line beside the same figure in the summary).
+  if (!v.paid) return { words: "Included in your plan.", paid: false, blocked: false, firstStep: null }
   if (v.perNumberCents === null) return { words: "Beyond the numbers your plan includes, and no price is set yet — none can be bought.", paid: true, blocked: true, firstStep: "Nothing can be bought yet — no price is set for a number beyond the plan." }
   if (v.capRequired || v.capCents === null) return { words: `${money(v.perNumberCents)} a month beyond your plan — needs a monthly telephone spending cap first.`, paid: true, blocked: true, firstStep: "Set a monthly telephone spending cap under Numbers and spending, then add a number." }
   if (!v.allowed) return { words: `${money(v.perNumberCents)} a month beyond your plan — paid numbers would reach ${money(v.projectedMonthlyCents ?? 0)}, over your ${money(v.capCents)} cap.`, paid: true, blocked: true, firstStep: "Raise the monthly telephone spending cap under Numbers and spending, then add a number." }
@@ -2294,7 +2296,7 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
   telephoneLine("tenant", f.brokerage.id, f.brokerage.name, f.numbers.filter((n) => n.scope === "brokerage" && !n.locationId), t.manage, false, admin)
   const site = f.domains.filter((d) => d.siteRouting)
   if (!site.length) {
-    push({ owner: "tenant", ownerId: f.brokerage.id, ownerName: f.brokerage.name, channel: "domain", state: "not_set_up", address: null, status: sitePath ? `Served at your ${sitePath} address. A domain of your own is optional.` : "No domain connected.", nextStep: t.manage ? "Optional: connect a domain you own (for example homes.yourbrokerage.com)." : null, stepOwner: t.manage ? admin : null, nextHref: t.manage ? "/settings/branding" : null, spend: "No charge from us — the domain stays with your registrar.", actions: [], requestId: null })
+    push({ owner: "tenant", ownerId: f.brokerage.id, ownerName: f.brokerage.name, channel: "domain", state: "not_set_up", address: null, status: sitePath ? "Your website already works at its address on this platform; a domain of your own is optional." : "No domain connected.", nextStep: t.manage ? "Optional: connect a domain you own (for example homes.yourbrokerage.com)." : null, stepOwner: t.manage ? admin : null, nextHref: t.manage ? "/settings/branding" : null, spend: "No charge from us — the domain stays with your registrar.", actions: [], requestId: null })
   }
   for (const d of site) {
     const state: PresenceState = d.status === "active" ? "live" : d.status === "error" ? "held" : "pending"

@@ -265,17 +265,17 @@ export function TelephoneConnectCard({
   // open already when the account is connected, where that detail is what the person manages.
   const body = (
     <>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-sm text-slate-600">
         Your own Twilio account connects through Twilio Connect: you approve it at Twilio, Twilio bills that account directly, and
         we never see its password or token.{connectConfigured && !bare ? " Without one, calls and texts use the brokerage's line." : ""}
       </p>
       {!connectConfigured && notSetUpMessage && (
         // A status, not a warning (lane WE): amber made a two-line "our team is finishing this" read as something gone wrong.
-        <p role="status" data-telephone-connect="not-set-up" className="border-l-2 border-slate-400 pl-2 text-xs text-slate-700">{notSetUpMessage}</p>
+        <p role="status" data-telephone-connect="not-set-up" className="border-l-2 border-slate-400 pl-2 text-sm text-slate-700">{notSetUpMessage}</p>
       )}
       <ul className={bare ? "divide-y divide-vip-sand border-y border-vip-sand" : "space-y-2"}>
         {views.map((v) => (
-          <li key={key(v)} className={bare ? "space-y-1 py-2 text-xs" : "space-y-1 rounded border p-2 text-xs"}>
+          <li key={key(v)} className={bare ? "space-y-1 py-2 text-sm" : "space-y-1 rounded border p-2 text-sm"}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium text-sm">{v.ownerLabel}</span>
               {v.connected
@@ -283,7 +283,8 @@ export function TelephoneConnectCard({
                 : v.revokedAt ? <Badge variant="outline">Disconnected</Badge> : <Badge variant="outline">Not connected</Badge>}
             </div>
             <details open={v.connected} className="group">
-              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Who pays, sends and can use it</summary>
+              {/* 44px (lane WG): a one-line text-xs summary was a ~16px target. */}
+              <summary className="min-h-11 cursor-pointer py-3 text-sm text-slate-600 hover:text-foreground">Who pays, sends and can use it</summary>
               <dl className="mt-1 grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5">
                 <dt className="text-muted-foreground">Payer</dt><dd>{v.payer}</dd>
                 <dt className="text-muted-foreground">Who can use it</dt><dd>{v.access}</dd>
@@ -317,11 +318,19 @@ export function TelephoneConnectCard({
     </>
   )
   if (bare) {
+    // ONE DISCLOSURE, NAMED FOR THE PROVIDER (lane WG). On Settings the column now says one line ("Optional: use your own phone
+    // or text provider account") and each provider sits behind its own disclosure, like "Other text providers — Telnyx or
+    // Bandwidth" beside it. The heading "Telephone — your own Twilio account" above a row reading "Your own account" said one
+    // thing twice; the summary names the provider and what it carries, and the row says whose account it is. Open when an
+    // account is connected (what the person manages) or when Connect just returned an outcome to read.
+    const anyConnected = views.some((v) => v.connected)
     return (
-      <div className="space-y-2" data-telephone-connect="bare">
-        <h3 className="text-sm font-medium text-vip-midnight">Telephone — your own Twilio account</h3>
-        {body}
-      </div>
+      <details open={anyConnected || !!outcome} className="rounded-lg border border-border" data-telephone-connect="bare">
+        <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-medium text-vip-midnight">
+          Twilio — calls and texts{anyConnected ? " (connected)" : ""}
+        </summary>
+        <div className="space-y-2 px-3 pb-3">{body}</div>
+      </details>
     )
   }
   // gap-3: the Card's default gap-6 left a tall blank band under this one-line title (wave 159 round QZ, lane SD).
