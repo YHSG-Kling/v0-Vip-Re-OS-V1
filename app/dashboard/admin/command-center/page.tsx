@@ -465,6 +465,24 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // (lib/kernel/approval-authority.ts listDecisionCardsForActor), and the read-only "who may decide" answer for a chosen kind of
   // decision (inspectDecisionAuthority). Tenant and person from the SESSION. Without the cards the rail keeps the roster rule and
   // the door still re-checks every decision; a refused inspection is SAID.
+  // WHAT THIS SEAT DECIDES ON THE APPROVALS PAGE (wave 159 round QZ pass 8, lane VE — the review, team lead: "Decisions for you 0"
+  // and "Follow only" for a newsletter the lead may decide at /approvals). For a seat outside the Command Center door's roster, the
+  // Approvals page's OWN checks are asked — never run — for each waiting newsletter, blog post, podcast episode and ad
+  // (lib/kernel/approval-queue-aggregator.ts approvalsPageDecidableIds: viewerMayDecide, and an ad's requirePublishApprover), and
+  // what they admit is counted as this seat's, with that page as its door. No authority moves: the Command Center door still
+  // refuses this seat, and the Approvals page still re-checks every decision. A check that cannot run claims nothing.
+  let approvalsPage: string[] = []
+  if (!isSuperadmin && brokerageId && !AGENT_ACTION_APPROVER_USER_TYPES.has(userType)) {
+    const shared = data.pendingActions.filter((a) => a.queue === "newsletter" || a.queue === "blog" || a.queue === "podcast" || a.queue === "ad_creative")
+    if (shared.length) {
+      try {
+        const { approvalsPageDecidableIds } = await import("@/lib/kernel/approval-queue-aggregator")
+        approvalsPage = await approvalsPageDecidableIds({ userId: user.id, brokerageId, userType }, shared.map((a) => ({ id: a.id, queue: a.queue })))
+      } catch (e) {
+        console.error(`[command-center] approvals-page check refused — nothing is counted as yours there: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+  }
   let delegated: DelegatedDecisions | null = null
   let inspector: AuthorityInspectorView | null = null
   let controls: AuthorityControlsProps | null = null
@@ -482,7 +500,12 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       const cards = await authority.listDecisionCardsForActor(svcA, { userId: user.id, brokerageId }, { onlyIds: data.pendingActions.filter((a) => a.queue === "client_message").map((a) => a.id) })
       if (cards.ok) delegated = { actionIds: cards.actionIds, cards: cards.cards }
       const keys = Object.keys(authority.DECISION_DOMAINS) as Array<keyof typeof authority.DECISION_DOMAINS>
-      const chosen = keys.includes(authorityParam as never) ? (authorityParam as keyof typeof authority.DECISION_DOMAINS) : "routine_message"
+      // THE KIND OF DECISION THAT WAITS ON THIS SEAT (wave 159 round QZ pass 9b, lane WF — the review, team lead: "Where it is
+      // decided" read "Command Center decision cards" — the routine client-message door — beside "1 newsletter … is decided on the
+      // Approvals page", and the hero's "a broker, the brokerage owner or an admin decides it"). With no ?authority= chosen, the
+      // inspector opens on the domain of what waits on this seat: a newsletter, blog post, podcast episode or ad — the queues the
+      // Approvals page decides (approvalsPage above) — is a marketing piece, DECISION_DOMAINS.campaign; otherwise routine messages.
+      const chosen = keys.includes(authorityParam as never) ? (authorityParam as keyof typeof authority.DECISION_DOMAINS) : approvalsPage.length > 0 ? "campaign" : "routine_message"
       const general = await authority.inspectDecisionAuthority(svcA, { userId: user.id, brokerageId }, { domain: chosen })
       const act = authority.DECISION_DOMAINS[chosen].protectedActs[0] ?? null
       const guarded = act ? await authority.inspectDecisionAuthority(svcA, { userId: user.id, brokerageId }, { domain: chosen, act }) : null
@@ -503,29 +526,13 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       inspector = { domains: [], chosen: "routine_message", general: null, protectedAct: null, refusal: "Who may decide could not be shown right now. Every decision is still checked when it is made." }
     }
   }
-  // WHAT THIS SEAT DECIDES ON THE APPROVALS PAGE (wave 159 round QZ pass 8, lane VE — the review, team lead: "Decisions for you 0"
-  // and "Follow only" for a newsletter the lead may decide at /approvals). For a seat outside the Command Center door's roster, the
-  // Approvals page's OWN checks are asked — never run — for each waiting newsletter, blog post, podcast episode and ad
-  // (lib/kernel/approval-queue-aggregator.ts approvalsPageDecidableIds: viewerMayDecide, and an ad's requirePublishApprover), and
-  // what they admit is counted as this seat's, with that page as its door. No authority moves: the Command Center door still
-  // refuses this seat, and the Approvals page still re-checks every decision. A check that cannot run claims nothing.
-  let approvalsPage: string[] = []
-  if (!isSuperadmin && brokerageId && !AGENT_ACTION_APPROVER_USER_TYPES.has(userType)) {
-    const shared = data.pendingActions.filter((a) => a.queue === "newsletter" || a.queue === "blog" || a.queue === "podcast" || a.queue === "ad_creative")
-    if (shared.length) {
-      try {
-        const { approvalsPageDecidableIds } = await import("@/lib/kernel/approval-queue-aggregator")
-        approvalsPage = await approvalsPageDecidableIds({ userId: user.id, brokerageId, userType }, shared.map((a) => ({ id: a.id, queue: a.queue })))
-      } catch (e) {
-        console.error(`[command-center] approvals-page check refused — nothing is counted as yours there: ${e instanceof Error ? e.message : String(e)}`)
-      }
-    }
-  }
   const rail = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin, delegated, approvalsPage })
   // "Where it is decided" reads the SAME rail (wave 159 round QZ pass 9, lane WC — the review, team lead: the inspector said
   // "Command Center decision cards" while the hero's door was the Approvals page): what this seat decides on the Approvals page is
   // named there too. The rule, the reason and the people open on arrival when the viewer chose a kind of decision (?authority=).
-  if (inspector) inspector = { ...inspector, open: !!authorityParam, approvalsPageKinds: rail.authority.approvalsPage?.kinds ?? null }
+  // Only on the domain those items belong to (lane WF): the Approvals page's queues are marketing pieces (DECISION_DOMAINS.campaign);
+  // "What waits on you now … is decided on the Approvals page" under the client-message door said two doors for one question.
+  if (inspector) inspector = { ...inspector, open: !!authorityParam, approvalsPageKinds: inspector.chosen === "campaign" ? (rail.authority.approvalsPage?.kinds ?? null) : null }
   // THE NEXT BEST ACTION'S VERDICT is the rail's (lane QU0 cross-lane: the dark card said "Decide now" while the rail said a broker
   // decides the same item) — "Decide now" exactly when the rail holds this viewer's card for one of the item's drafts. Only where
   // the inspector renders below: "See who decides" links to it, so without it (platform staff) the card keeps its own door.
@@ -587,7 +594,15 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     : null
   const signals = workspaceSignals({ actions: isSuperadmin ? [] : data.pendingActions, exceptions: data.exceptionsFirst?.exceptions ?? [], setupPct: setupReadiness?.overallPct ?? null })
   const workspaceStrip = { tiles: workspaceLinks.offered.map((w) => ({ ...w, signal: signals[w.key] ?? null })), absent: workspaceLinks.absent, platform: isSuperadmin }
+  // YOUR AGENTS BESIDE A SHORT RAIL (wave 159 round QZ pass 9b, lane WF — the review, team lead at 1440: the right column ended
+  // under a review rail of a few lines and stood empty beside the workspaces). A review seat's rail holds counts, never cards
+  // (decisionRailFor), so its own agents read in that column, under the rail; a deciding seat's rail is long and keeps the
+  // column, so its agents stay among the cards beside it. On a phone either way follows the rail in reading order.
+  const agentsCard = agentPulse ? <YourAgentsCard pulse={agentPulse.pulse} refused={agentPulse.refused} unit={agentPulse.unit} coachHref={coachHref} teamHref={teamHref} /> : null
+  const agentsBesideRail = !!agentsCard && rail.authority.mode === "review"
   const decisionRail = <DecisionRail authority={rail.authority} heldSendTotals={isSuperadmin ? null : (data.heldSendTotals ?? null)} autoHandled={handledAutomaticallyFor(data.exceptionsFirst)} />
+  // The rail's column: a review seat's short rail carries its own agents under it (lane WF); a deciding seat's rail stands alone.
+  const railSlot = agentsBesideRail ? <div className="flex flex-col gap-6" data-rail-with-agents="">{decisionRail}{agentsCard}</div> : decisionRail
   // WHAT WAITS ON SOMEONE ELSE (wave 159 round QZ, lane SC1 — the review, team lead: "1 item needs you" and NEEDS YOU 1 beside
   // "Decisions for you 0" and a hero that said "Not yours to decide"). Every ranked item that stands for drafts gets the same
   // verdict the hero gets (nextActionVerdictFor over the SAME rail); an item none of whose drafts this seat may decide is counted
@@ -649,16 +664,16 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           wide screen (lane SC1): the viewer's agents, the quarter, what the AI team has earned and the policy decisions — facts, not
           tools. */}
       <div className="mx-4 mt-4 sm:mx-6">
-        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} notYours={notYours} elsewhere={decidedElsewhere}
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={railSlot} verdict={verdict} agentsUnit={agentPulse ? agentPulse.unit : null} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} notYours={notYours} elsewhere={decidedElsewhere}
           scopeNote={scopeNote}
           decisionsJump={isSuperadmin ? null : <DecisionsJump canDecide={rail.authority.mode === "decide" && rail.authority.canDecide} approvalsPage={rail.authority.approvalsPage?.yours ?? 0} />}
           after={<>
-            {agentPulse ? <YourAgentsCard pulse={agentPulse.pulse} refused={agentPulse.refused} unit={agentPulse.unit} coachHref={coachHref} teamHref={teamHref} /> : null}
+            {agentsBesideRail ? null : agentsCard}
             {qbr?.ok && tenantPrincipalView && (
               <QuarterlyReviewCard review={qbr.review} pulse={qbr.pulse} />
             )}
-            {autonomyAccuracy && <AutonomyAccuracyCard summary={autonomyAccuracy} />}
-            {earned?.ok && earned.grants && <EarnedAutonomyPanel grants={earned.grants} />}
+            {/* TOMBSTONE — AutonomyAccuracyCard and EarnedAutonomyPanel were two cards of their own here (lane WF): they are PARTS
+                of the one "Manager trust" card now (TrustMeter's children, below the panel) — the same components and data. */}
             {policyDecisions?.ok && policyDecisions.groups && <PolicyDecisionsPanel groups={policyDecisions.groups} whole={listScope?.kind === "tenant"} />}
             {/* WHO MAY DECIDE reads beside the decisions it explains (wave 159 round QZ pass 9, lane WC — the review, owner at
                 1440: the left column ended ~500 px above the floated rail, and this card started under the rail). It is one of
@@ -677,7 +692,13 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           `after` cards above (lane WC, pass 9), on the panel's own gutter. Survivor: page.tsx:667, the same component and view. */}
       {/* Inside the page's gutter like every other card (wave 159 round QZ, lane QU0: it ran edge to edge, out of line) — the
           panel's own gutter, 16 px on a phone and 24 px from sm (pass 7, lane UH: it sat on 24 px under the panel's 16 px). */}
-      {trust && <div className="mx-4 mt-4 sm:mx-6"><TrustMeter outcomes={trust.outcomes} feedback={trust.feedback} /></div>}
+      {/* ONE CARD FOR MANAGER TRUST (wave 159 round QZ pass 9b, lane WF — the review: "Autonomy is earned", "Earned autonomy:" and
+          "Manager trust" were three look-alike cards). The accuracy gate's glance and the standing permissions are parts of the
+          trust card (trust-meter.tsx); drawn when any part has something to say, and a record that could not be counted is said. */}
+      {(trust || autonomyAccuracy || (earned?.ok && earned.grants)) && <div className="mx-4 mt-4 sm:mx-6"><TrustMeter outcomes={trust ? trust.outcomes : null} feedback={trust ? trust.feedback : {}}>
+        {autonomyAccuracy && <AutonomyAccuracyCard summary={autonomyAccuracy} />}
+        {earned?.ok && earned.grants && <EarnedAutonomyPanel grants={earned.grants} />}
+      </TrustMeter></div>}
       {toolNames.length > 0 && (
         <details id="more-tools" open={toolsAttention.length > 0} className="group mx-4 mt-4 sm:mx-6">
           <summary className="flex min-h-touch cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-panel border border-border bg-card px-5 py-3 shadow-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">

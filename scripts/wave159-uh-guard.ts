@@ -208,7 +208,9 @@ async function main() {
     const html = board(true), text = visible(html)
     const TILE = /\b\d+ (?:Running now|Errored|Pending approvals|SLA breached|Managers? on duty)\b|\b(?:Running now|SLA breached)\b/
     check("U2 POSITIVE CONTROL the tile finder recognises the old row in a specimen (\"2 SLA breached\", \"1 Running now\")", TILE.test("2 Managers on duty 1 Running now 2 SLA breached"))
-    check("U2 POSITIVE the board renders (the fixture is live)", /Managers and approvals/.test(text) && !/^THREW/.test(html), text.slice(0, 200) || absent("CommandCenterClient"))
+    // PIN MOVED (wave 159 round QZ pass 9b, lane WF): the board's heading is "Your AI managers" (one closed disclosure); the
+    // positive control is unchanged — the board renders.
+    check("U2 POSITIVE the board renders (the fixture is live)", /Your AI managers/.test(text) && !/^THREW/.test(html), text.slice(0, 200) || absent("CommandCenterClient"))
     check("U2 NEGATIVE (red at base) — no summary tile restates the roster, the sessions or the approvals: no \"Running now\", \"Errored\", \"Pending approvals\", \"SLA breached\" tile",
       !TILE.test(text.replace(/Managers on duty Campaign Orchestrator/g, "")) && !/<Stat\b/.test(tokens(P.CC)) && !/\bfunction Stat\(/.test(tokens(P.CC)), text.slice(0, 600))
     const duty = [...html.matchAll(/data-on-duty="([^"]+)"/g)].map((m) => m[1])

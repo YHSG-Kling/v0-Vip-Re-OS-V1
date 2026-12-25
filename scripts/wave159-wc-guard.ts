@@ -188,14 +188,17 @@ async function main() {
   {
     const html = board([], true)
     const h2s = (s: string) => [...s.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/g)].map((m) => visible(m[1]))
-    const MANAGER_H2 = /^(Managers and approvals|Managers on duty|AI Executive Standup\b.*|Manager standup)$/
+    // PIN MOVED (wave 159 round QZ pass 9b, lane WF — test:wave159-wf WF1): the one manager heading is "Your AI managers", the
+    // summary of ONE closed disclosure (the review: six manager headings restating the same two overdue items). The rule is the
+    // same — exactly one h2 among the manager headings, and the roster, the plan and the standup are parts of that one section.
+    const MANAGER_H2 = /^(Your AI managers|Managers and approvals|Managers on duty|AI Executive Standup\b.*|Manager standup)$/
     check("WC1 POSITIVE CONTROL the heading finder counts four manager headings in a specimen of the base board",
       h2s("<h2>Managers and approvals</h2><h2>AI Executive Standup — your week</h2><h2>Managers on duty</h2>").filter((t) => MANAGER_H2.test(t)).length === 3)
     const sec = elementWith(html, /<section\b[^>]*aria-labelledby="managers-heading"/)
     const inner = sec ? sec : ""
-    check("WC1 POSITIVE the board renders (the fixture is live)", /Managers and approvals/.test(visible(html)) && !/^THREW/.test(html), visible(html).slice(0, 200) || absent("CommandCenterClient"))
+    check("WC1 POSITIVE the board renders (the fixture is live)", /Your AI managers/.test(visible(html)) && !/^THREW/.test(html), visible(html).slice(0, 200) || absent("CommandCenterClient"))
     check("WC1 NEGATIVE (red at base) — exactly ONE h2 among the manager headings (\"Managers and approvals\"); the on-duty roster, the week's plan and each manager's standup are parts of that one section",
-      h2s(html).filter((t) => MANAGER_H2.test(t)).length === 1 && /id="managers-heading"[^>]*>Managers and approvals</.test(inner)
+      h2s(html).filter((t) => MANAGER_H2.test(t)).length === 1 && /id="managers-heading"[^>]*>Your AI managers</.test(inner)
         && /data-on-duty="campaign_orchestrator"/.test(inner) && /<h3\b[^>]*>Managers on duty<\/h3>/.test(inner) && /<h3\b[^>]*>AI Executive Standup/.test(inner) && /data-standup=""/.test(inner),
       { h2: h2s(html).filter((t) => MANAGER_H2.test(t)), section: inner.length })
     check("WC1 POSITIVE nothing was dropped: the standup is still the collapsed disclosure (\"Manager standup\"), the roster still counts, the plan still ranks its move",
@@ -220,8 +223,11 @@ async function main() {
     const ro = railFor ? railFor({ actions: [AD, NL], userType: "broker_owner", isPlatform: false }) : null
     const owner = ro ? board(ro.actions, true, { decide: { canDecide: true, approvalsPage: 0 } }) : ""
     const railOwner = railHtml("broker_owner", [AD, NL])
-    check("WC2 NEGATIVE (red at base) — owner: \"2 approvals wait on you, decided in Decisions for you\" — the rail's figure (2), and a link to it",
-      /\b2 approvals wait on you, decided in Decisions for you\b/.test(sub(owner)) && figure(railOwner) === 2 && /href="#approval-queue"/.test(elementWith(owner, /data-managers-subtitle=""/)), { sub: sub(owner), rail: figure(railOwner) })
+    // PIN MOVED (wave 159 round QZ pass 9b, lane WF — test:wave159-wf WF2): the subtitle's "Go to Decisions for you" link is gone
+    // (the review, owner: four routes to one rail; the hero's door is the route). The rule is the same — the subtitle states the
+    // rail's own count and where it is decided — and it now also holds that the subtitle adds no second route to the rail.
+    check("WC2 NEGATIVE (red at base) — owner: \"2 approvals wait on you, decided in Decisions for you\" — the rail's figure (2), and no second link to it",
+      /\b2 approvals wait on you, decided in Decisions for you\b/.test(sub(owner)) && figure(railOwner) === 2 && !/href="#approval-queue"/.test(elementWith(owner, /data-managers-subtitle=""/)), { sub: sub(owner), rail: figure(railOwner) })
     const none = board([], false, { decide: { canDecide: false, approvalsPage: 0 } })
     check("WC2 POSITIVE nothing waiting on you says so, and names no approvals the board does not hold", /No approval waits on you/.test(sub(none)) && !/\b\d+ approvals? waits? on you\b/.test(sub(none)), sub(none))
   }
@@ -362,7 +368,10 @@ async function main() {
       /href="#approval-queue"/.test(tag) && /^Decisions for you 2\b/.test(visible(owner)) && /^Decisions for you 1\b/.test(visible(lead)) && /data-decisions-jump="2"/.test(owner) && /data-decisions-jump="1"/.test(lead), { owner: visible(owner), lead: visible(lead) || absent("DecisionsJump") })
     check("WC10 NEGATIVE (red at base) — no breakpoint hides it (no hidden / sm:hidden / md:inline …) and it is a 44 px target",
       !!tag && !/(^|\s)(hidden|sr-only)(\s|$)|\b(sm|md|lg|xl):(hidden|inline|flex|block)\b/.test(classOf(tag)) && hasClass(classOf(tag), "min-h-touch"), classOf(tag))
-    const withJump = Jump && Provider ? render(h(Provider, { initial: [AD], live: true }, h(Panel ?? "div", { view: view(), shape: "brokerage", scopeLabel: "Whole brokerage", now: NOW, decisionsJump: h(Jump, { canDecide: true }) }))) : ""
+    // PIN MOVED (wave 159 round QZ pass 9b, lane WF — test:wave159-wf WF3): the masthead draws the control when the hero does NOT
+    // already link to the rail (one route, one name); this fixture's hero opens the at-risk deals, so the control is drawn. The
+    // rule is the same — the page's own labelled control sits beside the scope, with the rail's count, at every width.
+    const withJump = Jump && Provider ? render(h(Provider, { initial: [AD], live: true }, h(Panel ?? "div", { view: view({ exceptions: [exception({ key: "transaction_at_risk:1", category: "transaction_at_risk", door: { label: "Open the at-risk deals", href: "/dashboard/transactions" } })] }), shape: "brokerage", scopeLabel: "Whole brokerage", now: NOW, decisionsJump: h(Jump, { canDecide: true }) }))) : ""
     const page = code(P.PAGE)
     check("WC10 NEGATIVE (red at base) — the masthead draws it beside the scope, and page.tsx hands it the rail's own authority (never for platform staff)",
       /data-masthead-scope=""[\s\S]*?data-decisions-jump="1"/.test(withJump) && /decisionsJump=\{isSuperadmin \? null : <DecisionsJump canDecide=\{rail\.authority\.mode === "decide" && rail\.authority\.canDecide\} approvalsPage=\{rail\.authority\.approvalsPage\?\.yours \?\? 0\} \/>\}/.test(page))

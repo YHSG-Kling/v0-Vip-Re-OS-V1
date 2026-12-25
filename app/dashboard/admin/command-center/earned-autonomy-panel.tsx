@@ -10,7 +10,6 @@
  */
 
 import { useState, useTransition } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ShieldCheck, Loader2, Undo2 } from "lucide-react"
@@ -56,30 +55,34 @@ export function EarnedAutonomyPanel({ grants: initial }: { grants: EarnedGrant[]
   // sections"; at 390 the empty card's icon shrank to a dot beside its description).
   if (grants.length === 0) {
     return (
-      <p className="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm text-muted-foreground" data-earned-autonomy-empty="">
+      // A PART OF THE ONE "Manager trust" CARD (lane WF): no border of its own. Plain words for what the code does
+      // (lib/documents/autonomy-ratchet.ts: past the approval streak the kernel PROPOSES the grant to the broker, who grants or
+      // declines it) — "proposes the grant on the feed" named the plumbing, not what the person sees.
+      <p className="flex items-start gap-2 text-sm text-muted-foreground" data-earned-autonomy-empty="">
         <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-        <span><span className="font-medium text-foreground">Earned autonomy:</span> nothing granted yet. When the team earns a move (10 straight deal-file approvals, 20 straight marketing approvals — zero declines), it proposes the grant on the feed.</span>
+        <span><span className="font-medium text-foreground">Standing permissions:</span> nothing granted yet. When the AI team earns one (10 deal-file approvals in a row, or 20 marketing approvals in a row, with none declined), it asks you first — you grant or decline it; nothing is granted on its own.</span>
       </p>
     )
   }
 
   return (
-    <Card className="border-l-4 border-l-emerald-500">
-      <CardHeader className="pb-3">
+    // A PART OF THE ONE "Manager trust" CARD (lane WF): the card chrome is the parent's; the heading is a part's (h3).
+    <div data-earned-autonomy="">
+      <div className="pb-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <CardTitle className="text-lg">Earned autonomy</CardTitle>
-            <CardDescription>
-              Standing moves you granted from your own approval history — every act stays on the policy ledger; revoke any time
-            </CardDescription>
+            <h3 className="text-sm font-semibold">Standing permissions you granted</h3>
+            <p className="text-sm text-muted-foreground">
+              Granted from your own approval history — every act they take is recorded, and you can revoke any of them at any time.
+            </p>
           </div>
           <ShieldCheck aria-hidden="true" className="h-5 w-5 shrink-0 text-emerald-600" />
         </div>
-      </CardHeader>
-      <CardContent>
+      </div>
+      <div>
         {grants.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
-            Nothing granted yet. When the team earns a move (10 straight deal-file approvals, 20 straight marketing approvals — zero declines), it proposes the grant on the feed.
+            Nothing granted yet. When the AI team earns one (10 deal-file approvals in a row, or 20 marketing approvals in a row, with none declined), it asks you first.
           </p>
         ) : (
           <ul className="space-y-2">
@@ -114,7 +117,7 @@ export function EarnedAutonomyPanel({ grants: initial }: { grants: EarnedGrant[]
           </ul>
         )}
         {error && <p role="status" className="mt-2 text-sm text-destructive">{error}</p>}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   )
 }

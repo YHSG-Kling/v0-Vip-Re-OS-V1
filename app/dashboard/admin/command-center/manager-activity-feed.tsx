@@ -75,7 +75,8 @@ export function ManagerActivityFeed({ activity, handled = null }: { activity: Ma
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-display text-title font-normal text-vip-ink">What the managers did</h2>
+        {/* h3: a part of "Your AI managers" (command-center-client.tsx, lane WF). */}
+        <h3 className="font-display text-title font-normal text-vip-ink">What the managers did</h3>
         <span className="text-xs text-muted-foreground">
           {`${pluralize(activity.length, "finished piece", "finished pieces")} of work, most recent first`}
           {managerCount > 1 ? ` · ${managerCount} managers` : ""}

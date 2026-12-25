@@ -169,7 +169,8 @@ export function ManagerTalkFeed({ talk: initialTalk }: { talk: ManagerTalkLine[]
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75" />
           <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-green-500" />
         </span>
-        <h2 className="text-lg font-semibold">Managers talking</h2>
+        {/* h3: a part of "Your AI managers" (command-center-client.tsx, lane WF). */}
+        <h3 className="text-lg font-semibold">Managers talking</h3>
         <span className="text-xs text-muted-foreground">
           {talk.length} recent{open > 0 ? ` · ${open} awaiting` : ""}
         </span>
