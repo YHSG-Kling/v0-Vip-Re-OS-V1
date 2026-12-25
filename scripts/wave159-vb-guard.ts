@@ -206,8 +206,9 @@ async function main() {
     !!own?.lines && own.brokerageName === "Harbor Test Realty" && !!line(own, "location", "off-1") && !!line(own, "location", "off-2") && ["ag-1", "ag-2", "ag-3", "ag-4"].every((a) => !!line(own, "agent", a)),
     own?.__threw ?? (build ? (own?.lines ?? []).map((l: any) => `${l.owner}/${l.channel}`) : absent(`buildPresenceBoard ${TC.__err ?? ""}`)))
   const buyLines = ["location:off-1", "location:off-2", "team:team-1", "agent:ag-1", "agent:ag-2", "agent:ag-3", "agent:ag-4"].map((k) => { const [o, i] = k.split(":"); return line(own, o, i) })
+  // PIN MOVED (wave 159 round QZ, lane WL) — same rule; the step owner who IS the viewer (by user id) now reads "You".
   check("T1 NEGATIVE (red before: the owner read \"Request a number; the brokerage admin buys it\" on rows that named the owner) — the finance seat is offered the BUY on every office, team and agent number it runs: \"buy_number\", never \"request_number\", the step says to add a number, and its owner is the buyer",
-    buyLines.length === 7 && buyLines.every((l: any) => !!l && l.actions?.includes("buy_number") && !l.actions?.includes("request_number") && !REQUEST_WORDS.test(l.nextStep ?? "") && /^Add a number on Phone & ISA Voice/.test(l.nextStep ?? "") && l.stepOwner === "Dana Owner (brokerage owner) or an admin"),
+    buyLines.length === 7 && buyLines.every((l: any) => !!l && l.actions?.includes("buy_number") && !l.actions?.includes("request_number") && !REQUEST_WORDS.test(l.nextStep ?? "") && /^Add a number on Phone & ISA Voice/.test(l.nextStep ?? "") && l.stepOwner === "You or an admin"),
     buyLines.map((l: any) => l && `${l.ownerName}: [${l.actions}] ${l.nextStep} — ${l.stepOwner}`))
   check("T1 NEGATIVE — the buy link says WHOSE number it is: Phone & ISA Voice's number search with ?for=<office|team|agent>:<id>",
     line(own, "location", "off-1")?.nextHref === "/dashboard/admin/phone-settings?for=location:off-1#pick-a-number" && line(own, "agent", "ag-2")?.nextHref === "/dashboard/admin/phone-settings?for=agent:ag-2#pick-a-number",
@@ -265,14 +266,19 @@ async function main() {
   // PIN MOVED (wave 159 round QZ, lane WI) — same rule (T10, T11): a shared step said once, each row's own step once. An office's,
   // team's or agent's step is optional (the sender ladder falls back), so it is led "Optional …" instead of "Next step …".
   check("T10 NEGATIVE (red before: every row repeated one sentence) — when every agent row leads with the same step by the same person, it is said ONCE above the list and the rows keep only their buttons",
-    /^Optional for each of these agents: Add a number on Phone & ISA Voice/.test(visible(shared)) && /Dana Owner \(brokerage owner\) or an admin/.test(visible(shared))
+    /^Optional for each of these agents: Add a number on Phone & ISA Voice/.test(visible(shared)) && /You or an admin/.test(visible(shared))
       && count(visible(agentsList), /(?:Next step|Optional):/) === 0 && count(agentsList, />Add a number<\/a>/) === 4,
     { shared: visible(shared), rowSteps: count(visible(agentsList), /(?:Next step|Optional):/), buttons: count(agentsList, />Add a number<\/a>/) })
   check("T10 NO-LOSS CONTROL (holds on both trees) — and nothing is lost: each agent row still holds its telephone line's full next step under its Details",
     ["Ava Agent", "Ben Agent", "Cal Agent", "Lena Lead"].every((who) => visible(sliceAt(ownHtml, "data-presence-row", who)).includes(line(own, "agent", (own?.lines ?? []).find((l: any) => l.ownerName === who)?.ownerId ?? "")?.nextStep ?? "∅")))
-  const leadAgents = closedView(sliceAt(leadHtml, "data-presence-rows", "agent"))
+  // PIN MOVED (wave 159 round QZ, lane WL) — same rule, held on a viewer whose rows still differ: the team lead's own row and
+  // their teammate's now both read "You" (said once, which is the rule above), so the differing pair is an office broker who
+  // requests: a teammate's step is the team lead's, their own office agent's is "You".
+  const headAsks = await quiet(() => boardFor({ ...HEAD, finance: false }))
+  const leadHtmlDiffer = html(headAsks)
+  const leadAgents = closedView(sliceAt(leadHtmlDiffer, "data-presence-rows", "agent"))
   check("T11 POSITIVE CONTROL (holds on both trees) — rows whose steps differ (the team lead's own line and a teammate's) each keep their own ONE next step, and no shared line is drawn",
-    count(visible(leadAgents), /(?:Next step|Optional):/) === 2 && !/data-presence-shared-step="agent"/.test(leadHtml), { steps: count(visible(leadAgents), /(?:Next step|Optional):/) })
+    count(leadAgents, /data-presence-row="/) >= 2 && count(visible(leadAgents), /(?:Next step|Optional):/) === count(leadAgents, /data-presence-row="/) && !/data-presence-shared-step="agent"/.test(leadHtmlDiffer), { steps: count(visible(leadAgents), /(?:Next step|Optional):/) })
   check("T12 NEGATIVE (red before: \"Save cap\" sat beside the label's text, ~80px from the field) — the cap field and its button share ONE row, the label above them and tied to the field",
     /<label[^>]*for="telephone-spend-cap"[^>]*>Monthly telephone spending cap \(\$\)<\/label>\s*<div class="[^"]*\bflex\b[^"]*\bgap-2\b[^"]*"[^>]*>\s*<input[^>]*id="telephone-spend-cap"[^>]*\/?>\s*<button[^>]*type="submit"[^>]*>Save cap<\/button>\s*<\/div>/.test(ownHtml),
     /Monthly telephone spending cap[\s\S]{0,600}/.exec(ownHtml)?.[0])

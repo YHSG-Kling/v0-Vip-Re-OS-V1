@@ -2242,13 +2242,17 @@ export function presenceBuyTarget(board: Pick<PresenceBoard, "lines"> | null, sp
 /** PURE. THE BOARD — every owner the viewer may see, each channel one line (see the section header). */
 export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null): PresenceBoard {
   const lines: PresenceLine[] = []
-  const nm = (userId: string | null | undefined, role: string) => (userId && f.names[userId] ? `${f.names[userId]} (${role})` : role)
+  // THE VIEWER IS "You" (wave 159 round QZ, lane WL): "— Dana Whitfield (brokerage owner) or an admin" ran down every section while
+  // Dana was the one reading it. Decided by user id alone (the session's, against the step owner's on record) — never by a name.
+  // Wording only: actions, buyer and reach are decided below exactly as before. The system plan (no actor) keeps the names.
+  const isViewer = (userId: string | null | undefined) => !!userId && userId === actor?.userId
+  const nm = (userId: string | null | undefined, role: string) => (isViewer(userId) ? "You" : userId && f.names[userId] ? `${f.names[userId]} (${role})` : role)
   const admin = nm(f.brokerage.ownerUserId, "brokerage owner") === "brokerage owner" ? "Brokerage owner or admin" : `${nm(f.brokerage.ownerUserId, "brokerage owner")} or an admin`
   // Wave 159 (lane R4): a step whose role nobody holds still has an owner — the brokerage owner (named when on record), and
   // the line says the role is vacant. A bare role ("— team lead") left the step with no one to do it.
   const ownerOnRecord = nm(f.brokerage.ownerUserId, "brokerage owner")
   const headOr = (userId: string | null | undefined, role: string) =>
-    userId && f.names[userId] ? `${f.names[userId]} (${role})` : `${ownerOnRecord === "brokerage owner" ? "Brokerage owner or admin" : ownerOnRecord}; no ${role} assigned`
+    isViewer(userId) ? "You" : userId && f.names[userId] ? `${f.names[userId]} (${role})` : `${ownerOnRecord === "brokerage owner" ? "Brokerage owner or admin" : ownerOnRecord}; no ${role} assigned`
   const spendNext = presenceNumberSpend(f)
   const openReq = (channel: "telephone" | "domain", owner: PresenceOwnerKind, ownerId: string) =>
     f.requests.find((r) => r.channel === channel && r.owner === owner && r.owner_id === ownerId && r.state !== "cancelled") ?? null
@@ -2333,8 +2337,8 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
     const office = a.locationId ? f.offices.find((x) => x.id === a.locationId) ?? null : null
     const runner = team ? headOr(team.leadUserId, "team lead") : office ? headOr(office.headUserId, "office manager") : admin
     push({ owner: "agent", ownerId: a.id, ownerName: a.name, channel: "website", state: a.publicSlug ? "live" : "not_set_up", address: a.publicSlug ? `/p/${a.publicSlug}` : null, status: a.publicSlug ? "The agent's profile website is live." : "No profile website yet.", nextStep: a.publicSlug ? null : "Create the profile website — one click, no charge.", stepOwner: a.publicSlug ? null : runner, nextHref: null, spend: "Included in your plan.", actions: !a.publicSlug && r.manage ? ["create_website"] : [], requestId: null })
-    telephoneLine("agent", a.id, a.name, f.numbers.filter((n) => n.scope === "agent" && n.agentUserId === a.userId), r.manage, r.own, r.own ? `${a.name} (agent)` : runner)
-    domainLine("agent", a.id, a.name, r.manage, r.own, r.own ? `${a.name} (agent)` : runner)
+    telephoneLine("agent", a.id, a.name, f.numbers.filter((n) => n.scope === "agent" && n.agentUserId === a.userId), r.manage, r.own, r.own ? "You" : runner)
+    domainLine("agent", a.id, a.name, r.manage, r.own, r.own ? "You" : runner)
   }
 
   const counts = { live: 0, pending: 0, held: 0, not_set_up: 0 } as Record<PresenceState, number>

@@ -257,12 +257,14 @@ async function main() {
     const asker = { ...actor, userId: "u-co", userType: "compliance_officer", finance: false }
     const ba = build ? build(facts("u-own"), asker) : null
     const LA = (owner: string, id: string, ch: string) => ba?.lines?.find((l: any) => l.owner === owner && l.ownerId === id && l.channel === ch)
+    // PIN MOVED (wave 159 round QZ, lane WL): the owner viewing their own board reads "You" for their own name (by user id); the
+    // named spelling is held by the LA lines, a viewer who is not the owner.
     check("D1 NEGATIVE (RED AT BASE) — a step whose role is vacant names the owner on record and says the role is vacant (office with no manager, team with no lead, an agent run by that team) — never a bare \"office manager\" / \"team lead\"",
-      L("location", "off-2", "domain")?.stepOwner === "Dana Owner (brokerage owner); no office manager assigned"
+      L("location", "off-2", "domain")?.stepOwner === "You; no office manager assigned"
         && LA("location", "off-2", "telephone")?.stepOwner === "Dana Owner (brokerage owner); no office manager assigned"
-        && L("team", "team-1", "website")?.stepOwner === "Dana Owner (brokerage owner); no team lead assigned"
+        && L("team", "team-1", "website")?.stepOwner === "You; no team lead assigned"
         && LA("agent", "ag-1", "telephone")?.stepOwner === "Dana Owner (brokerage owner); no team lead assigned"
-        && L("agent", "ag-1", "telephone")?.stepOwner === "Dana Owner (brokerage owner) or an admin",
+        && L("agent", "ag-1", "telephone")?.stepOwner === "You or an admin",
       build ? ["off-2", "team-1", "ag-1"].map((id) => (b?.lines ?? []).filter((l: any) => l.ownerId === id).map((l: any) => `${l.channel}: ${l.stepOwner}`)) : absent("buildPresenceBoard"))
     const bare = (b?.lines ?? []).filter((l: any) => typeof l.stepOwner === "string" && /^(office manager|team lead)$/.test(l.stepOwner))
     check("D1 NEGATIVE — across every line of the board, no step owner is a bare role word", !!b && bare.length === 0, bare.map((l: any) => `${l.ownerName}/${l.channel}`))

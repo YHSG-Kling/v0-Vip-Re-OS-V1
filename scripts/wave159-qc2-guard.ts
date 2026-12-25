@@ -325,13 +325,15 @@ async function main() {
   const allPrinted = printed(vOwn)
   check("QZ08 POSITIVE — every step owner is a role with the person's name when one is on record, and no printed word is an id, a key or a snake_case state (0 uuids, 0 snake_case across every printed field)",
     allPrinted.length > 20 && !allPrinted.some((s) => UUID_RE.test(s)) && !allPrinted.some((s) => SNAKE_RE.test(s))
-      && line(vOwn, "location", L1, "domain")?.stepOwner === "Hank Head (office manager)" && line(vOwn, "location", L2, "domain")?.stepOwner === "Olivia Owner (brokerage owner); no office manager assigned"
+      && line(vOwn, "location", L1, "domain")?.stepOwner === "Hank Head (office manager)" && line(vOwn, "location", L2, "domain")?.stepOwner === "You; no office manager assigned"
       // PIN MOVED (wave 159 round QZ, lane VB): the owner is the brokerage's finance seat, so an agent's NUMBER is now theirs to
       // buy ("Olivia Owner (brokerage owner) or an admin" — the board's word for the finance seat) and no longer a request whose
       // step belongs to the office manager or team lead. The same rule — a step owner is the role with the person's name, and a
       // vacant role names the owner on record — is held on the agents' DOMAIN lines, whose step still belongs to those roles.
-      && line(vOwn, "agent", A2, "domain")?.stepOwner === "Olivia Owner (brokerage owner); no office manager assigned" && line(vOwn, "agent", A1, "domain")?.stepOwner === "Lena Lead (team lead)"
-      && line(vOwn, "agent", A2, "telephone")?.stepOwner === "Olivia Owner (brokerage owner) or an admin",
+      // PIN MOVED (wave 159 round QZ, lane WL): the same rule; the viewer here IS the owner (by user id), so the owner's name
+      // reads "You" — in the office, vacant-role and finance-seat spellings below.
+      && line(vOwn, "agent", A2, "domain")?.stepOwner === "You; no office manager assigned" && line(vOwn, "agent", A1, "domain")?.stepOwner === "Lena Lead (team lead)"
+      && line(vOwn, "agent", A2, "telephone")?.stepOwner === "You or an admin",
     { uuid: allPrinted.filter((s) => UUID_RE.test(s)), snake: allPrinted.filter((s) => SNAKE_RE.test(s)), steps: ownLines.filter((l) => l.channel !== "website").map((l) => `${l.ownerName}/${l.channel}: ${l.stepOwner}`) })
   check("QZ08 wiring POSITIVE CONTROL — the id and snake_case finders catch the specimens they were written for and pass plain words",
     UUID_RE.test(`Owner ${U_OWN}`) && SNAKE_RE.test("state: not_set_up") && !UUID_RE.test("(512) 555-0100") && !SNAKE_RE.test("Not set up — Lena Lead (team lead)"))
@@ -480,10 +482,11 @@ async function main() {
   const tReq = requestNumber ? await quiet(() => requestNumber({ owner: "team", ownerId: T1, areaCode: "512" })) : absent("requestPresenceNumberAction")
   const tRow = requests().find((r) => r.owner === "team" && r.owner_id === T1)
   const vReq = await board(U_OWN)
+  // PIN MOVED (wave 159 round QZ, lane WL): the owner reading their own board is "You or an admin".
   check("QZ08 POSITIVE (RED AT BASE) — the team lead asks for the team's number: RECORDED pending (area code 512, billing paid — the plan's included number is in use), evidenced, 0 purchases; the owner's board shows it Pending with the next step on Telephone settings and who does it",
     tReq?.ok === true && tRow?.state === "pending" && tRow?.area_code === "512" && tRow?.billing === "paid" && tRow?.requested_by_user_id === U_LEAD && G.__QC2.twilio.calls.length === 0
       && ledger("presence.telephone.request").filter((r) => r.status === "executed" && r.actor_user_id === U_LEAD).length === 1
-      && line(vReq, "team", T1, "telephone")?.state === "pending" && line(vReq, "team", T1, "telephone")?.nextHref === "/dashboard/admin/phone-settings" && /Olivia Owner \(brokerage owner\) or an admin/.test(line(vReq, "team", T1, "telephone")?.stepOwner ?? ""),
+      && line(vReq, "team", T1, "telephone")?.state === "pending" && line(vReq, "team", T1, "telephone")?.nextHref === "/dashboard/admin/phone-settings" && /^You or an admin$/.test(line(vReq, "team", T1, "telephone")?.stepOwner ?? ""),
     { tReq, tRow, line: line(vReq, "team", T1, "telephone") })
   as(U_LEAD)
   const dup = requestNumber ? await quiet(() => requestNumber({ owner: "team", ownerId: T1 })) : absent("requestPresenceNumberAction")
