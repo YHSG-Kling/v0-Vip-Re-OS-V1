@@ -58,7 +58,7 @@ import {
 } from "lucide-react"
 import { AdminAssignmentPanel } from "@/app/components/leads/AdminAssignmentPanel"
 import { LeadStatusBadge } from "@/app/components/leads/LeadStatusBadge"
-import { readinessLabel, STALE_THRESHOLD_DAYS } from "@/lib/lead-readiness/readiness-labels"
+import { readinessLabel } from "@/lib/lead-readiness/readiness-labels"
 import {
   getLeadsAdmin,
   enrichLead,
@@ -302,6 +302,11 @@ export default function LeadsPage() {
   const [scoreFilter, setScoreFilter] = useState<LeadScore | "all">("all")
   const [intentFilter, setIntentFilter] = useState<LeadIntent | "all">("all")
   const [statusFilter, setStatusFilter] = useState<LeadStatus | "all">("all")
+  /** The Marked stale / Ghost Recovery views (tiles and alert strip). They are NOT `leads.status` values: a status filter of
+   *  "stale" matched no row, so "Review leads" opened an empty desk. Each reads the column its tile counts. */
+  const [pipelineFilter, setPipelineFilter] = useState<"stale" | "ghost" | null>(null)
+  /** Phones: the four filter selects stay behind one "Filters" button so the first lead is not pushed off the screen. */
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [sourceFilter, setSourceFilter] = useState<LeadSource | "all">("all")
   // AI-ISA ownership. The table has rendered an AI-ISA column for admins the
   // whole time with no way to filter on it; the filter itself only became
@@ -474,6 +479,9 @@ export default function LeadsPage() {
       score: scoreFilter !== "all" ? scoreFilter : undefined,
       intent: intentFilter !== "all" ? intentFilter : undefined,
       status: statusFilter !== "all" ? statusFilter : undefined,
+      // The same columns readLeadDeskStats counts (app/leads/lead-desk-view.tsx).
+      leadStage: pipelineFilter === "stale" ? "stale" : undefined,
+      reengagementStatus: pipelineFilter === "ghost" ? "active" : undefined,
       source: sourceFilter !== "all" ? sourceFilter : undefined,
       page,
       limit: 10,
@@ -542,7 +550,7 @@ export default function LeadsPage() {
       setLeadsError(result.error ?? "The lead list could not be loaded.")
     }
     setLoading(false)
-  }, [roleResolved, isAdminOrBroker, search, scoreFilter, intentFilter, statusFilter, sourceFilter, isaFilter, page, sortBy, sortOrder])
+  }, [roleResolved, isAdminOrBroker, search, scoreFilter, intentFilter, statusFilter, pipelineFilter, sourceFilter, isaFilter, page, sortBy, sortOrder])
 
   useEffect(() => {
     fetchLeads()
@@ -886,10 +894,9 @@ export default function LeadsPage() {
         ) : (
           <Sparkles className="h-4 w-4" />
         )}
-        {/* A word beside the icon on the phone card (lane FQ4) and on a wide desktop (wave 159 round QZ, lane FR-C) — three bare
-            icons left a person guessing. Between 768 and 1399 px the table has no room for the words (its cells do not wrap), so
-            the icons stand alone there, each with its aria-label and tooltip, and Convert no longer shares Assign's person-plus. */}
-        <span className="md:hidden min-[1400px]:inline">Enrich</span>
+        {/* A word beside every icon at every width: three bare icons, one of them rejecting a lead, left a person guessing.
+            The table makes room by holding Source under the name, and the actions wrap before they overflow. */}
+        <span>Enrich</span>
       </Button>
       {/* Converted badge */}
       {convertedIds.has(lead.id) && convertSuccessMap[lead.id] ? (
@@ -928,7 +935,7 @@ export default function LeadsPage() {
         >
           {/* A contact card, not a person-plus: under "Assign leads" a person-plus read as "assign" (lane FR-C). */}
           <Contact className="h-4 w-4" />
-          <span className="md:hidden min-[1400px]:inline">Convert</span>
+          <span>Convert</span>
         </Button>
       )}
       <Button
@@ -940,7 +947,7 @@ export default function LeadsPage() {
         title="Reject this lead"
       >
         <X className="h-4 w-4" />
-        <span className="md:hidden min-[1400px]:inline">Reject</span>
+        <span>Reject</span>
       </Button>
     </>
   )
@@ -1021,18 +1028,19 @@ export default function LeadsPage() {
 
   /** True when any list filter is set — the difference between "no leads yet" and "no leads match". */
   const filtersActive =
-    !!search.trim() || scoreFilter !== "all" || intentFilter !== "all" || statusFilter !== "all" || sourceFilter !== "all" || isaFilter !== "all"
+    !!search.trim() || scoreFilter !== "all" || intentFilter !== "all" || statusFilter !== "all" || sourceFilter !== "all" || isaFilter !== "all" || pipelineFilter !== null
   const clearAllFilters = () => {
-    setScoreFilter("all"); setIntentFilter("all"); setStatusFilter("all"); setSourceFilter("all"); setIsaFilter("all"); setSearch("")
+    setScoreFilter("all"); setIntentFilter("all"); setStatusFilter("all"); setSourceFilter("all"); setIsaFilter("all"); setPipelineFilter(null); setSearch("")
   }
   const emptyKind = leadDeskEmptyKind({ total, filtersActive, error: leadsError })
   // WIDTH (wave 159 round QZ, lane FQ4): twelve columns pushed Created and Actions off the right edge at 1440. Email and phone
-  // share one Contact cell, the AI-ISA column folded into the Stage chips (leadStatusChips), and a column with NO value on
+  // share one Contact cell, Source sits under the name (so Enrich / Convert / Reject keep their words at every desktop width),
+  // the AI-ISA column folded into the Stage chips (leadStatusChips), and a column with NO value on
   // any row of this page (AI score, intent, readiness) is not drawn — an empty column of dashes is width, not information.
   const showAiScoreCol = leads.some((l) => formatAiScore(l.ai_score).scored)
   const showIntentCol = leads.some((l) => !!l.intent)
   const showReadinessCol = leads.some((l) => !!readiness[l.id])
-  const leadTableColumns = 7 + (showAiScoreCol ? 1 : 0) + (showIntentCol ? 1 : 0) + (showReadinessCol ? 1 : 0)
+  const leadTableColumns = 6 + (showAiScoreCol ? 1 : 0) + (showIntentCol ? 1 : 0) + (showReadinessCol ? 1 : 0)
 
   // Non-admin agents: show gate screen instead of leads table
   if (roleResolved && !isAdminOrBroker) {
@@ -1143,7 +1151,7 @@ export default function LeadsPage() {
                     size="sm"
                     variant="outline"
                     className="border-amber-300 text-amber-800 hover:bg-amber-100 text-xs h-7"
-                    onClick={() => setStatusFilter("stale" as any)}
+                    onClick={() => { setPipelineFilter("stale"); setPage(1) }}
                   >
                     Review Stale
                   </Button>
@@ -1153,7 +1161,7 @@ export default function LeadsPage() {
                     size="sm"
                     variant="outline"
                     className="border-amber-300 text-amber-800 hover:bg-amber-100 text-xs h-7"
-                    onClick={() => setStatusFilter("ghost_recovery" as any)}
+                    onClick={() => { setPipelineFilter("ghost"); setPage(1) }}
                   >
                     Review Ghost Recovery
                   </Button>
@@ -1219,6 +1227,17 @@ export default function LeadsPage() {
                 </div>
               </div>
 
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11 w-full md:hidden"
+                aria-expanded={filtersOpen}
+                aria-controls="lead-desk-filters"
+                onClick={() => setFiltersOpen((v) => !v)}
+              >
+                {filtersOpen ? "Hide filters" : "Filters"}
+              </Button>
+              <div id="lead-desk-filters" className={cn(filtersOpen ? "grid grid-cols-1 gap-3" : "hidden", "md:contents")}>
               {/* Score Filter */}
               <Select value={scoreFilter.toString()} onValueChange={(v) => setScoreFilter(v as any)}>
                 <SelectTrigger>
@@ -1277,10 +1296,11 @@ export default function LeadsPage() {
                   <SelectItem value="human">Human owned</SelectItem>
                 </SelectContent>
               </Select>
+              </div>
             </div>
 
             {/* Active Filters — a row only when a filter is set (it was an empty 16px band under every unfiltered desk). */}
-            {(scoreFilter !== "all" || intentFilter !== "all" || statusFilter !== "all" || isaFilter !== "all") && (
+            {(scoreFilter !== "all" || intentFilter !== "all" || statusFilter !== "all" || isaFilter !== "all" || pipelineFilter !== null) && (
             <div className="flex items-center gap-2 mt-4 flex-wrap">
               {scoreFilter !== "all" && (
                 <Badge variant="secondary" className="gap-1">
@@ -1294,6 +1314,14 @@ export default function LeadsPage() {
                 <Badge variant="secondary" className="gap-1">
                   Intent: {intentFilter}
                   <button onClick={() => setIntentFilter("all")} className="ml-1 hover:bg-muted rounded-full">
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              )}
+              {pipelineFilter !== null && (
+                <Badge variant="secondary" className="gap-1">
+                  {pipelineFilter === "stale" ? "Marked stale" : "Ghost Recovery"}
+                  <button onClick={() => { setPipelineFilter(null); setPage(1) }} aria-label="Clear this view" className="ml-1 hover:bg-muted rounded-full">
                     <X className="h-3 w-3" />
                   </button>
                 </Badge>
@@ -2010,34 +2038,35 @@ export default function LeadsPage() {
             >
               <span className="text-xs text-purple-700 font-medium">ISA Working</span>
               <span className="text-2xl font-bold text-purple-900">{pipelineStats.isa_working}</span>
-              <span className="text-xs text-purple-600">View ISA</span>
+              <span className="text-xs text-purple-600">{pipelineStats.isa_working > 0 ? "View ISA" : "Nothing in progress"}</span>
             </button>
             {/* Stale */}
             <button
               type="button"
-              onClick={() => setStatusFilter("stale" as any)}
+              onClick={() => { setPipelineFilter("stale"); setPage(1) }}
+              disabled={pipelineStats.stale === 0}
               className="flex flex-col items-start gap-1 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-left hover:bg-red-100 transition-colors"
             >
-              <span className="text-xs text-red-700 font-medium">Stale</span>
+              <span className="text-xs text-red-700 font-medium">Marked stale</span>
               <span className="text-2xl font-bold text-red-900">{pipelineStats.stale}</span>
-              <span className="text-xs text-red-600">Review leads</span>
+              <span className="text-xs text-red-600">{pipelineStats.stale > 0 ? "Review leads" : "Nothing to review"}</span>
             </button>
             {/* Ghost Recovery */}
             <button
               type="button"
-              onClick={() => setStatusFilter("ghost" as any)}
-              className="flex flex-col items-start gap-1 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3 text-left hover:bg-orange-100 transition-colors"
+              onClick={() => { setPipelineFilter("ghost"); setPage(1) }}
+              disabled={pipelineStats.ghost_recovery === 0}
+              className="col-span-2 lg:col-span-1 flex flex-col items-start gap-1 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3 text-left hover:bg-orange-100 transition-colors"
             >
               <span className="text-xs text-orange-700 font-medium">Ghost Recovery</span>
               <span className="text-2xl font-bold text-orange-900">{pipelineStats.ghost_recovery}</span>
-              <span className="text-xs text-orange-700">Review leads</span>
+              <span className="text-xs text-orange-700">{pipelineStats.ghost_recovery > 0 ? "Review leads" : "Nothing to review"}</span>
             </button>
             {/* The tiles OVERLAP and now say so (wave 159 round QZ, lane FQ4): 24 Unassigned and 13 ISA Working read as 37
                 leads when they share most of one pool. Unassigned + Assigned is the whole pool; the other three are views of it. */}
             <p className="col-span-full text-xs text-muted-foreground" data-lead-tiles-overlap>
-              Unassigned and Assigned together are every active lead. ISA Working, Stale and Ghost Recovery are leads from that
-              same pool, so one lead can be on two tiles. Stale counts leads moved to the Stale stage; a Readiness of
-              &ldquo;{readinessLabel("stalled_no_response")}&rdquo; means nothing has been logged on that lead for {STALE_THRESHOLD_DAYS} days.
+              Unassigned and Assigned together are every active lead. The other three tiles count some of those same leads,
+              so one lead can be on two tiles.
             </p>
           </div>
         )}
@@ -2071,7 +2100,8 @@ export default function LeadsPage() {
           )
         })()}
 
-        <Card>
+        {/* No vertical padding: the Card's own py-6 drew a blank strip above the note and the table header. */}
+        <Card className="gap-0 overflow-hidden py-0">
           <CardContent className="p-0">
             {/* Says once where AI Property Match lives (the row control was REMOVED — see renderLeadActions), and only when
                 there are rows it would have been on. The old text still described "the control in each row … disabled". */}
@@ -2107,7 +2137,7 @@ export default function LeadsPage() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="font-medium text-sm truncate">{lead.first_name} {lead.last_name}</p>
-                        <p className="text-xs text-muted-foreground truncate">{lead.email || lead.phone || "No email or phone"}</p>
+                        <p className="text-xs text-muted-foreground break-all">{lead.email || lead.phone || "No email or phone"}</p>
                       </div>
                       <Badge className={cn("capitalize shrink-0 max-w-[55%] h-auto whitespace-normal text-right", getSourceColor(lead.source))}>{lead.source}</Badge>
                     </div>
@@ -2118,14 +2148,15 @@ export default function LeadsPage() {
                         <Badge variant={getScoreBadgeVariant(lead.ai_score)} className={getScoreColor(lead.ai_score)}>
                           AI {formatAiScore(lead.ai_score).text}
                         </Badge>
-                      ) : (
+                      ) : showAiScoreCol ? (
+                        // As the table: "Not scored" only beside scored rows; with no score on the page the note above says why.
                         <span className="text-muted-foreground">{formatAiScore(lead.ai_score).text}</span>
-                      )}
+                      ) : null}
                       {readiness[lead.id] && (
                         <Badge variant="outline">{readinessLabel(readiness[lead.id])}</Badge>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1">{renderLeadActions(lead)}</div>
+                    <div className="flex flex-wrap items-center gap-1" data-lead-actions>{renderLeadActions(lead)}</div>
                   </div>
                 ))
               )}
@@ -2135,22 +2166,22 @@ export default function LeadsPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>
-                      <button
-                        onClick={() => handleSort("source")}
-                        className="flex items-center gap-1 hover:text-foreground"
-                      >
-                        Source
-                        <ArrowUpDown className="h-3 w-3" />
-                      </button>
-                    </TableHead>
-                    <TableHead>
-                      <button
-                        onClick={() => handleSort("first_name")}
-                        className="flex items-center gap-1 hover:text-foreground"
-                      >
-                        Name
-                        <ArrowUpDown className="h-3 w-3" />
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={() => handleSort("first_name")}
+                          className="flex items-center gap-1 hover:text-foreground"
+                        >
+                          Name
+                          <ArrowUpDown className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={() => handleSort("source")}
+                          className="flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                        >
+                          Source
+                          <ArrowUpDown className="h-3 w-3" />
+                        </button>
+                      </div>
                     </TableHead>
                     <TableHead>Contact</TableHead>
                     {showAiScoreCol && (
@@ -2212,11 +2243,9 @@ export default function LeadsPage() {
                     leads.map((lead) => (
                       <Fragment key={lead.id}>
                       <TableRow>
-                        <TableCell>
-                          <Badge className={cn("capitalize", getSourceColor(lead.source))}>{lead.source}</Badge>
-                        </TableCell>
                         <TableCell className="font-medium">
-                          {lead.first_name} {lead.last_name}
+                          <span className="block">{lead.first_name} {lead.last_name}</span>
+                          <Badge className={cn("mt-1 capitalize", getSourceColor(lead.source))}>{lead.source}</Badge>
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">
                           <span className="block max-w-[220px] truncate" title={lead.email || undefined}>{lead.email || "No email"}</span>
@@ -2277,7 +2306,7 @@ export default function LeadsPage() {
                           {new Date(lead.created_at).toLocaleDateString()}
                         </TableCell>
                         <TableCell className="text-right">
-                          <div className="flex items-center justify-end gap-1">
+                          <div className="flex flex-wrap items-center justify-end gap-1">
                             {renderLeadActions(lead)}
                           </div>
                         </TableCell>
