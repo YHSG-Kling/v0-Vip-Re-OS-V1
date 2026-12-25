@@ -1,11 +1,13 @@
 /**
- * scripts/wave159-wk-guard.ts — `npm run test:wave159-wk` (wave 159 round QZ, screen pass 9i, fix lane WK).
+ * scripts/wave159-wk-guard.ts — `npm run test:wave159-wk` (wave 159 round QZ, screen pass 9i, fix lane WK; pass 9k, lane WK2).
  *
  * The Command Center for the owner, the office broker and the team lead, from the reviewer's pass-9 reading
- * (scores-p9/score-W2k.md), plus the shell those screens sit in. Every check is RED at cb87771c9 and green after; every absence
- * check carries a positive control proving its finder still recognises the defect it was written for. Rules, not sentences:
- * each check judges what the markup or the code DOES (a row that is or is not drawn, a class token, a count, a boundary, where a
- * value comes from), never a paragraph's wording.
+ * (scores-p9/score-W2k.md; pass 9k: score-W2o.md), plus the shell those screens sit in. K1–K17 were RED at cb87771c9 and green
+ * after (pass 9i); the NEGATIVES of K18–K24 and of the pins moved in K6, K7 and K9 are RED at 57cf0f1c5 and green after (pass
+ * 9k; K13's moved pin widens a finder to the page's new condition and is green at both). Every absence check carries a positive
+ * control proving its finder still recognises the defect it was written for. Rules, not sentences: each check judges what the
+ * markup or the code DOES (a row that is or is not drawn, a class token, a count, a boundary, where a value comes from), never a
+ * paragraph's wording.
  *
  *   K1  SUBSTANCE — "Why, in the manager's words" is drawn only where a reason was RECORDED (an agent_actions queue's own
  *       rationale, the send gate's, a client message's producer's — actionInput.briefing); a sentence the loader COMPOSED from row
@@ -19,12 +21,14 @@
  *   K5  SUBSTANCE — "Where it is decided" for campaigns names places a person can find (the Approvals page first when something
  *       waits on this seat there; the Marketing Studio and Settings → Campaign Bundles — the only callers of the door's function),
  *       never the names of mechanisms, and claims no signer roster.
- *   K6  TASK — the hero says the one action once: its note names no decider roster ("In the Command Center … decides it").
- *   K7  SUBSTANCE — the team lead's Approvals-page row shows the newsletter's OPENING: bounded on the item (APPROVALS_PAGE_OPENING),
- *       cut at a word in the row, only for an item the Approvals page admits, never a card.
+ *   K6  TASK — the hero says the one action once: one button, no helper line beside it (pass 9k), no decider roster ("In the
+ *       Command Center … decides it"); a note only where it adds which of the item's drafts are this seat's.
+ *   K7  SUBSTANCE — the team lead's Approvals-page item is the SAME decision card (pass 9k; it was a grey row with a bounded opening):
+ *       Deadline, Proposed, Confidence, Owner ("you decide"), the compliance line, the issue and "Read the whole newsletter" — only for
+ *       an item the Approvals page admits, never one of the rail's actions.
  *   K8  CORRECTNESS — "The standard held" only for a quarter in which AI-prepared work was reviewed (an approval or an act under a
  *       grant); the quarter review's lines are body-sized.
- *   K9  RESP — three glance tiles make one row from @lg (the column beside the rail at 1280); four keep @2xl.
+ *   K9  RESP — three glance tiles make one row from @lg (the column beside the rail at 1280); four keep @2xl; two are one row.
  *   K10 IDENTITY — the masthead is a two-column grid from 1280px with the scope stack on the headline's top line, right-aligned;
  *       with a filter the pill names the role only (the scope is stated once in the masthead).
  *   K11 A11Y — 44px, body-sized targets: the command bar's example chips at every width, "Read the whole newsletter", "Offices and
@@ -32,13 +36,26 @@
  *   K12 SUBSTANCE — the policy card's warning edge follows the state: plain when nothing is flagged, amber (and marked as needing a
  *       person) when something is.
  *   K13 TASK — the owner's lower blocks fold under ONE disclosure below 1024px, closed on arrival and naming what it holds; the
- *       hero, the rail and the setup checklist never fold; anything needing a person never folds; other seats are unchanged.
+ *       hero, the rail and the setup checklist never fold; anything needing a person never folds; a panel given no fold is unchanged.
  *   K14 CORRECTNESS — the accuracy glance says its counts cover the whole brokerage (its loader reads the tenant only).
  *   K15 IDENTITY — the shell names the brokerage before the badge route answers, from the page's SESSION-read name.
  *   K16 RESP — the settings strip never draws a label under a scroll arrow: it fades out before each drawn arrow (and, before it
  *       is measured, at the right edge only, as it always did), and its scroll padding keeps a snapped or focused label clear of
  *       the arrow zones.
  *   K17 CHAIN — the guard chain runs this guard exactly once, after test:wave159-vf.
+ *   ── pass 9k (lane WK2, score-W2o.md) ──
+ *   K18 CORRECTNESS — Manager trust is brokerage-wide (its record has no office, team or agent column), so the page's EXISTING rule
+ *       (the kernel's: brokerage-wide aggregates only for a brokerage-wide scope) withholds it from a narrower view, and the "not
+ *       shown in this view" note names it; standing permissions keep their one revoke door.
+ *   K19 IDENTITY — "Yours because …" names the office when the masthead pill does not (with a Viewing filter).
+ *   K20 TASK — one ranked item that is this seat's is not restated: no "Needs you" tile beside the hero, no "Waiting on you: N" /
+ *       "Overdue: N" chips under the rail's own figure; two overdue cards read ONE chip ("2 overdue"); review seats unchanged.
+ *   K21 RESP — the office broker's page takes the owner's "More on this page" fold: the same panel prop, nothing deleted.
+ *   K22 TASK — the team lead reads the Approvals page as one button (the hero's) and one link (the card's): no helper line, no
+ *       subtitle sentence, no empty paragraph.
+ *   K23 SUBSTANCE / AUTHORITY — the team lead's card is READ-ONLY: no decide control, no form, no action, one link in their place;
+ *       the review rail and its empty decision queue are unchanged (in markup and in stripped source).
+ *   K24 RESP — the newsletter preview has the card's spacing and body colour.
  *
  * Harness: scripts/wave159-wh-guard.ts's — modules load from ROOT through react-dom/server; app/actions are stubs, the Supabase
  * clients are inert, fetch is blocked. ROOT = W159WK_ROOT or the cwd (red-at-base runs against an exported copy of the base
@@ -191,6 +208,9 @@ const P = {
   AUTH: "lib/kernel/approval-authority.ts",
   SHELL: "app/components/layout/app-shell.tsx",
   STRIP: "app/components/settings/SettingsSidebar.tsx",
+  PL: "app/components/layout/plain-label.ts",
+  OL: "lib/kernel/outcome-learning.ts",
+  KCC: "lib/kernel/command-center.ts",
 }
 
 async function main() {
@@ -202,8 +222,8 @@ async function main() {
   const render = (el: any): string => { try { return renderToStaticMarkup(el) } catch (e) { return `THREW ${String((e as Error)?.message ?? e).slice(0, 300)}` } }
   console.log(`wave159-wk-guard — tree: ${ROOT}${AT_BASE ? " (BASE)" : ""}`)
 
-  const [CC, EF, BAR, QRC, ACC, PD, QR, EXC, SRC] = await Promise.all([P.CC, P.EF, P.BAR, P.QRC, P.ACC, P.PD, P.QR, P.EXC, P.SRC].map(load))
-  for (const [n, m] of Object.entries({ CC, EF, BAR, QRC, ACC, PD, QR, EXC, SRC })) if (m.__err) console.log(`  (load ${n}: ${m.__err})`)
+  const [CC, EF, BAR, QRC, ACC, PD, QR, EXC, SRC, PL] = await Promise.all([P.CC, P.EF, P.BAR, P.QRC, P.ACC, P.PD, P.QR, P.EXC, P.SRC, P.PL].map(load))
+  for (const [n, m] of Object.entries({ CC, EF, BAR, QRC, ACC, PD, QR, EXC, SRC, PL })) if (m.__err) console.log(`  (load ${n}: ${m.__err})`)
 
   // ── fixtures (the WH shapes) ─────────────────────────────────────────────────────────────────────────────────────────────
   const NOW = new Date("2026-03-04T12:00:00Z")
@@ -353,45 +373,60 @@ async function main() {
   }
 
   // ═══ K6 — the hero says the one action once ════════════════════════════════════════════════════════════════════════════
-  section("K6 · task: the team lead's hero says the one action once — its note names no decider roster")
+  section("K6 · task: the team lead's hero says the one action once — one button, no helper line, no decider roster")
   {
     const Jump = fn(CC, "DecisionsJump")
     const NL = act({ id: "a2", queue: "newsletter", actionType: "approve_newsletter", actionInput: { campaign_name: "First-home path", subject_line: "First-home path" } })
-    const leadView = view({ exceptions: [exception({ evidence: { table: "agent_actions", filter: "x", count: 1, via: "x", ids: ["a2"] }, count: 1, title: "1 overdue approval" })] })
-    const verdict = fn(EF, "nextActionVerdictFor") && railFor ? EF.nextActionVerdictFor({ item: leadView.exceptions[0], rail: railFor({ actions: [NL], userType: "team_lead", isPlatform: false, approvalsPage: ["a2"] }), approvalsPage: ["a2"] }) : null
-    const html = Panel && Jump && Provider ? render(h(Provider, { initial: [], live: false }, h(Panel, { view: leadView, shape: "team", scopeLabel: "Coastline Collective team", now: NOW, verdict, queueWaiting: 0, approvalsPageYours: 1, decisionsJump: h(Jump, { canDecide: false, approvalsPage: 1 }) }))) : ""
-    const hero = visible(elementWith(html, /^<article aria-labelledby="next-best-action"/))
+    const heroFor = (ids: string[]) => {
+      const leadView = view({ exceptions: [exception({ evidence: { table: "agent_actions", filter: "x", count: ids.length, via: "x", ids }, count: ids.length, title: "1 overdue approval" })] })
+      const verdict = fn(EF, "nextActionVerdictFor") && railFor ? EF.nextActionVerdictFor({ item: leadView.exceptions[0], rail: railFor({ actions: [NL], userType: "team_lead", isPlatform: false, approvalsPage: ["a2"] }), approvalsPage: ["a2"] }) : null
+      const html = Panel && Jump && Provider ? render(h(Provider, { initial: [], live: false }, h(Panel, { view: leadView, shape: "team", scopeLabel: "Coastline Collective team", now: NOW, verdict, queueWaiting: 0, approvalsPageYours: 1, decisionsJump: h(Jump, { canDecide: false, approvalsPage: 1 }) }))) : ""
+      return { verdict, html, hero: elementWith(html, /^<article aria-labelledby="next-best-action"/) }
+    }
+    const one = heroFor(["a2"]), part = heroFor(["a2", "a3"])
     const ROSTER = /In the Command Center|\bdecides (?:it|these)\b/
-    check("K6 POSITIVE CONTROL the finder flags the base note (\"… In the Command Center a broker, the brokerage owner or an admin decides it.\")",
-      ROSTER.test("Your part: approve or decline on the Approvals page. In the Command Center a broker, the brokerage owner or an admin decides it."))
-    check("K6 NEGATIVE (red at base) — the hero's door is the Approvals page, its note says the action and the page, and it names no roster (who decides is \"Who may decide\"'s to say)",
-      !!verdict?.door && /data-verdict="decide-elsewhere"/.test(html) && /on the Approvals page\./.test(hero) && !ROSTER.test(hero), hero.slice(0, 400))
+    const SAID = (t: string) => (t.match(/Approvals page/g) ?? []).length
+    check("K6 POSITIVE CONTROL the finders flag the base hero: the roster note (pass 9i) and the page said twice — the button and the helper line beside it (pass 9k)",
+      ROSTER.test("Your part: approve or decline on the Approvals page. In the Command Center a broker, the brokerage owner or an admin decides it.") && SAID("Decide on the Approvals page → Approve or decline on the Approvals page.") === 2)
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — the review, team lead: "Approvals page" said five times; fix: "one button and
+    // one link; delete the helper line"). The pin read the helper line ("… on the Approvals page."); the RULE kept is that the hero
+    // says the one action once and names no roster — now by its button alone.
+    check("K6 NEGATIVE (red at base) — the hero's door is the Approvals page, said ONCE (its button); no helper line beside it, and no roster (who decides is \"Who may decide\"'s to say)",
+      !!one.verdict?.door && /data-verdict="decide-elsewhere"/.test(one.html) && SAID(visible(one.hero)) === 1 && !/data-hero-note=/.test(one.hero) && !ROSTER.test(visible(one.hero)), visible(one.hero).slice(0, 400))
+    check("K6 POSITIVE the note stays where it adds a fact the button does not carry: which of the item's drafts are this seat's (1 of 2)",
+      !!part.verdict?.door && part.verdict.mine === 1 && part.verdict.of === 2 && /the one that is yours/i.test(visible(part.hero)), visible(part.hero).slice(0, 400))
+    check("K6 NEGATIVE (red at base) — that note does not name the page again: \"The one that is yours — the rest go to someone else.\", and the hero says \"Approvals page\" once",
+      /The one that is yours — the rest go to someone else\./.test(visible(part.hero)) && SAID(visible(part.hero)) === 1, visible(part.hero).slice(0, 400))
   }
 
-  // ═══ K7 — the Approvals-page row shows the opening ═════════════════════════════════════════════════════════════════════
-  section("K7 · substance: the team lead's Approvals-page row shows the newsletter's opening — bounded, cut at a word, admitted items only")
+  // ═══ K7 — the Approvals-page item is the decision card, with the issue ══════════════════════════════════════════════════
+  section("K7 · substance: the team lead's Approvals-page item is the same decision card, with the issue — admitted items only")
   {
     const body = "A note from Jordan\nBuying your first home comes down to three steps, and the first is knowing the monthly number you are comfortable with before you look at a single listing or call a lender about a range.\n\nStep 1 — Know your monthly number\nStart with the payment, not the price. A pre-approval turns it into a range a seller will take seriously.\n\nStep 2 — Read the market\nHomes sold in a median of 21 days last month, so the second showing is often too late.\n\nReady?\nReply and I will set up a call."
-    const NL = act({ id: "a2", queue: "newsletter", actionType: "approve_newsletter", actionInput: { campaign_name: "First-home path", subject_line: "Your first home in 2027", body_text: body, body_truncated: false } })
+    const NL = act({ id: "a2", queue: "newsletter", actionType: "approve_newsletter", ageHours: 72, actionInput: { campaign_name: "First-home path", subject_line: "Your first home in 2027", body_text: body, body_truncated: false } })
     const AD = act({ id: "a1", queue: "ad_creative", actionType: "ad_creative", actionInput: { headline: "Your first home, step by step", primary_text: "Join the first-home path.", call_to_action: "LEARN_MORE", destination_url: "https://larkhaven.example/first-home" } })
-    const r = railFor ? railFor({ actions: [NL, AD], userType: "team_lead", isPlatform: false, approvalsPage: ["a2", "a1"] }) : null
-    const items: any[] = r?.authority?.approvalsPage?.items ?? []
-    const bound = Number(EF.APPROVALS_PAGE_OPENING ?? 0)
-    const nl = items.find((i) => /First-home path/.test(String(i.subject))), ad = items.find((i) => i !== nl)
-    check("K7 NEGATIVE (red at base) — the admitted newsletter's item carries its opening: a prefix of the issue, at most APPROVALS_PAGE_OPENING characters; the ad's item carries none; still no card",
-      !!r && r.actions.length === 0 && bound > 0 && typeof nl?.opening === "string" && nl.opening.length > 0 && nl.opening.length <= bound && body.startsWith(nl.opening) && !!ad && !ad.opening,
-      { bound, items: items.map((i) => ({ subject: i.subject, opening: typeof i.opening === "string" ? i.opening.length : i.opening })) })
+    const r = railFor ? railFor({ actions: [AD, NL], userType: "team_lead", isPlatform: false, approvalsPage: ["a2", "a1"] }) : null
+    const cards: any[] = r?.authority?.approvalsPage?.cards ?? []
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — the review, team lead: "the decision item is a flat grey text block … no
+    // deadline, no owner or drafter, no Confidence row and no 'Read the whole newsletter'"; fix: "render the same decision card in
+    // read-only form"). The pin read the grey row's bounded opening (APPROVALS_PAGE_OPENING, now tombstoned); the RULE kept: what
+    // reaches the seat is only for an item the Approvals page admits, and never as one of the rail's actions.
+    check("K7 NEGATIVE (red at base) — each admitted item reaches the rail as a card, oldest first, carrying the issue as stored (the card's preview excerpts it); the manager's session is not sent; still not one of the rail's actions",
+      !!r && r.actions.length === 0 && cards.length === 2 && cards[0].id === "a2" && cards[1].id === "a1" && cards[0].actionInput?.body_text === body && cards.every((c) => c.managedAgentSessionId === null),
+      cards.map((c) => ({ id: c.id, body: typeof c.actionInput?.body_text === "string" ? c.actionInput.body_text.length : null })))
     const notAdmitted = railFor ? railFor({ actions: [NL], userType: "team_lead", isPlatform: false }) : null
-    check("K7 NEGATIVE (red at base) — an item the Approvals page does not admit carries nothing of the draft (no item at all); the positive case above is not vacuous",
-      !!notAdmitted && notAdmitted.actions.length === 0 && !notAdmitted.authority.approvalsPage && typeof nl?.opening === "string", notAdmitted?.authority?.approvalsPage ?? null)
-    const row = elementWith(railHtml("team_lead", [NL], { approvalsPage: ["a2"] }), /data-approvals-page-yours=/)
-    const opening = decode(/<span[^>]*data-approvals-page-opening=""[^>]*>([\s\S]*?)<\/span>/.exec(row)?.[1] ?? "")
-    const kept = opening.replace(/…$/, "")
-    const MID_WORD = kept.length > 0 && body.length > kept.length && /[A-Za-z0-9]/.test(body.charAt(kept.length)) && /[A-Za-z0-9]$/.test(kept)
-    check("K7 POSITIVE CONTROL the opening finder reads a row specimen", /data-approvals-page-opening=""/.test('<span class="mt-1 block" data-approvals-page-opening="">A note from Jordan</span>'))
-    check("K7 NEGATIVE (red at base) — the row shows the opening: whole words from the top of the issue, a few lines, never mid-word; still ONE link, no button",
-      !!opening && body.startsWith(kept) && kept.length <= 241 && kept.length < body.length && !MID_WORD && /^A note from Jordan/.test(kept) && (row.match(/<a\b/g) ?? []).length === 1 && /<a href="\/approvals"/.test(row) && !/<button\b/.test(row),
-      { opening: opening.slice(-80), length: opening.length })
+    check("K7 NEGATIVE (red at base) — an item the Approvals page does not admit carries nothing of the draft (no card at all); the positive case above is not vacuous",
+      !!notAdmitted && notAdmitted.actions.length === 0 && !notAdmitted.authority.approvalsPage && cards.length === 2, notAdmitted?.authority?.approvalsPage ?? null)
+    const html = railHtml("team_lead", [NL], { approvalsPage: ["a2"] })
+    const card = cardsOf(elementWith(html, /data-approvals-page-yours=/))[0] ?? ""
+    const fields = [...card.matchAll(/<dt[^>]*>([\s\S]*?)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)].map((m) => [visible(m[1]), visible(m[2])] as const)
+    const dd = (dt: string) => fields.find(([d]) => d === dt)?.[1] ?? null
+    check("K7 POSITIVE CONTROL the card finder reads the owner's card for the same newsletter (its Deadline, Proposed, Confidence and Owner rows)",
+      ["Deadline", "Proposed", "Confidence", "Owner"].every((k) => (railHtml("broker_owner", [NL]).match(new RegExp(`<dt[^>]*>${k}</dt>`, "g")) ?? []).length === 1))
+    check("K7 NEGATIVE (red at base) — the team lead's card is that card: its title is the campaign's name, Deadline (overdue), Proposed, Confidence (\"No estimate given by the manager\") and Owner (\"… drafted it; you decide\"), the compliance line, the subject, the issue's opening and \"Read the whole newsletter\"",
+      !!card && /First-home path/.test(visible(elementWith(card, /^<h3\b/))) && /overdue/i.test(dd("Deadline") ?? "") && !!dd("Proposed") && dd("Confidence") === "No estimate given by the manager" && /drafted it; you decide$/.test(dd("Owner") ?? "")
+        && /Compliance check: cleared/.test(visible(card)) && /Subject: Your first home in 2027/.test(visible(card)) && /A note from Jordan/.test(visible(card)) && /Read the whole newsletter/.test(visible(card)),
+      { fields, text: visible(card).slice(0, 500) })
   }
 
   // ═══ K8 — the quarter review ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -421,16 +456,21 @@ async function main() {
   }
 
   // ═══ K9 — three tiles, one row ═════════════════════════════════════════════════════════════════════════════════════════
-  section("K9 · resp: three glance tiles make one row from @lg (the column beside the rail at 1280); four keep @2xl")
+  section("K9 · resp: three glance tiles make one row from @lg (the column beside the rail at 1280); four keep @2xl; two are one row")
   {
     const glance = (html: string) => classOf(tagWith(html, /aria-label="At a glance"/))
     const tiles = (html: string) => (elementWith(html, /aria-label="At a glance"/).match(/<li\b/g) ?? []).length
-    const three = panel({}), four = panel({ view: view({ exceptions: [exception({ exposureCents: 1_250_000 })] }) })
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — K20): one ranked item that is the viewer's no longer draws "Needs you" (the
+    // hero says that count), so three and four tiles are read on a view of TWO items; the one-item view is the two-tile strip.
+    const second = exception({ rank: 2, key: "transaction_at_risk:stalled", category: "transaction_at_risk", title: "1 stalled deal", count: 1, evidence: { table: "transactions", filter: "x", count: 1, via: "x", ids: ["t1"] } })
+    const three = panel({ view: view({ exceptions: [exception(), second] }) }), four = panel({ view: view({ exceptions: [exception({ exposureCents: 1_250_000 }), second] }) }), two = panel({})
     const ROW_FROM = (cls: string, n: number) => (cls.match(new RegExp(`(?:^|\\s)@([a-z0-9]+):grid-cols-${n}(?=\\s|$)`)) ?? [])[1] ?? null
     check("K9 POSITIVE CONTROL the finder reads the base three-tile row as starting at @2xl (672px — wider than the column beside the rail)", ROW_FROM("grid grid-cols-2 @2xl:grid-cols-3", 3) === "2xl")
     check("K9 NEGATIVE (red at base) — three tiles: one row from @lg, never two-over-one at the rail's column width; the odd last tile spans its row only at two to a row",
       tiles(three) === 3 && ROW_FROM(glance(three), 3) === "lg" && hasClass(glance(three), "@lg:[&>*:last-child:nth-child(odd)]:col-span-1"), glance(three))
     check("K9 POSITIVE four tiles keep their @2xl row (nothing else moved)", tiles(four) === 4 && ROW_FROM(glance(four), 4) === "2xl" && ROW_FROM(glance(four), 3) === null, glance(four))
+    check("K9 NEGATIVE (red at base) — two tiles (the compacted strip) are one row of two at every width: no three- or four-column class is drawn over them",
+      tiles(two) === 2 && hasClass(glance(two), "grid-cols-2") && ROW_FROM(glance(two), 3) === null && ROW_FROM(glance(two), 4) === null, glance(two))
   }
 
   // ═══ K10 — the masthead ════════════════════════════════════════════════════════════════════════════════════════════════
@@ -508,8 +548,10 @@ async function main() {
     check("K13 POSITIVE every other seat's panel is unchanged: no disclosure, no folded block", !/data-lower-fold=/.test(other) && !(FOLD && other.includes(FOLD)) && !/data-lower="/.test(other))
     const fold = /const foldLower = ([^\n]+)\n([^\n]*)\n([^\n]*)/.exec(page)
     const trust = /\{trustShown && <div className=\{foldLower \? LOWER_FOLD : undefined\}/.test(page)
-    check("K13 NEGATIVE (red at base) — page.tsx folds only the tenant principal's page (tenantPrincipalView, never platform staff), names the agents card, the quarter review, an unflagged policy card, \"who may decide\" and manager trust, and folds the trust card with the same rule",
-      !!fold && /^tenantPrincipalView && !isSuperadmin$/.test(fold[1].trim()) && ["\"your agents\"", "\"the quarter review\"", "\"policy decisions\"", "\"who may decide\"", "\"manager trust\""].every((n) => fold[2].includes(n)) && /!policyFlagged/.test(fold[2]) && /foldLower=\{foldLower\}/.test(page) && trust,
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — K21): the condition also admits the office broker's page. The RULE kept:
+    // the tenant principal's page folds, platform staff's never does, and every block the page folds is named.
+    check("K13 NEGATIVE (red at base) — page.tsx folds the tenant principal's page (tenantPrincipalView, never platform staff), names the agents card, the quarter review, an unflagged policy card, \"who may decide\" and manager trust, and folds the trust card with the same rule",
+      !!fold && /\btenantPrincipalView\b/.test(fold[1]) && /&& !isSuperadmin$/.test(fold[1].trim()) && ["\"your agents\"", "\"the quarter review\"", "\"policy decisions\"", "\"who may decide\"", "\"manager trust\""].every((n) => fold[2].includes(n)) && /!policyFlagged/.test(fold[2]) && /foldLower=\{foldLower\}/.test(page) && trust,
       fold ? fold.slice(1).join(" / ").slice(0, 400) : "no foldLower")
   }
 
@@ -586,6 +628,160 @@ async function main() {
       /scrollBy\(\{/.test(strip) && /overflow-x-auto/.test(strip) && /<Link\b/.test(strip))
   }
 
+  // ═══ K18 — Manager trust follows the page's own scope rule ═════════════════════════════════════════════════════════════
+  section("K18 · correctness: Manager trust covers the whole brokerage — a narrower view withholds it and names it with the other areas")
+  {
+    const ol = code(P.OL), kcc = code(P.KCC)
+    // What the counts are built from: computeManagerTrust's one read selects no office, team or agent column (nothing to cut by).
+    const sel = /export async function computeManagerTrust\([\s\S]*?\.select\("([^"]*)"\)/.exec(ol)?.[1] ?? ""
+    const SCOPABLE = (cols: string) => /\b(?:location_id|office_id|team_id|agent_id|assigned_agent_id|agent_user_id)\b/.test(cols)
+    check("K18 POSITIVE CONTROL the column finder flags a read that could be cut to an office or team, and finds the trust loader's read", SCOPABLE("agent_kind, status, team_id") && !!sel, sel)
+    check("K18 FACT — the trust record cannot be scoped: computeManagerTrust reads agent_client_messages by brokerage_id with no office, team or agent column; and the page's existing rule is the kernel's (brokerage-wide aggregates only for a brokerage-wide scope)",
+      !!sel && !SCOPABLE(sel) && /\.eq\("brokerage_id", brokerageId\)/.test(ol) && /const brokerageWide = !scope \|\| scope\.kind === "brokerage"/.test(kcc), { sel })
+    const wired = /const trustScoped = !!effectiveScope && effectiveScope\.kind !== "brokerage"/.test(page)
+      && /const trust = brokerageId && !isSuperadmin && !trustScoped\s*\?\s*await computeManagerTrust\(/.test(page)
+      && /if \(brokerageId && !isSuperadmin && !trustScoped\) \{\s*try \{\s*const \{ loadAccuracyGateReport/.test(page)
+      && /const trustShown = !trustScoped && /.test(page)
+      && /pageWithheld=\{trustScoped && brokerageId && !isSuperadmin \? \["Manager trust"\] : null\}/.test(page)
+    check("K18 NEGATIVE (red at base) — page.tsx applies that rule to Manager trust: a narrower view does not load the record or the accuracy glance, does not draw the card, and hands the panel its name",
+      wired, { trustScoped: /const trustScoped/.test(page) })
+    const grants = /const grantsDoor = trustScoped && /.test(page) && /\{grantsDoor && earned\?\.ok && earned\.grants && <div[^>]*><section[^>]*data-grants-door="brokerage"[^>]*>[\s\S]{0,400}<EarnedAutonomyPanel grants=\{earned\.grants\} \/>/.test(page)
+    check("K18 NEGATIVE (red at base) — nothing is lost with the card: a narrower view with standing permissions draws them as their own card (data-grants-door, the one revoke door EarnedAutonomyPanel), said to cover the whole brokerage", grants)
+    const withheld = (n: number) => ORDER.map((k, i) => ({ key: k, label: LABEL(k), reader: "", status: i < n ? "withheld" : "published", count: 0, reason: i < n ? "not shown in this view — it covers the whole brokerage" : null }))
+    const office = (over: Record<string, unknown>) => panel({ shape: "office_broker", scopeLabel: "Harbor Office", view: view({ scope: "location", categories: withheld(3) }), ...over })
+    const noteOf = (html: string) => elementWith(html, /aria-label="Areas not checked"/)
+    const scoped = noteOf(office({ pageWithheld: ["Manager trust"] })), plain = noteOf(office({}))
+    check("K18 POSITIVE CONTROL without the page's name the note counts the ranked areas alone (3)", /data-areas-withheld="3"/.test(plain) && !/Manager trust/.test(visible(plain)), visible(plain).slice(0, 200))
+    check("K18 NEGATIVE (red at base) — the office view's note counts Manager trust with the areas it does not show (4), names it among them and marks it as the page's",
+      /data-areas-withheld="4"/.test(scoped) && /4 areas are not shown in this view — each covers the whole brokerage, not one office/.test(visible(scoped)) && /Manager trust/.test(visible(scoped)) && /data-area-withheld="page"/.test(scoped), visible(scoped).slice(0, 300))
+    const unchecked = noteOf(panel({ shape: "team", scopeLabel: "Coastline Collective team", view: view({ scope: "team", exceptions: [], categories: ORDER.map((k) => ({ key: k, label: LABEL(k), reader: "", status: "withheld", count: 0, reason: "x" })) }), pageWithheld: ["Manager trust"] }))
+    check("K18 NEGATIVE (red at base) — when nothing in the view could be checked (the hero names the ranked areas) the note still names the page's own: \"Manager trust is not shown in this view — it covers the whole brokerage, not one team.\"",
+      /Manager trust is not shown in this view — it covers the whole brokerage, not one team\./.test(visible(unchecked)), visible(unchecked).slice(0, 200))
+  }
+
+  // ═══ K19 — the reason names the office ═════════════════════════════════════════════════════════════════════════════════
+  section("K19 · identity: \"Yours because …\" names the office when the masthead pill does not")
+  {
+    const basisOnce = fn(PL, "basisOnce")
+    const words = ["office leadership of Harbor Office", "managing broker of Harbor Office"]
+    const its = basisOnce ? basisOnce(words, ["Harbor Office"], "office") : [], named = basisOnce ? basisOnce(words, [], "office") : []
+    check("K19 POSITIVE CONTROL with the name given as the label's, the reason says \"its\" (the reviewed sentence: \"you are its managing broker\")", its.join("; ") === "you are its managing broker", its)
+    check("K19 POSITIVE with no label name, the same reason names the office (\"you are managing broker of Harbor Office\")", named.join("; ") === "you are managing broker of Harbor Office", named)
+    // The page hands the label's names to the reason ONLY when the pill states the scope: with a Viewing filter the pill names the
+    // role only (K10), so labelNames is empty exactly when scopeFilter is drawn — the same condition, `scopeLabel && canSwitch`.
+    const wired = /const pillNamesScope = !\(scopeLabel && canSwitch\)/.test(page) && /const labelNames = \(!pillNamesScope \? \[\] : /.test(page)
+      && /scopeFilter=\{scopeLabel && canSwitch \? <ScopeSwitcher\b/.test(page) && /basisOnce\(plainScopeBasis\(baseScope\?\.basis, scopeNames\), labelNames,/.test(page)
+    check("K19 NEGATIVE (red at base) — page.tsx gives the reason the label's names only when the pill states the scope (no Viewing filter); with the filter the reason names the office itself",
+      wired, /const labelNames = [^\n]*/.exec(page)?.[0] ?? "no labelNames")
+  }
+
+  // ═══ K20 — the count said once ═════════════════════════════════════════════════════════════════════════════════════════
+  section("K20 · task: one item is not restated by the strip and the rail's chips")
+  {
+    const strip = (html: string) => visible(elementWith(html, /aria-label="At a glance"/))
+    const one = panel({}), others = panel({ notYours: ["human_intervention:sla_breached"] })
+    const second = exception({ rank: 2, key: "transaction_at_risk:stalled", category: "transaction_at_risk", title: "1 stalled deal", count: 1, evidence: { table: "transactions", filter: "x", count: 1, via: "x", ids: ["t1"] } })
+    const two = panel({ view: view({ exceptions: [exception(), second] }) })
+    check("K20 POSITIVE CONTROL the strip finder reads \"Needs you\" where it adds a fact: two items (Needs you 3), and one waiting on someone else (Needs you 0)",
+      /Needs you 3\b/.test(strip(two)) && /Needs you 0\b/.test(strip(others)), { two: strip(two).slice(0, 120), others: strip(others).slice(0, 120) })
+    check("K20 NEGATIVE (red at base) — one ranked item that is this seat's: the hero states its count and the strip does not repeat it (no \"Needs you\" tile; Oldest waiting and Handled automatically stay)",
+      /2 overdue approvals/.test(visible(elementWith(one, /^<article aria-labelledby="next-best-action"/))) && !/Needs you/.test(strip(one)) && /Oldest waiting/.test(strip(one)) && /Handled automatically 7/.test(strip(one)), strip(one))
+    const chips = (html: string) => [...((/<ul[^>]*aria-label="Decision status"[^>]*>([\s\S]*?)<\/ul>/.exec(html) ?? ["", ""])[1]).matchAll(/<li[^>]*>[\s\S]*?<\/li>/g)].map((m) => ({ cls: classOf(m[0]), text: visible(m[0]) }))
+    const RESTATES = (c: Array<{ text: string }>) => c.some((x) => /^Waiting on you: /.test(x.text) || /^Overdue: /.test(x.text))
+    check("K20 POSITIVE CONTROL the chip finder flags the base pair under \"Decisions for you 1\" (\"Waiting on you: 1\", \"Overdue: 1\")",
+      RESTATES(chips('<ul aria-label="Decision status"><li class="rounded-full">Waiting on you: 1</li><li class="rounded-full bg-destructive">Overdue: 1</li></ul>')))
+    const a = act({ id: "k20-a", actionInput: { content: "Open house Sunday." } }), b = act({ id: "k20-b", actionInput: { content: "Open house Saturday." } })
+    const single = chips(railHtml("broker_owner", [a])), pair = chips(railHtml("broker_owner", [a, b])), lead = chips(railHtml("team_lead", [a]))
+    check("K20 NEGATIVE (red at base) — a deciding seat with one overdue card draws no chip (the figure and the card's own status say it); with two overdue cards ONE red chip says how many are late (\"2 overdue\")",
+      single.length === 0 && pair.length === 1 && pair[0].text === "2 overdue" && hasClass(pair[0].cls, "bg-destructive") && !RESTATES(pair), { single, pair })
+    check("K20 POSITIVE a review seat's chips are unchanged (\"Waiting on you: 0\", \"Waiting on someone else: 1 · 1 overdue\", neutral)",
+      lead.length === 2 && lead[0].text === "Waiting on you: 0" && lead[1].text === "Waiting on someone else: 1 · 1 overdue" && !lead.some((c) => hasClass(c.cls, "bg-destructive")), lead)
+  }
+
+  // ═══ K21 — the office's lower fold ═════════════════════════════════════════════════════════════════════════════════════
+  section("K21 · resp: the office broker's page takes the owner's \"More on this page\" fold — the same component, nothing deleted")
+  {
+    const cond = /const foldLower = ([^\n]+)\n/.exec(page)?.[1] ?? ""
+    const ADMITS_OFFICE = (c: string) => /\(tenantPrincipalView \|\| roleShape === "office_broker"\) && !isSuperadmin/.test(c)
+    check("K21 POSITIVE CONTROL the finder rejects the base condition (the tenant principal alone) and the finder reads the page's condition", !ADMITS_OFFICE("tenantPrincipalView && !isSuperadmin") && !!cond, cond)
+    check("K21 NEGATIVE (red at base) — page.tsx folds the office broker's page by the same rule (roleShape \"office_broker\"), never platform staff's, and hands the SAME panel prop (one component, no second fold)",
+      ADMITS_OFFICE(cond) && (page.match(/foldLower=\{foldLower\}/g) ?? []).length === 1 && (page.match(/data-lower-fold=/g) ?? []).length === 0, cond)
+    const props = { rail: h("div", null, "RAIL"), workspaces: { tiles: [{ key: "deals", label: "Deals", href: "/dashboard/transactions", destination: "the deals board", blurb: "Every deal in flight.", signal: null }], absent: [], platform: false }, after: h("p", null, "AGENTS"), trailing: h("p", null, "WHO-MAY-DECIDE") }
+    const office = panel({ ...props, shape: "office_broker", scopeLabel: "Harbor Office", foldLower: { also: ["your agents", "who may decide"] } })
+    const details = tagWith(office, /data-lower-fold=""/)
+    // A POSITIVE, green at base too: the panel already drew the fold for any shape it is handed to — the defect was the page's
+    // condition (the NEGATIVE above), not the component.
+    check("K21 POSITIVE rendered as the office broker's: one closed disclosure below 1024px naming what it holds; the hero and the rail stay out of it, and every folded block is still in the page",
+      tagsWith(office, /data-lower-fold=""/).length === 1 && /^<details\b/.test(details) && hasClass(classOf(details), "lg:hidden") && /your workspaces/.test(visible(elementWith(office, /data-lower-fold-holds=/)))
+        && /AGENTS/.test(visible(office)) && /WHO-MAY-DECIDE/.test(visible(office)) && !hasClass(classOf(tagWith(office, /data-decision-rail=""/)), String(EF.LOWER_FOLD ?? "§")),
+      visible(elementWith(office, /data-lower-fold-holds=/)))
+  }
+
+  // ═══ K22 — one button and one link ═════════════════════════════════════════════════════════════════════════════════════
+  section("K22 · task: the team lead reads the Approvals page once as a button and once as a link — no helper line, no subtitle sentence")
+  {
+    const NL = act({ id: "a2", queue: "newsletter", actionType: "approve_newsletter", actionInput: { campaign_name: "First-home path", subject_line: "First-home path", body_text: "A note from Jordan." } })
+    const OTHER = act({ id: "a9", queue: "social" })
+    const alone = railFor ? railFor({ actions: [NL], userType: "team_lead", isPlatform: false, approvalsPage: ["a2"] }) : null
+    const withRest = railFor ? railFor({ actions: [NL, OTHER], userType: "team_lead", isPlatform: false, approvalsPage: ["a2"] }) : null
+    const delegated = railFor ? railFor({ actions: [NL, act({ id: "cm1", queue: "client_message", actionType: "client_message" })], userType: "team_lead", isPlatform: false, approvalsPage: ["a2"], delegated: { actionIds: ["cm1"], cards: {} } }) : null
+    check("K22 POSITIVE CONTROL the finder flags the base subtitle (\"1 newsletter is yours to decide on the Approvals page.\")", /Approvals page/.test("1 newsletter is yours to decide on the Approvals page."))
+    check("K22 NEGATIVE (red at base) — the rail's line no longer names the Approvals page (empty when nothing else waits; otherwise only what waits on someone else), in review and in delegated mode",
+      !!alone && alone.authority.line === "" && !!withRest && withRest.authority.line === "1 other item waits on someone else." && !!delegated && delegated.authority.mode === "decide" && !/Approvals page/.test(delegated.authority.line),
+      { alone: alone?.authority?.line, withRest: withRest?.authority?.line, delegated: delegated?.authority?.line })
+    const html = railHtml("team_lead", [NL], { approvalsPage: ["a2"] })
+    const header = elementWith(html, /^<header\b/)
+    check("K22 NEGATIVE (red at base) — an empty line draws no paragraph; across the rail the Approvals page is ONE link (the card's) and no button",
+      !/<p class="mt-2 text-sm leading-relaxed text-muted-foreground"><\/p>/.test(header) && !/Approvals page/.test(visible(header)) && (html.match(/<a\b[^>]*href="\/approvals"/g) ?? []).length === 1 && !/<button\b[^>]*>[^<]*Approvals page/.test(html), visible(header))
+  }
+
+  // ═══ K23 — the read-only card carries no decide control ════════════════════════════════════════════════════════════════
+  section("K23 · substance and authority: the team lead's card is the same card, READ-ONLY — no decide control, no form, no action")
+  {
+    const NL = act({ id: "a2", queue: "newsletter", actionType: "approve_newsletter", actionInput: { campaign_name: "First-home path", subject_line: "Your first home in 2027", body_text: "A note from Jordan\nBuying your first home comes down to three steps, and the first is knowing the monthly number you are comfortable with before you look at a single listing.\n\nStep 1 — Know your monthly number\nStart with the payment, not the price.\n\nStep 2 — Read the market\nHomes sold in a median of 21 days.\n\nStep 3 — Make the call\nA pre-approval turns it into a range.\n\nReady?\nReply and I will set up a call.", body_truncated: false } })
+    const CM = act({ id: "cm1", queue: "client_message", actionType: "client_message", managerKey: "deal_coordinator", managerLabel: "Deal Coordinator", managedAgentSessionId: "sess-1", actionInput: { audience: "seller", channel: "email", subject: "Update", body: "Hello." } })
+    const DECIDE = /^(?:Approve|Approve & send|Approve and send|Send|Release|Reject|Decline|Edit|Done|Dismiss|Resolve|Re-draft|Skip|Cancel|Blocked|Recording)\b/
+    const buttons = (html: string) => [...html.matchAll(/(<button\b[^>]*>)([\s\S]*?)<\/button>/g)].map((m) => ({ tag: m[1], text: visible(m[2]) }))
+    const owner = cardsOf(railHtml("broker_owner", [NL]))[0] ?? ""
+    check("K23 POSITIVE CONTROL the finder sees the decide controls on the owner's card for the same newsletter (Approve and Reject buttons)",
+      buttons(owner).some((b) => /^Approve\b/.test(b.text)) && buttons(owner).some((b) => /^Reject\b/.test(b.text)), buttons(owner).map((b) => b.text))
+    const lead = railHtml("team_lead", [NL, CM], { approvalsPage: ["a2"] })
+    const block = elementWith(lead, /data-approvals-page-yours=/)
+    const card = cardsOf(block)[0] ?? ""
+    const bs = buttons(card)
+    check("K23 NEGATIVE (red at base) — the team lead's card: no decide control (its only button opens the issue's text — aria-controls), no <form>, no action / formaction, and exactly ONE link, to the Approvals page, in place of Approve / Reject",
+      !!card && bs.length >= 1 && bs.every((b) => /aria-controls=/.test(b.tag) && !DECIDE.test(b.text)) && !/<form\b/.test(card) && !/\s(?:form)?action=/.test(card)
+        && (card.match(/<a\b/g) ?? []).length === 1 && /<a href="\/approvals"[^>]*data-decision-door=""[^>]*>Open the Approvals page/.test(card) && !/Review only/.test(visible(card)),
+      { buttons: bs.map((b) => b.text), links: (card.match(/<a\b[^>]*>/g) ?? []) })
+    check("K23 NEGATIVE (red at base) — the card is not the rail's: the team lead's decision queue holds nothing (no live queue), and the client message waiting on someone else sends no card and no working notes",
+      cardsOf(lead).length === 1 && !/Deal Coordinator/.test(visible(block)) && !/sess-1/.test(lead), { cards: cardsOf(lead).length })
+    // Stripped source: the door branch of DecisionCard's footer has no Button, no handler and no call to the decision door, and the
+    // block hands DecisionCard canDecide={false} — so `run` (approveAgentAction / rejectAgentAction) is unreachable from it.
+    const cc = code(P.CC)
+    const doorBranch = /\) : door \? \(([\s\S]*?)\) : \(/.exec(cc)?.[1] ?? ""
+    check("K23 NEGATIVE (red at base) — in code: DecisionCard's controls stay behind canDecide; the door branch draws a plain link (no <Button>, no onClick, no run, no form); the block passes canDecide={false}",
+      !!doorBranch && /<a href=\{door\.href\}/.test(doorBranch) && !/<Button\b|onClick|run\(|<form\b|action=/.test(doorBranch) && /<div className="mt-4 border-t border-border pt-3">\s*\{canDecide \? \(/.test(cc)
+        && /<DecisionCard action=\{a\} canDecide=\{false\} door=\{APPROVALS_PAGE_LINK\} onResolved=\{NO_DECISION\} \/>/.test(cc), doorBranch.slice(0, 300))
+    const roles = ["team_lead", "compliance_officer", "broker_admin", "agent"].map((u) => ({ u, r: railFor ? railFor({ actions: [NL], userType: u, isPlatform: false, approvalsPage: ["a2"] }) : null }))
+    check("K23 POSITIVE the seat's authority is unchanged: every review seat admitted on the Approvals page still gets a review rail (canDecide false, no actions) — only the card's presentation moved",
+      roles.every(({ r }) => !!r && r.authority.mode === "review" && r.authority.canDecide === false && r.actions.length === 0), roles.map(({ u, r }) => [u, r?.authority?.mode, r?.actions?.length]))
+  }
+
+  // ═══ K24 — the preview reads like the card ═════════════════════════════════════════════════════════════════════════════
+  section("K24 · resp: the newsletter preview has the card's spacing and body colour")
+  {
+    const long = "A note from Jordan\nBuying your first home comes down to three steps.\n\nStep 1 — Know your monthly number\nStart with the monthly payment you are comfortable with, not the price.\n\nA pre-approval turns it into a range.\n\nStep 3 — Read the market\nHomes sold in a median of 21 days last month.\n\nReady?\nReply and I will set up a call to walk through the numbers together, at a time that suits you this week or next."
+    const card = railHtml("broker_owner", [act({ id: "a2", queue: "newsletter", actionType: "approve_newsletter", actionInput: { subject_line: "Your first home in 2027", body_text: long, body_truncated: false, send_date: "2026-03-06T15:00:00Z" } })])
+    const box = elementWith(card, /data-newsletter-body=/)
+    const boxCls = classOf(tagWith(card, /data-newsletter-body=/)), bodyCls = classOf(tagWith(box, /data-newsletter-excerpt=|id="[^"]*-newsletter"/)), subjCls = classOf(tagWith(box, /data-newsletter-subject=/))
+    const TIGHT = (box: string, body: string) => hasClass(box, "space-y-1") || hasClass(box, "bg-muted/30") || !hasClass(body, "leading-relaxed") || !hasClass(body, "text-foreground")
+    check("K24 POSITIVE CONTROL the finder flags the base preview (\"rounded-md border bg-muted/30 p-3 space-y-1\", body without a reading line height)", TIGHT("mt-3 rounded-md border bg-muted/30 p-3 space-y-1", "whitespace-pre-wrap text-sm text-foreground"))
+    check("K24 NEGATIVE (red at base) — the preview is the card's message box (rounded-xl, border-border, the page background, space-y-2), the subject and body in the body colour, the body at a reading line height, and nothing under the caption size",
+      !!box && !TIGHT(boxCls, bodyCls) && hasClass(boxCls, "space-y-2") && hasClass(boxCls, "rounded-xl") && hasClass(boxCls, "border-border") && hasClass(boxCls, "bg-background") && hasClass(subjCls, "text-foreground")
+        && !tagsWith(box, /class="/).some((t) => /(^|\s)text-\[(?:[0-9]|1[01])px\](\s|$)/.test(classOf(t))) && /Scheduled to send/.test(visible(box)),
+      { boxCls, bodyCls, subjCls })
+  }
+
   // ═══ K17 — the chain ═══════════════════════════════════════════════════════════════════════════════════════════════════
   section("K17 · chain: the guard chain runs this guard exactly once, after test:wave159-vf")
   {
@@ -599,7 +795,7 @@ async function main() {
 
   console.log(`\n${failed === 0 ? "WAVE159_WK_PASS" : "WAVE159_WK_FAIL"} — ${passed} passed, ${failed} failed${AT_BASE ? " (BASE tree)" : ""}`)
   if (fails.length) console.log(`failed: ${fails.join(" | ")}`)
-  console.log("BLIND SPOTS: no browser — the fold, the caret's order, the grid at 1280 and the strip's fade are judged on the markup and class tokens they rest on, not on pixels (Tailwind's compiled CSS is not read); page.tsx, app-shell.tsx and SettingsSidebar.tsx are read from stripped source, not rendered; the shell's fallback is not run in a DOM; the quarter review is judged on the composer's lines and the card's markup; the Approvals page itself is not loaded.")
+  console.log("BLIND SPOTS: no browser — the fold, the caret's order, the grid at 1280 and the strip's fade are judged on the markup and class tokens they rest on, not on pixels (Tailwind's compiled CSS is not read); page.tsx, app-shell.tsx and SettingsSidebar.tsx are read from stripped source, not rendered; the shell's fallback is not run in a DOM; the quarter review is judged on the composer's lines and the card's markup; the Approvals page itself is not loaded. Pass 9k: Manager trust's scoping is judged on page.tsx's stripped wiring and the loader's select list (the record is not run against a database); the office's reason is judged on basisOnce and the page's wiring, not on a rendered page; the read-only card is rendered for a team lead, a compliance officer, a broker admin and an agent seat only through decisionRailFor's review mode; the preview's spacing is judged on class tokens.")
   process.exit(failed === 0 ? 0 : 1)
 }
 

@@ -422,14 +422,24 @@ async function main() {
     const advisory = row(nl({ compliance: { status: "advisory", manager: "compliance_officer", findings: ["\"exclusive\" may read as steering"] } }))
     const unchecked = row(nl({ compliance: undefined }))
     const same = row(nl({ actionInput: { campaign_name: "First-home path", subject_line: "First-home path" } }))
-    check("H9 POSITIVE CONTROL the base row names the item and its age only (the finder reads the item line)",
-      /Newsletter[\s\S]*First-home path — January[\s\S]*proposed 30 hours ago/.test(visible(advisory)), visible(advisory))
-    check("H9 NEGATIVE (red at base) — the row adds the subject line subscribers see and the compliance check's verdict, in words",
-      /Subject line: Your first home in 2027/.test(visible(advisory)) && /Compliance check: advisory — 1 finding/.test(visible(advisory)), visible(advisory))
-    check("H9 NEGATIVE (red at base) — no verdict recorded reads \"not run\", never \"cleared\" (fail closed); a subject line that IS the name is not repeated",
-      /Compliance check: not run/.test(visible(unchecked)) && !/cleared/.test(visible(unchecked)) && !/Subject line:/.test(visible(same)) && /Compliance check: cleared/.test(visible(same)), [visible(unchecked), visible(same)])
-    check("H9 POSITIVE the row is still ONE link to the Approvals page — no button, no heading, no body (lane WC)",
-      (advisory.match(/<a\b/g) ?? []).length === 1 && /<a href="\/approvals"/.test(advisory) && !/<button\b|<h3\b/.test(advisory))
+    check("H9 POSITIVE CONTROL the finder reads the item: its campaign name in the block",
+      /First-home path — January/.test(visible(advisory)), visible(advisory))
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K7 / K23; the review, team lead: "the decision item is a flat
+    // grey text block"; fix: "render the same decision card in read-only form"). The pins read the grey row's words ("Subject line:",
+    // "Compliance check: advisory — 1 finding", "not run"); the RULE held — the item says the subject line subscribers see and the
+    // compliance check's verdict, in words, and no verdict recorded reads "not run", never "cleared" — is read on the card: its
+    // preview's "Subject:", its compliance line with the findings listed, and "not run" (merged onto the card from the row).
+    check("H9 NEGATIVE (red at base) — the item says the subject line subscribers see and the compliance check's verdict, in words, with its finding",
+      /Subject: Your first home in 2027/.test(visible(advisory)) && /Compliance check: advisory/.test(visible(advisory)) && /"exclusive" may read as steering/.test(visible(advisory)), visible(advisory).slice(0, 500))
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2): "a subject line that IS the name is not repeated" was the grey row's own
+    // economy; the card shows the Approvals page's two fields as every seat's card does — the title (the campaign) and "Subject:".
+    check("H9 NEGATIVE (red at base) — no verdict recorded reads \"not run\", never \"cleared\" (fail closed); a recorded clear verdict reads cleared",
+      /Compliance check: not run/.test(visible(unchecked)) && !/cleared/.test(visible(unchecked)) && /Compliance check: cleared/.test(visible(same)), [visible(unchecked).slice(0, 300), visible(same).slice(0, 300)])
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K23): the block holds the read-only card (its title is a
+    // heading; the issue's text is behind "Read the whole newsletter" when long). The rule held: ONE link to the Approvals page, and
+    // no button that decides.
+    check("H9 POSITIVE the block is still ONE link to the Approvals page — no button that decides, no heading of the block's own (lane WC)",
+      (advisory.match(/<a\b/g) ?? []).length === 1 && /<a href="\/approvals"/.test(advisory) && ![...advisory.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].some((m) => /^(?:Approve|Reject|Edit|Send|Release)\b/.test(visible(m[1]))) && !/<h3\b/.test(advisory.replace(/<article\b[\s\S]*?<\/article>/g, "")))
   }
 
   // ═══ H10 — the newsletter excerpt ══════════════════════════════════════════════════════════════════════════════════════

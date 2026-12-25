@@ -244,7 +244,11 @@ async function main() {
   section("U4 · substance: money at risk is a figure or it is not a tile; its sentence stays, once, as a footnote")
   {
     const tiles = (html: string) => (/<ul[^>]*aria-label="At a glance"[^>]*>([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? "").split("<li").length - 1
-    const none = panel({}), withMoney = panel({ view: view({ exceptions: [exception({ exposureCents: 1_250_000 })] }) }), unranked = panel({ view: null })
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K20; the review, office broker: one item restated as the hero
+    // and "Needs you 1"): one ranked item that is the viewer's draws no "Needs you" tile beside the hero, so the tile counts below are
+    // read on a view of TWO items (the rule held: a dollar figure is a tile or it is not, and the sentence says it once).
+    const second = exception({ rank: 2, key: "transaction_at_risk:stalled", category: "transaction_at_risk", title: "1 stalled deal", count: 1, evidence: { table: "transactions", filter: "x", count: 1, via: "x", ids: ["t1"] } })
+    const none = panel({ view: view({ exceptions: [exception(), second] }) }), withMoney = panel({ view: view({ exceptions: [exception({ exposureCents: 1_250_000 }), second] }) }), unranked = panel({ view: null })
     const vn = visible(none), vm = visible(withMoney), vu = visible(unranked)
     check("U4 POSITIVE CONTROL the finder recognises the old filler in a specimen (\"Money at risk Not measured\")", /Money at risk Not measured/.test("Money at risk Not measured No item here carries a dollar figure"))
     // PIN MOVED (wave 159 round QZ pass 8, lane VE — test:wave159-ve VE2): the footnote names the list it read ("no item that needs
@@ -313,9 +317,13 @@ async function main() {
   section("U8 · task: a review seat's lateness rides, neutral, on \"Waiting on someone else\"; a deciding seat keeps its red chip")
   {
     const chips = (html: string) => [...((/<ul[^>]*aria-label="Decision status"[^>]*>([\s\S]*?)<\/ul>/.exec(html) ?? ["", ""])[1]).matchAll(/<li[^>]*>[\s\S]*?<\/li>/g)].map((m) => ({ cls: classOf(m[0]), text: visible(m[0]) }))
-    const lead = chips(railHtml("team_lead", [AD])), owner = chips(railHtml("broker_owner", [AD]))
-    check("U8 POSITIVE CONTROL the deciding seat (the owner) keeps \"Overdue: 1\" on the red chip — the finder sees the chip it judges",
-      owner.some((c) => c.text === "Overdue: 1" && hasClass(c.cls, "bg-destructive")), owner)
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K20; the review, office broker: "Waiting on you: 1" and
+    // "Overdue: 1" under "Decisions for you 1"; owner: "merge the two chips into one ('2 overdue')"). A deciding seat with ONE card
+    // draws no chip (its figure and the card's status say it); its red chip is read over two overdue cards, as "2 overdue".
+    const AD2 = { ...AD, id: "a1b" }
+    const lead = chips(railHtml("team_lead", [AD])), owner = chips(railHtml("broker_owner", [AD, AD2]))
+    check("U8 POSITIVE CONTROL the deciding seat (the owner, two overdue cards) keeps its red chip (\"2 overdue\") — the finder sees the chip it judges",
+      owner.some((c) => c.text === "2 overdue" && hasClass(c.cls, "bg-destructive")), owner)
     check("U8 NEGATIVE (red at base) — the team lead reads \"Waiting on you: 0\" and \"Waiting on someone else: 1 · 1 overdue\", both neutral; no separate \"Overdue: 1\" chip and nothing red",
       lead.length === 2 && lead[0].text === "Waiting on you: 0" && lead[1].text === "Waiting on someone else: 1 · 1 overdue" && !lead.some((c) => /^Overdue:/.test(c.text) || hasClass(c.cls, "bg-destructive")), lead)
   }

@@ -257,7 +257,13 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     scopeOptions[0] = { ...scopeOptions[0], label: `All of ${nameScope(baseScope, describeScope(baseScope).toLowerCase())}` }
   }
   // The scope's own name is said ONCE: the label carries it, so the reasons say "this office" / "this team".
-  const labelNames = (effectiveScope?.kind === "location" ? effIds.offices : effectiveScope?.kind === "team" ? effIds.teams : [])
+  // THE REASON NAMES THE OFFICE WHEN THE PILL DOES NOT (wave 159 round QZ pass 9k, lane WK2 — the review, office broker at 390:
+  // "'Yours because you are its managing broker' has no office named before 'its'; only the dropdown names it"). With a Viewing
+  // filter the masthead pill names the role only (ExceptionsFirstPanel scopeFilter, lane WK), so no label carries the name and
+  // the reason must: "Yours because you are managing broker of Harbor Office." — the page's one in-page statement of the office
+  // (WK rule 5: the shell's banner plus at most one). Without a filter the pill names it and the reason keeps "its" / "it".
+  const pillNamesScope = !(scopeLabel && canSwitch)
+  const labelNames = (!pillNamesScope ? [] : effectiveScope?.kind === "location" ? effIds.offices : effectiveScope?.kind === "team" ? effIds.teams : [])
     .map((id) => scopeNames[id]).filter((n): n is string => !!n)
   const scopeBasisWords = basisOnce(plainScopeBasis(baseScope?.basis, scopeNames), labelNames, effectiveScope?.kind === "team" ? "team" : "office").slice(0, 2)
 
@@ -307,9 +313,20 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     if (!visit.ok) console.error(`[command-center] last-visit not recorded: ${visit.error}`)
   }
 
+  // MANAGER TRUST IS BROKERAGE-WIDE (wave 159 round QZ pass 9k, lane WK2 — the review, office broker and team lead: the page says
+  // the brokerage-wide areas are hidden from this view, then shows Manager trust counts "across the brokerage"). Measured: its
+  // record reads agent_client_messages by brokerage_id alone (lib/kernel/outcome-learning.ts computeManagerTrust selects
+  // agent_kind, status, approved_by, send_error — no office, team or agent column), the accuracy glance reads the tenant alone
+  // (loadAccuracyGateReport(brokerageId)) and a standing permission covers the whole tenant. Nothing it holds can be cut to one
+  // office or team, so the page's EXISTING rule applies — the one the loader states for every brokerage-wide aggregate
+  // (lib/kernel/command-center.ts loadCommandCenter: `brokerageWide = !scope || scope.kind === "brokerage"`, withheld from a
+  // narrower scope): a narrower view does not load the counts or draw them, and the "not shown in this view" note names it
+  // (ExceptionsFirstPanel pageWithheld). Who may see what is unchanged: the same view already withholds every area that covers the
+  // whole brokerage. A seat holding standing permissions keeps the door to revoke them (below).
+  const trustScoped = !!effectiveScope && effectiveScope.kind !== "brokerage"
   // THE TRUST METER — per-manager human-approval rates + the broker's own rejection
   // reasons (outcome learning made visible; brokerage scope only).
-  const trust = brokerageId && !isSuperadmin
+  const trust = brokerageId && !isSuperadmin && !trustScoped
     ? await computeManagerTrust(brokerageId).catch(() => null)
     : null
 
@@ -336,7 +353,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // measured prediction accuracy, not toggled. The full per-domain report lives
   // on Manager Trust; this compact glance puts it on the operator's one screen.
   let autonomyAccuracy: import("@/lib/managers/accuracy-gate").AutonomyAccuracySummary | null = null
-  if (brokerageId && !isSuperadmin) {
+  // Tenant-wide counts: not loaded for a narrower view (trustScoped above).
+  if (brokerageId && !isSuperadmin && !trustScoped) {
     try {
       const { loadAccuracyGateReport, loadAccuracyHoldRollup, summarizeAutonomyAccuracy } =
         await import("@/lib/managers/accuracy-gate")
@@ -642,9 +660,17 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // the agents card when it sits under the decisions, the quarter review, a policy card with nothing flagged (a flagged one needs
   // a person and stays — data-needs-person), "Who may decide" and manager trust. Every card the fold hides is named in it.
   const policyFlagged = !!(policyDecisions?.ok && policyDecisions.groups && policyDecisions.groups.some((g) => g.rows.length > 0))
-  const trustShown = !!(trust || autonomyAccuracy || (earned?.ok && earned.grants))
-  const foldLower = tenantPrincipalView && !isSuperadmin
-    ? { also: [agentsCard && !agentsBesideRail ? "your agents" : null, qbr?.ok ? "the quarter review" : null, policyDecisions?.ok && policyDecisions.groups && !policyFlagged ? "policy decisions" : null, inspector ? "who may decide" : null, trustShown ? "manager trust" : null].filter((n): n is string => !!n) }
+  // Manager trust is drawn only for a brokerage-wide view (trustScoped above). A narrower view keeps the standing permissions a
+  // broker granted — the one door to revoke them (EarnedAutonomyPanel is revokeAutonomyGrantAction's only caller) — as their own
+  // card when there are any; with none there is nothing to revoke and nothing is drawn.
+  const trustShown = !trustScoped && !!(trust || autonomyAccuracy || (earned?.ok && earned.grants))
+  const grantsDoor = trustScoped && !!(earned?.ok && earned.grants && earned.grants.length > 0)
+  // THE OFFICE'S LOWER FOLD (wave 159 round QZ pass 9k, lane WK2 — the review, office broker at 390: ~6,400px with every lower
+  // block open; fix: "give the office view the owner's 'More on this page' disclosure below the decisions, collapsed on narrow
+  // widths; nothing deleted; same component"). The office broker's page (roleShape "office_broker") takes the same fold, by the
+  // same rule and the same names; nothing it hides is deleted, and what needs a person stays in view.
+  const foldLower = (tenantPrincipalView || roleShape === "office_broker") && !isSuperadmin
+    ? { also: [agentsCard && !agentsBesideRail ? "your agents" : null, qbr?.ok && tenantPrincipalView ? "the quarter review" : null, policyDecisions?.ok && policyDecisions.groups && !policyFlagged ? "policy decisions" : null, inspector ? "who may decide" : null, trustShown ? "manager trust" : null, grantsDoor ? "standing permissions" : null].filter((n): n is string => !!n) }
     : null
 
   // MORE TOOLS (wave 159 round QZ, lane SC1 — the review, owner: "after the decisions come about 15 more sections of forms with
@@ -701,6 +727,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           // 1280px, so its lines take the full width once the rail ends; the hero's "See who decides" still lands on it.
           trailing={inspector ? <AuthorityInspectorPanel view={inspector} reflow /> : null}
           foldLower={foldLower}
+          // Manager trust covers the whole brokerage (trustScoped): a narrower view names it with the areas it does not show.
+          pageWithheld={trustScoped && brokerageId && !isSuperadmin ? ["Manager trust"] : null}
         />
       </div>
       {tenantHalt?.halted && (
@@ -722,6 +750,12 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
         {autonomyAccuracy && <AutonomyAccuracyCard summary={autonomyAccuracy} />}
         {earned?.ok && earned.grants && <EarnedAutonomyPanel grants={earned.grants} />}
       </TrustMeter></div></div>}
+      {/* A narrower view (lane WK2): Manager trust's counts are not drawn — the panel's "not shown in this view" note names it —
+          and the standing permissions keep their door, said to cover the whole brokerage. */}
+      {grantsDoor && earned?.ok && earned.grants && <div className={foldLower ? LOWER_FOLD : undefined} data-lower={foldLower ? "grants" : undefined}><section aria-label="Standing permissions" className="mx-4 mt-4 space-y-2 rounded-panel border border-border bg-card p-4 shadow-panel sm:mx-6" data-grants-door="brokerage">
+        <p className="text-sm text-muted-foreground">These cover the whole brokerage, not one {roleShape === "team" ? "team" : "office"}.</p>
+        <EarnedAutonomyPanel grants={earned.grants} />
+      </section></div>}
       {toolNames.length > 0 && (
         <details id="more-tools" open={toolsAttention.length > 0} className="group mx-4 mt-4 sm:mx-6">
           <summary className="flex min-h-touch cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-panel border border-border bg-card px-5 py-3 shadow-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">
