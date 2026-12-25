@@ -73,7 +73,7 @@ export function PublicInfoForm({ listingId }: Props) {
       <div className="space-y-3">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <Label htmlFor="info-name" className="text-xs text-gray-600">
+          <Label htmlFor="info-name" className="mb-1.5 text-xs text-gray-600">
             Full Name
           </Label>
           <Input
@@ -85,7 +85,7 @@ export function PublicInfoForm({ listingId }: Props) {
           />
         </div>
         <div>
-          <Label htmlFor="info-email" className="text-xs text-gray-600">
+          <Label htmlFor="info-email" className="mb-1.5 text-xs text-gray-600">
             Email
           </Label>
           <Input
@@ -100,7 +100,7 @@ export function PublicInfoForm({ listingId }: Props) {
       </div>
 
       <div>
-        <Label htmlFor="info-phone" className="text-xs text-gray-600">
+        <Label htmlFor="info-phone" className="mb-1.5 text-xs text-gray-600">
           Phone (optional)
         </Label>
         <Input
@@ -115,7 +115,7 @@ export function PublicInfoForm({ listingId }: Props) {
       </div>
 
       <div>
-        <Label htmlFor="info-message" className="text-xs text-gray-600">
+        <Label htmlFor="info-message" className="mb-1.5 text-xs text-gray-600">
           Message (optional)
         </Label>
         <Textarea
@@ -128,7 +128,7 @@ export function PublicInfoForm({ listingId }: Props) {
       </div>
       </div>
 
-      <ConsentBoxes {...consent.boxProps} idPrefix="public-info-consent" compact className="lg:text-sm" />
+      <ConsentBoxes {...consent.boxProps} idPrefix="public-info-consent" compact className="lg:text-sm [&_[data-privacy-notice-link]]:rounded-md [&_[data-privacy-notice-link]]:border [&_[data-privacy-notice-link]]:border-border [&_[data-privacy-notice-link]]:px-3 [&_[data-terms-link]]:min-w-11 [&_[data-terms-link]]:justify-center [&_[data-terms-link]]:rounded-md [&_[data-terms-link]]:border [&_[data-terms-link]]:border-border [&_[data-terms-link]]:px-3" />
 
       {errorMsg && (
         <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1.5">

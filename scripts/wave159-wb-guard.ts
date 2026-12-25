@@ -380,7 +380,9 @@ async function main() {
 
   section("WB7 · on a phone, this home first; at lg, every block placed")
   const at = (re: RegExp) => lp.html.search(re)
-  const order = { details: at(/Property Details/), agent: at(/data-listing-agent-card/), request: at(/id="schedule"/), outside: at(/representing a buyer/), similar: at(/data-similar-listings/) }
+  // PIN MOVED (wave 159 round QZ, lane WJ): WAS the "Property Details" heading; a single remaining fact is now a tile and the
+  // section is absent for this fixture. The home's details are anchored on its tiles.
+  const order = { details: at(/>Bedrooms</), agent: at(/data-listing-agent-card/), request: at(/id="schedule"/), outside: at(/representing a buyer/), similar: at(/data-similar-listings/) }
   check("WB7 POSITIVE CONTROL: all five blocks render", Object.values(order).every((v) => v >= 0), order)
   check("WB7 NEGATIVE (red at base: another home's card came before this home's agent and request at 390) — details → agent → request → outside agent → similar homes",
     order.details < order.agent && order.agent < order.request && order.request < order.outside && order.outside < order.similar, order)

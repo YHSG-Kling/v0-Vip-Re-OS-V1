@@ -221,7 +221,9 @@ async function main() {
   // PIN MOVED (wave 159 round QZ, lane WB): WAS details → similar homes → agent → request → outside agent. Screen pass 9 found
   // another home's card before THIS home's agent and request at 390; the phone order is now details → agent → request →
   // outside agent → similar homes (wave159-wb WB7), and every block is placed at lg, so the wide layout below is unchanged.
-  const order = [at(/Property Details/), at(/data-listing-agent-card/), at(/id="schedule"/), at(/representing a buyer/), at(/data-similar-listings/)]
+  // PIN MOVED (wave 159 round QZ, lane WJ): WAS the "Property Details" heading; a single remaining fact is now a tile and the
+  // section is absent for this fixture. The home's details are anchored on its tiles.
+  const order = [at(/>Bedrooms</), at(/data-listing-agent-card/), at(/id="schedule"/), at(/representing a buyer/), at(/data-similar-listings/)]
   check("VD3 POSITIVE CONTROL: the real listing page renders, and a phone reads details → agent → request → outside agent → similar homes", order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), order)
   const bandAt = at(/<div\b[^>]*data-listing-contact-band/)
   const band = bandAt < 0 ? "" : elementAt(lp.html, bandAt)
