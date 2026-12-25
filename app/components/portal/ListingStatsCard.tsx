@@ -32,6 +32,11 @@ interface ListingStatsCardProps {
   /** The seller's three counts as the page already judged them (seller-home.tsx: the live showings read, a refused rollup
    *  read) — so the card and the sentence beside it can never disagree. Absent: judged here from `metrics` alone. */
   activity?: SellerListingActivity
+  /** The stage the page judged (seller-context-presentation.ts sellerListingStage — "under_contract" when the seller's own deal
+   *  is in escrow, else the listing's status), so the badge and the "What this means" card below it say the same thing (wave
+   *  159 round QZ, lane XB: the badge read "Active" over a home the lender and title portals showed under contract). Absent:
+   *  the listing's own status. */
+  stage?: string
   contactId: string
   /** optional by design: the skeleton branch below is for a future
    *  client-driven refresh — the only caller, seller-home.tsx, is a Server
@@ -44,6 +49,7 @@ export function ListingStatsCard({
   listing,
   metrics,
   activity,
+  stage,
   contactId,
   isLoading = false,
 }: ListingStatsCardProps) {
@@ -75,8 +81,8 @@ export function ListingStatsCard({
     )
   }
 
-  const status = LISTING_STATUS_CONFIG[listing.listing_status ?? listing.status ?? "active"] ?? 
-    LISTING_STATUS_CONFIG.active
+  const stageKey = stage ?? listing.listing_status ?? listing.status ?? "active"
+  const status = LISTING_STATUS_CONFIG[stageKey] ?? LISTING_STATUS_CONFIG.active
   const address = listing.address || listing.property_address || "Your Property"
   // WAVE 159 round QZ (lane FE, measured on the running app): this line read "Listed Nov 4, 2026 · 0 days on market" on
   // Dec 16 — the date printed was listings.listing_date (the day the agent pressed Launch), while the count came from
@@ -90,9 +96,11 @@ export function ListingStatsCard({
   const counts = activity ?? sellerListingActivity({ metrics, daysOnMarket: market.days })
 
   // Determine banner color based on status
-  const isUnderContract = listing.listing_status === "under_contract" || listing.listing_status === "pending"
-  const isSold = listing.listing_status === "sold" || listing.listing_status === "closed"
-  
+  const isUnderContract = stageKey === "under_contract" || stageKey === "pending"
+  const isSold = stageKey === "sold" || stageKey === "closed"
+
+  // py-0 on the card: its content carries its own py-5, and the card's own py-6 on top of it drew a ~44 px empty band above
+  // the address at every width (lane XB, F09 identity note).
   const bannerClass = isSold
     ? "bg-gradient-to-r from-emerald-50 to-green-50 border-emerald-200"
     : isUnderContract
@@ -100,7 +108,7 @@ export function ListingStatsCard({
     : "bg-gradient-to-r from-amber-50 to-orange-50 border-amber-200"
 
   return (
-    <Card className={bannerClass}>
+    <Card className={cn(bannerClass, "py-0")} data-seller-stage={stageKey}>
       <CardContent className="py-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           {/* Listing Info */}

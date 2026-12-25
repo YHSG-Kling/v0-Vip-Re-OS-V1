@@ -55,6 +55,7 @@ export interface NavItem {
 import type { SaleBeforeBuyDependency } from "./dual-intent-linker"
 import { journeyUserKey } from "./dual-intent-linker"
 import { TXN_STATUSES_ACTIVE } from "@/lib/enrichment/deal-vocabulary"
+import { TRANSACTION_STATUSES_IN_ESCROW } from "@/lib/transactions/transaction-status"
 
 /**
  * The dual-journey resolution that sits ON TOP of determinePortalView — it does
@@ -289,6 +290,46 @@ export async function portalDealClient(
  */
 export function scopeToDealTenant<Q>(query: Q, brokerageId: string | null): Q {
   return brokerageId ? ((query as unknown as { eq: (c: string, v: string) => Q }).eq("brokerage_id", brokerageId)) : query
+}
+
+/**
+ * WAVE 159 · ROUND QZ · LANE XB — WHICH OF THE TENANT HOMES A PORTAL CLIENT IS LOOKING AT ARE UNDER CONTRACT.
+ *
+ * `listings.status` moves only through the listing's own lifecycle machine (lifecycle.ts statusForStage). An accepted offer
+ * that becomes a deal through the compliance gate (app/actions/buyer-offer/submit-to-compliance.ts → lib/transactions/
+ * offer-bridge.ts createTransactionFromOffer) moves the TRANSACTION to under contract and leaves the listing row "active" — the
+ * agent's listings board derives its row from the deal for that reason (lane FQ4, app/dashboard/listings/page.tsx). A buyer's
+ * saved home then read "Request a showing", nothing on its card saying otherwise, while the title and lender portals showed
+ * the same house under contract.
+ *
+ * The buyer may not read that deal — it is someone else's (no contact policy on transactions; CLAUDE.md §5) — so this answers
+ * ONE question and returns nothing else: which of THESE listing ids (the caller passes the ids of homes the client saved or is
+ * shown) carry a deal IN ESCROW (TRANSACTION_STATUSES_IN_ESCROW). Never a deal id, a party, a price or a date. Gate first —
+ * portalLayoutClient, i.e. requireContactAccess — then the service client pinned to the gate's tenant (unconditionally: a gate
+ * that did not resolve a tenant answers `unavailable` and reads nothing). A refused read is also `unavailable`, with no ids:
+ * the caller then shows the listing's own status, which can only say less.
+ */
+export async function portalListingsInEscrow(
+  supabase: SupabaseClient,
+  contactId: string,
+  listingIds: readonly (string | null | undefined)[],
+): Promise<{ ids: Set<string>; unavailable: boolean }> {
+  const ids = [...new Set(listingIds.filter((id): id is string => typeof id === "string" && PORTAL_UUID_RE.test(id)))]
+  if (ids.length === 0) return { ids: new Set(), unavailable: false }
+  const { client, brokerageId } = await portalLayoutClient(supabase, { contactId })
+  if (!brokerageId) return { ids: new Set(), unavailable: true }
+  const { data, error } = await client
+    .from("transactions")
+    .select("listing_id")
+    .eq("brokerage_id", brokerageId)
+    .in("listing_id", ids)
+    .in("status", [...TRANSACTION_STATUSES_IN_ESCROW])
+    .is("deleted_at", null)
+  if (error) {
+    console.error("[portal] listings-in-escrow read refused — saved homes keep their listing's own status:", error.message)
+    return { ids: new Set(), unavailable: true }
+  }
+  return { ids: new Set(((data ?? []) as Array<{ listing_id: string | null }>).map((r) => r.listing_id).filter((id): id is string => !!id)), unavailable: false }
 }
 
 // ─── CLIENT-VISIBLE DEAL DOCUMENTS (wave 98) — the RULE lives in the client-safe pure module

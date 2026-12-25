@@ -2,7 +2,8 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import PersonaPropertiesDashboard from "@/app/components/portal/PersonaPropertiesDashboard"
 import { getPersonaConfig } from "@/lib/portal/persona-config"
-import { resolvePortalLayouts, portalShowsLayout } from "@/lib/kernel/portal"
+import { resolvePortalLayouts, portalShowsLayout, portalListingsInEscrow } from "@/lib/kernel/portal"
+import { savedHomeMarketState } from "@/lib/portal/saved-homes"
 import { getRecommendedProperties } from "@/app/actions/ai-client-portal"
 import { getBuyerPortalMatches } from "@/app/actions/buyer-portal-matches"
 import { CompareHomesCard } from "./CompareHomesCard"
@@ -24,10 +25,11 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
   const persona = contact.contact_persona || contact.persona || "first_time_buyer"
   const personaConfig = getPersonaConfig(persona)
 
-  // Fetch saved properties
+  // Fetch saved properties — with the listing's own live state for a saved TENANT listing (the `listings` embed, as the search
+  // page reads it: app/portal/[contactId]/search/page.tsx), so each card can say what the board says (lane XB, below).
   const { data: savedProperties } = await supabase
     .from("saved_properties")
-    .select("*")
+    .select("*, listings(status, deleted_at)")
     .eq("contact_id", contactId)
     .order("saved_at", { ascending: false })
 
@@ -245,6 +247,18 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
   // agree.
   const criteria = buyerCriteria({ smartSearches: buyerSmartSearches, inferredPrefs: buyerInferredPrefs })
 
+  // WAVE 159 · ROUND QZ · LANE XB — WHAT THE BOARD SAYS ABOUT EACH HOME. 157 Tidewater Drive and 231 Old Ferry Road were offered
+  // with "Request a showing", nothing on their cards saying otherwise, while the title and lender portals showed them under
+  // contract. A listing's row lags its deal when the deal came through the compliance gate (lib/kernel/portal.ts
+  // portalListingsInEscrow), so each saved TENANT listing — and each coming-soon listing — is judged by its row AND by whether a
+  // deal is in escrow on it. The read returns listing ids only (never a deal, party, price or date: CLAUDE.md §5), gated by the
+  // contact's own access; a refused read leaves every card on its listing's own status.
+  const escrow = showsBuyer
+    ? await portalListingsInEscrow(supabase, contactId, [...(savedProperties ?? []).map((r: any) => r.listing_id), ...(comingSoonAlertResults ?? []).map((l: any) => l.id)])
+    : { ids: new Set<string>(), unavailable: false }
+  const savedHomes = (savedProperties ?? []).map((row: any) => ({ ...row, market: savedHomeMarketState(row, escrow.ids) }))
+  const comingSoonHomes = (comingSoonAlertResults ?? []).map((l: any) => ({ ...l, under_contract: escrow.ids.has(l.id) }))
+
   // THE TENANT'S MARK for a home with no photo (a titled cover — HomeCover.tsx): the one brand cascade, called with the
   // same arguments the portal layout uses (the contact's OWN brokerage, read through the session above; the contact's own
   // agent for a multi-office tenant). A brand read that fails leaves the cover in the neutral color with no mark — never
@@ -268,9 +282,8 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
         <p className="text-muted-foreground mt-1">Homes picked for you, the homes you saved, and your showings in one place.</p>
       </header>
       {topMatches.length > 0 && <TopMatchesPanel contactId={contactId} matches={topMatches} criteria={criteria} brand={brand} />}
-      {showsBuyer && (savedProperties?.length ?? 0) >= 2 && (
-        <CompareHomesCard contactId={contactId} savedHomes={(savedProperties || []) as any} criteria={criteria} />
-      )}
+      {/* Compare your finalists — handed to the dashboard, which draws it UNDER the matched homes it compares (wave 159 round QZ,
+          lane XB — F09: it sat above them, and its button out-weighed every card's own action). */}
       <PersonaPropertiesDashboard
         contact={contact}
       customFields={customFields}
@@ -281,13 +294,13 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
       // Only plain strings cross now. The dashboard reads propertySearchTitle / propertySearchDescription, keys PersonaConfig
       // has never had, so its header shows its own "Property Search" default either way (listed for the integrator).
       personaConfig={{ id: personaConfig.id, label: personaConfig.label, title: personaConfig.title }}
-      savedProperties={savedProperties || []}
+      savedProperties={savedHomes}
       showings={showings}
       offers={offers || []}
       propertyAlerts={propertyAlerts || []}
       propertyInterests={propertyInterests || []}
       contactId={contactId}
-      comingSoonListings={comingSoonAlertResults || []}
+      comingSoonListings={comingSoonHomes}
       recommendedProperties={recommendedProperties}
       recommendationPlan={recommendationPlan}
       portalView={portalLayouts.primary}
@@ -296,6 +309,9 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
       sellerListing={sellerListing}
       brand={brand}
       agentFirstName={ownerAgent?.full_name?.trim().split(/\s+/)[0] || null}
+      compareSlot={showsBuyer && (savedProperties?.length ?? 0) >= 2
+        ? <CompareHomesCard contactId={contactId} savedHomes={savedHomes as any} criteria={criteria} />
+        : null}
       />
       </div>
     </>

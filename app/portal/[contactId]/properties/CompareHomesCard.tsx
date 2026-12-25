@@ -33,6 +33,8 @@ interface SavedHome {
   city?: string | null
   /** The buyer passed on this home ("Too far from work") — it is not a finalist. */
   dismissed?: boolean | null
+  /** What the board says about it (lib/portal/saved-homes.ts savedHomeMarketState — lane XB). */
+  market?: { status: string; words: string; underContract: boolean } | null
 }
 
 export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { contactId: string; savedHomes: SavedHome[]; criteria?: BuyerCriteria | null }) {
@@ -57,6 +59,7 @@ export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { c
   // A home outside the buyer's budget or areas carries NO fit score into the comparison, so it cannot be crowned "Best fit
   // for you" (lane FQ3: a $758,000 home won it over a $640,000 budget); its card says why instead.
   const fits = new Map(candidates.map((h) => [h.id, fitOf(h)]))
+  const marketOf = new Map(candidates.map((h) => [h.id, h.market ?? null]))
   const inputs: ComparisonHomeInput[] = candidates
     .filter((h) => selected.includes(h.id))
     .map((h) => ({
@@ -147,8 +150,20 @@ export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { c
                 <Row label="$/sq ft" value={h.pricePerSqft != null ? money(h.pricePerSqft) : "—"} />
                 <Row label="Beds / baths" value={`${h.bedrooms ?? "—"} / ${h.bathrooms ?? "—"}`} />
                 <Row label="Sq ft" value={h.sqft ? h.sqft.toLocaleString() : "—"} />
-                {h.matchScore != null && <Row label="Your fit" value={`${h.matchScore}/100`} />}
+                {/* Every column carries the row (lane XB, F09: the $758,000 home's column had none, so its rows sat out of line with
+                    its neighbour's). A home outside the buyer's criteria still shows NO score (lane FQ3) — the row says why. */}
+                <Row label="Your fit" value={h.matchScore != null ? `${h.matchScore}/100` : fits.get(h.id)?.withinCriteria === false
+                  ? <span className="whitespace-normal" data-compare-fit-outside="">Outside your budget or areas</span> : "—"} />
               </div>
+              {/* What the board says, when it is not "still listed" (lane XB: two finalists were under contract and said nothing). */}
+              {(() => {
+                const m = marketOf.get(h.id)
+                return m && m.status !== "active" && m.words !== "status not reported" ? (
+                  <p className="rounded bg-slate-100 px-2 py-1 text-xs font-medium text-slate-800 whitespace-normal" data-compare-market={m.status}>
+                    {m.words.charAt(0).toUpperCase() + m.words.slice(1)}
+                  </p>
+                ) : null
+              })()}
               {(fits.get(h.id)?.notes ?? []).map((note) => (
                 <p key={note} className="rounded bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900 whitespace-normal" data-fit-note="">{note}</p>
               ))}
@@ -178,7 +193,8 @@ export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { c
           </div>
         </details>
 
-        <Button className="w-full" onClick={getAgentTake} disabled={pending || comparison.homes.length < 2}>
+        {/* Outline (lane XB, F09 task note): a filled full-width bar here out-weighed every card's own action below it. */}
+        <Button variant="outline" className="w-full" onClick={getAgentTake} disabled={pending || comparison.homes.length < 2}>
           <Users className="h-4 w-4 mr-1" />{pending ? "Sending…" : "Get my agent's take on these"}
         </Button>
       </CardContent>
