@@ -33,21 +33,29 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
       <WebsiteTelephoneBoard
         view={board}
         beside={
-          <section aria-labelledby="own-phone" className="space-y-3 rounded-lg border border-vip-sand bg-white p-4">
+          <section aria-labelledby="own-phone" className="space-y-3 rounded-lg border border-border bg-white p-4 shadow-sm">
             {/* Wave 159 round QZ (lane SD): the column said Telnyx / Bandwidth, Twilio and "platform-managed" in one breath. It now
                 says the default first (nothing to set up), then the one main option (your own Twilio account, through Twilio
-                Connect), and keeps the other text providers behind one disclosure — open whenever one is connected. */}
+                Connect), and keeps the other text providers behind one disclosure — open whenever one is connected.
+                ONE LINE, THE REST ON DEMAND (lane WG): the review still read a dense paragraph (the routing ladder, Twilio Connect,
+                its token, Telnyx, Bandwidth) and "Telephone — your own Twilio account" over "Your own account". The column is now its
+                heading and one line; the routing order and each provider sit behind their own disclosure, every word kept. The edge
+                is the board's card edge (the sibling settings pages' Card), not the faint sand rule. */}
             <div>
               <h2 id="own-phone" className="font-display text-lg font-semibold text-vip-midnight">Your phone connection</h2>
-              {/* Wave 159 round QZ (lane TF): the intro promised "connect a Twilio account of your own below" while the card under it
-                  said the platform still has to finish that step. phoneConnectionIntro (lib/voice/twilio-tenancy.ts, beside that
-                  message) promises the button only when Connect can start; otherwise the card's line is the one statement. */}
-              {/* Lane WE: the intro also hears how many numbers the brokerage holds (the board's own count) — it said calls and texts
-                  "use the brokerage's platform-managed number" beside "0 of 100 included numbers in use". */}
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm text-vip-ink" data-testid="own-phone-line">Optional: use your own phone or text provider account.</p>
+            </div>
+            {/* Wave 159 round QZ (lane TF): the intro promised "connect a Twilio account of your own below" while the card under it
+                said the platform still has to finish that step. phoneConnectionIntro (lib/voice/twilio-tenancy.ts, beside that
+                message) promises the button only when Connect can start; otherwise the card's line is the one statement.
+                Lane WE: the intro also hears how many numbers the brokerage holds (the board's own count) — it said calls and texts
+                "use the brokerage's platform-managed number" beside "0 of 100 included numbers in use". */}
+            <details className="rounded-lg border border-border" data-testid="own-phone-routing">
+              <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-medium text-vip-midnight">Without one: how calls and texts go out</summary>
+              <p className="px-3 pb-3 text-sm text-slate-600">
                 {phoneConnectionIntro({ statusOk: status.ok, scope: status.ok ? status.scope : null, connectReady: telephone.ok && telephone.connectConfigured, numbers: board.ok ? board.board.telephone.activeNumbers : null })}
               </p>
-            </div>
+            </details>
             {telephone.ok ? (
               <TelephoneConnectCard
                 views={telephone.views.filter((v) => v.owner !== "brokerage")}
@@ -60,8 +68,8 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
             {!status.ok ? (
               <div role="alert" className="text-sm text-vip-caution">{status.error}</div>
             ) : (
-              <details className="rounded-lg border border-vip-sand" open={status.connected.length > 0}>
-                <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-vip-midnight">
+              <details className="rounded-lg border border-border" open={status.connected.length > 0}>
+                <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-medium text-vip-midnight">
                   Other text providers — Telnyx or Bandwidth{status.connected.length > 0 ? " (connected)" : ""}
                 </summary>
                 <div className="p-2">

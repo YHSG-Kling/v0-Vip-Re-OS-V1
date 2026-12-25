@@ -93,21 +93,23 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
       {/* TOMBSTONE (wave 159 round QZ, lane WA): the card's own title ("Your business number — pick one or bring yours") and its
           paragraph repeated step 1's heading and hint, and the paragraph promised "we register your business with the carriers
           automatically" with no word of the business details the filing needs. SURVIVOR: step 1's heading and hint at
-          app/dashboard/admin/phone-settings/phone-settings-client.tsx:416 (StepHeading n={1}), which says when registration files —
+          app/dashboard/admin/phone-settings/phone-settings-client.tsx:443 (StepHeading n={1}), which says when registration files —
           the same rule as step 2's card. */}
       <CardContent className="space-y-3 text-sm">
         {/* A SEGMENTED CHOICE, NOT TWO BUTTONS (wave 159 round QZ, lane WE). The selected path was drawn as a filled primary
             Button — the same look as "Find local numbers" under it — so the card seemed to hold two primary actions. The two
             paths are now one two-part switch: the selected half is marked (aria-pressed, a white raised segment), and the only
-            filled button in the panel is the action itself. Porting stays the second path. */}
-        <div className="inline-flex rounded-md border border-slate-400 bg-slate-100 p-0.5" role="group" aria-label="How to get the number" data-testid="pick-or-port-switch">
+            filled button in the panel is the action itself. Porting stays the second path.
+            STACKED BELOW sm (lane WG): at 390 the two halves wrapped onto two cramped lines; each is now a full-width 44px row, and
+            side by side from sm up. The unselected half is slate-800 on the tray, not a faded label. */}
+        <div className="flex w-full flex-col gap-0.5 rounded-md border border-slate-400 bg-slate-100 p-0.5 sm:inline-flex sm:w-auto sm:flex-row" role="group" aria-label="How to get the number" data-testid="pick-or-port-switch">
           {(["pick", "port"] as const).map((m) => (
             <button
               key={m}
               type="button"
               aria-pressed={mode === m}
               onClick={() => setMode(m)}
-              className={`min-h-8 rounded px-3 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 ${mode === m ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-300" : "text-slate-700 hover:text-slate-900"}`}
+              className={`min-h-11 rounded px-4 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue ${mode === m ? "bg-white text-vip-midnight shadow-sm ring-1 ring-vip-midnight" : "text-slate-800 hover:bg-white/60 hover:text-slate-900"}`}
             >
               {m === "pick" ? "Pick a local number" : "Port my number instead"}
             </button>
@@ -117,7 +119,7 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
         {mode === "pick" && (
           <div className="rounded border p-3 space-y-3">
             {/* shrink-0: at 390 px the pin was squeezed to a dot beside the long sentence. */}
-            <p className="flex items-start gap-1.5 text-xs"><MapPin className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+            <p className="flex items-start gap-1.5 text-sm text-slate-700"><MapPin className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
               <span>We search your own area code first, then the numbers nearest your office (by distance), then your city and state.
               Toll-free is optional and off by default.</span>
             </p>

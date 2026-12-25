@@ -111,9 +111,75 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
   const buyFor = sp?.for ? presenceBuyTarget(await getWebsiteTelephoneBoardAction().then((v) => (v.ok ? v.board : null)).catch(() => null), sp.for) : null
   const showByo = usageRes?.ok && (usageRes.planTier === "multi_location" || byoConfigured)
 
+  // USAGE THIS MONTH — BELOW THE STEPS, ONE COLLAPSED LINE (wave 159 round QZ, lane WG). "Voice usage" and "Plan allowance" were
+  // two cards of zeros and a paragraph about counting texts ABOVE step 1: at 390 "Get your main number" began two thirds down the
+  // first screen. They are one disclosure after step 4 (the client places it), folded, not deleted — every figure is inside,
+  // and the collapsed line still says whether anything is billed on top.
+  // EACH FIGURE ONCE. The voice-usage strip and the meter read the SAME minutes and numbers (lib/billing/phone-plan-resolve.ts
+  // loadTenantPhoneMeter takes both from loadVoiceUsage), and step 1's allowance counts the same active tenant_phone_numbers rows
+  // (readTenantNumberProvisioning): "0 numbers", "0 / 100 numbers" and "0 of 100 included in use" were one count three times. The
+  // number count is said in step 1, where a number is bought; here only when step 1 has no allowance to show. Minutes are said
+  // against the plan when the meter is read, and bare only when it is not.
+  // THE TEXTS METER, NAMED (lane WG): "8 / 100,000 texts" above "Texting not allowed yet" read as a contradiction — the meter
+  // counts the inbox (texts sent or received, on any line: loadTenantPhoneMeter, messages of type sms), so it is labelled that.
+  const hasMeter = !!(phoneMeter && meterRes?.success)
+  const usageMonth = usageRes?.ok ? monthLabel(usageRes.usage.month) : hasMeter && meterRes?.success ? monthLabel(meterRes.month) : null
+  const usage = (usageRes?.ok || hasMeter) ? (
+    <details className="rounded-xl border bg-card px-4 shadow-sm" data-testid="phone-usage-month">
+      <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">
+        Usage this month{usageMonth ? ` — ${usageMonth}` : ""}
+        {/* Honest zero: inside the bundle reads as "included", never as a blank. Honest unknown (wave 140J): overage units whose
+            rate is not yet published show NO amount — never a guessed charge. */}
+        {phoneMeter && (
+          phoneMeter.overageTotalCents === null
+            ? <span className="font-normal text-amber-800"> · Over the included allowance</span>
+            : phoneMeter.overageTotalCents > 0
+              ? <span className="font-normal tabular-nums text-amber-800"> · +${(phoneMeter.overageTotalCents / 100).toFixed(2)} overage</span>
+              : <span className="font-normal text-slate-600"> · All usage included</span>
+        )}
+      </summary>
+      <div className="space-y-4 pb-4 text-sm">
+        {usageRes?.ok && (
+          <div data-testid="phone-voice-usage">
+            <p className="font-semibold">Calls</p>
+            <p className="text-slate-600">Phone account: {CRED_TIER_LABEL[usageRes.credTier] ?? usageRes.credTier}. Every AI call is counted here.</p>
+            <dl className="mt-1 flex flex-wrap gap-x-6 gap-y-1">
+              <div className="flex gap-1.5"><dt className="text-slate-600">Calls</dt><dd className="font-semibold tabular-nums">{n(usageRes.usage.callCount)}</dd></div>
+              {!hasMeter && <div className="flex gap-1.5"><dt className="text-slate-600">Minutes</dt><dd className="font-semibold tabular-nums">{n(usageRes.usage.minutes)}</dd></div>}
+              {!hasMeter && !allowanceStatus && <div className="flex gap-1.5"><dt className="text-slate-600">Numbers</dt><dd className="font-semibold tabular-nums">{n(usageRes.usage.activeNumbers)}</dd></div>}
+              <div className="flex gap-1.5"><dt className="text-slate-600">Call charges</dt><dd className="font-semibold tabular-nums">${(usageRes.usage.totalCostCents / 100).toFixed(2)}</dd></div>
+            </dl>
+          </div>
+        )}
+        {phoneMeter && meterRes?.success && (
+          <div data-testid="phone-plan-allowance">
+            <p className="font-semibold">Plan allowance{usageRes?.ok && usageRes.usage.month === meterRes.month ? "" : ` — ${monthLabel(meterRes.month)}`}</p>
+            {/* The plan named in words (it printed "multi location", the key with its underscore swapped out). */}
+            <p className="text-slate-600">What your {isCanonicalTier(meterRes.tier) ? TIER_LABELS[meterRes.tier] : "current"} plan includes, and what is billed on top.</p>
+            <dl className="mt-1 flex flex-wrap gap-x-6 gap-y-1">
+              <div className="flex gap-1.5"><dt className="text-slate-600">Minutes</dt><dd><span className="font-semibold tabular-nums">{n(phoneMeter.voiceMinutes)}</span><span className="text-slate-600"> of {n(phoneMeter.includedVoiceMinutes)} included</span></dd></div>
+              <div className="flex gap-1.5"><dt className="text-slate-600">Texts sent or received</dt><dd><span className="font-semibold tabular-nums">{n(phoneMeter.smsSegments)}</span><span className="text-slate-600"> of {n(phoneMeter.includedSmsSegments)} included</span></dd></div>
+              {!allowanceStatus && <div className="flex gap-1.5"><dt className="text-slate-600">Numbers</dt><dd><span className="font-semibold tabular-nums">{n(phoneMeter.activeNumbers)}</span><span className="text-slate-600"> of {n(phoneMeter.includedNumbers)} included</span></dd></div>}
+            </dl>
+            {/* Where the text count comes from (wave 159 round QZ, lane SD): lib/billing/phone-plan-resolve.ts loadTenantPhoneMeter
+                counts the brokerage's inbox (messages, type sms, this month) — sent AND received, on every line. "8 texts used"
+                beside "no number yet" read as a contradiction; the count is real, so it is labelled, never zeroed. */}
+            <p className="mt-1 text-slate-600" data-testid="phone-meter-texts-source">
+              {textsSourceLine(phoneMeter.smsSegments, phoneMeter.activeNumbers)}
+            </p>
+            {phoneMeter.overageTotalCents === null && (
+              <p className="mt-1 text-amber-800">The price for usage beyond the plan is not published yet; nothing has been billed for it.</p>
+            )}
+          </div>
+        )}
+      </div>
+    </details>
+  ) : null
+
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6 p-4 sm:p-6">
-      {/* Wave 159 (lane R4): the title and its scope first, then the usage, then one numbered path — one column width. */}
+      {/* Wave 159 (lane R4): the title and its scope first, then one numbered path — one column width. Lane WG: the steps come
+          first; this month's usage follows them (see `usage` above). */}
       <header>
         {/* One title on screen (lane WE): the shell's top bar prints "Phone & ISA Voice" at every width, so the page's own heading
             printed it a second time directly below. The heading stays for screen readers and the document outline (sr-only);
@@ -123,86 +189,17 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
           Phone &amp; ISA Voice
         </h1>
         {/* The brokerage named in the content column, not only in the sidebar (wave 159 round QZ, lane VB) — the session's own
-            brokerage, read beside its phone settings (getBrokeragePhoneSettings). */}
-        <p className="text-sm text-muted-foreground" data-testid="phone-settings-scope">
-          For the whole of {settings.brokerageName ?? "your brokerage"}, in this order: 1 get your main number, 2 business texting
-          registration, 3 a test call, 4 the AI calling voice.
+            brokerage, read beside its phone settings (getBrokeragePhoneSettings). One sentence (lane WG): it listed the four step
+            headings in a run-on line directly above the same four headings. */}
+        <p className="text-sm text-slate-700" data-testid="phone-settings-scope">
+          For the whole of {settings.brokerageName ?? "your brokerage"}: set up the phone in four steps.
         </p>
       </header>
-      {/* Voice usage — the meter behind the bill (metered platform telephony) */}
-      {usageRes?.ok && (
-        <div className="rounded-lg border p-4">
-          <div className="flex items-end justify-between flex-wrap gap-2">
-            <div>
-              <p className="text-sm font-semibold">Voice usage — {monthLabel(usageRes.usage.month)}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Numbers: {CRED_TIER_LABEL[usageRes.credTier] ?? usageRes.credTier}. Every AI call is counted here.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
-              <span><span className="font-bold tabular-nums">{n(usageRes.usage.callCount)}</span> <span className="text-muted-foreground">calls</span></span>
-              <span><span className="font-bold tabular-nums">{n(usageRes.usage.minutes)}</span> <span className="text-muted-foreground">min</span></span>
-              <span><span className="font-bold tabular-nums">{n(usageRes.usage.activeNumbers)}</span> <span className="text-muted-foreground">numbers</span></span>
-              <span className="font-bold tabular-nums">${(usageRes.usage.totalCostCents / 100).toFixed(2)}<span className="text-xs font-normal text-muted-foreground"> this month</span></span>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* Included-vs-overage meter — what the bundle covers and what is billable */}
-      {phoneMeter && meterRes?.success && (
-        <div className="rounded-lg border p-4">
-          <div className="flex items-end justify-between flex-wrap gap-2">
-            <div>
-              <p className="text-sm font-semibold">Plan allowance — {monthLabel(meterRes.month)}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {/* The plan named in words (it printed "multi location", the key with its underscore swapped out). */}
-                What your {isCanonicalTier(meterRes.tier) ? TIER_LABELS[meterRes.tier] : "current"} plan includes, and what is billed on top.
-              </p>
-              {/* Where the text count comes from (wave 159 round QZ, lane SD): lib/billing/phone-plan-resolve.ts loadTenantPhoneMeter
-                  counts the brokerage's inbox (messages, type sms, this month) — sent AND received, on every line. "8 texts used"
-                  beside "no number yet" read as a contradiction; the count is real, so it is labelled, never zeroed. */}
-              <p className="text-xs text-muted-foreground mt-0.5" data-testid="phone-meter-texts-source">
-                {textsSourceLine(phoneMeter.smsSegments, phoneMeter.activeNumbers)}
-              </p>
-            </div>
-            <div className="flex items-center gap-x-5 gap-y-1 text-sm flex-wrap">
-              <span>
-                <span className="font-bold tabular-nums">{n(phoneMeter.voiceMinutes)}</span>
-                <span className="text-muted-foreground"> / {n(phoneMeter.includedVoiceMinutes)} min</span>
-              </span>
-              <span>
-                <span className="font-bold tabular-nums">{n(phoneMeter.smsSegments)}</span>
-                <span className="text-muted-foreground"> / {n(phoneMeter.includedSmsSegments)} texts</span>
-              </span>
-              <span>
-                <span className="font-bold tabular-nums">{n(phoneMeter.activeNumbers)}</span>
-                <span className="text-muted-foreground"> / {n(phoneMeter.includedNumbers)} numbers</span>
-              </span>
-              {/* Honest zero: inside the bundle reads as "included", never as a blank.
-                  Honest unknown (wave 140J): overage units whose rate is not yet
-                  published show the units and NO amount — never a guessed charge. */}
-              {phoneMeter.overageTotalCents === null ? (
-                <span className="font-bold text-amber-700">
-                  Over the included allowance
-                  <span className="text-xs font-normal text-muted-foreground"> — the price for usage beyond the plan is not published yet; nothing has been billed for it</span>
-                </span>
-              ) : phoneMeter.overageTotalCents > 0 ? (
-                <span className="font-bold tabular-nums text-amber-700">
-                  +${(phoneMeter.overageTotalCents / 100).toFixed(2)}
-                  <span className="text-xs font-normal text-muted-foreground"> overage</span>
-                </span>
-              ) : (
-                <span className="text-xs text-muted-foreground">All usage included</span>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
       {/* Wave 83D: pick a local number or port yours — registration follows automatically. The client places it as step 1;
           your own Twilio account and binding a number you already own to an agent go under Advanced (wave 159, lane R4). */}
       <PhoneSettingsClient
         initialSettings={settings} genericVoices={GENERIC_VOICES} allowanceStatus={allowanceStatus} isaVoiceConsent={isaVoiceConsent}
-        portInAgents={portInAgents} buyFor={buyFor}
+        portInAgents={portInAgents} buyFor={buyFor} usage={usage}
         advanced={
           // Keys: React Flight sends this fragment's children as a LIST, and the client logged "Each child in a list should have a
           // unique key prop … passed a child from PhoneSettingsPage" on every load (wave 159 round QZ, lane SD).
