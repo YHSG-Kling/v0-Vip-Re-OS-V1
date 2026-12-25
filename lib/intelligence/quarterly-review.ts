@@ -67,11 +67,23 @@ export interface QuarterlyReview {
   teamwork: string[]
   gaps: string[]
   nextMoves: string[]
+  /** NOTHING RAN (wave 159 round QZ pass 9f, lane WH): every count this review reads is zero and no optional line was earned —
+   *  a tenant with no closings, deals, contacts, decisions, gifts, briefings opened or incidents. The renderer says "Nothing to
+   *  review yet" in place of the zero sections. Optional: an older caller omits it (read as false). */
+  quiet?: boolean
 }
 
 // TOMBSTONE (§1.1, 2026-09-08): local `usd` lived here; survivor lib/format/money.ts:usd
 
 export function composeQuarterlyReview(f: QuarterFacts): QuarterlyReview {
+  // NOTHING RAN (wave 159 round QZ pass 9f, lane WH — the review, an empty tenant's quarter card: "Zero trust incidents … The
+  // standard held." and "The morning briefing went unread" on a brokerage where nothing had run). Both lines claim something
+  // happened — a standard kept through real work, a briefing produced and ignored — that a quarter of zeros cannot show
+  // (`briefingsOpened` counts OPENED briefings only, so 0 does not say one was produced). On such a quarter neither line is
+  // written and the review is marked `quiet`; any non-zero count, or any earned optional line, is a quarter to review as before.
+  const quiet = f.closedDeals === 0 && f.activeDeals === 0 && f.newContacts === 0 && f.approvals === 0 && f.autonomousActs === 0
+    && f.grantsHeld === 0 && f.conflictsCaught === 0 && f.giftsOrdered === 0 && f.briefingsOpened === 0 && f.trustIncidents === 0
+    && !f.velocityLine && !f.aiSourcedLine && !f.accuracyTrustLine && !(f.teamworkLines ?? []).length
   const outcomes: string[] = [
     f.closedDeals > 0
       ? `${f.closedDeals} closing${f.closedDeals === 1 ? "" : "s"}${f.closedVolume > 0 ? ` (${usd(f.closedVolume)} in volume)` : ""}, ${f.activeDeals} deal${f.activeDeals === 1 ? "" : "s"} in flight.`
@@ -92,7 +104,7 @@ export function composeQuarterlyReview(f: QuarterFacts): QuarterlyReview {
   if (f.conflictsCaught > 0) {
     trust.push(`${f.conflictsCaught} document/date conflict${f.conflictsCaught === 1 ? "" : "s"} caught before ${f.conflictsCaught === 1 ? "it" : "they"} cost anyone a deadline.`)
   }
-  trust.push(f.trustIncidents === 0
+  if (!quiet) trust.push(f.trustIncidents === 0
     ? `Zero trust incidents — no send failed, no deal was flagged, nothing needed a recovery. The standard held.`
     : `${f.trustIncidents} trust incident${f.trustIncidents === 1 ? "" : "s"} (failed sends, flagged deals, recoveries) — each one is on the ledger with what happened next.`)
   // DEAL VELOCITY — the differentiator stat, only when the sample is honest.
@@ -101,14 +113,15 @@ export function composeQuarterlyReview(f: QuarterFacts): QuarterlyReview {
   if (f.accuracyTrustLine) trust.push(f.accuracyTrustLine)
 
   const gaps = [...f.unusedRails]
-  if (f.briefingsOpened === 0) gaps.push(`The morning briefing went unread — it's where handoffs, client recognition, and wins surface daily.`)
+  if (f.briefingsOpened === 0 && !quiet) gaps.push(`The morning briefing went unread — it's where handoffs, client recognition, and wins surface daily.`)
 
   const nextMoves: string[] = []
   if (gaps.length > 0) nextMoves.push(`Turn on one unused rail this month — the first one on the list is the highest-leverage.`)
   if (f.approvals > 0 && f.grantsHeld === 0) nextMoves.push(`Keep approving consistently — grants unlock automatically once a shape earns a clean record.`)
   if (f.expansion) nextMoves.push(`${f.expansion.reason} (suggested: ${f.expansion.suggestTier.replace(/_/g, " ")} plan — your call, nothing changes automatically.)`)
   if (f.trustIncidents > 3) nextMoves.push(`Hold the service-standard drift review — ${f.trustIncidents} moments needed a recovery or an override this quarter. Walk the incident ledger and ask of each rail: does this still feel like concierge?`)
-  if (nextMoves.length === 0) nextMoves.push(`Steady quarter — the next review lands in 90 days.`)
+  // A quiet quarter is not a "steady" one (lane WH): nothing ran to be steady. It says when the next review comes, and nothing more.
+  if (nextMoves.length === 0) nextMoves.push(quiet ? `The next review lands in 90 days.` : `Steady quarter — the next review lands in 90 days.`)
 
   return {
     headline: `Your quarter, ${f.windowLabel}`,
@@ -117,5 +130,6 @@ export function composeQuarterlyReview(f: QuarterFacts): QuarterlyReview {
     teamwork: f.teamworkLines ?? [],
     gaps,
     nextMoves,
+    quiet,
   }
 }

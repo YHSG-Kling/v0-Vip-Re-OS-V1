@@ -79,7 +79,7 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const platform = String(s.platform ?? "social")
       return {
         id: s.id, queue: "social", brokerageId: s.brokerage_id, actionType: "approve_social_post",
-        rationale: `${s.ai_generated ? "AI-drafted" : "Drafted"} ${platform === "all" ? "multi-platform" : platform} post${s.listing_id ? " for a listing" : ""} — review the creative + caption before it posts to a public feed.`,
+        rationale: `${s.ai_generated ? "AI-drafted" : "Drafted"} ${platform === "all" ? "multi-platform" : platform} post${s.listing_id ? " for a listing" : ""} — review its image and caption before it posts to a public feed.`,
         actionInput: {
           content: s.content ?? null, media_urls: Array.isArray(s.media_urls) ? s.media_urls : [],
           hashtags: Array.isArray(s.hashtags) ? s.hashtags : [], platform, post_type: s.post_type ?? null,
@@ -111,7 +111,7 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const reading = newsletterReadingText(n.content)
       return {
         id: n.id, queue: "newsletter", brokerageId: n.brokerage_id, actionType: "approve_newsletter",
-        rationale: `${n.is_ai_generated ? "AI-drafted" : "Drafted"} newsletter "${n.campaign_name ?? n.subject_line ?? "Untitled"}" — review the subject + body before it emails your subscribers.`,
+        rationale: `${n.is_ai_generated ? "AI-drafted" : "Drafted"} newsletter "${n.campaign_name ?? n.subject_line ?? "Untitled"}" — review its subject line and text before it emails your subscribers.`,
         actionInput: {
           campaign_name: n.campaign_name ?? null, subject_line: n.subject_line ?? null,
           content_preview: body.length > 1200 ? body.slice(0, 1200) + "…" : body,
@@ -136,7 +136,7 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const sla = evaluateApprovalSla(d.created_at ?? null, now, { deadlineIso: (d.mailing_date as string | null) ?? null })
       return {
         id: d.id, queue: "direct_mail", brokerageId: d.brokerage_id, actionType: "approve_direct_mail",
-        rationale: `${d.is_ai_generated ? "AI-drafted" : "Drafted"} ${d.piece_type ?? "mail"} campaign "${d.campaign_name ?? "Untitled"}"${d.quantity ? ` (${d.quantity} pieces)` : ""} — review the design + copy before it prints and mails.`,
+        rationale: `${d.is_ai_generated ? "AI-drafted" : "Drafted"} ${d.piece_type ?? "mail"} campaign "${d.campaign_name ?? "Untitled"}"${d.quantity ? ` (${d.quantity} pieces)` : ""} — review its design and text before it prints and mails.`,
         actionInput: {
           campaign_name: d.campaign_name ?? null, copy_text: d.copy_text ?? null, design_url: d.design_url ?? null,
           piece_type: d.piece_type ?? null, quantity: d.quantity ?? null, target_audience: d.target_audience ?? null,
@@ -161,7 +161,9 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       return {
         id: c.id, queue: "ad_creative", brokerageId: c.brokerage_id, actionType: "approve_ad_creative",
         // round QZ (lane FR-B): named by its HEADLINE, as the studio's catalog names it (one name per creative on every screen)
-        rationale: `Paid-ad creative "${c.headline ?? c.variation_name ?? "Untitled"}" — review the headline + copy + CTA before it can run as a paid ad.`,
+        // PLAIN WORDS (wave 159 round QZ pass 9f, lane WH — the review, owner: "headline + copy + CTA" on the decision card). The
+        // card shows this sentence to a person; every source's rationale says what to review in words ("button", not "CTA").
+        rationale: `Paid-ad creative "${c.headline ?? c.variation_name ?? "Untitled"}" — review its headline, text and button before it can run as a paid ad.`,
         actionInput: {
           ad_campaign_id: c.ad_campaign_id ?? null, variation_name: c.variation_name ?? null,
           headline: c.headline ?? null, primary_text: c.primary_text ?? null, description: c.description ?? null,
@@ -189,7 +191,9 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const sla = evaluateApprovalSla(r.created_at ?? null, now, { deadlineIso: (r.scheduled_send_at as string | null) ?? null })
       return {
         id: r.id, queue: "predictive_listing", brokerageId: r.brokerage_id, actionType: "approve_predictive_touch",
-        rationale: `Predicted-seller ${r.channel ?? "outreach"} (PLS ${r.triggering_pls_score ?? "?"}) — review before it reaches the homeowner.`,
+        // Plain words (lane WH): the score is predictive_listing_scores' rollup — how likely the owner is to list — named so; a row
+        // without one says nothing ("PLS ?" did).
+        rationale: `Predicted-seller ${r.channel ?? "outreach"}${r.triggering_pls_score != null ? ` (likely-to-list score ${r.triggering_pls_score})` : ""} — review before it reaches the homeowner.`,
         actionInput: {
           contact_id: r.contact_id ?? null, channel: r.channel ?? null, pls_score: r.triggering_pls_score ?? null,
           subject: r.message_subject ?? null, body: r.message_body ?? null, scheduled_send_at: r.scheduled_send_at ?? null,
@@ -331,7 +335,7 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const sla = evaluateApprovalSla(p.created_at ?? null, now)
       return {
         id: p.id, queue: "podcast", brokerageId: p.brokerage_id, actionType: "approve_podcast_episode",
-        rationale: `Podcast episode "${p.title ?? "Untitled"}" is generated — review before it distributes to Spotify/Apple/etc.`,
+        rationale: `Podcast episode "${p.title ?? "Untitled"}" is generated — review it before it goes out to the podcast apps.`,
         actionInput: { title: p.title ?? null, description: p.description ?? null, audio_url: p.audio_url ?? null },
         status: "proposed", proposedAt: p.created_at ?? null, ageHours: sla.ageHours, slaLevel: sla.level,
       }
