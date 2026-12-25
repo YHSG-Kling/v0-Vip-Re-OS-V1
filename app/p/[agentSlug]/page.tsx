@@ -9,8 +9,9 @@ import {
 } from "lucide-react"
 import { ProfileLeadCaptureForm } from "./profile-lead-capture-form"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
-import { listingPhotoUrl, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
-import { HomeCover } from "@/app/components/portal/HomeCover"
+import { listingPhotoUrl, readableTextOn, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
+import { HomeCover, TenantMarkBadge } from "@/app/components/portal/HomeCover"
+import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 60
@@ -34,6 +35,11 @@ interface AgentProfileData {
   brokerageName: string | null
   brokeragePhone: string | null
   brokerageLogoUrl: string | null
+  /** The brokerage's own website (app/site/[slug]) — null when it has no slug or is archived / deleted (that address 404s). */
+  brokerageSiteHref: string | null
+  /** The agent's own office (agents.location_id → locations, this brokerage's, active) — "Harbor Office", "Port Wren, FL". */
+  officeName: string | null
+  officePlace: string | null
   primaryColor: string | null
   totalSalesLifetime: number | null
   listingsActive: number | null
@@ -88,7 +94,7 @@ async function loadProfile(slug: string): Promise<{
     .select(
       "id, user_id, brokerage_id, license_number, license_state, photo_url, " +
       "bio, specializations, years_experience, phone_mobile, phone_office, " +
-      "total_sales_lifetime"
+      "total_sales_lifetime, location_id"
     )
     .eq("public_slug", slug)
     .maybeSingle()
@@ -99,7 +105,7 @@ async function loadProfile(slug: string): Promise<{
   const [{ data: user }, { data: brokerage }, { data: listings, count: activeListingCount, error: listingsError }, { data: reviews }] =
     await Promise.all([
       svc.from("users").select("first_name, last_name, email, phone").eq("id", agent.user_id).maybeSingle(),
-      svc.from("brokerages").select("name, phone, logo_url, primary_color, slug, widget_enabled").eq("id", agent.brokerage_id).maybeSingle(),
+      svc.from("brokerages").select("name, phone, logo_url, primary_color, slug, widget_enabled, status, deleted_at").eq("id", agent.brokerage_id).maybeSingle(),
       svc
         .from("listings")
         .select("id, address, city, state, list_price, bedrooms, bathrooms, sqft, status, primary_photo_url", { count: "exact" })
@@ -118,6 +124,14 @@ async function loadProfile(slug: string): Promise<{
         .order("created_at", { ascending: false })
         .limit(8),
     ])
+
+  // The agent's office, for the line that says where they work when no bio is stored: only this brokerage's, only an active one.
+  // A refused read is said and shows no office — never another brokerage's.
+  const { data: office, error: officeErr } = agent.location_id
+    ? await svc.from("locations").select("name, city, state, status").eq("id", agent.location_id).eq("brokerage_id", agent.brokerage_id).maybeSingle()
+    : { data: null, error: null }
+  if (officeErr) console.warn("[p/agent] the agent's office was not read — no office named:", officeErr.message)
+  const liveOffice = office && ((office as { status?: string | null }).status ?? "active") === "active" ? (office as { name?: string | null; city?: string | null; state?: string | null }) : null
 
   const { data: agentIdentity } = await svc.from("ai_identity_profiles")
     .select("assistant_name").eq("scope_type", "agent").eq("scope_id", agent.id).maybeSingle()
@@ -155,6 +169,14 @@ async function loadProfile(slug: string): Promise<{
       brokerageName: brokerage?.name ?? null,
       brokeragePhone: brokerage?.phone ?? null,
       brokerageLogoUrl: (brokerage as { logo_url?: string | null } | null)?.logo_url ?? null,
+      // THE WAY BACK TO THE BROKERAGE (wave 159 round QZ, lane WB): the tenant website every brokerage with a slug has
+      // (tenantWebsitePath, the one spelling). An archived or deleted brokerage's address does not serve its site, so no link.
+      brokerageSiteHref: (() => {
+        const b = brokerage as { slug?: string | null; status?: string | null; deleted_at?: string | null } | null
+        return b?.slug && !b.deleted_at && b.status !== "archived" ? tenantWebsitePath(b.slug) : null
+      })(),
+      officeName: liveOffice?.name?.trim() || null,
+      officePlace: [liveOffice?.city?.trim(), liveOffice?.state?.trim()].filter(Boolean).join(", ") || null,
       // The website's own rule (siteBrandColor): a #rrggbb value, else the neutral navy — an unchecked stored value was painted as is.
       primaryColor: siteBrandColor(brokerage?.primary_color).color,
       totalSalesLifetime: agent.total_sales_lifetime ?? null,
@@ -210,14 +232,50 @@ export default async function AgentPublicProfilePage({
   const firstName = profile.fullName.split(" ")[0]
   // The brokerage's mark on a listing with no photo yet (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
   const mark: TenantMark | null = tenantMarkFrom(profile.brokerageName ? { displayName: profile.brokerageName, visual: { logoUrl: profile.brokerageLogoUrl, primaryColor: brand } } : null)
+  // ONE FILLED ACTION IN THE HEADER (wave 159 round QZ, lane WB): Call, Email and the home-value link were three equal outlines,
+  // so the header had no primary. The first way to reach the agent directly is filled in the brokerage's color — Call when a
+  // number is on file, else Email; the home-value link stays an outline (lane UG). The form's "Send Message" is the other
+  // filled control, at the foot of the form, never in the same view as the header's.
+  const primaryContact: "call" | "email" | null = phoneDisplay ? "call" : profile.email ? "email" : null
+  const filledStyle = { backgroundColor: brand, color: readableTextOn(brand), borderColor: brand }
+  // WHERE THEY WORK AND WHOM THEY HELP, WHEN NO BIO IS STORED (wave 159 round QZ, lane WB). The bio is agents.bio — the agent
+  // writes it (app/actions/user-profile.ts updateMyAgentIdentity) and the About card below prints it. Without one the header
+  // said only years, license and two tags. This line is built ONLY from stored facts: the brokerage's name, the agent's own
+  // active office (agents.location_id) and the agent's own specializations. It takes the place of the grey brokerage line and
+  // the tag row, which it restates; with a bio stored, those two show as before. With none of the three facts, no line.
+  const focus = (profile.specializations ?? []).map((s) => s.trim()).filter(Boolean)
+  const where = profile.brokerageName
+    ? ` with ${profile.officeName ? `${profile.brokerageName}'s ${profile.officeName}${profile.officePlace ? ` in ${profile.officePlace}` : ""}` : profile.brokerageName}`
+    : ""
+  const aboutLine = profile.bio || (!where && focus.length === 0)
+    ? null
+    : `${profile.fullName} is a real estate agent${where}${focus.length ? `, focused on ${new Intl.ListFormat("en-US", { style: "long", type: "conjunction" }).format(focus)}` : ""}.`
 
   return (
     <div className="min-h-screen bg-gray-50">
+      {/* THE BROKERAGE BAR (wave 159 round QZ, lane WB): the listing page opens with the brokerage's bar; this page opened on the
+          agent, with the brand a small grey line under the name and no way back to the brokerage. The bar names the brokerage
+          with its mark and links to its website. */}
+      {profile.brokerageName && (
+        <header className="sticky top-0 z-40 border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur" style={{ borderTopColor: brand, borderTopWidth: 4 }} data-agent-brokerage-bar="">
+          <div className="max-w-5xl mx-auto flex h-14 items-center px-6">
+            {profile.brokerageSiteHref ? (
+              <Link href={profile.brokerageSiteHref} className="flex min-w-0 items-center gap-2.5 rounded-sm text-sm font-semibold text-gray-900 hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900" data-agent-brokerage-site="">
+                {mark ? <TenantMarkBadge brand={mark} /> : null}
+                <span className="truncate">{profile.brokerageName}</span>
+              </Link>
+            ) : (
+              <span className="flex min-w-0 items-center gap-2.5 text-sm font-semibold text-gray-900">
+                {mark ? <TenantMarkBadge brand={mark} /> : null}
+                <span className="truncate">{profile.brokerageName}</span>
+              </span>
+            )}
+          </div>
+        </header>
+      )}
+
       {/* Hero */}
-      <header
-        className="bg-white border-b"
-        style={{ borderTopColor: brand, borderTopWidth: 4 }}
-      >
+      <section className="bg-white border-b" aria-label={profile.fullName} style={profile.brokerageName ? undefined : { borderTopColor: brand, borderTopWidth: 4 }}>
         <div className="max-w-5xl mx-auto px-6 py-8 flex flex-col sm:flex-row gap-6 items-start">
           {profile.photoUrl ? (
             <img
@@ -236,9 +294,11 @@ export default async function AgentPublicProfilePage({
 
           <div className="flex-1 min-w-0">
             <h1 className="text-3xl font-bold">{profile.fullName}</h1>
-            {profile.brokerageName && (
+            {aboutLine ? (
+              <p className="mt-1 max-w-prose text-sm leading-relaxed text-gray-700" data-agent-about-line="">{aboutLine}</p>
+            ) : profile.brokerageName ? (
               <p className="text-sm text-gray-600 mt-0.5">{profile.brokerageName}</p>
-            )}
+            ) : null}
 
             <div className="flex flex-wrap gap-3 mt-3 text-sm text-gray-600">
               {profile.yearsExperience != null && (
@@ -263,7 +323,7 @@ export default async function AgentPublicProfilePage({
               )}
             </div>
 
-            {profile.specializations && profile.specializations.length > 0 && (
+            {!aboutLine && profile.specializations && profile.specializations.length > 0 && (
               <div className="flex flex-wrap gap-1.5 mt-3">
                 {profile.specializations.map((s) => (
                   <Badge key={s} variant="outline" className="text-xs">{s}</Badge>
@@ -276,16 +336,16 @@ export default async function AgentPublicProfilePage({
                 page publishes for the agent (users.email); with none on file there is no Email action. */}
             <div className="flex flex-wrap gap-2 mt-4">
               {phoneDisplay && (
-                <Button asChild size="sm" variant="outline" className="gap-1.5">
-                  <a href={`tel:${phoneDisplay}`}>
+                <Button asChild size="sm" variant={primaryContact === "call" ? "default" : "outline"} className="gap-1.5" style={primaryContact === "call" ? filledStyle : undefined}>
+                  <a href={`tel:${phoneDisplay}`} data-agent-primary-action={primaryContact === "call" ? "" : undefined}>
                     <Phone className="h-3.5 w-3.5" aria-hidden="true" />
                     Call {firstName}
                   </a>
                 </Button>
               )}
               {profile.email && (
-                <Button asChild size="sm" variant="outline" className="gap-1.5">
-                  <a href={`mailto:${profile.email}`} data-agent-email="">
+                <Button asChild size="sm" variant={primaryContact === "email" ? "default" : "outline"} className="gap-1.5" style={primaryContact === "email" ? filledStyle : undefined}>
+                  <a href={`mailto:${profile.email}`} data-agent-email="" data-agent-primary-action={primaryContact === "email" ? "" : undefined}>
                     <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                     Email {firstName}
                   </a>
@@ -303,7 +363,7 @@ export default async function AgentPublicProfilePage({
             </div>
           </div>
         </div>
-      </header>
+      </section>
 
       {/* THE PAGE, REBALANCED (wave 159 round QZ, lane SE). At 1440 the contact form sat in the narrow right third, where its
           consent text (held verbatim — counsel's copy) wrapped to ~1,900 px while the left two thirds held two small listing

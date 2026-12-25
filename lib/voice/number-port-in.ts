@@ -159,10 +159,10 @@ export function validatePortInInput(raw: Partial<PortInInput> | null | undefined
     if (!t(n)) continue
     const e = e164(n)
     if (!e) { missing.push(`"${t(n)}" is not a valid US phone number`); continue }
-    if (isTollFreeNumber(e)) { missing.push(`${e} is toll-free — Twilio's port-in API covers local and mobile numbers only; toll-free ports go through Twilio support`); continue }
+    if (isTollFreeNumber(e)) { missing.push(`${e} is toll-free — Twilio moves local and mobile numbers only here; Twilio support moves toll-free numbers`); continue }
     if (!numbers.includes(e)) numbers.push(e)
   }
-  if (numbers.length === 0 && !missing.some((m) => /valid US|toll-free/.test(m))) missing.push("At least one phone number to port")
+  if (numbers.length === 0 && !missing.some((m) => /valid US|toll-free/.test(m))) missing.push("At least one phone number to move")
   if (numbers.length > PORT_MAX_NUMBERS_PER_REQUEST) missing.push(`At most ${PORT_MAX_NUMBERS_PER_REQUEST} numbers per request`)
   if (!t(r.customerName)) missing.push("Account holder name exactly as your current carrier has it")
   const customerType = r.customerType === "Individual" ? "Individual" : r.customerType === "Business" ? "Business" : null
@@ -176,7 +176,7 @@ export function validatePortInInput(raw: Partial<PortInInput> | null | undefined
 
   for (const v of ctx.portability ?? []) {
     if (!numbers.includes(v.phoneNumber)) continue
-    if (!v.portable) missing.push(`${v.phoneNumber} cannot be ported to Twilio${v.notPortableReason ? `: ${v.notPortableReason}` : ""}`)
+    if (!v.portable) missing.push(`${v.phoneNumber} cannot be moved to Twilio${v.notPortableReason ? `: ${v.notPortableReason}` : ""}`)
     if (v.pinAndAccountNumberRequired) {
       if (!t(r.accountNumber)) missing.push(`${v.phoneNumber}: the current carrier requires the account number`)
       if (!t(r.pins?.[v.phoneNumber])) missing.push(`${v.phoneNumber}: the current carrier requires the port-out PIN`)
@@ -186,8 +186,8 @@ export function validatePortInInput(raw: Partial<PortInInput> | null | undefined
   const earliest = new Date(Date.UTC(ctx.today.getUTCFullYear(), ctx.today.getUTCMonth(), ctx.today.getUTCDate() + PORT_MIN_LEAD_DAYS))
   let target = t(r.targetPortInDate)
   if (target) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(target) || Number.isNaN(Date.parse(`${target}T00:00:00Z`))) missing.push("Target port date must be YYYY-MM-DD")
-    else if (Date.parse(`${target}T00:00:00Z`) < earliest.getTime()) missing.push(`Target port date must be on or after ${isoDay(earliest)} (US ports need ${PORT_MIN_LEAD_DAYS} days)`)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(target) || Number.isNaN(Date.parse(`${target}T00:00:00Z`))) missing.push("Target move date must be YYYY-MM-DD")
+    else if (Date.parse(`${target}T00:00:00Z`) < earliest.getTime()) missing.push(`Target move date must be on or after ${isoDay(earliest)} (US number moves need ${PORT_MIN_LEAD_DAYS} days)`)
   } else target = defaultPortDate(ctx.today)
 
   if (missing.length) return { ok: false, missing }
@@ -249,18 +249,18 @@ export function describePortIn(r: PortInRecord): { phase: PortPhase; headline: s
   const st = normalizePortStatus(r.status)
   const rejected = r.numbers.filter((n) => (NUMBER_REJECTED as readonly string[]).includes(normalizePortStatus(n.status)))
   const nums = r.numbers.map((n) => n.phone).join(", ")
-  if (st === "canceled" || st === "canceling") return { phase: "canceled", headline: `Port ${st === "canceling" ? "being canceled" : "canceled"} (${nums}).`, nextStep: "Nothing moved. Submit a new request once the details are corrected." }
+  if (st === "canceled" || st === "canceling") return { phase: "canceled", headline: `Number move ${st === "canceling" ? "being canceled" : "canceled"} (${nums}).`, nextStep: "Nothing moved. Submit a new request once the details are corrected." }
   if (st === "action_required" || rejected.length) {
     return { phase: "action_required", headline: `Your current carrier rejected ${rejected.map((n) => n.phone).join(", ") || nums}.`, nextStep: `Fix and resubmit: ${rejected.map((n) => n.rejection).filter(Boolean).join(" · ") || "see the rejection reason"} (name, address, account number and PIN must match the carrier's record exactly).` }
   }
   if (st === "completed") {
     const pending = r.numbers.filter((n) => normalizePortStatus(n.status) === "completed" && !n.landed)
-    if (pending.length) return { phase: "landing", headline: `Ported — connecting ${pending.map((n) => n.phone).join(", ")} to your AI line.`, nextStep: pending.some((n) => n.landError) ? `Connecting failed: ${pending.map((n) => n.landError).filter(Boolean).join(" · ")} — it retries every hour.` : "Automatic — business registration starts the moment it lands." }
-    return { phase: "completed", headline: `Ported and live: ${nums}.`, nextStep: "Business registration started automatically — see Carrier registration below." }
+    if (pending.length) return { phase: "landing", headline: `Moved — connecting ${pending.map((n) => n.phone).join(", ")} to your AI line.`, nextStep: pending.some((n) => n.landError) ? `Connecting failed: ${pending.map((n) => n.landError).filter(Boolean).join(" · ")} — it retries every hour.` : "Automatic — business registration starts the moment it lands." }
+    return { phase: "completed", headline: `Moved and live: ${nums}.`, nextStep: "Business registration started automatically — see Carrier registration below." }
   }
   if (st === "waiting_for_signature") return { phase: "waiting_for_signature", headline: `Waiting for the Letter of Authorization to be signed (sent to ${r.repEmail}).`, nextStep: `Sign it within 30 days${r.signatureUrl ? ` at ${r.signatureUrl}` : " from the e-mail Twilio sent"} — otherwise the request cancels itself.` }
-  if (st === "in_progress") return { phase: "in_progress", headline: `Submitted to your current carrier${r.targetDate ? ` — target port date ${r.targetDate}` : ""}.`, nextStep: "Keep your current service active until the port completes; cancelling it early kills the port." }
-  return { phase: "in_review", headline: `Twilio is reviewing the port request (${nums}).`, nextStep: "Nothing to do — it moves on its own; watch for the signature e-mail." }
+  if (st === "in_progress") return { phase: "in_progress", headline: `Submitted to your current carrier${r.targetDate ? ` — target move date ${r.targetDate}` : ""}.`, nextStep: "Keep your current service active until the move completes; cancelling it early stops the move." }
+  return { phase: "in_review", headline: `Twilio is reviewing the request to move (${nums}).`, nextStep: "Nothing to do — it moves on its own; watch for the signature e-mail." }
 }
 
 // ── Persistence (brokerage_settings.settings.phone_port_ins) ─────────────────
@@ -350,16 +350,16 @@ export async function submitPortIn(
   if (!verdict.allowed) return { ok: false, error: verdict.reason ?? "Your plan's active-number limit has been reached — nothing was filed" }
 
   const creds = await portCreds(svc, brokerageId, deps)
-  if (!creds) return { ok: false, error: "The telephone line isn't connected yet, so a port can't be filed — nothing was filed." }
+  if (!creds) return { ok: false, error: "The telephone line isn't connected yet, so a number move can't be filed — nothing was filed." }
 
   const pre = validatePortInInput(input, { today: now })
-  if (!pre.ok) return { ok: false, error: "The port request is incomplete", missing: pre.missing }
+  if (!pre.ok) return { ok: false, error: "The request to move your number is incomplete", missing: pre.missing }
   const portable = await checkNumbersPortable(svc, brokerageId, pre.value.phoneNumbers, { ...deps, creds })
   if (!portable.ok) return { ok: false, error: portable.error }
   const v = validatePortInInput(input, { today: now, portability: portable.verdicts })
-  if (!v.ok) return { ok: false, error: "The port request is incomplete", missing: v.missing }
+  if (!v.ok) return { ok: false, error: "The request to move your number is incomplete", missing: v.missing }
 
-  if (!utilityBill || utilityBill.bytes.byteLength === 0) return { ok: false, error: "The port request is incomplete", missing: ["A recent utility bill / carrier invoice (PDF or image, ≤30 days old, ≤10 MB) showing the account holder and service address"] }
+  if (!utilityBill || utilityBill.bytes.byteLength === 0) return { ok: false, error: "The request to move your number is incomplete", missing: ["A recent utility bill / carrier invoice (PDF or image, ≤30 days old, ≤10 MB) showing the account holder and service address"] }
   if (utilityBill.bytes.byteLength > 10 * 1024 * 1024) return { ok: false, error: "The utility bill must be 10 MB or smaller" }
 
   const adapter = deps?.adapter ?? (await import("@/lib/providers/twilio/client"))
@@ -380,7 +380,7 @@ export async function submitPortIn(
     notificationEmails: [val.authorizedRepresentativeEmail],
     targetPortInDate: val.targetPortInDate,
   })
-  if (!created.ok || !created.data) return { ok: false, error: `Twilio refused the port request (${created.status ?? "—"}): ${created.error ?? "unknown"}` }
+  if (!created.ok || !created.data) return { ok: false, error: `Twilio refused the request to move your number (${created.status ?? "—"}): ${created.error ?? "unknown"}` }
 
   const record: PortInRecord = {
     sid: created.data.sid,
@@ -400,7 +400,7 @@ export async function submitPortIn(
   }
   const saved = await savePortIns(svc, brokerageId, (rs) => [record, ...rs.filter((r) => r.sid !== record.sid)])
   // The request IS filed at Twilio — a failed local save is reported, never hidden.
-  if (!saved.ok) return { ok: false, error: `The port was FILED with Twilio (request ${record.sid}) but the local record did not save: ${saved.error}. Support can re-link it; do not file it twice.` }
+  if (!saved.ok) return { ok: false, error: `The number move was FILED with Twilio (request ${record.sid}) but the local record did not save: ${saved.error}. Support can re-link it; do not file it twice.` }
   return { ok: true, record, status: describePortIn(record) }
 }
 

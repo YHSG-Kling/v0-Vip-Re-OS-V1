@@ -4,7 +4,7 @@ import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sy
 import type { Metadata } from "next"
 import Image from "next/image"
 import { Card, CardContent } from "@/components/ui/card"
-import { Bed, Bath, Square, Calendar, MapPin, Phone, Mail } from "lucide-react"
+import { Bed, Bath, Ruler, Calendar, MapPin, Phone, Mail } from "lucide-react"
 import { ListingContactCard, ScheduleShowingAnchor } from "./public-showing-form"
 import { OutsideAgentShowingForm } from "./outside-agent-showing-form"
 import { LandingVideo } from "@/app/components/public-site/LandingVideo"
@@ -13,7 +13,7 @@ import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 import Link from "next/link"
 import { getLandingPageBySlug, getNeighborhoodData, getSimilarListings, incrementLandingPageViews, logLandingSession } from "@/app/actions/listing-landing"
 import { NeighborhoodWidget } from "@/app/components/listing-landing/NeighborhoodWidget"
-import { PropertyPaymentCard } from "@/app/components/listing-landing/PropertyPaymentCard"
+import { PropertyPaymentCard, type PaymentFactsOnFile } from "@/app/components/listing-landing/PropertyPaymentCard"
 import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
 import { buildRealEstateListingJsonLd, buildBreadcrumbJsonLd, serializeJsonLd } from "@/lib/geo/video-landing"
 import { siteUrl } from "@/lib/platform/site-url"
@@ -90,6 +90,28 @@ async function publicTenantName(service: ReturnType<typeof createServiceClient>,
   const { data, error } = await service.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
   if (error) console.error("[listings/public] brokerage name read refused:", error.message)
   return (data as { name: string | null } | null)?.name ?? null
+}
+
+/**
+ * WHAT IS ON FILE FOR THIS HOME'S PAYMENT ESTIMATE (wave 159 round QZ, lane WB). The calculator's intro said it used "the
+ * property-tax bill and HOA dues where they are already on file" and then asked for a tax rate and HOA dues, never saying
+ * whether anything was on file for THIS home. The answer comes from the SAME door the card's "Calculate" asks for an anonymous
+ * visitor — app/actions/calculators.ts getPublicPropertyFacts → lookupPublicPropertyFacts with STORED_FACTS_ONLY: the
+ * brokerage's own listing row (list price, hoa_dues) and a county record the OS already holds. STORED_FACTS_ONLY calls no
+ * provider, so a page view still spends nothing. null = not read (the card then claims nothing either way).
+ */
+async function paymentFactsOnFile(listing: { brokerage_id: string; address: string | null; city: string | null; state: string | null; zip: string | null }): Promise<PaymentFactsOnFile | null> {
+  if (!listing.address?.trim()) return null
+  try {
+    const { lookupPublicPropertyFacts, STORED_FACTS_ONLY } = await import("@/lib/ai-isa/property-lookup-rail")
+    const r = await lookupPublicPropertyFacts({ brokerageId: listing.brokerage_id, address: { street: listing.address, city: listing.city, state: listing.state, zip: listing.zip } }, STORED_FACTS_ONLY)
+    if (r.rungsTried.length === 0) return null
+    const f = r.facts
+    return { listPrice: f?.listPrice ?? null, annualPropertyTax: f?.annualPropertyTax ?? null, propertyTaxYear: f?.propertyTaxYear ?? null, hoaMonthly: f?.hoaMonthly ?? null }
+  } catch (e) {
+    console.warn("[listings/public] the stored payment facts were not read — the calculator claims nothing on file either way:", e instanceof Error ? e.message : String(e))
+    return null
+  }
 }
 
 // The tab's shape is the ONE tenant vocabulary (tenantPageMetadata, lib/platform/product-brand.ts).
@@ -237,12 +259,13 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   const landing = search.lp && listing.status !== "coming_soon" ? await getLandingPageBySlug(search.lp).catch(() => null) : null
   const generated = landing && landing.listing_id === listing.id && landing.brokerage_id === listing.brokerage_id ? landing.content : null
   if (generated) void incrementLandingPageViews(landing!.id, landing!.view_count)
-  const [neighborhood, similarListings] = isActive && listing.brokerage_id
+  const [neighborhood, similarListings, paymentOnFile] = isActive && listing.brokerage_id
     ? await Promise.all([
         getNeighborhoodData(listing.id),
         getSimilarListings(listing.id),
+        paymentFactsOnFile({ ...listing, brokerage_id: listing.brokerage_id }),
       ])
-    : [null, []]
+    : [null, [], null]
   const daysOnMarket = isActive ? computeDaysOnMarket(listing.go_live_date ?? null) : null
 
   // Fetch media, agent info, and brokerage in parallel
@@ -390,8 +413,10 @@ export default async function PublicListingPage({ params, searchParams }: Listin
 
       {/* Hero — full-width photo. With no approved photo yet (wave 159 round QZ, lane SE) it is a SHORTER titled cover in the
           brokerage's color with its mark, saying photos are coming and offering the tour — not 540 px of an empty-square icon
-          over "No photos available". */}
-      <div className="relative w-full bg-gray-900" style={{ height: hasHeroPhoto ? "min(60vh, 540px)" : "min(44vh, 340px)" }}>
+          over "No photos available". SHORTER AGAIN from lg up (lane WB): at 1440 the 340 px cover was mostly empty gradient
+          above one line of title; its words need ~250 px once the title and price share a row, as they do from lg. A phone and a
+          tablet keep 340 px, where the price can wrap under the title. */}
+      <div className={`relative w-full bg-gray-900 ${hasHeroPhoto ? "" : "h-[340px] lg:h-[260px]"}`} style={hasHeroPhoto ? { height: "min(60vh, 540px)" } : undefined} data-listing-hero-frame="">
         {hasHeroPhoto ? (
           <Image
             src={heroPhoto!.file_url || heroPhoto!.thumbnail_url}
@@ -407,7 +432,8 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             style={{ backgroundColor: coverColor, backgroundImage: "linear-gradient(135deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0) 55%, rgba(0,0,0,0.18) 100%)", color: readableTextOn(coverColor) }}
             data-listing-hero="titled"
           >
-            <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-8 pt-5 text-sm font-medium">
+            {/* ON THE PAGE'S COLUMN (lane WB): the same max-w-6xl + px-4 sm:px-6 as the header bar and the body below. */}
+            <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-6 pt-5 text-sm font-medium">
               {mark ? <TenantMarkBadge brand={mark} /> : null}
               <span className="uppercase tracking-wide text-xs font-semibold opacity-90">Photos coming soon</span>
               <a href="#schedule" className="underline underline-offset-2 opacity-95 hover:opacity-100">Request a showing to see it in person</a>
@@ -417,8 +443,11 @@ export default async function PublicListingPage({ params, searchParams }: Listin
 
         {/* Gradient overlay + price badge */}
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-        <div className="absolute bottom-0 left-0 right-0 px-4 sm:px-8 pb-6 pt-12">
-          <div className="max-w-6xl mx-auto">
+        {/* THE TITLE AND PRICE ON THE PAGE'S COLUMN (wave 159 round QZ, lane WB): the padding sat OUTSIDE the max-w-6xl box, so at
+            1440 the title began at x≈144 and the price ended at x≈1296, 24 px outside the 168–1272 edges of the header bar and
+            the body. The padding is inside the box now, as the header's is. */}
+        <div className="absolute bottom-0 left-0 right-0 pb-6 pt-12">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6" data-listing-hero-column="">
             <div className="flex items-end justify-between gap-4 flex-wrap">
               <div>
                 <span
@@ -499,8 +528,9 @@ export default async function PublicListingPage({ params, searchParams }: Listin
 
       {/* Main content grid. REBALANCED (wave 159 round QZ, lane VD): the contact card, consent words and all, stood in the
           third-width column and ran ~1,300 px past the home's details at 1440, leaving that much blank beside it. It is now a
-          full-width band under the two columns; the similar homes sit under the agent card. Source order is the phone's order,
-          unchanged: details, similar homes, agent, request, outside agent. */}
+          full-width band under the two columns; the similar homes sit under the agent card. Every block is PLACED at lg (column
+          and row), so source order is only the phone's order — THIS home first (lane WB: another home came before this home's
+          agent and inquiry at 390): details, agent, request, outside agent, then similar homes. */}
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-3 lg:grid-rows-[auto_1fr] gap-8">
         {/* LEFT — Details */}
         <div className="lg:col-span-2 lg:col-start-1 lg:row-start-1 lg:row-span-2 space-y-8">
@@ -523,7 +553,8 @@ export default async function PublicListingPage({ params, searchParams }: Listin
               )}
               {listing.sqft != null && (
                 <div className="flex flex-col items-center gap-1 p-4 rounded-xl border border-gray-200 bg-gray-50">
-                  <Square className="h-6 w-6 text-[var(--tenant)]" />
+                  {/* An area measure, not a bare square (lane WB): the empty square read as an unticked box or a missing icon. */}
+                  <Ruler className="h-6 w-6 text-[var(--tenant)]" aria-hidden="true" />
                   <span className="text-2xl font-bold text-gray-900">
                     {Number(listing.sqft).toLocaleString()}
                   </span>
@@ -612,10 +643,12 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             </section>
           )}
 
-          {/* Payment from this home's own tax bill + HOA; runs only on click. */}
+          {/* Payment from this home's own tax bill + HOA; the estimate runs only on click. The card is told what is on file (the
+              stored-facts read above), so its intro says that for THIS home. "Calculate" is an OUTLINE in the brokerage's color
+              (lane WB): filled, it competed with the page's one primary, the showing request. */}
           {isActive && (
-            <div className="[&_[data-slot=button]]:bg-[var(--tenant)] [&_[data-slot=button]]:text-[var(--on-tenant)] [&_[data-slot=button]:hover]:bg-[var(--tenant)] [&_[data-slot=button]:hover]:opacity-90">
-              <PropertyPaymentCard listingSlug={listing.id} />
+            <div className="[&_[data-slot=button]]:border-[var(--tenant)] [&_[data-slot=button]]:text-[var(--tenant)] [&_[data-slot=button]:hover]:bg-gray-50">
+              <PropertyPaymentCard listingSlug={listing.id} onFile={paymentOnFile} />
             </div>
           )}
 
@@ -627,44 +660,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
               consent block, not two full walls of it. */}
         </div>
 
-        {similarListings.length > 0 && (
-          <section className="min-w-0 lg:col-start-3 lg:row-start-2 lg:self-start" data-similar-listings="">
-            <h2 className="text-lg font-semibold text-gray-900 mb-3">Similar Listings Nearby</h2>
-            {/* TWO across at most (wave 159 round QZ, lane TE: three made a ~230 px card); ONE across in the third-width
-                column at lg (lane VD), so a card stays ≥ ~300 px; the cover lays out in flow (HomeCover.tsx). */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
-              {similarListings.map((similar) => {
-                const photo = listingPhotoUrl(similar.photo_url)
-                return (
-                  <Link key={similar.id} href={`/listings/${similar.id}`} className="block rounded-lg border border-gray-200 overflow-hidden hover:shadow-md transition-shadow" data-home-card="">
-                    {photo ? (
-                      <div className="relative aspect-[4/3] bg-gray-100">
-                        <Image src={photo} alt={similar.address ?? "Listing"} fill className="object-cover" sizes="(min-width: 640px) 360px, 100vw" />
-                      </div>
-                    ) : (
-                      // TYPOGRAPHIC with no photo (wave 159 round QZ, lane UG): a thin band in the brokerage's color with its
-                      // mark, the street and "Photos coming soon"; the body carries the price large, the city and the facts.
-                      <HomeCover title={similar.address ?? "Home for sale"} brand={mark} compact={{ note: "Photos coming soon" }} />
-                    )}
-                    <div className="p-3">
-                      <p className={`${photo ? "" : "text-xl "}font-semibold text-gray-900`} data-home-card-price="">{similar.list_price ? `$${Number(similar.list_price).toLocaleString()}` : "Price on Request"}</p>
-                      {/* The street once: under a photo the body names the home; the band already prints it. */}
-                      {photo && similar.address ? <p className="text-sm text-gray-500">{similar.address}</p> : null}
-                      {(() => {
-                        // The same facts line as the homepage's card for the same home (lane UG): it dropped the square feet.
-                        const facts = [photo ? "" : [similar.city, similar.state].filter(Boolean).join(", "), similar.bedrooms != null ? `${similar.bedrooms} bd` : "", similar.bathrooms != null ? `${similar.bathrooms} ba` : "", similar.sqft != null ? `${Number(similar.sqft).toLocaleString()} sqft` : ""].filter(Boolean)
-                        return facts.length > 0 ? <p className="text-sm text-gray-500" data-home-card-facts="">{facts.join(" · ")}</p> : null
-                      })()}
-                      <p className="mt-2 text-xs font-semibold text-[var(--tenant)]">See the home →</p>
-                    </div>
-                  </Link>
-                )
-              })}
-            </div>
-          </section>
-        )}
-
-        {/* RIGHT — Agent card, then the similar homes */}
+        {/* RIGHT — Agent card (the similar homes are placed under it at lg, after the requests in source order) */}
         <div className="min-w-0 lg:col-start-3 lg:row-start-1">
           {/* Agent card. The Card's own py-6 sat on top of the content's p-5 (and a trailing mb-4), so the card was ~45 px of
               padding above its two lines and ~60 px below them (wave 159 round QZ, lane TE): the content's padding is the card's. */}
@@ -734,8 +730,10 @@ export default async function PublicListingPage({ params, searchParams }: Listin
           </Card>
         </div>
 
-        {/* THE REQUESTS — a full-width band under both columns, held to a readable measure. */}
-        <div className="lg:col-span-3 w-full max-w-3xl mx-auto space-y-6" data-listing-contact-band="">
+        {/* THE REQUESTS — a full-width band under both columns. ON THE PAGE'S COLUMN EDGES (wave 159 round QZ, lane WB): it was
+            held to a centred max-w-3xl (336–1104 at 1440) with blank on both sides; it now spans the column like the header, hero
+            and details, and the forms inside lay out as two panels at lg (./public-showing-form.tsx) to keep a readable measure. */}
+        <div className="lg:col-span-3 lg:col-start-1 lg:row-start-3 w-full space-y-6" data-listing-contact-band="">
           {/* THE contact card: request a showing OR ask a question — one form at a time, one consent block (wave 159 round
               QZ, lane SE). Each request keeps its own door and its own consent wording (showing_request / listing_inquiry). */}
           <Card className="gap-0 border border-gray-200 border-t-[3px] border-t-[var(--tenant)] bg-gray-50 py-0 overflow-hidden scroll-mt-20" id="schedule">
@@ -750,12 +748,50 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             <OutsideAgentShowingForm listingId={listingId} />
           </div>
         </div>
+
+        {similarListings.length > 0 && (
+          <section className="min-w-0 lg:col-start-3 lg:row-start-2 lg:self-start" data-similar-listings="">
+            <h2 className="text-lg font-semibold text-gray-900 mb-3">Similar Listings Nearby</h2>
+            {/* TWO across at most (wave 159 round QZ, lane TE: three made a ~230 px card); ONE across in the third-width
+                column at lg (lane VD), so a card stays ≥ ~300 px; the cover lays out in flow (HomeCover.tsx). */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
+              {similarListings.map((similar) => {
+                const photo = listingPhotoUrl(similar.photo_url)
+                return (
+                  <Link key={similar.id} href={`/listings/${similar.id}`} className="block rounded-lg border border-gray-200 overflow-hidden hover:shadow-md transition-shadow" data-home-card="">
+                    {photo ? (
+                      <div className="relative aspect-[4/3] bg-gray-100">
+                        <Image src={photo} alt={similar.address ?? "Listing"} fill className="object-cover" sizes="(min-width: 640px) 360px, 100vw" />
+                      </div>
+                    ) : (
+                      // TYPOGRAPHIC with no photo (wave 159 round QZ, lane UG): a thin band in the brokerage's color with its
+                      // mark, the street and "Photos coming soon"; the body carries the price large, the city and the facts.
+                      <HomeCover title={similar.address ?? "Home for sale"} brand={mark} compact={{ note: "Photos coming soon" }} />
+                    )}
+                    <div className="p-3">
+                      <p className={`${photo ? "" : "text-xl "}font-semibold text-gray-900`} data-home-card-price="">{similar.list_price ? `$${Number(similar.list_price).toLocaleString()}` : "Price on Request"}</p>
+                      {/* The street once: under a photo the body names the home; the band already prints it. */}
+                      {photo && similar.address ? <p className="text-sm text-gray-500">{similar.address}</p> : null}
+                      {(() => {
+                        // The same facts line as the homepage's card for the same home (lane UG): it dropped the square feet.
+                        const facts = [photo ? "" : [similar.city, similar.state].filter(Boolean).join(", "), similar.bedrooms != null ? `${similar.bedrooms} bd` : "", similar.bathrooms != null ? `${similar.bathrooms} ba` : "", similar.sqft != null ? `${Number(similar.sqft).toLocaleString()} sqft` : ""].filter(Boolean)
+                        return facts.length > 0 ? <p className="text-sm text-gray-500" data-home-card-facts="">{facts.join(" · ")}</p> : null
+                      })()}
+                      <p className="mt-2 text-xs font-semibold text-[var(--tenant)]">See the home →</p>
+                    </div>
+                  </Link>
+                )
+              })}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* Footer */}
       <footer className="border-t border-gray-200 mt-12 py-8 bg-gray-50">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 text-center text-xs text-gray-400">
-          {brokerageName && <p className="font-medium text-gray-600 mb-1">{brokerageName}</p>}
+        {/* Readable (lane WB): the disclaimer and MLS line were gray-400 on gray-50 (~2.4:1); gray-600 reads at ~7:1. */}
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 text-center text-xs text-gray-600" data-listing-footer="">
+          {brokerageName && <p className="font-medium text-gray-800 mb-1">{brokerageName}</p>}
           <p>
             All information is deemed reliable but not guaranteed. Equal housing opportunity.
           </p>

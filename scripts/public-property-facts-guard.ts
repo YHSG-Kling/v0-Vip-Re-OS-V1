@@ -163,9 +163,19 @@ check("a listing-opened lookup uses the LISTING's address (tenant.listing?.addre
   /const street = tenant\.listing\?\.address \?\?/.test(calc))
 check("calculatePropertyPayment feeds the property's own bill + HOA into the engine (buyerPaymentFor), labelled as the record",
   /buyerPaymentFor\(price,[\s\S]{0,300}annualPropertyTax: facts\?\.annualPropertyTax[\s\S]{0,200}recordHoaMonthly: recordHoa/.test(calcStr) && /facts\.hoaMonthly/.test(calcStr))
-check("the listing landing page mounts the payment card with the listing id (click-to-run, no spend on render)",
-  /<PropertyPaymentCard listingSlug=\{listing\.id\} \/>/.test(stripped("app/listings/[listingId]/page.tsx"))
-  && /onClick=\{run\}/.test(stripped("app/components/listing-landing/PropertyPaymentCard.tsx")))
+// PIN MOVED (wave 159 round QZ, lane WB): WAS the exact tag `<PropertyPaymentCard listingSlug={listing.id} />`. The page now
+// also tells the card what is ON FILE (onFile), read on render through lookupPublicPropertyFacts with STORED_FACTS_ONLY — so
+// the rule "no spend on render" is asserted directly: every rail read on the page passes STORED_FACTS_ONLY, and the click
+// doors (getPublicPropertyFacts / calculatePropertyPayment) are never called from it.
+{
+  const lpStr = stripped("app/listings/[listingId]/page.tsx")
+  const railReads = (lpStr.match(/lookupPublicPropertyFacts\(/g) ?? []).length
+  check("the listing landing page mounts the payment card with the listing id (click-to-run, no spend on render)",
+    /<PropertyPaymentCard listingSlug=\{listing\.id\}[^>]*\/>/.test(lpStr)
+    && /onClick=\{run\}/.test(stripped("app/components/listing-landing/PropertyPaymentCard.tsx"))
+    && railReads === (lpStr.match(/lookupPublicPropertyFacts\([^;]*?,\s*STORED_FACTS_ONLY\s*\)/g) ?? []).length
+    && !/\b(?:getPublicPropertyFacts|calculatePropertyPayment)\s*\(/.test(lpStr))
+}
 const railSrc = stripped("lib/ai-isa/property-lookup-rail.ts")
 // Re-anchored wave 92 (lane 92B, owner: "also can use it for a simple property lookup"): the record
 // is the RentCast rung for EVERY purpose; only a customer CONVERSATION asks the listing first.

@@ -436,11 +436,12 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
           this number search inline (pickPanel) — the same allowance badges, search, toll-free opt-in and purchase as before; the
           id="pick-a-number" anchor rides on the panel. */}
       <section className="space-y-3" aria-label="Step 1: get your main number">
-        {/* The registration sentence is the filer's own rule (wave 159 round QZ, lane WA): it said registration "starts on its own once a
+        {/* SAID ONCE, IN STEP 2 (lane WI): this hint also explained the automatic filing, which step 2's card explains.
+            The rule that sentence held (wave 159 round QZ, lane WA): it said registration "starts on its own once a
             number exists", while step 2 listed EIN, business type and two URLs still needed. lib/voice/carrier-registration-loop.ts
             carrierTickPlan files nothing until the brokerage has a number AND the business profile is complete (resolveA2pProfile —
             lib/voice/a2p-registration.ts REQUIRED); kickCarrierRegistration at purchase refuses the same way. */}
-        <StepHeading n={1} title={buyingFor ? `Get a number for ${buyingFor.name}` : "Get your main number"} hint="Pick a new local number, or port the number your clients already call. Business texting registration files automatically once you have a number and the business details in step 2 are complete." />
+        <StepHeading n={1} title={buyingFor ? `Get a number for ${buyingFor.name}` : "Get your main number"} hint="Pick a new local number, or move your number, the one your clients already call." />
         <PickOrPortCard agents={portInAgents} pickPanel={numberSearch} />
       </section>
 
@@ -544,6 +545,8 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                         (lane WE): the review read the descriptions as too small. 14px slate-600 (lane WG): 12px light grey still was. */}
                     <p className="text-sm text-slate-600" data-voice-description>{v.description}</p>
                   </div>
+                  {/* One row (lane WI): at 390 the two buttons wrapped apart and each card grew a second button row. */}
+                  <div className="flex shrink-0 items-center gap-2" data-voice-actions>
                   {generic && v.id && (
                     <Button
                       size="sm"
@@ -574,6 +577,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                       Use this voice
                     </Button>
                   )}
+                  </div>
                 </li>
               )
             })}
@@ -663,7 +667,8 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
       {/* Compliance note */}
       {/* py-0 gap-0 (wave 159 round QZ, lane VB): the Card's own py-6 and gap-6 sat on top of the content's p-4 — two empty bands. */}
       <Card className="gap-0 border-amber-200 bg-amber-50/50 py-0" data-testid="ai-call-checks">
-        <CardContent className="p-4 text-xs text-amber-900 space-y-1">
+        {/* Body size (lane WI): 12px brown on cream was the smallest, densest text on the page. */}
+        <CardContent className="p-4 text-sm text-amber-900 space-y-1">
           <p className="font-medium">Checked automatically on every AI call:</p>
           <ul className="list-disc pl-5 space-y-0.5">
             <li><strong>Quiet hours:</strong> calls are placed only 8am–9pm in the person&apos;s local time (from their area code).</li>

@@ -66,8 +66,10 @@ export function PublicInfoForm({ listingId }: Props) {
     )
   }
 
+  // TWO PANELS AT lg, like the showing request beside it (./public-showing-form.tsx, lane WB): fields left, consent and button right.
   return (
-    <form onSubmit={handleSubmit} className="space-y-3">
+    <form onSubmit={handleSubmit} className="space-y-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-8 lg:space-y-0" data-contact-form-panels="">
+      <div className="space-y-3">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <Label htmlFor="info-name" className="text-xs text-gray-600">
@@ -121,7 +123,9 @@ export function PublicInfoForm({ listingId }: Props) {
           className="text-sm resize-none"
         />
       </div>
+      </div>
 
+      <div className="space-y-3">
       <ConsentBoxes {...consent.boxProps} idPrefix="public-info-consent" compact />
 
       {errorMsg && (
@@ -145,6 +149,7 @@ export function PublicInfoForm({ listingId }: Props) {
           "Send Message"
         )}
       </Button>
+      </div>
       {/* TOMBSTONE (wave 159 round QZ, lane SE): a second "Privacy notice and requests" link stood here (158J). The notice at
           collection is the one the consent component above renders (ConsentBoxes: "Privacy Notice and requests", beside
           "Terms") — the same /privacy/request#notice — so the form printed the same link twice. */}

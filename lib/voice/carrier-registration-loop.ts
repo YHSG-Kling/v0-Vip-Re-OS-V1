@@ -125,7 +125,7 @@ export function carrierRegistrationPhase(
   const needTollfree = numbers.some((n) => isTollFreeNumber(n.phone_number))
   const statusLines = [...(needLocal ? [describeA2pState(state)] : []), ...(needTollfree ? [describeTollfreeState(state)] : [])]
   // Plain words (lane WE): "port yours" → "move your existing one here" — the same words as REGISTRATION_NUMBER_BLOCKER.
-  if (!numbers.length) return { phase: "no_numbers", testUnlocked: false, needs: [], statusLines: ["No phone number yet — pick a local number or move your existing one here."] }
+  if (!numbers.length) return { phase: "no_numbers", testUnlocked: false, needs: [], statusLines: ["No phone number yet — pick a local number or move your number here."] }
   if (readiness.ready) return { phase: "approved", testUnlocked: true, needs: [], statusLines }
   if (profileMissing.length) return { phase: "needs_input", testUnlocked: false, needs: profileMissing.map((m) => `Business profile: ${m}`), statusLines }
   // Wave 140G: a halted filing is a named needs-action (the provider's reason),
