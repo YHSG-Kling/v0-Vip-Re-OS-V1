@@ -172,11 +172,15 @@ function phoneRateNotConfigured(tier: string | null | undefined, rate: "overage_
  * price set, so none can be bought" while Phone & ISA Voice said "beyond that they're metered overage" to the same owner.
  * Both now print this, from the same field the purchase door judges (evaluateNumberProvisioning below refuses an overage
  * number exactly when `overageNumberCents` is null), so the two pages cannot disagree again.
+ * WHOM TO ASK (wave 159 round QZ, lane WE): the no-price sentence named a gap in pricing setup with no next step. The price is
+ * the plan's own (subscription_tiers.features.limits.overage_number_cents — phoneRateNotConfigured below names it), which only
+ * the platform sets; the tenant's next step is to ask platform support. Both pages now say it only once the next number would
+ * be beyond the plan (the board's summary, lib/kernel/tenant-creation.ts; Phone & ISA Voice at nextBilling "overage").
  */
 export function numberOverageSentence(overageNumberCents: number | null | undefined): string {
   return typeof overageNumberCents === "number" && Number.isFinite(overageNumberCents)
     ? `Each number beyond those is $${(overageNumberCents / 100).toFixed(2)} a month.`
-    : "Numbers beyond those have no price set, so none can be bought."
+    : "Numbers beyond those have no price set, so none can be bought — ask platform support to set one."
 }
 
 // ── Provisioning gate ─────────────────────────────────────────────────────────

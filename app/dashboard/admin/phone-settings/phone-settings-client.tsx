@@ -277,8 +277,10 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
       ) : null}
       {/* One sentence on both phone pages (wave 159 round QZ, lane TF): this said "beyond that they're metered overage" while
           Website and telephone settings said no price is set — numberOverageSentence words the plan's own rate for both. */}
+      {/* Lane WE: the overage sentence is said where it decides the next number — at the plan's included count (nextBilling
+          "overage", the door's own verdict) — not beside "0 of 100 included in use", where no price is read. */}
       <p className="text-xs text-muted-foreground">
-        Numbers inside your plan are included.{allowance ? ` ${numberOverageSentence(allowance.overageNumberCents)}` : ""}
+        Numbers inside your plan are included.{allowance && allowance.nextBilling === "overage" ? ` ${numberOverageSentence(allowance.overageNumberCents)}` : ""}
       </p>
       {allowance && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -333,17 +335,29 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
               Find local numbers
             </Button>
           </div>
-          <label className="flex items-start gap-2 text-xs text-muted-foreground">
-            <input type="checkbox" className="mt-0.5" checked={exactAreaCodeOnly} onChange={(e) => setExactAreaCodeOnly(e.target.checked)} data-testid="exact-area-code-only" />
-            Exact area code only — no nearby or toll-free numbers
-          </label>
+          {/* ONE CHOICE, NOT TWO CHECKBOXES (wave 159 round QZ, lane WE). "Exact area code only — no nearby or toll-free numbers"
+              and "Also show toll-free numbers" could both be ticked and contradict each other. The three searches the button can
+              run are now one radio group: nearby local numbers (the default — suggestLocalNumbersAction, toll-free off), the same
+              with toll-free numbers added (includeTollFree), or that area code only (searchBrokerageNumbersAction). The two
+              state flags stay as they were; the group sets both, so no pair of them can disagree. */}
+          <fieldset className="space-y-1.5" data-testid="number-search-kind">
+            <legend className="text-xs font-medium text-foreground">Which numbers to show</legend>
+            <label className="flex items-start gap-2 text-xs text-muted-foreground">
+              <input type="radio" name="number-search-kind" className="mt-0.5" checked={!exactAreaCodeOnly && !includeTollFree} onChange={() => { setExactAreaCodeOnly(false); setIncludeTollFree(false) }} />
+              Local numbers (recommended — answered more often, and simpler to register for business texting)
+            </label>
+            <label className="flex items-start gap-2 text-xs text-muted-foreground">
+              <input type="radio" name="number-search-kind" className="mt-0.5" checked={!exactAreaCodeOnly && includeTollFree} onChange={() => { setExactAreaCodeOnly(false); setIncludeTollFree(true) }} />
+              Local and toll-free numbers
+            </label>
+            <label className="flex items-start gap-2 text-xs text-muted-foreground">
+              <input type="radio" name="number-search-kind" className="mt-0.5" checked={exactAreaCodeOnly} onChange={() => { setExactAreaCodeOnly(true); setIncludeTollFree(false) }} data-testid="exact-area-code-only" />
+              Exact area code only — no nearby or toll-free numbers
+            </label>
+          </fieldset>
           {exactAreaCodeOnly && areaCode.trim().length !== 3 && (
             <p className="text-xs text-muted-foreground">Type a three-digit area code to search only that area code.</p>
           )}
-          <label className="flex items-start gap-2 text-xs text-muted-foreground">
-            <input type="checkbox" className="mt-0.5" checked={includeTollFree} disabled={exactAreaCodeOnly} onChange={(e) => setIncludeTollFree(e.target.checked)} />
-            Also show toll-free numbers (local numbers are answered more often and register for business texting more simply)
-          </label>
           {searchAnchor && <p className="text-xs text-muted-foreground">Searching near: {searchAnchor}</p>}
 
           {candidates.length > 0 && (
@@ -431,11 +445,10 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
       <section className="space-y-3" aria-label="Step 4: AI calling voice">
       <StepHeading n={4} title="Choose the AI calling voice" />
       <Card>
+        {/* TOMBSTONE (wave 159 round QZ, lane WE): the card's own title, "Default AI calling voice", sat directly under the step
+            heading "Choose the AI calling voice" — one heading twice. SURVIVOR: the step heading above (StepHeading n={4}); the
+            card keeps its description, which says what the voice is used for. */}
         <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Volume2 className="h-4 w-4 text-purple-600" />
-            Default AI calling voice
-          </CardTitle>
           <CardDescription className="text-xs">
             Used when the AI calls a lead who isn&apos;t assigned to an agent yet.{" "}
             {!consentStatus
@@ -501,14 +514,17 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                   key={v.id ?? "platform-standard"}
                   aria-current={isSelected ? "true" : undefined}
                   data-voice-selected={isSelected ? "true" : "false"}
-                  className={`flex min-w-0 items-center gap-2 rounded-md border-2 px-3 py-2 text-xs transition-colors ${isSelected ? "border-purple-500 bg-purple-50" : "border-border"}`}
+                  // flex-wrap (lane WE): at 390 the full "Use this voice" did not fit beside the name, so it shrank to a bare "Use".
+                  // The buttons now wrap under the name when the row is narrow, and keep their whole label at every width.
+                  className={`flex min-w-0 flex-wrap items-center gap-2 rounded-md border-2 px-3 py-2 text-xs transition-colors ${isSelected ? "border-purple-500 bg-purple-50" : "border-border"}`}
                 >
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 basis-40">
                     <p className="truncate text-sm font-medium">
-                      {v.name}{v.gender && <span className="ml-1 text-[11px] font-normal capitalize text-muted-foreground">· {v.gender}</span>}
+                      {v.name}{v.gender && <span className="ml-1 text-xs font-normal capitalize text-muted-foreground">· {v.gender}</span>}
                     </p>
-                    {/* Wraps (lane WA): truncated, "Confident, energetic fem…" lost the voice's own description at 390. */}
-                    <p className="text-[11px] text-muted-foreground" data-voice-description>{v.description}</p>
+                    {/* Wraps (lane WA): truncated, "Confident, energetic fem…" lost the voice's own description at 390. 12px, not 11
+                        (lane WE): the review read the descriptions as too small. */}
+                    <p className="text-xs text-muted-foreground" data-voice-description>{v.description}</p>
                   </div>
                   {generic && v.id && (
                     <Button
@@ -532,13 +548,12 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-8 shrink-0 px-2 text-xs"
+                      className="h-8 shrink-0 border-slate-500 px-2 text-xs"
                       onClick={() => handleVoiceChoice(v.id)}
                       disabled={isPending || !settings.canChangeSettings}
                       aria-label={`Use ${v.name} as the AI calling voice`}
                     >
-                      <span className="sm:hidden">Use</span>
-                      <span className="hidden sm:inline">Use this voice</span>
+                      Use this voice
                     </Button>
                   )}
                 </li>
@@ -634,7 +649,9 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
             <li><strong>Quiet hours:</strong> calls are placed only 8am–9pm in the person&apos;s local time (from their area code).</li>
             <li><strong>Recording notice:</strong> &ldquo;this call may be recorded&rdquo; opens the assistant&apos;s first message, which covers the states that require everyone&apos;s consent.</li>
             <li><strong>Do-not-call and opt-outs:</strong> contacts on the do-not-call list, and contacts who asked not to be called, are skipped.</li>
-            <li><strong>Caller ID verification (STIR/SHAKEN):</strong> handled by the phone carrier for properly attested numbers.</li>
+            {/* Plain words (lane WE): "(STIR/SHAKEN)" and "properly attested" are the carriers' terms; the meaning is unchanged —
+                the carrier, not this page, verifies caller ID — and the term stays as the tooltip for a person talking to a carrier. */}
+            <li title="Carriers call this STIR/SHAKEN"><strong>Verified caller ID:</strong> the phone carrier marks your calls as verified when it can confirm the number is yours to call from.</li>
           </ul>
         </CardContent>
       </Card>

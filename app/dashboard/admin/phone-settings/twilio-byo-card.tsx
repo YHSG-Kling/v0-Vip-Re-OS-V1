@@ -88,10 +88,11 @@ export function TwilioByoCard({
           )}
         </CardTitle>
         <CardDescription className="text-xs">
+          {/* Plain words (lane WE): "platform-managed numbers / subaccount" → the platform's phone account, which is what it is. */}
           Your Multi-Location plan can run the phone system on your own Twilio account
-          instead of platform-managed numbers. Calls are then billed by Twilio directly to
-          you. Leave this empty and everything keeps running on your dedicated
-          platform-managed subaccount — nothing to set up.
+          instead of the platform&apos;s phone account. Calls are then billed by Twilio directly to
+          you. Leave this empty and everything keeps running on the brokerage&apos;s own
+          sub-account of the platform&apos;s phone account — nothing to set up.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
@@ -202,7 +203,10 @@ const OUTCOME: Record<string, string> = {
   connected: "Your Twilio account is connected. Choose the number it sends from below.",
   declined: "Twilio Connect was cancelled at Twilio. Nothing was connected.",
   refused: "That Twilio Connect link was not accepted (it expired, was used already, or was started in another session). Nothing was connected.",
-  not_set_up: "The platform still has to finish connecting Twilio, so nothing was connected. Calls and texts keep using the platform-managed number.",
+  // Lane WE: "keep using the platform-managed number" claimed a number on a brokerage that may have none; what calls and texts go
+  // out on is the brokerage's own numbers (lib/voice/twilio-tenancy.ts chooseTelephoneSender), the same words as
+  // TWILIO_CONNECT_NOT_SET_UP.
+  not_set_up: "The platform still has to finish connecting Twilio, so nothing was connected. Calls and texts still go out on the brokerage's own numbers.",
   not_saved: "Twilio answered, but the connection was not saved. Nothing was connected.",
 }
 const REGISTRATION: Record<string, string> = {
@@ -266,7 +270,8 @@ export function TelephoneConnectCard({
         we never see its password or token.{connectConfigured && !bare ? " Without one, calls and texts use the brokerage's line." : ""}
       </p>
       {!connectConfigured && notSetUpMessage && (
-        <p role="status" data-telephone-connect="not-set-up" className="border-l-2 border-amber-400 pl-2 text-xs text-amber-900">{notSetUpMessage}</p>
+        // A status, not a warning (lane WE): amber made a two-line "our team is finishing this" read as something gone wrong.
+        <p role="status" data-telephone-connect="not-set-up" className="border-l-2 border-slate-400 pl-2 text-xs text-slate-700">{notSetUpMessage}</p>
       )}
       <ul className={bare ? "divide-y divide-vip-sand border-y border-vip-sand" : "space-y-2"}>
         {views.map((v) => (

@@ -2117,6 +2117,10 @@ export interface PresenceBoard {
     /** One sentence about the plan's numbers and the cap. */
     summary: string
     officeNumbers: "switched_on" | "held" | "unknown"
+    /** Wave 159 round QZ (lane WE): whether the monthly spending cap DECIDES anything yet — true once the next number would be
+     *  paid and has a price (judgeTelephoneSpend refuses a paid number with no cap; a number inside the included count is never
+     *  judged against the cap). Null when the plan's numbers could not be read. The board shows the cap field open only then. */
+    capApplies: boolean | null
   }
   counts: Record<PresenceState, number>
   /** Wave 159 (lane R4): of counts.not_set_up, the lines that are OPTIONAL — a domain of its own, which every such line says
@@ -2335,15 +2339,34 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
   for (const l of lines) counts[l.state]++
   const optionalNotSetUp = lines.filter((l) => l.channel === "domain" && l.state === "not_set_up").length
   const a = f.allowance
+  // THE SUMMARY SAYS THE RULE THAT DECIDES THE NEXT NUMBER, and only that (wave 159 round QZ, lane WE). It printed "no price set,
+  // so none can be bought" and "a paid number is refused" beside "0 of 100 included numbers in use" — two refusals that decide
+  // nothing while numbers inside the plan remain, so the reader could not tell whether they could get a number at all. The
+  // verdict is the purchase door's (a.next = judgeTelephoneSpend, lib/billing/phone-plan-resolve.ts:219): a number inside the
+  // included count is not paid and is allowed, whatever the price or cap (paidCount === 0). So while one is free, the summary
+  // leads with how many more are free — "you can add" only for the finance seat, the door's own gate (presenceNumberBuyer) — and
+  // the overage price and the cap are said once the next number would be paid (and the cap only once that number has a price,
+  // since with no price the door refuses before it reads the cap). The plan's hard cap (maxNumbers) bounds the free count, as it
+  // bounds the door (presenceNumberSpend).
+  const free = a ? Math.max(0, (a.maxNumbers === null ? a.includedNumbers : Math.min(a.includedNumbers, a.maxNumbers)) - a.activeNumbers) : 0
+  const inUse = a ? `${a.activeNumbers} of ${a.includedNumbers} included numbers in use` : ""
+  const capSentence = f.capCents === null ? "No monthly telephone spending cap is set, so a paid number is refused." : `Paid numbers are capped at ${money(f.capCents)} a month.`
   const summary = !a
     ? "Your plan's numbers could not be read — no number is bought until they can be."
-    : `${a.activeNumbers} of ${a.includedNumbers} included numbers in use. ${numberOverageSentence(a.overageNumberCents)} ${f.capCents === null ? "No monthly telephone spending cap is set, so a paid number is refused." : `Paid numbers are capped at ${money(f.capCents)} a month.`}`
+    : a.maxNumbers !== null && a.activeNumbers >= a.maxNumbers
+      ? `${inUse}. Your plan allows ${a.maxNumbers} numbers and all are in use — another needs a plan upgrade.`
+      : !a.next.paid && free > 0
+        ? (actor?.finance
+          ? `You can add ${free} more ${free === 1 ? "number" : "numbers"} at no extra cost (${inUse}).`
+          : `${free} more ${free === 1 ? "number is" : "numbers are"} included at no extra cost (${inUse}).`)
+        : `${inUse}. ${numberOverageSentence(a.overageNumberCents)}${a.overageNumberCents === null ? "" : ` ${capSentence}`}`
+  const capApplies = !a ? null : a.next.paid && a.overageNumberCents !== null
   const reach = !actor ? "Provisioning plan" : actor.scope.aggregate ? "The whole brokerage" : actor.scope.kind === "offices" ? "Your offices, their teams and agents" : actor.scope.kind === "teams" ? "Your team and its agents" : "Your own website and number"
   return {
     brokerageId: f.brokerage.id, brokerageName: f.brokerage.name, lines, counts, optionalNotSetUp, reach, stateLabels: { ...PRESENCE_STATE_LABELS }, ownerLabels: { ...PRESENCE_OWNER_LABELS },
     // The same rule as the door (app/actions/phone-provisioning.ts setTelephoneSpendCapAction): the brokerage's finance seat.
     canSetCap: !!actor && actor.finance,
-    telephone: { includedNumbers: a?.includedNumbers ?? null, activeNumbers: a?.activeNumbers ?? null, overageNumberCents: a?.overageNumberCents ?? null, capCents: f.capCents, summary, officeNumbers: f.officeNumbersSwitchedOn === true ? "switched_on" : f.officeNumbersSwitchedOn === false ? "held" : "unknown" },
+    telephone: { includedNumbers: a?.includedNumbers ?? null, activeNumbers: a?.activeNumbers ?? null, overageNumberCents: a?.overageNumberCents ?? null, capCents: f.capCents, summary, officeNumbers: f.officeNumbersSwitchedOn === true ? "switched_on" : f.officeNumbersSwitchedOn === false ? "held" : "unknown", capApplies },
   }
 }
 

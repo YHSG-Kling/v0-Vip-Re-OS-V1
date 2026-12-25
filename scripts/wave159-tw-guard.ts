@@ -359,7 +359,9 @@ async function main() {
     // names, routes or setup text to an end user): the same rule — plain, names who acts (the platform) and what works meanwhile
     // (the platform-managed number) — with the developer details now asserted ABSENT. They live in lib/voice/twilio-tenancy.ts.
     check("TR-S3 NEGATIVE with no Connect App configured the start says so PLAINLY and who acts (the platform) and what works meanwhile — no URL, no success, and no env-var name, route or 'isn't available' on screen",
-      noApp?.ok === false && noApp?.notSetUp === true && /platform still has to finish connecting Twilio/.test(noApp.error) && /platform-managed number/.test(noApp.error)
+      // PIN MOVED (wave 159 round QZ, lane WE): "what works meanwhile" is the brokerage's own numbers — "the platform-managed
+      // number" claimed a number the brokerage may not have. Same rule: plain, who acts, what works meanwhile.
+      noApp?.ok === false && noApp?.notSetUp === true && /platform still has to finish connecting Twilio/.test(noApp.error) && /\bcalls and texts\b[^.]*\bbrokerage's own numbers\b/.test(noApp.error)
         && !/TWILIO_[A-Z_]+|\/api\/|isn't available|not available/.test(noApp.error), noApp)
     process.env.TWILIO_CONNECT_APP_SID = CN
     G.__TW.session = null; G.__TW.jar.clear()

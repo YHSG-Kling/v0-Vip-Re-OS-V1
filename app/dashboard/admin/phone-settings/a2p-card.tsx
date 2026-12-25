@@ -78,8 +78,10 @@ export function A2pRegistrationCard() {
       <CardHeader>
         <CardDescription className="text-xs flex items-start gap-2">
           <ShieldCheck className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span>
-          US carriers filter business texts that are not registered (A2P 10DLC). Once you have a number and your
+          {/* Plain words (wave 159 round QZ, lane WE): "(A2P 10DLC)" in the sentence was the carriers' name for it; it stays as the
+              tooltip, for a person who has to name it to a carrier. */}
+          <span title="Carriers call this A2P 10DLC registration">
+          US phone carriers filter out business texts from numbers that are not registered. Once you have a number and your
           business registration is complete, we file it with the carriers for you; an hourly check follows the
           carrier review and unlocks the test call when it is approved.</span>
         </CardDescription>
@@ -89,7 +91,7 @@ export function A2pRegistrationCard() {
           <div className="flex flex-wrap items-center gap-2">
             <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${UI_STATE_CLASS[uiState]}`}>{uiLabel || uiState}</span>
             {uiState === "ACTION_REQUIRED" && reason && <span className="text-xs text-amber-700">{reason}</span>}
-            {uiState === "RESTRICTED" && <span className="text-xs text-muted-foreground">Texting is restricted until a number is registered.</span>}
+            {uiState === "RESTRICTED" && <span className="text-xs text-muted-foreground">Texts can go out once a number is registered and approved.</span>}
           </div>
         )}
         <div className="text-sm">{statusLine}</div>
@@ -104,7 +106,8 @@ export function A2pRegistrationCard() {
         )}
         {profileSaved && ein && <div className="text-xs text-muted-foreground">Filing as EIN {ein}</div>}
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" asChild>
+          {/* A border that reads as a control (lane WE): the outline variant's default border was too faint on white. */}
+          <Button size="sm" variant="outline" className="border-slate-500" asChild>
             <Link href={settingsPath}>{profileSaved ? "Review business registration" : "Complete business registration"}</Link>
           </Button>
           <Button size="sm" onClick={run} disabled={busy || !profileSaved || blockers.length > 0}>Run / resume registration</Button>

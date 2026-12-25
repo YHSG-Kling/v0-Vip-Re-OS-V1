@@ -13,7 +13,23 @@ import { Label } from "@/components/ui/label"
 import { PhoneCall } from "lucide-react"
 import { getPhoneTestReadinessAction, placePhoneTestCallAction } from "@/app/actions/phone-test-call"
 
-type Readiness = { ready: boolean; lanes: Array<{ lane: string; registered: boolean; statusLine: string }>; reason: string | null; numbers: string[] }
+type Readiness = { ready: boolean; lanes: Array<{ lane: string; registered: boolean; statusLine: string }>; reason: string | null; outstanding?: string[]; numbers: string[] }
+
+/** What the test still waits for, as ONE list (wave 159 round QZ, lane WE). The card said it "says what is still outstanding"
+ *  and, with no number, listed only the number — not the registration approval the test also waits for. The list is the
+ *  readiness rule's own (lib/voice/a2p-registration.ts assessPhoneTestReadiness `outstanding`); with none (a read that failed,
+ *  or a state the rule did not word) the rule's reason is said instead, never nothing. Exported so it can be rendered alone. */
+export function PhoneTestOutstanding({ readiness }: { readiness: Readiness }) {
+  const items = readiness.outstanding ?? []
+  if (readiness.ready) return null
+  if (items.length === 0) return readiness.reason ? <div className="text-xs text-amber-700" data-testid="phone-test-reason">{readiness.reason}</div> : null
+  return (
+    <div className="text-xs text-amber-800" data-testid="phone-test-outstanding">
+      <p className="font-medium">Still needed before the test call:</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5">{items.map((s) => <li key={s}>{s}</li>)}</ul>
+    </div>
+  )
+}
 
 export function PhoneTestCard() {
   const [readiness, setReadiness] = useState<Readiness | null>(null)
@@ -51,14 +67,14 @@ export function PhoneTestCard() {
         {loadError && <div className="text-xs text-red-600">{loadError}</div>}
         {readiness && (
           <div className="space-y-1">
-            {readiness.lanes.length === 0 && <div className="text-xs text-amber-700">{readiness.reason}</div>}
+            {readiness.lanes.length === 0 && <PhoneTestOutstanding readiness={readiness} />}
             {readiness.lanes.map((l) => (
               <div key={l.lane} className="flex items-start gap-2 text-xs">
                 <span className={`shrink-0 rounded px-2 py-0.5 ${l.registered ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{l.lane === "10dlc" ? "Local numbers" : "Toll-free"}</span>
                 <span className="text-muted-foreground">{l.statusLine}</span>
               </div>
             ))}
-            {readiness.numbers.length > 0 && <div className="text-[11px] text-muted-foreground">Active numbers: {readiness.numbers.join(", ")}</div>}
+            {readiness.numbers.length > 0 && <div className="text-xs text-muted-foreground">Active numbers: {readiness.numbers.join(", ")}</div>}
           </div>
         )}
         <div className="flex flex-wrap gap-2 items-end">
