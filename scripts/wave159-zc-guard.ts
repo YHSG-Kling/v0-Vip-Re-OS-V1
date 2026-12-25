@@ -250,22 +250,22 @@ async function main() {
     // task on cards where nobody recorded a reason, and "Confidence: No estimate given by the manager" was a row of filler). The rule
     // held here is the decision contract, unchanged where it is a fact the card always has (next step, deadline, freshness, owner —
     // every card), and now exact where it depends on what was recorded: the "Why" block on exactly the cards whose reason was
-    // RECORDED (the client message's producer, the held send's gate — 2 of the 3), and the Confidence row on exactly the card whose
-    // manager gave a figure (1 of 3). Never invented, never filler.
-    const fields = ["Next step:", "Deadline", "Proposed", "Owner"]
+    // RECORDED (the client message's producer, the held send's gate — 2 of the 3). Never invented, never filler.
+    // CONFIDENCE RESTORED (integration, pass 9i): lane WK also counted the Confidence row on only the card with a figure. Whether an
+    // unscored card may drop the row is owner item OI-P7-5, OPEN with the held default "The row is shown" — so every card keeps it.
+    const fields = ["Next step:", "Deadline", "Proposed", "Confidence", "Owner"]
     const count = (f: string) => owner.text.split(f).length - 1
-    check("Z01 POSITIVE every card carries the decision contract — next step, deadline, source freshness, owner; the manager's reasoning (labelled so) on each card whose reason was recorded, and confidence where a figure was given",
-      fields.every((f) => count(f) >= 3) && count("Why, in the manager's words") === 2 && count("Its reasoning, not a checked fact.") === 2 && count("Confidence") === 1,
-      [...fields, "Why, in the manager's words", "Its reasoning, not a checked fact.", "Confidence"].map((f) => `${f}:${count(f)}`))
+    check("Z01 POSITIVE every card carries the decision contract — next step, deadline, source freshness, owner; the manager's reasoning (labelled so) on each card whose reason was recorded, and a confidence row on every card (OI-P7-5 held default)",
+      fields.every((f) => count(f) >= 3) && count("Why, in the manager's words") === 2 && count("Its reasoning, not a checked fact.") === 2,
+      [...fields, "Why, in the manager's words", "Its reasoning, not a checked fact."].map((f) => `${f}:${count(f)}`))
     check("Z01 NEGATIVE a reason the loader COMPOSED is never quoted as the manager's words — the deal task's built sentence and the client message's \"review/edit before it reaches the client\" are not on the page",
       /Financing contingency lapses in 5 days/.test(owner.text) && !/RATIONALE-THREE/.test(owner.text) && !/review\/edit before it reaches the client/.test(owner.text) && /RATIONALE-TWO/.test(owner.text), owner.text.slice(0, 600))
     const firstCard = owner.text.slice(owner.text.indexOf("Why, in the manager's words"))
     check("Z01 POSITIVE the model's reason sits INSIDE the reasoning block (between its caption and 'not a checked fact'), and freshness is the loader's age — never the model's words",
       /Why, in the manager's words RATIONALE-ONE[^]*?Its reasoning, not a checked fact\./.test(firstCard) && /Proposed 30 hours ago/.test(owner.text) && !/Proposed[^.]{0,40}RATIONALE/.test(owner.text) && !/Source freshness/.test(owner.text))
     check("Z01 POSITIVE confidence is the manager's own number when it gave one, and says plainly that none was given when it did not — never invented",
-      // PIN MOVED (lane WK — K2): "says plainly that none was given" is now said by the row's absence (owner item OI-P7-5: the row
-      // stays when a value exists) — no "No estimate given" filler, and still never "Not scored".
-      /Confidence 82%, the manager's own estimate/.test(owner.text) && !/No estimate given by the manager/.test(owner.text) && !/Confidence Not scored/.test(owner.text))
+      // RESTORED (integration, pass 9i): the row stays and says so in words — owner item OI-P7-5 is OPEN, held default "The row is shown".
+      /Confidence 82%, the manager's own estimate/.test(owner.text) && /Confidence No estimate given by the manager/.test(owner.text) && !/Confidence Not scored/.test(owner.text))
     check("Z01 POSITIVE deadlines and states are explicit — overdue by hours, an expired hold says 'Not sent', a fresh item says when it is due",
       /Deadline 6 hours overdue/.test(owner.text) && /Not sent/.test(owner.text) && /Deadline Window closed; not sent/.test(owner.text) && /Deadline Due in 21 hours/.test(owner.text))
     check("Z01 POSITIVE Approve / Edit / Reject: Edit is offered exactly where the door takes an edited body (the client message, the expired hold) and nowhere else",
