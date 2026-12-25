@@ -400,7 +400,9 @@ async function main() {
     const order = [...html.matchAll(/data-outcome-lens="([a-z_]+)"/g)].map((m) => m[1])
     check("§F the rendered card leads with the five questions as labelled sections, in order", order.join(",") === "today,ai_can_do,needs_judgment,stuck,value" && /What value it generated/.test(html), order)
     const empty = renderToStaticMarkup(React.createElement(focus.TodaysFocusCard, { brief: { ...brief, priorities: [{ id: "call-1", title: "Call Bea", body: "b", severity: "low" }], metrics: [] } }))
-    check("§F a question with nothing in the brief SAYS so in words (no blank section)", /No measured value is in today&#x27;s brief\.|No measured value is in today's brief\./.test(empty) && /Nothing is waiting on your decision/.test(empty))
+    // PIN MOVED (wave 159 round QZ pass 8, lane VF): the empty sentences got shorter ("No measured value is in today's brief." →
+    // "No measured value today.") and an empty question is one row. Same rule: a question with nothing SAYS so in words.
+    check("§F a question with nothing in the brief SAYS so in words (no blank section)", /No measured value today\./.test(empty) && /Nothing is waiting on your decision/.test(empty))
     check("§F the priority's next action is a real link at least 44 px tall", /href="\/dashboard\/admin\/command-center"/.test(html) && /min-h-touch/.test(html))
     const broker = stripped("lib/intelligence/user-type-briefs/broker.ts")
     check("§F the broker brief marks its one measured outcome (ledger contribution margin) as value", /lens:\s*"value",\s*label:\s*"Contribution margin YTD \(ledger\)"/.test(broker))

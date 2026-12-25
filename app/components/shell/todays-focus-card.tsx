@@ -77,12 +77,15 @@ function managerName(key: string | undefined): string | null {
 // stuck · what value it generated". This card is mounted at the top of every home dashboard (agent, brokerage,
 // coordinator, compliance, lender, vendor), so the questions are answered HERE, once, from the brief the producers
 // already wrote — no item is invented. A question the brief has nothing for says so in words.
+// An empty question says its emptiness in six words or fewer, on ONE row beside the question (wave 159 round QZ pass 8, lane
+// VF — the review: five headings, four over a full "… in today's brief." sentence, read as filler). The rule above stands
+// (wave158-k §F: all five questions whenever any one has content, each empty one SAYING so); only the words got shorter.
 export const OUTCOME_LENSES: ReadonlyArray<{ lens: OutcomeLens; question: string; none: string }> = [
-  { lens: "today", question: "What matters today", none: "Nothing in today's brief is due today." },
-  { lens: "ai_can_do", question: "What AI can do", none: "No AI-owned next step is in today's brief." },
-  { lens: "needs_judgment", question: "What needs your judgment", none: "Nothing is waiting on your decision in today's brief." },
-  { lens: "stuck", question: "Where it is stuck", none: "Nothing in today's brief is reported as stuck or overdue." },
-  { lens: "value", question: "What value it generated", none: "No measured value is in today's brief." },
+  { lens: "today", question: "What matters today", none: "Nothing due today." },
+  { lens: "ai_can_do", question: "What AI can do", none: "No AI-owned step today." },
+  { lens: "needs_judgment", question: "What needs your judgment", none: "Nothing is waiting on your decision." },
+  { lens: "stuck", question: "Where it is stuck", none: "Nothing stuck or overdue." },
+  { lens: "value", question: "What value it generated", none: "No measured value today." },
 ]
 
 /** Id prefixes the brief producers (lib/intelligence/user-type-briefs/*) already write, by the question they answer. */
@@ -307,10 +310,13 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
           )
         ) : (
         <div className="space-y-3" data-testid="outcome-lenses">
-          {outcomes.map((section) => (
-            <section key={section.lens} aria-label={section.question} data-outcome-lens={section.lens} className="space-y-2">
+          {outcomes.map((section) => {
+            const empty = section.priorities.length === 0 && section.metrics.length === 0
+            return (
+            // An empty question is one row — the question, then its sentence on the same line (wraps under it when narrow).
+            <section key={section.lens} aria-label={section.question} data-outcome-lens={section.lens} className={empty ? "flex flex-wrap items-baseline gap-x-2 gap-y-0.5" : "space-y-2"}>
               <h3 className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">{section.question}</h3>
-              {section.priorities.length === 0 && section.metrics.length === 0 ? (
+              {empty ? (
                 <p className="text-xs text-muted-foreground">{section.none}</p>
               ) : null}
               {section.metrics.length > 0 && (
@@ -400,7 +406,8 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
                 )
               })}
             </section>
-          ))}
+            )
+          })}
         </div>
         )}
 

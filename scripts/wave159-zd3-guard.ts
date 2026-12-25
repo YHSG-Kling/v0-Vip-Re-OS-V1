@@ -367,8 +367,11 @@ async function z21Weekly(AC: any) {
   // no-shows 0.40/0.25 = 1.60; Bea tour-to-offer 1+(0.20-0)/0.20 = 2.00 > cold book 9/5 = 1.80 > no-shows 1.60 × 5/9. Neither is at or
   // under her office's median, so no peer discount applies.
   check("Z21 POSITIVE the two agents get DIFFERENT top recommendations (the old brief gave both the same focus line)", !!a && !!b && a.top_recommendation !== b.top_recommendation, { a: a?.top_recommendation, b: b?.top_recommendation })
-  check("Z21 POSITIVE Ann's focus is her cold book and the brief says why it beat the runner-up", /^Cold book first/.test(a?.why_this_focus ?? ""), a?.why_this_focus)
-  check("Z21 POSITIVE Bea's focus is tour to offer, with her own reason", /^Tour to offer first/.test(b?.why_this_focus ?? ""), b?.why_this_focus)
+  // PIN MOVED (wave 159 round QZ pass 8, lane VF): the why names the RUNNER-UP it beat ("Chosen over tour to offer (…) because …"),
+  // no longer "<Focus> first:". By the arithmetic above Ann's runner-up is tour to offer (so her focus is the cold book) and Bea's
+  // is the cold book (so hers is tour to offer) — the same two facts, read through the runner-up each sentence names.
+  check("Z21 POSITIVE Ann's focus is her cold book and the brief says why it beat the runner-up", /^Chosen over tour to offer \(/.test(a?.why_this_focus ?? ""), a?.why_this_focus)
+  check("Z21 POSITIVE Bea's focus is tour to offer, with her own reason", /^Chosen over cold book \(/.test(b?.why_this_focus ?? ""), b?.why_this_focus)
   check("Z21 POSITIVE each focus carries its evidence, naming where it came from and her office's median", (a?.focus_evidence ?? []).some((e: string) => /office's median/.test(e)) && (b?.focus_evidence ?? []).some((e: string) => /office's median/.test(e)), { a: a?.focus_evidence, b: b?.focus_evidence })
   check("Z21 POSITIVE Bea's small no-show sample is said, not hidden (5 appointments rank lower until there is more)", (await drive(async () => AC.composeCoachingBrief({ agentId: "x", name: "x", ytdGci: 0, closings: 0, activeDeals: 0, avgHealthScore: null, tours: 0, offers: 0, appointments: 5, noShows: 2, staleContacts: 0, lessonsAssigned: 0, lessonsCompleted: 0, educationCompletionPct: null }))).r?.ranked?.[0]?.evidence?.some((e: string) => /Small sample \(5\)/.test(e)) === true)
 

@@ -543,17 +543,24 @@ export function CoachingDashboardClient({
     }
   }
 
+  const teachesCourses = localMoments.some((m) => m.course) || !!weeklyReport?.focus_door
+  const teachesTemplates = localMoments.some((m) => m.template)
+  const teachesWith = teachesCourses && teachesTemplates ? "courses and templates" : teachesCourses ? "courses" : teachesTemplates ? "templates" : null
+
   return (
     // ONE page background (lane SA — the review: a white-to-cream seam cut in above "Your articles"): this panel no longer paints
     // its own white over the page, so the cards after it (app/dashboard/coaching/page.tsx) sit on the same ground.
     <div className="p-4 sm:p-6">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-foreground">Training & Coaching</h1>
+        {/* ONE visible title: the header already reads "Training & Coaching" (app/components/layout/header.tsx), so the page's h1
+            stays for assistive tech and the document outline only (wave 159 round QZ pass 8, lane VF — the review: the title twice). */}
+        <h1 className="sr-only">Training & Coaching</h1>
         <p className="text-muted-foreground">
           {/* The subtitle promises only what this page shows (lane SA — the review: "the courses and templates that teach it" over a
-              page with none): courses and templates when a coaching moment or the focus carries one. */}
-          {localMoments.some((m) => m.course || m.template) || weeklyReport?.focus_door
-            ? "What to work on next from your own recent work, the courses and templates that teach it, and a playbook for each client by stage"
+              page with none). Courses when a coaching moment or the focus door carries one; templates ONLY when a moment carries a
+              template — a focus door is a course, so it promised templates the page did not show (pass 8, lane VF). */}
+          {teachesWith
+            ? `What to work on next from your own recent work, the ${teachesWith} that teach it, and a playbook for each client by stage`
             : "What to work on next from your own recent work, and a playbook for each client by stage"}
         </p>
         {/* AI off is said ONCE, in one plain line that names who can turn it on (wave 159 round QZ, lane FR-C). */}
@@ -653,7 +660,10 @@ export function CoachingDashboardClient({
         </Card>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
+      {/* From 1440 the report column is wider than a quarter (5 : 9 : 4 — about 302 / 544 / 242 px of the 1,136 px row, from
+          266 / 556 / 266): at a quarter it was the narrowest, densest column beside the widest (wave 159 round QZ pass 8, lane
+          VF — the review). Below 1440 the four-track grid (1 / 2 / 1) is unchanged. */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-4 min-[1440px]:grid-cols-[minmax(0,5fr)_minmax(0,9fr)_minmax(0,4fr)]">
         {/* LEFT — the Weekly Report, then the Interventions under it (1/4 width). Lane UB (the review: the report column ended
             about 500 px above the playbooks at 1440, a tall blank under the score). TOMBSTONE: lane FQ6's `lg:sticky lg:top-6` on
             the report card is gone — the card is taller than a laptop viewport (about 1,090 px at 1440), so while it stuck its own
@@ -679,7 +689,14 @@ export function CoachingDashboardClient({
                   {/* No activity is NO score (lib/kernel/agent-coaching.ts coachingScore → null); a score says what it measures. */}
                   {weeklyReport.overall_score != null && (<>
                     <ScoreDial score={weeklyReport.overall_score} />
-                    {weeklyReport.score_basis && <p className="text-center text-xs text-muted-foreground">{weeklyReport.score_basis}</p>}</>)}
+                    {/* The formula sits under the ring behind "How this is scored" (wave 159 round QZ pass 8, lane VF — the review:
+                        the scoring logic was printed in full under the dial). Closed by default; the text is still in the page. */}
+                    {weeklyReport.score_basis && (
+                      <details className="text-center text-xs text-muted-foreground" data-score-basis="">
+                        <summary className="cursor-pointer select-none underline-offset-2 hover:underline">How this is scored</summary>
+                        <p className="mt-1">{weeklyReport.score_basis}</p>
+                      </details>
+                    )}</>)}
                   <p className="text-center text-sm font-medium text-foreground">
                     {weeklyReport.headline}
                   </p>
@@ -720,7 +737,9 @@ export function CoachingDashboardClient({
                       </Button>
                     )}
                     {weeklyReport.why_this_focus && (
-                      <p className="mt-2 text-xs text-muted-foreground">Why this one: {weeklyReport.why_this_focus}</p>
+                      // The sentence explains itself ("Chosen over … because …", lib/kernel/agent-coaching.ts whyFirstSentence) — no
+                      // "Why this one:" label in front of it (pass 8, lane VF).
+                      <p className="mt-2 text-xs text-muted-foreground">{weeklyReport.why_this_focus}</p>
                     )}
                     {(weeklyReport.focus_evidence?.length ?? 0) > 0 && (
                       <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
@@ -861,7 +880,7 @@ export function CoachingDashboardClient({
 
         {/* CENTER — Stage Playbooks (2/4 width). No inner max-height scroll on any tab or side card (wave 159 round QZ, lane FQ6):
             the 600/300 px boxes clipped the third suggestion, a "Mark done" button and the second buyer playbook at 1280/1440. */}
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-2 min-[1440px]:col-span-1">
           <Card>
             <CardHeader>
               <CardTitle>Stage Playbooks</CardTitle>
@@ -874,7 +893,9 @@ export function CoachingDashboardClient({
             </CardHeader>
             <CardContent>
               <Tabs defaultValue="buyers">
-                <TabsList className="mb-4 grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4">
+                {/* 2×2 below 1440 — four across only from 1440 (wave 159 round QZ pass 8, lane VF — the review: at 1280 the four
+                    tabs jammed edge to edge in the 476 px column). The shared TabsList (app/components/ui/tabs.tsx) is untouched. */}
+                <TabsList className="mb-4 grid h-auto w-full grid-cols-2 gap-1 min-[1440px]:grid-cols-4">
                   <TabsTrigger value="buyers" className="text-xs gap-1">
                     <Users className="h-3.5 w-3.5" />
                     Buyers ({buyerCoaching.length})

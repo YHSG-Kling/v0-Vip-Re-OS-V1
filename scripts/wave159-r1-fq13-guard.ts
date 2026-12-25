@@ -364,12 +364,14 @@ async function main() {
     const bad = await brief(1, 67), good = await brief(0, 85)
     const badStuck = stuckOf(bad), goodStuck = stuckOf(good)
     const metric = (b: any, label: string) => (b?.metrics ?? []).find((m: any) => m.label === label)?.value
+    // PIN MOVED (wave 159 round QZ pass 8, lane VF): the stuck question's empty sentence is shorter — "Nothing in today's brief is
+    // reported as stuck or overdue" → "Nothing stuck or overdue". Same control, same NEGATIVE below, on the new words.
     check("R10 POSITIVE CONTROL with nothing overdue and a healthy deal, the stuck question says nothing is stuck (the finder sees the sentence)",
-      /Nothing in today's brief is reported as stuck or overdue/.test(goodStuck), goodStuck)
+      /Nothing stuck or overdue/.test(goodStuck), goodStuck)
     // PIN MOVED (wave 159 round QZ pass 6, lane TA): a count of 1 takes the singular ("1 Task overdue", "1 Deal at risk" — it read
     // "1 Deals at risk"). Same rule: the count is shown beside the stuck question, never "nothing stuck" next to it.
     check("R10 NEGATIVE with 1 task overdue the stuck question shows \"1 Task overdue\" — never \"Nothing … stuck or overdue\" beside it",
-      /1 Task overdue/.test(badStuck) && !/Nothing in today's brief is reported as stuck or overdue/.test(badStuck), { stuck: badStuck, metrics: bad?.metrics })
+      /1 Task overdue/.test(badStuck) && !/Nothing stuck or overdue/.test(badStuck), { stuck: badStuck, metrics: bad?.metrics })
     check("R10 NEGATIVE a deal in escrow at health 67 is counted: \"Deals at risk\" is 1 (the ring's \"At Risk\" band, shown \"1 Deal at risk\") — never 0 from the AI briefing's own list",
       metric(bad, "Deals at risk") === 1 && /1 Deal at risk/.test(badStuck) && metric(good, "Deals at risk") === 0, { bad: metric(bad, "Deals at risk"), good: metric(good, "Deals at risk") })
     const BAND = await load("lib/transactions/transaction-status.ts") // the band was folded here from lib/transactions/deal-health-band.ts (wave 159 round QZ)

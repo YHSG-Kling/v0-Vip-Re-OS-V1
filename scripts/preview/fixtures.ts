@@ -332,7 +332,7 @@ export function buildFixtures(): Db {
   }
 
   // ── tasks ─────────────────────────────────────────────────────────────────────────────────────────────────────
-  const taskTitles = ["Send the inspection summary to the Morgans", "Order the appraisal for 157 Tidewater Drive", "Call back Olivia Bennett about the pre-approval", "Order the listing photos for Tidewater Drive", "Review the seller disclosure", "Follow up on the open-house sign-ins"]
+  const taskTitles = ["Send the inspection summary to the Morgans", "Ask the lender to order the appraisal for 157 Tidewater Drive", "Call back Olivia Bennett about the pre-approval", "Order the listing photos for Tidewater Drive", "Review the seller disclosure", "Follow up on the open-house sign-ins"]
   taskTitles.forEach((title, i) => {
     const ag = rosterAgents[i % rosterAgents.length]
     put("tasks", { id: fx("f3", i + 1), brokerage_id: TENANT, assigned_to_agent_id: ag.agentId, created_by_agent_id: ag.agentId, assignee_type: "agent", title, transaction_id: i < 3 ? fx("f2", i + 1) : null, status: i === 5 ? "completed" : "pending", priority: i < 2 ? "high" : "medium", due_date: day(i - 1), contact_id: contacts[i + 2].id, created_at: iso(-5 + i), updated_at: iso(-1) })
@@ -567,10 +567,16 @@ export function buildFixtures(): Db {
   // was never placed. The task's name and due date are read from the task row, never restated.
   const appraisalDeal = (db.transactions ?? [])[1]
   const appraisalClose = appraisalDeal?.estimated_close_date ? new Date(`${String(appraisalDeal.estimated_close_date)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : null
-  const appraisalTask = (db.tasks ?? []).find((t) => t.transaction_id === fx("f2", 2) && /^Order the appraisal\b/.test(String(t.title ?? "")))
+  const appraisalTask = (db.tasks ?? []).find((t) => t.transaction_id === fx("f2", 2) && /^Ask the lender to order the appraisal\b/.test(String(t.title ?? "")))
   const appraisalDue = appraisalTask?.due_date ? new Date(`${String(appraisalTask.due_date)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : null
+  // ONE instruction, ONE verb, NO tense (wave 159 round QZ pass 8, lane VF — the review: Today's focus said "Overdue — was due
+  // Dec 24" while this line said the same task "is due Dec 24", and the appraisal was asked for three times in three verbs).
+  // The task itself now carries the live rule's verb ("Ask the lender to order the appraisal …", the taskTitles row above), so
+  // this line NAMES that task instead of restating it, and gives its due day without "is"/"was": a stored sentence compares no
+  // date, so it must not claim a tense — the hero's words do, from the one rule (lib/intelligence/daily-briefing-generator.ts
+  // isTaskOverdue, on the brokerage's own day).
   const appraisalStep = appraisalTask && appraisalDue
-    ? `Ask the lender to order the appraisal today — your task “${String(appraisalTask.title)}” is due ${appraisalDue}.`
+    ? `Your open task “${String(appraisalTask.title)}” covers this — due ${appraisalDue}.`
     : "Ask the lender to order the appraisal today."
   put("proactive_interventions", { id: fx("fd", 20), brokerage_id: TENANT, transaction_id: fx("f2", 2), issue_detected: appraisalClose ? `Appraisal is not ordered, and the deal is set to close ${appraisalClose}.` : "Appraisal is not ordered.", ai_recommendation: appraisalStep, client_impacted: String((db.transactions ?? [])[1]?.client_name ?? ""), severity: "high", resolved: false, created_at: iso(-1) })
 
