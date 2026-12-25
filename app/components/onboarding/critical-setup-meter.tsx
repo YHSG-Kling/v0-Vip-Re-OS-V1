@@ -125,7 +125,9 @@ export function CriticalSetupMeter({
         <div>
           <h3 className="text-sm font-semibold">{heading ?? "Finish your setup"}</h3>
           <p className="text-xs text-muted-foreground" data-setup-count>
-            {`${setupCountLine(readiness.configuredItems, readiness.totalItems)} — each step below says what does not work until it is done.`}
+            {/* SAYS WHERE THE STEPS ARE (wave 159 round QZ pass 9b, lane WF — the review, owner: "each step below" while the steps
+                were folded behind "Show the N open setup steps"). Folded, the sentence points to the list; unfolded, unchanged. */}
+            {`${setupCountLine(readiness.configuredItems, readiness.totalItems)} — ${foldSteps && visibleGaps.length > 0 ? "open the list of steps to see what does not work until each one is done." : "each step below says what does not work until it is done."}`}
           </p>
         </div>
         <span className="text-lg font-semibold tabular-nums">{readiness.overallPct}%</span>

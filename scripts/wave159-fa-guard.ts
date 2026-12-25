@@ -448,8 +448,10 @@ async function main() {
       v0?.headline?.startsWith("Nothing ran in the last 24 hours. Nothing needs you.") === true && !/activities occurred|care about/.test(String(v0?.headline)), v0?.headline)
     const t = plainText(board)
     const titleCount = (t.match(/Approve the spring listing campaign/g) ?? []).length
+    // PIN MOVED (wave 159 round QZ pass 9b, lane WF): the one ask's mark reads "Needs you first" (the other moves' "needs you",
+    // first — the review counted "The one ask" as jargon). The rule is unchanged: the ask is printed ONCE, marked on its move.
     check("B2 the one ask is printed ONCE — marked on its ranked move — and the standup heading carries no emoji",
-      titleCount === 1 && (t.match(/The one ask/g) ?? []).length === 1 && !/🎯/.test(board), { titleCount, asks: (t.match(/The one ask/g) ?? []).length })
+      titleCount === 1 && (t.match(/Needs you first/g) ?? []).length === 1 && !/The one ask/.test(t) && !/🎯/.test(board), { titleCount, asks: (t.match(/Needs you first/g) ?? []).length })
     const twin = boardHtml(baseData({ brokerageTwin: { at: "2026-12-15T08:00:00.000Z", blindSpots: ["agent_action_ledger development.competency.update", "loadAgentCompetency", "slice ads_manager withheld"], workforce: { thresholdsSource: "policy", agents: [], totals: {}, territories: [] } } }))
     const twinText = plainText(twin)
     check("B3 the twin's blind spots are a plain sentence; the identifiers ride only in the tooltip (positive control: they are in the markup)",
