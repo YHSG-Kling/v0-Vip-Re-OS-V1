@@ -19,6 +19,7 @@ const READINESS_LABELS: Record<ReadinessState, string> = {
   assigned_active: "Being worked",
   stalled_no_response: `No activity ${STALE_THRESHOLD_DAYS}+ days`,
   broker_review_required: "Broker review",
+  not_yet_qualified: "Not qualified yet",
 }
 
 /** PURE — the readable label for a readiness state; an unknown key is shown as words, never with underscores. */

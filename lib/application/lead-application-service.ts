@@ -135,6 +135,8 @@ export async function serviceGetLeads(
     score?: LeadScore
     intent?: LeadIntent
     status?: LeadStatus
+    leadStage?: string
+    reengagementStatus?: string
     source?: LeadSource
     page?: number
     limit?: number
@@ -193,6 +195,9 @@ export async function serviceGetLeads(
     if (intent) query = query.eq("lead_type", intent)
   }
   if (params?.status) query = query.eq("status", params.status)
+  // The Lead Desk's "Marked stale" and "Ghost Recovery" views: the columns its tiles count, not `status`.
+  if (params?.leadStage) query = query.eq("lead_stage", params.leadStage)
+  if (params?.reengagementStatus) query = query.eq("reengagement_status", params.reengagementStatus)
   if (params?.source) query = query.eq("source", params.source)
 
   // ── the merged filters ──────────────────────────────────────────────────────

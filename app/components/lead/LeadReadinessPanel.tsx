@@ -14,6 +14,7 @@ const STATE_STYLE: Record<string, string> = {
   assigned_active: "bg-violet-100 text-violet-700 border-violet-200",
   stalled_no_response: "bg-amber-100 text-amber-700 border-amber-200",
   broker_review_required: "bg-red-100 text-red-700 border-red-200",
+  not_yet_qualified: "bg-slate-100 text-slate-700 border-slate-200",
 }
 
 interface Evaluation {
