@@ -12,6 +12,7 @@
 // the bottom-right corner, where the cards put their buttons.
 
 import { useState, type ReactNode } from "react"
+import Link from "next/link"
 import { listingPhotoUrl, readableTextOn, safeBrandColor, tenantInitials, type TenantMark } from "@/lib/platform/product-brand"
 
 export type { TenantMark }
@@ -127,6 +128,27 @@ export function HomeCover({ photoUrl, title, subtitle, brand, className = "", ch
       </div>
       {children}
     </div>
+  )
+}
+
+/**
+ * THE BROKERAGE'S NAME AT THE HEAD OF A PUBLIC PAGE (wave 159 round QZ, lane WJ): its mark and name, linking to its own website
+ * when the page passes one. One markup for the agent page (app/p/[agentSlug]) and the listing page (app/listings/[listingId]),
+ * whose header was the bare name. `siteAttr` is the data attribute the link carries on that page.
+ */
+export function BrokerageBrand({ name, mark, href, siteAttr }: { name: string; mark: TenantMark | null; href: string | null; siteAttr: string }) {
+  const inner = (
+    <>
+      {mark ? <TenantMarkBadge brand={mark} /> : null}
+      <span className="truncate">{name}</span>
+    </>
+  )
+  return href ? (
+    <Link href={href} className="flex min-h-11 min-w-0 items-center gap-2.5 rounded-sm text-sm font-semibold text-gray-900 hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900" {...{ [siteAttr]: "" }}>
+      {inner}
+    </Link>
+  ) : (
+    <span className="flex min-w-0 items-center gap-2.5 text-sm font-semibold text-gray-900">{inner}</span>
   )
 }
 

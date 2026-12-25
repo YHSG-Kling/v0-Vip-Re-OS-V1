@@ -8,11 +8,13 @@
  *        number is on the page once (the footer's listing line)
  *   WJ3  44 px targets at narrow widths: inputs, radio rows, buttons (both forms, the calculator); the outside-agent form's source
  *   WJ4  the outside-agent disclosure reads left-aligned (it centred and orphaned "buyer" at 390)
- *   WJ5  at lg the estimate spans the grid when the rail holds at most one similar home; every block stays placed
+ *   WJ5  the requests come before the estimate (phone, keyboard and wide); the estimate spans the grid; every block stays placed
+ *   WJ7  (round two) the header is the agent page's brokerage bar; WJ8 labels stand off their inputs; WJ9 one remaining fact is
+ *        a tile; WJ10 the page's text links are 44 px; WJ11 no rule across the representation question
  *   WJ6  the guard chain runs this guard exactly once, after test:wave159-vf
  *
  * Run:  npx tsx scripts/wave159-wj-guard.ts
- * The harness is lane WB's (scripts/wave159-wb-guard.ts). Every NEGATIVE was red at be747d300; every POSITIVE CONTROL held there.
+ * The harness is lane WB's (scripts/wave159-wb-guard.ts). Every NEGATIVE was red at be747d300 (round two: at 5f3edabf3); every POSITIVE CONTROL held there.
  */
 process.env.TZ = "America/New_York"
 import { registerHooks } from "node:module"
@@ -241,10 +243,10 @@ async function main() {
   const LP = await load("app/listings/[listingId]/page.tsx")
   const base: Row = { id: LID, address: "342 Lantern Point Road", city: "Port Wren", state: "FL", zip: "34203", list_price: 758000, bedrooms: 3, bathrooms: 3, sqft: 2940, description: "Light-filled coastal home.", property_type: "single_family", year_built: 2010, mls_number: "PW2401038", status: "active", agent_id: "a1", brokerage_id: "b1", created_at: "2026-11-01T00:00:00Z", go_live_date: null, deleted_at: null }
   const sim = (n: number) => ({ id: uuid(n), address: `${n} Tidewater Drive`, city: "Port Wren", state: "FL", zip: "34203", list_price: 450500, bedrooms: 4, bathrooms: 2, sqft: 1890, photo_url: null })
-  const listingPage = async (more: Row = {}, similar: Row[] = [sim(2)]) => {
+  const listingPage = async (more: Row = {}, similar: Row[] = [sim(2)], brokerageMore: Row = {}) => {
     G.__WJ.similar = similar
     G.__WJ.db = fakeDb({ listings: [{ ...base, ...more }], listing_media: [], agents: [{ id: "a1", brokerage_id: "b1", user_id: "u1", profile_image_url: null }],
-      users: [{ id: "u1", first_name: "Darius", last_name: "Kemp", email: "darius@larkhaven.example", phone: null }], brokerages: [{ id: "b1", name: "Larkhaven Realty Group", phone: null, logo_url: null, primary_color: "#1f4e5f" }] })
+      users: [{ id: "u1", first_name: "Darius", last_name: "Kemp", email: "darius@larkhaven.example", phone: null }], brokerages: [{ id: "b1", name: "Larkhaven Realty Group", phone: null, logo_url: null, primary_color: "#1f4e5f", ...brokerageMore }] })
     const el = fn(LP, "default") ? await quiet(() => LP.default({ params: Promise.resolve({ listingId: LID }), searchParams: Promise.resolve({}) })) : null
     const html = (el && !threw(el) ? render(el) : `NOT RENDERED ${LP?.__err ?? threw(el) ?? ""}`).replace(/<script\b[\s\S]*?<\/script>/g, "")
     return { html, text: visible(html) }
@@ -261,18 +263,51 @@ async function main() {
   const bare = await listingPage({ property_type: null, lot_size: 2, lot_size_unit: null, hoa_dues: 0 })
   check("WJ2 NEGATIVE (red at base) — with nothing left to add (a lot with no unit is not stated) the section does not render", bare.text.includes("342 Lantern Point Road") && !bare.text.includes("Property Details"), detailsOf(bare.html))
 
-  section("WJ5 · the rail and the estimate at lg")
-  const estimateOf = (html: string) => classOf(/<div\b[^>]*data-listing-estimate[^>]*>/.exec(html)?.[0] ?? /<div\b[^>]*class="[^"]*"(?=[^>]*data-listing-estimate)/.exec(html)?.[0] ?? "")
+  // PIN MOVED (round two, scores-p9/score-W3l.md): WAS estimate → agent → request with the estimate beside the rail. The
+  // calculator came before the agent card and the form at 390; the requests now come first and the estimate spans below them.
+  section("WJ5 · the requests before the estimate")
+  const tagWith = (html: string, attr: string) => classOf(new RegExp(`<[a-z]+\\b[^>]*${attr}[^>]*>`).exec(html)?.[0] ?? "")
   const two = await listingPage({}, [sim(2), sim(3)])
-  check("WJ5 NEGATIVE (red at base: the rail empty beside the calculator) — with one similar home the estimate spans the grid", estimateOf(full.html).includes("lg:col-span-3"), estimateOf(full.html).join(" "))
-  check("WJ5 (two similar homes): the rail is tall enough to stand beside it — two columns", estimateOf(two.html).includes("lg:col-span-2"), estimateOf(two.html).join(" "))
+  check("WJ5: the estimate spans the grid, one similar home or two", [full, two].every((p) => tagWith(p.html, "data-listing-estimate").includes("lg:col-span-3")))
+  check("WJ5: the request band spans with one similar home, and stands beside a taller rail with two", tagWith(full.html, "data-listing-contact-band").includes("lg:col-span-3") && tagWith(two.html, "data-listing-contact-band").includes("lg:col-span-2"))
   for (const [tag, p] of [["one", full], ["two", two]] as const) {
     const grid = p.html.search(/<div\b[^>]*class="[^"]*\bgrid-cols-1 lg:grid-cols-3\b/)
     const kids = childrenOf(elementAt(p.html, grid)).map((k) => classOf(openTagAt(k, 0)))
     const at = (s: string) => p.html.indexOf(s)
-    check(`WJ5 (${tag}): every block names its lg column and row, and a phone reads estimate → agent → request → similar`,
-      kids.length >= 5 && kids.every((c) => c.some((x) => /^lg:col-(?:start|span)-/.test(x)) && c.some((x) => /^lg:row-start-/.test(x))) && at("Calculate") >= 0 && at("Calculate") < at("data-listing-agent-card") && at("data-listing-agent-card") < at('id="schedule"') && at('id="schedule"') < at("data-similar-listings"), kids.map((c) => c.filter((x) => x.startsWith("lg:")).join(" ")))
+    check(`WJ5 NEGATIVE (red at 5f3edabf3: the calculator before the agent card and form) (${tag}) — every block placed; agent → request → estimate → similar`,
+      kids.length >= 5 && kids.every((c) => c.some((x) => /^lg:col-(?:start|span)-/.test(x)) && c.some((x) => /^lg:row-start-/.test(x))) && at("Calculate") >= 0 && at("data-listing-agent-card") < at('id="schedule"') && at('id="schedule"') < at("Calculate") && at("Calculate") < at("data-similar-listings"), kids.map((c) => c.filter((x) => x.startsWith("lg:")).join(" ")))
   }
+
+  section("WJ7 · the header is the agent page's brand bar")
+  const barOf = (html: string) => elementAt(html, html.search(/<header\b[^>]*data-listing-brokerage-bar/))
+  const sited = await listingPage({}, [sim(2)], { slug: "larkhaven", status: "active", deleted_at: null })
+  const gone = await listingPage({}, [sim(2)], { slug: "larkhaven", status: "archived", deleted_at: null })
+  check("WJ7 NEGATIVE (red at 5f3edabf3: the bare name) — the header carries the brokerage's mark, name and color, and links to its site", /data-tenant-initials=""/.test(barOf(sited.html)) && visible(barOf(sited.html)).includes("Larkhaven Realty Group") && /border-top-color:#1f4e5f/i.test(openTagAt(barOf(sited.html), 0)) && /data-listing-brokerage-site=""/.test(barOf(sited.html)), barOf(sited.html).slice(0, 300))
+  check("WJ7 (fail closed): an archived brokerage is named with no link to its site", visible(barOf(gone.html)).includes("Larkhaven Realty Group") && !/data-listing-brokerage-site/.test(barOf(gone.html)))
+  check("WJ7: both pages draw it with the one component", ["app/p/[agentSlug]/page.tsx", "app/listings/[listingId]/page.tsx"].every((f) => /<BrokerageBrand\b/.test(code(f))))
+
+  section("WJ9 · one remaining fact is a tile")
+  const one = await listingPage()
+  check("WJ9 NEGATIVE (red at 5f3edabf3: a one-row section) — the lone fact is a tile and there is no section", /data-listing-lone-fact/.test(one.html) && visible(elementAt(one.html, one.html.search(/<div\b[^>]*data-listing-tiles/))).includes("Single Family") && !one.text.includes("Property Details"), detailsOf(one.html))
+  check("WJ9: with two or more the section stands and no tile is added; with none, neither", !!detailsOf(full.html) && !/data-listing-lone-fact/.test(full.html) && !/data-listing-lone-fact/.test(bare.html))
+
+  section("WJ10 · the page's text links")
+  const linkWith = (html: string, words: string) => [...html.matchAll(/<a\b[^>]*>(?:(?!<\/a>)[\s\S])*<\/a>/g)].map((m) => m[0]).find((a) => visible(a).includes(words)) ?? ""
+  check("WJ10 NEGATIVE (red at 5f3edabf3) — \"Request a showing to see it in person\" is 44 px", narrowTall(classOf(openTagAt(linkWith(one.html, "to see it in person"), 0))))
+  check("WJ10 NEGATIVE (red at 5f3edabf3) — \"See the home\" has a 44 px row", /<p class="[^"]*\bmin-h-11\b[^"]*">See the home/.test(one.html))
+
+  section("WJ8 · WJ10 · WJ11 · the forms")
+  for (const [file, name, tag, props] of forms) {
+    const M = await load(file)
+    const html = fn(M, name) ? render(h(M[name], props)) : ""
+    const labels = [...html.matchAll(/<label\b[^>]*data-slot="label"[^>]*>/g)].map((m) => m[0])
+    check(`WJ8 NEGATIVE (red at 5f3edabf3: labels flush on their inputs) (${tag}) — every field label has a 6 px gap`, labels.length >= 4 && labels.every((l) => classOf(l).includes("mb-1.5")), labels.length)
+    const block = classOf(/<div\b[^>]*data-consent-component=[^>]*>/.exec(html)?.[0] ?? "")
+    check(`WJ10 NEGATIVE (red at 5f3edabf3) (${tag}) — the legal links are drawn as targets; Terms is at least 44 px wide`, block.includes("[&amp;_[data-terms-link]]:min-w-11") && block.includes("[&amp;_[data-privacy-notice-link]]:border"), block.join(" "))
+  }
+  const fieldset = /<fieldset\b[^>]*>(?=<legend[^>]*>Are you currently)/.exec(render(h((await load(forms[0][0]))[forms[0][1]], forms[0][3])))?.[0] ?? ""
+  check("WJ11 NEGATIVE (red at 5f3edabf3: a rule running out of the question) — the representation group draws no top border", !!fieldset && !classOf(fieldset).includes("border-t"), fieldset)
+
   const calc = [...full.html.matchAll(/<input\b[^>]*inputMode="decimal"[^>]*>/gi)].map((m) => m[0])
   const calcBtn = /<button\b[^>]*>(?=Calculate<)/.exec(full.html)?.[0] ?? ""
   check("WJ3 NEGATIVE (red at base: ~30 px) — the calculator's inputs and its button are 44 px on a phone", calc.length >= 5 && calc.every((t) => narrowTall(classOf(t))) && narrowTall(classOf(calcBtn)), { inputs: calc.length, btn: classOf(calcBtn).join(" ") })

@@ -4,7 +4,7 @@ import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sy
 import type { Metadata } from "next"
 import Image from "next/image"
 import { Card, CardContent } from "@/components/ui/card"
-import { Bed, Bath, Ruler, Calendar, MapPin, Phone, Mail } from "lucide-react"
+import { Bed, Bath, Ruler, Calendar, Home, MapPin, Phone, Mail } from "lucide-react"
 import { ListingContactCard, ScheduleShowingAnchor } from "./public-showing-form"
 import { OutsideAgentShowingForm } from "./outside-agent-showing-form"
 import { LandingVideo } from "@/app/components/public-site/LandingVideo"
@@ -18,7 +18,8 @@ import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
 import { buildRealEstateListingJsonLd, buildBreadcrumbJsonLd, serializeJsonLd } from "@/lib/geo/video-landing"
 import { siteUrl } from "@/lib/platform/site-url"
 import { listingPhotoUrl, loadProductBrand, readableTextOn, safeBrandColor, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
-import { HomeCover, TenantMarkBadge } from "@/app/components/portal/HomeCover"
+import { BrokerageBrand, HomeCover, TenantMarkBadge } from "@/app/components/portal/HomeCover"
+import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -282,7 +283,10 @@ export default async function PublicListingPage({ params, searchParams }: Listin
     ["Septic System", listing.has_septic === true ? "Yes" : null],
     ["Days on Market", daysOnMarket !== null ? String(daysOnMarket) : null],
   ] as Array<[string, string | null]>).filter((d): d is [string, string] => !!d[1])
-  // A rail of two or more similar homes is tall enough to stand beside the calculator; with fewer, the calculator spans.
+  // ONE fact is a tile, not a section of one row (lane WJ, round two).
+  const lone = details.length === 1 ? details[0] : null
+  const tileCount = [listing.bedrooms, listing.bathrooms, listing.sqft, listing.year_built].filter((v) => v != null).length + (lone ? 1 : 0)
+  // A rail of two or more similar homes is tall enough to stand beside the request form; with fewer, the form spans.
   const tallRail = similarListings.length > 1
 
   // Fetch media, agent info, and brokerage in parallel
@@ -317,7 +321,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
     })(),
 
     listing.brokerage_id
-      ? service.from("brokerages").select("name, logo_url, primary_color, phone").eq("id", listing.brokerage_id).maybeSingle()
+      ? service.from("brokerages").select("name, logo_url, primary_color, phone, slug, status, deleted_at").eq("id", listing.brokerage_id).maybeSingle()
       : Promise.resolve({ data: null }),
   ])
 
@@ -358,6 +362,9 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   const brokerageRow = (brokerageResult as { data?: { logo_url?: string | null; primary_color?: string | null } | null })?.data ?? null
   const mark = tenantMarkFrom(brokerageName ? { displayName: brokerageName, visual: { logoUrl: brokerageRow?.logo_url ?? null, primaryColor: brokerageRow?.primary_color ?? null } } : null)
   const coverColor = safeBrandColor(brokerageRow?.primary_color)
+  // THE WAY TO THE BROKERAGE'S SITE (lane WJ) — the agent page's rule: no slug, archived or deleted → no link (it serves no site).
+  const siteRow = (brokerageResult as { data?: { slug?: string | null; status?: string | null; deleted_at?: string | null } | null })?.data ?? null
+  const brokerageSiteHref = siteRow?.slug && !siteRow.deleted_at && siteRow.status !== "archived" ? tenantWebsitePath(siteRow.slug) : null
   // THE BUTTONS' COLOUR (wave 159 round QZ, lane VD): the agent page's and the website's own rule (siteBrandColor). Set once
   // on the page root as --tenant / --on-tenant; the header link, the contact card and "Calculate" paint from it.
   const brand = siteBrandColor(brokerageRow?.primary_color).color
@@ -414,13 +421,11 @@ export default async function PublicListingPage({ params, searchParams }: Listin
     <div className="min-h-screen bg-white" style={{ "--tenant": brand, "--on-tenant": readableTextOn(brand) } as React.CSSProperties}>
       {listingJsonLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(listingJsonLd) }} />}
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbJsonLd) }} />
-      {/* Minimal nav bar */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-gray-200 shadow-sm">
+      {/* The brokerage bar — the agent page's treatment (lane WJ): its color on the top edge, its mark and name, its site. */}
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-gray-200 shadow-sm" style={{ borderTopColor: brand, borderTopWidth: 4 }} data-listing-brokerage-bar="">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
           <div className="flex items-center gap-3 min-w-0">
-            {brokerageName && (
-              <span className="text-sm font-semibold text-gray-900 truncate">{brokerageName}</span>
-            )}
+            {brokerageName && <BrokerageBrand name={brokerageName} mark={mark} href={brokerageSiteHref} siteAttr="data-listing-brokerage-site" />}
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <ScheduleShowingAnchor listingId={listing.id} sessionToken={sessionToken} />
@@ -450,10 +455,10 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             data-listing-hero="titled"
           >
             {/* ON THE PAGE'S COLUMN (lane WB): the same max-w-6xl + px-4 sm:px-6 as the header bar and the body below. */}
-            <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-6 pt-5 text-sm font-medium">
+            <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-1 px-4 sm:px-6 pt-3 text-sm font-medium">
               {mark ? <TenantMarkBadge brand={mark} /> : null}
               <span className="uppercase tracking-wide text-xs font-semibold opacity-90">Photos coming soon</span>
-              <a href="#schedule" className="underline underline-offset-2 opacity-95 hover:opacity-100">Request a showing to see it in person</a>
+              <a href="#schedule" className="inline-flex min-h-11 items-center underline underline-offset-2 opacity-95 hover:opacity-100">Request a showing to see it in person</a>
             </div>
           </div>
         )}
@@ -550,7 +555,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
         <div className="lg:col-span-2 lg:col-start-1 lg:row-start-1 lg:row-span-2 space-y-8">
           {/* Property stats */}
           <section>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div className={`grid grid-cols-2 gap-4 ${tileCount === 5 ? "sm:grid-cols-5" : "sm:grid-cols-4"}`} data-listing-tiles="">
               {listing.bedrooms != null && (
                 <div className="flex flex-col items-center gap-1 p-4 rounded-xl border border-gray-200 bg-gray-50">
                   <Bed className="h-6 w-6 text-[var(--tenant)]" />
@@ -582,6 +587,13 @@ export default async function PublicListingPage({ params, searchParams }: Listin
                   <span className="text-xs text-gray-500">Year Built</span>
                 </div>
               )}
+              {lone && (
+                <div className={`flex flex-col items-center justify-center gap-1 p-4 rounded-xl border border-gray-200 bg-gray-50 text-center ${tileCount % 2 === 1 ? "col-span-2 sm:col-span-1" : ""}`} data-listing-lone-fact="">
+                  <Home className="h-6 w-6 text-[var(--tenant)]" aria-hidden="true" />
+                  <span className="text-lg font-bold leading-tight text-gray-900">{lone[1]}</span>
+                  <span className="text-xs text-gray-500">{lone[0]}</span>
+                </div>
+              )}
             </div>
           </section>
 
@@ -595,9 +607,9 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             </section>
           )}
 
-          {/* Property details table — only facts not shown above (`details`); with none, no section. The MLS number is stated once,
+          {/* Property details table — only facts not shown above (`details`); with fewer than two, no section (one is a tile). The MLS number is stated once,
               in the footer's listing line. */}
-          {details.length > 0 && (
+          {details.length > 1 && (
             <section data-property-details="">
               <h2 className="text-lg font-semibold text-gray-900 mb-3">Property Details</h2>
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-y-2 gap-x-8 text-sm">
@@ -625,23 +637,6 @@ export default async function PublicListingPage({ params, searchParams }: Listin
               of the ONE contact card in the band below (ListingContactCard, ./public-showing-form.tsx), so the page shows ONE
               consent block, not two full walls of it. */}
         </div>
-
-        {/* THE ESTIMATE AND THE NEIGHBORHOOD (wave 159 round QZ, lane WJ): their own block, so at 1440 they span the grid when the
-            rail beside them is only the agent card and one home — it stood empty beside the calculator. Phone order unchanged. */}
-        {(isActive || neighborhood) && (
-          <div className={`min-w-0 space-y-8 lg:col-start-1 lg:row-start-3 ${tallRail ? "lg:col-span-2" : "lg:col-span-3"}`} data-listing-estimate="">
-            {/* Payment from this home's own tax bill + HOA; the estimate runs only on click. The card is told what is on file (the
-                stored-facts read above), so its intro says that for THIS home. "Calculate" is an OUTLINE in the brokerage's color
-                (lane WB): filled, it competed with the page's one primary, the showing request. */}
-            {isActive && (
-              <div className="[&_[data-slot=button]]:border-[var(--tenant)] [&_[data-slot=button]]:text-[var(--tenant)] [&_[data-slot=button]:hover]:bg-gray-50">
-                <PropertyPaymentCard listingSlug={listing.id} onFile={paymentOnFile} />
-              </div>
-            )}
-
-            {neighborhood && <NeighborhoodWidget data={neighborhood} />}
-          </div>
-        )}
 
         {/* RIGHT — Agent card (the similar homes are placed under it at lg, after the requests in source order) */}
         <div className="min-w-0 lg:col-start-3 lg:row-start-1">
@@ -716,7 +711,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
         {/* THE REQUESTS — a full-width band under both columns. ON THE PAGE'S COLUMN EDGES (wave 159 round QZ, lane WB): it was
             held to a centred max-w-3xl (336–1104 at 1440) with blank on both sides; it now spans the column like the header, hero
             and details, and the forms inside lay their fields out in two columns at lg (./public-showing-form.tsx). */}
-        <div className="lg:col-span-3 lg:col-start-1 lg:row-start-4 w-full space-y-6" data-listing-contact-band="">
+        <div className={`w-full space-y-6 lg:col-start-1 lg:row-start-3 ${tallRail ? "lg:col-span-2" : "lg:col-span-3"}`} data-listing-contact-band="">
           {/* THE contact card: request a showing OR ask a question — one form at a time, one consent block (wave 159 round
               QZ, lane SE). Each request keeps its own door and its own consent wording (showing_request / listing_inquiry). */}
           <Card className="gap-0 border border-gray-200 border-t-[3px] border-t-[var(--tenant)] bg-gray-50 py-0 overflow-hidden scroll-mt-20" id="schedule">
@@ -731,6 +726,24 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             <OutsideAgentShowingForm listingId={listingId} />
           </div>
         </div>
+
+        {/* THE ESTIMATE AND THE NEIGHBORHOOD (wave 159 round QZ, lane WJ): their own block, the full width
+            of the grid. AFTER the requests (round two): lane WB's phone order kept this home first but left the calculator, inside the
+            details, ahead of the agent card and the form; a phone, a keyboard and the wide layout now all meet the form first. */}
+        {(isActive || neighborhood) && (
+          <div className="min-w-0 space-y-8 lg:col-span-3 lg:col-start-1 lg:row-start-4" data-listing-estimate="">
+            {/* Payment from this home's own tax bill + HOA; the estimate runs only on click. The card is told what is on file (the
+                stored-facts read above), so its intro says that for THIS home. "Calculate" is an OUTLINE in the brokerage's color
+                (lane WB): filled, it competed with the page's one primary, the showing request. */}
+            {isActive && (
+              <div className="[&_[data-slot=button]]:border-[var(--tenant)] [&_[data-slot=button]]:text-[var(--tenant)] [&_[data-slot=button]:hover]:bg-gray-50">
+                <PropertyPaymentCard listingSlug={listing.id} onFile={paymentOnFile} />
+              </div>
+            )}
+
+            {neighborhood && <NeighborhoodWidget data={neighborhood} />}
+          </div>
+        )}
 
         {similarListings.length > 0 && (
           <section className={`min-w-0 lg:col-start-3 lg:row-start-2 lg:self-start ${tallRail ? "lg:row-span-2" : ""}`} data-similar-listings="">
@@ -760,7 +773,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
                         const facts = [photo ? "" : [similar.city, similar.state].filter(Boolean).join(", "), similar.bedrooms != null ? `${similar.bedrooms} bd` : "", similar.bathrooms != null ? `${similar.bathrooms} ba` : "", similar.sqft != null ? `${Number(similar.sqft).toLocaleString()} sqft` : ""].filter(Boolean)
                         return facts.length > 0 ? <p className="text-sm text-gray-500" data-home-card-facts="">{facts.join(" · ")}</p> : null
                       })()}
-                      <p className="mt-2 text-xs font-semibold text-[var(--tenant)]">See the home →</p>
+                      <p className="mt-1 flex min-h-11 items-center text-xs font-semibold text-[var(--tenant)]">See the home →</p>
                     </div>
                   </Link>
                 )
