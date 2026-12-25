@@ -173,9 +173,13 @@ async function main() {
     const notReady = intro ? intro({ statusOk: true, scope: "brokerage", connectReady: false }) : absent("phoneConnectionIntro")
     const notReadyAgent = intro ? intro({ statusOk: true, scope: "agent", connectReady: false }) : ""
     const ready = intro ? intro({ statusOk: true, scope: "agent", connectReady: true }) : ""
+    // PIN MOVED (wave 159 round QZ, lane WE): the default was named as "the brokerage's platform-managed number" — a number the
+    // screen's brokerage did not have. Same rule — the intro NAMES THE DEFAULT — asserted on what the default is: the brokerage's
+    // numbers, down to its main number (lib/voice/twilio-tenancy.ts pickTelephoneLine), with no claim that one is in use.
     check("T1 NEGATIVE (red at base: the intro promised \"connect a Twilio account of your own below\" over a notice saying that step is not finished) — while Connect cannot start, the intro promises no button, names the default, and never calls Connect unavailable",
       typeof notReady === "string" && !/connect a Twilio account of your own below/i.test(notReady) && !/connect a Twilio account of your own below/i.test(notReadyAgent)
-        && /platform-managed number/.test(notReady) && /Other text providers/.test(notReady) && !UNAVAILABLE.test(notReady + notReadyAgent) && !DEV.test(notReady + notReadyAgent),
+        && /\bbrokerage's numbers\b[^.]*\bmain number\b/.test(notReady) && /\bbrokerage's numbers\b[^.]*\bmain number\b/.test(notReadyAgent) && !/use the brokerage's platform-managed number/.test(notReady + notReadyAgent)
+        && /Other text providers/.test(notReady) && !UNAVAILABLE.test(notReady + notReadyAgent) && !DEV.test(notReady + notReadyAgent),
       { notReady, notReadyAgent })
     check("T1 NEGATIVE — once Connect can start, the intro offers it (\"You can connect a Twilio account of your own below\")",
       /You can connect a Twilio account of your own below/.test(ready) && /your calls and texts/.test(ready), ready)
@@ -209,8 +213,11 @@ async function main() {
 
     const PP = await load("lib/billing/phone-plan.ts")
     const over = fn(PP, "numberOverageSentence")
+    // PIN MOVED (wave 159 round QZ, lane WE): the no-price sentence gained whom to ask (the review: it "exposes internal pricing
+    // setup with no next step"). Same rule — ONE sentence from the plan's own price: no price → it says none can be bought; a
+    // price → that price, exactly — and it now also names who sets the price. The priced half stays an exact match.
     check("T6 NEGATIVE (red at base: \"beyond that they're metered overage\" on one page, \"no price set, so none can be bought\" on the other) — ONE sentence, read from the plan's overage price",
-      !!over && over(null) === "Numbers beyond those have no price set, so none can be bought." && over(150) === "Each number beyond those is $1.50 a month.",
+      !!over && /^Numbers beyond those have no price set\b[^.]*\bnone can be bought\b/.test(over(null)) && /\bplatform support\b/i.test(over(null)) && over(150) === "Each number beyond those is $1.50 a month.",
       over ? [over(null), over(150)] : absent("numberOverageSentence"))
     const psc = code("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
     const OVERAGE_WORDS = /metered overage/

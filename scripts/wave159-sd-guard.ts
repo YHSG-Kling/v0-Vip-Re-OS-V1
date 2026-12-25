@@ -149,13 +149,18 @@ async function main() {
     const msg: string = typeof TT.TWILIO_CONNECT_NOT_SET_UP === "string" ? TT.TWILIO_CONNECT_NOT_SET_UP : `NOT LOADED ${TT.__err ?? ""}`
     check("A1 NEGATIVE (red at base: the not-set-up message printed the Authorize/Deauthorize routes and the env var to set) — no env-var name, no route",
       !DEV.test(msg) && !/NOT LOADED/.test(msg), msg)
-    check("A2 NEGATIVE (red at base) — it says who acts (the platform finishes connecting Twilio) and what works until then (the platform-managed number)",
-      /platform still has to finish connecting Twilio/.test(msg) && /platform-managed number/.test(msg), msg)
+    // PIN MOVED (wave 159 round QZ, lane WE): "what works until then" was "the brokerage's platform-managed number" — a number the
+    // brokerage may not have (the review: the screen said that beside "0 of 100 included numbers in use"). Same rule — it says
+    // who acts and what calls and texts go out on until then — asserted on the brokerage's own numbers, with no claim one exists.
+    check("A2 NEGATIVE (red at base) — it says who acts (the platform finishes connecting Twilio) and what works until then (calls and texts go out on the brokerage's own numbers)",
+      /platform still has to finish connecting Twilio/.test(msg) && /\bcalls and texts\b[^.]*\bbrokerage's own numbers\b/.test(msg) && !/use the brokerage's platform-managed number/.test(msg), msg)
     check("A3 owner ruling — Twilio Connect is never called unavailable", !/isn't available|not available|unavailable/i.test(msg), msg)
     const byo = code("app/dashboard/admin/phone-settings/twilio-byo-card.tsx")
     check("A4 POSITIVE CONTROL — the Connect door is still offered (the card still renders a Connect action)", /Connect/.test(byo) && byo.length > 0)
-    check("A5 NEGATIVE (red at base: the outcome said nothing was connected with no fallback) — the not-set-up outcome names the platform-managed number",
-      /not_set_up:\s*"[^"]*platform still has to finish connecting Twilio[^"]*platform-managed number/.test(byo), byo.slice(byo.indexOf("not_set_up"), byo.indexOf("not_set_up") + 240))
+    // PIN MOVED (wave 159 round QZ, lane WE): the fallback is named as the brokerage's own numbers, not "the platform-managed
+    // number" (which claimed one). Same rule — the not-set-up outcome says who acts and names the fallback.
+    check("A5 NEGATIVE (red at base: the outcome said nothing was connected with no fallback) — the not-set-up outcome names the fallback (the brokerage's own numbers)",
+      /not_set_up:\s*"[^"]*platform still has to finish connecting Twilio[^"]*\b[Cc]alls and texts\b[^"]*\bbrokerage's own numbers\b/.test(byo), byo.slice(byo.indexOf("not_set_up"), byo.indexOf("not_set_up") + 240))
     const phone = code("app/settings/phone/page.tsx")
     check("A6 NEGATIVE (red at base: Telnyx/Bandwidth fields sat open beside the Twilio card) — other text providers sit behind one disclosure",
       /<details[\s\S]{0,400}Other text providers — Telnyx or Bandwidth/.test(phone), phone.slice(phone.indexOf("PhoneConnectForm") - 300, phone.indexOf("PhoneConnectForm") + 100))

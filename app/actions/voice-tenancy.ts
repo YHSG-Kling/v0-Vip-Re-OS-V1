@@ -259,7 +259,8 @@ export async function getTelephoneControlsAction(): Promise<{ ok: true; connectC
       owner: owner.type, ownerLabel: label, teamId,
       connected: !!live, method: live ? live.method : null,
       accountSidLast4: last4(row?.account_id), revokedAt: typeof cfg.revoked_at === "string" ? cfg.revoked_at : null,
-      payer: live ? "Billed by Twilio directly to the connected Twilio account" : "The brokerage's platform-managed Telephone (on the brokerage's bill)",
+      // Plain words (wave 159 round QZ, lane WE): "platform-managed Telephone" → the brokerage's phone plan, which is what bills it.
+      payer: live ? "Billed by Twilio directly to the connected Twilio account" : "The brokerage's phone plan (on the brokerage's bill)",
       access: owner.type === "agent" ? "Only you" : owner.type === "team" ? (live && !live.delegateToMembers ? "The team lead only" : "The team's active members") : (live && !live.delegateToMembers ? "Brokerage-wide sends only" : "Every active member of the brokerage"),
       fromNumber: live?.fromNumber ?? null, numbers: held, registration,
       usage: live ? "Usage on a connected account is billed and shown by Twilio in that account" : "Included in the brokerage's Telephone usage (Phone & ISA Voice)",

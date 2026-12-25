@@ -96,10 +96,22 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
           app/dashboard/admin/phone-settings/phone-settings-client.tsx:416 (StepHeading n={1}), which says when registration files —
           the same rule as step 2's card. */}
       <CardContent className="space-y-3 text-sm">
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant={mode === "pick" ? "default" : "outline"} onClick={() => setMode("pick")}>Pick a local number</Button>
-          {/* Porting is the secondary path: a quiet link-style button beside the main one. */}
-          <Button size="sm" variant={mode === "port" ? "default" : "ghost"} onClick={() => setMode("port")}>Port my number instead</Button>
+        {/* A SEGMENTED CHOICE, NOT TWO BUTTONS (wave 159 round QZ, lane WE). The selected path was drawn as a filled primary
+            Button — the same look as "Find local numbers" under it — so the card seemed to hold two primary actions. The two
+            paths are now one two-part switch: the selected half is marked (aria-pressed, a white raised segment), and the only
+            filled button in the panel is the action itself. Porting stays the second path. */}
+        <div className="inline-flex rounded-md border border-slate-400 bg-slate-100 p-0.5" role="group" aria-label="How to get the number" data-testid="pick-or-port-switch">
+          {(["pick", "port"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              onClick={() => setMode(m)}
+              className={`min-h-8 rounded px-3 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 ${mode === m ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-300" : "text-slate-700 hover:text-slate-900"}`}
+            >
+              {m === "pick" ? "Pick a local number" : "Port my number instead"}
+            </button>
+          ))}
         </div>
 
         {mode === "pick" && (

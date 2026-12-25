@@ -272,8 +272,12 @@ async function main() {
   const exactButton = /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*Exact area code only(?:(?!<\/button>)[\s\S])*<\/button>/
   check("V4 POSITIVE CONTROL — the button finder sees the old grey \"Exact area code only\" button",
     exactButton.test('<button data-slot="button" class="border bg-background" disabled="">Exact area code only</button>'))
-  check("V4 NEGATIVE (red at base: a grey-filled button that read as disabled) — \"Exact area code only\" is a checkbox option beside the toll-free one, and there is ONE search button",
-    !exactButton.test(step1) && /<label\b[^>]*>\s*<input\b[^>]*type="checkbox"[^>]*>\s*Exact area code only/.test(step1) && count(step1, /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?Find local numbers/) === 1,
+  // PIN MOVED (wave 159 round QZ, lane WE): the checkbox became a radio in ONE group with the toll-free choice (the review: two
+  // checkboxes that could contradict each other). Same rule — "Exact area code only" is an option the person ticks, never a
+  // grey button, and there is ONE search button — asserted on the option input, checkbox or radio (test:wave159-we W6 holds the
+  // one-group rule).
+  check("V4 NEGATIVE (red at base: a grey-filled button that read as disabled) — \"Exact area code only\" is an option (a checkbox or a radio) beside the toll-free one, and there is ONE search button",
+    !exactButton.test(step1) && /<label\b[^>]*>\s*<input\b[^>]*type="(?:checkbox|radio)"[^>]*>\s*Exact area code only/.test(step1) && count(step1, /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?Find local numbers/) === 1,
     /Exact area code only[^<]*/.exec(step1)?.[0] ?? "not found")
   const descClass = (d: string) => new RegExp(`<p class="([^"]*)"[^>]*>${esc(d)}</p>`).exec(page)?.[1] ?? null
   check("V5 POSITIVE CONTROL — every voice's description is found in the list on both trees", VOICES.every((v) => descClass(v.description) !== null), VOICES.map((v) => descClass(v.description)))

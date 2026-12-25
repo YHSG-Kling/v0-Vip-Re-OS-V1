@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useTransition, type ReactNode } from "react"
+import { Fragment, useEffect, useState, useTransition, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { ExternalLink, Copy, Check, Globe, RefreshCw, Trash2, Plus } from "lucide-react"
 import {
@@ -371,9 +371,16 @@ const TEXTING_TONE = { good: "bg-vip-success/10 text-vip-success", waiting: "bg-
  *  told whose number it is (wave 159 round QZ, lane VB). */
 const isBuyLine = (l: PresenceLine) => l.actions.includes("buy_number") && !!l.nextHref
 
-/** The words on a line's next-step button, by where it goes — never a bare "Open". */
-function nextStepLinkLabel(href: string, line?: PresenceLine): string {
+/** The brokerage's own Telephone line while it is not answering: the ONE step the hero's "Pick your main number" names. */
+const isMainNumberLine = (l: PresenceLine) => l.owner === "tenant" && l.channel === "telephone" && l.state !== "live" && !!l.nextHref
+
+/** The words on a line's next-step button, by where it goes — never a bare "Open". One destination, one name (wave 159 round QZ,
+ *  lane WE): the Brokerage card's telephone link read "Go to phone settings" under the hero's "Pick your main number" — the same
+ *  step, two names. For the seat that may buy it (`canBuy`, the board's canSetCap — the purchase door's gate) it now carries the
+ *  hero's name; anyone else is not told to pick what the door would refuse them, and keeps the destination's name. */
+function nextStepLinkLabel(href: string, line?: PresenceLine, canBuy = false): string {
   if (line && isBuyLine(line)) return "Add a number"
+  if (line && canBuy && isMainNumberLine(line)) return "Pick your main number"
   if (href.startsWith("/dashboard/admin/phone-settings")) return "Go to phone settings"
   if (href.startsWith("/settings/branding")) return "Go to branding settings"
   if (href.startsWith("/dashboard/settings/offices")) return "Go to offices"
@@ -397,9 +404,13 @@ function presenceRowStep(lines: readonly PresenceLine[]): PresenceLine | null {
 }
 
 /** An office, team or agent row's step link: the SECONDARY style (wave 159 round QZ, lane WA). Nine dark "Add a number" buttons
- *  competed with the page's one primary action, the gold "Pick your main number"; the Brokerage card keeps the dark style for its own
- *  lines. The border is ink at 60% — vip-sand on white is too faint to read as a control. */
+ *  competed with the page's one primary action, the gold "Pick your main number". The border is ink at 60% — vip-sand on white is
+ *  too faint to read as a control. Lane WE: the Brokerage card's own line links, the texting step and "Save cap" take this style
+ *  too — the review counted four filled buttons competing, so the hero's gold button is the ONE primary on the page. */
 const ROW_LINK = "inline-flex min-h-9 items-center rounded-md border border-vip-ink/60 bg-white px-3 text-xs font-medium text-vip-midnight hover:border-vip-blue hover:text-vip-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue"
+
+/** "$12.00" — the kernel's money() spelling, for the cap shown on its disclosure. */
+const dollarsOf = (cents: number) => `$${(cents / 100).toFixed(2)}`
 
 /** PURE — the hero's sentence, for the signed-in role (wave 159 round QZ, lane WA). It said the "websites, numbers and domains — set
  *  up when you subscribed" over "0 of 100 included numbers in use" and team websites that were Not set up. What subscribing makes is
@@ -407,14 +418,16 @@ const ROW_LINK = "inline-flex min-h-9 items-center rounded-md border border-vip-
  *  no number and connects no domain (lib/kernel/tenant-creation.ts summarizePresencePlan: purchases 0, provider_calls 0); a team's
  *  or an agent's website is made here (mintPresenceWebsite); and a number is bought only through the purchase door, whose gate is
  *  the brokerage's finance seat — board.canSetCap is that same predicate (buildPresenceBoard). Everyone else's line offers a request. */
+// The brokerage's name is not repeated here (lane WE): the eyebrow above this sentence and the Brokerage card both name it.
 function presenceIntro(board: PresenceBoard): string {
   const site = board.lines.find((l) => l.owner === "tenant" && l.channel === "website")
   const made = site?.state === "live"
-    ? `The subscription created ${board.brokerageName}'s website.`
-    : `${board.brokerageName}'s website is not live yet — it is made automatically at subscription, and platform support finishes it if it is missing.`
+    ? "The subscription created your brokerage website."
+    : "Your brokerage website is not live yet — it is made automatically at subscription, and platform support finishes it if it is missing."
   const rest = board.canSetCap
     ? "Team and agent websites, numbers and domains are added from this page: you pick each number, and nothing is bought or changed until you confirm it."
-    : "Team and agent websites, numbers and domains are added from this page: a number is requested here, and the brokerage owner or an admin buys it. Nothing is bought or changed until a person confirms it."
+    // "a broker" added (lane WE): the purchase door's seat is the finance seat (resolveBrokerageFinanceAdmin) — owner, broker, admin.
+    : "Team and agent websites, numbers and domains are added from this page: a number is requested here, and the brokerage owner, a broker or an admin buys it. Nothing is bought or changed until a person confirms it."
   return `${made} ${rest} Showing: ${board.reach.toLowerCase()}.`
 }
 
@@ -454,13 +467,17 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
     if (!owners.has(k)) owners.set(k, { owner: l.owner, name: l.ownerName, lines: [] })
     owners.get(k)!.lines.push(l)
   }
-  // The one blocking item first: the brokerage's main number, when it is not answering yet and this viewer may pick it.
-  const mainNumber = board.lines.find((l) => l.owner === "tenant" && l.channel === "telephone" && l.state !== "live" && l.nextHref)
-  // The cost most lines share is said once (under Numbers and spending); a line repeats its cost only when it differs.
-  const spendCounts = new Map<string, number>()
-  for (const l of board.lines) spendCounts.set(l.spend, (spendCounts.get(l.spend) ?? 0) + 1)
-  const commonSpend = [...spendCounts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null
+  // The one blocking item first: the brokerage's main number, when it is not answering yet and this viewer may pick it — the
+  // finance seat (board.canSetCap, the purchase door's own gate: lib/kernel/tenant-creation.ts presenceNumberBuyer). Lane WE: the
+  // gold button was drawn for every viewer, so a team lead was told to pick a number the door refuses them.
+  const mainNumber = board.canSetCap ? board.lines.find(isMainNumberLine) : undefined
+  // TOMBSTONE (lane WE): the "cost most lines share" (commonSpend), said once under Numbers and spending as "Cost, unless a line
+  // says otherwise: …", with every line holding that cost printing none. The orphan line sat under the plan summary and read as a
+  // third rule about buying. SURVIVOR: each line's own "Cost:" (lineItem, below) — every line says its cost, under its Details on a
+  // row, so nothing is lost and the summary is the one statement of the plan's numbers.
   const requiredGaps = board.counts.not_set_up - board.optionalNotSetUp
+  const hasOtherGroups = board.lines.some((l) => l.owner !== "tenant")
+  const firstOtherKind = PRESENCE_GROUP_ORDER.find((k) => k !== "tenant" && board.lines.some((l) => l.owner === k)) ?? null
   const besideShownWithBrokerage = !!beside && board.lines.some((l) => l.owner === "tenant")
   // One line of the board in full — status, next step, cost, proof and its actions. The Brokerage card lists every line this way;
   // an office, team or agent shows it inside its row's details (below), and `actions: false` keeps a row's one action from being
@@ -479,10 +496,12 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
         {l.nextStep && (
           <p className="text-vip-ink"><span className="font-medium">Next step:</span> {l.nextStep}{l.stepOwner ? <span className="text-muted-foreground"> — {l.stepOwner}</span> : null}</p>
         )}
+        {/* The SECONDARY style (lane WE): "Go to phone settings" and "Go to branding settings" were two more filled buttons beside
+            the hero's gold one and "Save cap" — four primaries, one of them for an optional domain. The hero is the one primary. */}
         {l.nextHref && opts.actions !== false && (
-          <a href={l.nextHref} aria-label={isBuyLine(l) ? `Add a number for ${l.ownerName}` : undefined} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">{nextStepLinkLabel(l.nextHref, l)}</a>
+          <a href={l.nextHref} aria-label={isBuyLine(l) ? `Add a number for ${l.ownerName}` : undefined} className={ROW_LINK}>{nextStepLinkLabel(l.nextHref, l, board.canSetCap)}</a>
         )}
-        {l.spend !== commonSpend && <p className="text-xs text-muted-foreground">Cost: {l.spend}</p>}
+        <p className="text-xs text-muted-foreground">Cost: {l.spend}</p>
         {(l.proofRecord || proofs[l.key]) && <ProofRecord proof={proofs[l.key] ?? null} record={l.proofRecord ?? null} />}
         {opts.actions !== false && (
           <LineActions line={l} pending={pending} open={open === l.key} field={field} setField={setField} setOpen={(v) => { setOpen(v ? l.key : null); setField("") }} run={run} onProof={(p) => setProofs((x) => ({ ...x, [l.key]: p }))} />
@@ -518,20 +537,35 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
       <div className="grid gap-4 lg:grid-cols-2">
         <section aria-labelledby="telephone-plan" className="rounded-lg border border-vip-sand bg-white p-4">
           <h2 id="telephone-plan" className="font-display text-lg font-semibold text-vip-midnight">Numbers and spending</h2>
-          <p className="mt-1 text-sm text-vip-ink">{board.telephone.summary}</p>
-          {commonSpend && <p className="mt-1 text-xs text-muted-foreground">Cost, unless a line says otherwise: {commonSpend}</p>}
+          <p className="mt-1 text-sm text-vip-ink" data-testid="telephone-summary">{board.telephone.summary}</p>
           {board.telephone.officeNumbers === "held" && board.lines.some((l) => l.owner === "location") && <p className="mt-2 text-xs text-muted-foreground">Office numbers are not switched on yet — office lines show On hold until they are.</p>}
-          {board.canSetCap && <TelephoneCapForm current={board.telephone.capCents} pending={pending} run={run} />}
+          {/* The cap is open where it decides something (lane WE): judgeTelephoneSpend reads it only for a paid number with a price
+              (board.telephone.capApplies). Until then it is one disclosure — still settable ahead of time, never shown as a rule
+              in force beside "you can add N more at no extra cost". */}
+          {board.canSetCap && (board.telephone.capApplies === false ? (
+            <details className="mt-3" data-testid="telephone-cap-later">
+              <summary className="cursor-pointer py-1 text-xs font-medium text-vip-blue">
+                Monthly spending cap{board.telephone.capCents !== null ? ` — ${dollarsOf(board.telephone.capCents)} a month` : ""} (needed only once a number would cost extra)
+              </summary>
+              <TelephoneCapForm current={board.telephone.capCents} pending={pending} run={run} />
+            </details>
+          ) : <TelephoneCapForm current={board.telephone.capCents} pending={pending} run={run} />)}
         </section>
         <section aria-labelledby="texting" className="rounded-lg border border-vip-sand bg-white p-4">
           <h2 id="texting" className="font-display text-lg font-semibold text-vip-midnight">Business texting registration</h2>
-          <p className="mt-1 text-xs text-muted-foreground">Carriers require it (A2P 10DLC) before your numbers can text. It covers the whole brokerage.</p>
+          {/* Plain words (lane WE): "(A2P 10DLC)" was the carriers' name for it, shown to everyone; the admin page's registration step
+              keeps that name as a tooltip, for a person talking to a carrier (app/dashboard/admin/phone-settings/a2p-card.tsx). */}
+          <p className="mt-1 text-xs text-muted-foreground">Phone carriers require this registration before your numbers can send texts. One registration covers the whole brokerage.</p>
           {texting ? (
             <div className="mt-2 space-y-1 text-sm">
               <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${TEXTING_TONE[texting.tone]}`}>{texting.label}</span>
               <p className="text-vip-ink">{texting.reason}</p>
               {texting.needs.length > 0 && <p className="text-vip-ink"><span className="font-medium">Still needed:</span> {texting.needs.join(", ")}</p>}
-              {texting.stepOwner && <p className="text-xs text-muted-foreground">Next step: {texting.stepOwner}{texting.nextHref ? <> <a href={texting.nextHref} className="font-medium text-vip-blue underline-offset-2 hover:underline">Complete business registration</a></> : null}</p>}
+              {/* The action, then who does it (lane WE): "Next step: Compliance officer or brokerage owner Complete business
+                  registration" ran the person into the link. The person named is the business-registration door's own gate
+                  (app/actions/settings/public-site-links.ts getWebsiteTelephoneBoardAction words it). */}
+              {texting.nextHref && <a href={texting.nextHref} className={`${ROW_LINK} mt-1`} data-testid="texting-next">Complete business registration</a>}
+              {texting.stepOwner && <p className="text-xs text-muted-foreground" data-testid="texting-who">Who acts next: {texting.stepOwner}</p>}
             </div>
           ) : (
             <p role="alert" className="mt-2 text-sm text-vip-ink">{textingError ?? "The registration could not be read — it is not shown as ready."}</p>
@@ -545,7 +579,18 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
         if (!group.length) return null
         const shared = kind === "tenant" ? null : sharedRowStep(group.map((o) => presenceRowStep(o.lines)))
         return (
-          <section key={kind} aria-labelledby={`presence-${kind}`} className="space-y-3">
+          <Fragment key={kind}>
+          {/* PRIORITY WHILE THE MAIN NUMBER IS MISSING (wave 159 round QZ, lane WE). A dozen identical "Add a number" buttons under
+              the Brokerage card read as a wall with no order. Nothing in the purchase door makes them wait for the main number
+              (lane WA kept them live for that reason, and every required gap stays in sight — test:wave159-wa T5), so they are not
+              hidden or disabled: one line, said once above them, puts the main number first. */}
+          {kind === firstOtherKind && hasOtherGroups && mainNumber && (
+            <p className="rounded-md border border-vip-sand bg-vip-porcelain px-4 py-3 text-sm text-vip-ink" data-testid="presence-order">
+              <span className="font-medium">Start with the main number</span> (Pick your main number, above). Numbers for the offices,
+              teams and agents below do not have to wait for it.
+            </p>
+          )}
+          <section aria-labelledby={`presence-${kind}`} className="space-y-3">
             <h2 id={`presence-${kind}`} className="font-display text-lg font-semibold text-vip-midnight">{title}</h2>
             {/* items-start where the viewer's own connection sits beside the Brokerage card: stretched to that column's height, the
                 card was a tall empty white block (wave 159 round QZ, lane SD). */}
@@ -623,6 +668,7 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
               </>
             )}
           </section>
+          </Fragment>
         )
       })}
       {beside && !besideShownWithBrokerage && beside}
@@ -651,7 +697,8 @@ function LineActions({ line, pending, open, field, setField, setOpen, run, onPro
   // "buy_number" is the line's "Add a number" link (its nextHref), never a button here (lane VB) — no empty row for it.
   if (!line.actions.some((x) => x !== "buy_number")) return null
   const btn = "inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue"
-  const ghost = "inline-flex min-h-9 items-center rounded-md border border-vip-sand px-3 text-xs font-medium text-vip-ink hover:border-vip-blue disabled:opacity-50"
+  // The secondary controls draw the row link's border (lane WE): on vip-sand, "Create website" read as disabled beside "Add a number".
+  const ghost = "inline-flex min-h-9 items-center rounded-md border border-vip-ink/60 bg-white px-3 text-xs font-medium text-vip-midnight hover:border-vip-blue hover:text-vip-blue disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue"
   const a = line.actions
   return (
     <div className="flex flex-wrap items-end gap-2 pt-1">
@@ -692,7 +739,8 @@ function TelephoneCapForm({ current, pending, run }: { current: number | null; p
       <div className="mt-1 flex items-center gap-2" data-testid="telephone-cap-row">
         {/* A visible border and an example (lane WA): on vip-sand the empty field barely showed as a field at all. */}
         <input id="telephone-spend-cap" value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^\d]/g, "").slice(0, 6))} inputMode="numeric" placeholder="e.g. 100" className="block w-32 rounded-md border border-vip-ink/60 px-2 py-1.5 text-sm placeholder:text-muted-foreground" />
-        <button type="submit" disabled={pending} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine disabled:opacity-50">Save cap</button>
+        {/* Outlined (lane WE): one of four filled buttons competing with the hero's "Pick your main number". */}
+        <button type="submit" disabled={pending} className="inline-flex min-h-9 items-center rounded-md border border-vip-ink/60 bg-white px-3 text-xs font-medium text-vip-midnight hover:border-vip-blue hover:text-vip-blue disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">Save cap</button>
       </div>
     </form>
   )
