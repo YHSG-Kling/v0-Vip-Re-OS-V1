@@ -10,7 +10,7 @@
 // delivered); a video PLAYS here or says plainly it is not rendered; a printable PDF OPENS through the document door; the artifact
 // and its channels are labelled apart (R9). The Registry tab's "link to a campaign" lives here now (registerCampaignSource).
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   getContentCommandCenter, getMarketingDelegations, grantMarketingDelegation, revokeMarketingDelegation,
   listLinkableCampaigns, registerCampaignSource, getPlatformMarketingSummary, type ContentSourceTable,
@@ -90,15 +90,71 @@ function groupKey(r: CatalogRow, view: View, contactNo: Map<string, number>, sta
 }
 
 /** WAVE 158 (158I): the whole chain on one line — topic → asset → channel → receipt → engagement → next trigger — from the fields
- *  the record carries; a link the record does not carry reads "none" / "unknown", never a default. */
-function chainLine(r: CatalogRow): string {
-  const topic = r.topics.length ? r.topics.map((t) => t.title ?? "untitled topic").join(" · ") : "no topic"
-  const channel = r.channelLabels.length ? r.channelLabels.join(", ") : "no channel"
-  const receipt = r.receipts.length ? `${r.receipts.length} receipt${r.receipts.length === 1 ? "" : "s"}` : "no receipt"
-  const engagement = measures(r.engagement) ?? "engagement unknown"
-  const next = r.nextAction ? `${r.nextAction.actionLabel ?? "a next step"}${r.nextAction.dueAt ? ` (${day(r.nextAction.dueAt)})` : ""}`
-    : r.arbiterChoice?.nextOnRecord ? r.arbiterChoice.next : "no next trigger on record"
-  return `${topic} → ${r.artifactLabel} → ${channel} → ${receipt} → ${engagement} → ${next}`
+ *  the record carries. ROUND QZ PASS 8 (lane VA — reviewer T2: "Chain: no topic → Newsletter → Email → no receipt → engagement
+ *  unknown → no next trigger on record" is system language): the line now holds only the links the record CARRIES; a link it does not
+ *  carry is said once, in words, in the story's "Not on record yet" sentence (storyFacts below) — never shown as a value. Null when
+ *  the chain would only repeat the Artifact and Channels rows above it. */
+function chainLine(r: Pick<CatalogRow, "topics" | "artifactLabel" | "channelLabels" | "receipts" | "engagement" | "nextAction" | "arbiterChoice">): string | null {
+  const next = chainNext(r)
+  const links = [
+    r.topics.length ? r.topics.map((t) => t.title ?? "untitled topic").join(" · ") : null,
+    r.artifactLabel,
+    r.channelLabels.length ? r.channelLabels.join(", ") : null,
+    r.receipts.length ? `${r.receipts.length} receipt${r.receipts.length === 1 ? "" : "s"}` : null,
+    measures(r.engagement),
+    next ? `next: ${next}` : null,
+  ]
+  if (!links[0] && !links[3] && !links[4] && !links[5]) return null
+  return links.filter(Boolean).join(" → ")
+}
+/** the chain's last link — the next step on record, or null when nothing is set to follow */
+function chainNext(r: Pick<CatalogRow, "nextAction" | "arbiterChoice">): string | null {
+  return r.nextAction ? `${r.nextAction.actionLabel ?? "a next step"}${r.nextAction.dueAt ? ` (${day(r.nextAction.dueAt)})` : ""}`
+    : r.arbiterChoice?.nextOnRecord ? r.arbiterChoice.next : null
+}
+
+/** PURE — the piece's story as FACTS (round QZ pass 8, lane VA — reviewer T2: the story was a wall of "unknown", "none" and "not
+ *  stated" rows). Each field is its value or null; a null field draws no row, and `notRecorded` says every missing one in ONE plain
+ *  sentence — an unknown is said, never shown as a confident value and never dropped silently. A restricted field (cost, lead link)
+ *  is a fact about the viewer's seat and keeps its row. */
+function storyFacts(
+  r: Pick<CatalogRow, "creatorName" | "visibility" | "rightsVerdict" | "rights" | "providerCostVisibility" | "providerCostUsd" | "campaign" | "channelLabels" | "leadLinkVisibility" | "leadLink" | "recipientContactId" | "version" | "expiresAt" | "topics" | "campaignPurposeLabel" | "audience" | "scheduledAt" | "engagement" | "attributedResults" | "lastDecision" | "arbiterChoice" | "receipts" | "nextAction" | "artifactLabel">,
+  budget: { budgetTotal: number | null; budgetSpent: number | null } | null,
+) {
+  const gaps: string[] = []
+  const has = <T,>(v: T | null | undefined, gap: string): T | null => { if (v === null || v === undefined || v === "") { gaps.push(gap); return null } return v }
+  const scheduled = r.scheduledAt && day(r.scheduledAt) !== "unknown" ? day(r.scheduledAt) : null
+  const facts = {
+    madeBy: has(r.creatorName, "who made it"),
+    sendsAs: has(r.visibility ? SENDS_AS[r.visibility] : null, "whose name it carries"),
+    rights: has(r.rightsVerdict === "ok" ? "Cleared" : r.rightsVerdict ? "Not cleared — the rights record is incomplete" : r.rights ? "Recorded, not checked" : null, "rights"),
+    cost: r.providerCostVisibility === "restricted" ? "Only finance admins see this" : has(r.providerCostUsd === null ? null : money(r.providerCostUsd), "cost"),
+    // no campaign → no budget row; the missing campaign is said once, below
+    budget: !r.campaign ? null : has(budget ? `${money(budget.budgetTotal)} budget · ${money(budget.budgetSpent)} spent` : null, "campaign budget"),
+    channels: has(r.channelLabels.length ? r.channelLabels.join(", ") : null, "delivery channel"),
+    leadLink: r.leadLinkVisibility === "restricted" ? "restricted to the lead desk"
+      : has(r.leadLink ? `${RELATION[r.leadLink.relation] ?? "Linked to"} ${r.leadLink.leadIds.length} lead${r.leadLink.leadIds.length === 1 ? "" : "s"} · owner: ${r.leadLink.communicationOwner === "contact" ? "the contact's agent" : "lead desk"}` : null, "lead link"),
+    contact: has(r.recipientContactId ? "linked" : null, "contact"),
+    version: has(r.version, "version"),
+    expires: r.expiresAt && day(r.expiresAt) !== "unknown" ? day(r.expiresAt) : null,
+    topic: has(r.topics.length ? r.topics.map((t) => t.title ?? "untitled topic").join(" · ") : null, "topic"),
+    campaign: has(r.campaign ? r.campaign.name ?? "Unnamed campaign" : null, "campaign"),
+    purpose: has(r.campaignPurposeLabel, "purpose"),
+    chain: chainLine(r),
+    audience: has(r.audience ? (!/^[[{]/.test(r.audience.trim()) ? r.audience : "set on the record") : null, "audience"),
+    scheduled: has(scheduled, "schedule"),
+    engagement: has(measures(r.engagement), "engagement"),
+    results: has(measures(r.attributedResults), "results"),
+    lastDecision: r.lastDecision ? r.lastDecision.summary ?? "recorded" : null,
+  }
+  if (!r.receipts.length) gaps.push("delivery receipt")
+  // no decision about this person on record (wave 159 K2's rule: said plainly, and then nothing is promised to follow)
+  const noDecision = !r.arbiterChoice
+  if (noDecision) gaps.push(r.lastDecision ? "decision about this person" : "decision")
+  if (!chainNext(r)) gaps.push("next step")
+  const said = gaps.length > 1 ? `${gaps.slice(0, -1).join(", ")} or ${gaps[gaps.length - 1]}` : gaps[0]
+  const notRecorded = gaps.length ? `Not on record yet: ${said}${noDecision && !chainNext(r) ? ", so nothing is promised to follow" : ""}.` : null
+  return { ...facts, notRecorded }
 }
 
 /** PURE — what a card says UNDER its title: the preview minus a title it merely repeats (a script opens on its own title, so
@@ -165,12 +221,33 @@ function MediaTile({ r }: { r: CatalogRow }) {
  *  queue (app/approvals, read through /api/approvals/pending → lib/kernel/approval-queue-aggregator.ts pendingApprovalsForViewer,
  *  the one read behind every "waiting for your approval"). `yours` is how many of the awaiting pieces are in that queue: a number
  *  when it was read, null while it is not (then the card claims neither yours nor someone else's), absent for the old reading. */
-function decisionsEmptyLine(awaitingApproval: number, yours?: number | null): string {
+/*  ROUND QZ PASS 8 (lane VA — reviewer T2: "1 more is with its approver" named neither the piece nor its approver, beside a rule line
+ *  saying makers approve their own). `elsewhere` lists the awaiting pieces NOT in the viewer's queue, each with what its own door
+ *  enforces (elsewhereDecider); when it is handed in and accounts for every one of them, the card names them. */
+function decisionsEmptyLine(awaitingApproval: number, yours?: number | null, elsewhere?: ReadonlyArray<{ title: string; decider: string | null }>): string {
   if (awaitingApproval <= 0) return "Nothing is waiting on your decision."
   if (yours === null) return `${awaitingApproval} ${awaitingApproval === 1 ? "piece is" : "pieces are"} awaiting approval.`
   const mine = Math.min(Math.max(0, yours ?? 0), awaitingApproval), rest = awaitingApproval - mine
-  if (mine > 0) return `${mine} ${mine === 1 ? "piece is" : "pieces are"} waiting for your approval.${rest > 0 ? ` ${rest} more ${rest === 1 ? "is with its approver" : "are with their approver"}.` : ""}`
+  const named = rest > 0 && elsewhere && elsewhere.length === rest ? namedElsewhere(elsewhere) : null
+  if (mine > 0) return `${mine} ${mine === 1 ? "piece is" : "pieces are"} waiting for your approval.${rest > 0 ? ` ${named ?? `${rest} more ${rest === 1 ? "is with its approver" : "are with their approver"}.`}` : ""}`
+  if (named) return `Nothing is waiting on your decision. ${named}`
   return `Nothing is waiting on your decision — ${awaitingApproval} ${awaitingApproval === 1 ? "piece is with its approver" : "pieces are with their approver"}.`
+}
+/** the pieces with someone else, by title (two at most, then a count), each with who decides it when its door says */
+function namedElsewhere(list: ReadonlyArray<{ title: string; decider: string | null }>): string {
+  const shown = list.slice(0, 2).map((e) => `“${e.title}” ${e.decider ?? "is with its approver"}.`)
+  const more = list.length - shown.length
+  return [...shown, ...(more > 0 ? [`${more} more ${more === 1 ? "is with its approver" : "are with their approvers"}.`] : [])].join(" ")
+}
+/** PURE — who decides an awaiting piece the viewer's approval queue does not hold, in the rule its OWN door enforces, or null when
+ *  this screen cannot say. A video script reaches the approval queue only as a legacy approval_items row (lib/kernel/approval-queue-
+ *  aggregator.ts lists none from video_scripts_library; such a row is matched by linkedId and is then the viewer's, not "elsewhere");
+ *  without one, its door is app/actions/video-generation.ts updateScriptApprovalStatus (the video library's), which admits only the
+ *  tenant-admin roster (isAdminOrBroker) with reach over the script's agent (assertOverseesAgentWork: a team lead over the team, a
+ *  broker over the office, the compliance officer tenant-wide) and refuses the script's own writer. */
+function elsewhereDecider(r: Pick<CatalogRow, "sourceType">): string | null {
+  if (r.sourceType === "video_scripts_library") return "is a video script: a team lead or broker over the agent who wrote it, or the compliance officer, approves it in the video library"
+  return null
 }
 /** PURE — the source ids in the viewer's approval queue (/api/approvals/pending items carry a prefixed id, "nl:<id>", "acv:<id>"…,
  *  and a legacy approval_items row names its record in `linkedId`; the catalog row carries the bare source id). Null for a queue
@@ -205,7 +282,10 @@ function catalogView(chosen: View | null, rows: ReadonlyArray<Pick<CatalogRow, "
  *  over that agent's team, an admin or broker whose reach covers the agent's office, and the compliance officer; a paid ad creative
  *  also asks lib/kernel/approval-authority.ts approverFor (C5: the agent primary, team lead and brokerage roster as oversight, unless
  *  the tenant's publication policy reserves that kind for the brokerage). One approval moves the piece out of every queue. */
-const APPROVAL_RULE_LINE = "The agent who made a piece can approve it, and so can a team lead or broker over that agent — the first decision counts, unless your brokerage's publication policy reserves that kind of piece for a broker."
+/*  ROUND QZ PASS 8 (lane VA — reviewer T2: "the screen says makers can approve their own", yet one awaiting piece was not the
+ *  maker's to approve): the line now carries the exception the video library's door enforces (an admin-roster seat with reach over
+ *  the writer, and never the writer — see elsewhereDecider). */
+const APPROVAL_RULE_LINE = "The agent who made a piece can approve it, and so can a team lead or broker over that agent — except a video script, which someone over its writer approves in the video library. The first decision counts, unless your brokerage's publication policy reserves that kind of piece for a broker."
 /** PURE — the piece the story opens on before anyone chooses (round QZ pass 7, lane UC — reviewer: at 1440 the side column held only
  *  "Choose a piece to see its story" over ~1,100 px of blank): the first piece awaiting approval in list order, else the first piece;
  *  a secured piece is never opened unasked. Null when there is nothing to open. */
@@ -237,13 +317,31 @@ function handedOffStep(rows: ReadonlyArray<Pick<CatalogRow, "lifecycle">>): { co
   const delivered = rows.filter((r) => r.lifecycle.stage === "delivered" || r.lifecycle.stage === "recovered").length
   return { count: handed, unit: handed === 0 ? "handed off" : `handed off · ${delivered} with a delivery receipt` }
 }
-/** @proofSeam test:wave159-fd, test:wave159-fq2 and test:wave159-uc drive these on fixture rows; their production caller is ContentCommandCenter below. */
-export const contentCommandCenterProofSeam = { decisionsEmptyLine, queueSourceIds, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile, groupKey, previewBeyondTitle, openingPiece, outcomeStep, APPROVAL_RULE_LINE }
+/** The sources whose awaiting piece is decided at the APPROVAL QUEUE's door (app/api/approvals/approve/route.ts → cascadeApprove),
+ *  while this panel's own Approve button (approveAgentAction) is a broker's or admin's — lib/marketing/content-catalog.ts offerActions,
+ *  the `case "newsletter_campaigns": case "direct_mail_campaigns": case "blog_posts": case "podcast_episodes":` arm. test:wave159-va
+ *  holds this list equal to that arm. */
+const QUEUE_DECIDED_SOURCES: ReadonlySet<string> = new Set(["newsletter_campaigns", "direct_mail_campaigns", "blog_posts", "podcast_episodes"])
+/** PURE — what the story lists as not available (round QZ pass 8, lane VA). A piece of a queue-decided source that IS in the viewer's
+ *  approval queue is the viewer's to decide in Approvals, so the panel's "approving from this panel is for a broker or admin" is not
+ *  said beside "It is in your approval queue". Every other refusal stands, and nothing is offered that the door would refuse. */
+function storyBlocked(r: Pick<CatalogRow, "blocked" | "sourceType" | "sourceId" | "lifecycle">, queueIds: ReadonlySet<string> | null): CatalogRow["blocked"] {
+  const decidedInQueue = r.lifecycle.stage === "awaiting_approval" && !!queueIds?.has(r.sourceId) && QUEUE_DECIDED_SOURCES.has(r.sourceType)
+  return decidedInQueue ? r.blocked.filter((b) => b.kind !== "approve") : r.blocked
+}
+/** PURE — the look of "Review them in Approvals" (round QZ pass 8, lane VA — reviewer T2, studio-create-choice: with a Create form
+ *  open it was a second dark primary on the page): filled while it is the tab's next step, outlined while a Create form is open. */
+function approvalsLinkClass(createOpen: boolean): string {
+  return createOpen ? "border border-border bg-card text-foreground hover:bg-muted" : "bg-primary text-primary-foreground hover:bg-primary/90"
+}
+/** @proofSeam test:wave159-fd, test:wave159-fq2, test:wave159-uc and test:wave159-va drive these on fixture rows; their production caller is ContentCommandCenter below. */
+export const contentCommandCenterProofSeam = { decisionsEmptyLine, queueSourceIds, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile, groupKey, previewBeyondTitle, openingPiece, outcomeStep, APPROVAL_RULE_LINE, elsewhereDecider, storyFacts, chainLine, approvalsLinkClass, storyBlocked, QUEUE_DECIDED_SOURCES }
 
-export default function ContentCommandCenter({ initialGallery = null, onNewCampaign, onEmptyChange, createPanel = null }: {
+export default function ContentCommandCenter({ initialGallery = null, onNewCampaign, onEmptyChange, createPanel: createPanelNode = null }: {
   initialGallery?: { purpose: string | null; listingId: string | null } | null
   /** round QZ pass 2 (lane FQ2): the studio's Create → Book / Presentation panel, drawn right under the Catalog's heading (it sat
-   *  below the whole catalog, so its copy choice was ~2,950 px down the page — reviewer S2) */
+   *  below the whole catalog, so its copy choice was ~2,950 px down the page — reviewer S2). Round QZ pass 8 (lane VA): an element
+   *  that takes `onOpenChange` (ArtifactPdfStudio does) is handed one, so the Catalog knows while a Create form is open. */
   createPanel?: ReactNode
   /** round QZ (lane FD): the studio's "New campaign" dialog — the empty state's secondary action (else a link to the Campaigns tab) */
   onNewCampaign?: () => void
@@ -282,6 +380,9 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
   const [linkTo, setLinkTo] = useState("")
   const [linking, setLinking] = useState(false)
   const detailHeading = useRef<HTMLHeadingElement>(null)
+  // round QZ pass 8 (lane VA): true while a Create form is open — then "Review them in Approvals" steps back to a secondary button
+  const [createOpen, setCreateOpen] = useState(false)
+  const createPanel = isValidElement<{ onOpenChange?: (open: boolean) => void }>(createPanelNode) ? cloneElement(createPanelNode, { onOpenChange: setCreateOpen }) : createPanelNode
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -360,7 +461,11 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
   // round QZ (lane FD): step 04's count IS the one the decisions card states (same rows, same filter) — read from `flow`
   const awaitingShown = flow.find((f) => f.n === "04")?.count ?? 0
   const yoursShown = queueIds ? shown.filter((r) => r.lifecycle.stage === "awaiting_approval" && queueIds.has(r.sourceId)).length : null
+  // round QZ pass 8 (lane VA): the awaiting pieces the viewer's queue does NOT hold, by title, with who decides each (elsewhereDecider)
+  const elsewhere = queueIds ? shown.filter((r) => r.lifecycle.stage === "awaiting_approval" && !queueIds.has(r.sourceId)).map((r) => ({ title: r.title, decider: elsewhereDecider(r) })) : undefined
   const empty = studioIsEmpty({ loaded, error, total: rows.length, query })
+  // the work waiting on the viewer leads the tab only once a reading exists: never over an error, a first load or the one empty state
+  const ready = !error && !(loading && rows.length === 0) && !empty
   useEffect(() => { onEmptyChange?.(empty) }, [empty, onEmptyChange])
 
   function choose(r: CatalogRow, unasked = false) {
@@ -422,6 +527,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
 
   const canLink = !!selected && !selected.secured && !!linkable?.linkableSources.includes(selected.sourceType as ContentSourceTable)
   const budget = selected?.campaign ? linkable?.campaigns.find((c) => c.id === selected.campaign!.id) ?? null : null
+  const facts = selected ? storyFacts(selected, budget) : null
 
   return (
     <div className="space-y-6">
@@ -458,6 +564,83 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
           </Button>
         </form>}
       </section>
+      {/* round QZ pass 2 (lane FQ2) put the flow full width and the decisions card above the story; pass 6 (lane TA) moved the
+          decisions card above the flow. ROUND QZ PASS 8 (lane VA — reviewer T2: the work waiting on the agent sat below the tab
+          strip, the Catalog intro, search, the Create card and the status chips; at 390 the pieces were screens down): it now comes
+          DIRECTLY under the Catalog heading, above the Create card and the chips, whenever a reading exists (`ready` — never over an
+          error, a first load or the one empty state). The order on every width: heading → decisions → Create → chips → flow →
+          artifacts → story. Its results footnote moved to the flow it describes. */}
+      {ready ? (
+        <section aria-labelledby="ccc-decisions" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <h3 id="ccc-decisions" className="text-lg font-semibold text-foreground">Approval and next steps</h3>
+          {decisions.length === 0 ? (
+            <>
+              <p className="mt-3 text-sm text-muted-foreground" data-ccc-decisions-line="">{decisionsEmptyLine(awaitingShown, queueIds === undefined ? null : yoursShown, elsewhere)}</p>
+              {awaitingShown > 0 ? <p className="mt-1 text-xs text-muted-foreground" data-ccc-approval-rule="">{APPROVAL_RULE_LINE}</p> : null}
+              {/* round QZ pass 7 (lane UC — reviewer, 1440: the link touched the button, 0 px apart): one wrapping row with a 16 px gap
+                  between the two targets (12 px between rows when they wrap at 390) */}
+              {yoursShown || firstDraft ? (
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-3" data-ccc-next-row="">
+                  {yoursShown ? (
+                    // round QZ pass 8 (lane VA): a secondary button while a Create form is open (approvalsLinkClass)
+                    <a href="/approvals" data-ccc-your-approvals="" data-create-open={createOpen ? "" : undefined} className={`inline-flex min-h-touch items-center gap-1.5 rounded-md px-4 text-sm font-medium ${approvalsLinkClass(createOpen)} ${focusRing}`}>
+                      Review {yoursShown === 1 ? "it" : "them"} in Approvals<ArrowRight className="h-4 w-4" aria-hidden />
+                    </a>
+                  ) : null}
+                  {firstDraft ? (
+                    <button type="button" onClick={() => choose(firstDraft)} data-ccc-first-draft className={`inline-flex min-h-touch items-center text-left text-sm font-medium text-primary underline underline-offset-2 ${focusRing}`}>
+                      Next: open the draft &ldquo;{firstDraft.title}&rdquo;
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : (
+            // Two renderings of ONE list (wave 159, 159K2 follow-up 2): below md each decision is a card, from md up the
+            // same decisions sit in a table inside a horizontal scroll container. Both call the one `choose` handler
+            // through the one `decisionStep` control, and both carry the same accessible name (DECISIONS_CAPTION).
+            <>
+              <ol aria-label={DECISIONS_CAPTION} className="mt-3 divide-y divide-border md:hidden">
+                {decisions.map((r) => (
+                  <li key={r.key} className="space-y-1.5 py-3">
+                    {decisionStep(r)}
+                    <p className="text-xs text-muted-foreground">{decisionContext(r)}</p>
+                    <dl className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+                      <div className="flex items-center gap-1.5"><dt className="text-muted-foreground">Responsible:</dt><dd className="text-foreground">{r.nextAction!.managerLabel ?? "You"}</dd></div>
+                      <div className="flex items-center gap-1.5"><dt className="sr-only">State:</dt><dd>{decisionState(r)}</dd></div>
+                    </dl>
+                  </li>
+                ))}
+              </ol>
+              <div className="mt-3 hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <caption className="sr-only">{DECISIONS_CAPTION}</caption>
+                  <thead>
+                    <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
+                      <th scope="col" className="py-2 pr-2 font-semibold">Decision</th>
+                      <th scope="col" className="py-2 pr-2 font-semibold">Responsible</th>
+                      <th scope="col" className="py-2 font-semibold">State</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {decisions.map((r) => (
+                      <tr key={r.key} className="border-b border-border last:border-0 align-top">
+                        <td className="py-2.5 pr-2">
+                          {decisionStep(r)}
+                          <span className="block text-xs text-muted-foreground">{decisionContext(r)}</span>
+                        </td>
+                        {/* each cell's first line sits level with the 44 px step control beside it */}
+                        <td className="py-2.5 pr-2 text-foreground"><span className="inline-flex min-h-touch items-center">{r.nextAction!.managerLabel ?? "You"}</span></td>
+                        <td className="py-2.5"><span className="inline-flex min-h-touch items-center">{decisionState(r)}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </section>
+      ) : null}
       {/* The Design Studio is a `fixed inset-0` dialog, but it sat here as a direct child of this `space-y-6` column, and
           Tailwind v4's space-y gives every child but the last a bottom margin — so the dialog stopped 24 px short of the
           viewport and the dashboard showed through underneath (measured on the running app, wave 159 lane ZP: box
@@ -519,84 +702,6 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
         </section>
       ) : (
         <>
-          {/* round QZ pass 2 (lane FQ2): the flow takes the full width (four to a row, the seventh step spans the slot it left empty)
-              and the decisions card moved into the right column ABOVE the piece's story — at 1440 the old two rows left ~400 px of
-              blank beside the flow and ~1,100 px under "Choose a piece" (reviewers S1, S2). Pass 6 (below) moved the decisions card
-              above the flow; the order on every width is now decisions → flow → artifacts → story. */}
-          {/* ROUND QZ PASS 6 (lane TA — the review, studio): "Next: open the draft …" sat below the seven-step explainer at 390 and
-              below the fold in the side column at 1440. The decisions card now comes FIRST, full width, above the flow: what is
-              yours to do, then how the work moves. */}
-          <section aria-labelledby="ccc-decisions" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
-            <h3 id="ccc-decisions" className="text-lg font-semibold text-foreground">Approval and next steps</h3>
-            {decisions.length === 0 ? (
-              <>
-                <p className="mt-3 text-sm text-muted-foreground">{decisionsEmptyLine(awaitingShown, queueIds === undefined ? null : yoursShown)}</p>
-                {awaitingShown > 0 ? <p className="mt-1 text-xs text-muted-foreground" data-ccc-approval-rule="">{APPROVAL_RULE_LINE}</p> : null}
-                {/* round QZ pass 7 (lane UC — reviewer, 1440: the link touched the button, 0 px apart): one wrapping row with a 16 px gap
-                    between the two targets (12 px between rows when they wrap at 390) */}
-                {yoursShown || firstDraft ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-3" data-ccc-next-row="">
-                    {yoursShown ? (
-                      <a href="/approvals" data-ccc-your-approvals="" className={`inline-flex min-h-touch items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 ${focusRing}`}>
-                        Review {yoursShown === 1 ? "it" : "them"} in Approvals<ArrowRight className="h-4 w-4" aria-hidden />
-                      </a>
-                    ) : null}
-                    {firstDraft ? (
-                      <button type="button" onClick={() => choose(firstDraft)} data-ccc-first-draft className={`inline-flex min-h-touch items-center text-left text-sm font-medium text-primary underline underline-offset-2 ${focusRing}`}>
-                        Next: open the draft &ldquo;{firstDraft.title}&rdquo;
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </>
-            ) : (
-              // Two renderings of ONE list (wave 159, 159K2 follow-up 2): below md each decision is a card, from md up the
-              // same decisions sit in a table inside a horizontal scroll container. Both call the one `choose` handler
-              // through the one `decisionStep` control, and both carry the same accessible name (DECISIONS_CAPTION).
-              <>
-                <ol aria-label={DECISIONS_CAPTION} className="mt-3 divide-y divide-border md:hidden">
-                  {decisions.map((r) => (
-                    <li key={r.key} className="space-y-1.5 py-3">
-                      {decisionStep(r)}
-                      <p className="text-xs text-muted-foreground">{decisionContext(r)}</p>
-                      <dl className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
-                        <div className="flex items-center gap-1.5"><dt className="text-muted-foreground">Responsible:</dt><dd className="text-foreground">{r.nextAction!.managerLabel ?? "You"}</dd></div>
-                        <div className="flex items-center gap-1.5"><dt className="sr-only">State:</dt><dd>{decisionState(r)}</dd></div>
-                      </dl>
-                    </li>
-                  ))}
-                </ol>
-                <div className="mt-3 hidden md:block overflow-x-auto">
-                  <table className="w-full text-left text-sm">
-                    <caption className="sr-only">{DECISIONS_CAPTION}</caption>
-                    <thead>
-                      <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
-                        <th scope="col" className="py-2 pr-2 font-semibold">Decision</th>
-                        <th scope="col" className="py-2 pr-2 font-semibold">Responsible</th>
-                        <th scope="col" className="py-2 font-semibold">State</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {decisions.map((r) => (
-                        <tr key={r.key} className="border-b border-border last:border-0 align-top">
-                          <td className="py-2.5 pr-2">
-                            {decisionStep(r)}
-                            <span className="block text-xs text-muted-foreground">{decisionContext(r)}</span>
-                          </td>
-                          {/* each cell's first line sits level with the 44 px step control beside it */}
-                          <td className="py-2.5 pr-2 text-foreground"><span className="inline-flex min-h-touch items-center">{r.nextAction!.managerLabel ?? "You"}</span></td>
-                          <td className="py-2.5"><span className="inline-flex min-h-touch items-center">{decisionState(r)}</span></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-            {/* round QZ pass 7 (lane UC): it said results count "only from real receipts", beside a result that has none (step 07) */}
-            <p className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground">Results count only measured outcomes on the record — opens, clicks, scans and leads — never an estimate. Every step names who owns it and what happens next.</p>
-          </section>
-
           <section aria-labelledby="ccc-flow" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
               <h3 id="ccc-flow" className="text-lg font-semibold text-foreground">From a client&apos;s question to a useful answer</h3>
               <p className="mt-1 text-sm text-muted-foreground">Counts come from the records below{stage === "all" ? "" : " (filtered)"} — nothing is estimated.</p>
@@ -610,6 +715,9 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                   </li>
                 ))}
               </ol>
+              {/* round QZ pass 7 (lane UC): it said results count "only from real receipts", beside a result that has none (step 07);
+                  round QZ pass 8 (lane VA): this footnote is about the flow's counts, so it sits under them, not in the decisions card */}
+              <p className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground">Results count only measured outcomes on the record — opens, clicks, scans and leads — never an estimate. Every step names who owns it and what happens next.</p>
           </section>
 
           {/* round QZ (lane FR-B) put the story right under the decisions card in the side column; pass 6 (lane TA) took the
@@ -687,11 +795,16 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                   </div>
                   {/* round QZ pass 7 (lane UC): a piece in the viewer's own approval queue says where it is decided — the same queue and
                       link as the decisions card (the button below, where offered, is the Command Center's, a broker's or admin's) */}
+                  {/* round QZ pass 8 (lane VA — reviewer T2: "It is in your approval queue" sat over "Not available — approving from
+                      this panel is for a broker or admin"): for a piece the viewer decides in Approvals, that is the one thing said
+                      (storyBlocked drops the panel's own refusal); a piece someone else decides names who (elsewhereDecider). */}
                   {selected.lifecycle.stage === "awaiting_approval" && queueIds?.has(selected.sourceId) ? (
                     <p className="text-sm" data-ccc-story-queue="">
-                      It is in your approval queue.{" "}
+                      It is in your approval queue — you decide it there.{" "}
                       <a href="/approvals" className={`inline-flex min-h-touch items-center gap-1 font-medium text-primary underline underline-offset-2 ${focusRing}`}>Review it in Approvals<ArrowRight className="h-3.5 w-3.5" aria-hidden /></a>
                     </p>
+                  ) : selected.lifecycle.stage === "awaiting_approval" && queueIds && elsewhereDecider(selected) ? (
+                    <p className="text-sm" data-ccc-story-elsewhere="">This piece {elsewhereDecider(selected)}.</p>
                   ) : null}
                   {selected.design ? (
                     <Button type="button" className="min-h-touch" onClick={() => setDesignOpen({ id: selected.sourceId })}>
@@ -719,61 +832,68 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                     {selected.media.state === "secured" ? <p className="text-xs text-muted-foreground">{selected.media.note}</p> : null}
                   </div>
 
-                  <div className="rounded-xl border border-border p-3">
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Identity, rights and budget</h4>
-                    <dl className="mt-2 grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
-                      <dt className="text-muted-foreground">Made by</dt><dd>{selected.creatorName ?? "unknown"}</dd>
-                      <dt className="text-muted-foreground">Sends as</dt><dd>{selected.visibility ? SENDS_AS[selected.visibility] ?? "unknown" : "unknown"}</dd>
-                      <dt className="text-muted-foreground">Rights</dt><dd>{selected.rightsVerdict === "ok" ? "Cleared" : selected.rightsVerdict ? "Not cleared — the rights record is incomplete" : selected.rights ? "Recorded, not checked" : "unknown"}</dd>
-                      <dt className="text-muted-foreground">What it cost</dt><dd>{selected.providerCostVisibility === "restricted" ? "Only finance admins see this" : selected.providerCostUsd === null ? "unknown" : money(selected.providerCostUsd)}</dd>
-                      <dt className="text-muted-foreground">Campaign budget</dt><dd>{!selected.campaign ? "No campaign" : budget ? `${money(budget.budgetTotal)} budget · ${money(budget.budgetSpent)} spent` : "unknown"}</dd>
+                  {/* ROUND QZ PASS 8 (lane VA — reviewer T2: the story was a wall of "unknown", "none" and "not stated"): a row is drawn
+                      only for a fact the record holds (storyFacts); everything it does not hold is said once, in the sentence below. */}
+                  {facts && (facts.madeBy || facts.sendsAs || facts.rights || facts.cost || facts.budget) ? (
+                    <div className="rounded-xl border border-border p-3">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Identity, rights and budget</h4>
+                      <dl className="mt-2 grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
+                        {facts.madeBy ? <><dt className="text-muted-foreground">Made by</dt><dd>{facts.madeBy}</dd></> : null}
+                        {facts.sendsAs ? <><dt className="text-muted-foreground">Sends as</dt><dd>{facts.sendsAs}</dd></> : null}
+                        {facts.rights ? <><dt className="text-muted-foreground">Rights</dt><dd>{facts.rights}</dd></> : null}
+                        {facts.cost ? <><dt className="text-muted-foreground">What it cost</dt><dd>{facts.cost}</dd></> : null}
+                        {facts.budget ? <><dt className="text-muted-foreground">Campaign budget</dt><dd>{facts.budget}</dd></> : null}
+                      </dl>
+                    </div>
+                  ) : null}
+
+                  {facts ? (
+                    <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
+                      <dt className="text-muted-foreground">Artifact</dt><dd>{selected.artifactLabel}</dd>
+                      {facts.channels ? <><dt className="text-muted-foreground">Channels</dt><dd>{facts.channels}</dd></> : null}
+                      {facts.leadLink ? <><dt className="text-muted-foreground">Lead link</dt><dd>{facts.leadLink}</dd></> : null}
+                      {facts.contact ? <><dt className="text-muted-foreground">Contact</dt><dd>{facts.contact}</dd></> : null}
+                      {facts.version || facts.expires ? <><dt className="text-muted-foreground">Version</dt><dd>{[facts.version, facts.expires ? `expires ${facts.expires}` : null].filter(Boolean).join(" · ")}</dd></> : null}
+                      {facts.topic ? <><dt className="text-muted-foreground">Topic</dt><dd>{facts.topic}</dd></> : null}
+                      {facts.campaign ? <><dt className="text-muted-foreground">Campaign</dt><dd>{facts.campaign}</dd></> : null}
+                      {facts.purpose ? <><dt className="text-muted-foreground">Purpose</dt><dd data-testid="ccc-campaign-purpose">{facts.purpose}</dd></> : null}
+                      {/* the chain (wave 158, 158I) — only the links on record, and only when it says more than Artifact and Channels */}
+                      {facts.chain ? <><dt className="text-muted-foreground">Path</dt><dd data-testid="ccc-chain">{facts.chain}</dd></> : null}
+                      {facts.audience ? <><dt className="text-muted-foreground">Audience</dt><dd>{facts.audience}</dd></> : null}
+                      {facts.scheduled ? <><dt className="text-muted-foreground">Scheduled</dt><dd>{facts.scheduled}</dd></> : null}
+                      {facts.engagement ? <><dt className="text-muted-foreground">Engagement</dt><dd>{facts.engagement}</dd></> : null}
+                      {facts.results ? <><dt className="text-muted-foreground">Results</dt><dd>{facts.results}</dd></> : null}
+                      {facts.lastDecision ? <><dt className="text-muted-foreground">Last decision</dt><dd>{facts.lastDecision}</dd></> : null}
                     </dl>
-                  </div>
+                  ) : null}
+                  {facts?.notRecorded ? <p className="text-xs text-muted-foreground" data-ccc-not-recorded="">{facts.notRecorded}</p> : null}
 
-                  <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
-                    <dt className="text-muted-foreground">Artifact</dt><dd>{selected.artifactLabel}</dd>
-                    <dt className="text-muted-foreground">Channels</dt><dd>{selected.channelLabels.join(", ") || "no delivery channel"}</dd>
-                    <dt className="text-muted-foreground">Lead link</dt><dd>{selected.leadLinkVisibility === "restricted" ? "restricted to the lead desk" : selected.leadLink ? `${RELATION[selected.leadLink.relation] ?? "Linked to"} ${selected.leadLink.leadIds.length} lead${selected.leadLink.leadIds.length === 1 ? "" : "s"} · owner: ${selected.leadLink.communicationOwner === "contact" ? "the contact's agent" : "lead desk"}` : "none"}</dd>
-                    <dt className="text-muted-foreground">Contact</dt><dd>{selected.recipientContactId ? "linked" : "none"}</dd>
-                    <dt className="text-muted-foreground">Version</dt><dd>{unknown(selected.version)}{selected.expiresAt ? ` · expires ${day(selected.expiresAt)}` : ""}</dd>
-                    <dt className="text-muted-foreground">Topic</dt><dd>{selected.topics.map((t) => t.title ?? "untitled topic").join(" · ") || "none linked"}</dd>
-                    <dt className="text-muted-foreground">Campaign</dt><dd>{selected.campaign ? selected.campaign.name ?? "Unnamed campaign" : "none"}</dd>
-                    <dt className="text-muted-foreground">Purpose</dt><dd data-testid="ccc-campaign-purpose">{selected.campaignPurposeLabel ?? "not stated"}</dd>
-                    <dt className="text-muted-foreground">Chain</dt><dd data-testid="ccc-chain">{chainLine(selected)}</dd>
-                    <dt className="text-muted-foreground">Audience</dt><dd>{selected.audience && !/^[[{]/.test(selected.audience.trim()) ? selected.audience : selected.audience ? "set on the record" : "unknown"}</dd>
-                    <dt className="text-muted-foreground">Scheduled</dt><dd>{day(selected.scheduledAt)}</dd>
-                    <dt className="text-muted-foreground">Engagement</dt><dd>{measures(selected.engagement) ?? "unknown"}</dd>
-                    <dt className="text-muted-foreground">Results</dt><dd>{measures(selected.attributedResults) ?? "unknown"}</dd>
-                    <dt className="text-muted-foreground">Last decision</dt><dd>{selected.lastDecision ? selected.lastDecision.summary ?? "recorded" : "none recorded"}</dd>
-                  </dl>
-
-                  <div className="space-y-1 rounded-xl border border-border p-3" data-testid="ccc-arbiter-choice">
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{selected.arbiterChoice?.about === "piece" ? "Decision about this piece" : "Latest decision for this person"}</h4>
-                    {selected.arbiterChoice ? (
-                      <>
-                        <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
-                          <dt className="text-muted-foreground">Decision</dt><dd>{selected.arbiterChoice.verb}{selected.arbiterChoice.made ? ` · ${selected.arbiterChoice.made}` : ""}</dd>
-                          <dt className="text-muted-foreground">Channel</dt><dd>{selected.arbiterChoice.channels.join(", ") || "none"}</dd>
-                          <dt className="text-muted-foreground">When</dt><dd>{selected.arbiterChoice.timing}</dd>
-                          <dt className="text-muted-foreground">Accountable</dt><dd>{selected.arbiterChoice.managerLabel ?? "not recorded"}</dd>
-                          <dt className="text-muted-foreground">Because</dt><dd>{selected.arbiterChoice.because ?? "not recorded"}</dd>
-                          <dt className="text-muted-foreground">Then</dt><dd>{selected.arbiterChoice.next}</dd>
-                          <dt className="text-muted-foreground">Decided by</dt><dd>{selected.arbiterChoice.decidedBy}{selected.arbiterChoice.decidedAt ? `, ${day(selected.arbiterChoice.decidedAt)}` : ""}</dd>
-                        </dl>
-                        {selected.arbiterChoice.heldChannels.length > 0 ? (
-                          <ul className="space-y-0.5 text-xs text-muted-foreground" aria-label="Channels this decision could not use">
-                            {selected.arbiterChoice.heldChannels.map((h) => <li key={h}><span className="font-semibold text-foreground">Not used — </span>{h}</li>)}
-                          </ul>
-                        ) : null}
-                      </>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">No decision about this person is on record, so nothing is promised to follow.</p>
-                    )}
-                  </div>
+                  {selected.arbiterChoice ? (
+                    <div className="space-y-1 rounded-xl border border-border p-3" data-testid="ccc-arbiter-choice">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{selected.arbiterChoice?.about === "piece" ? "Decision about this piece" : "Latest decision for this person"}</h4>
+                      <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
+                        <dt className="text-muted-foreground">Decision</dt><dd>{selected.arbiterChoice.verb}{selected.arbiterChoice.made ? ` · ${selected.arbiterChoice.made}` : ""}</dd>
+                        {selected.arbiterChoice.channels.length ? <><dt className="text-muted-foreground">Channel</dt><dd>{selected.arbiterChoice.channels.join(", ")}</dd></> : null}
+                        <dt className="text-muted-foreground">When</dt><dd>{selected.arbiterChoice.timing}</dd>
+                        {selected.arbiterChoice.managerLabel ? <><dt className="text-muted-foreground">Accountable</dt><dd>{selected.arbiterChoice.managerLabel}</dd></> : null}
+                        {selected.arbiterChoice.because ? <><dt className="text-muted-foreground">Because</dt><dd>{selected.arbiterChoice.because}</dd></> : null}
+                        <dt className="text-muted-foreground">Then</dt><dd>{selected.arbiterChoice.next}</dd>
+                        <dt className="text-muted-foreground">Decided by</dt><dd>{selected.arbiterChoice.decidedBy}{selected.arbiterChoice.decidedAt ? `, ${day(selected.arbiterChoice.decidedAt)}` : ""}</dd>
+                      </dl>
+                      {!selected.arbiterChoice.channels.length || !selected.arbiterChoice.managerLabel || !selected.arbiterChoice.because ? (
+                        <p className="text-xs text-muted-foreground">Not recorded with it: {[!selected.arbiterChoice.channels.length ? "a channel" : null, !selected.arbiterChoice.managerLabel ? "who is accountable" : null, !selected.arbiterChoice.because ? "why" : null].filter(Boolean).join(", ")}.</p>
+                      ) : null}
+                      {selected.arbiterChoice.heldChannels.length > 0 ? (
+                        <ul className="space-y-0.5 text-xs text-muted-foreground" aria-label="Channels this decision could not use">
+                          {selected.arbiterChoice.heldChannels.map((h) => <li key={h}><span className="font-semibold text-foreground">Not used — </span>{h}</li>)}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {selected.nextAction ? (
                     <div className="space-y-1 rounded-xl border border-border p-3">
                       <p className="font-medium">Next: {selected.nextAction.actionLabel ?? "a next step"} <span className="ml-1 rounded-full bg-warning/10 px-2 py-0.5 text-xs font-semibold text-warning">{NEXT_STATUS[selected.nextAction.status] ?? "In progress"}</span></p>
-                      <p className="text-xs text-muted-foreground">Responsible: {selected.nextAction.managerLabel ?? "you"} · Due: {day(selected.nextAction.dueAt)}</p>
+                      <p className="text-xs text-muted-foreground">Responsible: {selected.nextAction.managerLabel ?? "you"}{selected.nextAction.dueAt ? ` · Due: ${day(selected.nextAction.dueAt)}` : ""}</p>
                       {selected.nextAction.why ? <p className="text-xs">{selected.nextAction.why}</p> : null}
                     </div>
                   ) : null}
@@ -809,7 +929,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                       </Button>
                     ))}
                   </div>
-                  {selected.blocked.length > 0 ? <ul className="space-y-1 text-xs text-muted-foreground">{selected.blocked.map((b) => <li key={b.kind}>Not available — {b.reason}</li>)}</ul> : null}
+                  {storyBlocked(selected, queueIds ?? null).length > 0 ? <ul className="space-y-1 text-xs text-muted-foreground">{storyBlocked(selected, queueIds ?? null).map((b) => <li key={b.kind}>Not available — {b.reason}</li>)}</ul> : null}
 
                   {canLink ? (
                     <div className="space-y-2 rounded-xl border border-border p-3">

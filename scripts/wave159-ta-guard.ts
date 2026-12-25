@@ -356,11 +356,18 @@ async function main() {
       /linkedId: row\.item_id \? String\(row\.item_id\) : null,\s*type: "legacy"/.test(code("lib/kernel/approval-queue-aggregator.ts")))
     const C = code("app/dashboard/marketing/studio/components/content-command-center.tsx")
     check("D4 NEGATIVE (red at base) — the card reads the SAME queue the agent's home counts (/api/approvals/pending) and opens it (/approvals); the count handed in is the awaiting pieces found there",
-      /fetch\("\/api\/approvals\/pending"\)/.test(C) && /href="\/approvals"/.test(C) && /r\.lifecycle\.stage === "awaiting_approval" && queueIds\.has\(r\.sourceId\)/.test(C) && /decisionsEmptyLine\(awaitingShown, queueIds === undefined \? null : yoursShown\)/.test(C))
+      /fetch\("\/api\/approvals\/pending"\)/.test(C) && /href="\/approvals"/.test(C) && /r\.lifecycle\.stage === "awaiting_approval" && queueIds\.has\(r\.sourceId\)/.test(C) && /decisionsEmptyLine\(awaitingShown, queueIds === undefined \? null : yoursShown(?:\)|, )/.test(C)) /* PIN MOVED (round QZ pass 8, lane VA): the card also hands in the awaiting pieces the queue does NOT hold, so it can name them and their approver (test:wave159-va drives that); the rule held here — the count handed in is the queue's — is unchanged */
     check("D4 POSITIVE CONTROL that route lists the viewer's queue through the one helper", /pendingApprovalsForViewer\(\{ userId, brokerageId, userType \}\)/.test(code("app/api/approvals/pending/route.ts")) && existsSync(join(ROOT, "app/approvals/page.tsx")))
     const decAt = C.indexOf('aria-labelledby="ccc-decisions"'), flowAt = C.indexOf('aria-labelledby="ccc-flow"'), artAt = C.indexOf('aria-labelledby="ccc-artifacts"'), emptyAt = C.indexOf('data-surface-state="empty"')
-    check("D3 NEGATIVE (red at base) — \"Approval and next steps\" comes before \"From a client's question…\" (at 390 and at 1440), after the one empty state",
-      emptyAt > 0 && decAt > emptyAt && flowAt > decAt && artAt > flowAt, { emptyAt, decAt, flowAt, artAt })
+    // PIN MOVED (round QZ pass 8, lane VA — reviewer T2: the card still sat below the Catalog intro, search, the Create card and
+    // the status chips). The rule this check holds is unchanged — "Approval and next steps" comes before "From a client's
+    // question…", which comes before the pieces, and it is never drawn over the one empty state. It was read as SOURCE ORDER
+    // after the empty state's block (the card sat in that block's else-branch); the card now comes straight after the Catalog
+    // heading, before the Create panel, drawn only once a reading exists (`ready` excludes the error, the first load and `empty`).
+    const createAt = C.indexOf("{createPanel}")
+    check("D3 NEGATIVE (red at base) — \"Approval and next steps\" comes before \"From a client's question…\" (at 390 and at 1440), before the Create panel, and never over the one empty state",
+      emptyAt > 0 && decAt > 0 && createAt > decAt && flowAt > decAt && artAt > flowAt
+        && /const ready = !error && !\(loading && rows\.length === 0\) && !empty\b/.test(C) && /\{ready \? \(\s*<section aria-labelledby="ccc-decisions"/.test(C), { emptyAt, decAt, createAt, flowAt, artAt })
     const detail = /<section aria-labelledby="ccc-detail" className="([^"]*)"/.exec(C)?.[1] ?? ""
     check("D3 NEGATIVE (red at base) — the piece's story sits beside the list at its top (one grid row) and still sticks", /lg:row-start-1/.test(detail) && /lg:sticky/.test(detail) && !/lg:grid-rows-\[auto_1fr\]/.test(C), detail)
   }

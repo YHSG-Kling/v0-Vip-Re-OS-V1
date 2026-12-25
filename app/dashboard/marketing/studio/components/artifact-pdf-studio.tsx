@@ -96,13 +96,16 @@ function bookCreateBlocker(books: ReadonlyArray<unknown>, book: { ready: boolean
 /** @proofSeam test:wave159-fq2 and test:wave159-uc drive these; their production caller is ArtifactPdfStudio below. */
 export const artifactPdfStudioProofSeam = { presentationOptionLabel, presentationChosenLine, emptyShelfLine, bookCreateBlocker, shareableRecipientLine, DECK_COPIES }
 
-export default function ArtifactPdfStudio() {
+/** round QZ pass 8 (lane VA): `onOpenChange` tells the Catalog (content-command-center.tsx, which mounts this panel as its
+ *  createPanel) whether a Create form is open, so its "Review them in Approvals" steps back to a secondary button meanwhile. */
+export default function ArtifactPdfStudio({ onOpenChange }: { onOpenChange?: (open: boolean) => void } = {}) {
   const [data, setData] = useState<Studio | null>(null)
   // round QZ pass 2 (lane FQ2): NOTHING is open until the person chooses what to make. The panel sits under the Catalog's heading
   // now (content-command-center.tsx createPanel), so on the studio's first screen it is one row — its title and three choices — and
   // the choice opens its form right there; the presentation's copy choice sat ~2,950 px down the page under the whole catalog and a
   // book form nobody had asked for (reviewers S1, S2). Choosing brings the panel's top into view.
   const [kind, setKind] = useState<Kind | null>(null)
+  useEffect(() => { onOpenChange?.(kind !== null) }, [kind, onOpenChange])
   const panelRef = useRef<HTMLDivElement | null>(null)
   // round QZ pass 7 (lane UC — reviewer R1: at 390 the opened form starts ~800 px down the page): opening a choice from closed brings
   // the panel's top into view AND moves focus to its heading, so a keyboard or screen-reader user lands on what opened
