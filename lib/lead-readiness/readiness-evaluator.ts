@@ -7,6 +7,7 @@ export type ReadinessState =
   | "assigned_active"         // Has agent, activity is fresh
   | "stalled_no_response"     // Has agent but stale (7+ days)
   | "broker_review_required"  // Inconsistent state or flagged
+  | "not_yet_qualified"       // No agent, and the assignment gate would refuse it
 
 export type ReadinessEvaluation = {
   state: ReadinessState
@@ -17,6 +18,9 @@ export type ReadinessEvaluation = {
   warnings: string[]
 }
 
+// THE ASSIGNMENT GATE decides who is "ready": the same predicate manualAssignLead and autoAssignLead refuse on. A score
+// alone read "Ready to assign" on leads the AI ISA was still qualifying, which the gate refuses.
+import { evaluateAssignmentEligibility } from "@/lib/lead-assignment/rule-matcher"
 // MOVED to ./readiness-labels.ts (wave 159 round QZ, lane FR-C) so the Lead Desk's words and this rule read ONE number.
 import { STALE_THRESHOLD_DAYS } from "./readiness-labels"
 
@@ -31,7 +35,7 @@ export async function evaluateLeadReadiness(leadId: string): Promise<ReadinessEv
   // Fetch lead with relevant fields
   const { data: lead, error } = await supabase
     .from("leads")
-    .select("id, agent_id, lead_score, lead_stage, enrichment_status, enrichment_confidence, motivation_confidence, last_contacted_at, created_at")
+    .select("id, agent_id, lead_score, lead_stage, lifecycle_state, enrichment_status, enrichment_confidence, motivation_confidence, last_contacted_at, created_at")
     .eq("id", leadId)
     .single()
 
@@ -40,13 +44,22 @@ export async function evaluateLeadReadiness(leadId: string): Promise<ReadinessEv
     return null
   }
 
-  // Fetch last meaningful activity
-  const { data: activities } = await supabase
+  // Fetch last meaningful activity. A LEAD's activities are filed as entity_type 'lead' / entity_id (activities.contact_id
+  // FKs contacts(id), so matching a lead id there never found one). This evaluator's own audit rows are not activity.
+  const { data: activities, error: activityError } = await supabase
     .from("activities")
     .select("created_at, activity_type")
-    .eq("contact_id", leadId)
+    .eq("entity_type", "lead")
+    .eq("entity_id", leadId)
+    .neq("activity_type", "readiness_evaluation")
     .order("created_at", { ascending: false })
     .limit(1)
+
+  // A refused read is not "nothing logged".
+  if (activityError) {
+    console.error("[v0] Lead readiness activity read refused:", activityError.message)
+    return null
+  }
 
   const lastActivity = activities?.[0]
   const lastActivityDate = lastActivity ? new Date(lastActivity.created_at) : null
@@ -75,18 +88,26 @@ export async function evaluateLeadReadiness(leadId: string): Promise<ReadinessEv
     }
   }
 
-  // RULE 2: Ready for assignment
-  // Qualified (score >= 50), no agent, not stale
-  if (
-    !lead.agent_id &&
-    lead.lead_score !== null &&
-    lead.lead_score >= 50 &&
-    staleDays < STALE_THRESHOLD_DAYS
-  ) {
+  // RULE 2: No agent and fresh — ready only if the assignment gate would take it
+  if (!lead.agent_id && staleDays < STALE_THRESHOLD_DAYS) {
+    const gate = evaluateAssignmentEligibility(lead.lead_stage, lead.lifecycle_state)
+    if (gate.ok) {
+      return {
+        state: "ready_for_assignment",
+        explanation: "This lead passes the assignment rule (qualified, or a positive reply) and has no agent yet.",
+        recommendedAction: "Assign an agent to begin human follow-up.",
+        staleDays,
+        lastActivityDate,
+        warnings
+      }
+    }
+    const isaWorking = lead.lifecycle_state === "isa_qualifying"
     return {
-      state: "ready_for_assignment",
-      explanation: `Lead is qualified (score: ${lead.lead_score}) and ready for agent assignment. No agent currently assigned.`,
-      recommendedAction: "Assign an agent to begin human follow-up.",
+      state: isaWorking ? "ai_qualifying" : "not_yet_qualified",
+      explanation: isaWorking
+        ? "The AI ISA is still qualifying this lead, so it cannot be assigned yet."
+        : "This lead is not qualified and has given no positive reply, so it cannot be assigned yet.",
+      recommendedAction: "Wait for qualification or a positive reply before assigning.",
       staleDays,
       lastActivityDate,
       warnings
@@ -123,7 +144,7 @@ export async function evaluateLeadReadiness(leadId: string): Promise<ReadinessEv
       warnings.push("No agent assigned after 7+ days")
       return {
         state: "stalled_no_response",
-        explanation: `Lead has been qualified for ${staleDays} days but no agent has been assigned.`,
+        explanation: `No agent is assigned and nothing has been logged on this lead for ${staleDays} days.`,
         recommendedAction: "Urgently assign an agent or review qualification criteria.",
         staleDays,
         lastActivityDate,

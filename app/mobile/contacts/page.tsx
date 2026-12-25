@@ -36,6 +36,8 @@ interface MobileContact {
   phoneSecondary: string | null
   /** The contact's type in words ("Buyer", "Seller") — the pill; absent when nothing is recorded, so no blank band. */
   typeLabel: string | null
+  /** contacts.last_contacted_at as the CRM loader reads it (app/actions/contacts.ts getContacts); null when none is logged. */
+  lastContactedAt: string | null
   /** Do-not-contact or opted out of calls / texts / email: the matching button is not offered. */
   noCall: boolean
   noText: boolean
@@ -72,6 +74,14 @@ function matchesQuery(c: MobileContact, query: string): boolean {
   )
 }
 
+/** PURE — the "Last contact" line, in whole days since the stored stamp. No stamp is said as such, never guessed. */
+function lastContactLine(at: string | null, now: number): string {
+  const then = at ? Date.parse(at) : NaN
+  if (!Number.isFinite(then)) return "No contact logged yet"
+  const days = Math.floor((now - then) / 86_400_000)
+  return days < 1 ? "Last contact: within the last day" : `Last contact: ${pluralize(days, "day")} ago`
+}
+
 /** tel:/sms: want digits (and a leading +) only. */
 function dialable(phone: string): string {
   return phone.replace(/[^\d+]/g, "")
@@ -106,6 +116,7 @@ export default async function MobileContactsPage({
       phone: c.phone || null,
       phoneSecondary: c.phone_secondary || null,
       typeLabel: c.contact_type ? plainLabel(WORDS_ONLY, c.contact_type, "") || null : null,
+      lastContactedAt: c.last_contacted_at ?? null,
       noCall: dnc || c.phone_opt_out === true,
       noText: dnc || c.sms_opt_out === true,
       noEmail: dnc || c.email_opt_out === true,
@@ -114,9 +125,10 @@ export default async function MobileContactsPage({
 
   const hits = query ? contacts.filter((c) => matchesQuery(c, query)) : contacts
   const groups = groupContactsAZ(hits)
+  const now = Date.now()
 
   return (
-    <div className="p-4 space-y-4 pb-24">
+    <div className="mx-auto w-full max-w-6xl p-4 space-y-4 pb-24">
       <div>
         <h1 className="text-2xl font-bold">Contacts</h1>
         <p className="text-sm text-muted-foreground">Quick contact lookup for field use</p>
@@ -140,20 +152,20 @@ export default async function MobileContactsPage({
         </div>
       ) : (
         <div className="space-y-4">
-          <form action="/mobile/contacts" method="get" role="search" className="flex gap-2">
+          <form action="/mobile/contacts" method="get" role="search" className="flex gap-2 md:max-w-xl">
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
               <Input
                 type="search"
                 name="q"
                 defaultValue={query}
-                placeholder="Search by name, phone or email"
+                placeholder="Name, phone or email"
                 aria-label="Search contacts"
                 enterKeyHint="search"
                 className="pl-9 h-11"
               />
             </div>
-            <Button type="submit" variant="secondary" className="min-h-11">
+            <Button type="submit" className="min-h-11">
               Search
             </Button>
           </form>
@@ -169,7 +181,9 @@ export default async function MobileContactsPage({
               </Button>
             </div>
           ) : (
-            groups.map((g) => (
+            // One column on a phone; from md the letter groups sit side by side, so a card is never a stretched phone row.
+            <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3" data-mobile-contact-grid>
+            {groups.map((g) => (
               <section key={g.letter} aria-labelledby={`letter-${g.letter}`} className="space-y-2">
                 <h2 id={`letter-${g.letter}`} className="text-xs font-semibold text-muted-foreground px-1">
                   {g.letter}
@@ -202,6 +216,7 @@ export default async function MobileContactsPage({
                           {c.phoneSecondary ? <p>{c.phoneSecondary} (second)</p> : null}
                           {c.email ? <p>{c.email}</p> : null}
                           {!c.phone && !c.phoneSecondary && !c.email ? <p>No phone or email on file</p> : null}
+                          <p className="text-xs" data-last-contact>{lastContactLine(c.lastContactedAt, now)}</p>
                         </div>
                         <div className="mt-2 flex flex-wrap gap-2">
                           {phone && !c.noCall ? (
@@ -240,7 +255,8 @@ export default async function MobileContactsPage({
                   })}
                 </ul>
               </section>
-            ))
+            ))}
+            </div>
           )}
         </div>
       )}

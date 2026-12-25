@@ -106,6 +106,8 @@ export async function getLeadsAdmin(params?: {
   score?: LeadScore
   intent?: LeadIntent
   status?: LeadStatus
+  leadStage?: string
+  reengagementStatus?: string
   source?: LeadSource
   page?: number
   limit?: number
