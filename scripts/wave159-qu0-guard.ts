@@ -412,8 +412,11 @@ async function main() {
       JSON.stringify({ n, lead, head: leadText.slice(0, 260) }))
     check("QZ01 POSITIVE CONTROL (SC1) the owner, whose rail decides them, still reads \"2 items need you\" and Needs you 2 — the finder sees the count it judges",
       owner.length === 0 && /2 items need you\./.test(ownerText) && /Needs you\s+2\b/.test(ownerText) && !/wait on someone else/.test(ownerText), ownerText.slice(0, 260))
+    // PIN MOVED (wave 159 round QZ pass 8, lane VE — test:wave159-ve VE6): the verdict also takes `approvalsPage` (what the Approvals
+    // page's own checks admit this seat to decide there). The rule is unchanged and now also read on the hero: notYours is computed
+    // with the SAME verdict call, over the same rail and the same answer, that the hero's verdict uses.
     check("QZ01 POSITIVE (SC1) the page computes notYours with the hero's verdict rule over the same rail and hands it to the panel",
-      /const notYours = inspector\s*\?\s*\(data\.exceptionsFirst\?\.exceptions \?\? \[\]\)\.filter\(\(x\) => \{ const v = nextActionVerdictFor\(\{ item: x, rail \}\); return !!v && !v\.mayDecide \}\)/.test(ccPageCode) && /<ExceptionsFirstPanel\b[^>]*notYours=\{notYours\}/.test(ccPageCode))
+      /const notYours = inspector\s*\?\s*\(data\.exceptionsFirst\?\.exceptions \?\? \[\]\)\.filter\(\(x\) => \{ const v = nextActionVerdictFor\(\{ item: x, rail, approvalsPage \}\); return !!v && !v\.mayDecide \}\)/.test(ccPageCode) && /let approvalsPage: string\[\] = \[\]/.test(ccPageCode) && /let verdict = inspector \? nextActionVerdictFor\(\{ item: topItem, rail, approvalsPage \}\)/.test(ccPageCode) && /<ExceptionsFirstPanel\b[^>]*notYours=\{notYours\}/.test(ccPageCode))
     // The cards beside the rail (the review, owner at 1280 / 1440: ~700 px of empty left column beside "Decisions for you"): each
     // card of the `after` slot is its OWN box in the work column, so each narrows beside the floated rail and the next takes the
     // full width once the rail ends — one box for the group would stay narrow for its whole height.

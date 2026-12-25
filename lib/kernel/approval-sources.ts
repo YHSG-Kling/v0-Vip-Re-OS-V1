@@ -26,8 +26,12 @@ import {
   PODCAST_PENDING_STATUS,
   PODCAST_PENDING_APPROVAL_STATUS,
 } from "./approval-pending"
+import { newsletterReadingText } from "./newsletter/section-types"
 
 type Svc = ReturnType<typeof createServiceClient>
+
+/** The most of a newsletter's readable text a Command Center card carries (≈8,000 words). Past it the card holds Approve. */
+const NEWSLETTER_READING_CAP = 50_000
 
 export type ContentQueue = "social" | "newsletter" | "direct_mail" | "ad_creative" | "predictive_listing" | "transaction_task" | "transaction_smart_task" | "agent_followup" | "blog" | "podcast"
 
@@ -98,12 +102,20 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
     toAction: (n, now) => {
       const sla = evaluateApprovalSla(n.created_at ?? null, now, { deadlineIso: (n.send_date as string | null) ?? null })
       const body = String(n.content ?? "")
+      // THE WHOLE ISSUE, READABLE (wave 159 round QZ pass 8, lane VE — the review: the card asked the approver to review the body
+      // and showed only the subject; a stored issue is a JSON section list, which the 1,200-character `content_preview` cut
+      // mid-JSON). `body_text` is the issue as a person reads it (newsletterReadingText), from the content this read already
+      // loads; the card shows an excerpt and the whole of it on request. Past NEWSLETTER_READING_CAP it is cut and flagged, and
+      // the card holds Approve — nothing is approved unread. `content_preview` is unchanged: it is what the Fair Housing
+      // pre-flight reads (lib/kernel/command-center.ts COPY_KEYS) and what the registry simulator pins.
+      const reading = newsletterReadingText(n.content)
       return {
         id: n.id, queue: "newsletter", brokerageId: n.brokerage_id, actionType: "approve_newsletter",
         rationale: `${n.is_ai_generated ? "AI-drafted" : "Drafted"} newsletter "${n.campaign_name ?? n.subject_line ?? "Untitled"}" — review the subject + body before it emails your subscribers.`,
         actionInput: {
           campaign_name: n.campaign_name ?? null, subject_line: n.subject_line ?? null,
           content_preview: body.length > 1200 ? body.slice(0, 1200) + "…" : body,
+          body_text: reading.slice(0, NEWSLETTER_READING_CAP), body_truncated: reading.length > NEWSLETTER_READING_CAP,
           send_date: n.send_date ?? null, is_ai_generated: !!n.is_ai_generated,
         },
         status: "proposed", proposedAt: n.created_at ?? null, ageHours: sla.ageHours, slaLevel: sla.level,
