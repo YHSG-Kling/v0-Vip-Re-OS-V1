@@ -28,6 +28,7 @@ import {
   type NumberCandidateView,
 } from "@/app/actions/phone-provisioning"
 import type { GenericVoiceOption } from "@/lib/voice/voice-resolver"; import { paidDoorRefusalMessage } from "@/lib/vendor-governance/budget-eval"
+import type { PresenceBuyTarget } from "@/lib/kernel/tenant-creation"
 
 interface Props {
   initialSettings: BrokeragePhoneSettings
@@ -41,6 +42,10 @@ interface Props {
   portInAgents?: PickOrPortAgentOption[]
   /** Wave 159 (lane R4): your own Twilio account and binding an owned number to an agent — shown under "Advanced". */
   advanced?: ReactNode
+  /** Wave 159 round QZ (lane VB): whose number step 1 buys, when Website and telephone settings sent the finance seat here for an
+   *  office, team or agent ("Add a number"). Decided on the server from the viewer's own board (presenceBuyTarget); null = the
+   *  brokerage's own number. A refused link arrives as { ok: false } and is said, and the buy stays the brokerage's. */
+  buyFor?: PresenceBuyTarget | null
 }
 
 /** The recorded consent's state, in words (never the stored token). */
@@ -64,7 +69,8 @@ function StepHeading({ n, title, hint }: { n: number; title: string; hint?: stri
 /** The uses the ISA voice consent box grants by default — the phone use is the one this page exists for. */
 const ISA_DEFAULT_USES = ["ai_isa_phone"]
 
-export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceStatus, isaVoiceConsent = null, portInAgents = [], advanced = null }: Props) {
+export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceStatus, isaVoiceConsent = null, portInAgents = [], advanced = null, buyFor = null }: Props) {
+  const buyingFor = buyFor && buyFor.ok ? buyFor : null
   const [settings, setSettings] = useState(initialSettings)
   const [consentStatus, setConsentStatus] = useState<IsaVoiceConsentStatus | null>(isaVoiceConsent)
   const [consentTicked, setConsentTicked] = useState(false)
@@ -96,7 +102,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
   async function handleSuggestLocal() {
     setAddError(null); setAddNoteOk(null); setSearching(true); setCandidates([]); setSearchAnchor(null)
     try {
-      const res = await suggestLocalNumbersAction({ areaCode: areaCode.trim() || undefined, includeTollFree })
+      const res = await suggestLocalNumbersAction({ areaCode: areaCode.trim() || undefined, includeTollFree, locationId: buyingFor?.searchNearLocationId ?? undefined })
       if (res.success) {
         setCandidates(res.candidates)
         setSearchAnchor(res.anchor || null)
@@ -136,10 +142,11 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
   async function handleBuyNumber(phoneNumber: string) {
     setAddError(null); setAddNoteOk(null); setBuying(phoneNumber)
     try {
-      const res = await purchaseBrokerageNumberAction({ phoneNumber })
+      // The owner the number is FOR rides to the ONE purchase door, which checks it belongs to the session's brokerage (lane VB).
+      const res = await purchaseBrokerageNumberAction({ phoneNumber, ...(buyingFor ? buyingFor.purchase : {}) })
       if (res.success) {
         setAddNoteOk(
-          `${res.phoneNumber} added${res.billing === "overage" ? ` (+${dollars(res.monthlyOverageCents)}/mo overage)` : " — included in your plan"}.${res.registration ? ` ${res.registration}` : ""}`,
+          `${res.phoneNumber} added${buyingFor ? ` as ${buyingFor.name}'s number` : ""}${res.billing === "overage" ? ` (+${dollars(res.monthlyOverageCents)}/mo overage)` : " — included in your plan"}.${res.registration ? ` ${res.registration}` : ""}`,
         )
         setCandidates((cs) => cs.filter((c) => c.phoneNumber !== phoneNumber))
         const refreshed = await getPhoneAllowanceStatusAction()
@@ -259,6 +266,14 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
   // The number search — Add a Number's body, unchanged, now the Pick path of the one step-1 card (lane SD). It keeps its anchor.
   const numberSearch = (
     <div id="pick-a-number" className="space-y-4">
+      {buyingFor ? (
+        <p className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900" data-testid="buy-for-owner">
+          This number is for <span className="font-semibold">{buyingFor.name}</span> — it becomes {buyingFor.owner === "location" ? "that office's" : buyingFor.owner === "team" ? "that team's" : "that agent's"} line
+          when you add it. <a href="/dashboard/admin/phone-settings#pick-a-number" className="font-medium underline underline-offset-2">Buy one for the brokerage instead</a>
+        </p>
+      ) : buyFor && !buyFor.ok ? (
+        <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status" data-testid="buy-for-refused">{buyFor.error}</p>
+      ) : null}
       {/* One sentence on both phone pages (wave 159 round QZ, lane TF): this said "beyond that they're metered overage" while
           Website and telephone settings said no price is set — numberOverageSentence words the plan's own rate for both. */}
       <p className="text-xs text-muted-foreground">
@@ -348,7 +363,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                     className="h-7 gap-1.5"
                   >
                     {buying === c.phoneNumber ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-                    Add
+                    {buyingFor ? `Add for ${buyingFor.name}` : "Add"}
                   </Button>
                 </div>
               ))}
@@ -386,7 +401,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
           this number search inline (pickPanel) — the same allowance badges, search, toll-free opt-in and purchase as before; the
           id="pick-a-number" anchor rides on the panel. */}
       <section className="space-y-3" aria-label="Step 1: get your main number">
-        <StepHeading n={1} title="Get your main number" hint="Pick a new local number, or port the number your clients already call. Business texting registration starts on its own once a number exists." />
+        <StepHeading n={1} title={buyingFor ? `Get a number for ${buyingFor.name}` : "Get your main number"} hint="Pick a new local number, or port the number your clients already call. Business texting registration starts on its own once a number exists." />
         <PickOrPortCard agents={portInAgents} pickPanel={numberSearch} />
       </section>
 
@@ -427,7 +442,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
             {!consentStatus ? (
               <p className="text-amber-700">The consent for this voice couldn't be checked right now, so calls use a standard AI voice. Reload to try again.</p>
             ) : consentStatus.voiceKind !== "clone" ? (
-              <p className="text-muted-foreground">{consentStatus.voiceKind === "stock" ? "A standard AI voice is selected — it is nobody's cloned voice and needs no consent." : "No ISA voice is selected — calls use the platform's standard AI voice."}</p>
+              <p className="text-muted-foreground">{consentStatus.voiceKind === "stock" ? "A standard AI voice is selected — it is nobody's cloned voice and needs no consent." : "The platform standard voice is selected — no voice of the brokerage's own is chosen, and it needs no consent."}</p>
             ) : consentStatus.speaksOnCalls ? (
               <p className="text-green-700">Consent on record: this cloned voice may speak on calls. Uses granted: {consentStatus.allowedUses.map((u) => consentStatus.useLabels[u] ?? u).join(", ") || "—"}.</p>
             ) : (
@@ -446,59 +461,78 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
               <p className="text-muted-foreground">Recording a cloned voice is paused: the spoken-consent step it needs is not switched on yet. Stock voices work normally.</p>
             ))}
           </div>
-          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-4 gap-2">
-            {genericVoices.map((v) => {
-              const isSelected = settings.defaultIsaVoiceId === v.id
+          {/* THE VOICE LIST (wave 159 round QZ, lane VB). The nine cards showed only "Preview": choosing one meant pressing the card's
+              text, with no visible control and no selected state, while the panel above said no voice was selected. Each voice is now
+              one compact row — its name, Preview, and "Use this voice", or a "Selected" mark on the one calls use — and the first row
+              is the platform's standard voice, which is what calls use while nothing is chosen (lib/ai-isa/build-call-context.ts:
+              no brokerages.default_isa_voice_id → the provider's default). The save is the page's existing writer,
+              updateBrokeragePhoneSettings (finance seat, tenant from the session, the update counted); a viewer it would refuse
+              sees the controls off and why. TOMBSTONE: the "Clear (use the platform default)" button that sat under the cards — its
+              one action (save no voice) is the standard-voice row's "Use this voice" below. */}
+          {!settings.canChangeSettings && (
+            <p className="mb-2 text-xs text-muted-foreground" data-testid="isa-voice-locked">
+              Only the brokerage owner, a broker or an admin can change the calling voice — you can preview each one.
+            </p>
+          )}
+          <ul className="grid gap-2 sm:grid-cols-2" aria-label="AI calling voices" data-testid="isa-voice-list">
+            {[
+              { id: null as string | null, name: "Platform standard voice", description: "Used whenever no voice is chosen", gender: null as string | null },
+              ...(settings.defaultIsaVoiceId && !genericVoices.some((g) => g.id === settings.defaultIsaVoiceId)
+                ? [{ id: settings.defaultIsaVoiceId as string | null, name: "Your recorded voice", description: "The custom voice recorded for the brokerage", gender: null as string | null }]
+                : []),
+              ...genericVoices.map((g) => ({ id: g.id as string | null, name: g.name, description: g.description, gender: g.gender as string | null })),
+            ].map((v) => {
+              const isSelected = (settings.defaultIsaVoiceId ?? null) === v.id
+              const generic = v.id !== null && genericVoices.some((g) => g.id === v.id)
               return (
-                <div
-                  key={v.id}
-                  className={`p-2 rounded border-2 text-xs transition-colors ${
-                    isSelected ? "border-purple-500 bg-purple-50" : "border-border"
-                  }`}
+                <li
+                  key={v.id ?? "platform-standard"}
+                  aria-current={isSelected ? "true" : undefined}
+                  data-voice-selected={isSelected ? "true" : "false"}
+                  className={`flex min-w-0 items-center gap-2 rounded-md border-2 px-3 py-2 text-xs transition-colors ${isSelected ? "border-purple-500 bg-purple-50" : "border-border"}`}
                 >
-                  <button
-                    onClick={() => handleVoiceChoice(v.id)}
-                    disabled={isPending}
-                    aria-pressed={isSelected}
-                    className="w-full text-left"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium">{v.name}</span>
-                      <span className="text-[10px] text-muted-foreground capitalize">{v.gender}</span>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">{v.description}</p>
-                  </button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="w-full mt-2 h-7 text-xs gap-1.5"
-                    onClick={() => previewVoice(v.id)}
-                    disabled={previewLoading !== null}
-                    aria-label={`Preview ${v.name}`}
-                  >
-                    {previewLoading === v.id ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <Volume2 className="h-3 w-3" />
-                    )}
-                    Preview
-                  </Button>
-                </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">
+                      {v.name}{v.gender && <span className="ml-1 text-[11px] font-normal capitalize text-muted-foreground">· {v.gender}</span>}
+                    </p>
+                    <p className="truncate text-[11px] text-muted-foreground">{v.description}</p>
+                  </div>
+                  {generic && v.id && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 shrink-0 gap-1 px-2 text-xs"
+                      onClick={() => previewVoice(v.id as string)}
+                      disabled={previewLoading !== null}
+                      aria-label={`Preview ${v.name}`}
+                    >
+                      {previewLoading === v.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Volume2 className="h-3 w-3" />}
+                      Preview
+                    </Button>
+                  )}
+                  {isSelected ? (
+                    <span className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-purple-600 px-2 text-xs font-medium text-white">
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      Selected
+                    </span>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 shrink-0 px-2 text-xs"
+                      onClick={() => handleVoiceChoice(v.id)}
+                      disabled={isPending || !settings.canChangeSettings}
+                      aria-label={`Use ${v.name} as the AI calling voice`}
+                    >
+                      <span className="sm:hidden">Use</span>
+                      <span className="hidden sm:inline">Use this voice</span>
+                    </Button>
+                  )}
+                </li>
               )
             })}
-          </div>
+          </ul>
           {previewError && <p className="mt-2 text-xs text-red-600">{previewError}</p>}
-          {settings.defaultIsaVoiceId && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-xs mt-3"
-              onClick={() => handleVoiceChoice(null)}
-              disabled={isPending}
-            >
-              Clear (use the platform default)
-            </Button>
-          )}
 
           {/* Record a custom voice → clone → set as ISA voice. Offered only while the consent step it needs is switched on. */}
           <div className="mt-4 border-t pt-4">
@@ -579,7 +613,8 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
       )}
 
       {/* Compliance note */}
-      <Card className="bg-amber-50/50 border-amber-200">
+      {/* py-0 gap-0 (wave 159 round QZ, lane VB): the Card's own py-6 and gap-6 sat on top of the content's p-4 — two empty bands. */}
+      <Card className="gap-0 border-amber-200 bg-amber-50/50 py-0" data-testid="ai-call-checks">
         <CardContent className="p-4 text-xs text-amber-900 space-y-1">
           <p className="font-medium">Checked automatically on every AI call:</p>
           <ul className="list-disc pl-5 space-y-0.5">
@@ -600,9 +635,11 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
             <CardHeader>
               <CardTitle className="text-base">Give each new agent a number automatically</CardTitle>
               <CardDescription className="text-xs">
+                {/* Lane VB: this said the admin "assigns it below with Add a number you already own" — which refuses a number
+                    already bought for the brokerage. The buy now names its owner: "Add a number" on that agent's row. */}
                 When on, each new agent gets a local number in their preferred area code when they join. When off, agents
-                request a number on Website and telephone settings, and an admin buys it in step 1 and assigns it below with
-                &ldquo;Add a number you already own&rdquo;.
+                request a number on Website and telephone settings, and an admin buys it for them there: &ldquo;Add a
+                number&rdquo; on the agent&apos;s row opens step 1 for that agent.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex items-center justify-between gap-4">
@@ -622,7 +659,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
               </div>
               <Switch
                 checked={settings.autoProvisionPhoneNumbers}
-                disabled={isPending}
+                disabled={isPending || !settings.canChangeSettings}
                 onCheckedChange={handleAutoProvisionToggle}
                 aria-label="Give each new agent a number automatically"
               />

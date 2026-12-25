@@ -84,10 +84,18 @@ check("there are at least two halves (one shard is the single job this split rep
   const lost = plan.map((p, i) => (i === plan.length - 1 ? p.steps.slice(0, -1) : p.steps)).flat()
   const twice = [...plan.flatMap((p) => p.steps), steps[steps.length - 1]]
   check("NEGATIVE CONTROL: a plan that loses one step, or runs one twice, is not the chain", plan.length > 0 && !same(lost, steps) && !same(twice, steps))
-  const mid = steps[Math.floor(steps.length / 3)]
-  const three: GuardShard[] = [{ name: "a", startsAt: null }, { name: "b", startsAt: mid }, { name: "c", startsAt: GUARD_SHARDS[GUARD_SHARDS.length - 1].startsAt }]
-  const threeOk = throws(() => shardPlan(steps, three)) === null && same(shardPlan(steps, three).flatMap((p) => p.steps), steps)
-  check("POSITIVE CONTROL: a third shard — the next lever when a half grows — still partitions the chain", steps.length > 0 && threeOk)
+  // WAS `steps[Math.floor(steps.length / 3)]`: a position pinned to a waypoint (CLAUDE.md §2). The chain grows below the last
+  // boundary, so once it reached 3 × that boundary's index (1,224 steps, boundary `test:lead-magnet-creation` at 408, measured
+  // 2026-12-25) the probe boundary landed ON the real one and the three-shard plan was refused as overlapping — red forever after,
+  // with nothing wrong. The probe boundary is now derived from the real one: halfway into the half it would split.
+  const lastBoundary = GUARD_SHARDS[GUARD_SHARDS.length - 1].startsAt
+  const lastAt = lastBoundary === null ? -1 : steps.indexOf(lastBoundary)
+  const mid = steps[Math.floor(lastAt / 2)]
+  const three: GuardShard[] = [{ name: "a", startsAt: null }, { name: "b", startsAt: mid }, { name: "c", startsAt: lastBoundary }]
+  const threeOk = lastAt > 1 && throws(() => shardPlan(steps, three)) === null && same(shardPlan(steps, three).flatMap((p) => p.steps), steps)
+  check(`POSITIVE CONTROL: a third shard — the next lever when a half grows — still partitions the chain (probe boundary ${mid} at ${Math.floor(lastAt / 2)}, inside the first half that ends before ${lastBoundary} at ${lastAt})`, steps.length > 0 && threeOk)
+  check("NEGATIVE CONTROL: the probe boundary placed ON the real last boundary is refused as an overlapping half (the shape that turned the old control red at 1,224 steps)",
+    lastAt > 0 && throws(() => shardPlan(steps, [{ name: "a", startsAt: null }, { name: "b", startsAt: lastBoundary }, { name: "c", startsAt: lastBoundary }])) !== null)
   check("NEGATIVE CONTROL: a boundary that is not a step of the chain is refused (never 'one job runs everything, the other nothing')",
     throws(() => shardPlan(steps, [{ name: "a", startsAt: null }, { name: "b", startsAt: "test:no-such-step" }])) !== null)
   check("NEGATIVE CONTROL: a boundary the chain runs twice is refused", throws(() => shardPlan(["x", "y", "x"], [{ name: "a", startsAt: null }, { name: "b", startsAt: "x" }])) !== null)

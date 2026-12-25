@@ -2022,7 +2022,9 @@ export const PRESENCE_STATES = ["live", "pending", "held", "not_set_up"] as cons
 export type PresenceState = (typeof PRESENCE_STATES)[number]
 export const PRESENCE_STATE_LABELS: Record<PresenceState, string> = { live: "Live", pending: "Pending", held: "On hold", not_set_up: "Not set up" }
 export type PresenceChannel = "website" | "telephone" | "domain"
-export type PresenceAction = "create_website" | "request_number" | "request_domain" | "check_domain"
+/** "buy_number": the viewer may BUY this owner's number (wave 159 round QZ, lane VB) — offered instead of "request_number" to the
+ *  brokerage's finance seat, the purchase door's own gate (see presenceNumberBuyer). */
+export type PresenceAction = "create_website" | "request_number" | "buy_number" | "request_domain" | "check_domain"
 /** The owner packet an office telephone number waits on (tenant_phone_numbers.location_id — an office's number is a
  *  'brokerage' line that names its office; scope_type is not widened). */
 const OFFICE_TELEPHONE_PACKET = "m1495"
@@ -2164,16 +2166,18 @@ function readPresenceRequests(raw: unknown): PresenceRequest[] {
 
 /** PURE. The spend sentence for ONE more number. The verdict is THE purchase door's (judgeTelephoneSpend, judged in
  *  readPresenceFacts) — this only words it, so the board can never promise a number the door would refuse. */
-function presenceNumberSpend(f: Pick<PresenceFacts, "allowance">): { words: string; paid: boolean | null; blocked: boolean } {
+function presenceNumberSpend(f: Pick<PresenceFacts, "allowance">): { words: string; paid: boolean | null; blocked: boolean; firstStep: string | null } {
+  // firstStep (wave 159 round QZ, lane VB): what the finance seat must do BEFORE a number can be bought — the door's own refusal,
+  // said as a next step. Null when nothing stands in the way.
   const a = f.allowance
-  if (!a) return { words: "The plan's numbers could not be read — nothing is bought until they can be.", paid: null, blocked: true }
-  if (a.maxNumbers !== null && a.activeNumbers + 1 > a.maxNumbers) return { words: `Your plan allows ${a.maxNumbers} numbers and all are in use — another needs a plan upgrade.`, paid: true, blocked: true }
+  if (!a) return { words: "The plan's numbers could not be read — nothing is bought until they can be.", paid: null, blocked: true, firstStep: "Add a number once the plan's numbers can be read." }
+  if (a.maxNumbers !== null && a.activeNumbers + 1 > a.maxNumbers) return { words: `Your plan allows ${a.maxNumbers} numbers and all are in use — another needs a plan upgrade.`, paid: true, blocked: true, firstStep: "Upgrade the plan, then add a number — every number the plan allows is in use." }
   const v = a.next
-  if (!v.paid) return { words: `Included in your plan (${a.activeNumbers} of ${a.includedNumbers} included numbers in use).`, paid: false, blocked: false }
-  if (v.perNumberCents === null) return { words: "Beyond the numbers your plan includes, and no price is set yet — none can be bought.", paid: true, blocked: true }
-  if (v.capRequired || v.capCents === null) return { words: `${money(v.perNumberCents)} a month beyond your plan — needs a monthly telephone spending cap first.`, paid: true, blocked: true }
-  if (!v.allowed) return { words: `${money(v.perNumberCents)} a month beyond your plan — paid numbers would reach ${money(v.projectedMonthlyCents ?? 0)}, over your ${money(v.capCents)} cap.`, paid: true, blocked: true }
-  return { words: `${money(v.perNumberCents)} a month beyond your plan — fits your ${money(v.capCents)} monthly cap.`, paid: true, blocked: false }
+  if (!v.paid) return { words: `Included in your plan (${a.activeNumbers} of ${a.includedNumbers} included numbers in use).`, paid: false, blocked: false, firstStep: null }
+  if (v.perNumberCents === null) return { words: "Beyond the numbers your plan includes, and no price is set yet — none can be bought.", paid: true, blocked: true, firstStep: "Nothing can be bought yet — no price is set for a number beyond the plan." }
+  if (v.capRequired || v.capCents === null) return { words: `${money(v.perNumberCents)} a month beyond your plan — needs a monthly telephone spending cap first.`, paid: true, blocked: true, firstStep: "Set a monthly telephone spending cap under Numbers and spending, then add a number." }
+  if (!v.allowed) return { words: `${money(v.perNumberCents)} a month beyond your plan — paid numbers would reach ${money(v.projectedMonthlyCents ?? 0)}, over your ${money(v.capCents)} cap.`, paid: true, blocked: true, firstStep: "Raise the monthly telephone spending cap under Numbers and spending, then add a number." }
+  return { words: `${money(v.perNumberCents)} a month beyond your plan — fits your ${money(v.capCents)} monthly cap.`, paid: true, blocked: false, firstStep: null }
 }
 
 /** PURE. May this viewer SEE / MANAGE an owner? Manage = the people who run it (tenant leadership, its office, its team lead). */
@@ -2195,6 +2199,38 @@ function presenceReach(actor: PresenceActor | null, f: PresenceFacts, owner: Pre
   const teamOffice = a.teamId ? f.teams.find((t) => t.id === a.teamId)?.locationId ?? null : null
   const m = (!!a.teamId && tms.has(a.teamId)) || (s.kind === "offices" && ((!!a.locationId && locs.has(a.locationId)) || (!!teamOffice && locs.has(teamOffice))))
   return { see: m || own, manage: m && !own, own }
+}
+
+/** PURE (wave 159 round QZ, lane VB). May this viewer BUY an office's, team's or agent's number? The purchase door's own gate —
+ *  app/actions/phone-provisioning.ts purchaseBrokerageNumberAction admits the brokerage's finance seat (isBrokerageFinanceAdmin,
+ *  carried here as actor.finance) and buys FOR an agent, a team or an office of the session's brokerage — narrowed to the owners
+ *  this viewer runs (or their own line), the same reach that decides who may request one. Nothing here widens the door. */
+function presenceNumberBuyer(actor: PresenceActor | null, manage: boolean, own: boolean): boolean {
+  return !!actor && actor.finance === true && (manage || own)
+}
+/** The next step on a line the viewer may buy — said once, the same words on every such line (so a list of them can say it once). */
+const PRESENCE_BUY_STEP = "Add a number on Phone & ISA Voice — you pick it, and nothing is bought until you confirm."
+/** Where that buy happens: the ONE number search and purchase (Phone & ISA Voice, step 1), told whose number it is. */
+function presenceBuyHref(owner: PresenceOwnerKind, ownerId: string): string {
+  return `/dashboard/admin/phone-settings?for=${owner}:${encodeURIComponent(ownerId)}#pick-a-number`
+}
+export type PresenceBuyTarget =
+  | { ok: true; owner: Exclude<PresenceOwnerKind, "tenant">; ownerId: string; name: string; purchase: { agentId: string } | { teamId: string } | { locationId: string }; searchNearLocationId: string | null }
+  | { ok: false; error: string }
+/** PURE. Phone & ISA Voice's `?for=` — honoured ONLY when the viewer's own board offers "buy_number" on that owner's telephone line
+ *  (the kernel decided it; the link is never trusted). The name comes from the board; the door re-checks the owner on the buy. */
+export function presenceBuyTarget(board: Pick<PresenceBoard, "lines"> | null, spec: string | null | undefined): PresenceBuyTarget | null {
+  const s = String(spec ?? "").trim()
+  if (!s) return null
+  const m = /^(location|team|agent):([A-Za-z0-9-]{1,80})$/.exec(s)
+  const line = m && board ? board.lines.find((l) => l.owner === m[1] && l.ownerId === m[2] && l.channel === "telephone" && l.actions.includes("buy_number")) : null
+  if (!m || !line || line.owner === "tenant") return { ok: false, error: "The number this link was for is no longer waiting for you to buy it (it may be set up already). A number bought below belongs to the brokerage." }
+  const owner = line.owner
+  return {
+    ok: true, owner, ownerId: line.ownerId, name: line.ownerName,
+    purchase: owner === "agent" ? { agentId: line.ownerId } : owner === "team" ? { teamId: line.ownerId } : { locationId: line.ownerId },
+    searchNearLocationId: owner === "location" ? line.ownerId : null,
+  }
 }
 
 /** PURE. THE BOARD — every owner the viewer may see, each channel one line (see the section header). */
@@ -2222,11 +2258,18 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
       push({ owner, ownerId, ownerName, channel: "telephone", state: "held", address: null, status: f.officeNumbersSwitchedOn === false ? OFFICE_NUMBER_HELD : "Whether office numbers are switched on could not be checked — nothing is bought until it can be.", nextStep: "Nothing to do yet — the office can be given a number once this is switched on.", stepOwner: "Platform support", nextHref: null, spend: spendNext.words, actions: [], requestId: req?.id ?? null })
       return
     }
+    // Wave 159 round QZ (lane VB): the person who MAY BUY is told to buy — never to ask someone else. The brokerage owner read
+    // "Request a number; the brokerage admin buys it" on rows that named the owner. A viewer in the finance seat who runs this
+    // owner (or whose own line it is) gets the buy itself, for THIS owner, on Phone & ISA Voice (presenceNumberBuyer); everyone
+    // else still requests. While the plan or the cap would refuse the buy, no buy is offered and the step says what comes first.
+    const buyer = owner !== "tenant" && presenceNumberBuyer(actor, manage, own)
+    const buyOpen = buyer && !spendNext.blocked
+    const buyFirst = spendNext.firstStep ?? PRESENCE_BUY_STEP
     if (req) {
-      push({ owner, ownerId, ownerName, channel: "telephone", state: req.state === "held" ? "held" : "pending", address: null, status: req.state === "held" ? (req.hold_reason ?? "Requested and on hold.") : `Requested${req.area_code ? ` in area code ${req.area_code}` : ""} — not bought yet.`, nextStep: spendNext.blocked ? (spendNext.paid ? "Set a monthly telephone spending cap, then buy the number on Telephone settings." : "Buy the number on Telephone settings once the plan can be read.") : "Buy the number on Telephone settings.", stepOwner: admin, nextHref: "/dashboard/admin/phone-settings", spend: spendNext.words, actions: [], requestId: req.id })
+      push({ owner, ownerId, ownerName, channel: "telephone", state: req.state === "held" ? "held" : "pending", address: null, status: req.state === "held" ? (req.hold_reason ?? "Requested and on hold.") : `Requested${req.area_code ? ` in area code ${req.area_code}` : ""} — not bought yet.`, nextStep: buyOpen && req.state !== "held" ? PRESENCE_BUY_STEP : spendNext.blocked ? (spendNext.paid ? "Set a monthly telephone spending cap, then buy the number on Telephone settings." : "Buy the number on Telephone settings once the plan can be read.") : "Buy the number on Telephone settings.", stepOwner: admin, nextHref: buyOpen && req.state !== "held" ? presenceBuyHref(owner, ownerId) : "/dashboard/admin/phone-settings", spend: spendNext.words, actions: buyOpen && req.state !== "held" ? ["buy_number"] : [], requestId: req.id })
       return
     }
-    push({ owner, ownerId, ownerName, channel: "telephone", state: owner === "tenant" ? "pending" : "not_set_up", address: null, status: owner === "tenant" ? "Your main number is waiting to be picked — nothing has been bought." : "No number yet.", nextStep: owner === "tenant" ? "Pick a local number or bring the number you already have." : "Request a number; the brokerage admin buys it.", stepOwner: owner === "tenant" ? admin : stepOwner, nextHref: owner === "tenant" ? "/dashboard/admin/phone-settings" : null, spend: spendNext.words, actions: owner !== "tenant" && (manage || own) ? ["request_number"] : [], requestId: null })
+    push({ owner, ownerId, ownerName, channel: "telephone", state: owner === "tenant" ? "pending" : "not_set_up", address: null, status: owner === "tenant" ? "Your main number is waiting to be picked — nothing has been bought." : "No number yet.", nextStep: owner === "tenant" ? "Pick a local number or bring the number you already have." : buyOpen ? PRESENCE_BUY_STEP : buyer ? buyFirst : "Request a number; the brokerage admin buys it.", stepOwner: owner === "tenant" || buyer ? admin : stepOwner, nextHref: owner === "tenant" ? "/dashboard/admin/phone-settings" : buyOpen ? presenceBuyHref(owner, ownerId) : null, spend: spendNext.words, actions: owner === "tenant" ? [] : buyOpen ? ["buy_number"] : buyer ? [] : (manage || own) ? ["request_number"] : [], requestId: null })
   }
 
   const domainLine = (owner: Exclude<PresenceOwnerKind, "tenant">, ownerId: string, ownerName: string, manage: boolean, own: boolean, stepOwner: string) => {

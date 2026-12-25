@@ -113,11 +113,21 @@ export default async function SettingsUsersPage() {
   // The departing-agent card's pickers (lane TD): read through the gated door, on the server, only for the whole-tenant view.
   const mobilityChoices = tenantWide ? await listDealMobilityChoicesAction() : null
 
+  // The header's jump chips reach the tenant-wide cards below the hub too (lane VC). Adoption is offered on the adoption door's
+  // own predicate (getBrokerageAdoptionPanelAction: canManage is planTier !== "solo_agent"), so no chip points at a hidden card.
+  const offersAdoption = tenantWide && planTier !== "solo_agent"
+  const moreSections: Array<[string, string]> = !tenantWide ? [] : [
+    ...(offersAdoption ? [["adoption", "Adopt an agent or team"] as [string, string]] : []),
+    ["departing-deals", "Departing agents' deals"],
+    ["sso", "Single sign-on"],
+  ]
+
   return (
     <div className="space-y-6">
       <BusinessAdminHub
         ledger={ledger} billing={billing} board={board} viewerId={user.id} tenantName={tenantName} notCountedIds={notCountedIds}
         invite={{ callerRole: userType, brokerageId, tier: planTier, storableUserTypes }}
+        moreSections={moreSections}
       >
         <UsersManagementClient
           ledger={ledger}
@@ -130,10 +140,10 @@ export default async function SettingsUsersPage() {
       {tenantWide && (
         <>
           {/* Adoption of an independent agent / team — roster work (wave 141A); hidden on a solo plan. */}
-          <BrokerageAdoptionCard />
-          <DealMobilityCard choices={mobilityChoices} />
+          <div id="adoption"><BrokerageAdoptionCard /></div>
+          <div id="departing-deals"><DealMobilityCard choices={mobilityChoices} /></div>
           {/* SSO / SAML — team access policy lives with team management. */}
-          <SsoConnectionCard />
+          <div id="sso"><SsoConnectionCard /></div>
         </>
       )}
     </div>

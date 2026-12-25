@@ -276,7 +276,7 @@ async function main() {
   const simBlock = simAt < 0 ? "" : lpHtml.slice(simAt, lpHtml.indexOf("</section>", simAt))
   check("SE3 NEGATIVE (red at base: a blank grey box) — a similar home with no photo shows the titled cover, not an empty box",
     /data-home-cover="titled"/.test(simBlock) && simBlock.includes("40 Sandpiper Court") && !/bg-gray-100/.test(simBlock), simBlock.slice(0, 300))
-  check("SE3 NEGATIVE (red at base: the single letter \"D\") — the agent's circle carries two initials", /<span class="text-xl font-bold text-blue-600">DW<\/span>/.test(lpHtml), lpHtml.match(/.{0,60}text-blue-600">.{0,10}/)?.[0])
+  check("SE3 NEGATIVE (red at base: the single letter \"D\") — the agent's circle carries two initials", /<span\b[^>]*data-agent-initials="">DW<\/span>/.test(lpHtml), lpHtml.match(/.{0,80}data-agent-initials.{0,20}/)?.[0])
   check("SE3 NEGATIVE (red at base) — one verb for the request on the page: no \"Schedule Showing\", \"Schedule a Showing\" or \"Request Showing\"",
     !/Schedule a Showing|Schedule Showing|Request Showing\b/.test(lpText) && (lpText.match(/Request a showing/g) ?? []).length >= 2, lpText.match(/.{0,20}(Schedule|Request) (a )?Showing.{0,20}/gi))
   check("SE3 NEGATIVE (red at base: the MLS line right-aligned under a left-aligned price at 390) — the price block aligns left on a phone and right from sm",
