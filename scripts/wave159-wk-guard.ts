@@ -633,7 +633,10 @@ async function main() {
   {
     const ol = code(P.OL), kcc = code(P.KCC)
     // What the counts are built from: computeManagerTrust's one read selects no office, team or agent column (nothing to cut by).
-    const sel = /export async function computeManagerTrust\([\s\S]*?\.select\("([^"]*)"\)/.exec(ol)?.[1] ?? ""
+    // PIN MOVED (integrator, commit 500f78205 — the fail-closed outcome read): the read moved into the one reader both trust
+    // functions share, readDecidedProposals; computeManagerTrust must still call it, and the reader's select is what is judged.
+    const callsReader = /export async function computeManagerTrust\([\s\S]*?\{[\s\S]*?await readDecidedProposals\(/.test(ol)
+    const sel = callsReader ? /async function readDecidedProposals\([\s\S]*?\.select\("([^"]*)"\)/.exec(ol)?.[1] ?? "" : ""
     const SCOPABLE = (cols: string) => /\b(?:location_id|office_id|team_id|agent_id|assigned_agent_id|agent_user_id)\b/.test(cols)
     check("K18 POSITIVE CONTROL the column finder flags a read that could be cut to an office or team, and finds the trust loader's read", SCOPABLE("agent_kind, status, team_id") && !!sel, sel)
     check("K18 FACT — the trust record cannot be scoped: computeManagerTrust reads agent_client_messages by brokerage_id with no office, team or agent column; and the page's existing rule is the kernel's (brokerage-wide aggregates only for a brokerage-wide scope)",
