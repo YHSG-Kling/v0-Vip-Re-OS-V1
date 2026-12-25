@@ -279,7 +279,7 @@ export function UsersManagementClient({ ledger, notCountedIds, currentUserId, ti
                 return (
                   <li key={r.userId} className="space-y-1.5 px-4 py-3">
                     <p className="break-words font-medium text-vip-ink">{r.name}{r.userId === currentUserId ? <span className="ml-2 rounded border border-vip-sand px-1.5 text-xs text-muted-foreground">You</span> : null}</p>
-                    <p className="break-all text-xs text-muted-foreground">{r.email ?? "No email on file"}</p>
+                    <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.email ?? "No email on file"}</p>
                     {place && <p className="text-xs text-muted-foreground">{place}</p>}
                     <p className="text-sm text-vip-ink">{rolesText(r)}{r.seatClass === "revenue" && r.roles.length > 1 ? <span className="text-xs text-muted-foreground"> · {r.roles.length} roles, still one seat</span> : null}</p>
                     <div className="flex flex-wrap items-center gap-2">{stateChip(r)}{setupChip(r)}<span className="text-xs text-muted-foreground">{seatCopy(r, payerName, notCounted.has(r.userId))}</span></div>
@@ -308,9 +308,15 @@ export function UsersManagementClient({ ledger, notCountedIds, currentUserId, ti
                     const place = placeOf(r)
                     return (
                       <TableRow key={r.userId}>
-                        <TableCell className="max-w-[22rem] whitespace-normal align-top">
+                        <TableCell className="whitespace-normal align-top">
+                          {/* wave 159 round QZ, lane VC: break-all on "email · office · team" let auto table layout squeeze this column and cut
+                              words ("larkhaven.exampl / e"). The width is held by a block INSIDE the cell (auto layout ignores max-width on a td);
+                              18rem only from xl, where the card is 958px — at lg (about 702px) 11rem keeps "Remove access" on screen. */}
+                          <div className="min-w-[11rem] xl:min-w-[18rem]">
                           <p className="break-words font-medium text-vip-ink">{r.name}{r.userId === currentUserId ? <span className="ml-2 rounded border border-vip-sand px-1.5 text-xs text-muted-foreground">You</span> : null}</p>
-                          <p className="break-all text-xs text-muted-foreground">{r.email ?? "No email on file"}{place ? ` · ${place}` : ""}</p>
+                          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.email ?? "No email on file"}</p>
+                          {place && <p className="text-xs text-muted-foreground">{place}</p>}
+                          </div>
                         </TableCell>
                         <TableCell className="whitespace-normal align-top text-sm text-vip-ink">
                           {rolesText(r)}
@@ -424,7 +430,7 @@ interface BusinessAdminInvite {
   storableUserTypes?: readonly string[] | null
 }
 
-export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName, notCountedIds = [], invite, children }: {
+export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName, notCountedIds = [], invite, moreSections = [], children }: {
   ledger: SeatLedgerView; billing: BillingAdminView; board: ResponsibilityBoard; viewerId: string
   /** brokerages.name, read by the server page — the hero names the tenant even when billing is not this viewer's to read. */
   tenantName?: string | null
@@ -432,6 +438,8 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
   notCountedIds?: string[]
   /** The tier-aware invite door, offered as the hero's primary action. */
   invite?: BusinessAdminInvite
+  /** Sections the server page renders below the hub ([anchor id, chip label]); only the ones it actually mounts. */
+  moreSections?: Array<[string, string]>
   /** The ONE people list (UsersManagementClient), placed right under the seat tiles. */
   children?: ReactNode
 }) {
@@ -513,7 +521,7 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
           {inviteButton && !sparse && <div className="shrink-0">{inviteButton}</div>}
         </div>
         <nav aria-label="Business administration sections" className="mt-4 flex flex-wrap gap-2 text-xs">
-          {[["people", "People and seats"], ["assignments", "Roles and assignments"], ["subscription", planTitle], ["invoices", invoicesTitle], ["structure", structureTitle]].map(([id, label]) => (
+          {[["people", "People and seats"], ["assignments", "Roles and assignments"], ["subscription", planTitle], ["invoices", invoicesTitle], ["structure", structureTitle], ...moreSections].map(([id, label]) => (
             <a key={id} href={`#${id}`} className="rounded-full border border-vip-blue px-3 py-1 text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-champagne">{label}</a>
           ))}
         </nav>

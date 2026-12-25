@@ -94,11 +94,11 @@ export function SsoConnectionCard() {
   const linkCls = "inline-flex items-center gap-1 text-[11px] disabled:opacity-50"
 
   return (
-    <Card>
+    <Card className="rounded-lg border-vip-sand bg-white shadow-none">
       <CardHeader className="pb-3">
         <div className="flex items-center gap-2">
           <KeyRound className="h-4 w-4 text-indigo-600" />
-          <CardTitle className="text-base">SSO / SAML</CardTitle>
+          <CardTitle role="heading" aria-level={2} className="font-display text-lg font-semibold text-vip-midnight">SSO / SAML</CardTitle>
           {conn && <StatusChip status={conn.phase} map={PHASE_CHIP} />}
         </div>
         <CardDescription>

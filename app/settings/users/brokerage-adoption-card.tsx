@@ -75,9 +75,9 @@ export function BrokerageAdoptionCard() {
   })
 
   return (
-    <Card>
+    <Card className="rounded-lg border-vip-sand bg-white shadow-none">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base"><UserPlus className="h-4 w-4" /> Adopt an independent agent or team</CardTitle>
+        <CardTitle role="heading" aria-level={2} className="flex items-center gap-2 font-display text-lg font-semibold text-vip-midnight"><UserPlus className="h-4 w-4" /> Adopt an independent agent or team</CardTitle>
         <CardDescription>
           An agent or team subscribing on their own can join your brokerage with their contacts, deals, listings,
           campaigns and media. Identify them by their <strong>account email</strong> — never by brokerage name, since
@@ -207,9 +207,9 @@ export function DealMobilityCard({ choices }: { choices: MobilityChoices }) {
   const authorize = (c: MobilityCase) => { setError(null); setNotice(null); startTransition(async () => { after(await recordDealMobilityClientAuthorizationAction({ caseId: c.id, evidenceRef: evidence[c.id] ?? "" }), "Client authorization recorded."); await reload() }) }
 
   return (
-    <Card data-testid="deal-mobility-card">
+    <Card data-testid="deal-mobility-card" className="rounded-lg border-vip-sand bg-white shadow-none">
       <CardHeader>
-        <CardTitle className="text-base">A departing agent&apos;s open deals</CardTitle>
+        <CardTitle role="heading" aria-level={2} className="font-display text-lg font-semibold text-vip-midnight">A departing agent&apos;s open deals</CardTitle>
         <CardDescription>
           An agent who leaves can take an eligible open deal only when both brokerages, the client and the contract allow it —
           deal by deal, never all at once. Each case below shows what has been decided, what is still missing, and what you
