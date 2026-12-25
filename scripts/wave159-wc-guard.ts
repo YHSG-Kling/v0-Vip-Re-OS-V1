@@ -447,8 +447,15 @@ async function main() {
       /data-scope-caption="basis"/.test(cap) && /Yours because you are its managing broker\./.test(visible(cap)) && /Offices and access/.test(visible(cap)) && (visible(office).match(/Harbor Office/g) ?? []).length === 1, visible(cap))
     const fixed = board([], true, { scopeLabel: "Harbor Office", canSwitch: false })
     const filter = board([], true, { scopeLabel: "Harbor Office", canSwitch: true, scopeOptions: [{ value: "all", label: "Harbor Office" }, { value: "location:x", label: "North" }] })
-    check("WC15 NEGATIVE (red at base) — the board does not restate a fixed scope (no static chip); a seat with a filter keeps the filter",
-      !/Harbor Office/.test(visible(fixed)) && /Harbor Office/.test(visible(filter)), [visible(fixed).slice(0, 200), visible(filter).slice(0, 200)])
+    // PIN MOVED (wave 159 round QZ pass 9f, lane WH — test:wave159-wh H3): the filter left the board for the masthead's scope block
+    // (the review, owner: "Viewing" floated alone between "More tools" and "Your AI managers"). The rule is the same — the board
+    // never restates a fixed scope, and a seat with a filter KEEPS it: page.tsx hands the same ScopeSwitcher (only when canSwitch)
+    // to the panel's `scopeFilter`, which draws it inside data-masthead-scope.
+    const withFilter = panel({ shape: "office_broker", scopeLabel: "Harbor Office", scopeFilter: h("select", { "aria-label": "Command Center scope" }, h("option", { value: "all" }, "Harbor Office"), h("option", { value: "location:x" }, "North")) })
+    check("WC15 NEGATIVE (red at base) — the board does not restate a fixed scope (no static chip); a seat with a filter keeps the filter (in the masthead, beside the scope it narrows)",
+      !/Harbor Office/.test(visible(fixed)) && !/Harbor Office/.test(visible(filter)) && /aria-label="Command Center scope"/.test(elementWith(withFilter, /data-masthead-scope=""/))
+        && /scopeFilter=\{scopeLabel && canSwitch \? <ScopeSwitcher label=\{scopeLabel\} canSwitch=\{canSwitch\} options=\{scopeOptions\} current=\{currentView\} \/> : null\}/.test(code(P.PAGE)),
+      [visible(fixed).slice(0, 200), visible(elementWith(withFilter, /data-masthead-scope=""/)).slice(0, 200)])
     const scopeTag = tagWith(panel({}), /data-masthead-scope=""/) || tagWith(panel({}), /class="flex min-w-0 flex-col items-start gap-1/)
     const PUSHED = (c: string) => /(^|\s)(?:[a-z0-9]+:)?ml-auto(\s|$)/.test(c) || /(^|\s)sm:items-end(\s|$)/.test(c)
     check("WC15 POSITIVE CONTROL the alignment finder flags the base block (sm:ml-auto sm:items-end)", PUSHED("flex min-w-0 flex-col items-start gap-1 sm:ml-auto sm:items-end"))

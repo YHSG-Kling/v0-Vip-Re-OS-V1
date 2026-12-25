@@ -225,6 +225,15 @@ export interface ApprovalsPageItem {
   ageHours: number
   proposed: boolean
   overdue: boolean
+  /** WHAT THE ROW ALREADY HOLDS, SAID (wave 159 round QZ pass 9f, lane WH — the review, team lead: "the decision row gives only
+   *  title and age, with no preview or compliance result"). A newsletter named by its campaign also carries its subject line —
+   *  the line subscribers see, the Approvals page's own field (null when it is the name shown, or none was recorded). Never the
+   *  body or a recipient. Absent: an older builder. */
+  subjectLine?: string | null
+  /** The compliance pre-flight's verdict on this row (lib/kernel/command-center.ts loadCommandCenter → compliancePreflight, the
+   *  same verdict the decision card prints) and how many findings it recorded; null when no verdict was recorded — said as not
+   *  run, never as cleared (fail closed). Absent: an older builder. */
+  check?: { status: "clear" | "advisory" | "blocked"; findings: number } | null
 }
 
 /** PURE — the name a person gave an Approvals-page row, by its kind (null when none was recorded). */
@@ -237,6 +246,14 @@ function approvalsPageSubject(a: CommandCenterAction): string | null {
     case "blog": case "podcast": return text(i.title)
     default: return null
   }
+}
+
+/** PURE — a newsletter's subject line when the row is named by its campaign and the subject says something else (null otherwise). */
+function approvalsPageSubjectLine(a: CommandCenterAction): string | null {
+  if (a.queue !== "newsletter") return null
+  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
+  const line = text(a.actionInput?.subject_line)
+  return line && line !== approvalsPageSubject(a) ? line : null
 }
 
 /** The Approvals page — the other door for a newsletter, blog post, podcast episode or ad (app/api/approvals/approve). */
@@ -318,7 +335,8 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
     ? {
         yours: atApprovalsPage.length, overdue: atApprovalsPage.filter((a) => a.slaLevel === "breached").length, kinds: approvalsPageKinds(atApprovalsPage),
         // Named, oldest first, as the loader measured them (lane WF): what the seat looks for on the Approvals page.
-        items: [...atApprovalsPage].sort((x, y) => y.ageHours - x.ageHours).map((a) => ({ id: a.id, noun: APPROVALS_PAGE_NOUN[a.queue] ?? "item", subject: approvalsPageSubject(a), ageHours: a.ageHours, proposed: !!a.proposedAt, overdue: a.slaLevel === "breached" })),
+        items: [...atApprovalsPage].sort((x, y) => y.ageHours - x.ageHours).map((a) => ({ id: a.id, noun: APPROVALS_PAGE_NOUN[a.queue] ?? "item", subject: approvalsPageSubject(a), ageHours: a.ageHours, proposed: !!a.proposedAt, overdue: a.slaLevel === "breached",
+          subjectLine: approvalsPageSubjectLine(a), check: a.compliance ? { status: a.compliance.status, findings: a.compliance.findings.length } : null })),
       }
     : null
   const thereLine = approvalsPage ? ` ${approvalsPage.kinds.charAt(0).toUpperCase() + approvalsPage.kinds.slice(1)} ${approvalsPage.yours === 1 ? "is" : "are"} yours to decide on the Approvals page.` : ""
@@ -497,6 +515,20 @@ export interface ExceptionsFirstPanelProps {
    *  agent-capacity area withheld from this view says what that card covers and what it does not (the review, office broker:
    *  "Agent capacity problems" listed as brokerage-wide beside a card of this office's agents). Absent: no card, no clause. */
   agentsUnit?: "team" | "office" | null
+  /** How many items this seat decides on the Approvals page (decisionRailFor → `authority.approvalsPage.yours`, the count the
+   *  masthead's "Decisions for you" adds to the rail's cards). Read only to tell whether the hero's Approvals-page item is ALL
+   *  that waits on this seat. Absent / null: not known, and the masthead control is drawn (lane WH). */
+  approvalsPageYours?: number | null
+  /** THE FILTER WITH THE SCOPE (wave 159 round QZ pass 9f, lane WH — the review, owner at every width: the "Viewing" select sat
+   *  alone between "More tools" and "Your AI managers", so what it narrowed was unclear). The page's ScopeSwitcher, when this seat
+   *  may switch, drawn in the masthead's scope block under the pill and its reason — what it filters is the scope beside it.
+   *  Absent: a seat with one view (the pill says it). */
+  scopeFilter?: ReactNode
+  /** A section that FLOWS AROUND the decision rail line by line rather than narrowing beside it for its whole height (lane WH —
+   *  the review, owner at 1280 / 1440: a tall blank right column beside "Who may decide" once the rail had ended). Drawn last,
+   *  with no formatting context of its own: its lines and its own boxed parts (each a flow-root) narrow while the rail is beside
+   *  them and run the full width the moment it ends. Absent: nothing. */
+  trailing?: ReactNode
 }
 
 /** A suggested next step for an empty hero — words and a link, never a decision. */
@@ -545,7 +577,7 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null, scopeNote = null, decisionsJump = null, agentsUnit = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null, scopeNote = null, decisionsJump = null, agentsUnit = null, scopeFilter = null, trailing = null, approvalsPageYours = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
   // Needs YOU = what this viewer may act on; an item the rail hands to someone else waits on them (lane SC1). Both are counted
@@ -657,7 +689,16 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
   const heroLeadsToRail = darkHero
     ? !!darkDoorHref && darkDoorHref.endsWith("#approval-queue")
     : !top && queueWaiting !== null && queueWaiting > 0
-  const masthead = heroLeadsToRail ? null : decisionsJump
+  // ONE ROUTE PER DESTINATION, AND THE ITEM ALREADY NAMED (wave 159 round QZ pass 9f, lane WH — the review, team lead: three
+  // routes to one item — the masthead's "Decisions for you 1", the hero's "Decide on the Approvals page" and the rail's "Open the
+  // Approvals page"). When the hero's door is the Approvals page (nextActionVerdictFor's `door` — this seat decides the top item
+  // there), the rail holds no card this seat decides here (queueWaiting 0), and the hero's item is ALL this seat decides on that
+  // page (approvalsPageYours ≤ the item's own drafts, verdict.mine), the pill would only point at the item the hero points at; it
+  // is not drawn. Anything more waiting — a card here, a second item there, or a count not known — keeps it. The rail's own link
+  // stays — it is the rail's list (lane WC kept it as the one link in "Decisions for you").
+  const heroLeadsToApprovalsPage = darkHero && !!verdict?.door && darkDoorHref === verdict.door.href && verdict.mayDecide
+  const heroIsAllThatWaits = heroLeadsToApprovalsPage && (queueWaiting ?? 0) === 0 && approvalsPageYours !== null && approvalsPageYours <= (verdict?.mine ?? 0)
+  const masthead = heroLeadsToRail || heroIsAllThatWaits ? null : decisionsJump
 
   return (
     <section aria-labelledby="command-center-heading" className="space-y-6 sm:space-y-8" data-role-shape={shape}>
@@ -693,6 +734,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             <span className="truncate text-muted-foreground" title={scopeLabel}>{scopeLabel}</span>
           </p>
           <p className="max-w-sm text-caption text-muted-foreground" data-scope-caption={scopeNote ? "basis" : "lens"}>{scopeNote ?? role.lens}</p>
+          {/* The filter narrows the scope named just above it (lane WH — survivor of the board's data-board-filter row). */}
+          {scopeFilter ? <div className="w-full max-w-sm sm:w-auto" data-masthead-filter="">{scopeFilter}</div> : null}
           {masthead}
         </div>
       </header>
@@ -707,8 +750,13 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           measured 450–650px of blank right column under a rail that ended a third of the way down (a sticky rail kept it in
           view, but the column under it stayed empty). One column on a phone, in reading order: the hero, the setup checklist,
           your decisions, then the numbers. Every card is its own formatting context (flow-root, a container, or overflow
-          hidden) so it narrows beside the rail rather than running under it. */}
-      <div className={rail ? "flex flex-col gap-6 xl:flow-root xl:space-y-6" : "flex flex-col gap-6"} data-work-column="">
+          hidden) so it narrows beside the rail rather than running under it.
+          THE RAIL ENDS WHERE ITS CARDS END (wave 159 round QZ pass 9f, lane WH — the review, team lead at 1440: "Who may decide"
+          stayed narrow under an empty right column). `space-y-6` gives every child but the last a 24px bottom margin, the floated
+          rail included, and a float's margin is part of the area the next card must narrow beside: a card that began within 24px
+          below the rail's last card narrowed for its whole height. The rail keeps no bottom margin; the cards' own spacing is
+          unchanged. */}
+      <div className={rail ? "flex flex-col gap-6 xl:flow-root xl:space-y-6 xl:[&>[data-decision-rail]]:mb-0" : "flex flex-col gap-6"} data-work-column="">
           {/* NOTHING RANKED IS THIS SEAT'S TO DECIDE (wave 159 round QZ pass 6, lane TA — the review, team lead: the page's largest
               block was an item the lead cannot act on, "Waiting on someone else", and "Your agents" / "Plan a coaching session" sat
               several screens down). The hero leads with what IS theirs — the agent who most needs a hand, from the same suggestion
@@ -983,38 +1031,54 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           )}
 
           {/* Areas that were not checked — never shown as clear. */}
-          {!scopeUnchecked && (unread.length > 0 || withheld.length > 0) && (
+          {!scopeUnchecked && (unread.length > 0 || withheld.length > 0) && (() => {
+            // WHAT "YOUR AGENTS" COVERS (wave 159 round QZ pass 9b, lane WF — the review, office broker: "Agent capacity problems"
+            // listed as not shown while "Your agents" showed this office's agents). Both are true and they are different reads:
+            // capacity is each agent's workload against the tier ceiling, read for every agent in the brokerage at once
+            // (lib/kernel/exceptions-first.ts capacityItems over the twin's capacity.perAgent — no office or team column, so a
+            // narrower view withholds it); "Your agents" is the adoption pulse of this seat's own agents (page.tsx agentPulse →
+            // loadAdoptionPulse over listScope.agentIds) — who may need a hand, not how loaded they are.
+            const capacity = agentsUnit && withheld.some((c) => c.key === "agent_capacity") ? (
+              <>{EXCEPTION_CATEGORIES.agent_capacity.label} measures each agent&apos;s workload across the whole brokerage at once. &ldquo;Your agents&rdquo; lists who {agentsUnit === "team" ? "on your team" : "in your office"} may need a hand this week, not how much work each one carries.</>
+            ) : null
+            const unit = shape === "team" ? "one team" : "one office"
+            return (
             <ul className="space-y-1 text-sm xl:flow-root" aria-label="Areas not checked">
               {unread.map((c) => (
                 <li key={c.key} className="text-destructive"><span className="font-medium">{c.label}</span> could not be read right now, so it is not counted as clear.</li>
               ))}
               {/* Wave 159 round QZ (lane QU0 — the round-Z review's "unused blank areas"): eight identical sentences down the
-                  page became a wall. Up to three still read one per line; more read as ONE sentence that names every area.
-                  Pass 9, lane WC (the review, team lead: three "… is not shown in this view" lines, one under the other): two or
-                  more read as the ONE sentence; a single area keeps its own. Every area is still named. */}
+                  page became a wall. Pass 9, lane WC (the review, team lead: three "… is not shown in this view" lines, one under
+                  the other): two or more read as the ONE sentence; a single area keeps its own. Every area is still named.
+                  FOLDED UNDER ITS ONE LINE (wave 159 round QZ pass 9f, lane WH — the review, office broker: "the '6 areas are not
+                  shown' list plus the capacity explanation is a dense internal-scope paragraph"). The count and why stay in view as
+                  the summary; the names and what "Your agents" covers are one press away — folded, never dropped. */}
               {withheld.length > 1 ? (
-                <li className="text-muted-foreground">
-                  {withheld.length} areas are not shown in this view — each covers the whole brokerage, not {shape === "team" ? "one team" : "one office"}:{" "}
-                  {withheld.map((c, i) => (
-                    <span key={c.key}><span className="font-medium text-foreground">{c.label}</span>{i < withheld.length - 1 ? ", " : "."}</span>
+                <li className="text-muted-foreground" data-areas-withheld={withheld.length}>
+                  <details className="group" data-areas-fold="">
+                    <summary className={`inline-flex min-h-touch cursor-pointer list-none items-center gap-2 rounded-md [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
+                      <span>{withheld.length} areas are not shown in this view — each covers the whole brokerage, not {unit}</span>
+                      <span aria-hidden="true" className="shrink-0 text-xs transition-transform group-open:rotate-180">▾</span>
+                    </summary>
+                    <p className="mt-1">
+                      {withheld.map((c, i) => (
+                        <span key={c.key}><span className="font-medium text-foreground">{c.label}</span>{i < withheld.length - 1 ? ", " : "."}</span>
+                      ))}
+                    </p>
+                    {capacity ? <p className="mt-1" data-capacity-vs-agents={agentsUnit ?? undefined}>{capacity}</p> : null}
+                  </details>
+                </li>
+              ) : (
+                <>
+                  {withheld.map((c) => (
+                    <li key={c.key} className="text-muted-foreground"><span className="font-medium text-foreground">{c.label}</span> is not shown in this view — it covers the whole brokerage, not {unit}.</li>
                   ))}
-                </li>
-              ) : withheld.map((c) => (
-                <li key={c.key} className="text-muted-foreground"><span className="font-medium text-foreground">{c.label}</span> is not shown in this view — it covers the whole brokerage, not {shape === "team" ? "one team" : "one office"}.</li>
-              ))}
-              {/* WHAT "YOUR AGENTS" COVERS (wave 159 round QZ pass 9b, lane WF — the review, office broker: "Agent capacity
-                  problems" listed as not shown while "Your agents" showed this office's agents). Both are true and they are
-                  different reads: capacity is each agent's workload against the tier ceiling, read for every agent in the brokerage
-                  at once (lib/kernel/exceptions-first.ts capacityItems over the twin's capacity.perAgent — no office or team column,
-                  so a narrower view withholds it); "Your agents" is the adoption pulse of this seat's own agents (page.tsx
-                  agentPulse → loadAdoptionPulse over listScope.agentIds) — who may need a hand, not how loaded they are. */}
-              {agentsUnit && withheld.some((c) => c.key === "agent_capacity") ? (
-                <li className="text-muted-foreground" data-capacity-vs-agents={agentsUnit}>
-                  {EXCEPTION_CATEGORIES.agent_capacity.label} measures each agent&apos;s workload across the whole brokerage at once. &ldquo;Your agents&rdquo; lists who {agentsUnit === "team" ? "on your team" : "in your office"} may need a hand this week, not how much work each one carries.
-                </li>
-              ) : null}
+                  {capacity ? <li className="text-muted-foreground" data-capacity-vs-agents={agentsUnit ?? undefined}>{capacity}</li> : null}
+                </>
+              )}
             </ul>
-          )}
+            )
+          })()}
 
           {/* Evidence — what the AI team and your people handled, and what was checked. */}
           {view && !scopeUnchecked && (
@@ -1024,9 +1088,11 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 each area checked — titled for that, and it says which tile it breaks down. The count is the tile's (the same
                 handledAutomaticallyFor); nothing inside was dropped. */}
             <details className="rounded-panel border border-border bg-card p-5 shadow-panel" data-handled-breakdown={handledLine ?? "unavailable"}>
+              {/* The subtitle on its own line below sm (lane WH — the review at 390: the heading and "by area" wrapped into a
+                  broken two-part heading); beside the heading from sm up. */}
               <summary className={`cursor-pointer rounded-md font-display text-title font-normal text-vip-ink ${FOCUS_RING}`}>
                 What ran, and what was checked
-                <span className="ml-2 font-sans text-sm text-muted-foreground">{handledLine ? "by area" : "by area — the total could not be counted"}</span>
+                <span className="block font-sans text-sm text-muted-foreground sm:ml-2 sm:inline" data-summary-subtitle="">{handledLine ? "by area" : "by area — the total could not be counted"}</span>
               </summary>
               {view.handledAutomatically.buckets.length > 0 && (
                 <ol className="mt-3 space-y-2 text-sm">
@@ -1062,6 +1128,9 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           {besideRail(after).map((card, i) => (
             <div key={i} className="min-w-0 xl:flow-root" data-beside-rail="">{card}</div>
           ))}
+
+          {/* Flows around the rail (lane WH): no formatting context here, so its lines take the full width once the rail ends. */}
+          {trailing ? <div className="min-w-0" data-reflows-beside-rail="">{trailing}</div> : null}
       </div>
     </section>
   )
@@ -1112,7 +1181,7 @@ function plainPickWhy(reason: string): string {
 /** PURE presentational — the open escalations the viewer may act on: what, who it waits on, why, and since when. */
 function OpenEscalations({ escalations }: { escalations: NonNullable<AuthorityInspectorView["escalations"]> }) {
   return (
-    <div id="open-escalations" className="mt-6 border-t border-border pt-5">
+    <div id="open-escalations" className="mt-6 flow-root border-t border-border pt-5">
       <h3 className="text-base font-semibold text-foreground">Open escalations</h3>
       <p className="mt-1 text-sm text-muted-foreground">Decisions nobody available could take, which you may decide. Each stays open until someone decides it or it is handed to a person who is back.</p>
       {escalations.refusal ? <p role="status" className="mt-3 text-sm text-destructive">{escalations.refusal}</p>
@@ -1159,8 +1228,20 @@ function youLine(g: { you: { may: boolean; why: string; within?: string | null }
  *  which the person beat the runner-up. What lane FR-A's sentence carried — that the viewer decides it for their own part of the
  *  brokerage and whom to ask about the rest — is said by "You" (youLine: "You may decide this for clients in your office … Ask Dana
  *  Whitfield (owner) about the rest of the brokerage"), so nothing it told the broker is lost. */
-function goesToLine(g: { decidedBy: string | null }): string {
-  return g.decidedBy ?? ""
+/*  FOR THIS VIEWER (wave 159 round QZ pass 9f, lane WH — the review: the owner Dana Whitfield read "You may decide this" over "It
+ *  would go to Dana Whitfield (owner)", her own name in the third person; the office broker and the team lead read "You may decide
+ *  this for …" over the owner's name with nothing saying why). The person is still the selection's own pick, for the question the
+ *  inspector asks — the whole brokerage (lib/kernel/approval-authority.ts inspectDecisionAuthority → selectDecisionActor on
+ *  `{ kind: "scope" }`, `decidedBy` / `decidedIsYou`). Addressed to the viewer: "You" when the pick IS the viewer; when the pick is
+ *  someone else, ONE clause says why it is not the viewer — they may decide it too (`you.may`), or the question is wider than the
+ *  part that is theirs (`you.within`, the judge's own answer for their offices and teams). The ranking's reason stays under "Why". */
+function goesToLine(g: { decidedBy: string | null; decidedIsYou?: boolean; you: { may: boolean; within?: string | null } }): string {
+  if (!g.decidedBy) return ""
+  if (g.decidedIsYou) return "You"
+  const who = g.decidedBy.charAt(0).toUpperCase() + g.decidedBy.slice(1)
+  if (g.you.may) return `${who} — the one the selection picks; you may decide it too`
+  if (g.you.within) return `${who} — this question covers the whole brokerage, not only ${g.you.within}`
+  return who
 }
 
 /** The people list is the viewer's LENS as the server resolved it (inspectDecisionAuthority → inspectorLens): everyone for a
@@ -1188,7 +1269,7 @@ function InspectorPeople({ people, lens }: { people: import("@/lib/kernel/approv
   const rest = people.slice(shown.length)
   return (
     <>{note}
-    <ul className="mt-2 divide-y divide-border rounded-2xl border border-border">
+    <ul className="mt-2 flow-root divide-y divide-border rounded-2xl border border-border">
       {shown.map((p, i) => row(p, i))}
     </ul>
     {rest.length > 0 ? (
@@ -1196,7 +1277,7 @@ function InspectorPeople({ people, lens }: { people: import("@/lib/kernel/approv
         <summary className={`inline-flex min-h-touch cursor-pointer items-center rounded-md text-sm font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>
           Show {rest.length} more {rest.length === 1 ? "person" : "people"}
         </summary>
-        <ul className="mt-2 divide-y divide-border rounded-2xl border border-border">
+        <ul className="mt-2 flow-root divide-y divide-border rounded-2xl border border-border">
           {rest.map((p, i) => row(p, shown.length + i))}
         </ul>
       </details>
@@ -1225,18 +1306,24 @@ function grantDay(iso: string): string {
   return Number.isNaN(d.getTime()) ? "a date not on record" : d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
 }
 
-/** PURE presentational — the inspector the Command Center renders below the rail. Every word comes from the server's answer. */
-export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView }) {
+/** PURE presentational — the inspector the Command Center renders below the rail. Every word comes from the server's answer.
+ *  `reflow` (wave 159 round QZ pass 9f, lane WH — the review, owner at 1280 / 1440: a tall blank column beside "Who may decide"
+ *  once the rail had ended): from 1280px, where the rail floats, the section drops its card box and flows around the rail line by
+ *  line (the panel's `trailing` slot gives it no formatting context): its words and chips take the full width the moment the rail
+ *  ends, and each boxed part — a row of the answer, the people list, the open escalations — is its own formatting context, so no
+ *  border runs under the rail. Below 1280px, and without `reflow`, it is the card it was. */
+export function AuthorityInspectorPanel({ view, reflow = false }: { view: AuthorityInspectorView; reflow?: boolean }) {
   const g = view.general
+  const chip = (current: boolean) => `${current ? "inline-flex min-h-touch items-center rounded-full bg-vip-ink px-3 py-1.5 text-sm font-medium text-white lg:min-h-9" : "inline-flex min-h-touch items-center rounded-full border border-border px-3 py-1.5 text-sm text-foreground hover:bg-vip-sand lg:min-h-9"}${reflow ? " xl:mb-2 xl:mr-2" : ""}`
   return (
-    <section id="authority-inspector" aria-labelledby="authority-inspector-heading" className="rounded-3xl border border-border bg-card p-5 shadow-panel">
+    <section id="authority-inspector" aria-labelledby="authority-inspector-heading" className={reflow ? "rounded-3xl border border-border bg-card p-5 shadow-panel xl:rounded-none xl:border-0 xl:bg-transparent xl:p-0 xl:shadow-none" : "rounded-3xl border border-border bg-card p-5 shadow-panel"} data-inspector-reflow={reflow ? "" : undefined}>
       <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-brand-cyan"><span aria-hidden="true" className="h-px w-6 bg-vip-champagne" />Read only</p>
       <h2 id="authority-inspector-heading" className="mt-1 font-display text-feature font-normal text-vip-ink">Who may decide</h2>
       <p className="mt-1 text-sm text-muted-foreground">Choose a kind of decision to see whether it is yours and who it would go to.</p>
-      <nav aria-label="Kinds of decision" className="mt-3 flex flex-wrap gap-2">
+      <nav aria-label="Kinds of decision" className={reflow ? "mt-3 flex flex-wrap gap-2 xl:block" : "mt-3 flex flex-wrap gap-2"}>
         {view.domains.map((d) => (
           <a key={d.key} href={`?authority=${d.key}#authority-inspector`} aria-current={d.key === view.chosen ? "page" : undefined}
-            className={d.key === view.chosen ? "inline-flex min-h-touch items-center rounded-full bg-vip-ink px-3 py-1.5 text-sm font-medium text-white lg:min-h-9" : "inline-flex min-h-touch items-center rounded-full border border-border px-3 py-1.5 text-sm text-foreground hover:bg-vip-sand lg:min-h-9"}>{d.label}</a>
+            className={chip(d.key === view.chosen)}>{d.label}</a>
         ))}
       </nav>
       {view.refusal ? <p role="status" className="mt-4 text-sm text-destructive">{view.refusal}</p> : null}
@@ -1246,9 +1333,9 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
               was a wall of policy prose). Shown: whether it is yours, who it would go to, and where it is decided — the three
               things a person came here for (the hero's "See who decides" lands here). Folded, never dropped: the rule itself, the
               selection's reason, the AI ISA's part and its standing grants, and every person with their own reason. */}
-          <dl className="grid gap-3 text-sm" data-inspector-answer="">
+          <dl className={reflow ? "grid gap-3 text-sm xl:block xl:space-y-3" : "grid gap-3 text-sm"} data-inspector-answer="">
             <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">You</dt><dd className="text-foreground" data-you={g.you.may ? "yes" : g.you.within ? "within" : "no"}>{youLine(g)}</dd></div>
-            <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">It would go to</dt><dd className="text-foreground" data-goes-to={g.you.within && g.decidedBy ? "within" : undefined}>{g.decidedBy ? goesToLine(g) : "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
+            <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">It would go to</dt><dd className="text-foreground" data-goes-to={!g.decidedBy ? undefined : g.decidedIsYou ? "you" : g.you.may ? "also-you" : g.you.within ? "within" : undefined}>{g.decidedBy ? goesToLine(g) : "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
             <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">Where it is decided</dt><dd className="text-foreground" data-where-decided="">{whereDecidedLine(g.door, view.approvalsPageKinds)}</dd></div>
           </dl>
           <details open={view.open ?? false} className="group" data-inspector-rule="">
@@ -1259,7 +1346,7 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
             <div className="mt-3 space-y-4">
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             <div><dt className="text-xs text-muted-foreground">Who decides</dt><dd className="text-foreground">{g.who}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">Why</dt><dd className="text-foreground">{(() => { const r = plainPickWhy(g.reason); return `${r.charAt(0).toUpperCase() + r.slice(1)}.` })()}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Why</dt><dd className="text-foreground">{(() => { const p = plainPickWhy(g.reason); const r = g.decidedIsYou && g.decidedBy && p.startsWith(`${g.decidedBy} — `) ? `you${p.slice(g.decidedBy.length)}` : p; return `${r.charAt(0).toUpperCase() + r.slice(1)}.` })()}</dd></div>
             <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">The AI ISA and other machines</dt><dd className="text-foreground">{g.machine}</dd></div>
           </dl>
           {g.machineGrants.length ? (

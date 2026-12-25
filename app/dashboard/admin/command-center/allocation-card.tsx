@@ -22,9 +22,9 @@ export function AllocationCard({ board }: { board: AllocationBoard }) {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="flex items-center justify-between text-base">
+        <CardTitle className="flex flex-wrap items-center justify-between gap-x-3 text-base">
           <span className="flex items-center gap-2"><Scale className="h-4 w-4" /> Resource allocation — recommendation mode</span>
-          <Link href="/dashboard/admin/manager-trust" className="text-xs font-normal text-blue-600 hover:underline">Decide on Manager Trust →</Link>
+          <Link href="/dashboard/admin/manager-trust" className="inline-flex min-h-touch items-center text-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">Decide on Manager Trust →</Link>
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">

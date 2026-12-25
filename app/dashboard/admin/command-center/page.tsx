@@ -13,6 +13,7 @@ import { TrustMeter } from "./trust-meter"
 import { EarnedAutonomyPanel } from "./earned-autonomy-panel"
 import { AutonomyAccuracyCard } from "./autonomy-accuracy-card"
 import { QuarterlyReviewCard, YourAgentsCard, teamDoorLabel } from "./quarterly-review-card"
+import { ScopeSwitcher } from "./scope-switcher"
 import { ActingAsLog } from "./acting-as-log"
 import { CoverageCard } from "./coverage-card"
 import { AiTeammatesPanel } from "./ai-teammates-panel"
@@ -664,8 +665,12 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           wide screen (lane SC1): the viewer's agents, the quarter, what the AI team has earned and the policy decisions — facts, not
           tools. */}
       <div className="mx-4 mt-4 sm:mx-6">
-        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={railSlot} verdict={verdict} agentsUnit={agentPulse ? agentPulse.unit : null} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} notYours={notYours} elsewhere={decidedElsewhere}
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={railSlot} verdict={verdict} agentsUnit={agentPulse ? agentPulse.unit : null} queueWaiting={rail.actions.length} approvalsPageYours={rail.authority.approvalsPage?.yours ?? 0} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} notYours={notYours} elsewhere={decidedElsewhere}
           scopeNote={scopeNote}
+          // THE FILTER WITH THE SCOPE IT NARROWS (wave 159 round QZ pass 9f, lane WH — the review, owner at every width: "Viewing"
+          // floated alone between "More tools" and "Your AI managers"). The same ScopeSwitcher, the same options and current view,
+          // drawn under the masthead's scope pill; only a seat that may switch has one (canSwitch — a refused scope holds it).
+          scopeFilter={scopeLabel && canSwitch ? <ScopeSwitcher label={scopeLabel} canSwitch={canSwitch} options={scopeOptions} current={currentView} /> : null}
           decisionsJump={isSuperadmin ? null : <DecisionsJump canDecide={rail.authority.mode === "decide" && rail.authority.canDecide} approvalsPage={rail.authority.approvalsPage?.yours ?? 0} />}
           after={<>
             {agentsBesideRail ? null : agentsCard}
@@ -675,12 +680,14 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
             {/* TOMBSTONE — AutonomyAccuracyCard and EarnedAutonomyPanel were two cards of their own here (lane WF): they are PARTS
                 of the one "Manager trust" card now (TrustMeter's children, below the panel) — the same components and data. */}
             {policyDecisions?.ok && policyDecisions.groups && <PolicyDecisionsPanel groups={policyDecisions.groups} whole={listScope?.kind === "tenant"} />}
-            {/* WHO MAY DECIDE reads beside the decisions it explains (wave 159 round QZ pass 9, lane WC — the review, owner at
-                1440: the left column ended ~500 px above the floated rail, and this card started under the rail). It is one of
-                the cards beside the rail now: it narrows beside it and runs the full width once the rail has ended; the hero's
-                "See who decides" still lands on it (#authority-inspector). */}
-            {inspector ? <AuthorityInspectorPanel view={inspector} /> : null}
+            {/* TOMBSTONE — "Who may decide" was the last card of `after` (lane WC); it moved to the panel's `trailing` slot below
+                (lane WH), the same component and view, in the same place in reading order. */}
           </>}
+          // WHO MAY DECIDE reads beside the decisions it explains (wave 159 round QZ pass 9, lane WC), and FLOWS AROUND the rail
+          // (pass 9f, lane WH — the review, owner at 1280 / 1440: as a card beside the rail it stayed narrow for its whole height,
+          // a tall blank column under the rail's end). `trailing` gives it no formatting context and `reflow` drops its box from
+          // 1280px, so its lines take the full width once the rail ends; the hero's "See who decides" still lands on it.
+          trailing={inspector ? <AuthorityInspectorPanel view={inspector} reflow /> : null}
         />
       </div>
       {tenantHalt?.halted && (
@@ -689,7 +696,9 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
         </div>
       )}
       {/* TOMBSTONE — "Who may decide" (AuthorityInspectorPanel) had its own gutter wrapper here; it moved into the panel's
-          `after` cards above (lane WC, pass 9), on the panel's own gutter. Survivor: page.tsx:667, the same component and view. */}
+          `after` cards above (lane WC, pass 9), on the panel's own gutter, and then (lane WH, pass 9f) into its `trailing` slot.
+          Survivor: the ExceptionsFirstPanel `trailing={inspector ? <AuthorityInspectorPanel view={inspector} reflow /> : null}`
+          above — the same component and view. */}
       {/* Inside the page's gutter like every other card (wave 159 round QZ, lane QU0: it ran edge to edge, out of line) — the
           panel's own gutter, 16 px on a phone and 24 px from sm (pass 7, lane UH: it sat on 24 px under the panel's 16 px). */}
       {/* ONE CARD FOR MANAGER TRUST (wave 159 round QZ pass 9b, lane WF — the review: "Autonomy is earned", "Earned autonomy:" and
@@ -775,10 +784,6 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       <CommandCenterClient
         data={{ ...data, pendingActions: rail.actions }}
         scope={isSuperadmin ? "platform" : "brokerage"}
-        scopeLabel={scopeLabel}
-        canSwitch={canSwitch}
-        scopeOptions={scopeOptions}
-        currentView={currentView}
         handled={handledAutomaticallyFor(data.exceptionsFirst)}
         decide={isSuperadmin ? null : { canDecide: rail.authority.mode === "decide" && rail.authority.canDecide, approvalsPage: rail.authority.approvalsPage?.yours ?? 0 }}
       />

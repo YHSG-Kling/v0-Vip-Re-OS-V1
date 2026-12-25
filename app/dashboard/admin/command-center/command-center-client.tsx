@@ -1,7 +1,6 @@
 "use client"
 
 import { createContext, useContext, useMemo, useRef, useState, useTransition, type Dispatch, type ReactNode, type SetStateAction } from "react"
-import { ScopeSwitcher } from "./scope-switcher"
 import type { DecisionRailAuthority, ApprovalsPageItem } from "./exceptions-first-panel"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -119,7 +118,7 @@ function managersOnDuty(input: { breakdown: ReadonlyArray<{ key: string; label: 
 }
 
 export function CommandCenterClient({
-  data, scope, scopeLabel, canSwitch = false, scopeOptions = [], currentView = "all", handled = null, decide = null,
+  data, scope, handled = null, decide = null,
 }: {
   /** The rail's own authority facts (page.tsx, from decisionRailFor): whether this seat decides the cards, and how many items the
    *  Approvals page admits it for — so the subtitle states the rail's count (waitingOnYouCount), never one of its own. Absent:
@@ -127,10 +126,8 @@ export function CommandCenterClient({
   decide?: { canDecide: boolean; approvalsPage: number } | null
   data: CommandCenterData
   scope: "platform" | "brokerage"
-  scopeLabel?: string
-  canSwitch?: boolean
-  scopeOptions?: import("./scope-switcher").ScopeOption[]
-  currentView?: string
+  // TOMBSTONE — scopeLabel / canSwitch / scopeOptions / currentView were the board's filter row's props (wave 159 round QZ pass
+  // 9f, lane WH). The filter moved to the masthead: page.tsx hands the same ScopeSwitcher to ExceptionsFirstPanel `scopeFilter`.
   /** What ran without a person, and over which window — exceptions-first-panel.tsx handledAutomaticallyFor, computed on the
    *  server from the SAME ledger count the page's headline reads. The standup and the "What the managers did" feed print this,
    *  never a count of their own (lane FA). Null: the count is unavailable, and they say so. */
@@ -173,14 +170,11 @@ export function CommandCenterClient({
     // 360 / 390, and centered in max-w-6xl under a full-width panel at 1440). The same gutter as every card above it
     // (page.tsx: mx-4 sm:mx-6), the full width of the page.
     <div className="mx-4 mb-6 mt-6 space-y-6 sm:mx-6" data-board="">
-      {/* The filter, when this seat has one — it narrows the whole page, so it stays in view, outside the managers' fold below; a
-          seat with one view reads its scope in the masthead's pill (the static chip here restated it a third time — lane WC;
-          survivor: exceptions-first-panel.tsx, the pill's scopeLabel). */}
-      {scopeLabel && canSwitch && (
-        <div className="flex justify-end" data-board-filter="">
-          <ScopeSwitcher label={scopeLabel} canSwitch={canSwitch} options={scopeOptions} current={currentView} />
-        </div>
-      )}
+      {/* TOMBSTONE — the filter row (data-board-filter: "Viewing" + the scope select) that sat here was MOVED in wave 159 round QZ
+          pass 9f, lane WH (the review, owner at every width: it floated alone between "More tools" and "Your AI managers", so what
+          it narrowed was unclear). Survivor: the masthead's scope block — page.tsx `scopeFilter` → exceptions-first-panel.tsx
+          (data-masthead-filter, under the scope pill and its reason) — the same ScopeSwitcher, options and current view. A seat with
+          one view still reads its scope in the pill (the static chip here restated it — lane WC). */}
 
       {/* TOMBSTONE — the five summary tiles (Managers on duty · Running now · Errored · Pending approvals / Waiting on someone
           else · SLA breached) were DELETED in wave 159 round QZ pass 7, lane UH. The review, owner: the two overdue approvals were
@@ -271,7 +265,7 @@ export function CommandCenterClient({
           dial batch — stays above it, in view. "Go to Decisions for you" left the subtitle: the hero's door is the one route to
           the rail (exceptions-first-panel.tsx heroLeadsToRail), and the masthead control is drawn when the hero is not.
           TOMBSTONE — the section's own <header> ("Managers and approvals" h2 + the ScopeSwitcher) is gone: the heading is this
-          summary's ("Your AI managers"), the filter sits above the board (data-board-filter). */}
+          summary's ("Your AI managers"), the filter sits in the masthead (data-masthead-filter, lane WH). */}
       <section aria-labelledby="managers-heading" data-managers="">
       <details className="group rounded-panel border border-border bg-card shadow-panel" open={!data.exceptionsFirst} data-managers-fold="">
         <summary className="flex min-h-touch cursor-pointer list-none flex-wrap items-baseline gap-x-3 gap-y-1 rounded-panel px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-5 [&::-webkit-details-marker]:hidden">
@@ -383,7 +377,8 @@ export function CommandCenterClient({
         <details className="rounded-panel border border-border bg-card p-4 shadow-panel sm:p-5" open={!data.exceptionsFirst} data-standup="">
           <summary className="cursor-pointer rounded-md font-display text-title font-normal text-vip-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             Manager standup
-            <span className="ml-2 font-sans text-sm text-muted-foreground">what each manager&apos;s area shows today</span>
+            {/* On its own line below sm (lane WH — the review at 390: broken two-part disclosure headings). */}
+            <span className="block font-sans text-sm text-muted-foreground sm:ml-2 sm:inline" data-summary-subtitle="">what each manager&apos;s area shows today</span>
           </summary>
           <div className="mt-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -459,7 +454,8 @@ export function CommandCenterClient({
       <details id="more-insight" className="rounded-panel border border-border bg-card p-4 shadow-panel sm:p-5">
         <summary className="cursor-pointer rounded-md font-display text-title font-normal text-vip-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           More insight
-          <span className="ml-2 font-sans text-sm text-muted-foreground">earnings, people, skills, the weekly P&amp;L and the managers&apos; sessions</span>
+          {/* On its own line below sm (lane WH — the review at 390: a broken two-part heading); beside the title from sm up. */}
+          <span className="block font-sans text-sm text-muted-foreground sm:ml-2 sm:inline" data-summary-subtitle="">earnings, people, skills, the weekly P&amp;L and the managers&apos; sessions</span>
         </summary>
         <div className="mt-5 space-y-6">
       {/* Unified governed-deliverables rail — every loop's gate proposals in one glance.
@@ -1192,6 +1188,33 @@ function newsletterUnseenReason(input: Record<string, unknown>): string | null {
   return null
 }
 
+/** PURE — THE EXCERPT A READER WOULD STOP AT (wave 159 round QZ pass 9f, lane WH — the review, owner at 768: the preview was cut
+ *  mid-word, "pre-approv…", by a six-line CSS clamp that knows nothing of words). Whole paragraphs from the top while they fit the
+ *  card's budget (the same budget that made the body "long": 360 characters, six lines); when even the first paragraph does not
+ *  fit, its whole sentences, else its whole words with an ellipsis. Never a part of a word. `cut` says whether anything was left
+ *  out — the "Read the whole newsletter" toggle shows the rest. */
+function newsletterExcerpt(text: string, budget = 360, maxLines = 6): { text: string; cut: boolean } {
+  const fits = (t: string) => t.length <= budget && t.split("\n").length <= maxLines
+  if (fits(text)) return { text, cut: false }
+  const paragraphs = text.split(/\n{2,}/)
+  let out = ""
+  for (const p of paragraphs) {
+    const next = out ? `${out}\n\n${p}` : p
+    if (!fits(next)) break
+    out = next
+  }
+  if (out) return { text: out, cut: true }
+  const first = (paragraphs[0] ?? "").split("\n").slice(0, maxLines).join("\n")
+  const head = first.slice(0, budget)
+  // A sentence ends at ".", "!" or "?" followed by a space or the end of the paragraph — read one character past the cut, so the
+  // point inside "3.5" is never taken for a full stop.
+  const sentences = /^[\s\S]*[.!?](?=\s)/.exec(`${first.slice(0, budget + 1)}${first.length <= budget ? " " : ""}`)?.[0] ?? ""
+  if (sentences.length >= budget / 3) return { text: sentences, cut: true }
+  const atBoundary = head.length >= first.length || /\s/.test(first.charAt(head.length))
+  const words = (atBoundary ? head : head.replace(/\s+\S*$/, "")).trimEnd()
+  return { text: `${words || head.trimEnd()}…`, cut: true }
+}
+
 /** Newsletter preview: the subject and the BODY the operator is releasing to subscribers — an excerpt first, the whole issue one
  *  press away (wave 159 round QZ pass 8, lane VE — the review: the card asked the approver to review the body and showed only
  *  the subject, beside a live Approve button). A card whose body is missing or cut says so, and its Approve is held
@@ -1201,7 +1224,8 @@ function NewsletterPreview({ input, bodyId }: { input: Record<string, unknown>; 
   const body = newsletterBodyOf(input)
   const sendDate = input.send_date as string | null
   const ai = !!input.is_ai_generated
-  const long = body.text.length > 360 || body.text.split("\n").length > 6
+  const excerpt = newsletterExcerpt(body.text)
+  const long = excerpt.cut
   const [whole, setWhole] = useState(false)
   return (
     <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1" data-newsletter-body={body.text ? (body.whole ? "whole" : "cut") : "missing"}>
@@ -1212,7 +1236,7 @@ function NewsletterPreview({ input, bodyId }: { input: Record<string, unknown>; 
       {subject && <div className="text-sm font-medium">Subject: {subject}</div>}
       {body.text ? (
         <>
-          <p id={bodyId} className={`whitespace-pre-wrap text-sm text-foreground ${long && !whole ? "line-clamp-6" : ""}`}>{body.text}</p>
+          <p id={bodyId} className="whitespace-pre-wrap text-sm text-foreground" data-newsletter-excerpt={long && !whole ? "" : undefined}>{long && !whole ? excerpt.text : body.text}</p>
           {long ? (
             <button type="button" onClick={() => setWhole((v) => !v)} aria-expanded={whole} aria-controls={bodyId} className={`inline-flex min-h-touch items-center rounded-md text-xs font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>
               {whole ? "Show less" : "Read the whole newsletter"}
@@ -1456,6 +1480,16 @@ const APPROVALS_PAGE_QUEUES: ReadonlySet<string> = new Set(["newsletter", "blog"
  *  it, how long ago it was proposed — in the decision card's own words (hoursWords, the "Proposed N ago" rule) — and whether it is
  *  overdue. A row with no recorded name says so. The one link is still the Approvals page: that page gives no item an address of
  *  its own, so the name is how it is found there. */
+/** PURE — the compliance pre-flight's verdict on an Approvals-page row, short (the card's words: complianceCheckWords). */
+function approvalsPageCheckWords(c: ApprovalsPageItem["check"]): string {
+  if (!c) return "Compliance check: not run on this item"
+  if (c.status === "blocked") return `Compliance check: blocked — ${pluralize(c.findings, "finding")} to fix before it can go out`
+  if (c.status === "advisory") return `Compliance check: advisory — ${pluralize(c.findings, "finding")} to read before you decide`
+  return "Compliance check: cleared — the Fair Housing wording check found nothing to change"
+}
+function approvalsPageCheckTone(c: ApprovalsPageItem["check"]): string {
+  return !c ? "text-warning" : c.status === "blocked" ? "font-medium text-destructive" : c.status === "advisory" ? "text-warning" : "text-success"
+}
 function ApprovalsPageYours({ elsewhere }: { elsewhere: { yours: number; overdue: number; kinds: string; items?: ReadonlyArray<ApprovalsPageItem> } }) {
   const items = elsewhere.items ?? []
   return (
@@ -1466,6 +1500,11 @@ function ApprovalsPageYours({ elsewhere }: { elsewhere: { yours: number; overdue
             <li key={it.id} className="leading-snug" data-approvals-page-item={it.overdue ? "overdue" : "on-time"}>
               <span className="font-medium text-foreground">{it.subject ? <>{capFirst(it.noun)} &ldquo;{it.subject}&rdquo;</> : `A ${it.noun} with no name recorded`}</span>
               <span className="text-muted-foreground"> · {it.proposed ? `proposed ${hoursWords(it.ageHours)} ago` : "proposal time not recorded"}{it.overdue ? " · overdue" : ""}</span>
+              {/* What the row already holds (lane WH — the review, team lead: title and age only): the subject line subscribers
+                  see, and the compliance pre-flight's verdict — the decision card's own verdict, said short. No verdict is "not
+                  run", never "cleared". The body stays on the Approvals page. */}
+              {it.subjectLine ? <span className="block text-muted-foreground" data-approvals-page-subject-line="">Subject line: {it.subjectLine}</span> : null}
+              {it.check !== undefined ? <span className={`block ${approvalsPageCheckTone(it.check)}`} data-approvals-page-check={it.check ? it.check.status : "not-run"}>{approvalsPageCheckWords(it.check)}</span> : null}
             </li>
           ))}
           {items.length > RAIL_FIRST ? <li className="text-muted-foreground">and {pluralize(items.length - RAIL_FIRST, "more item")} there</li> : null}
@@ -1502,13 +1541,17 @@ function managersSubtitle(input: { platform: boolean; canDecide: boolean; cards:
  *  shell header's Decisions control became an unlabelled icon at 768 and was gone below it). Rendered by the Command Center
  *  itself, at every width, with the same count the rail reads (waitingOnYouCount over the shared queue), and a jump to the rail.
  *  The shell header is not changed here. */
+/*  NOTHING TO JUMP TO, NO CONTROL (wave 159 round QZ pass 9f, lane WH — the review, owner on the empty tenant: "Decisions for you
+ *  0" as a masthead pill above the rail's own "Decisions for you 0"). With nothing waiting on this seat the control is not drawn;
+ *  the rail still says its own count, and the shell's Decisions entry is unchanged. One waiting or more: drawn, with the count. */
 export function DecisionsJump({ canDecide, approvalsPage = 0 }: { canDecide: boolean; approvalsPage?: number }) {
   const queue = useContext(DecisionQueueContext)
   const n = waitingOnYouCount({ canDecide, cards: queue ? queue.actions.length : 0, approvalsPage })
+  if (n === 0) return null
   return (
     <a href="#approval-queue" data-decisions-jump={n} className={`inline-flex min-h-touch items-center gap-2 rounded-full border border-border bg-card px-4 text-sm font-medium text-foreground shadow-panel hover:border-vip-champagne ${RAIL_FOCUS}`}>
       Decisions for you
-      <span className={n > 0 ? "inline-flex min-w-6 justify-center rounded-full bg-vip-ink px-2 py-0.5 text-xs font-semibold tabular-nums text-white" : "inline-flex min-w-6 justify-center rounded-full bg-vip-sand px-2 py-0.5 text-xs font-semibold tabular-nums text-vip-ink"}>{n}</span>
+      <span className="inline-flex min-w-6 justify-center rounded-full bg-vip-ink px-2 py-0.5 text-xs font-semibold tabular-nums text-white">{n}</span>
       <span className="sr-only">{n === 1 ? "decision waits" : "decisions wait"} on you — go to the list</span>
     </a>
   )
@@ -1607,19 +1650,24 @@ function deadlineOf(a: CommandCenterAction, expiredHold: boolean): { text: strin
   return left <= 0 ? { text: capFirst(`${hoursWords(-left)} overdue`), late: true } : { text: `Due in ${hoursWords(left)}`, late: a.slaLevel !== "ok" }
 }
 
+/** When the draft was proposed — the loader's own age (never the model's words), under the field "Proposed" (wave 159 round QZ
+ *  pass 9f, lane WH — the review, owner: "Source freshness" is the program's word). Older than three days it says to recheck. */
 function freshnessOf(a: CommandCenterAction): string {
-  if (!a.proposedAt) return "Proposal time not recorded"
-  return a.ageHours > 72 ? `Proposed ${hoursWords(a.ageHours)} ago; recheck the facts` : `Proposed ${hoursWords(a.ageHours)} ago`
+  if (!a.proposedAt) return "Time not recorded"
+  return a.ageHours > 72 ? `${hoursWords(a.ageHours)} ago; recheck the facts` : `${hoursWords(a.ageHours)} ago`
 }
 
-/** The manager's OWN confidence, only when it stated one — never a number this screen made up. */
+/** The manager's OWN confidence, only when it stated one — never a number this screen made up. PLAIN WORDS FOR NONE (lane WH —
+ *  the review: "Confidence: Not scored"): a card whose manager gave no figure says so in words, and the row stays — an unscored
+ *  card never reads as a confident one (owner item OI-P7-5, still open: whether the row may be left out until there is a score). */
 function confidenceOf(input: Record<string, unknown>): string {
   const raw = input.confidence
   const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN
-  if (!Number.isFinite(n) || n < 0) return "Not scored"
+  if (!Number.isFinite(n) || n < 0) return CONFIDENCE_NONE
   const pct = n <= 1 ? Math.round(n * 100) : Math.round(n)
-  return pct <= 100 ? `${pct}%, the manager's own estimate` : "Not scored"
+  return pct <= 100 ? `${pct}%, the manager's own estimate` : CONFIDENCE_NONE
 }
+const CONFIDENCE_NONE = "No estimate given by the manager"
 
 function nextStepOf(a: CommandCenterAction, expiredHold: boolean): string {
   if (expiredHold) return "It was not sent. Re-drafting puts it back for approval against the conversation as it stands; dismissing closes it."
@@ -1742,7 +1790,10 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{authority.line}</p>
         {/* A deciding seat holding a piece the Approvals page also lists is told it is not the only door, and that no order is set. */}
         {canDecide && actions.some((a) => APPROVALS_PAGE_QUEUES.has(a.queue)) ? <ApprovalOrderLine className="mt-1 text-sm leading-relaxed text-muted-foreground" /> : null}
-        {!platform ? (
+        {/* NO ZERO CHIPS (wave 159 round QZ pass 9f, lane WH — the review, owner on the empty tenant: "Waiting on you: 0 / Overdue:
+            0" under "Decisions for you 0"). With nothing waiting on anyone in this seat's view the chips are not drawn — the
+            figure beside the heading and the empty state below say it once. Any count above zero draws them as before. */}
+        {!platform && (yours > 0 || (review ? waiting > 0 : overdue > 0)) ? (
           <ul aria-label="Decision status" className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
             <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">Waiting on you: {yours}{review && elsewhere && elsewhere.overdue > 0 ? ` · ${elsewhere.overdue} overdue` : ""}</li>
             {/* A REVIEW seat's lateness belongs to the items waiting on someone else (wave 159 round QZ pass 7, lane UH — the review,
@@ -1980,7 +2031,7 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
 
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
         <div><dt className="text-xs text-muted-foreground">Deadline</dt><dd className={deadline.late ? "font-medium text-destructive" : "text-foreground"}>{deadline.text}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Source freshness</dt><dd className="text-foreground">{freshnessOf(action)}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Proposed</dt><dd className="text-foreground">{freshnessOf(action)}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Confidence</dt><dd className="text-foreground">{confidenceOf(action.actionInput)}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.authority ? `${action.authority.ownerName}'s work; ${action.managerLabel} drafted it` : `${action.managerLabel} drafted it; ${canDecide ? "you decide" : "a broker decides"}`}</dd></div>
       </dl>
