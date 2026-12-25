@@ -84,7 +84,13 @@ check("there are at least two halves (one shard is the single job this split rep
   const lost = plan.map((p, i) => (i === plan.length - 1 ? p.steps.slice(0, -1) : p.steps)).flat()
   const twice = [...plan.flatMap((p) => p.steps), steps[steps.length - 1]]
   check("NEGATIVE CONTROL: a plan that loses one step, or runs one twice, is not the chain", plan.length > 0 && !same(lost, steps) && !same(twice, steps))
-  const mid = steps[Math.floor(steps.length / 3)]
+  // CONTROL FIXED (wave 159 round QZ pass 8, lane VE — red at base 64b1f3345, 53 passed / 1 failed): the new boundary was the step a
+  // third of the way down the chain, a POSITION — at 1,224 steps that step IS the second half's own boundary
+  // (test:lead-magnet-creation, index 408), so the "three" shards had two starting at one step and the control refused a plan that
+  // was never three. The new boundary is now halfway into the first half's own range, which is never an existing boundary
+  // whatever the chain's length. The rule is unchanged: a third shard still partitions the chain, every step once, in order.
+  const firstEnds = GUARD_SHARDS.length > 1 ? steps.indexOf(GUARD_SHARDS[1].startsAt ?? "") : steps.length
+  const mid = steps[Math.max(1, Math.floor((firstEnds > 0 ? firstEnds : steps.length) / 2))]
   const three: GuardShard[] = [{ name: "a", startsAt: null }, { name: "b", startsAt: mid }, { name: "c", startsAt: GUARD_SHARDS[GUARD_SHARDS.length - 1].startsAt }]
   const threeOk = throws(() => shardPlan(steps, three)) === null && same(shardPlan(steps, three).flatMap((p) => p.steps), steps)
   check("POSITIVE CONTROL: a third shard — the next lever when a half grows — still partitions the chain", steps.length > 0 && threeOk)

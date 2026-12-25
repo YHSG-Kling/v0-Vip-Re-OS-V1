@@ -1845,12 +1845,26 @@ function rankCandidates(list: DecisionCandidate[]): DecisionCandidate[] {
     a.workload - b.workload || a.userId.localeCompare(b.userId))
 }
 
+/** PURE — the ONE reason the ranking put `top` first: the first of rankCandidates' keys on which it beat the runner-up, never a
+ *  key on which the two were tied (wave 159 round QZ pass 8, lane VE — the review, office broker: "Why: … the eligible person with
+ *  the lightest recent load" when nobody had a recent load and the fixed tie-break order had chosen). */
+function pickWhy(ranked: DecisionCandidate[]): string {
+  const [top, next] = ranked
+  if (!next) return "the only person who may decide it"
+  if (top.assigned !== next.assigned) return "assigned to this work"
+  if ((top.standing ?? "none") !== (next.standing ?? "none")) return top.standing === "primary" ? "the primary holder of this desk" : "ahead of the desk's recorded backup"
+  if (top.available !== next.available) return "available, while the next person who may decide it is away"
+  if (top.competent !== next.competent) return "recorded as skilled in this kind of decision"
+  if (top.workload !== next.workload) return "the eligible person with the lightest recent load"
+  const others = ranked.length - 1
+  return `tied with ${others === 1 ? "the other person" : `the ${others} others`} who may decide it on assignment, skill and recent load, so the fixed tie-break order chose them`
+}
+
 function pickFrom(ranked: DecisionCandidate[]): { decided: DecisionCandidate | null; reason: string; backupUsed: boolean } {
   if (ranked.length === 0) return { decided: null, reason: "nobody in this brokerage may decide it", backupUsed: false }
   const top = ranked[0]
   if (top.available) {
-    const why = top.assigned ? "assigned to this work" : top.competent ? "recorded as skilled in this kind of decision" : ranked.length > 1 ? "the eligible person with the lightest recent load" : "the only person who may decide it"
-    return { decided: top, reason: `${top.name} (${top.seatWords}) — ${why}`, backupUsed: false }
+    return { decided: top, reason: `${top.name} (${top.seatWords}) — ${pickWhy(ranked)}`, backupUsed: false }
   }
   const away = `${top.name} is away${top.awayUntil ? ` until ${dayWords(top.awayUntil)}` : ""}`
   const recorded = top.backups.map((id) => ranked.find((c) => c.userId === id && c.available)).find(Boolean) ?? null

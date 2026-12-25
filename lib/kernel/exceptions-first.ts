@@ -366,10 +366,14 @@ export function humanInterventionItems(decisions: CcDecision[], actions: CcActio
   }
   const breached = actions.filter((a) => a.slaLevel === "breached" && (!a.compliance || a.compliance.status === "clear"))
   if (breached.length > 0) {
+    // In number with what it counts (wave 159 round QZ pass 8, lane VE — the review, owner: "The managers drafted it" over two
+    // approvals): one manager or several, one draft or several, from the same list the title and `managers` read.
+    const drafters = draftingManagers(breached)?.length ?? 0
+    const one = breached.length === 1
     out.push({
       key: "human_intervention:sla_breached", category: "human_intervention", severity: "high",
       title: `${breached.length} approval${breached.length === 1 ? "" : "s"} past the SLA`,
-      why: "The managers drafted it; nothing reaches a client until a human releases it, and the SLA is already breached.",
+      why: `${drafters === 1 ? "The manager" : "The managers"} drafted ${one ? "it" : "them"}; nothing reaches a client until a human releases ${one ? "it" : "them"}, and the SLA is already breached.`,
       count: breached.length, exposureCents: null, oldestAt: oldest(breached.map((a) => a.proposedAt)),
       evidence: { table: "approval queues (agent_client_messages · marketing/asset/ad actions · content)", filter: "status=proposed · slaLevel=breached", count: breached.length, via: "evaluateApprovalSla (loadCommandCenter pendingActions)", ids: breached.map((a) => a.id).slice(0, 10) },
       door: doorOf("human_intervention"),

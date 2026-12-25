@@ -1137,20 +1137,55 @@ function SocialPreview({ input }: { input: Record<string, unknown> }) {
   )
 }
 
-/** Newsletter preview: the subject + body the operator is releasing to subscribers. */
-function NewsletterPreview({ input }: { input: Record<string, unknown> }) {
+/** PURE — the body a newsletter card can show, and whether all of it reached the card (wave 159 round QZ pass 8, lane VE).
+ *  `body_text` is the issue as a person reads it (lib/kernel/approval-sources.ts — newsletterReadingText over the content the
+ *  page already loads); an older payload without it falls back to `content_preview`, which is whole only when it was not cut. */
+function newsletterBodyOf(input: Record<string, unknown>): { text: string; whole: boolean } {
+  const reading = typeof input.body_text === "string" ? input.body_text.trim() : null
+  if (reading !== null) return { text: reading, whole: !!reading && input.body_truncated !== true }
+  const preview = typeof input.content_preview === "string" ? input.content_preview.trim() : ""
+  return { text: preview, whole: !!preview && !preview.endsWith("…") }
+}
+
+/** Why Approve is held on a newsletter card: its body is not on the card, or not all of it. Null when the whole body is shown. */
+function newsletterUnseenReason(input: Record<string, unknown>): string | null {
+  const body = newsletterBodyOf(input)
+  if (!body.text) return "Approve is held: no body is stored for this issue, so there is nothing to read before it emails your subscribers. You can still reject it."
+  if (!body.whole) return "Approve is held: this issue is longer than this card can show in full, and nothing is approved unread. You can still reject it."
+  return null
+}
+
+/** Newsletter preview: the subject and the BODY the operator is releasing to subscribers — an excerpt first, the whole issue one
+ *  press away (wave 159 round QZ pass 8, lane VE — the review: the card asked the approver to review the body and showed only
+ *  the subject, beside a live Approve button). A card whose body is missing or cut says so, and its Approve is held
+ *  (newsletterUnseenReason — DecisionCard). */
+function NewsletterPreview({ input, bodyId }: { input: Record<string, unknown>; bodyId: string }) {
   const subject = (input.subject_line as string | null) ?? ""
-  const body = (input.content_preview as string | null) ?? ""
+  const body = newsletterBodyOf(input)
   const sendDate = input.send_date as string | null
   const ai = !!input.is_ai_generated
+  const long = body.text.length > 360 || body.text.split("\n").length > 6
+  const [whole, setWhole] = useState(false)
   return (
-    <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1">
+    <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1" data-newsletter-body={body.text ? (body.whole ? "whole" : "cut") : "missing"}>
       <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>Review before emailing subscribers</span>
         {ai && <Badge className="bg-emerald-100 text-emerald-800">AI-drafted</Badge>}
       </div>
       {subject && <div className="text-sm font-medium">Subject: {subject}</div>}
-      {body && <p className="text-sm whitespace-pre-wrap max-h-48 overflow-auto">{body}</p>}
+      {body.text ? (
+        <>
+          <p id={bodyId} className={`whitespace-pre-wrap text-sm text-foreground ${long && !whole ? "line-clamp-6" : ""}`}>{body.text}</p>
+          {long ? (
+            <button type="button" onClick={() => setWhole((v) => !v)} aria-expanded={whole} aria-controls={bodyId} className={`inline-flex min-h-touch items-center rounded-md text-xs font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>
+              {whole ? "Show less" : "Read the whole newsletter"}
+            </button>
+          ) : null}
+          {!body.whole ? <p className="text-xs text-muted-foreground">This is not the whole issue — it is longer than this card can show.</p> : null}
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">No body is stored for this issue — only its subject.</p>
+      )}
       {sendDate && <div className="text-[11px] text-muted-foreground">Scheduled to send: {new Date(sendDate).toLocaleString()}</div>}
     </div>
   )
@@ -1369,13 +1404,38 @@ const RAIL_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visibl
 const COMMAND_CENTER_DECIDERS_SENTENCE = "In the Command Center a broker, the brokerage owner or an admin decides these, so their drafts are not sent to your screen."
 /** The Command Center queues whose rows the Approvals page also lists (its nl: / bp: / pc: / acv: ids). */
 const APPROVALS_PAGE_QUEUES: ReadonlySet<string> = new Set(["newsletter", "blog", "podcast", "ad_creative"])
+/** YOURS, ON THE APPROVALS PAGE (wave 159 round QZ pass 8, lane VE — the review, team lead: "Decisions for you" said a broker,
+ *  owner or admin decides and the row said "Follow only", while the next paragraph said the lead may decide the newsletter on the
+ *  Approvals page). The Approvals page's own gate admits this seat (decisionRailFor `approvalsPage`); the Command Center door does
+ *  not, so no card is sent here — the block says so, counts it as this seat's, and links the door it is decided at. */
+function ApprovalsPageYours({ elsewhere }: { elsewhere: { yours: number; overdue: number; kinds: string } }) {
+  const one = elsewhere.yours === 1
+  return (
+    <div className="border-b border-border px-5 py-4" data-approvals-page-yours={elsewhere.yours}>
+      <h3 className="text-sm font-semibold text-foreground">Yours to decide on the Approvals page</h3>
+      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+        {elsewhere.kinds.charAt(0).toUpperCase() + elsewhere.kinds.slice(1)}{elsewhere.overdue > 0 ? ` — ${elsewhere.overdue === elsewhere.yours ? (one ? "past" : "all past") : `${elsewhere.overdue} past`} the response target` : ""}. The Approvals page lets you decide {one ? "it" : "them"}; in the Command Center a broker, the brokerage owner or an admin decides, so {one ? "its draft is" : "their drafts are"} not sent to this screen.
+      </p>
+      <a href="/approvals" className={`mt-3 inline-flex min-h-touch items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground transition-transform duration-200 ease-premium hover:-translate-y-px ${RAIL_FOCUS}`}>
+        Decide on the Approvals page<span aria-hidden="true">→</span>
+      </a>
+    </div>
+  )
+}
+
+// FOLDED, NOT DROPPED (wave 159 round QZ pass 8, lane VE — the review, owner at every width: a nine-line paragraph sat above the
+// first decision card). The sentence is unchanged and still in the page: it opens under "Who else can decide these" — the
+// approver list it states is owner question OI-P7-3, still open, so its words stay exactly as the code enforces them.
 function ApprovalOrderLine({ className }: { className: string }) {
   return (
-    <p className={className} data-approval-order="">
-      No order is set between approvers: a newsletter, blog post, podcast episode or ad can also be decided on the{" "}
-      <a href="/approvals" className={`font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>Approvals page</a>{" "}
-      by those who oversee the agent&apos;s work — the agent, their team lead, an admin over their office or a compliance officer, as that page allows — and the first decision settles it.
-    </p>
+    <details className={className} data-approval-order-disclosure="">
+      <summary className={`inline-flex min-h-touch cursor-pointer items-center rounded-md font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>Who else can decide these</summary>
+      <p className="mt-1" data-approval-order="">
+        No order is set between approvers: a newsletter, blog post, podcast episode or ad can also be decided on the{" "}
+        <a href="/approvals" className={`font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>Approvals page</a>{" "}
+        by those who oversee the agent&apos;s work — the agent, their team lead, an admin over their office or a compliance officer, as that page allows — and the first decision settles it.
+      </p>
+    </details>
   )
 }
 const CONTENT_QUEUE_KEYS = new Set(["marketing", "asset", "ads", "social", "newsletter", "direct_mail", "ad_creative"])
@@ -1555,7 +1615,10 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
   const review = authority.mode === "review"
   const waiting = totals ? totals.waiting : actions.length
   const overdue = totals ? totals.overdue : actions.filter((a) => a.slaLevel === "breached").length
-  const yours = canDecide ? actions.length : 0
+  // What this seat decides on the Approvals page is ITS OWN (decisionRailFor `approvalsPage` — wave 159 round QZ pass 8, lane VE):
+  // counted in "Decisions for you" and "Waiting on you", never in "Waiting on someone else".
+  const elsewhere = platform ? null : (authority.approvalsPage ?? null)
+  const yours = (canDecide ? actions.length : 0) + (elsewhere?.yours ?? 0)
   // The rail opens on the most urgent few (the loader already orders by urgency) so the page stays scannable on a phone; the
   // rest are one press away — never hidden from the count above.
   const [showAll, setShowAll] = useState(false)
@@ -1590,12 +1653,12 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
         {canDecide && actions.some((a) => APPROVALS_PAGE_QUEUES.has(a.queue)) ? <ApprovalOrderLine className="mt-1 text-sm leading-relaxed text-muted-foreground" /> : null}
         {!platform ? (
           <ul aria-label="Decision status" className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
-            <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">Waiting on you: {yours}</li>
+            <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">Waiting on you: {yours}{review && elsewhere && elsewhere.overdue > 0 ? ` · ${elsewhere.overdue} overdue` : ""}</li>
             {/* A REVIEW seat's lateness belongs to the items waiting on someone else (wave 159 round QZ pass 7, lane UH — the review,
                 team lead: a red "Overdue: 1" chip under "Decisions for you 0" read as this seat's late work). It rides on that
                 chip, neutral: "Waiting on someone else: 1 · 1 overdue". A deciding seat keeps its own red "Overdue" chip. */}
             {review ? (
-              <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink" data-waiting-overdue={overdue}>Waiting on someone else: {waiting}{overdue > 0 ? ` · ${overdue} overdue` : ""}</li>
+              elsewhere && waiting === 0 ? null : <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink" data-waiting-overdue={overdue}>Waiting on someone else: {waiting}{overdue > 0 ? ` · ${overdue} overdue` : ""}</li>
             ) : (
               <li className={overdue > 0 ? "rounded-full bg-destructive px-3 py-1 text-destructive-foreground" : "rounded-full bg-vip-sand px-3 py-1 text-vip-ink"}>Overdue: {overdue}</li>
             )}
@@ -1606,6 +1669,7 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
       </header>
       <p role="status" aria-live="polite" className="sr-only">{announce}</p>
 
+      {elsewhere ? <ApprovalsPageYours elsewhere={elsewhere} /> : null}
       {!canDecide ? (
         <div className="px-5 py-5">
           {platform ? (
@@ -1629,7 +1693,9 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
                 </>
               ) : null}
             </>
-          ) : platform ? <p className="mt-4 text-sm text-muted-foreground">No tenant has a decision waiting.</p> : (
+          ) : platform ? <p className="mt-4 text-sm text-muted-foreground">No tenant has a decision waiting.</p> : elsewhere ? (
+            <p className="text-sm leading-relaxed text-muted-foreground">Nothing else in your scope is waiting on anyone.</p>
+          ) : (
             <div className="rounded-2xl border border-dashed border-border bg-background px-5 py-6">
               <p className="font-display text-title text-vip-ink">Nothing in your scope is waiting on anyone</p>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
@@ -1713,6 +1779,9 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
   const longMessage = isClientMsg && (original.length > 240 || original.split("\n").length > 5)
   const edited = editable && editedBody !== original
   const blocked = action.compliance?.status === "blocked"
+  // NEVER APPROVE UNSEEN CONTENT (wave 159 round QZ pass 8, lane VE): a newsletter whose body is not on the card, or not all of
+  // it, holds Approve and says why; Reject stays. This is the card's own care — the door's authority is unchanged.
+  const unseen = action.queue === "newsletter" ? newsletterUnseenReason(action.actionInput) : null
   const deadline = deadlineOf(action, isExpiredHold)
   const title = titleOf(action)
   const cardId = `decision-${action.id}`
@@ -1838,7 +1907,7 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
 
       {action.actionType === "approve_prelisting_delivery" && <DeliveryPreview input={action.actionInput} />}
       {action.queue === "social" && <SocialPreview input={action.actionInput} />}
-      {action.queue === "newsletter" && <NewsletterPreview input={action.actionInput} />}
+      {action.queue === "newsletter" && <NewsletterPreview input={action.actionInput} bodyId={`${cardId}-newsletter`} />}
       {action.queue === "direct_mail" && <DirectMailPreview input={action.actionInput} />}
       {action.queue === "ads" && <AdActionPreview input={action.actionInput} actionType={action.actionType} />}
       {action.queue === "ad_creative" && <AdCreativePreview input={action.actionInput} />}
@@ -1879,8 +1948,9 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
         {canDecide ? (
           <>
             {blocked ? <p className="mb-2 text-xs text-destructive">Approval is blocked by the compliance check: the recipient withdrew consent or revoked this channel. You can still reject it.</p> : null}
+            {unseen ? <p className="mb-2 text-xs text-destructive" data-approve-held="unseen">{unseen}</p> : null}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <Button className={`min-h-touch rounded-full px-4 sm:px-5 ${RAIL_FOCUS}`} disabled={pending || blocked} onClick={() => run("approve")}>
+              <Button className={`min-h-touch rounded-full px-4 sm:px-5 ${RAIL_FOCUS}`} disabled={pending || blocked || !!unseen} onClick={() => (unseen ? setError(unseen) : run("approve"))}>
                 {running === "approve" ? "Recording…" : approveVerbOf(action, isExpiredHold, edited)}
               </Button>
               {editable ? (

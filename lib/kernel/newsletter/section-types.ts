@@ -534,6 +534,49 @@ export function storedIssueSections(content: unknown): { ok: true; sections: Iss
   return { ok: true, sections }
 }
 
+/** Stored copy as plain words: paragraph and line breaks kept, markup tags dropped, the common entities written out. */
+function readingProse(text: string): string {
+  return text
+    .replace(/<\s*br\s*\/?>/gi, "\n")
+    .replace(/<\/\s*(p|div|h[1-6]|li|tr)\s*>/gi, "\n\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
+}
+
+/**
+ * THE ISSUE AS A PERSON READS IT — the words an approver must read before releasing it to subscribers (wave 159 round QZ pass
+ * 8, lane VE — the review: the Command Center's newsletter card asked the approver to "review the subject + body" beside a live
+ * Approve button and showed only the subject). A stored section list (the writer's JSON — storedIssueSections above) reads as
+ * each section's title and words, then its call to action and link; any other stored text reads as itself with markup tags
+ * dropped. Empty when nothing readable is stored: the card then says so and holds Approve — nothing is approved unread.
+ */
+export function newsletterReadingText(content: unknown): string {
+  if (content === null || content === undefined) return ""
+  const text = typeof content === "string" ? content : null
+  let parsed: unknown = content
+  if (text !== null && /^[[{]/.test(text.trim())) {
+    try { parsed = JSON.parse(text) } catch { parsed = undefined }
+  }
+  // A section list — stored as JSON text or handed over parsed — reads section by section; an empty one reads as nothing.
+  const isList = Array.isArray(parsed) || (!!parsed && typeof parsed === "object" && Array.isArray((parsed as { sections?: unknown }).sections))
+  if (text === null || isList) {
+    const stored = storedIssueSections(isList ? parsed : content)
+    if (stored.ok) {
+      return stored.sections
+        .map((s) => [
+          s.title.trim(),
+          readingProse(s.content),
+          s.ctaText?.trim() ? `${s.ctaText.trim()}${s.ctaUrl?.trim() ? ` — ${s.ctaUrl.trim()}` : ""}` : "",
+        ].filter(Boolean).join("\n"))
+        .filter(Boolean)
+        .join("\n\n")
+    }
+    return ""
+  }
+  return readingProse(text)
+}
+
 /**
  * The writer's typed "AI writing is unavailable" result (app/actions/ai-newsletter.ts aiWriteNewsletterContent), as the
  * words to show. Null for any other result — including a success, which is never mistaken for this.

@@ -243,8 +243,11 @@ async function main() {
     const none = panel({}), withMoney = panel({ view: view({ exceptions: [exception({ exposureCents: 1_250_000 })] }) }), unranked = panel({ view: null })
     const vn = visible(none), vm = visible(withMoney), vu = visible(unranked)
     check("U4 POSITIVE CONTROL the finder recognises the old filler in a specimen (\"Money at risk Not measured\")", /Money at risk Not measured/.test("Money at risk Not measured No item here carries a dollar figure"))
+    // PIN MOVED (wave 159 round QZ pass 8, lane VE — test:wave159-ve VE2): the footnote names the list it read ("no item that needs
+    // a person"), because "no ranked item" sat a screen above the AI Executive Standup's "~$X of ranked impact in play" — a different
+    // measure (the weekly plan's). The rule held here is unchanged: three tiles, no filler, the sentence said once.
     check("U4 NEGATIVE (red at base) — no ranked item carries a dollar figure: three tiles, no \"Money at risk Not measured\" tile and no hero cell, and the footnote says it once",
-      tiles(none) === 3 && !/Money at risk Not measured/.test(vn) && !/Not measured/.test(vn) && (vn.match(/Money at risk/g) ?? []).length === 1 && /Money at risk is not shown: no ranked item carries a dollar figure\./.test(vn), { tiles: tiles(none), text: vn.slice(0, 700) })
+      tiles(none) === 3 && !/Money at risk Not measured/.test(vn) && !/Not measured/.test(vn) && (vn.match(/Money at risk/g) ?? []).length === 1 && /Money at risk is not shown: no item that needs a person carries a dollar figure\./.test(vn), { tiles: tiles(none), text: vn.slice(0, 700) })
     check("U4 POSITIVE a dollar figure is still shown where it exists — the glance tile ($12,500 across 1 item) and the hero cell — four tiles, no footnote",
       tiles(withMoney) === 4 && /Money at risk \$12,500 Across 1 item that carries a dollar figure/.test(vm) && (vm.match(/\$12,500/g) ?? []).length === 2 && !/Money at risk is not shown/.test(vm), vm.slice(0, 700))
     check("U4 NEGATIVE (red at base) — fail closed: a view that could not be ranked still draws the tile, reading \"Unknown\" (the base read \"Not measured\", as if nothing were at risk) — never a quiet absence", /Money at risk Unknown/.test(vu), vu.slice(0, 400))
@@ -269,8 +272,12 @@ async function main() {
   // ═══ U6 — "every area" ═════════════════════════════════════════════════════════════════════════════════════════════════
   section("U6 · correctness: the ranked list says \"every area\" only when every area was checked")
   {
-    const team = panel({ shape: "team", scopeLabel: "Coastline Collective team", view: view({ scope: "team", categories: categories(2, 3) }) })
-    const all = panel({})
+    // PIN MOVED (wave 159 round QZ pass 8, lane VE — test:wave159-ve VE3): a list of ONE item that is the viewer's own is no longer
+    // drawn (it only repeated the hero above it), so the subtitle is judged on a list of two — the rule ("every area" only when every
+    // area was checked) is unchanged.
+    const two = [exception(), exception({ rank: 2, key: "human_intervention:decisions:high", title: "1 client decision past due", count: 1, evidence: { table: "tasks", filter: "x", count: 1, via: "x", ids: ["t1"] } })]
+    const team = panel({ shape: "team", scopeLabel: "Coastline Collective team", view: view({ scope: "team", categories: categories(2, 3), exceptions: two }) })
+    const all = panel({ view: view({ exceptions: two }) })
     const sub = (html: string) => visible((/<p[^>]*data-ranked-over=""[^>]*>([\s\S]*?)<\/p>/.exec(html) ?? /<p[^>]*>(Ranked by urgency[,\s][^<]*)<\/p>/.exec(html))?.[1] ?? "")
     check("U6 POSITIVE CONTROL with every area checked the subtitle is unchanged (\"Ranked by urgency, every area\")", sub(all) === "Ranked by urgency, every area", sub(all))
     check("U6 NEGATIVE (red at base) — the team lead's list, 2 areas checked and 3 not: \"Ranked by urgency across the 2 areas checked for your team — 3 not checked, listed below\", and the 3 ARE listed below",
