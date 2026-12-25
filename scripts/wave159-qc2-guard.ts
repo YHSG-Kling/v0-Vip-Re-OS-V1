@@ -326,7 +326,12 @@ async function main() {
   check("QZ08 POSITIVE — every step owner is a role with the person's name when one is on record, and no printed word is an id, a key or a snake_case state (0 uuids, 0 snake_case across every printed field)",
     allPrinted.length > 20 && !allPrinted.some((s) => UUID_RE.test(s)) && !allPrinted.some((s) => SNAKE_RE.test(s))
       && line(vOwn, "location", L1, "domain")?.stepOwner === "Hank Head (office manager)" && line(vOwn, "location", L2, "domain")?.stepOwner === "Olivia Owner (brokerage owner); no office manager assigned"
-      && line(vOwn, "agent", A2, "telephone")?.stepOwner === "Olivia Owner (brokerage owner); no office manager assigned" && line(vOwn, "agent", A1, "telephone")?.stepOwner === "Lena Lead (team lead)",
+      // PIN MOVED (wave 159 round QZ, lane VB): the owner is the brokerage's finance seat, so an agent's NUMBER is now theirs to
+      // buy ("Olivia Owner (brokerage owner) or an admin" — the board's word for the finance seat) and no longer a request whose
+      // step belongs to the office manager or team lead. The same rule — a step owner is the role with the person's name, and a
+      // vacant role names the owner on record — is held on the agents' DOMAIN lines, whose step still belongs to those roles.
+      && line(vOwn, "agent", A2, "domain")?.stepOwner === "Olivia Owner (brokerage owner); no office manager assigned" && line(vOwn, "agent", A1, "domain")?.stepOwner === "Lena Lead (team lead)"
+      && line(vOwn, "agent", A2, "telephone")?.stepOwner === "Olivia Owner (brokerage owner) or an admin",
     { uuid: allPrinted.filter((s) => UUID_RE.test(s)), snake: allPrinted.filter((s) => SNAKE_RE.test(s)), steps: ownLines.filter((l) => l.channel !== "website").map((l) => `${l.ownerName}/${l.channel}: ${l.stepOwner}`) })
   check("QZ08 wiring POSITIVE CONTROL — the id and snake_case finders catch the specimens they were written for and pass plain words",
     UUID_RE.test(`Owner ${U_OWN}`) && SNAKE_RE.test("state: not_set_up") && !UUID_RE.test("(512) 555-0100") && !SNAKE_RE.test("Not set up — Lena Lead (team lead)"))
@@ -337,9 +342,13 @@ async function main() {
     vOwn?.ok === true && ((!!vOwn.texting && typeof vOwn.texting.label === "string" && vOwn.texting.label.length > 0) || (typeof vOwn.textingError === "string" && /not shown as ready/.test(vOwn.textingError))) && G.__QC2.twilio.calls.length === 0,
     { texting: vOwn?.texting, textingError: vOwn?.textingError, twilio: G.__QC2.twilio.calls })
   const vHead = await board(U_HEAD)
-  check("QZ08 POSITIVE (RED AT BASE) — the Harbor Office's manager sees HIS office, its team and their agents — not the Bayside Office, its team or its agent — and may ask for their numbers",
+  // PIN MOVED (wave 159 round QZ, lane VB): Hank Head is a broker — the brokerage's finance seat, which the purchase door admits —
+  // so his team's number is his to BUY, never to ask for. With no monthly cap on record a paid number is refused, so the step he
+  // reads is the cap first, and he may set it. The reach half of the rule is unchanged.
+  check("QZ08 POSITIVE (RED AT BASE) — the Harbor Office's manager sees HIS office, its team and their agents — not the Bayside Office, its team or its agent — and, being the finance seat, is told to buy their numbers (the cap first while none is set), never to ask",
     vHead?.ok === true && owners(vHead, "location").join() === L1 && owners(vHead, "team").join() === T1 && owners(vHead, "agent").sort().join() === [A1, A3].sort().join()
-      && (line(vHead, "team", T1, "telephone")?.actions ?? []).includes("request_number") && (line(vHead, "agent", A1, "website")?.actions ?? []).includes("create_website"),
+      && !(line(vHead, "team", T1, "telephone")?.actions ?? []).includes("request_number") && line(vHead, "team", T1, "telephone")?.nextStep === "Set a monthly telephone spending cap under Numbers and spending, then add a number." && vHead.board.canSetCap === true
+      && (line(vHead, "agent", A1, "website")?.actions ?? []).includes("create_website"),
     vHead?.error ?? { offices: owners(vHead, "location"), teams: owners(vHead, "team"), agents: owners(vHead, "agent") })
   const vLead = await board(U_LEAD)
   check("QZ08 POSITIVE — the team lead sees their team and its agents (no office), may create the team's website and ask for its number",
