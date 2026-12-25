@@ -41,7 +41,10 @@ const ROLE_SHAPE: Readonly<Record<CommandCenterRoleShape, { label: string; lens:
   platform: { label: "Platform staff", lens: "Totals across every brokerage — never a customer's private records." },
   solo: { label: "Solo agent and assistant", lens: "Your own book: your clients, your deals and what your AI team did for you." },
   team: { label: "Team lead", lens: "Your team's board — what your agents and their AI managers need from you." },
-  brokerage: { label: "Brokerage with office staff", lens: "The whole brokerage: deals, people, money and compliance in one place." },
+  // SAYS WHAT WAS CHECKED (wave 159 round QZ pass 9, lane WC — the review, owner --empty: "Brokerage with office staff" on a tenant
+  // with no staff yet). commandCenterRoleShape below reaches "brokerage" from what the tenant IS NOT — not multi-office, not on
+  // the solo or team plan, no team led — and never counts staff, so the label names the one fact it read: one office.
+  brokerage: { label: "Single-office brokerage", lens: "The whole brokerage: deals, people, money and compliance in one place." },
   multi_office_owner: { label: "Multi-office owner", lens: "Every office, with an office filter — narrow the view to one office, team or agent." },
   office_broker: { label: "Office broker", lens: "The offices your recorded access covers — other offices' details stay out of this view." },
 }
@@ -442,6 +445,14 @@ export interface ExceptionsFirstPanelProps {
    *  own formatting context, so it narrows beside the floated rail and runs the full width once the rail has ended; on a phone
    *  they follow the work in reading order. */
   after?: ReactNode
+  /** WHY THIS SCOPE IS THE VIEWER'S, and the door to Settings → Offices (page.tsx builds it from the hierarchy's own basis — the
+   *  box that sat at the foot of the page, wave 150 lane 150DAC C34). Given, it is said ONCE, under the masthead's scope pill, in
+   *  place of the role's lens (wave 159 round QZ pass 9, lane WC — the review, office broker: the scope stated four times — chip,
+   *  banner, pill with caption, and the "Showing" box). Absent: the lens. */
+  scopeNote?: ReactNode
+  /** The page's own labelled "Decisions for you" control (command-center-client.tsx DecisionsJump), placed in the masthead so it
+   *  is there at every width (the review at 360 / 390 / 768: the shell's Decisions control was an unlabelled icon or gone). */
+  decisionsJump?: ReactNode
 }
 
 /** A suggested next step for an empty hero — words and a link, never a decision. */
@@ -490,7 +501,7 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null, scopeNote = null, decisionsJump = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
   // Needs YOU = what this viewer may act on; an item the rail hands to someone else waits on them (lane SC1). Both are counted
@@ -545,7 +556,11 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
       : nothingChecked
         ? `${activitySentence} No exception area could be checked in this view, so nothing here is counted as clear.`
         : setup && exceptions.length === 0
-          ? `${activitySentence} Your setup is ${setup.done} of ${setup.total} done — finish it first.`
+          // With the checklist inside the hero (setupInHero below) the count is the checklist's own line; the headline points
+          // to it instead of saying it a second time.
+          ? setupCard
+            ? `${activitySentence} Setup is not finished — the next step and the full checklist are below.`
+            : `${activitySentence} Your setup is ${setup.done} of ${setup.total} done — finish it first.`
           : `${activitySentence} ${needsYouSentence(needsYou)}${waitingSentence}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}${withheld.length ? ` ${withheld.length === 1 ? "One area was" : `${withheld.length} areas were`} not checked${forThisScope}.` : ""}`
   const usablePages = (workspaces && !workspaces.platform ? workspaces.tiles : []).slice(0, 4)
 
@@ -605,7 +620,11 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           </h1>
           <p className="mt-4 max-w-2xl text-body leading-relaxed text-muted-foreground" role="status">{headline}</p>
         </div>
-        <div className="flex min-w-0 flex-col items-start gap-1 sm:ml-auto sm:items-end">
+        {/* LEFT-ALIGNED UNDER THE HEADLINE WHENEVER IT WRAPS (wave 159 round QZ pass 9, lane WC — the review, owner at 768: the
+            scope pill sat right-aligned under a left-aligned headline). The block had `ml-auto`, which pushes it right even on a
+            line of its own. Without it the header's `justify-between` places it: at the right edge when it stands BESIDE the
+            headline, at the left edge — in line with the headline — when it wraps under it. Its lines start at the left either way. */}
+        <div className="flex min-w-0 flex-col items-start gap-2" data-masthead-scope="">
           {/* A plain label below sm (wave 159 round QZ, lane FR-A — at 390 the full-width bordered pill read as a disabled input);
               the pill from sm up. It is text, never a control. */}
           <p className="inline-flex max-w-full items-center gap-2 text-sm text-foreground sm:min-h-touch sm:rounded-full sm:border sm:border-border sm:bg-card sm:px-4 sm:shadow-panel">
@@ -614,7 +633,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             <span aria-hidden="true" className="text-muted-foreground">·</span>
             <span className="truncate text-muted-foreground" title={scopeLabel}>{scopeLabel}</span>
           </p>
-          <p className="max-w-sm text-caption text-muted-foreground sm:text-right">{role.lens}</p>
+          <p className="max-w-sm text-caption text-muted-foreground" data-scope-caption={scopeNote ? "basis" : "lens"}>{scopeNote ?? role.lens}</p>
+          {decisionsJump}
         </div>
       </header>
       {scopeHeld && (
@@ -706,13 +726,23 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             // that stops the business working — never "All clear" above a checklist at 3 of 15 with new leads blocked.
             // The empty tenant's hero (pass 7, lane UH — checked in code for the owner's lost --empty / 768 / 1280 shots): the same
             // two columns as the others-decide hero where the card is wide, so the step does not sit in 60% of a blank card.
-            <article className="@container relative isolate overflow-hidden rounded-panel border border-vip-champagne/60 bg-card p-6 shadow-panel sm:p-8" data-hero="setup">
+            // ONE CARD, NOT TWO (wave 159 round QZ pass 9, lane WC — the review, owner --empty: the setup hero was followed by the
+            // "Finish your setup" checklist card, the same fact twice). Given the checklist (`setupCard`), it is the hero's own
+            // second half, under a hairline, and the count is said once — by the checklist's own line ("3 of 15 setup steps done");
+            // the hero's heading is the next step. Without the checklist the hero is unchanged.
+            <article className="@container relative isolate overflow-hidden rounded-panel border border-vip-champagne/60 bg-card p-6 shadow-panel sm:p-8" data-hero="setup" data-setup-in-hero={setupCard ? "" : undefined}>
               <div className="grid gap-4 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] @3xl:items-center @3xl:gap-8">
               <div className="min-w-0">
-              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">Setup not finished</p>
-              <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">Finish setup — {setup.done} of {setup.total} done</h2>
+              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">{setupCard && setup.next ? "Setup not finished · next step" : "Setup not finished"}</p>
+              {setupCard ? (
+                <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">{setup.next ? setup.next.title.charAt(0).toUpperCase() + setup.next.title.slice(1) : "Finish setup"}</h2>
+              ) : (
+                <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">Finish setup — {setup.done} of {setup.total} done</h2>
+              )}
               {setup.next ? (
-                <p className="mt-2 max-w-2xl text-sm text-muted-foreground"><span className="font-medium text-foreground">Next: {setup.next.title}.</span> {setup.next.why}</p>
+                setupCard
+                  ? <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{setup.next.why}</p>
+                  : <p className="mt-2 max-w-2xl text-sm text-muted-foreground"><span className="font-medium text-foreground">Next: {setup.next.title}.</span> {setup.next.why}</p>
               ) : null}
               <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
                 {setup.next ? (
@@ -725,6 +755,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               </div>
               <p className="border-t border-border pt-4 text-sm text-muted-foreground @3xl:border-l @3xl:border-t-0 @3xl:pl-8 @3xl:pt-0" data-setup-checked="">{checkedLine}</p>
               </div>
+              {/* The checklist's own card chrome is dropped here — it is part of this card. */}
+              {setupCard ? <div className="mt-6 min-w-0 border-t border-border pt-6 [&>div]:rounded-none [&>div]:border-0 [&>div]:bg-transparent [&>div]:p-0" data-setup-card="">{setupCard}</div> : null}
             </article>
           ) : (
             <article className="relative isolate overflow-hidden rounded-panel border border-border bg-card p-6 shadow-panel sm:p-8" data-hero={!view ? "unranked" : scopeUnchecked ? "scope-unchecked" : nothingChecked ? "unchecked" : unchecked.length ? "partial" : "clear"}>
@@ -771,7 +803,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
 
           {/* The setup checklist — the first card under the hero whenever setup is unfinished (it sat below the fold, under the
               rail and the workspaces, while the hero said "All clear"). */}
-          {setupCard ? <div className="min-w-0 xl:flow-root" data-setup-card="">{setupCard}</div> : null}
+          {/* When the setup hero leads, the checklist is inside it (above); otherwise — something ranked leads — it stays here. */}
+          {setupCard && !(!top && view && setup) ? <div className="min-w-0 xl:flow-root" data-setup-card="">{setupCard}</div> : null}
 
           {/* The decision rail — beside the work from 1280px, straight after the hero and the setup on a phone. */}
           {rail ? <div className="min-w-0 xl:float-right xl:ml-6 xl:w-[25rem] 2xl:w-[27rem]" data-decision-rail="">{rail}</div> : null}
@@ -895,8 +928,10 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 <li key={c.key} className="text-destructive"><span className="font-medium">{c.label}</span> could not be read right now, so it is not counted as clear.</li>
               ))}
               {/* Wave 159 round QZ (lane QU0 — the round-Z review's "unused blank areas"): eight identical sentences down the
-                  page became a wall. Up to three still read one per line; more read as ONE sentence that names every area. */}
-              {withheld.length > 3 ? (
+                  page became a wall. Up to three still read one per line; more read as ONE sentence that names every area.
+                  Pass 9, lane WC (the review, team lead: three "… is not shown in this view" lines, one under the other): two or
+                  more read as the ONE sentence; a single area keeps its own. Every area is still named. */}
+              {withheld.length > 1 ? (
                 <li className="text-muted-foreground">
                   {withheld.length} areas are not shown in this view — each covers the whole brokerage, not {shape === "team" ? "one team" : "one office"}:{" "}
                   {withheld.map((c, i) => (
@@ -912,9 +947,14 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           {/* Evidence — what the AI team and your people handled, and what was checked. */}
           {view && !scopeUnchecked && (
             <div className="xl:flow-root">
-            <details className="rounded-panel border border-border bg-card p-5 shadow-panel">
+            {/* ONE "HANDLED AUTOMATICALLY" (wave 159 round QZ pass 9, lane WC — the review, owner: the phrase and its count were a
+                glance tile AND this accordion's title). The tile is the count; this is what is behind it — the breakdown, and what
+                each area checked — titled for that, and it says which tile it breaks down. The count is the tile's (the same
+                handledAutomaticallyFor); nothing inside was dropped. */}
+            <details className="rounded-panel border border-border bg-card p-5 shadow-panel" data-handled-breakdown={handledLine ?? "unavailable"}>
               <summary className={`cursor-pointer rounded-md font-display text-title font-normal text-vip-ink ${FOCUS_RING}`}>
-                Handled automatically — {handledLine ?? "count unavailable"}
+                What ran, and what was checked
+                <span className="ml-2 font-sans text-sm text-muted-foreground">{handledLine ? "by area" : "by area — the total could not be counted"}</span>
               </summary>
               {view.handledAutomatically.buckets.length > 0 && (
                 <ol className="mt-3 space-y-2 text-sm">
@@ -940,7 +980,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 Counted: every action your people and the AI managers took through the governed record for this {view.scope === "team" ? "team" : view.scope === "narrow" ? "view (its own contacts and listings)" : "brokerage"}, {when}.
                 {a?.status === "counted" && a.blindSpots.length > 0 ? ` Not every action is counted: ${pluralize(a.blindSpots.length, "known gap")} (see the standup below).` : ""}
               </p>
-              <p className="mt-1 text-caption text-muted-foreground">The managers&apos; standup is below, collapsed.</p>
+              <p className="mt-1 text-caption text-muted-foreground">Each manager&apos;s own standup is under Managers and approvals, below.</p>
             </details>
             </div>
           )}
@@ -969,6 +1009,32 @@ export interface AuthorityInspectorView {
   /** The open escalations THIS viewer may act on (lib/kernel/approval-authority.ts listOpenEscalationsForActor — the decision
    *  door's own rule scopes them); a refused read is said. Absent = not loaded (the section is not drawn). */
   escalations?: { items: ReadonlyArray<import("@/lib/kernel/approval-authority").OpenEscalation>; refusal: string | null } | null
+  /** The rule, the reason and the people open on arrival (page.tsx: the viewer chose a kind of decision, `?authority=`). Absent or
+   *  false: the answer is shown and the rest is one press away (wave 159 round QZ pass 9, lane WC — the review: "Who may decide"
+   *  was a wall of policy prose above the fold of every seat). */
+  open?: boolean
+  /** What this viewer decides on the Approvals page right now (decisionRailFor `approvalsPage.kinds` — "1 newsletter"), so "Where
+   *  it is decided" never contradicts the hero's "Decide on the Approvals page" (the review, team lead). Absent: none. */
+  approvalsPageKinds?: string | null
+}
+
+/** PURE — "Where it is decided" for THIS viewer (wave 159 round QZ pass 9, lane WC — the review, team lead: "Command Center
+ *  decision cards" beside a hero whose door was the Approvals page). The rule's door is lib/kernel/approval-authority.ts
+ *  DECISION_DOMAINS[domain].door, word for word except a code name in parentheses (a function a person never sees —
+ *  "(requireMarketingApprover)"). When the rail counts items this seat decides on the Approvals page (decisionRailFor, the
+ *  Approvals page's own gate), it says so: those are decided there, whatever kind of decision is chosen above. */
+function whereDecidedLine(door: string, approvalsPageKinds?: string | null): string {
+  const plain = door.replace(/\s*\((?:[a-z]+[A-Z][A-Za-z]*|[a-z]+(?:_[a-z]+)+)\)/g, "").trim()
+  const there = approvalsPageKinds ? ` What waits on you now — ${approvalsPageKinds} — is decided on the Approvals page.` : ""
+  return `${plain.charAt(0).toUpperCase() + plain.slice(1)}${/[.!?]$/.test(plain) ? "" : "."}${there}`
+}
+
+/** PURE — the selection's reason in plain words (wave 159 round QZ pass 9, lane WC — the review: "Why: … so the fixed tie-break
+ *  order chose them" is the program's own logic). lib/kernel/approval-authority.ts pickWhy says WHICH ranking key decided; a tie on
+ *  every key ends in rankCandidates' last key, a fixed order (userId), so the same person is chosen every time. That is what is
+ *  said; every other reason (assigned, skilled, lighter load, the only person) passes through unchanged. */
+function plainPickWhy(reason: string): string {
+  return reason.replace(/ on assignment, skill and recent load, so the fixed tie-break order chose them$/, " (equal on assignment, skill and recent load), so a fixed order chose them, the same person every time")
 }
 
 /** PURE presentational — the open escalations the viewer may act on: what, who it waits on, why, and since when. */
@@ -1094,7 +1160,7 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
     <section id="authority-inspector" aria-labelledby="authority-inspector-heading" className="rounded-3xl border border-border bg-card p-5 shadow-panel">
       <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-brand-cyan"><span aria-hidden="true" className="h-px w-6 bg-vip-champagne" />Read only</p>
       <h2 id="authority-inspector-heading" className="mt-1 font-display text-feature font-normal text-vip-ink">Who may decide</h2>
-      <p className="mt-1 text-sm text-muted-foreground">Choose a kind of decision to see who in your brokerage may make it, who it would go to, and why anyone may not.</p>
+      <p className="mt-1 text-sm text-muted-foreground">Choose a kind of decision to see whether it is yours and who it would go to.</p>
       <nav aria-label="Kinds of decision" className="mt-3 flex flex-wrap gap-2">
         {view.domains.map((d) => (
           <a key={d.key} href={`?authority=${d.key}#authority-inspector`} aria-current={d.key === view.chosen ? "page" : undefined}
@@ -1104,13 +1170,25 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
       {view.refusal ? <p role="status" className="mt-4 text-sm text-destructive">{view.refusal}</p> : null}
       {g ? (
         <div className="mt-4 space-y-4">
+          {/* THE ANSWER FIRST, THE RULE ONE PRESS AWAY (wave 159 round QZ pass 9, lane WC — the review, every seat: "Who may decide"
+              was a wall of policy prose). Shown: whether it is yours, who it would go to, and where it is decided — the three
+              things a person came here for (the hero's "See who decides" lands here). Folded, never dropped: the rule itself, the
+              selection's reason, the AI ISA's part and its standing grants, and every person with their own reason. */}
+          <dl className="grid gap-3 text-sm" data-inspector-answer="">
+            <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">You</dt><dd className="text-foreground" data-you={g.you.may ? "yes" : g.you.within ? "within" : "no"}>{youLine(g)}</dd></div>
+            <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">It would go to</dt><dd className="text-foreground" data-goes-to={g.you.within && g.decidedBy ? "within" : undefined}>{g.decidedBy ? goesToLine(g) : "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
+            <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">Where it is decided</dt><dd className="text-foreground" data-where-decided="">{whereDecidedLine(g.door, view.approvalsPageKinds)}</dd></div>
+          </dl>
+          <details open={view.open ?? false} className="group" data-inspector-rule="">
+            <summary className={`inline-flex min-h-touch cursor-pointer items-center rounded-md text-sm font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>
+              <span className="group-open:hidden">Show the rule, the reason and the {g.people.length === 1 ? "person" : `${g.people.length} people`}</span>
+              <span className="hidden group-open:inline">Hide the rule, the reason and the people</span>
+            </summary>
+            <div className="mt-3 space-y-4">
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             <div><dt className="text-xs text-muted-foreground">Who decides</dt><dd className="text-foreground">{g.who}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">You</dt><dd className="text-foreground" data-you={g.you.may ? "yes" : g.you.within ? "within" : "no"}>{youLine(g)}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">It would go to</dt><dd className="text-foreground" data-goes-to={g.you.within && g.decidedBy ? "within" : undefined}>{g.decidedBy ? goesToLine(g) : "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">Why</dt><dd className="text-foreground">{g.reason.charAt(0).toUpperCase() + g.reason.slice(1)}.</dd></div>
-            <div><dt className="text-xs text-muted-foreground">The AI ISA and other machines</dt><dd className="text-foreground">{g.machine}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">Where it is decided</dt><dd className="text-foreground">{g.door}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Why</dt><dd className="text-foreground">{(() => { const r = plainPickWhy(g.reason); return `${r.charAt(0).toUpperCase() + r.slice(1)}.` })()}</dd></div>
+            <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">The AI ISA and other machines</dt><dd className="text-foreground">{g.machine}</dd></div>
           </dl>
           {g.machineGrants.length ? (
             <p className="text-sm text-foreground"><span className="font-semibold">Standing grants for the AI ISA: </span>{g.machineGrants.map((m) => `${m.inForce ? "in force" : "not in force"} until ${grantDay(m.expiresAt)} for ${grantList(m.channels.map((c) => GRANT_CHANNEL_WORDS[c] ?? "another channel"))}, to ${grantList(m.audiences.map((a) => GRANT_AUDIENCE_WORDS[a] ?? "other"))} clients`).join("; ")}.</p>
@@ -1126,6 +1204,8 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
               <InspectorPeople people={view.protectedAct.inspection.people} lens={view.protectedAct.inspection.lens} />
             </div>
           ) : null}
+            </div>
+          </details>
         </div>
       ) : null}
       {view.escalations ? <OpenEscalations escalations={view.escalations} /> : null}

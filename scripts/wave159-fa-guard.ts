@@ -366,7 +366,14 @@ async function main() {
   // The finder: every "Handled automatically — <count>" summary on the page, and the feed's sentence.
   const handledLines = (html: string) => [...html.matchAll(/<summary[^>]*>([\s\S]*?)<\/summary>/g)].map((m) => plainText(m[1])).filter((t) => t.startsWith("Handled automatically")).map((t) => t.replace(/^Handled automatically\s*[—-]\s*/, "").split(" · ")[0].trim())
   const feedText = (html: string) => plainText((html.match(/<section[^>]*aria-label="What the managers did"[^>]*>([\s\S]*?)<\/section>/) ?? ["", ""])[1])
-  const lines = [...handledLines(heroHtml), ...handledLines(board)]
+  // PIN MOVED (wave 159 round QZ pass 9, lane WC — the review, owner: "Handled automatically" twice, a glance tile AND the
+  // accordion's title). The accordion is titled for what it holds ("What ran, and what was checked"); the glance tile is the one
+  // "Handled automatically" — so the hero's count is read from that tile (its figure and its hint) as well as from any summary
+  // that still starts with the phrase. The rule is unchanged: every count of the window on the page is the SAME count.
+  const tileLines = (html: string) => [...html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)].map((m) => plainText(m[1])).filter((t) => /^Handled automatically \S/.test(t)).map((t) => t.replace(/^Handled automatically\s+/, "").replace(/^([\d,]+) Actions /, "$1 actions ").trim())
+  check("FA3 POSITIVE CONTROL the tile finder reads a glance tile's figure and hint as one count (\"7 actions in the last 24 hours\")",
+    JSON.stringify(tileLines('<ul aria-label="At a glance"><li><p>Handled automatically</p><p>7</p><p>Actions in the last 24 hours</p></li></ul>')) === JSON.stringify(["7 actions in the last 24 hours"]))
+  const lines = [...handledLines(heroHtml), ...tileLines(heroHtml), ...handledLines(board)]
   check("FA3 POSITIVE CONTROL the finder reads a disagreeing pair as two counts (\"7 actions …\" vs \"4 manager actions in 24h …\")",
     new Set([...handledLines("<summary>Handled automatically — 7 actions in the last 24 hours</summary>"), ...handledLines("<summary>Handled automatically — 4 manager actions in 24h across 1 manager</summary>")]).size === 2)
   // PIN MOVED (wave 159 round QZ pass 7, lane UH): the standup's summary no longer restates "Handled automatically — …" (the

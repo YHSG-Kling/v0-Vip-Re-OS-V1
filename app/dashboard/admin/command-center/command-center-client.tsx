@@ -119,8 +119,12 @@ function managersOnDuty(input: { breakdown: ReadonlyArray<{ key: string; label: 
 }
 
 export function CommandCenterClient({
-  data, scope, scopeLabel, canSwitch = false, scopeOptions = [], currentView = "all", handled = null,
+  data, scope, scopeLabel, canSwitch = false, scopeOptions = [], currentView = "all", handled = null, decide = null,
 }: {
+  /** The rail's own authority facts (page.tsx, from decisionRailFor): whether this seat decides the cards, and how many items the
+   *  Approvals page admits it for — so the subtitle states the rail's count (waitingOnYouCount), never one of its own. Absent:
+   *  the shared queue's live flag decides, with nothing on the Approvals page. */
+  decide?: { canDecide: boolean; approvalsPage: number } | null
   data: CommandCenterData
   scope: "platform" | "brokerage"
   scopeLabel?: string
@@ -140,8 +144,10 @@ export function CommandCenterClient({
   // "1 Pending approvals" on a screen that also said "Waiting on you: 0" and "Not yours to decide"). A rail that is not this
   // seat's to decide (queue.live false: a review seat, or platform staff) counts what waits on someone else, in the rail's own
   // words ("Waiting on someone else", "Waiting in tenants"); with no rail mounted the header is unchanged.
+  // PIN MOVED (wave 159 round QZ pass 9, lane WC): `approvalsWhose` ("the approvals waiting on you / on someone else") is gone —
+  // the subtitle is managersSubtitle over the rail's one count, which says how many wait on you and where they are decided.
+  // `othersDecide` still words each standup card ("N waiting", never "N need you", on a seat whose rail is not its to decide).
   const othersDecide = !!queue && !queue.live
-  const approvalsWhose = othersDecide ? (scope === "platform" ? "the approvals waiting in tenants" : "the approvals waiting on someone else") : "the approvals waiting on you"
   const onDuty = managersOnDuty({ breakdown: data.managerBreakdown, sessions: data.sessions })
   // The ledger's own per-manager count for the SAME window (lib/kernel/exceptions-first.ts handledAutomatically.buckets) — what
   // each standup card says it did; only when the count itself is known.
@@ -167,20 +173,31 @@ export function CommandCenterClient({
     // 360 / 390, and centered in max-w-6xl under a full-width panel at 1440). The same gutter as every card above it
     // (page.tsx: mx-4 sm:mx-6), the full width of the page.
     <div className="mx-4 mb-6 mt-6 space-y-6 sm:mx-6" data-board="">
+      {/* THE ONE MANAGER SECTION (wave 159 round QZ pass 9, lane WC — the review, owner: "Manager standup", "AI Executive Standup",
+          "Managers on duty" and "Managers and approvals" were four sections, each restating the same two overdue items). They are
+          ONE section under ONE heading, in the order a person reads it: the decisions a client or the AI ISA is waiting on, who is
+          on duty with what is pending, the week's plan, then each manager's own standup (collapsed while the panel above leads).
+          Nothing was dropped: every block is the same component with the same data, now a part (h3) of this section. */}
+      <section aria-labelledby="managers-heading" className="space-y-6" data-managers="">
       {/* Stacks on a phone (lane FA: at 360 / 390 the heading was squeezed beside the Viewing select, which was cut off). */}
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0">
           {/* WAVE 159 (159K1): the page's one h1 is the "What needs you right now" heading above (exceptions-first-panel). The
               block's heading is a step above its sections' (CC_H2), in the panel's own heading token ("Your workspaces"). */}
-          <h2 className="font-display text-heading font-normal text-vip-ink">Managers and approvals</h2>
-          <p className="text-sm text-muted-foreground">
-            {`${scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — the AI managers' live work and ${approvalsWhose}`}
+          <h2 id="managers-heading" className="font-display text-heading font-normal text-vip-ink">Managers and approvals</h2>
+          {/* The subtitle is the ONE count (managersSubtitle over waitingOnYouCount — the rail's figure), and says where those
+              approvals are decided; the scope is the masthead's (it was stated here a second time). */}
+          <p className="text-sm text-muted-foreground" data-managers-subtitle="">
+            {managersSubtitle({ platform: scope === "platform", canDecide: decide?.canDecide ?? !othersDecide, cards: queue ? queue.actions.length : 0, approvalsPage: decide?.approvalsPage ?? 0 })}
+            {scope !== "platform" ? <>{" "}<a href="#approval-queue" className="font-medium text-primary underline underline-offset-4">Go to Decisions for you</a></> : null}
           </p>
           <a href="/dashboard/admin/compliance-ledger" className="mt-1 inline-flex min-h-touch items-center text-sm text-primary underline underline-offset-2">
             Compliance ledger: every message that went out, and why
           </a>
         </div>
-        {scopeLabel && (
+        {/* The filter, when this seat has one; a seat with one view reads its scope in the masthead's pill (the static chip here
+            restated it a third time — lane WC; survivor: exceptions-first-panel.tsx:634, the pill's scopeLabel). */}
+        {scopeLabel && canSwitch && (
           <ScopeSwitcher label={scopeLabel} canSwitch={canSwitch} options={scopeOptions} current={currentView} />
         )}
       </header>
@@ -195,7 +212,7 @@ export function CommandCenterClient({
             · pending / waiting → DecisionRail's (:1528) figure and its "Waiting on you" / "Waiting on someone else" chips (:1592; platform's
               "Waiting in tenants");
             · SLA breached → DecisionRail's overdue chip (:1600; "Past the response target" :1614 for platform staff), and each
-              on-duty card's "N breached" (:406). */}
+              on-duty card's "N overdue" (the rail's word since pass 9, lane WC; was "N breached"). */}
 
       {/* CLIENT & DEAL-PARTY DECISIONS — top of fold BY DESIGN: a seller hit Accept,
           a lender posted conditions, a vendor filed a request. Response speed to a
@@ -203,7 +220,7 @@ export function CommandCenterClient({
       {(data.clientDecisions ?? []).length > 0 && (
         <section className="rounded-lg border-2 border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 p-4 space-y-3">
           <div className="flex items-baseline justify-between gap-3">
-            <h2 className={CC_H2}>Client decisions awaiting you</h2>
+            <h3 className={CC_H2}>Client decisions awaiting you</h3>
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {data.decisionVelocity?.medianHours != null && (
                 <span className="rounded-full border border-emerald-300 bg-emerald-100/60 dark:bg-emerald-900/30 px-2 py-0.5 font-medium text-emerald-800 dark:text-emerald-200">
@@ -239,6 +256,100 @@ export function CommandCenterClient({
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {/* AI ISA dial batches awaiting approval — "call my hottest N consented contacts". */}
+      {data.dialBatches && data.dialBatches.length > 0 && (
+        <section className="space-y-2">
+          <a href="/dashboard/admin/voice-dial-batches" className="block">
+            <Card className="p-4 border-indigo-300 bg-indigo-50/40 hover:bg-indigo-50 transition-colors">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-semibold text-indigo-900">
+                    AI ISA wants to call {data.dialBatches.reduce((s, b) => s + b.proposedCount, 0)} consented contact{data.dialBatches.reduce((s, b) => s + b.proposedCount, 0) === 1 ? "" : "s"}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {data.dialBatches.length} dial batch{data.dialBatches.length === 1 ? "" : "es"} awaiting approval — consent re-checked the moment you approve.
+                  </div>
+                </div>
+                <Badge className="bg-indigo-600 text-white">Review &amp; approve →</Badge>
+              </div>
+            </Card>
+          </a>
+        </section>
+      )}
+
+      {/* Managers on duty — THE roster (managersOnDuty; its summary tile was deleted in pass 7, lane UH): every pending activity is
+          owned by an accountable manager, and a manager with a live session is on duty too. */}
+      {/* Each card grows to share the row (wave 159 round QZ pass 7, lane UH — the review at 1440: ~120 px cards on an 1100 px
+          row, and one ~185 px card alone on the team lead's; the Card default is a COLUMN, so each card stacked its badge and
+          counts into a narrow tower). A row of panel-token cards, each at least 16rem, filling the width between them. */}
+      {onDuty.length > 0 && (
+        <section className="space-y-3" aria-labelledby="managers-on-duty-heading">
+          <h3 id="managers-on-duty-heading" className={CC_H2}>Managers on duty</h3>
+          <ul className="flex flex-wrap gap-3">
+            {onDuty.map((m) => (
+              <li key={m.key} className="flex min-w-0 flex-[1_1_16rem] flex-row flex-wrap items-center gap-2 rounded-panel border border-border bg-card px-4 py-3 shadow-panel" title={(MANAGERS as Record<string, { domain?: string }>)[m.key]?.domain ?? ""} data-on-duty={m.key}>
+                <Badge className="bg-slate-900 text-white">{m.label}</Badge>
+                <span className="text-sm font-semibold">{m.pending}</span>
+                <span className="text-xs text-muted-foreground">pending</span>
+                {/* "Overdue" — the rail's own word for slaLevel "breached" (its Overdue chip); never "breached" (lane WC). */}
+                {m.breached > 0 && <Badge className="bg-red-100 text-red-800">{m.breached} overdue</Badge>}
+                {m.running + m.idle + m.errored > 0 && (
+                  <span className="text-xs text-muted-foreground">
+                    {[m.running ? `${m.running} running` : null, m.idle ? `${m.idle} idle` : null, m.errored ? `${m.errored} errored` : null].filter(Boolean).join(" · ")}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* THE AI EXECUTIVE STANDUP — the weekly ROI-ranked org plan synthesized across every manager,
+          with the single human ask up top. The executive layer above the per-manager P&L. */}
+      {data.weeklyExecPlan && data.weeklyExecPlan.moves.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-baseline justify-between gap-3 flex-wrap">
+            <h3 className={CC_H2}>AI Executive Standup — your week, ranked by impact</h3>
+            {data.weeklyExecPlan.totalKnownImpactCents > 0 && (
+              <span className="text-sm font-semibold text-green-700">
+                ~${Math.round(data.weeklyExecPlan.totalKnownImpactCents / 100).toLocaleString()} in play
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-muted-foreground">{data.weeklyExecPlan.headline}</p>
+
+          {/* The one ask IS one of the ranked moves (lib/intelligence/manager-weekly-exec-plan.ts: the first move that needs a
+              person) — marked in place, never printed twice (lane FA: the reviewer read it as a card AND as move 1). */}
+          <div className="space-y-2">
+            {data.weeklyExecPlan.moves.map((mv) => {
+              const chip = execMoveChip(mv)
+              const band = chip.tone === "urgent" ? "text-red-700 bg-red-50" : chip.tone === "high" ? "text-red-700 bg-red-50" : chip.tone === "medium" ? "text-amber-700 bg-amber-50" : "text-slate-600 bg-slate-50"
+              const isAsk = !!oneAsk && oneAsk.rank === mv.rank && oneAsk.kind === mv.kind
+              return (
+                <Card key={`${mv.kind}-${mv.rank}-${mv.entityId ?? mv.manager}`} className={"p-3" + (isAsk ? " border-l-4 border-l-indigo-500 bg-indigo-50/50" : "")}>
+                  {/* Below sm the urgency chip drops under a full-width title (wave 159 round QZ, lane FR-A — at 360/390 the title
+                      was squeezed into a ~110 px column beside "Overdue — act today"). */}
+                  <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap">
+                    <span className="w-7 h-7 shrink-0 rounded-full bg-slate-900 text-white text-sm font-bold flex items-center justify-center">{mv.rank}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold">{mv.title}</span>
+                        <Badge className="bg-slate-100 text-slate-700">{mv.managerLabel}</Badge>
+                        {isAsk ? <Badge className="bg-indigo-600 text-white">The one ask</Badge> : mv.needsHuman && <Badge className="bg-indigo-100 text-indigo-800">needs you</Badge>}
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-1">{plainMoveWhy(mv.why)}</p>
+                    </div>
+                    <div className="basis-full shrink-0 pl-10 sm:basis-auto sm:pl-0">
+                      <span className={"inline-block text-xs font-semibold px-2 py-1 rounded " + band} data-move-chip={chip.tone}>{chip.text}</span>
+                    </div>
+                  </div>
+                </Card>
+              )
+            })}
+          </div>
         </section>
       )}
 
@@ -309,26 +420,7 @@ export function CommandCenterClient({
         </details>
       )}
 
-      {/* AI ISA dial batches awaiting approval — "call my hottest N consented contacts". */}
-      {data.dialBatches && data.dialBatches.length > 0 && (
-        <section className="space-y-2">
-          <a href="/dashboard/admin/voice-dial-batches" className="block">
-            <Card className="p-4 border-indigo-300 bg-indigo-50/40 hover:bg-indigo-50 transition-colors">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-sm font-semibold text-indigo-900">
-                    AI ISA wants to call {data.dialBatches.reduce((s, b) => s + b.proposedCount, 0)} consented contact{data.dialBatches.reduce((s, b) => s + b.proposedCount, 0) === 1 ? "" : "s"}
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    {data.dialBatches.length} dial batch{data.dialBatches.length === 1 ? "" : "es"} awaiting approval — consent re-checked the moment you approve.
-                  </div>
-                </div>
-                <Badge className="bg-indigo-600 text-white">Review &amp; approve →</Badge>
-              </div>
-            </Card>
-          </a>
-        </section>
-      )}
+      </section>
 
       {/* Command your team (text) — routes through the SAME dispatcher the voice admin uses. */}
       <CommandBar />
@@ -342,78 +434,6 @@ export function CommandCenterClient({
           (alongside the pending queue + the talking feed). One chronological,
           manager-attributed timeline composed from the per-manager stores. */}
       <ManagerActivityFeed activity={data.managerActivity ?? []} handled={handled} />
-
-      {/* THE AI EXECUTIVE STANDUP — the weekly ROI-ranked org plan synthesized across every manager,
-          with the single human ask up top. The executive layer above the per-manager P&L. */}
-      {data.weeklyExecPlan && data.weeklyExecPlan.moves.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-baseline justify-between gap-3 flex-wrap">
-            <h2 className={CC_H2}>AI Executive Standup — your week, ranked by impact</h2>
-            {data.weeklyExecPlan.totalKnownImpactCents > 0 && (
-              <span className="text-sm font-semibold text-green-700">
-                ~${Math.round(data.weeklyExecPlan.totalKnownImpactCents / 100).toLocaleString()} in play
-              </span>
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">{data.weeklyExecPlan.headline}</p>
-
-          {/* The one ask IS one of the ranked moves (lib/intelligence/manager-weekly-exec-plan.ts: the first move that needs a
-              person) — marked in place, never printed twice (lane FA: the reviewer read it as a card AND as move 1). */}
-          <div className="space-y-2">
-            {data.weeklyExecPlan.moves.map((mv) => {
-              const chip = execMoveChip(mv)
-              const band = chip.tone === "urgent" ? "text-red-700 bg-red-50" : chip.tone === "high" ? "text-red-700 bg-red-50" : chip.tone === "medium" ? "text-amber-700 bg-amber-50" : "text-slate-600 bg-slate-50"
-              const isAsk = !!oneAsk && oneAsk.rank === mv.rank && oneAsk.kind === mv.kind
-              return (
-                <Card key={`${mv.kind}-${mv.rank}-${mv.entityId ?? mv.manager}`} className={"p-3" + (isAsk ? " border-l-4 border-l-indigo-500 bg-indigo-50/50" : "")}>
-                  {/* Below sm the urgency chip drops under a full-width title (wave 159 round QZ, lane FR-A — at 360/390 the title
-                      was squeezed into a ~110 px column beside "Overdue — act today"). */}
-                  <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap">
-                    <span className="w-7 h-7 shrink-0 rounded-full bg-slate-900 text-white text-sm font-bold flex items-center justify-center">{mv.rank}</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-semibold">{mv.title}</span>
-                        <Badge className="bg-slate-100 text-slate-700">{mv.managerLabel}</Badge>
-                        {isAsk ? <Badge className="bg-indigo-600 text-white">The one ask</Badge> : mv.needsHuman && <Badge className="bg-indigo-100 text-indigo-800">needs you</Badge>}
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-1">{mv.why}</p>
-                    </div>
-                    <div className="basis-full shrink-0 pl-10 sm:basis-auto sm:pl-0">
-                      <span className={"inline-block text-xs font-semibold px-2 py-1 rounded " + band} data-move-chip={chip.tone}>{chip.text}</span>
-                    </div>
-                  </div>
-                </Card>
-              )
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Managers on duty — THE roster (managersOnDuty; its summary tile was deleted in pass 7, lane UH): every pending activity is
-          owned by an accountable manager, and a manager with a live session is on duty too. */}
-      {/* Each card grows to share the row (wave 159 round QZ pass 7, lane UH — the review at 1440: ~120 px cards on an 1100 px
-          row, and one ~185 px card alone on the team lead's; the Card default is a COLUMN, so each card stacked its badge and
-          counts into a narrow tower). A row of panel-token cards, each at least 16rem, filling the width between them. */}
-      {onDuty.length > 0 && (
-        <section className="space-y-3" aria-labelledby="managers-on-duty-heading">
-          <h2 id="managers-on-duty-heading" className={CC_H2}>Managers on duty</h2>
-          <ul className="flex flex-wrap gap-3">
-            {onDuty.map((m) => (
-              <li key={m.key} className="flex min-w-0 flex-[1_1_16rem] flex-row flex-wrap items-center gap-2 rounded-panel border border-border bg-card px-4 py-3 shadow-panel" title={(MANAGERS as Record<string, { domain?: string }>)[m.key]?.domain ?? ""} data-on-duty={m.key}>
-                <Badge className="bg-slate-900 text-white">{m.label}</Badge>
-                <span className="text-sm font-semibold">{m.pending}</span>
-                <span className="text-xs text-muted-foreground">pending</span>
-                {m.breached > 0 && <Badge className="bg-red-100 text-red-800">{m.breached} breached</Badge>}
-                {m.running + m.idle + m.errored > 0 && (
-                  <span className="text-xs text-muted-foreground">
-                    {[m.running ? `${m.running} running` : null, m.idle ? `${m.idle} idle` : null, m.errored ? `${m.errored} errored` : null].filter(Boolean).join(" · ")}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       {/* MORE INSIGHT (wave 159 round QZ, lane FA — the reviewer: the page ran on for screens of analytics below the work). The
           board's analytic sections — what the AI team delivered and earned, the twin, the ledgers, benchmarks, people health,
@@ -1408,18 +1428,55 @@ const APPROVALS_PAGE_QUEUES: ReadonlySet<string> = new Set(["newsletter", "blog"
  *  owner or admin decides and the row said "Follow only", while the next paragraph said the lead may decide the newsletter on the
  *  Approvals page). The Approvals page's own gate admits this seat (decisionRailFor `approvalsPage`); the Command Center door does
  *  not, so no card is sent here — the block says so, counts it as this seat's, and links the door it is decided at. */
+/*  ONE LINE, ONE BUTTON ON THE PAGE (wave 159 round QZ pass 9, lane WC — the review, team lead: two identical "Decide on the
+ *  Approvals page" buttons, the hero's and this block's, and the same explanation three times). The hero keeps the button and the
+ *  "a broker, the brokerage owner or an admin decides it" sentence (exceptions-first-panel.tsx:708, data-verdict="decide-elsewhere");
+ *  the rail's own line above already names what is yours ("1 newsletter is yours to decide on the Approvals page."). This block is
+ *  now one plain link to the door; the count is the rail's figure and its "Waiting on you: N · N overdue" chip, the kinds are the
+ *  line above — the capability (the count, the lateness, the door) is kept, each said once. */
 function ApprovalsPageYours({ elsewhere }: { elsewhere: { yours: number; overdue: number; kinds: string } }) {
-  const one = elsewhere.yours === 1
   return (
-    <div className="border-b border-border px-5 py-4" data-approvals-page-yours={elsewhere.yours}>
-      <h3 className="text-sm font-semibold text-foreground">Yours to decide on the Approvals page</h3>
-      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-        {elsewhere.kinds.charAt(0).toUpperCase() + elsewhere.kinds.slice(1)}{elsewhere.overdue > 0 ? ` — ${elsewhere.overdue === elsewhere.yours ? (one ? "past" : "all past") : `${elsewhere.overdue} past`} the response target` : ""}. The Approvals page lets you decide {one ? "it" : "them"}; in the Command Center a broker, the brokerage owner or an admin decides, so {one ? "its draft is" : "their drafts are"} not sent to this screen.
-      </p>
-      <a href="/approvals" className={`mt-3 inline-flex min-h-touch items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground transition-transform duration-200 ease-premium hover:-translate-y-px ${RAIL_FOCUS}`}>
-        Decide on the Approvals page<span aria-hidden="true">→</span>
-      </a>
-    </div>
+    <p className="border-b border-border px-5 py-3 text-sm" data-approvals-page-yours={elsewhere.yours}>
+      <a href="/approvals" className={`inline-flex min-h-touch items-center gap-1 font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>Open the Approvals page<span aria-hidden="true">→</span></a>
+    </p>
+  )
+}
+
+/** PURE — THE ONE "WAITING ON YOU" COUNT (wave 159 round QZ pass 9, lane WC): the cards this seat may decide here, plus what the
+ *  Approvals page's own gate admits it for (decisionRailFor `approvalsPage`). The rail's figure and chip, the board's subtitle and
+ *  the page's "Decisions for you" jump all read THIS, so no two places on the page can disagree about what waits on you. */
+function waitingOnYouCount(input: { canDecide: boolean; cards: number; approvalsPage: number }): number {
+  return (input.canDecide ? input.cards : 0) + input.approvalsPage
+}
+
+/** PURE — the board's subtitle, from that one count (the review, owner and office: "approvals waiting on you" over a section
+ *  that holds no approvals; team lead: "the approvals waiting on someone else" beside "Waiting on you: 1"). It says how many wait
+ *  on you and WHERE they are decided — the rail ("Decisions for you") or the Approvals page — and never names approvals this
+ *  board does not hold. Platform staff are told the totals are the rail's. */
+function managersSubtitle(input: { platform: boolean; canDecide: boolean; cards: number; approvalsPage: number }): string {
+  if (input.platform) return "The AI managers' live work across tenants. Approvals waiting in tenants are counted in Decisions waiting."
+  const here = input.canDecide ? input.cards : 0
+  const yours = waitingOnYouCount(input)
+  if (yours === 0) return input.canDecide ? "The AI managers' live work. No approval waits on you right now." : "The AI managers' live work. No approval waits on you — what waits on someone else is counted in Decisions for you."
+  const n = (k: number) => `${pluralize(k, "approval")} ${k === 1 ? "waits" : "wait"} on you`
+  if (input.approvalsPage === 0) return `The AI managers' live work. ${n(here)}, decided in Decisions for you.`
+  if (here === 0) return `The AI managers' live work. ${n(input.approvalsPage)}, decided on the Approvals page.`
+  return `The AI managers' live work. ${n(yours)}: ${here} in Decisions for you and ${input.approvalsPage} on the Approvals page.`
+}
+
+/** The page's own labelled "Decisions for you" control (wave 159 round QZ pass 9, lane WC — the review at 360 / 390 / 768: the
+ *  shell header's Decisions control became an unlabelled icon at 768 and was gone below it). Rendered by the Command Center
+ *  itself, at every width, with the same count the rail reads (waitingOnYouCount over the shared queue), and a jump to the rail.
+ *  The shell header is not changed here. */
+export function DecisionsJump({ canDecide, approvalsPage = 0 }: { canDecide: boolean; approvalsPage?: number }) {
+  const queue = useContext(DecisionQueueContext)
+  const n = waitingOnYouCount({ canDecide, cards: queue ? queue.actions.length : 0, approvalsPage })
+  return (
+    <a href="#approval-queue" data-decisions-jump={n} className={`inline-flex min-h-touch items-center gap-2 rounded-full border border-border bg-card px-4 text-sm font-medium text-foreground shadow-panel hover:border-vip-champagne ${RAIL_FOCUS}`}>
+      Decisions for you
+      <span className={n > 0 ? "inline-flex min-w-6 justify-center rounded-full bg-vip-ink px-2 py-0.5 text-xs font-semibold tabular-nums text-white" : "inline-flex min-w-6 justify-center rounded-full bg-vip-sand px-2 py-0.5 text-xs font-semibold tabular-nums text-vip-ink"}>{n}</span>
+      <span className="sr-only">{n === 1 ? "decision waits" : "decisions wait"} on you — go to the list</span>
+    </a>
   )
 }
 
@@ -1618,7 +1675,7 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
   // What this seat decides on the Approvals page is ITS OWN (decisionRailFor `approvalsPage` — wave 159 round QZ pass 8, lane VE):
   // counted in "Decisions for you" and "Waiting on you", never in "Waiting on someone else".
   const elsewhere = platform ? null : (authority.approvalsPage ?? null)
-  const yours = (canDecide ? actions.length : 0) + (elsewhere?.yours ?? 0)
+  const yours = waitingOnYouCount({ canDecide, cards: actions.length, approvalsPage: elsewhere?.yours ?? 0 })
   // The rail opens on the most urgent few (the loader already orders by urgency) so the page stays scannable on a phone; the
   // rest are one press away — never hidden from the count above.
   const [showAll, setShowAll] = useState(false)
@@ -1763,6 +1820,38 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
   )
 }
 
+/**
+ * PURE — WHAT THE COMPLIANCE CHECK CHECKED, in words (wave 159 round QZ pass 9, lane WC — the review, owner: "Compliance check:
+ * cleared, consent verified" on a paid ad with no recipient, and Fair Housing never named). The verdict comes from
+ * lib/kernel/manager-dissent.ts compliancePreflight (evaluateCompliance), called by lib/kernel/command-center.ts loadCommandCenter:
+ *   · the Fair Housing wording scan (FAIR_HOUSING_PATTERNS over the copy) runs on EVERY verdict, so it is named on every one;
+ *   · the consent half reads a recipient's row (withdrawn; email opt-out or unsubscribe for an email; text opt-out for a text) only
+ *     for a client message whose row was read (`consent: "recipient"`). Broadcast copy has no recipient (`"none"`), and a message
+ *     whose row was not read passed with every flag false (`"unread"`) — neither is called verified, and "unread" is not green.
+ * Blocked and advisory keep their words; the findings list under the line says what was found.
+ */
+function complianceCheckWords(c: NonNullable<CommandCenterAction["compliance"]>, channel: string | null): { text: string; tone: "blocked" | "warn" | "clear" } {
+  if (c.status === "blocked") return { text: "Compliance check: blocked", tone: "blocked" }
+  if (c.status === "advisory") return { text: "Compliance check: advisory", tone: "warn" }
+  const scan = "the Fair Housing wording check found nothing to change"
+  if (c.consent === "recipient") {
+    const optOut = channel === "email" ? " or opted out of email" : channel === "sms" ? " or opted out of text messages" : ""
+    return { text: `Compliance check: cleared — ${scan}, and the recipient has not withdrawn${optOut}.`, tone: "clear" }
+  }
+  if (c.consent === "unread") return { text: `Compliance check: ${scan}, but the recipient's consent could not be read — check it before this goes out.`, tone: "warn" }
+  if (c.consent === "none") return { text: `Compliance check: cleared — ${scan}. It goes to an audience, not one person, so no one's consent is checked here.`, tone: "clear" }
+  return { text: `Compliance check: cleared — ${scan}.`, tone: "clear" }
+}
+
+function ComplianceCheckLine({ compliance, channel }: { compliance: NonNullable<CommandCenterAction["compliance"]>; channel: string | null }) {
+  const w = complianceCheckWords(compliance, channel)
+  return (
+    <p className={w.tone === "blocked" ? "font-medium text-destructive" : w.tone === "warn" ? "font-medium text-warning" : "font-medium text-success"} data-compliance-consent={compliance.consent ?? "unknown"}>
+      {w.text}
+    </p>
+  )
+}
+
 /** One decision — the approval-queue row (formerly ActionRow), rebuilt as a decision card. Same door, same previews. */
 function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenterAction; canDecide: boolean; onResolved: (a: CommandCenterAction, verdict: DecisionVerdict, note?: string | null) => void }) {
   const [pending, startTransition] = useTransition()
@@ -1871,9 +1960,7 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
 
       {action.compliance ? (
         <div className="mt-3 text-sm">
-          <p className={action.compliance.status === "blocked" ? "font-medium text-destructive" : action.compliance.status === "advisory" ? "font-medium text-warning" : "font-medium text-success"}>
-            Compliance check: {action.compliance.status === "blocked" ? "blocked" : action.compliance.status === "advisory" ? "advisory" : "cleared, consent verified"}
-          </p>
+          <ComplianceCheckLine compliance={action.compliance} channel={textOf(action.actionInput.channel)} />
           {action.compliance.findings.length > 0 ? (
             <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-foreground">
               {action.compliance.findings.map((f, i) => <li key={i}>{f}</li>)}
@@ -2306,6 +2393,14 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
       ) : null}
     </section>
   )
+}
+
+/** PURE — the weekly plan's reason in the page's words (wave 159 round QZ pass 9, lane WC — the review: "2 proposals have breached
+ *  SLA" in the plan). The sentence is composed in lib/intelligence/manager-weekly-exec-plan.ts (the approval-backlog move — owner
+ *  question OI-P7-6 holds the move itself, which stays); only its jargon is said the way the rest of the page says it: "overdue",
+ *  the rail's word for the same level (railTotals counts slaLevel "breached" as Overdue). Every other reason passes unchanged. */
+function plainMoveWhy(why: string): string {
+  return why.replace(/\b(\d+) proposals? (has|have) breached SLA\b/g, (_m, n: string, v: string) => `${n} ${v === "has" ? "proposal is" : "proposals are"} overdue`)
 }
 
 /** PURE — the chip beside one move of the AI executive standup (wave 159 round QZ, fix lane FQ1). It printed the raw impact band

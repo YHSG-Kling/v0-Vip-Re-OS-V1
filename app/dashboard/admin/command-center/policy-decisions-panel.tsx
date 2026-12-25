@@ -46,6 +46,23 @@ const DECISION_BADGE: Record<string, string> = {
 export function PolicyDecisionsPanel({ groups, whole = false }: { groups: PolicyDecisionGroup[]; whole?: boolean }) {
   const total = groups.reduce((n, g) => n + g.rows.length, 0)
 
+  // ONE LINE WHEN NOTHING IS FLAGGED (wave 159 round QZ pass 9, lane WC — the review, office broker: a large empty "Policy
+  // decisions" card, and "amber or red verdict on the policy ledger" — the system's own colors and table name). The empty state is
+  // one bordered line with the same scope rule (a narrower seat is told what is not checked here, never "came back clean"); the
+  // subtitle says what the list holds in the words its rows use ("Needs a look", "Blocked" — DECISION_LABEL above).
+  if (total === 0) {
+    return (
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-panel border border-border border-l-4 border-l-amber-500 bg-card px-4 py-3" data-policy-card="empty">
+        <h2 className="text-sm font-semibold">Policy decisions</h2>
+        <p className="text-sm text-muted-foreground" data-policy-empty={whole ? "whole" : "scoped"}>
+          {whole
+            ? "Nothing the rules flagged for a look or blocked right now."
+            : "Nothing the rules flagged on the deals in your view. Decisions that are not tied to a deal cover the whole brokerage and are not checked here."}
+        </p>
+      </div>
+    )
+  }
+
   return (
     <Card className="border-l-4 border-l-amber-500">
       <CardHeader className="pb-3">
@@ -53,20 +70,14 @@ export function PolicyDecisionsPanel({ groups, whole = false }: { groups: Policy
           <div>
             <CardTitle className="text-lg">Policy decisions</CardTitle>
             <CardDescription>
-              Every amber or red verdict on the policy ledger — the reasons, the recommended move, and who has to approve
+              What the rules flagged for a look or blocked — the reasons, the suggested next step, and who has to approve
             </CardDescription>
           </div>
           <Scale aria-hidden="true" className="h-5 w-5 shrink-0 text-amber-600" />
         </div>
       </CardHeader>
       <CardContent>
-        {total === 0 ? (
-          <p className="py-2 text-sm text-muted-foreground" data-policy-empty={whole ? "whole" : "scoped"}>
-            {whole
-              ? "No amber or red decisions on the ledger right now."
-              : "No amber or red decisions on the deals in your view. Decisions that are not tied to a deal cover the whole brokerage and are not checked here."}
-          </p>
-        ) : (
+        {(
           <div className="space-y-4">
             {groups.map((g) => (
               <div key={g.transactionId ?? "__unattached__"}>

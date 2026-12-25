@@ -266,9 +266,12 @@ async function main() {
     const whyOf = (acts: any[]) => String(((items ? items([], acts, NOW) : []) as any[]).find((x) => x.key === "human_intervention:sla_breached")?.why ?? "")
     const two = whyOf([a("a1", "ads_manager"), a("a2", "campaign_orchestrator")]), oneMgr = whyOf([a("a1", "campaign_orchestrator"), a("a2", "campaign_orchestrator")]), one = whyOf([a("a1", "campaign_orchestrator")])
     check("VE4 POSITIVE CONTROL the finder recognises the base sentence's mismatch in a specimen (two approvals, \"drafted it\")", /drafted it;/.test("The managers drafted it; nothing reaches a client until a human releases it"))
-    check("VE4 NEGATIVE (red at base) — two approvals by two managers: \"The managers drafted them … releases them\"", /^The managers drafted them; nothing reaches a client until a human releases them, and the SLA is already breached\.$/.test(two), two)
+    // PIN MOVED (wave 159 round QZ pass 9, lane WC — the review: "SLA" and "breached" are jargon): the sentence's last clause says
+    // "they are already overdue", the rail's own word for the same level. The rule — number agreement — is unchanged, and the
+    // sentence still ends on that clause, in the plural.
+    check("VE4 NEGATIVE (red at base) — two approvals by two managers: \"The managers drafted them … releases them\"", /^The managers drafted them; nothing reaches a client until a human releases them, and they are already overdue\.$/.test(two), two)
     check("VE4 NEGATIVE (red at base) — two approvals by one manager: \"The manager drafted them\"; one approval: \"The manager drafted it … releases it\"",
-      /^The manager drafted them;/.test(oneMgr) && /^The manager drafted it; nothing reaches a client until a human releases it,/.test(one), [oneMgr, one])
+      /^The manager drafted them;/.test(oneMgr) && /^The manager drafted it; nothing reaches a client until a human releases it, and it is already overdue\.$/.test(one), [oneMgr, one])
   }
 
   // ═══ VE5 — the approver-order paragraph, folded ════════════════════════════════════════════════════════════════════════
@@ -293,8 +296,11 @@ async function main() {
     check("VE6 POSITIVE CONTROL with no Approvals-page answer the rail is unchanged: \"Decisions for you 0\" and the newsletter waits on someone else (fail closed — nothing is claimed unasked)",
       /Decisions for you 0/.test(vn) && /Waiting on someone else: 1/.test(vn) && !/Decide on the Approvals page/.test(vn), vn.slice(0, 400))
     check("VE6 NEGATIVE (red at base) — the Approvals page admits the lead for it: \"Decisions for you 1\", \"Waiting on you: 1 · 1 overdue\", no \"Waiting on someone else\", and the door named and linked (href=\"/approvals\")",
-      /Decisions for you 1/.test(vy) && /Waiting on you: 1 · 1 overdue/.test(vy) && !/Waiting on someone else: \d/.test(vy) && /Yours to decide on the Approvals page/.test(vy)
-        && /<a href="\/approvals"[^>]*>Decide on the Approvals page/.test(yes) && /1 newsletter is yours to decide on the Approvals page\./.test(vy), vy.slice(0, 600))
+      // PIN MOVED (wave 159 round QZ pass 9, lane WC — the review, team lead: two identical "Decide on the Approvals page" buttons,
+      // the hero's and this block's, and the explanation three times). The block is one line now: the door, named and linked; the
+      // count stays the rail's figure and chip, the kinds the rail's line. The rule — counted as theirs, said, and linked — holds.
+      /Decisions for you 1/.test(vy) && /Waiting on you: 1 · 1 overdue/.test(vy) && !/Waiting on someone else: \d/.test(vy) && /data-approvals-page-yours="1"/.test(yes)
+        && /<a href="\/approvals"[^>]*>Open the Approvals page/.test(yes) && /1 newsletter is yours to decide on the Approvals page\./.test(vy), vy.slice(0, 600))
     check("VE6 NEGATIVE (red at base) — still no card and no draft reaches the lead (the Command Center door refuses the seat): the rail is review mode with no actions",
       !!r && r.authority.mode === "review" && r.authority.canDecide === false && r.actions.length === 0 && r.authority.approvalsPage?.yours === 1 && r.authority.totals?.waiting === 0 && !/A note from Jordan/.test(vy),
       r ? { mode: r.authority.mode, actions: r.actions.length, ap: r.authority.approvalsPage, waiting: r.authority.totals?.waiting } : absent("decisionRailFor"))
@@ -383,7 +389,10 @@ async function main() {
     check("VE8 POSITIVE several offices are each named (no ambiguous \"its\"); the owner reads \"you own the brokerage\"; a line the map has no words for is kept, the label's name said once",
       JSON.stringify(two) === JSON.stringify(["you are managing broker of North Office", "you hold office leadership of South Office"]) && JSON.stringify(owner) === JSON.stringify(["you own the brokerage"]) && JSON.stringify(odd) === JSON.stringify(["some future basis for this office"]), { two, owner, odd })
     const page = code(P.PAGE)
-    check("VE8 FACT the box reads the SAME data: basisOnce over plainScopeBasis(baseScope?.basis, scopeNames) and the label's own names", /basisOnce\(plainScopeBasis\(baseScope\?\.basis, scopeNames\), labelNames,/.test(page) && /Showing: \{scopeLabel\}/.test(page))
+    // PIN MOVED (wave 159 round QZ pass 9, lane WC — the review, office broker: the scope stated four times): the box moved into the
+    // masthead, under the scope pill that already names the label ("Showing: {scopeLabel}" was that label a second time). The rule
+    // is the same — the basis is read from the SAME data, and is said beside the label it explains (the panel's scopeNote).
+    check("VE8 FACT the box reads the SAME data: basisOnce over plainScopeBasis(baseScope?.basis, scopeNames) and the label's own names", /basisOnce\(plainScopeBasis\(baseScope\?\.basis, scopeNames\), labelNames,/.test(page) && /Yours because \{scopeBasisWords\.join\("; "\)\}/.test(page) && /scopeNote=\{scopeNote\}/.test(page))
   }
 
   // ═══ VE9 — not defects, proved ════════════════════════════════════════════════════════════════════════════════════════
