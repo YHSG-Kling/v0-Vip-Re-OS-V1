@@ -10,7 +10,7 @@ import {
 import { ProfileLeadCaptureForm } from "./profile-lead-capture-form"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
 import { listingPhotoUrl, readableTextOn, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
-import { HomeCover, TenantMarkBadge } from "@/app/components/portal/HomeCover"
+import { BrokerageBrand, HomeCover } from "@/app/components/portal/HomeCover"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 
 export const dynamic = "force-dynamic"
@@ -259,17 +259,7 @@ export default async function AgentPublicProfilePage({
       {profile.brokerageName && (
         <header className="sticky top-0 z-40 border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur" style={{ borderTopColor: brand, borderTopWidth: 4 }} data-agent-brokerage-bar="">
           <div className="max-w-5xl mx-auto flex h-14 items-center px-6">
-            {profile.brokerageSiteHref ? (
-              <Link href={profile.brokerageSiteHref} className="flex min-w-0 items-center gap-2.5 rounded-sm text-sm font-semibold text-gray-900 hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900" data-agent-brokerage-site="">
-                {mark ? <TenantMarkBadge brand={mark} /> : null}
-                <span className="truncate">{profile.brokerageName}</span>
-              </Link>
-            ) : (
-              <span className="flex min-w-0 items-center gap-2.5 text-sm font-semibold text-gray-900">
-                {mark ? <TenantMarkBadge brand={mark} /> : null}
-                <span className="truncate">{profile.brokerageName}</span>
-              </span>
-            )}
+            <BrokerageBrand name={profile.brokerageName} mark={mark} href={profile.brokerageSiteHref} siteAttr="data-agent-brokerage-site" />
           </div>
         </header>
       )}

@@ -161,7 +161,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
       <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <Label htmlFor="showing-first-name" className="text-xs text-gray-700">
+          <Label htmlFor="showing-first-name" className="mb-1.5 text-xs text-gray-700">
             First Name
           </Label>
           <Input
@@ -173,7 +173,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           />
         </div>
         <div>
-          <Label htmlFor="showing-last-name" className="text-xs text-gray-700">
+          <Label htmlFor="showing-last-name" className="mb-1.5 text-xs text-gray-700">
             Last Name
           </Label>
           <Input
@@ -187,7 +187,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
       </div>
 
       <div>
-        <Label htmlFor="showing-email" className="text-xs text-gray-700">
+        <Label htmlFor="showing-email" className="mb-1.5 text-xs text-gray-700">
           Email
         </Label>
         <Input
@@ -201,7 +201,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
       </div>
 
       <div>
-        <Label htmlFor="showing-phone" className="text-xs text-gray-700">
+        <Label htmlFor="showing-phone" className="mb-1.5 text-xs text-gray-700">
           Phone (optional)
         </Label>
         <Input
@@ -217,7 +217,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
 
       <div className="space-y-3">
       <div>
-        <Label htmlFor="showing-date" className="text-xs text-gray-700">
+        <Label htmlFor="showing-date" className="mb-1.5 text-xs text-gray-700">
           Preferred Date &amp; Time
         </Label>
         <Input
@@ -230,7 +230,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
       </div>
 
       <div>
-        <Label htmlFor="showing-notes" className="text-xs text-gray-700">
+        <Label htmlFor="showing-notes" className="mb-1.5 text-xs text-gray-700">
           Notes (optional)
         </Label>
         <Textarea
@@ -242,7 +242,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
         />
       </div>
 
-      <fieldset className="space-y-1.5 border-t border-gray-200 pt-2">
+      <fieldset className="space-y-1.5">
         <legend className="text-xs font-medium text-gray-900">
           Are you currently working with another real estate agent?
         </legend>
@@ -275,7 +275,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
       </div>
 
       {/* C15 — the ONE consent component (service delivery required; marketing optional, per channel). */}
-      <ConsentBoxes {...consent.boxProps} idPrefix="public-showing-consent" compact className="lg:text-sm" />
+      <ConsentBoxes {...consent.boxProps} idPrefix="public-showing-consent" compact className="lg:text-sm [&_[data-privacy-notice-link]]:rounded-md [&_[data-privacy-notice-link]]:border [&_[data-privacy-notice-link]]:border-border [&_[data-privacy-notice-link]]:px-3 [&_[data-terms-link]]:min-w-11 [&_[data-terms-link]]:justify-center [&_[data-terms-link]]:rounded-md [&_[data-terms-link]]:border [&_[data-terms-link]]:border-border [&_[data-terms-link]]:px-3" />
 
       {errorMsg && (
         <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1.5">
