@@ -132,7 +132,7 @@ export function AgentActionQueueCard() {
   if (items.length === 0) return null  // inbox zero, hide
 
   return (
-    <Card className="border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-white">
+    <Card className="gap-2 py-4 border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-white">
       <CardHeader className="pb-2">
         {/* Below sm the impact block sits on its own line under the title (wave 159 round QZ, lane FR-A — at 360/390 the title
             and its "1 RANKED" pill wrapped beside it). */}

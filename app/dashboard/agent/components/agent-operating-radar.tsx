@@ -100,7 +100,7 @@ export function AgentOperatingRadar({ stats, loading }: AgentOperatingRadarProps
     return (
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         {[...Array(6)].map((_, i) => (
-          <Card key={i} className="animate-pulse">
+          <Card key={i} className="animate-pulse gap-0 py-0">
             <CardContent className="p-4">
               <div className="h-16 bg-muted rounded" />
             </CardContent>
@@ -114,7 +114,9 @@ export function AgentOperatingRadar({ stats, loading }: AgentOperatingRadarProps
     <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
       {tiles.map((tile, idx) => (
         <Link key={idx} href={tile.href}>
-          <Card className={`border-l-4 ${tile.color} hover:shadow-md transition-shadow cursor-pointer h-full`}>
+          {/* Padded ONCE — the content's p-4. The card's own py-6 + gap-6 sat on top of it: 40 px of blank above the icon and
+              below the hint in every tile (wave 159 round QZ pass 8, lane VF — the review's "large blank bands"). */}
+          <Card className={`gap-0 py-0 border-l-4 ${tile.color} hover:shadow-md transition-shadow cursor-pointer h-full`}>
             <CardContent className="p-4">
               <div className="flex items-start justify-between">
                 <tile.icon className={`h-5 w-5 ${tile.iconColor}`} />

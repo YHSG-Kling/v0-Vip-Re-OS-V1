@@ -38,7 +38,9 @@ export function SetupReadinessCardView({ readiness, footer }: { readiness: Setup
       {readiness.nextAction && (
         <Link href={readiness.nextAction.href} className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2 hover:bg-indigo-50">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-indigo-900">Next: {readiness.nextAction.label}</p>
+            {/* "Setup step:", not "Next:" — on the agent home it sat under Today's focus, whose hero is THE next action, so two
+                "Next"s competed (wave 159 round QZ pass 8, lane VF). This card's step is a setup step and says so. */}
+            <p className="text-sm font-medium text-indigo-900">Setup step: {readiness.nextAction.label}</p>
             {/* Wraps instead of ending in "…" (wave 159 round QZ, lane R1: "You can't put a document out for signature until your
                 license is on file — the c…" at 360 / 390 on the agent home). */}
             <p className="break-words text-xs text-indigo-700/80">{readiness.nextAction.why}</p>

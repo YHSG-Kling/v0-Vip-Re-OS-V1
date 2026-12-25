@@ -635,8 +635,10 @@ export async function getAgentMarketingDelegations(): Promise<{
   myPublishAccounts: Array<{ id: string; platform: string; name: string }>
   seatConstraint: { staffSeat: { allowed: boolean; message: string }; producerSeat: { allowed: boolean; message: string } } | null
   delegatedReview: string[]; canSetReview: boolean
+  /** Round QZ pass 8 (lane VA): the board lists the VIEWER alone — they are the one agent it is for, so the panel says "you". */
+  selfOnly: boolean
 }> {
-  const empty = { principals: [], staff: [], grants: [], myPublishAccounts: [], seatConstraint: null, delegatedReview: [], canSetReview: false }
+  const empty = { principals: [], staff: [], grants: [], myPublishAccounts: [], seatConstraint: null, delegatedReview: [], canSetReview: false, selfOnly: false }
   const s = await agentGrantActor()
   if (!s) return { success: false, ...empty, error: "Sign in to manage delegated marketing." }
   const svc = s.svc as any, B = s.actor.brokerageId, me = s.actor.userId
@@ -675,7 +677,7 @@ export async function getAgentMarketingDelegations(): Promise<{
   const { readDelegatedReviewPolicy, delegationSeatConstraint } = await import("@/lib/marketing/agent-delegated-work")
   const policy = await readDelegatedReviewPolicy(svc, B)
   const otherStaff = staff.filter((x) => x.userId !== me)
-  return { success: true, principals, staff: otherStaff, grants, myPublishAccounts, seatConstraint: otherStaff.length ? null : await delegationSeatConstraint(svc, B), delegatedReview: policy.require, canSetReview: h.scope.aggregate }
+  return { success: true, principals, staff: otherStaff, grants, myPublishAccounts, seatConstraint: otherStaff.length ? null : await delegationSeatConstraint(svc, B), delegatedReview: policy.require, canSetReview: h.scope.aggregate, selfOnly: principals.length === 1 && principals[0].userId === me }
 }
 
 /** WAVE 157 (157B): the AGENT confirms a grant their team lead / broker issued, so it no longer rests on that grantor. */

@@ -334,7 +334,9 @@ async function main() {
   {
     const FX = await load("scripts/preview/fixtures.ts")
     const db = fn(FX, "buildFixtures") ? (await as(null, async () => FX.buildFixtures())) as any : null
-    const task = (db?.tasks ?? []).find((t: any) => /^Order the appraisal for 157 Tidewater Drive$/.test(String(t.title)))
+    // PIN MOVED (wave 159 round QZ pass 8, lane VF): the task carries the live rule's verb — "Ask the lender to order the appraisal
+    // for 157 Tidewater Drive" — and the finding NAMES it instead of restating the step in a second sentence with a frozen "is due".
+    const task = (db?.tasks ?? []).find((t: any) => /^Ask the lender to order the appraisal for 157 Tidewater Drive$/.test(String(t.title)))
     const finding = (db?.proactive_interventions ?? []).find((r: any) => r.transaction_id === task?.transaction_id && /Appraisal is not ordered/.test(String(r.issue_detected)))
     const due = task?.due_date ? new Date(`${task.due_date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : "?"
     const rec = String(finding?.ai_recommendation ?? "")
@@ -342,11 +344,11 @@ async function main() {
     check("E1 NEGATIVE (red at base) — the finding on the appraisal deal (read by the Action Queue and the coaching Intervention card) no longer asks to \"confirm the appraisal order\" for an appraisal it says was never ordered",
       !!finding && !CONTRA.test(rec), rec || "(no finding)")
     check("E1 NEGATIVE (red at base) — its step is the task's step: order the appraisal (through the lender, the live rule), naming the task and its due date",
-      /^Ask the lender to order the appraisal today/.test(rec) && rec.includes(`“${task?.title}”`) && rec.includes(`due ${due}`), { rec, due })
+      /^Ask the lender to order the appraisal\b/.test(String(task?.title)) && rec.includes(`“${task?.title}”`) && rec.includes(`due ${due}`) && !/\b(?:is|was) due\b/.test(rec), { rec, due })
     check("E1 POSITIVE CONTROL the contradiction finder matches the old copy", CONTRA.test("Ask the lender to confirm the appraisal order today."))
     check("E1 POSITIVE the live rule it follows exists: an unordered appraisal is the lender's to order (Ping the lender)",
       /detail:\s*`Lender hasn't recorded an appraisal-ordered date\.[^`]*Ping the lender now\.`/.test(code("lib/transactions/closing-orchestration.ts")) && /suggestedRecipient: "lender",\s*bucketKey:\s*"appraisal"/.test(code("lib/transactions/closing-orchestration.ts")))
-    check("E2 POSITIVE lane SA's D9 holds: the task is \"Order the appraisal for 157 Tidewater Drive\", the finding still says the appraisal is not ordered", !!task && !!finding)
+    check("E2 POSITIVE lane SA's D9 holds: the task is \"Ask the lender to order the appraisal for 157 Tidewater Drive\", the finding still says the appraisal is not ordered", !!task && !!finding)
   }
 
   // ═══ F. THE 0–10 SCALE AT 360 ════════════════════════════════════════════════════════════════════════════════════════════

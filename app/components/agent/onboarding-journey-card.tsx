@@ -43,7 +43,9 @@ export function OnboardingJourneyCard({ agentId }: { agentId: string }) {
         </div>
 
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Today&apos;s priorities</p>
+          {/* "Your next steps", not "Today's priorities": these are the journey's onboarding steps, and on the empty agent home
+              they sat under Today's focus saying nothing is due today (wave 159 round QZ pass 8, lane VF). */}
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Your next steps</p>
           <div className="space-y-2">
             {j.plan.priorityTasks.map((t, i) => (
               <div key={i} className="flex items-start gap-2">

@@ -370,20 +370,20 @@ const LEAK_SAMPLE_UNIT: Partial<Record<CoachingLeakKey, [string, string]>> = {
 /** Why a leak ranks where it does: how far past its own line it is (raw), and what moved it — a small sample, a team-wide
  *  pattern, a last focus that improved, or one that did not move. */
 interface RankReason { raw: number; smallSample: number | null; teamWide: boolean; improving: boolean; stuck: boolean }
-/** PURE. Why the focus comes before the NEXT leak, in plain words: "<Top> first:", then the next one's own number and the line it
- *  is flagged at, and what put it second — further from where it should be, a small sample, a team-wide pattern, already
- *  improving, or a focus that did not move last week. Never the severity score. */
-function whyFirstSentence(top: Pick<RankedLeak, "label">, next: Pick<RankedLeak, "key" | "label" | "value" | "line">, topWhy: RankReason | undefined, why: RankReason | undefined): string {
-  const flagged = `${fmtLeak(next.key, next.value)}; we flag ${LEAK_METRIC[next.key].worse === "higher" ? "anything at or above" : "anything at or below"} ${fmtLeak(next.key, next.line)}`
-  const nextName = `${next.label.toLowerCase()} (${flagged})`
+/** PURE. Why the focus beat the NEXT leak, in plain words, from the same values: "Chosen over <next> (<its number>) because …" (a
+ *  small sample, team-wide, already improving, a focus that did not move, or further off). Never the severity score nor the flag
+ *  line — scoring logic stays behind "How this is scored" under the ring (wave 159 round QZ pass 8, lane VF — the review: it read
+ *  "Competency gap first: assigned training (33%; we flag anything at or below 50%) is further off, but …, so it comes second."). */
+function whyFirstSentence(next: Pick<RankedLeak, "key" | "label" | "value">, topWhy: RankReason | undefined, why: RankReason | undefined): string {
+  const nextName = `${next.label.toLowerCase()} (${fmtLeak(next.key, next.value)})`
   const unit = LEAK_SAMPLE_UNIT[next.key]
   if (why && topWhy && why.raw > topWhy.raw) {
-    if (why.smallSample !== null && unit) return `${top.label} first: ${nextName} is further off, but it rests on only ${why.smallSample} ${why.smallSample === 1 ? unit[0] : unit[1]} so far, so it comes second.`
-    if (why.teamWide) return `${top.label} first: ${nextName} is further off, but it is a team-wide pattern, not yours alone, so it comes second.`
-    if (why.improving) return `${top.label} first: ${nextName} is further off, but it is already improving, so it comes second.`
-    if (topWhy.stuck) return `${top.label} first: it did not move after last week's focus, so it stays ahead of ${nextName}.`
+    if (why.smallSample !== null && unit) return `Chosen over ${nextName} because that rests on only ${why.smallSample} ${why.smallSample === 1 ? unit[0] : unit[1]} so far.`
+    if (why.teamWide) return `Chosen over ${nextName} because that is a team-wide pattern, not yours alone.`
+    if (why.improving) return `Chosen over ${nextName} because that is already improving.`
+    if (topWhy.stuck) return `Chosen over ${nextName} because this one did not move after last week's focus.`
   }
-  return `${top.label} first: it is further from where it should be than ${nextName}.`
+  return `Chosen over ${nextName} because this one is further from where it should be.`
 }
 
 /** PURE. Did a metric move the better way, the worse way, or not at all (within its tolerance)? */
@@ -611,7 +611,7 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
       // The severity score ranks the leaks; the sentence carries the agent's own numbers and the REASON in plain words — it said
       // "further past its line than assigned training (33% against 50%)" (wave 159 round QZ pass 6, lane TA, the review: internal
       // scoring language), and when a small sample or a team-wide pattern decided the order that sentence was not even true.
-      whyThisFocus = whyFirstSentence(top, ranked[1], rankReason.get(top.key), rankReason.get(ranked[1].key))
+      whyThisFocus = whyFirstSentence(ranked[1], rankReason.get(top.key), rankReason.get(ranked[1].key))
     }
   } else if (strengths.length > 0) {
     focusThisWeek = `No leaks this week — keep doing what's working: ${strengths[0]}`

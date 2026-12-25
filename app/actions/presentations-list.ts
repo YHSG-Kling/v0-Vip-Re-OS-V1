@@ -90,13 +90,29 @@ export async function linkPresentationToListingSeller(presentationId: string): P
   if (!facts.ok) return { success: false, error: `Nothing was changed: ${facts.reason}.` }
   if (!facts.listing || !facts.seller) return { success: false, error: "No listing with a seller on record matches this presentation's address." }
 
-  const { data: linked, error } = await svc.from("listing_presentations")
-    .update({ contact_id: facts.seller.id, updated_at: new Date().toISOString() })
-    .eq("id", id).eq("brokerage_id", me.brokerage_id).is("contact_id", null)
-    .select("id")
-  if (error) return { success: false, error: `The seller was not linked: ${error.message}` }
-  if (!linked || linked.length === 0) return { success: false, error: "The seller was not linked — the presentation changed since you opened it. Reload and try again." }
+  // EVIDENCE (architectural law 5; test:os-coverage-ledger found this door unledgered, 2026-12-25): pointing a presentation at a
+  // seller decides who may receive its private link, so the write runs inside the action ledger — who linked it, which listing's
+  // seller was chosen, and what happened. The checks above stay outside: a refusal before the write is not an act.
+  const seller = facts.seller
+  const listingId = facts.listing.id
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const result = await ledgerSessionAction({
+    brokerageId: me.brokerage_id, action: "seller.presentation.link_seller", actor: { type: "user", userId: user.id },
+    subject: { type: "listing_presentation", id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
+    detail: { listing_id: listingId, seller_contact_id: seller.id },
+  }, async (): Promise<{ success: true; sellerName: string | null } | { success: false; error: string }> => {
+    const { data: linked, error } = await svc.from("listing_presentations")
+      .update({ contact_id: seller.id, updated_at: new Date().toISOString() })
+      .eq("id", id).eq("brokerage_id", me.brokerage_id).is("contact_id", null)
+      .select("id")
+    if (error) return { success: false, error: `The seller was not linked: ${error.message}` }
+    if (!linked || linked.length === 0) return { success: false, error: "The seller was not linked — the presentation changed since you opened it. Reload and try again." }
+    return { success: true, sellerName: seller.name }
+  })
+  if (!("sellerName" in result) || result.success !== true) {
+    return { success: false, error: ("error" in result && result.error) || "The seller was not linked — nothing was changed." }
+  }
   const { revalidatePath } = await import("next/cache")
   revalidatePath(`/dashboard/listings/presentations/${id}`)
-  return { success: true, sellerName: facts.seller.name }
+  return { success: true, sellerName: result.sellerName }
 }

@@ -211,10 +211,13 @@ async function main() {
       /Scripts ready to post/.test(PAGE) && /Script ready to post/.test(PAGE) && !/>Post Today</.test(PAGE))
 
     section("A5 · agent home: an empty gameplan says so and offers the first step")
-    const empty = /data-gameplan-empty=""[\s\S]{0,400}Nothing on today&apos;s gameplan yet\. Add a contact or a deal and it appears here\.[\s\S]{0,300}href="\/crm\/contacts\/new"[^>]*>Add a contact</.exec(PAGE)?.[0] ?? ""
+    // PIN MOVED (wave 159 round QZ pass 8, lane VF — the review: the empty home offered "add a contact" twice). The empty gameplan still
+    // says so; its own "Add a contact" button is gone — the page's ONE add-a-contact button is Next Best Actions' "Add your first
+    // contact" (wave159-fb I2 holds it). Same rule: an empty gameplan says it is empty and where it fills in from.
+    const empty = /data-gameplan-empty=""[\s\S]{0,400}Nothing on today&apos;s gameplan yet\. It fills in from your contacts and deals\./.exec(PAGE)?.[0] ?? ""
     const guardIdx = PAGE.indexOf("!(gameplan.people_to_call?.length > 0) && !(gameplan.deals_to_protect?.length > 0) && !(gameplan.content_to_post?.length > 0) && !gameplan.ai_summary && nextActions.length === 0 ?")
-    check("A5 NEGATIVE (red at base) — with nothing to call, protect, post or tie up and no summary, the gameplan card says \"Nothing on today's gameplan yet…\" with \"Add a contact\"",
-      !!empty && guardIdx > 0 && guardIdx < PAGE.indexOf("data-gameplan-empty"), { empty: !!empty, guardIdx })
+    check("A5 NEGATIVE (red at base) — with nothing to call, protect, post or tie up and no summary, the gameplan card says \"Nothing on today's gameplan yet…\" — and adds no second add-a-contact button",
+      !!empty && guardIdx > 0 && guardIdx < PAGE.indexOf("data-gameplan-empty") && !/href="\/crm\/contacts\/new"/.test(PAGE), { empty: !!empty, guardIdx })
     check("A5 POSITIVE the add-a-contact route exists", existsSync(join(ROOT, "app/crm/contacts/new/page.tsx")))
 
     section("A6 · agent home: the cards below fill two balanced columns, so neither ends far above the other")
@@ -324,13 +327,16 @@ async function main() {
       check("C3 POSITIVE the brief ranks the competency gap first and assigned training second (the review's screen)", b.ranked?.[0]?.key === "competency_gap" && b.ranked?.[1]?.key === "education", b.ranked?.map((r: any) => r.key))
       check("C3 NEGATIVE (red at base) — the focus says it plainly: \"Do this first: your buyer consultation score is 40/100, and we flag anything at 60/100 or below.\" — no \"the week's one rep\"",
         /^Do this first: your buyer consultation score is 40\/100, and we flag anything at 60\/100 or below\. Take the Academy module assigned for it this week\.$/.test(b.focusThisWeek) && !/one rep/.test(said), b.focusThisWeek)
+      // PIN MOVED (wave 159 round QZ pass 8, lane VF — the review: the why still exposed the ranking: "<Top> first: … (33%; we flag
+      // anything at or below 50%) is further off, but …, so it comes second."). Same rule — plain words and TRUE, the same reason
+      // from the same values — now "Chosen over <runner-up> (<its number>) because …", the flag line left to "How this is scored".
       check("C3 NEGATIVE (red at base) — why it comes first, in plain words and TRUE: training is further off but rests on 3 lessons; no \"further past its line\" / \"flag point\" scoring language",
-        /^Competency gap first: assigned training \(33%; we flag anything at or below 50%\) is further off, but it rests on only 3 assigned lessons so far, so it comes second\.$/.test(b.whyThisFocus ?? "")
+        /^Chosen over assigned training \(33%\) because that rests on only 3 assigned lessons so far\.$/.test(b.whyThisFocus ?? "")
         && !/further past its line|flag point|against a flag/.test(said), b.whyThisFocus)
       check("C3 NEGATIVE (red at base) — with a runner-up the focused score is said ONCE across the focus and why (wave159-fb-guard G3's rule; the old why repeated \"40/100\")", occurrences(said, "40/100") === 1, said)
       const plain = AC.composeCoachingBrief({ ...stats(40), lessonsAssigned: 12, lessonsCompleted: 5, educationCompletionPct: 42, competencyGaps: [{ skill: "buyer_consultation", label: "Buyer consultation", score: 20, evidence: "e" }] }) as any
-      check("C3 NEGATIVE (red at base) — when the focus IS further from its mark, the why says so in the same plain words (still \"<Top> first:\", wave159-zd3-guard Z21)",
-        /^Competency gap first: it is further from where it should be than assigned training \(42%; we flag anything at or below 50%\)\.$/.test(plain.whyThisFocus ?? ""), plain.whyThisFocus)
+      check("C3 NEGATIVE (red at base) — when the focus IS further from its mark, the why says so in the same plain words (\"Chosen over <runner-up>\", wave159-zd3-guard Z21)",
+        /^Chosen over assigned training \(42%\) because this one is further from where it should be\.$/.test(plain.whyThisFocus ?? ""), plain.whyThisFocus)
     } else check("C3 composeCoachingBrief loads", false, AC.__err)
   }
 
@@ -356,11 +362,18 @@ async function main() {
       /linkedId: row\.item_id \? String\(row\.item_id\) : null,\s*type: "legacy"/.test(code("lib/kernel/approval-queue-aggregator.ts")))
     const C = code("app/dashboard/marketing/studio/components/content-command-center.tsx")
     check("D4 NEGATIVE (red at base) — the card reads the SAME queue the agent's home counts (/api/approvals/pending) and opens it (/approvals); the count handed in is the awaiting pieces found there",
-      /fetch\("\/api\/approvals\/pending"\)/.test(C) && /href="\/approvals"/.test(C) && /r\.lifecycle\.stage === "awaiting_approval" && queueIds\.has\(r\.sourceId\)/.test(C) && /decisionsEmptyLine\(awaitingShown, queueIds === undefined \? null : yoursShown\)/.test(C))
+      /fetch\("\/api\/approvals\/pending"\)/.test(C) && /href="\/approvals"/.test(C) && /r\.lifecycle\.stage === "awaiting_approval" && queueIds\.has\(r\.sourceId\)/.test(C) && /decisionsEmptyLine\(awaitingShown, queueIds === undefined \? null : yoursShown(?:\)|, )/.test(C)) /* PIN MOVED (round QZ pass 8, lane VA): the card also hands in the awaiting pieces the queue does NOT hold, so it can name them and their approver (test:wave159-va drives that); the rule held here — the count handed in is the queue's — is unchanged */
     check("D4 POSITIVE CONTROL that route lists the viewer's queue through the one helper", /pendingApprovalsForViewer\(\{ userId, brokerageId, userType \}\)/.test(code("app/api/approvals/pending/route.ts")) && existsSync(join(ROOT, "app/approvals/page.tsx")))
     const decAt = C.indexOf('aria-labelledby="ccc-decisions"'), flowAt = C.indexOf('aria-labelledby="ccc-flow"'), artAt = C.indexOf('aria-labelledby="ccc-artifacts"'), emptyAt = C.indexOf('data-surface-state="empty"')
-    check("D3 NEGATIVE (red at base) — \"Approval and next steps\" comes before \"From a client's question…\" (at 390 and at 1440), after the one empty state",
-      emptyAt > 0 && decAt > emptyAt && flowAt > decAt && artAt > flowAt, { emptyAt, decAt, flowAt, artAt })
+    // PIN MOVED (round QZ pass 8, lane VA — reviewer T2: the card still sat below the Catalog intro, search, the Create card and
+    // the status chips). The rule this check holds is unchanged — "Approval and next steps" comes before "From a client's
+    // question…", which comes before the pieces, and it is never drawn over the one empty state. It was read as SOURCE ORDER
+    // after the empty state's block (the card sat in that block's else-branch); the card now comes straight after the Catalog
+    // heading, before the Create panel, drawn only once a reading exists (`ready` excludes the error, the first load and `empty`).
+    const createAt = C.indexOf("{createPanel}")
+    check("D3 NEGATIVE (red at base) — \"Approval and next steps\" comes before \"From a client's question…\" (at 390 and at 1440), before the Create panel, and never over the one empty state",
+      emptyAt > 0 && decAt > 0 && createAt > decAt && flowAt > decAt && artAt > flowAt
+        && /const ready = !error && !\(loading && rows\.length === 0\) && !empty\b/.test(C) && /\{ready \? \(\s*<section aria-labelledby="ccc-decisions"/.test(C), { emptyAt, decAt, createAt, flowAt, artAt })
     const detail = /<section aria-labelledby="ccc-detail" className="([^"]*)"/.exec(C)?.[1] ?? ""
     check("D3 NEGATIVE (red at base) — the piece's story sits beside the list at its top (one grid row) and still sticks", /lg:row-start-1/.test(detail) && /lg:sticky/.test(detail) && !/lg:grid-rows-\[auto_1fr\]/.test(C), detail)
   }

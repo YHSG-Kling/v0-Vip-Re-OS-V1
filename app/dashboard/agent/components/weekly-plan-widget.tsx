@@ -102,7 +102,7 @@ export function WeeklyPlanWidget({ agentId, onQuiet }: Props) {
   })} – ${weekEnd.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
 
   return (
-    <Card>
+    <Card className="gap-2 py-4">
       <CardHeader className="pb-2">
         <CardTitle className="text-sm flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <span className="flex items-center gap-2">

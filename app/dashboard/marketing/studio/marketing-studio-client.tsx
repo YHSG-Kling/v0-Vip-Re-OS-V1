@@ -1899,7 +1899,10 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
               width, so at 390 fifteen cells shared ~330 px (~18 px each) and the labels printed on top of each other, the open tab an
               icon-only sliver and "Calculators" clipped (reviewers S1, S2: 24 / 28 text overlaps). flex: none restores the 92 px cell. */}
           <div ref={tabStrip.ref} className="flex min-w-0 items-stretch gap-1 max-md:rounded-xl max-md:bg-muted max-md:p-2">
-          <TabsList className="flex w-full min-w-0 flex-1 justify-start gap-1 overflow-x-auto h-auto bg-muted p-2 rounded-xl max-md:bg-transparent max-md:p-0 md:grid md:grid-cols-8 md:overflow-visible">
+          {/* round QZ pass 8 (lane VA — reviewer T2, 390: a blank slot sat between "Catalog" and "More"): below md the list is as wide
+              as the tabs it shows (flex-initial, w-auto — it still shrinks and scrolls before the fit runs), so "More" follows the
+              last shown tab and the strip's spare width falls at its end. The fit measures the wrapper, never the list. */}
+          <TabsList className="flex w-full min-w-0 flex-1 justify-start gap-1 overflow-x-auto h-auto bg-muted p-2 rounded-xl max-md:w-auto max-md:flex-initial max-md:bg-transparent max-md:p-0 md:grid md:grid-cols-8 md:overflow-visible">
             <TabsTrigger
               value="ad-os"
               className="w-[5.75rem] flex-none shrink-0 min-w-0 flex-col gap-1 h-auto py-3 md:w-auto data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"

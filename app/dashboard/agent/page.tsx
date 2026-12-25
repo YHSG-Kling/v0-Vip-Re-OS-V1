@@ -862,11 +862,11 @@ export default function AgentDashboard() {
               ) : gameplan && !(gameplan.people_to_call?.length > 0) && !(gameplan.deals_to_protect?.length > 0) && !(gameplan.content_to_post?.length > 0) && !gameplan.ai_summary && nextActions.length === 0 ? (
                 // AN EMPTY GAMEPLAN SAYS SO, with the first step (wave 159 round QZ pass 6, lane TA — the review, empty agent home: a
                 // blank card holding only the footnote "The lists here are read directly from your deals and contacts").
+                // TOMBSTONE (wave 159 round QZ pass 8, lane VF — the review: the empty home offered "add a contact" twice): this
+                // state's own "Add a contact" button is gone. The ONE add-a-contact button on the page is Next Best Actions'
+                // "Add your first contact" (app/dashboard/agent/components/agent-next-best-actions.tsx:111, same /crm/contacts/new).
                 <div className="space-y-2" data-gameplan-empty="">
-                  <p className="text-sm text-foreground">Nothing on today&apos;s gameplan yet. Add a contact or a deal and it appears here.</p>
-                  <Button asChild size="sm" variant="outline" className="min-h-touch">
-                    <Link href="/crm/contacts/new">Add a contact</Link>
-                  </Button>
+                  <p className="text-sm text-foreground">Nothing on today&apos;s gameplan yet. It fills in from your contacts and deals.</p>
                 </div>
               ) : gameplan && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

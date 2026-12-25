@@ -25,7 +25,7 @@ export function AgentCareerTierCard({ agentId }: { agentId: string }) {
   const readyForApproval = data.nextRequiresApproval && prog.pctToNext >= 100
 
   return (
-    <Card>
+    <Card className="gap-2 py-4">
       <CardHeader className="pb-2">
         <CardTitle className="flex items-center gap-2 text-base">
           <Trophy className="h-5 w-5 text-amber-600" /> Career Tier
