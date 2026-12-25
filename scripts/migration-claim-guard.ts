@@ -463,7 +463,13 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // applying it brings this back to 6. Every file named: m795, m1353, m1500, m1510, m1590, m1596, m1597.
 // 7 → 6 (wave 159 Dec 23, integrator): m1597 APPLIED 2026-12-23 on the owner's ruling (ledger 20261223180125, header stamped,
 // BEFORE/AFTER readback in its header and in WAVE159-OWNER-SQL-PACKETS.md). Every file named: m795, m1353, m1500, m1510, m1590, m1596.
-const NOT_APPLIED_BASELINE = 6 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 6 → 7 (wave 159 Dec 25, round QZ lane SQ-PI — owner register EN-14): m1598-a-deal-health-intervention-is-changed-only-by-its-
+// deals-agent-or-a-tenant-admin.sql, an owner SQL packet, NOT APPLIED — public.proactive_interventions' one FOR ALL policy is
+// split: SELECT unchanged, UPDATE / DELETE to the deal's agent (agents.user_id) or is_brokerage_admin() inside the brokerage,
+// signed-in INSERT revoked; proven only inside one rolled-back two-tenant live transaction (48 pass, 0 fail, the old policy as
+// the positive control). The integrator applies it after its code half; applying it brings this back to 6. Every file named:
+// m795, m1353, m1500, m1510, m1590, m1596, m1598.
+const NOT_APPLIED_BASELINE = 7 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

@@ -3839,3 +3839,30 @@ File: `supabase/migrations/m1597-photo-presenter-consent-can-be-withdrawn.sql`. 
 **Before it ran** (true until 2026-12-23). Every on-camera consent read names `revoked_at`, so it is refused and read as "could not be read": the D-ID mint, the Simli face and the avatar gate refuse (fail closed), and the render door holds a photo video and retries. Live holds 0 consent rows today, so nothing visible changes. It was applied together with the merge of the code that reads it.
 
 **Owner one-liner.** Once this runs, an agent can withdraw the on-camera consent behind their photo presenter in Twin Studio, and can later record a new one.
+
+## Packet — m1598: a deal-health intervention is changed only by its deal's agent or a tenant admin (Dec 25, round QZ lane SQ-PI — owner register EN-14)
+
+File: `supabase/migrations/m1598-a-deal-health-intervention-is-changed-only-by-its-deals-agent-or-a-tenant-admin.sql`. Apply ONLY after its code half (branch `w159qz-sqpi`: `app/actions/deal-health-actions.ts` resolveInterventionAction, `app/dashboard/transactions/[id]/health/page.tsx` and `app/dashboard/coaching/coaching-dashboard-client.tsx`) is merged AND every deployment pointed at hrvaqgvukzxfskkcrwbt runs it — a build still on the old code answers a coordinator's "Mark resolved" with success while the narrowed UPDATE matches 0 rows. Independent of every other packet. It creates no table, column, function or trigger.
+
+**Status: NOT APPLIED.** Written by lane SQ-PI; only the integrator or the owner applies it.
+
+**Who runs it:** the integrator through the Supabase MCP (project hrvaqgvukzxfskkcrwbt), or the owner in the SQL editor as postgres. One transaction; Step 0 refuses on drift.
+
+**Why.** EN-14: `public.proactive_interventions` carried one policy, `brok_proactive_interventions`, FOR ALL to {public} on `brokerage_id = current_user_brokerage_id()`, and anon + authenticated held INSERT / UPDATE / DELETE — so any signed-in member of a brokerage (another agent, a vendor or client seat) could resolve, rewrite, delete or forge any deal's intervention. The row names no agent; it reaches its agent through `transaction_id` → `transactions.agent_id` / `buyer_agent_id` / `seller_agent_id` → `agents.user_id`.
+
+**BEFORE readback** (live, read-only, 2026-12-25): 11 columns (md5 `e9a7414f82652a4cf11ce74e92c561b8`); RLS on, not forced; no trigger; one policy, qual = with_check md5 `5ce777b496caa9d8033cb27bf5f043ab`; ACL `{postgres=arwdDxtm/postgres,anon=arwdxtm/postgres,authenticated=arwdxtm/postgres,service_role=arwdDxtm/postgres}`; 0 rows. Helpers: `is_brokerage_admin()` `521166fc…`, `current_user_brokerage_id()` `ca32e0e6…`, `document_deal_in_tenant(uuid,uuid)` `f9cdf6b0…`.
+
+**The change:** drop `brok_proactive_interventions`; `proactive_interventions_tenant_read` (SELECT to authenticated, the same predicate); `proactive_interventions_deal_agent_or_admin_update` and `…_delete` (to authenticated: same brokerage AND (`is_brokerage_admin()` OR an agent on the deal through `agents.user_id = auth.uid()`); UPDATE's WITH CHECK also requires `document_deal_in_tenant(transaction_id, brokerage_id)` and `resolved_by IS NULL OR = auth.uid()`); revoke INSERT, TRUNCATE, REFERENCES, TRIGGER from anon and authenticated, and UPDATE, DELETE from anon.
+
+**AFTER readback.** Proved in one rolled-back two-tenant live DO block (2026-12-25), pass=48 fail=0. ACL after: `{postgres=arwdDxtm/postgres,anon=rm/postgres,authenticated=rwdm/postgres,service_role=arwdDxtm/postgres}`.
+- **Positive:** the deal's agent, the seller-side agent on its deal, two tenant admins, the broker and the compliance officer each resolve 1 row; the other tenant's admin resolves its own row; own-agent and admin deletes 1 row; the service role inserts and updates; another agent and the deal's agent still read the row.
+- **Negative:** another agent of the brokerage updates / deletes 0 rows; a team-leading agent whose team the deal's agent is not on, the coordinator, a vendor and a client seat update 0 rows; the vendor deletes 0; cross-tenant updates / deletes 0 rows both ways; a signed-in insert and anon writes are refused 42501 permission denied; a forged `resolved_by` and moving a row to another deal or tenant are refused 42501 by RLS.
+- **Not probed (named):** the buyer-side arm, the `team_lead` user_type and the role-grant branch of `is_brokerage_admin()`, a coordinator's / client's / team-leading agent's DELETE, vendor and client reads.
+- **The app door** (the code half): `test:wave159-sqpi` drives `resolveInterventionAction` — an assigned coordinator (named on the deal or by an assignment row), the deal's agent on either side and a tenant admin land exactly one stamped row; an unassigned coordinator, another agent, a vendor and a contact are refused with 0 writes and no executed ledger receipt.
+- **Positive control:** with the old policy the same peer, coordinator and vendor writes, the signed-in insert, the forged resolver and the move were each ALLOWED (1 row).
+
+**Rollback** (exact, one transaction): drop the three policies; `CREATE POLICY brok_proactive_interventions … FOR ALL TO public USING (…) WITH CHECK (…)`; `GRANT INSERT, REFERENCES, TRIGGER … TO anon, authenticated`; `GRANT UPDATE, DELETE … TO anon`. Proven in the probe to restore the exact policy md5 and ACL.
+
+**Owner one-liner.** Once this runs, only the deal's own agent or a tenant admin can mark a deal-health problem resolved or delete it from the API; everyone else goes through the app's deal-work gate.
+
+**Not closed here.** Reads stay brokerage-wide (vendor and client seats included); the roster arm is brokerage-wide for team_lead and compliance_officer; `detectTransactionIssues` sends no brokerage_id (refused on a session, a tenantless row under a FULL support grant); the deal's agent and the roster can still rewrite a row's other columns or delete it directly through the API (no worse than live — with no session writer left, a follow-up packet can revoke signed-in UPDATE / DELETE).

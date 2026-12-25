@@ -7,7 +7,10 @@
 set -euo pipefail
 TREE="$1"; LOGDIR="$2"; PORT="${3:-3111}"; BACKEND="${4:-54399}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if pgrep -f "[n]ext dev" >/dev/null || pgrep -f "[n]ext-server" >/dev/null; then echo "a next dev is already running — exactly one at a time" >&2; exit 2; fi
+# Anchored to the START of the command line (the server's own argv), so a shell whose command TEXT merely mentions the words
+# is not taken for a server: an unanchored "[n]ext dev" matched the integrator's own wrapper shell, which refused every start
+# and let the memory guard's pkill kill that shell (2026-12-25, capture p9j).
+if pgrep -f "^node .*[n]ext dev" >/dev/null || pgrep -f "^[n]ext-server" >/dev/null; then echo "a next dev is already running — exactly one at a time" >&2; exit 2; fi
 if pgrep -f "[o]rphan-export" >/dev/null; then echo "the integrator's orphan-export job is running — wait" >&2; exit 3; fi
 AVAIL=$(free -g | awk '/^Mem:/ {print $7}')
 if [ "${AVAIL:-0}" -lt 11 ]; then echo "only ${AVAIL} GB available (< 11)" >&2; exit 4; fi
