@@ -13,7 +13,6 @@
  * tables, no parallel scoring logic.
  */
 
-import { createClient } from "@/lib/supabase/server"
 import { isValidUUID } from "@/lib/validations"
 import { revalidatePath } from "next/cache"
 import { calculateDealHealth } from "@/lib/deal-health/health-scorer"
@@ -30,32 +29,51 @@ export async function resolveInterventionAction(params: {
     return { success: false, error: "Invalid intervention id" }
   }
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { success: false, error: "Unauthorized" }
+  // WAVE 159 ROUND QZ (lane SQ-PI, owner register EN-14 — packet supabase/migrations/m1598-*.sql). THE SAME GATE AS THE RESCAN
+  // BELOW. This used to read and write through the caller's RLS client, so the one live policy (FOR ALL, brokerage_id =
+  // current_user_brokerage_id()) was its only gate: any member of the brokerage — another agent, a vendor seat — could resolve
+  // any deal's intervention, and a refused write still answered success (the UPDATE was never counted, CLAUDE.md §3). m1598
+  // narrows the signed-in UPDATE to the deal's own agent and the tenant-admin roster, which would silently refuse the assigned
+  // coordinator this page offers "Mark resolved" to. So the write moves to the service client BEHIND the deal-work gate
+  // (CLAUDE.md §4, gate first): the caller is the SESSION (requireCaller); the intervention is read PINNED to the session's
+  // tenant; the caller must hold a role on its deal (lib/auth/deal-work-ownership.ts loadDealWorkAccess — the owning agent on
+  // any side, the assigned coordinator, the deal agent's team lead, a tenant admin in office scope, compliance in its grant; every
+  // such role holds `flag`, the right to raise a problem on the deal, and closing one is the same work); the UPDATE is
+  // compare-and-set on resolved = false, tenant-pinned, stamps who resolved it and when, and is COUNTED. Another tenant's row,
+  // an unknown id and a deal the caller does not work all answer "Intervention not found"; a gate that cannot run refuses.
+  const { requireCaller } = await import("@/lib/auth/require-caller")
+  const caller = await requireCaller()
+  if (!caller.ok) return { success: false, error: caller.reason === "unauthenticated" ? "Unauthorized" : caller.error }
   return ledgered("session", { action: "transaction.deal_health_intervention.resolve", subject: { type: "proactive_intervention", id: params.interventionId }, riskClass: "LOW_RISK_WRITE" }, async () => {
 
-  // Verify the intervention belongs to a transaction the user can access.
-  // We don't enforce brokerage gating here directly — RLS does that.
-  const { data: row } = await supabase
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: row, error: readErr } = await svc
     .from("proactive_interventions")
     .select("id, transaction_id, resolved")
     .eq("id", params.interventionId)
+    .eq("brokerage_id", caller.brokerageId)
     .maybeSingle()
+  if (readErr) return { success: false, error: "The intervention could not be read. Try again in a moment." }
   if (!row) return { success: false, error: "Intervention not found" }
   if (row.resolved) return { success: true }   // idempotent
 
-  // Audit-confirmed columns on proactive_interventions (per cron insert):
-  // transaction_id, brokerage_id, issue_detected, severity, ai_recommendation,
-  // client_impacted, resolved. We only flip `resolved` — resolution audit
-  // columns aren't confirmed on this table so we keep the update minimal.
-  void params.resolutionNote   // reserved for a future migration
-  const { error } = await supabase
+  const { loadDealWorkAccess } = await import("@/lib/auth/deal-work-ownership")
+  const work = await loadDealWorkAccess(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType, transactionId: row.transaction_id })
+  if (!work.ok) return { success: false, error: "Your access to this deal could not be confirmed. Try again in a moment." }
+  if (!work.access.capabilities.flag) return { success: false, error: "Intervention not found" }
+
+  void params.resolutionNote   // reserved: proactive_interventions has no note column
+  const { data: changed, error } = await svc
     .from("proactive_interventions")
-    .update({ resolved: true })
-    .eq("id", params.interventionId)
+    .update({ resolved: true, resolved_at: new Date().toISOString(), resolved_by: caller.userId })
+    .eq("id", row.id)
+    .eq("brokerage_id", caller.brokerageId)
+    .eq("resolved", false)
+    .select("id")
 
   if (error) return { success: false, error: error.message }
+  if ((changed ?? []).length !== 1) return { success: false, error: "The intervention was not changed. Reload the page and try again." }
 
   if (row.transaction_id) {
     revalidatePath(`/dashboard/transactions/${row.transaction_id}`)
