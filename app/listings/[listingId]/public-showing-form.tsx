@@ -23,7 +23,7 @@ interface Props {
  *  "Request Showing". */
 export function ScheduleShowingAnchor({ listingId, sessionToken }: { listingId: string; sessionToken: string }) {
   return (
-    <Button asChild size="sm" className="bg-[var(--tenant)] hover:bg-[var(--tenant)] hover:opacity-90 text-[var(--on-tenant)] text-xs px-3">
+    <Button asChild size="sm" className="bg-[var(--tenant)] hover:bg-[var(--tenant)] hover:opacity-90 text-[var(--on-tenant)] text-xs px-3 h-11 sm:h-8">
       <a href="#schedule" onClick={() => { void trackCtaClick(listingId, sessionToken) }}>Request a showing</a>
     </Button>
   )
@@ -59,7 +59,7 @@ export function ListingContactCard({ listingId, sessionToken, agentName }: Props
             type="button"
             aria-pressed={request === o.key}
             onClick={() => setRequest(o.key)}
-            className={`min-h-9 rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${
+            className={`min-h-11 sm:min-h-9 rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${
               request === o.key ? "bg-[var(--tenant)] text-[var(--on-tenant)]" : "text-gray-800 hover:bg-gray-100"}`}
           >
             {o.label}
@@ -152,12 +152,12 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
   // ONE way to say which fields are needed (wave 159 round QZ, lane TE): this form and the question form beside it mark the
   // OPTIONAL fields — "Phone (optional)", "Notes (optional)", as every public form here does — and the browser requires the rest.
   // The representation question alone carried a "*" while the required name, email and date carried nothing.
-  // TWO PANELS AT lg (wave 159 round QZ, lane WB): the card now spans the page's column (168–1272 at 1440, the edges of the
-  // header, hero and details) instead of a centred 768 px strip with blank on both sides. At that width one column would stretch
-  // every field and run the consent lines to ~170 characters, so the fields sit on the left and the consent block and the button
-  // on the right — the same elements in the same order (fields, consent, button); below lg it is the one column it was.
+  // ONE LAYOUT (wave 159 round QZ, lane WJ): the fields in two columns at lg, then the consent block and the button the full width
+  // of the card beneath them. Lane WB's side-by-side panels left ~450 px empty beside the consent column and put the button away
+  // from the fields. Order is unchanged (fields, consent, button). Fields, rows and button are 44 px tall on a phone.
   return (
-    <form onSubmit={handleSubmit} className="space-y-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-8 lg:space-y-0" data-contact-form-panels="">
+    <form onSubmit={handleSubmit} className="space-y-3">
+      <div className="space-y-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-8 lg:space-y-0" data-contact-form-fields="">
       <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
         <div>
@@ -169,7 +169,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
             name="first_name"
             required
             placeholder="Jane"
-            className="h-8 text-sm bg-white border-gray-300"
+            className="h-11 sm:h-9 text-sm bg-white border-gray-300"
           />
         </div>
         <div>
@@ -181,7 +181,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
             name="last_name"
             required
             placeholder="Smith"
-            className="h-8 text-sm bg-white border-gray-300"
+            className="h-11 sm:h-9 text-sm bg-white border-gray-300"
           />
         </div>
       </div>
@@ -196,7 +196,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           type="email"
           required
           placeholder="jane@email.com"
-          className="h-8 text-sm bg-white border-gray-300"
+          className="h-11 sm:h-9 text-sm bg-white border-gray-300"
         />
       </div>
 
@@ -209,10 +209,13 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           name="phone"
           type="tel"
           placeholder="(555) 000-0000"
-          className="h-8 text-sm bg-white border-gray-300"
+          className="h-11 sm:h-9 text-sm bg-white border-gray-300"
         />
       </div>
 
+      </div>
+
+      <div className="space-y-3">
       <div>
         <Label htmlFor="showing-date" className="text-xs text-gray-700">
           Preferred Date &amp; Time
@@ -222,7 +225,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           name="preferred_date"
           type="datetime-local"
           required
-          className="h-8 text-sm bg-white border-gray-300"
+          className="h-11 sm:h-9 text-sm bg-white border-gray-300"
         />
       </div>
 
@@ -248,7 +251,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           { value: "represented",       label: "Yes, I have an agent already" },
           { value: "prefer_not_to_say", label: "Prefer not to say" },
         ].map(opt => (
-          <label key={opt.value} className="flex items-center gap-2 cursor-pointer text-xs text-gray-700">
+          <label key={opt.value} className="flex min-h-11 sm:min-h-6 items-center gap-2 cursor-pointer text-xs text-gray-700">
             <input
               type="radio"
               name="representation"
@@ -256,7 +259,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
               checked={representation === opt.value}
               onChange={() => setRepresentation(opt.value as RepresentationStatus)}
               required
-              className="h-3.5 w-3.5"
+              className="h-3.5 w-3.5 shrink-0"
             />
             <span>{opt.label}</span>
           </label>
@@ -269,10 +272,10 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
         )}
       </fieldset>
       </div>
+      </div>
 
-      <div className="space-y-3">
       {/* C15 — the ONE consent component (service delivery required; marketing optional, per channel). */}
-      <ConsentBoxes {...consent.boxProps} idPrefix="public-showing-consent" compact />
+      <ConsentBoxes {...consent.boxProps} idPrefix="public-showing-consent" compact className="lg:text-sm" />
 
       {errorMsg && (
         <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1.5">
@@ -282,7 +285,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
 
       <Button
         type="submit"
-        className="w-full bg-[var(--tenant)] hover:bg-[var(--tenant)] hover:opacity-90 text-[var(--on-tenant)] text-sm h-9"
+        className="w-full bg-[var(--tenant)] hover:bg-[var(--tenant)] hover:opacity-90 text-[var(--on-tenant)] text-sm h-11 sm:h-9"
         disabled={status === "submitting"}
       >
         {status === "submitting" ? (
@@ -294,7 +297,6 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           "Request a showing"
         )}
       </Button>
-      </div>
     </form>
   )
 }

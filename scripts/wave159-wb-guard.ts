@@ -12,7 +12,7 @@
  *   WB5  the consent block's two legal links are 44 px tap targets and its words are not the muted grey (STYLING ONLY: the words,
  *        boxes, label and data-consent-* attributes are the owner's — wave159-vd VD6 and the consent guards hold them)
  *   WB6  the listing page: the hero's title, price and top line sit on the page's column edges; the cover with no photo is
- *        shorter from lg than on a phone; the requests band spans the column; the two request forms lay out as two panels at lg
+ *        shorter from lg than on a phone; the requests band spans the column; the two request forms lay their fields out in two columns at lg (PIN MOVED, lane WJ)
  *   WB7  the listing page on a phone reads THIS home first — details, agent, request, outside agent, then similar homes — and
  *        every block of the grid is placed at lg, so the wide layout does not depend on source order
  *   WB8  "Calculate" is an outline (the showing request is the page's filled action); the Sq Ft tile is not a bare square;
@@ -366,10 +366,14 @@ async function main() {
     classOf(openTagAt(band, 0)).includes("lg:col-span-3") && !classOf(openTagAt(band, 0)).some((c) => /^max-w-/.test(c)) && band.includes('id="schedule"'), openTagAt(band, 0))
   for (const [tag, html, field] of [["showing request", showHtml, 'id="showing-first-name"'], ["listing question", infoHtml, 'id="info-name"']] as const) {
     const form = elementAt(html, html.indexOf("<form"))
-    const panels = childrenOf(form)
-    check(`WB6 NEGATIVE (${tag}; red at base: one ~1,100 px column of fields and consent) — two panels at lg: the fields, then the consent and the submit`,
-      classOf(openTagAt(form, 0)).includes("lg:grid-cols-2") && panels.length === 2 && panels[0].includes(field) && !panels[0].includes("data-consent-component") && panels[1].includes("data-consent-component") && /<button\b[^>]*type="submit"/.test(panels[1]),
-      { form: openTagAt(form, 0).slice(0, 200), panels: panels.map((p) => openTagAt(p, 0).slice(0, 80)) })
+    const kids = childrenOf(form)
+    const fieldsAt = kids.findIndex((k) => k.includes(field)), consentAt = kids.findIndex((k) => /^<div\b[^>]*data-consent-component=/.test(k)), submitAt = kids.findIndex((k) => /^<button\b[^>]*type="submit"/.test(k))
+    // PIN MOVED (wave 159 round QZ, lane WJ): WAS two side-by-side panels at lg (fields │ consent + submit). Screen pass 9 found
+    // ~450 px empty beside the consent column and the button away from the fields. The rule held: one readable layout at lg, not
+    // one column of stretched fields — the fields in two columns, then the consent and the submit full width (wave159-wj WJ1).
+    check(`WB6 NEGATIVE (${tag}; red at base: one ~1,100 px column of fields and consent) — two columns of fields at lg, then the consent and the submit`,
+      fieldsAt >= 0 && classOf(openTagAt(kids[fieldsAt], 0)).includes("lg:grid-cols-2") && !kids[fieldsAt].includes("data-consent-component") && consentAt > fieldsAt && submitAt > consentAt,
+      { form: openTagAt(form, 0).slice(0, 200), kids: kids.map((p) => openTagAt(p, 0).slice(0, 80)) })
     check(`WB6 POSITIVE (${tag}): the order a phone and a screen reader meet is unchanged — fields, consent, submit`,
       html.indexOf(field) < html.indexOf("data-consent-component") && html.indexOf("data-consent-component") < html.search(/<button\b[^>]*type="submit"/))
   }

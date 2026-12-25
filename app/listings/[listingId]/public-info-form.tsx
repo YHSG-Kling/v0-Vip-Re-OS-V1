@@ -66,9 +66,10 @@ export function PublicInfoForm({ listingId }: Props) {
     )
   }
 
-  // TWO PANELS AT lg, like the showing request beside it (./public-showing-form.tsx, lane WB): fields left, consent and button right.
+  // ONE LAYOUT, like the showing request (./public-showing-form.tsx, lane WJ): fields in two columns at lg, then consent and button.
   return (
-    <form onSubmit={handleSubmit} className="space-y-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-8 lg:space-y-0" data-contact-form-panels="">
+    <form onSubmit={handleSubmit} className="space-y-3">
+      <div className="space-y-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-8 lg:space-y-0" data-contact-form-fields="">
       <div className="space-y-3">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
@@ -80,7 +81,7 @@ export function PublicInfoForm({ listingId }: Props) {
             name="name"
             required
             placeholder="Your name"
-            className="h-9 text-sm"
+            className="h-11 sm:h-9 text-sm"
           />
         </div>
         <div>
@@ -93,7 +94,7 @@ export function PublicInfoForm({ listingId }: Props) {
             type="email"
             required
             placeholder="you@email.com"
-            className="h-9 text-sm"
+            className="h-11 sm:h-9 text-sm"
           />
         </div>
       </div>
@@ -107,8 +108,10 @@ export function PublicInfoForm({ listingId }: Props) {
           name="phone"
           type="tel"
           placeholder="(555) 000-0000"
-          className="h-9 text-sm"
+          className="h-11 sm:h-9 text-sm"
         />
+      </div>
+
       </div>
 
       <div>
@@ -118,15 +121,14 @@ export function PublicInfoForm({ listingId }: Props) {
         <Textarea
           id="info-message"
           name="message"
-          rows={3}
+          rows={5}
           placeholder="I'm interested in this property and would like more information…"
           className="text-sm resize-none"
         />
       </div>
       </div>
 
-      <div className="space-y-3">
-      <ConsentBoxes {...consent.boxProps} idPrefix="public-info-consent" compact />
+      <ConsentBoxes {...consent.boxProps} idPrefix="public-info-consent" compact className="lg:text-sm" />
 
       {errorMsg && (
         <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1.5">
@@ -137,7 +139,7 @@ export function PublicInfoForm({ listingId }: Props) {
       <Button
         type="submit"
         variant="outline"
-        className="w-full text-sm h-9"
+        className="w-full text-sm h-11 sm:h-9"
         disabled={status === "submitting"}
       >
         {status === "submitting" ? (
@@ -149,7 +151,6 @@ export function PublicInfoForm({ listingId }: Props) {
           "Send Message"
         )}
       </Button>
-      </div>
       {/* TOMBSTONE (wave 159 round QZ, lane SE): a second "Privacy notice and requests" link stood here (158J). The notice at
           collection is the one the consent component above renders (ConsentBoxes: "Privacy Notice and requests", beside
           "Terms") — the same /privacy/request#notice — so the form printed the same link twice. */}

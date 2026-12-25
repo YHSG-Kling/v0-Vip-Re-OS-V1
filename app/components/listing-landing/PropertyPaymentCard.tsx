@@ -77,7 +77,7 @@ export function PropertyPaymentCard({ listingSlug, onFile }: { listingSlug: stri
       </CardHeader>
       <CardContent className="space-y-4">
         <LoanAssumptionsFields values={loan.values} set={loan.set} idPrefix={`pp-${listingSlug}`} hideTax={taxOnFile} />
-        <Button onClick={run} disabled={loading} variant="outline" className="w-full">
+        <Button onClick={run} disabled={loading} variant="outline" className="w-full h-11 sm:h-9">
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Calculate"}
         </Button>
         {result && !result.success && <p className="text-sm text-destructive">{result.error}</p>}

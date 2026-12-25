@@ -212,7 +212,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   const { data: listing, error: listingError } = await service
     .from("listings")
     .select(
-      "id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, description:public_remarks, property_type, year_built, mls_number, status, agent_id, brokerage_id, created_at, go_live_date"
+      "id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, description:public_remarks, property_type, year_built, mls_number, status, agent_id, brokerage_id, created_at, go_live_date, lot_size, lot_size_unit, hoa_dues, has_pool, has_septic, has_solar"
     )
     .eq("id", listingId)
     .in("status", PUBLIC_LISTING_STATUSES)
@@ -267,6 +267,23 @@ export default async function PublicListingPage({ params, searchParams }: Listin
       ])
     : [null, [], null]
   const daysOnMarket = isActive ? computeDaysOnMarket(listing.go_live_date ?? null) : null
+  // "PROPERTY DETAILS" LISTS ONLY WHAT THE TILES DO NOT (wave 159 round QZ, lane WJ): it repeated bedrooms, bathrooms, square
+  // feet and year built from the four tiles directly above it, and the MLS number the footer's listing line already carries.
+  // Stored columns only; a blank, a zero or a lot with no unit is not stated. listings.hoa_dues is MONTHLY (the payment rail).
+  const lotSize = Number(listing.lot_size ?? 0)
+  const lotUnit = listing.lot_size_unit === "acres" ? (lotSize === 1 ? "acre" : "acres") : listing.lot_size_unit === "square_feet" ? "sq ft" : null
+  const hoaDues = Number(listing.hoa_dues ?? 0)
+  const details: Array<[string, string]> = ([
+    ["Property Type", listing.property_type ? listing.property_type.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase()) : null],
+    ["Lot Size", lotSize > 0 && lotUnit ? `${lotSize.toLocaleString()} ${lotUnit}` : null],
+    ["HOA Dues", hoaDues > 0 ? `$${hoaDues.toLocaleString()} / month` : null],
+    ["Pool", listing.has_pool === true ? "Yes" : null],
+    ["Solar Panels", listing.has_solar === true ? "Yes" : null],
+    ["Septic System", listing.has_septic === true ? "Yes" : null],
+    ["Days on Market", daysOnMarket !== null ? String(daysOnMarket) : null],
+  ] as Array<[string, string | null]>).filter((d): d is [string, string] => !!d[1])
+  // A rail of two or more similar homes is tall enough to stand beside the calculator; with fewer, the calculator spans.
+  const tallRail = similarListings.length > 1
 
   // Fetch media, agent info, and brokerage in parallel
   const [mediaResult, agentInfo, brokerageResult] = await Promise.all([
@@ -467,9 +484,6 @@ export default async function PublicListingPage({ params, searchParams }: Listin
                 <p className="text-3xl sm:text-5xl font-extrabold text-white drop-shadow-md">
                   {price}
                 </p>
-                {listing.mls_number && (
-                  <p className="text-white/70 text-xs mt-1">MLS# {listing.mls_number}</p>
-                )}
               </div>
             </div>
           </div>
@@ -531,7 +545,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
           full-width band under the two columns; the similar homes sit under the agent card. Every block is PLACED at lg (column
           and row), so source order is only the phone's order — THIS home first (lane WB: another home came before this home's
           agent and inquiry at 390): details, agent, request, outside agent, then similar homes. */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-3 lg:grid-rows-[auto_1fr] gap-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-3 lg:grid-rows-[auto_1fr_auto_auto] gap-8">
         {/* LEFT — Details */}
         <div className="lg:col-span-2 lg:col-start-1 lg:row-start-1 lg:row-span-2 space-y-8">
           {/* Property stats */}
@@ -581,58 +595,21 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             </section>
           )}
 
-          {/* Property details table */}
-          <section>
-            <h2 className="text-lg font-semibold text-gray-900 mb-3">Property Details</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-2 gap-x-8 text-sm">
-              {listing.property_type && (
-                <div className="flex justify-between border-b border-gray-100 py-2">
-                  <span className="text-gray-500">Property Type</span>
-                  <span className="font-medium text-gray-900 capitalize">
-                    {listing.property_type.replace(/_/g, " ")}
-                  </span>
-                </div>
-              )}
-              {listing.bedrooms != null && (
-                <div className="flex justify-between border-b border-gray-100 py-2">
-                  <span className="text-gray-500">Bedrooms</span>
-                  <span className="font-medium text-gray-900">{listing.bedrooms}</span>
-                </div>
-              )}
-              {listing.bathrooms != null && (
-                <div className="flex justify-between border-b border-gray-100 py-2">
-                  <span className="text-gray-500">Bathrooms</span>
-                  <span className="font-medium text-gray-900">{listing.bathrooms}</span>
-                </div>
-              )}
-              {listing.sqft != null && (
-                <div className="flex justify-between border-b border-gray-100 py-2">
-                  <span className="text-gray-500">Square Feet</span>
-                  <span className="font-medium text-gray-900">
-                    {Number(listing.sqft).toLocaleString()}
-                  </span>
-                </div>
-              )}
-              {listing.year_built != null && (
-                <div className="flex justify-between border-b border-gray-100 py-2">
-                  <span className="text-gray-500">Year Built</span>
-                  <span className="font-medium text-gray-900">{listing.year_built}</span>
-                </div>
-              )}
-              {daysOnMarket !== null && (
-                <div className="flex justify-between border-b border-gray-100 py-2">
-                  <span className="text-gray-500">Days on Market</span>
-                  <span className="font-medium text-gray-900">{daysOnMarket}</span>
-                </div>
-              )}
-              {listing.mls_number && (
-                <div className="flex justify-between border-b border-gray-100 py-2">
-                  <span className="text-gray-500">MLS#</span>
-                  <span className="font-medium text-gray-900">{listing.mls_number}</span>
-                </div>
-              )}
-            </div>
-          </section>
+          {/* Property details table — only facts not shown above (`details`); with none, no section. The MLS number is stated once,
+              in the footer's listing line. */}
+          {details.length > 0 && (
+            <section data-property-details="">
+              <h2 className="text-lg font-semibold text-gray-900 mb-3">Property Details</h2>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-y-2 gap-x-8 text-sm">
+                {details.map(([label, value]) => (
+                  <div key={label} className="flex justify-between gap-3 border-b border-gray-100 py-2">
+                    <dt className="text-gray-500">{label}</dt>
+                    <dd className="font-medium text-gray-900">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
 
           {/* The published landing page's own words (listing_landing_pages). */}
           {generated?.headline && (
@@ -643,22 +620,28 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             </section>
           )}
 
-          {/* Payment from this home's own tax bill + HOA; the estimate runs only on click. The card is told what is on file (the
-              stored-facts read above), so its intro says that for THIS home. "Calculate" is an OUTLINE in the brokerage's color
-              (lane WB): filled, it competed with the page's one primary, the showing request. */}
-          {isActive && (
-            <div className="[&_[data-slot=button]]:border-[var(--tenant)] [&_[data-slot=button]]:text-[var(--tenant)] [&_[data-slot=button]:hover]:bg-gray-50">
-              <PropertyPaymentCard listingSlug={listing.id} onFile={paymentOnFile} />
-            </div>
-          )}
-
-          {neighborhood && <NeighborhoodWidget data={neighborhood} />}
-
           {/* TOMBSTONE (wave 159 round QZ, lane SE): the "Request More Information" section that stood here is gone — its form
               (app/listings/[listingId]/public-info-form.tsx, the listing_inquiry door, unchanged) is now one of the two requests
               of the ONE contact card in the band below (ListingContactCard, ./public-showing-form.tsx), so the page shows ONE
               consent block, not two full walls of it. */}
         </div>
+
+        {/* THE ESTIMATE AND THE NEIGHBORHOOD (wave 159 round QZ, lane WJ): their own block, so at 1440 they span the grid when the
+            rail beside them is only the agent card and one home — it stood empty beside the calculator. Phone order unchanged. */}
+        {(isActive || neighborhood) && (
+          <div className={`min-w-0 space-y-8 lg:col-start-1 lg:row-start-3 ${tallRail ? "lg:col-span-2" : "lg:col-span-3"}`} data-listing-estimate="">
+            {/* Payment from this home's own tax bill + HOA; the estimate runs only on click. The card is told what is on file (the
+                stored-facts read above), so its intro says that for THIS home. "Calculate" is an OUTLINE in the brokerage's color
+                (lane WB): filled, it competed with the page's one primary, the showing request. */}
+            {isActive && (
+              <div className="[&_[data-slot=button]]:border-[var(--tenant)] [&_[data-slot=button]]:text-[var(--tenant)] [&_[data-slot=button]:hover]:bg-gray-50">
+                <PropertyPaymentCard listingSlug={listing.id} onFile={paymentOnFile} />
+              </div>
+            )}
+
+            {neighborhood && <NeighborhoodWidget data={neighborhood} />}
+          </div>
+        )}
 
         {/* RIGHT — Agent card (the similar homes are placed under it at lg, after the requests in source order) */}
         <div className="min-w-0 lg:col-start-3 lg:row-start-1">
@@ -732,8 +715,8 @@ export default async function PublicListingPage({ params, searchParams }: Listin
 
         {/* THE REQUESTS — a full-width band under both columns. ON THE PAGE'S COLUMN EDGES (wave 159 round QZ, lane WB): it was
             held to a centred max-w-3xl (336–1104 at 1440) with blank on both sides; it now spans the column like the header, hero
-            and details, and the forms inside lay out as two panels at lg (./public-showing-form.tsx) to keep a readable measure. */}
-        <div className="lg:col-span-3 lg:col-start-1 lg:row-start-3 w-full space-y-6" data-listing-contact-band="">
+            and details, and the forms inside lay their fields out in two columns at lg (./public-showing-form.tsx). */}
+        <div className="lg:col-span-3 lg:col-start-1 lg:row-start-4 w-full space-y-6" data-listing-contact-band="">
           {/* THE contact card: request a showing OR ask a question — one form at a time, one consent block (wave 159 round
               QZ, lane SE). Each request keeps its own door and its own consent wording (showing_request / listing_inquiry). */}
           <Card className="gap-0 border border-gray-200 border-t-[3px] border-t-[var(--tenant)] bg-gray-50 py-0 overflow-hidden scroll-mt-20" id="schedule">
@@ -750,7 +733,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
         </div>
 
         {similarListings.length > 0 && (
-          <section className="min-w-0 lg:col-start-3 lg:row-start-2 lg:self-start" data-similar-listings="">
+          <section className={`min-w-0 lg:col-start-3 lg:row-start-2 lg:self-start ${tallRail ? "lg:row-span-2" : ""}`} data-similar-listings="">
             <h2 className="text-lg font-semibold text-gray-900 mb-3">Similar Listings Nearby</h2>
             {/* TWO across at most (wave 159 round QZ, lane TE: three made a ~230 px card); ONE across in the third-width
                 column at lg (lane VD), so a card stays ≥ ~300 px; the cover lays out in flow (HomeCover.tsx). */}
