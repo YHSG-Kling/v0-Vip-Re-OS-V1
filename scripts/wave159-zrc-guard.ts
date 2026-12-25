@@ -283,8 +283,10 @@ async function main() {
   } else {
     const labels = (c: any) => seam.conflictChoices(c).map((k: string) => seam.CHOICE_LABEL[k])
     const save = { current: cur(5, T2), base: B, startedFrom: 4, choices: {}, message: "" }
-    check("C4 POSITIVE · an ordinary save conflict still offers Reload theirs / Keep mine / Merge and save (merge last, the primary)",
-      JSON.stringify(labels(save)) === JSON.stringify(["Reload theirs", "Keep mine", "Merge and save"]), labels(save))
+    // PIN MOVED (wave 159 round QZ, lane WD): the button WORDS changed ("theirs / mine" → "other tab’s / this tab’s"); the rule is the
+    // three choices and their order, each with a button word of its own kind
+    check("C4 POSITIVE · an ordinary save conflict still offers reload / keep / merge (merge last, the primary)",
+      JSON.stringify(seam.conflictChoices(save)) === JSON.stringify(["reload", "keep_mine", "merge"]) && /^Reload /.test(labels(save)[0]) && /^Keep /.test(labels(save)[1]) && labels(save)[2] === "Merge and save", labels(save))
     const rs = seam.restoreConflict(3, "Spring launch", 4, cur(5, T2), "This design changed elsewhere (now revision 5, you started from 4). Nothing was restored — look at the latest first.")
     const L = labels(rs)
     check("C4 NEGATIVE · DRIVEN — the editor's restoreConflict carries the version (3, “Spring launch”) and no merge base, and its choices are exactly 'Load the latest save' then 'Load latest, then restore' — no Keep mine, no Merge and save",

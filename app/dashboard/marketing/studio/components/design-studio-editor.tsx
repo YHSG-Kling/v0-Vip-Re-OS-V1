@@ -46,7 +46,7 @@ import {
   Eye, EyeOff, Layers, Group, Ungroup, Keyboard, ZoomIn, ZoomOut, Maximize, Triangle, Hexagon, Minus, Frame, GitMerge, Check, TriangleAlert,
   Bold, Italic, Sparkles, Images, GripVertical, ChevronRight, Folder, Clock, ShieldCheck, AlignStartVertical, AlignCenterVertical, AlignEndVertical,
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, ChartColumn,
-  Link2, RefreshCw, Smartphone, BadgeCheck, Scan, CaseUpper, Diamond,
+  Link2, RefreshCw, Smartphone, BadgeCheck, Scan, CaseUpper, Diamond, Info,
 } from "lucide-react"
 
 type MediaItem = { table: "marketing_assets" | "listing_media"; id: string; label: string; url: string; thumbUrl: string | null; rights: { basis: string; holder: string; credit?: string | null; licenseRef?: string | null }; listingId: string | null }
@@ -229,7 +229,35 @@ function conflictChoices(c: Pick<ConflictState, "current" | "restore">): Conflic
   if (c.restore) return ["latest", "latest_then_restore"]
   return c.current ? ["reload", "keep_mine", "merge"] : ["reload"]
 }
-const CHOICE_LABEL: Record<ConflictChoice, string> = { reload: "Reload theirs", keep_mine: "Keep mine", merge: "Merge and save", latest: "Load the latest save", latest_then_restore: "Load latest, then restore" }
+const CHOICE_LABEL: Record<ConflictChoice, string> = { reload: "Reload other tab’s", keep_mine: "Keep this tab’s", merge: "Merge and save", latest: "Load the latest save", latest_then_restore: "Load latest, then restore" }
+/** PURE — how the two sides of a save conflict are named (round QZ, lane WD). All the store says about the other save is whether THIS
+ *  user made it (savedByYou): then it is their other tab; otherwise "a colleague" — it carries no name, so none is shown. */
+function conflictSides(savedByYou: boolean): { mine: string; theirs: string; both: string } {
+  return savedByYou ? { mine: "This tab’s", theirs: "Other tab’s", both: "changed in both tabs" } : { mine: "This tab’s", theirs: "Colleague’s", both: "changed by both you and your colleague" }
+}
+/** PURE — a choice's button words for who saved the other side (undefined = the other save could not be read). */
+function conflictChoiceLabel(choice: ConflictChoice, savedByYou: boolean | undefined): string {
+  if (choice !== "reload" || savedByYou === true) return CHOICE_LABEL[choice]
+  return savedByYou === false ? "Reload colleague’s" : "Reload the saved design"
+}
+/** PURE — the two colors a "color changed from X to Y" compare line names, each with the value that paints its swatch (a brand
+ *  token, or the hex itself); null for any other line, so a layer that happens to be called "Ink" gets no swatch. */
+function conflictColorLine(line: string): { lead: string; from: { words: string; color: string | null }; to: { words: string; color: string | null } } | null {
+  const m = /^(.*color changed from )(.+?) to (.+?)\.$/.exec(line)
+  if (!m) return null
+  const side = (words: string) => ({ words, color: BRAND_COLOR_TOKENS.find((t) => COLOR_TOKEN_LABEL[t] === words) ?? (/^#[0-9a-f]{3,8}$/i.test(words) ? words : null) })
+  return { lead: m[1], from: side(m[2]), to: side(m[3]) }
+}
+/** A color as a person reads it: its swatch, then its brand name — a color with no brand name is a "custom color" and its code. */
+function ColorValue({ color, words, brand }: { color: string | null; words: string; brand: DesignBrand | null }) {
+  const paint = color && brand && isDesignColor(color) ? resolveColor(color, brand) : null
+  return (
+    <span className="inline-flex items-center gap-1 align-middle">
+      {paint ? <span data-conflict-swatch aria-hidden className="inline-block h-3.5 w-3.5 shrink-0 rounded-sm border border-white/50" style={{ background: paint }} /> : null}
+      {words.startsWith("#") ? `custom color ${words}` : words}
+    </span>
+  )
+}
 /** The ARIA radio-group keys — the pattern app/components/ui/radio-group.tsx gets from Radix, written here because this editor adds
  *  no module to the app's import graph: ONE tab stop per group (rovingStop: the checked option, else the first), and the arrow keys
  *  (and Home / End) move to AND choose the next option, wrapping at the ends. The key stops here, so an arrow on a control never also
@@ -307,6 +335,8 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
   const [showSafe, setShowSafe] = useState(true)
   const [versionName, setVersionName] = useState("")
   const [templateName, setTemplateName] = useState("")
+  /** round QZ (lane WD): which of the conflict dialog's three previews is enlarged (null = all three side by side). */
+  const [enlarged, setEnlarged] = useState<number | null>(null)
   const [qrDest, setQrDest] = useState("")
   const [readAt, setReadAt] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
@@ -1105,6 +1135,8 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
     return { theirs, merged, diff: theirs && merged ? diffDesignDocuments(conflict.base ?? theirs.doc, theirs.doc, 8) : [] as string[] }
   })() : null
   const restoring = conflict?.restore ?? null
+  const sides = conflictSides(conflict?.current?.savedByYou ?? false)
+  const keepsTheirs = !!conflict && conflictChoices(conflict).includes("keep_mine")
   const choiceIcon: Partial<Record<ConflictChoice, ReactNode>> = {
     reload: <RefreshCw className="h-4 w-4" aria-hidden />, latest: <RefreshCw className="h-4 w-4" aria-hidden />,
     merge: busy === "merge" ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <GitMerge className="h-4 w-4" aria-hidden />,
@@ -1117,7 +1149,8 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
         <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-vip-caution/20 text-vip-champagne">{restoring ? <History className="h-4 w-4" aria-hidden /> : <GitMerge className="h-4 w-4" aria-hidden />}</span>
         <div className="min-w-0">
           <h2 className="font-display text-xl text-vip-porcelain">{restoring ? "Nothing was restored — the design changed first" : "This design was saved somewhere else first"}</h2>
-          <p className="mt-1 text-sm text-white/70">{restoring
+          {doc ? <p className="mt-1 break-words text-sm font-medium text-vip-champagne" data-conflict-design>Design: “{doc.title}”</p> : null}
+          <p className="mt-1 text-sm text-white/80">{restoring
             // round QZ (lane FD): one word per thing — the named version by its NAME (and when it was named), "save" and
             // "revision" only for the automatic saves; the old sentence put "revision 1" and "version 1" side by side
             ? (conflict.current ? `The design was saved again ${conflict.current.savedByYou ? "by you in another tab" : "by a colleague"} ${ago(conflict.current.savedAt)}, after you opened it. Restoring “${restoring.name}”${restoring.at ? ` (saved ${ago(restoring.at)})` : ""} now would replace that save before you have seen it.` : conflict.message)
@@ -1131,18 +1164,18 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
             {conflict.current ? (
               <figure className="rounded-lg border border-white/10 bg-black/25 p-2">
                 <div aria-hidden className="flex h-44 items-center justify-center overflow-hidden rounded bg-white/5 [&>svg]:h-full [&>svg]:w-auto" dangerouslySetInnerHTML={{ __html: svgOf(conflict.current.doc, Math.min(pageIndex, conflict.current.doc.pages.length - 1), 220, "rs-") }} />
-                <figcaption className="mt-2 text-xs font-medium text-white/75">The latest save · revision {conflict.current.revision} · saved {ago(conflict.current.savedAt)}</figcaption>
+                <figcaption className="mt-2 text-xs font-medium text-white/85">The latest save · revision {conflict.current.revision} · saved {ago(conflict.current.savedAt)}</figcaption>
               </figure>
             ) : null}
             <figure className="rounded-lg border border-vip-champagne/30 bg-black/25 p-2">
               {restoring.doc && restoring.doc.pages.length ? (
                 <div aria-hidden className="flex h-44 items-center justify-center overflow-hidden rounded bg-white/5 [&>svg]:h-full [&>svg]:w-auto" dangerouslySetInnerHTML={{ __html: svgOf(restoring.doc, Math.min(pageIndex, restoring.doc.pages.length - 1), 220, "rv-") }} />
               ) : restoring.doc === null ? (
-                <div className="flex h-44 items-center justify-center rounded bg-white/5 p-3 text-center text-xs text-white/60">Its preview could not be read — the restore still brings back exactly what was named.</div>
+                <div className="flex h-44 items-center justify-center rounded bg-white/5 p-3 text-center text-xs text-white/80">Its preview could not be read — the restore still brings back exactly what was named.</div>
               ) : (
-                <div className="flex h-44 items-center justify-center rounded bg-white/5 text-xs text-white/55"><Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" aria-hidden />Reading its preview…</div>
+                <div className="flex h-44 items-center justify-center rounded bg-white/5 text-xs text-white/80"><Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" aria-hidden />Reading its preview…</div>
               )}
-              <figcaption className="mt-2 text-xs font-medium text-white/75">What the restore brings back · “{restoring.name}”{restoring.at ? ` · saved ${ago(restoring.at)}` : ""}</figcaption>
+              <figcaption className="mt-2 text-xs font-medium text-white/85">What the restore brings back · “{restoring.name}”{restoring.at ? ` · saved ${ago(restoring.at)}` : ""}</figcaption>
             </figure>
           </div>
           {/* round QZ (lane FR-B): what the restore would replace, in words — the dialog showed two pictures and no difference (reviewer S2) */}
@@ -1150,8 +1183,8 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
             const lines = diffDesignDocuments(restoring.doc, conflict.current.doc, 4)
             return lines.length ? (
               <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3" data-restore-diff>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/60">Revision {conflict.current.revision} changed, since “{restoring.name}”</p>
-                <ul className="mt-1.5 space-y-0.5 text-xs text-white/75">{lines.map((d, i) => <li key={i}>{d}</li>)}</ul>
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-white/80">Revision {conflict.current.revision} changed, since “{restoring.name}”</p>
+                <ul className="mt-1.5 space-y-0.5 text-sm text-white/85">{lines.map((d, i) => <li key={i}>{d}</li>)}</ul>
               </div>
             ) : null
           })() : null}
@@ -1168,21 +1201,24 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
       {conflictView?.theirs && conflictView.merged ? (
         <>
           <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {[{ t: "Yours (not saved)", d: docRef.current }, { t: `Theirs · revision ${conflictView.theirs.revision}`, d: conflictView.theirs.doc }, { t: "Merged result", d: conflictView.merged.doc }].map((x, i) => (
-              <figure key={x.t} className="rounded-lg border border-white/10 bg-black/25 p-2">
-                <div aria-hidden className="flex h-44 items-center justify-center overflow-hidden rounded bg-white/5 [&>svg]:h-full [&>svg]:w-auto" dangerouslySetInnerHTML={{ __html: x.d ? svgOf(x.d, Math.min(pageIndex, x.d.pages.length - 1), 220, `cf${i}-`) : "" }} />
-                <figcaption className="mt-2 text-xs font-medium text-white/75">{x.t}</figcaption>
+            {[{ t: `${sides.mine} (not saved)`, d: docRef.current }, { t: `${sides.theirs} · revision ${conflictView.theirs.revision}`, d: conflictView.theirs.doc }, { t: "Merged result", d: conflictView.merged.doc }].map((x, i) => (
+              <figure key={i} className={`rounded-lg border bg-black/25 p-2 ${enlarged === i ? "order-first border-vip-champagne/50 sm:col-span-3" : "border-white/10"}`}>
+                <button type="button" data-conflict-preview aria-expanded={enlarged === i} aria-label={`${enlarged === i ? "Shrink" : "Enlarge"} the preview: ${x.t}`} onClick={() => setEnlarged(enlarged === i ? null : i)} className={`block min-h-11 w-full rounded ${ringCls}`}>
+                  <span aria-hidden className={`flex items-center justify-center overflow-hidden rounded bg-white/5 ${enlarged === i ? "[&>svg]:h-auto [&>svg]:w-full" : "h-44 [&>svg]:h-full [&>svg]:w-auto"}`} dangerouslySetInnerHTML={{ __html: x.d ? svgOf(x.d, Math.min(pageIndex, x.d.pages.length - 1), enlarged === i ? 720 : 220, `cf${i}-`) : "" }} />
+                  <span aria-hidden className="mt-1 flex items-center justify-center gap-1 text-xs text-vip-champagne"><Maximize className="h-3.5 w-3.5" />{enlarged === i ? "Shrink" : "Enlarge"}</span>
+                </button>
+                <figcaption className="mt-1 text-center text-sm font-medium text-white/90">{x.t}</figcaption>
               </figure>
             ))}
           </div>
           {conflictView.diff.length ? (
             <div className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/60">What the other save changed</p>
-              <ul className="mt-1.5 space-y-0.5 text-xs text-white/75">{conflictView.diff.map((d, i) => <li key={i}>{d}</li>)}</ul>
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-white/80">What the other save changed</p>
+              <ul className="mt-1.5 space-y-1 text-sm text-white/85">{conflictView.diff.map((d, i) => { const c = conflictColorLine(d); return <li key={i}>{c ? <>{c.lead}<ColorValue {...c.from} brand={brand} /> to <ColorValue {...c.to} brand={brand} />.</> : d}</li> })}</ul>
             </div>
           ) : null}
           <div className="mt-4">
-            <p className="text-sm font-medium text-vip-porcelain">{conflictView.merged.conflicts.length ? `${conflictView.merged.conflicts.length} thing${conflictView.merged.conflicts.length === 1 ? "" : "s"} both of you changed — choose which to keep` : "No edit collides: every change from both saves is kept in the merge."}</p>
+            <p className="text-sm font-medium text-vip-porcelain">{conflictView.merged.conflicts.length ? `${conflictView.merged.conflicts.length} thing${conflictView.merged.conflicts.length === 1 ? "" : "s"} ${sides.both} — choose which to keep` : "No edit collides: every change from both saves is kept in the merge."}</p>
             {conflictView.merged.conflicts.length ? (
               <ul className="mt-2 max-h-48 space-y-1.5 overflow-auto pr-1">
                 {conflictView.merged.conflicts.map((x) => {
@@ -1192,13 +1228,14 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
                   const mineW = conflictSideWords(x.mine), theirsW = conflictSideWords(x.theirs)
                   const chip = (c: unknown) => (typeof c === "string" && isDesignColor(c) && brand ? <span aria-hidden className="inline-block h-3 w-3 shrink-0 rounded-sm border border-white/30" style={{ background: resolveColor(c, brand) ?? "transparent" }} /> : null)
                   const side = (who: string, c: unknown, w: string | null) => <span className="inline-flex items-center gap-1.5">{chip(c)}{who}{w ? <span className="sr-only">: {w}</span> : null}</span>
+                  const said = (c: unknown, w: string | null) => <ColorValue color={typeof c === "string" && isDesignColor(c) ? c : null} words={w ?? "something else"} brand={brand} />
                   return (
-                    <li key={x.key} className="flex items-center gap-3 rounded-md border border-white/10 bg-black/20 px-3 py-2">
-                      <span className="min-w-0 flex-1 text-xs text-white/80">
+                    <li key={x.key} className="flex flex-wrap items-center gap-3 rounded-md border border-white/10 bg-black/20 px-3 py-2">
+                      <span className="min-w-0 flex-1 text-sm text-white/90">
                         {x.label}
-                        {mineW || theirsW ? <span className="mt-0.5 block text-white/60" data-conflict-sides>Yours: {mineW ?? "something else"} · Theirs: {theirsW ?? "something else"}</span> : null}
+                        {mineW || theirsW ? <span className="mt-0.5 block text-white/80" data-conflict-sides>{sides.mine}: {said(x.mine, mineW)} · {sides.theirs}: {said(x.theirs, theirsW)}</span> : null}
                       </span>
-                      <Seg label={`Keep for ${x.label}`} value={v} options={[["mine", side("Yours", x.mine, mineW)], ["theirs", side("Theirs", x.theirs, theirsW)]]} onChange={(nv) => setConflict({ ...conflict, choices: { ...conflict.choices, [x.key]: nv as "mine" | "theirs" } })} />
+                      <Seg tall label={`Keep for ${x.label}`} value={v} options={[["mine", side(sides.mine, x.mine, mineW)], ["theirs", side(sides.theirs, x.theirs, theirsW)]]} onChange={(nv) => setConflict({ ...conflict, choices: { ...conflict.choices, [x.key]: nv as "mine" | "theirs" } })} />
                     </li>
                   )
                 })}
@@ -1211,13 +1248,14 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
       <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
         {/* round QZ (lane FR-B): a restore can be called off — nothing was restored and nothing of this tab's is unsaved (reviewer S2:
             two stops and no way back to editing). A save conflict has no Cancel: this tab's edit is unsaved until it is resolved. */}
-        {restoring ? <button type="button" onClick={cancelRestore} disabled={!!busy} className={`${btnGhost} mr-auto`}>Cancel — keep editing</button> : null}
+        {restoring ? <button type="button" onClick={cancelRestore} disabled={!!busy} className={`${btnGhost} mr-auto min-h-11`}>Cancel — keep editing</button> : null}
         {conflictChoices(conflict).map((choice, i, all) => (
-          <button key={choice} type="button" onClick={() => void resolveConflict(choice)} disabled={!!busy} className={all.length > 1 && i === all.length - 1 ? btnPrimary : btnGhost}>
-            {choiceIcon[choice] ?? null}{CHOICE_LABEL[choice]}{choice === "keep_mine" ? <span className="text-white/50">(theirs kept as a version)</span> : null}
+          <button key={choice} type="button" onClick={() => void resolveConflict(choice)} disabled={!!busy} aria-describedby={choice === "keep_mine" ? "ds-conflict-kept" : undefined} className={`${all.length > 1 && i === all.length - 1 ? btnPrimary : btnGhost} min-h-11`}>
+            {choiceIcon[choice] ?? null}{conflictChoiceLabel(choice, conflict.current?.savedByYou)}
           </button>
         ))}
       </div>
+      {keepsTheirs ? <p id="ds-conflict-kept" className="mt-3 flex items-start justify-end gap-2 text-sm text-white/85" data-conflict-kept><Info className="mt-0.5 h-4 w-4 shrink-0 text-vip-champagne" aria-hidden />“{CHOICE_LABEL.keep_mine}” keeps the {sides.theirs.toLowerCase()} save as a version.</p> : null}
     </Modal>
   ) : null
 
@@ -2196,11 +2234,11 @@ function PanelSection({ title, children }: { title: string; children: ReactNode 
   )
 }
 /** A segmented choice — an ARIA radio group: one tab stop, the arrow keys move and choose (radioKeyDown). */
-function Seg({ label, value, options, onChange }: { label: string; value: string; options: Array<[string, ReactNode]>; onChange: (v: string) => void }) {
+function Seg({ label, value, options, onChange, tall = false }: { label: string; value: string; options: Array<[string, ReactNode]>; onChange: (v: string) => void; tall?: boolean }) {
   const at = options.findIndex(([v]) => v === value)
   return (
     <div role="radiogroup" aria-label={label} className="flex rounded-md border border-white/10 bg-black/25 p-0.5">
-      {options.map(([v, node], i) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={rovingStop(at, i)} onKeyDown={(e) => radioKeyDown(e, i, options.length, (j) => onChange(options[j][0]))} onClick={() => onChange(v)} className={`flex h-10 flex-1 items-center justify-center rounded px-2 text-xs font-medium lg:h-7 ${value === v ? "bg-white/[0.12] text-vip-porcelain shadow" : "text-white/60 hover:text-vip-porcelain"} ${ringCls}`}>{node}</button>)}
+      {options.map(([v, node], i) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={rovingStop(at, i)} onKeyDown={(e) => radioKeyDown(e, i, options.length, (j) => onChange(options[j][0]))} onClick={() => onChange(v)} className={`flex flex-1 items-center justify-center rounded font-medium ${tall ? "min-h-11 whitespace-nowrap px-3 text-sm" : "h-10 px-2 text-xs lg:h-7"} ${value === v ? "bg-white/[0.12] text-vip-porcelain shadow" : `${tall ? "text-white/85" : "text-white/60"} hover:text-vip-porcelain`} ${ringCls}`}>{node}</button>)}
     </div>
   )
 }
@@ -2653,4 +2691,4 @@ export const designStudioEditorProofSeam = { mergeForConflict, conflictAfterRefu
   // second line and sample tag, the review view's width banner and its blocker lines, and the dialogs' own Tab order
   sampleGalleryPhotosEffect, galleryCardSub, galleryTag, reviewCanDo, blockerLine, holdInertOutside, dialogTabStops, nextDialogStop,
   // round QZ (lane FR-B): the Layers list's telling-apart names, a merge choice's side in words, and the restore dialog's "how long ago"
-  layerListNames, conflictSideWords, ago }
+  layerListNames, conflictSideWords, ago, conflictSides, conflictChoiceLabel, conflictColorLine, ColorValue }
