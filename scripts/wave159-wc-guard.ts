@@ -405,10 +405,17 @@ async function main() {
     const block = elementWith(rail, /data-approvals-page-yours=/)
     const BUTTON = /rounded-full bg-primary/
     check("WC12 POSITIVE CONTROL the finder recognises the base block's button styling in a specimen", BUTTON.test('<a href="/approvals" class="mt-3 inline-flex min-h-touch items-center gap-2 rounded-full bg-primary px-5">'))
-    check("WC12 NEGATIVE (red at base) — the block is one line: no heading, no button, one link \"Open the Approvals page\" (href=\"/approvals\"); \"Decide on the Approvals page\" is not in the rail",
-      !!block && !/<h3\b/.test(block) && !BUTTON.test(block) && (block.match(/<a\b/g) ?? []).length === 1 && /<a href="\/approvals"[^>]*>Open the Approvals page/.test(block) && !/Decide on the Approvals page/.test(visible(rail)), visible(block))
-    check("WC12 POSITIVE the rail still counts it as theirs and names it once (\"Decisions for you 1\", \"1 newsletter is yours to decide on the Approvals page.\")",
-      /Decisions for you 1/.test(visible(rail)) && /1 newsletter is yours to decide on the Approvals page\./.test(visible(rail)))
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K7 / K22 / K23; the review, team lead: the item was "a flat
+    // grey text block"; fix: "render the same decision card in read-only form, with 'Open the Approvals page' in place of
+    // Approve/Reject"). The block now holds that card, whose own title is a heading; the rule held is the block's: no heading of its
+    // own, no button, ONE link to the Approvals page, and "Decide on the Approvals page" (the hero's button) not in the rail.
+    const own = block.replace(/<article\b[\s\S]*?<\/article>/g, "")
+    check("WC12 NEGATIVE (red at base) — the block draws no heading of its own and no button, and holds ONE link \"Open the Approvals page\" (href=\"/approvals\"); \"Decide on the Approvals page\" is not in the rail",
+      !!block && !/<h3\b/.test(own) && !BUTTON.test(block) && (block.match(/<a\b/g) ?? []).length === 1 && /<a href="\/approvals"[^>]*>Open the Approvals page/.test(block) && !/Decide on the Approvals page/.test(visible(rail)), visible(block).slice(0, 400))
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K22: "delete … the subtitle sentence"). The rail still counts
+    // it as theirs ("Decisions for you 1") and names the Approvals page once — now in the card's link, not in a subtitle.
+    check("WC12 POSITIVE the rail still counts it as theirs and names the Approvals page once (\"Decisions for you 1\"; the card's one link)",
+      /Decisions for you 1/.test(visible(rail)) && (visible(rail).match(/Approvals page/g) ?? []).length === 1 && !/yours to decide on the Approvals page/.test(visible(rail)), visible(rail).slice(0, 300))
   }
 
   // ═══ WC13 — the empty cards are one line ═══════════════════════════════════════════════════════════════════════════════

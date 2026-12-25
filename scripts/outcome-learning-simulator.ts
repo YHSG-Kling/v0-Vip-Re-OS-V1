@@ -12,7 +12,8 @@
  *
  * Run: npx tsx scripts/outcome-learning-simulator.ts  (npm run test:outcome-learning)
  */
-import { scoreOutcomes, isManagerTrusted, summarizeRejectionFeedback, MIN_DECISIONS, TRUST_THRESHOLD, type DecidedProposal } from "../lib/kernel/outcome-learning"
+import { scoreOutcomes, isManagerTrusted, summarizeRejectionFeedback, computeManagerOutcomes, computeManagerTrust, MIN_DECISIONS, TRUST_THRESHOLD, type DecidedProposal } from "../lib/kernel/outcome-learning"
+import { runIdleHands } from "../lib/kernel/idle-hands"
 
 let passed = 0, failed = 0
 const failures: string[] = []
@@ -88,7 +89,55 @@ const fbScore = scoreOutcomes([
 check("a reasoned rejection still COUNTS as a human rejection in the score",
   fbScore["ai_isa"].rejected === 1)
 
-console.log("\n──────────────────────────────────────────────────")
-console.log(` RESULT: ${passed} passed, ${failed} failed`)
-if (failed > 0) { for (const f of failures) console.log(`   - ${f}`); process.exit(1) }
-console.log(" ✅ Outcome learning verified — human feedback, faithfully counted")
+// ── A REFUSED READ IS NOT AN EMPTY RECORD (wave 159 round QZ, integrator). supabase-js RESOLVES a refusal; reading `data ?? []`
+//    made "could not read the rejection record" look like "no decisions yet", which isManagerTrusted reads as trusted. A fake
+//    client answers every query; the table named in REFUSE answers { data: null, error } and every write is recorded.
+function fakeClient(refuse: ReadonlySet<string>, rows: Record<string, unknown[]> = {}) {
+  const writes: string[] = []
+  const chain = (table: string, op = "select"): any => new Proxy(function () {}, {
+    get(_t, k) {
+      if (k === "then") {
+        const result = refuse.has(table) ? { data: null, error: { message: `permission denied for table ${table}`, code: "42501" } }
+          : { data: op === "single" || op === "maybeSingle" ? null : (rows[table] ?? []), error: null }
+        return (res: (v: unknown) => unknown) => res(result)
+      }
+      return (..._a: unknown[]) => {
+        if (k === "insert" || k === "update" || k === "upsert" || k === "delete") writes.push(`${String(k)} ${table}`)
+        return chain(table, k === "single" || k === "maybeSingle" ? String(k) : op)
+      }
+    },
+  })
+  return { client: { from: (t: string) => chain(t) } as any, writes }
+}
+const ACM = new Set(["agent_client_messages"])
+
+async function failClosedChecks() {
+  const refused = fakeClient(ACM)
+  const outcomesErr = await computeManagerOutcomes("b-1", refused.client).then(() => null, (e: Error) => e.message)
+  check("FAIL CLOSED (red at base) — a refused outcome read throws; it never scores as an empty record",
+    !!outcomesErr && /unreadable/.test(outcomesErr), String(outcomesErr))
+  const trustErr = await computeManagerTrust("b-1", refused.client).then(() => null, (e: Error) => e.message)
+  check("FAIL CLOSED (red at base) — a refused trust read throws, so the Command Center draws no trust card instead of \"no decisions\"",
+    !!trustErr && /unreadable/.test(trustErr), String(trustErr))
+  // POSITIVE CONTROL: the same fake, answering rows, scores them — the throw above is the refusal, not the fake.
+  const rows = [...Array(MIN_DECISIONS)].map(() => human("ai_isa", false))
+  const read = fakeClient(new Set(), { agent_client_messages: rows })
+  const scored = await computeManagerOutcomes("b-1", read.client)
+  check("POSITIVE CONTROL — the fake's rows are read and scored (a real rejection record pauses the manager)",
+    scored["ai_isa"]?.decisions === MIN_DECISIONS && !isManagerTrusted(scored, "ai_isa"), JSON.stringify(scored["ai_isa"]))
+  const run = await runIdleHands("b-1", {}, refused.client)
+  const gated = ["campaign_orchestrator", "sphere_of_influence", "ai_isa"]
+  check("FAIL CLOSED (red at base) — idle hands with an unreadable proposal record: no gated manager takes unasked work and nothing is written",
+    gated.every((m) => run.skippedBusy.includes(m as any) || run.skippedUntrusted.includes(m as any)) && refused.writes.length === 0
+      && run.socialDrafts + run.anniversaryNotes + run.reengagePredrafts + run.seasonalPlays === 0,
+    JSON.stringify({ busy: run.skippedBusy, untrusted: run.skippedUntrusted, writes: refused.writes }))
+}
+
+async function finish() {
+  await failClosedChecks()
+  console.log("\n──────────────────────────────────────────────────")
+  console.log(` RESULT: ${passed} passed, ${failed} failed`)
+  if (failed > 0) { for (const f of failures) console.log(`   - ${f}`); process.exit(1) }
+  console.log(" ✅ Outcome learning verified — human feedback, faithfully counted")
+}
+finish().catch((e) => { console.error(e); process.exit(1) })

@@ -273,11 +273,20 @@ async function main() {
   {
     const lead = fn(EF, "setupLeadFor") && fn(CS, "composeSetupReadiness") ? EF.setupLeadFor(CS.composeSetupReadiness({ role: "brokerage_admin", facts: CS.emptyCriticalSetupFacts("brokerage") })) : null
     const html = panel({ rail: h("aside", { "data-rail-fixture": "" }, "RAIL"), setup: lead, setupCard: h("div", { "data-setup-fixture": "" }, "SETUP GRID") })
-    const BEFORE = (s: string) => s.indexOf("data-decision-rail") >= 0 && s.indexOf("data-setup-card") >= 0 && s.indexOf("data-decision-rail") < s.indexOf("data-setup-card")
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2): the finders read the bare words "data-decision-rail" and "data-hero", and the
+    // first of these is also in the work column's class (`xl:[&>[data-decision-rail]]:mb-0`), which comes before everything — so the
+    // order read the class, never the rail, and the dark hero (no data-hero attribute) read as -1. The check went red only when the
+    // hero gained a `data-hero-note` span. They now read the ATTRIBUTES and the hero's article; the rule is unchanged.
+    const RAIL_AT = (s: string) => s.indexOf('data-decision-rail=""'), SETUP_AT = (s: string) => s.indexOf('data-setup-card=""')
+    const HERO_AT = (s: string) => s.search(/<article\b[^>]*(?:aria-labelledby="next-best-action"|data-hero=)/)
+    const BEFORE = (s: string) => RAIL_AT(s) >= 0 && SETUP_AT(s) >= 0 && RAIL_AT(s) < SETUP_AT(s)
     check("WF4 POSITIVE CONTROL the order finder flags the base order (hero, setup grid, then the rail)", !BEFORE('<article data-hero=""></article><div data-setup-card=""></div><div data-decision-rail=""></div>'))
     check("WF4 NEGATIVE (red at base) — something ranked leads with setup unfinished: the rail follows the hero and the setup grid follows the rail; from 1280px the rail still floats right (xl:float-right) and the grid narrows beside it (xl:flow-root)",
-      BEFORE(html) && hasClass(classOf(tagWith(html, /data-decision-rail=/)), "xl:float-right") && hasClass(classOf(tagWith(html, /data-setup-card=/)), "xl:flow-root") && html.indexOf("data-hero") < html.indexOf("data-decision-rail"),
-      { rail: html.indexOf("data-decision-rail"), setup: html.indexOf("data-setup-card") })
+      BEFORE(html) && hasClass(classOf(tagWith(html, /data-decision-rail=/)), "xl:float-right") && hasClass(classOf(tagWith(html, /data-setup-card=/)), "xl:flow-root") && HERO_AT(html) >= 0 && HERO_AT(html) < RAIL_AT(html),
+      { hero: HERO_AT(html), rail: RAIL_AT(html), setup: SETUP_AT(html) })
+    check("WF4 POSITIVE CONTROL the order finders read the attributes, not the work column's class (which names data-decision-rail first)",
+      RAIL_AT('<div class="xl:[&>[data-decision-rail]]:mb-0"><article aria-labelledby="next-best-action"></article><div data-decision-rail=""></div></div>') > HERO_AT('<div class="xl:[&>[data-decision-rail]]:mb-0"><article aria-labelledby="next-best-action"></article><div data-decision-rail=""></div></div>')
+        && HERO_AT('<div class="xl:[&>[data-decision-rail]]:mb-0"><article aria-labelledby="next-best-action"></article></div>') > 0)
   }
 
   // ═══ WF5 — correctness, decided by the code ═════════════════════════════════════════════════════════════════════════════
@@ -344,23 +353,36 @@ async function main() {
     const rail = railHtml("team_lead", [NL], { approvalsPage: ["a2"] })
     const block = elementWith(rail, /data-approvals-page-yours=/)
     const r = railFor ? railFor({ actions: [NL], userType: "team_lead", isPlatform: false, approvalsPage: ["a2"] }) : null
-    check("WF6 POSITIVE CONTROL the finder sees the base block as a bare link (no item named)", !/data-approvals-page-item=/.test('<p data-approvals-page-yours="1"><a href="/approvals">Open the Approvals page</a></p>'))
-    check("WF6 NEGATIVE (red at base) — the rail names it from what the loader holds: \"Newsletter “First-home path” · proposed 30 hours ago · overdue\" (its kind, its campaign name, the card's age words)",
-      /Newsletter “First-home path” · proposed 30 hours ago · overdue/.test(visible(block).replace(/&ldquo;|&rdquo;/g, "")) || /Newsletter “First-home path” · proposed 30 hours ago · overdue/.test(visible(block)), visible(block))
-    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K6; the review, team lead: "no newsletter preview in the row").
-    // The rule held here is unchanged — the rail of a review seat holds no card, and the item is named from what the loader holds —
-    // and its one piece of the draft is now the newsletter's bounded opening (the stored preview, cut to APPROVALS_PAGE_OPENING),
-    // never a card; an item the Approvals page does not admit carries none (decisionRailFor gives it no item at all).
-    const bound = Number(EF.APPROVALS_PAGE_OPENING ?? 0)
+    check("WF6 POSITIVE CONTROL the finder sees the base block as a bare link (no item named)", !/data-approvals-page-item=|<article\b/.test('<p data-approvals-page-yours="1"><a href="/approvals">Open the Approvals page</a></p>'))
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K7 / K23; the review, team lead: "the decision item is a flat
+    // grey text block … no deadline, no owner or drafter"; fix: "render the same decision card in read-only form"). The pin read the
+    // grey row's line ("Newsletter “First-home path” · proposed 30 hours ago · overdue"); the RULE held — the item is identifiable
+    // from what the loader holds: its kind, its campaign name, its age in the card's words and that it is overdue — is now read on
+    // the card: the eyebrow ("Newsletter"), the title, the Proposed row and the status.
+    const card = elementWith(block, /^<article aria-labelledby="decision-/)
+    const fields = [...card.matchAll(/<dt[^>]*>([\s\S]*?)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)].map((m) => [visible(m[1]), visible(m[2])] as const)
+    const dd = (dt: string) => fields.find(([d]) => d === dt)?.[1] ?? ""
+    check("WF6 NEGATIVE (red at base) — the rail names it from what the loader holds: kind (\"Newsletter\"), campaign name (the card's title \"First-home path\"), age (\"Proposed 30 hours ago\") and overdue",
+      !!card && /Campaign Orchestrator · (?:, )?Newsletter/.test(visible(card)) && visible(elementWith(card, /^<h3\b/)) === "First-home path" && /^30 hours ago/.test(dd("Proposed")) && /\bOverdue\b/.test(visible(card)), { text: visible(card).slice(0, 300), fields })
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K6) and AGAIN (pass 9k, lane WK2 — test:wave159-wk K7): the item
+    // carried a bounded opening (APPROVALS_PAGE_OPENING, now tombstoned); it is now the read-only card of the item, the draft as the
+    // loader holds it. The rule held: the rail of a review seat holds no card it may decide (no actions), the item is named from what
+    // the loader holds, and an item the Approvals page does not admit carries nothing (decisionRailFor gives it no card at all).
     const notAdmitted = railFor ? railFor({ actions: [NL], userType: "team_lead", isPlatform: false }) : null
-    check("WF6 NEGATIVE (red at base) — decisionRailFor carries the item (kind, name, age, overdue) and, of the draft, only its bounded opening: the rail of a review seat still holds no card, and an item it is not admitted for carries no body",
-      !!r && r.actions.length === 0 && r.authority.approvalsPage?.items?.length === 1 && r.authority.approvalsPage.items[0].subject === "First-home path" && r.authority.approvalsPage.items[0].overdue === true
-        && bound > 0 && r.authority.approvalsPage.items[0].opening === "A note from Jordan about rates." && !!notAdmitted && notAdmitted.actions.length === 0 && !notAdmitted.authority.approvalsPage,
+    const c0 = r?.authority.approvalsPage?.cards?.[0] ?? null
+    check("WF6 NEGATIVE (red at base) — decisionRailFor carries the admitted item as its read-only card (the campaign name, overdue, the stored preview): the rail of a review seat still holds no card it may decide, and an item it is not admitted for carries nothing",
+      !!r && r.actions.length === 0 && r.authority.approvalsPage?.cards?.length === 1 && c0?.actionInput?.campaign_name === "First-home path" && c0?.slaLevel === "breached"
+        && c0?.actionInput?.content_preview === "A note from Jordan about rates." && !!notAdmitted && notAdmitted.actions.length === 0 && !notAdmitted.authority.approvalsPage,
       r ? r.authority.approvalsPage : absent("decisionRailFor"))
-    check("WF6 POSITIVE the one link is still the one link (lane WC): the Approvals page, \"Open the Approvals page\"; no button, no heading",
-      (block.match(/<a\b/g) ?? []).length === 1 && /<a href="\/approvals"[^>]*>Open the Approvals page/.test(block) && !/<h3\b/.test(block))
-    const unnamed = visible(elementWith(railHtml("team_lead", [{ ...NL, actionInput: {} }], { approvalsPage: ["a2"] }), /data-approvals-page-yours=/))
-    check("WF6 POSITIVE a row with no recorded name says so — never an invented title", /A newsletter with no name recorded · proposed 30 hours ago · overdue/.test(unnamed), unnamed)
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2): the block's own markup holds no heading (the card's title is the card's own).
+    const own = block.replace(/<article\b[\s\S]*?<\/article>/g, "")
+    check("WF6 POSITIVE the one link is still the one link (lane WC): the Approvals page, \"Open the Approvals page\"; no button, no heading of the block's own",
+      (block.match(/<a\b/g) ?? []).length === 1 && /<a href="\/approvals"[^>]*>Open the Approvals page/.test(block) && !/<h3\b/.test(own))
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2): a newsletter with no recorded name is titled by the action's own words
+    // (titleOf → labelOf), never an invented title — "A newsletter with no name recorded" was the grey row's words.
+    const unnamedCard = elementWith(elementWith(railHtml("team_lead", [{ ...NL, actionInput: {} }], { approvalsPage: ["a2"] }), /data-approvals-page-yours=/), /^<article aria-labelledby="decision-/)
+    const unnamedTitle = visible(elementWith(unnamedCard, /^<h3\b/))
+    check("WF6 POSITIVE a card with no recorded name is titled by the action's own words — never an invented title", !!unnamedTitle && !/First-home path/.test(unnamedTitle) && /newsletter/i.test(unnamedTitle), unnamedTitle)
   }
 
   // ═══ WF7 — a review seat's agents beside the short rail ═══════════════════════════════════════════════════════════════════

@@ -249,7 +249,12 @@ async function main() {
       // count (waitingOnYouCount — the rail's figure reads the same function) and where those approvals are decided. The rule —
       // "waiting on you" only when the rail says so — is judged rendered in test:wave159-wc; here, the wiring.
       /const othersDecide = !!queue && !queue\.live/.test(CL) && /managersSubtitle\(\{ platform: scope === "platform", canDecide: decide\?\.canDecide \?\? !othersDecide, cards: queue \? queue\.actions\.length : 0, approvalsPage: decide\?\.approvalsPage \?\? 0 \}\)/.test(CL)
-      && /const yours = waitingOnYouCount\(\{ canDecide, cards: actions\.length, approvalsPage: elsewhere\?\.yours \?\? 0 \}\)/.test(CL) && !/<Stat\b/.test(CL) && />Waiting on someone else: \{waiting\}/.test(CL) && /canDecide \? "Waiting on you" : "Waiting on someone else"/.test(CL) && !/approvals waiting on you`\}/.test(CL) && !/approvalsWhose/.test(CL))
+      && /const yours = waitingOnYouCount\(\{ canDecide, cards: actions\.length, approvalsPage: elsewhere\?\.yours \?\? 0 \}\)/.test(CL) && !/<Stat\b/.test(CL) && />Waiting on someone else: \{waiting\}/.test(CL) && /const yours = canDecide \|\| !!door\b/.test(CL) && /yours \? "Waiting on you" : "Waiting on someone else"/.test(CL) && !/approvals waiting on you`\}/.test(CL) && !/approvalsWhose/.test(CL))
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K23; the review, team lead: the Approvals-page item is now
+    // the same DecisionCard, read-only, with that page's link as its door). The card's status said "Waiting on you" on canDecide;
+    // it now says so on `yours` = canDecide || door — a door is drawn only for an item the Approvals page's own gate admits this
+    // seat to decide, the same item the rail's figure counts as theirs (waitingOnYouCount's approvalsPage). The rule is unchanged:
+    // "waiting on you" only when it is.
     // PIN MOVED (wave 159 round QZ pass 7, lane UH — the review's "Unresolved" note): the sentence now names the Command Center
     // door's whole roster (AGENT_ACTION_APPROVER_USER_TYPES admits the admin too, which the old sentence left out) and says
     // where. Still one plain sentence; the old "Each one opens from its own page" line is still gone.

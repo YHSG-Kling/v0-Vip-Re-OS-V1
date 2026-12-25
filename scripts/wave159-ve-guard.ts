@@ -306,18 +306,23 @@ async function main() {
       // the hero's and this block's, and the explanation three times). The block is one line now: the door, named and linked; the
       // count stays the rail's figure and chip, the kinds the rail's line. The rule — counted as theirs, said, and linked — holds.
       /Decisions for you 1/.test(vy) && /Waiting on you: 1 · 1 overdue/.test(vy) && !/Waiting on someone else: \d/.test(vy) && /data-approvals-page-yours="1"/.test(yes)
-        && /<a href="\/approvals"[^>]*>Open the Approvals page/.test(yes) && /1 newsletter is yours to decide on the Approvals page\./.test(vy), vy.slice(0, 600))
-    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K6; the review, team lead: "no newsletter preview in the row";
-    // the lane rule: "the decision row shows the newsletter's opening, a short excerpt from stored content"). The rule held here is
-    // unchanged — no CARD reaches the lead (review mode, no actions) — and the draft that reaches them is now exactly the bounded
-    // opening of the newsletter the Approvals page admits them for: at most APPROVALS_PAGE_OPENING characters on the item, the row
-    // shows an excerpt of it, and with no Approvals-page answer (`no`) nothing of the draft reaches the lead at all.
-    const bound = Number(EF.APPROVALS_PAGE_OPENING ?? 0)
-    const opening = String(r?.authority.approvalsPage?.items?.[0]?.opening ?? "")
-    check("VE6 NEGATIVE (red at base) — still no card reaches the lead (the Command Center door refuses the seat): the rail is review mode with no actions; of the draft, only the bounded opening of the item the Approvals page admits — never the whole issue, and nothing when it does not admit them",
+        // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K22; the review, team lead: "Approvals page" said five
+        // times; fix: "one button and one link; delete … the subtitle sentence"). The rail's line no longer says "1 newsletter is
+        // yours to decide on the Approvals page."; the rule held — counted as theirs, said, and linked — is said by the figure, the
+        // chip and the item's own card ("Waiting on you" / "Overdue", "… drafted it; you decide") with its one link.
+        && /<a href="\/approvals"[^>]*>Open the Approvals page/.test(yes) && (yes.match(/<a\b[^>]*href="\/approvals"/g) ?? []).length === 1 && /drafted it; you decide/.test(visible(/<div[^>]*data-approvals-page-yours="1"[^>]*>[\s\S]*$/.exec(yes)?.[0] ?? "")), vy.slice(0, 600))
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K6; the review, team lead: "no newsletter preview in the row").
+    // PIN MOVED AGAIN (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K7 / K23; the review, team lead: "the decision item is a
+    // flat grey text block … no 'Read the whole newsletter'"; fix: "render the same decision card in read-only form"). The pin read
+    // the grey row's bounded opening (APPROVALS_PAGE_OPENING, tombstoned). The rule held: no card the seat may DECIDE in the Command
+    // Center reaches it (review mode, no actions — the decision queue holds nothing), and nothing of the draft reaches it unless the
+    // Approvals page admits it for that item; what an admitted seat gets is the item's read-only card, the issue as stored (the
+    // card's preview opens on an excerpt; "Read the whole newsletter" shows the rest), because it decides that item there.
+    const card = r?.authority.approvalsPage?.cards?.[0] ?? null
+    check("VE6 NEGATIVE (red at base) — still no card the Command Center lets the lead decide (review mode, no actions); of the draft, only the read-only card of the item the Approvals page admits — opening on an excerpt — and nothing when it does not admit them",
       !!r && r.authority.mode === "review" && r.authority.canDecide === false && r.actions.length === 0 && r.authority.approvalsPage?.yours === 1 && r.authority.totals?.waiting === 0
-        && bound > 0 && opening.length > 0 && opening.length <= bound && /A note from Jordan/.test(opening) && !/Reply and I will set up a call/.test(vy) && !/A note from Jordan/.test(vn),
-      r ? { mode: r.authority.mode, actions: r.actions.length, ap: r.authority.approvalsPage, waiting: r.authority.totals?.waiting, bound } : absent("decisionRailFor"))
+        && card?.id === "a2" && /A note from Jordan/.test(vy) && /Read the whole newsletter/.test(vy) && !/A note from Jordan/.test(vn),
+      r ? { mode: r.authority.mode, actions: r.actions.length, cards: r.authority.approvalsPage?.cards?.length ?? null, waiting: r.authority.totals?.waiting } : absent("decisionRailFor"))
     const owner = railFor ? railFor({ actions: [NL_FULL], userType: "broker_owner", isPlatform: false, approvalsPage: ["a2"] }) : null
     check("VE6 POSITIVE CONTROL an approver seat decides it HERE: the set is not read for it (one card, nothing double-counted)", !!owner && owner.actions.length === 1 && !owner.authority.approvalsPage, owner ? { n: owner.actions.length, ap: owner.authority.approvalsPage ?? null } : null)
     const verdictFor = fn(EF, "nextActionVerdictFor")
