@@ -601,8 +601,10 @@ async function main() {
     // one consent block on the page at a time (was: a "Request More Information" section and a "Schedule a Showing" card, each
     // with the whole consent wall). Both requests are still offered; the page carries exactly one consent component.
     const consentBlocks = (plain.html.match(/data-consent-component=/g) ?? []).length
+    // PIN MOVED (wave 159 round QZ, lane WJ): WAS the "Property Details" heading. That section now lists only facts the tiles do not
+    // show and is absent when there are none (this fixture has none); the home's own content is held by its tiles.
     check("I9 CONTROL — the id page of a public listing keeps its own content (street, price, both requests: a showing and a question) with ONE consent block, and shows no landing block",
-      ["12 Marsh Hawk Lane", "$389,000", "Request a showing", "Ask a question", "Property Details"].every((t) => plain.text.includes(t)) && consentBlocks === 1 && !/data-landing-content/.test(plain.html),
+      ["12 Marsh Hawk Lane", "$389,000", "Request a showing", "Ask a question", "Bedrooms"].every((t) => plain.text.includes(t)) && consentBlocks === 1 && !/data-landing-content/.test(plain.html),
       plain.threw || { consentBlocks, text: plain.text.slice(0, 200) })
     const soon = await open(SOON)
     check("I10 a Coming Soon listing gets none of the merged extras (no payment card, no similar homes), and its JSON-LD names no withheld street",

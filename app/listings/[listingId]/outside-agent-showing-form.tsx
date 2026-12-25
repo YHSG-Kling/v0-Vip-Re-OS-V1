@@ -71,10 +71,10 @@ export function OutsideAgentShowingForm({ listingId }: Props) {
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
-        className="w-full flex items-center justify-between px-4 py-3 hover:bg-muted/30 transition-colors"
+        className="w-full flex min-h-11 items-center justify-between gap-2 px-4 py-3 text-left hover:bg-muted/30 transition-colors"
       >
         <div className="flex items-center gap-2 text-sm font-medium">
-          <Briefcase className="h-4 w-4 text-muted-foreground" />
+          <Briefcase className="h-4 w-4 shrink-0 text-muted-foreground" />
           I'm a real estate agent representing a buyer
         </div>
         {open ? <ChevronUp className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
@@ -89,38 +89,38 @@ export function OutsideAgentShowingForm({ listingId }: Props) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label htmlFor="agent_name" className="text-xs">Your name *</Label>
-              <Input id="agent_name" name="agent_name" required className="mt-1 h-9" />
+              <Input id="agent_name" name="agent_name" required className="mt-1 h-11 sm:h-9" />
             </div>
             <div>
               <Label htmlFor="agent_brokerage" className="text-xs">Brokerage</Label>
-              <Input id="agent_brokerage" name="agent_brokerage" className="mt-1 h-9" />
+              <Input id="agent_brokerage" name="agent_brokerage" className="mt-1 h-11 sm:h-9" />
             </div>
             <div>
               <Label htmlFor="agent_email" className="text-xs">Email *</Label>
-              <Input id="agent_email" name="agent_email" type="email" required className="mt-1 h-9" />
+              <Input id="agent_email" name="agent_email" type="email" required className="mt-1 h-11 sm:h-9" />
             </div>
             <div>
               <Label htmlFor="agent_phone" className="text-xs">Phone *</Label>
-              <Input id="agent_phone" name="agent_phone" type="tel" required className="mt-1 h-9" />
+              <Input id="agent_phone" name="agent_phone" type="tel" required className="mt-1 h-11 sm:h-9" />
             </div>
             <div>
               <Label htmlFor="agent_license" className="text-xs">License #</Label>
-              <Input id="agent_license" name="agent_license" className="mt-1 h-9" />
+              <Input id="agent_license" name="agent_license" className="mt-1 h-11 sm:h-9" />
             </div>
             <div>
               <Label htmlFor="buyer_name" className="text-xs">Buyer name (optional)</Label>
-              <Input id="buyer_name" name="buyer_name" className="mt-1 h-9" />
+              <Input id="buyer_name" name="buyer_name" className="mt-1 h-11 sm:h-9" />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label htmlFor="preferred_date" className="text-xs">Preferred date *</Label>
-              <Input id="preferred_date" name="preferred_date" type="date" required className="mt-1 h-9" />
+              <Input id="preferred_date" name="preferred_date" type="date" required className="mt-1 h-11 sm:h-9" />
             </div>
             <div>
               <Label htmlFor="preferred_time" className="text-xs">Preferred time *</Label>
-              <Input id="preferred_time" name="preferred_time" type="time" required className="mt-1 h-9" />
+              <Input id="preferred_time" name="preferred_time" type="time" required className="mt-1 h-11 sm:h-9" />
             </div>
           </div>
 
@@ -133,7 +133,7 @@ export function OutsideAgentShowingForm({ listingId }: Props) {
             <p className="text-xs text-red-600">{errorMsg}</p>
           )}
 
-          <Button type="submit" disabled={status === "submitting"} className="w-full">
+          <Button type="submit" disabled={status === "submitting"} className="w-full h-11 sm:h-9">
             {status === "submitting"
               ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Sending…</>
               : "Send showing request"}

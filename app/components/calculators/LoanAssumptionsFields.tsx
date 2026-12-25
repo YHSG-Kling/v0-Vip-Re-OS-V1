@@ -73,7 +73,7 @@ export function LoanAssumptionsFields({ values, set, hideTax, idPrefix }: { valu
       {FIELDS.filter((f) => !(hideTax && f.key === "propertyTaxRatePct")).map((f) => (
         <label key={f.key} htmlFor={`${idPrefix}-${f.key}`} className="space-y-1 text-xs">
           <span className="block text-muted-foreground">{f.label}</span>
-          <input id={`${idPrefix}-${f.key}`} inputMode="decimal" className="w-full rounded-md border bg-background px-2 py-1 text-sm" placeholder={f.placeholder}
+          <input id={`${idPrefix}-${f.key}`} inputMode="decimal" className="h-11 sm:h-9 w-full rounded-md border bg-background px-2 py-1 text-sm" placeholder={f.placeholder}
             value={values[f.key] == null ? "" : String(values[f.key])} onChange={(e) => set(f.key, e.target.value)} />
         </label>
       ))}
