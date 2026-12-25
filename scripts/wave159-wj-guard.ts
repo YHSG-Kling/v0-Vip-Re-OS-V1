@@ -269,7 +269,10 @@ async function main() {
   const tagWith = (html: string, attr: string) => classOf(new RegExp(`<[a-z]+\\b[^>]*${attr}[^>]*>`).exec(html)?.[0] ?? "")
   const two = await listingPage({}, [sim(2), sim(3)])
   check("WJ5: the estimate spans the grid, one similar home or two", [full, two].every((p) => tagWith(p.html, "data-listing-estimate").includes("lg:col-span-3")))
-  check("WJ5: the request band spans with one similar home, and stands beside a taller rail with two", tagWith(full.html, "data-listing-contact-band").includes("lg:col-span-3") && tagWith(two.html, "data-listing-contact-band").includes("lg:col-span-2"))
+  // PIN MOVED (wave 159 round QZ, lane XF): WAS "spans with one similar home, col-span-2 beside a taller rail with two". The
+  // similar homes left the third column for a full-width row of their own (wave159-xf XF2), so there is no rail to stand
+  // beside: the band spans the grid whatever the count.
+  check("WJ5: the request band spans the grid, one similar home or two", [full, two].every((p) => tagWith(p.html, "data-listing-contact-band").includes("lg:col-span-3") && !tagWith(p.html, "data-listing-contact-band").includes("lg:col-span-2")))
   for (const [tag, p] of [["one", full], ["two", two]] as const) {
     const grid = p.html.search(/<div\b[^>]*class="[^"]*\bgrid-cols-1 lg:grid-cols-3\b/)
     const kids = childrenOf(elementAt(p.html, grid)).map((k) => classOf(openTagAt(k, 0)))

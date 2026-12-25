@@ -128,7 +128,7 @@ export function PublicInfoForm({ listingId }: Props) {
       </div>
       </div>
 
-      <ConsentBoxes {...consent.boxProps} idPrefix="public-info-consent" compact className="lg:text-sm [&_[data-privacy-notice-link]]:rounded-md [&_[data-privacy-notice-link]]:border [&_[data-privacy-notice-link]]:border-border [&_[data-privacy-notice-link]]:px-3 [&_[data-terms-link]]:min-w-11 [&_[data-terms-link]]:justify-center [&_[data-terms-link]]:rounded-md [&_[data-terms-link]]:border [&_[data-terms-link]]:border-border [&_[data-terms-link]]:px-3" />
+      <ConsentBoxes {...consent.boxProps} idPrefix="public-info-consent" compact className="sm:text-sm [&_[data-privacy-notice-link]]:rounded-md [&_[data-privacy-notice-link]]:border [&_[data-privacy-notice-link]]:border-border [&_[data-privacy-notice-link]]:px-3 [&_[data-terms-link]]:min-w-11 [&_[data-terms-link]]:justify-center [&_[data-terms-link]]:rounded-md [&_[data-terms-link]]:border [&_[data-terms-link]]:border-border [&_[data-terms-link]]:px-3" />
 
       {errorMsg && (
         <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1.5">

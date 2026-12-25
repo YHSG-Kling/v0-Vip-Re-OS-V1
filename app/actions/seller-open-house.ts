@@ -10,6 +10,7 @@ import { markOpenHouseCompleted } from "@/app/actions/seller-listing/execution-e
 import { ingestOpenHouseAttendeeSignalAction } from "@/app/actions/lead-signal-ingest"
 import { interestLevelToSignalScale } from "@/lib/lead-intelligence/interest-level"
 import { requireCallerWithAgent as requireCaller, requireStaffCallerWithAgent } from "@/lib/auth/require-caller"
+import { siteBrandColor } from "@/lib/platform/product-brand"
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 
@@ -1242,7 +1243,7 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
   const { data: event, error: eventErr } = await serviceClient
     .from("open_house_events")
     .select(
-      "id, event_date, start_time, end_time, timezone, status, brokerage_id, agent_id, event_type, listings:listing_id (id, address, city, state, status, deleted_at, brokerages:brokerage_id (name))"
+      "id, event_date, start_time, end_time, timezone, status, brokerage_id, agent_id, event_type, listings:listing_id (id, address, city, state, status, deleted_at, brokerages:brokerage_id (name, primary_color))"
     )
     .eq("id", eventId)
     .in("status", ["scheduled", "marketing", "active"])
@@ -1251,7 +1252,7 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
   if (eventErr || !event) return null
 
   const listingRow = (event.listings ?? null) as unknown as
-    | { id?: string | null; address: string | null; city: string | null; state: string | null; status?: string | null; deleted_at?: string | null; brokerages?: { name: string | null } | null }
+    | { id?: string | null; address: string | null; city: string | null; state: string | null; status?: string | null; deleted_at?: string | null; brokerages?: { name: string | null; primary_color?: string | null } | null }
     | null
   const eventRow = event as unknown as { event_date: string; start_time: string | null; end_time: string | null; timezone?: string | null }
   // The one row predicate (lib/listings/listing-status-sync.ts isListingPubliclyVisible): a public status AND not archived.
@@ -1282,6 +1283,12 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
 
   // Brokerage branding, scoped to THIS event's brokerage — never "the first
   // settings row in the table".
+  // THE BROKERAGE'S OWN COLOR FIRST (wave 159 round QZ, lane XF): the kiosk read only global_settings.primary_color, so a
+  // brokerage that set its color where every other public page reads it (brokerages.primary_color — the listing page's
+  // --tenant, the agent page's brand) got the kiosk's fixed blue beside its teal listing page. The order is the brand
+  // cascade's (lib/branding/resolve-brand-context.ts: brokerage over global_settings), by the public site's #rrggbb rule.
+  const brokerageColorRead = siteBrandColor(listingRow?.brokerages?.primary_color)
+  const brokerageColor = brokerageColorRead.isSet ? brokerageColorRead.color : null
   let branding: { appName: string | null; logoUrl: string | null; primaryColor: string | null } | null = null
   if (event.brokerage_id) {
     const { data: settings } = await serviceClient
@@ -1294,10 +1301,11 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
       branding = {
         appName: settings.app_name ?? null,
         logoUrl: settings.app_logo_url ?? null,
-        primaryColor: settings.primary_color ?? null,
+        primaryColor: brokerageColor ?? settings.primary_color ?? null,
       }
     }
   }
+  if (!branding && brokerageColor) branding = { appName: null, logoUrl: null, primaryColor: brokerageColor }
 
   return {
     eventId: event.id,

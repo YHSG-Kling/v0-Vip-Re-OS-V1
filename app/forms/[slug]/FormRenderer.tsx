@@ -111,7 +111,10 @@ export default function FormRenderer({ form, consentBrandName = 'our brokerage' 
   }
 
   return (
-    <form onSubmit={handleSubmit} className="rounded-lg border border-border bg-card p-6 space-y-5">
+    // ROOM FOR THE WORDS ON A PHONE (wave 159 round QZ, lane XF): at 390 the consent stood three boxes deep — this card, the
+    // consent's own panel, its choices' outline — in a ~195 px column. The card's padding is p-4 below sm, the panel is drawn
+    // from sm (below it the words sit on the card), and the choices' outline is likewise from sm (ConsentBoxes.tsx).
+    <form onSubmit={handleSubmit} className="rounded-lg border border-border bg-card p-4 sm:p-6 space-y-5">
       {fields.map(field => (
         <div key={field.key} className="flex flex-col gap-1.5">
           <label htmlFor={field.key} className="text-sm font-medium text-foreground">
@@ -158,7 +161,7 @@ export default function FormRenderer({ form, consentBrandName = 'our brokerage' 
       ))}
 
       {/* C15 — the ONE consent component: explicit, visible, service delivery required, marketing optional per channel. */}
-      <ConsentBoxes {...consent.boxProps} idPrefix={`form-consent-${form.slug}`} className="rounded-md border border-border bg-muted/40 p-4" />
+      <ConsentBoxes {...consent.boxProps} idPrefix={`form-consent-${form.slug}`} className="sm:rounded-md sm:border sm:border-border sm:bg-muted/40 sm:p-4" />
 
       {error && (
         <p role="alert" className="text-sm text-destructive">{error}</p>
@@ -169,7 +172,10 @@ export default function FormRenderer({ form, consentBrandName = 'our brokerage' 
         disabled={isPending || !consent.serviceGiven}
         className="w-full rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
       >
-        {isPending ? 'Submitting...' : 'Submit'}
+        {/* WHAT THE BUTTON DOES (lane XF): "Submit" named the mechanism. A lead form sends the visitor's request — the word
+            its own consent uses for it (consent-component.ts CONSENT_DOOR_SERVICE.web_form, "my request"). A form row stores no
+            button label (lead_capture_forms has none), so every lead form says this. */}
+        {isPending ? 'Sending…' : 'Send my request'}
       </button>
     </form>
   )
