@@ -314,11 +314,13 @@ export default async function AgentPublicProfilePage({
         <aside className="space-y-4 md:col-start-3 md:row-start-1" aria-label={`${firstName}'s listings and brokerage`}>
           {/* Active Listings — a listing with no photo yet shows the titled cover, never a blank box */}
           {listings.length > 0 && (
-            <Card>
+            <Card className="gap-0 py-0">
               <CardContent className="p-5">
                 <h2 className="text-base font-semibold mb-3 flex items-center gap-2">
                   <HomeIcon className="h-4 w-4" aria-hidden="true" />
-                  Active Listings
+                  {/* THE COUNT, in the heading (wave 159 round QZ, lane VD): the query's exact count of the active homes (the
+                      list shows six of them); a refused read prints no number. */}
+                  {profile.listingsActive != null ? `Active Listings (${profile.listingsActive})` : "Active Listings"}
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-3">
                   {listings.map((l) => {
@@ -359,7 +361,7 @@ export default async function AgentPublicProfilePage({
             </Card>
           )}
 
-          <Card>
+          <Card className="gap-0 py-0">
             <CardContent className="p-4 text-xs text-gray-600 space-y-2">
               <p className="font-semibold uppercase tracking-wide text-gray-700">Brokerage</p>
               <p>{profile.brokerageName ?? "—"}</p>
@@ -380,7 +382,7 @@ export default async function AgentPublicProfilePage({
         <div className="md:col-span-2 md:col-start-1 md:row-start-1 space-y-6">
           {/* About */}
           {profile.bio && (
-            <Card>
+            <Card className="gap-0 py-0">
               <CardContent className="p-6">
                 <h2 className="text-base font-semibold mb-2">About</h2>
                 <p className="text-sm text-gray-700 whitespace-pre-line leading-relaxed">{profile.bio}</p>
@@ -388,29 +390,21 @@ export default async function AgentPublicProfilePage({
             </Card>
           )}
 
-          {/* Stats */}
-          {(profile.totalSalesLifetime != null || profile.listingsActive != null) && (
-            <Card>
-              <CardContent className="p-6 grid grid-cols-3 gap-4 text-center">
-                {profile.listingsActive != null && (
-                  <div>
-                    <p className="text-2xl font-bold" style={{ color: brand }}>
-                      {profile.listingsActive}
-                    </p>
-                    <p className="text-xs text-gray-500 mt-0.5">Active Listings</p>
-                  </div>
-                )}
-                {profile.totalSalesLifetime != null && (
-                  <div>
-                    <p className="text-2xl font-bold" style={{ color: brand }}>
-                      ${(profile.totalSalesLifetime / 1_000_000).toFixed(1)}M
-                    </p>
-                    <p className="text-xs text-gray-500 mt-0.5">Lifetime Sales</p>
-                  </div>
-                )}
+          {/* Stats. TOMBSTONE (§1, wave 159 round QZ, lane VD): the "Active Listings" tile stood here — on an agent with no
+              recorded sales it was a whole card holding one number. Survivor: the count in the listings heading (above). The
+              rating is also in the header line, so the card is drawn for lifetime sales. */}
+          {profile.totalSalesLifetime != null && (
+            <Card className="gap-0 py-0">
+              <CardContent className="p-5 flex flex-wrap gap-x-12 gap-y-3">
+                <div>
+                  <p className="text-2xl font-bold" style={{ color: brand }}>
+                    ${(profile.totalSalesLifetime / 1_000_000).toFixed(1)}M
+                  </p>
+                  <p className="text-xs text-gray-500 mt-0.5">Lifetime Sales</p>
+                </div>
                 {averageRating > 0 && (
                   <div>
-                    <p className="text-2xl font-bold flex items-center justify-center gap-1" style={{ color: brand }}>
+                    <p className="text-2xl font-bold flex items-center gap-1" style={{ color: brand }}>
                       {averageRating.toFixed(1)}
                       <Star className="h-5 w-5 fill-amber-400 text-amber-400" />
                     </p>
@@ -423,7 +417,7 @@ export default async function AgentPublicProfilePage({
 
           {/* Reviews */}
           {reviews.length > 0 && (
-            <Card>
+            <Card className="gap-0 py-0">
               <CardContent className="p-6">
                 <h2 className="text-base font-semibold mb-3 flex items-center gap-2">
                   <Star className="h-4 w-4 text-amber-400" />
@@ -469,7 +463,7 @@ export default async function AgentPublicProfilePage({
           )}
 
           {/* Get in touch — the one form on this page, in the wide column */}
-          <Card id="contact" style={{ borderTopColor: brand, borderTopWidth: 3 }}>
+          <Card id="contact" className="gap-0 py-0" style={{ borderTopColor: brand, borderTopWidth: 3 }}>
             <CardContent className="p-5 sm:p-6">
               <h2 className="text-lg font-semibold mb-1">Get in touch with {firstName}</h2>
               <p className="text-sm text-gray-600 mb-4">

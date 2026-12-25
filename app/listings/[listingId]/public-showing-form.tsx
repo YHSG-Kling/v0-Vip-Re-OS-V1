@@ -23,7 +23,7 @@ interface Props {
  *  "Request Showing". */
 export function ScheduleShowingAnchor({ listingId, sessionToken }: { listingId: string; sessionToken: string }) {
   return (
-    <Button asChild size="sm" className="bg-blue-600 hover:bg-blue-700 text-white text-xs px-3">
+    <Button asChild size="sm" className="bg-[var(--tenant)] hover:bg-[var(--tenant)] hover:opacity-90 text-[var(--on-tenant)] text-xs px-3">
       <a href="#schedule" onClick={() => { void trackCtaClick(listingId, sessionToken) }}>Request a showing</a>
     </Button>
   )
@@ -47,20 +47,20 @@ export function ListingContactCard({ listingId, sessionToken, agentName }: Props
   return (
     <div className="space-y-4" data-listing-contact={request}>
       <div>
-        <h2 className="text-base font-semibold text-blue-900">Interested in this home?</h2>
-        <p className="text-xs text-blue-800 mt-0.5">
+        <h2 className="text-base font-semibold text-gray-900">Interested in this home?</h2>
+        <p className="text-xs text-gray-700 mt-0.5">
           Book a private tour, or ask {agentName ? agentName : "the listing agent"} anything about it.
         </p>
       </div>
-      <div role="group" aria-label="What would you like to do?" className="grid grid-cols-2 gap-1 rounded-lg bg-white p-1 ring-1 ring-blue-200">
+      <div role="group" aria-label="What would you like to do?" className="grid grid-cols-2 gap-1 rounded-lg bg-white p-1 ring-1 ring-gray-200">
         {options.map((o) => (
           <button
             key={o.key}
             type="button"
             aria-pressed={request === o.key}
             onClick={() => setRequest(o.key)}
-            className={`min-h-9 rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-              request === o.key ? "bg-blue-600 text-white" : "text-blue-900 hover:bg-blue-50"}`}
+            className={`min-h-9 rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 ${
+              request === o.key ? "bg-[var(--tenant)] text-[var(--on-tenant)]" : "text-gray-800 hover:bg-gray-100"}`}
           >
             {o.label}
           </button>
@@ -156,7 +156,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
     <form onSubmit={handleSubmit} className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <Label htmlFor="showing-first-name" className="text-xs text-blue-800">
+          <Label htmlFor="showing-first-name" className="text-xs text-gray-700">
             First Name
           </Label>
           <Input
@@ -164,11 +164,11 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
             name="first_name"
             required
             placeholder="Jane"
-            className="h-8 text-sm bg-white border-blue-200"
+            className="h-8 text-sm bg-white border-gray-300"
           />
         </div>
         <div>
-          <Label htmlFor="showing-last-name" className="text-xs text-blue-800">
+          <Label htmlFor="showing-last-name" className="text-xs text-gray-700">
             Last Name
           </Label>
           <Input
@@ -176,13 +176,13 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
             name="last_name"
             required
             placeholder="Smith"
-            className="h-8 text-sm bg-white border-blue-200"
+            className="h-8 text-sm bg-white border-gray-300"
           />
         </div>
       </div>
 
       <div>
-        <Label htmlFor="showing-email" className="text-xs text-blue-800">
+        <Label htmlFor="showing-email" className="text-xs text-gray-700">
           Email
         </Label>
         <Input
@@ -191,12 +191,12 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           type="email"
           required
           placeholder="jane@email.com"
-          className="h-8 text-sm bg-white border-blue-200"
+          className="h-8 text-sm bg-white border-gray-300"
         />
       </div>
 
       <div>
-        <Label htmlFor="showing-phone" className="text-xs text-blue-800">
+        <Label htmlFor="showing-phone" className="text-xs text-gray-700">
           Phone (optional)
         </Label>
         <Input
@@ -204,12 +204,12 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           name="phone"
           type="tel"
           placeholder="(555) 000-0000"
-          className="h-8 text-sm bg-white border-blue-200"
+          className="h-8 text-sm bg-white border-gray-300"
         />
       </div>
 
       <div>
-        <Label htmlFor="showing-date" className="text-xs text-blue-800">
+        <Label htmlFor="showing-date" className="text-xs text-gray-700">
           Preferred Date &amp; Time
         </Label>
         <Input
@@ -217,12 +217,12 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           name="preferred_date"
           type="datetime-local"
           required
-          className="h-8 text-sm bg-white border-blue-200"
+          className="h-8 text-sm bg-white border-gray-300"
         />
       </div>
 
       <div>
-        <Label htmlFor="showing-notes" className="text-xs text-blue-800">
+        <Label htmlFor="showing-notes" className="text-xs text-gray-700">
           Notes (optional)
         </Label>
         <Textarea
@@ -230,12 +230,12 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           name="notes"
           rows={2}
           placeholder="Any special requests or questions?"
-          className="text-sm bg-white border-blue-200 resize-none"
+          className="text-sm bg-white border-gray-300 resize-none"
         />
       </div>
 
-      <fieldset className="space-y-1.5 border-t border-blue-100 pt-2">
-        <legend className="text-xs font-medium text-blue-900">
+      <fieldset className="space-y-1.5 border-t border-gray-200 pt-2">
+        <legend className="text-xs font-medium text-gray-900">
           Are you currently working with another real estate agent?
         </legend>
         {[
@@ -243,7 +243,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           { value: "represented",       label: "Yes, I have an agent already" },
           { value: "prefer_not_to_say", label: "Prefer not to say" },
         ].map(opt => (
-          <label key={opt.value} className="flex items-center gap-2 cursor-pointer text-xs text-blue-800">
+          <label key={opt.value} className="flex items-center gap-2 cursor-pointer text-xs text-gray-700">
             <input
               type="radio"
               name="representation"
@@ -275,7 +275,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
 
       <Button
         type="submit"
-        className="w-full bg-blue-600 hover:bg-blue-700 text-white text-sm h-9"
+        className="w-full bg-[var(--tenant)] hover:bg-[var(--tenant)] hover:opacity-90 text-[var(--on-tenant)] text-sm h-9"
         disabled={status === "submitting"}
       >
         {status === "submitting" ? (
