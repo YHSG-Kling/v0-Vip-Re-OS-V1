@@ -45,6 +45,7 @@ import {
 // WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
 import { plainLabel, STAGE_LABEL, STATUS_LABEL } from "@/app/components/layout/plain-label"
 import { listingMarketLine, sellerListingActivity } from "@/app/components/features/portal/portal-facts"
+import { sellerListingStage } from "@/lib/portal/seller-context-presentation"
 
 // ─── SELLER STAGE MEANING ─────────────────────────────────────────────────────
 
@@ -251,8 +252,11 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
     ? sentimentBreakdown.positive + sentimentBreakdown.neutral + sentimentBreakdown.negative
     : 0
 
-  // Derive seller stage meaning from listing status
-  const listingStatus = context.listing?.status ?? "pre_listing"
+  // The seller's stage — the listing's own status, unless the seller's OWN deal on it is in escrow (wave 159 round QZ, lane XB:
+  // seller-context-presentation.ts sellerListingStage). The deal is read through the kernel's deal gate in
+  // resolveSellerContext; the status card's badge and this "What this means" card both take this one value.
+  const listingStatus = sellerListingStage(context.listing?.status, dashboard.dealStatus, !!context.listing)
+  const inEscrow = listingStatus === "under_contract"
   const stageMeaning = SELLER_STAGE_MEANING[listingStatus] ?? {
     headline: "Your Listing",
     whatMeans: "Your agent is managing your listing and working to get you the best result.",
@@ -274,11 +278,13 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   // (review C, lane FP2 — getSellerDashboardData's feedbackUnavailable / offerSummary.unavailable, and the messages read above).
   const feedbackUnavailable = !!dashboard.feedbackUnavailable
   const offersUnavailable = !!offerSummary?.unavailable
-  const quietSections = [!hasFeedback && !feedbackUnavailable && "showing feedback", !hasOffers && !offersUnavailable && "offers", !hasMessages && !messagesUnavailable && "messages"].filter(Boolean) as string[]
+  // With an accepted offer in escrow, "nothing new yet in offers" would read as "no offer" beside the accepted one (lane XB).
+  const quietSections = [!hasFeedback && !feedbackUnavailable && "showing feedback", !hasOffers && !offersUnavailable && !inEscrow && "offers", !hasMessages && !messagesUnavailable && "messages"].filter(Boolean) as string[]
   // A refused showings read hides the activity strip (it shows only once there is a showing to count) — so it is named here,
   // never left looking like "no showings yet" (FP2 residual: getShowingStats now says `unavailable`).
   const showingsUnavailable = !!showingStats?.unavailable
-  const unreadSections = [showingsUnavailable && "showing activity", feedbackUnavailable && "showing feedback", offersUnavailable && "offers", messagesUnavailable && "messages"].filter(Boolean) as string[]
+  // A refused deal read leaves the stage at the listing's own status — so it is named, never left looking like "no offer yet" (XB).
+  const unreadSections = [!!dashboard.dealUnavailable && "sale status", showingsUnavailable && "showing activity", feedbackUnavailable && "showing feedback", offersUnavailable && "offers", messagesUnavailable && "messages"].filter(Boolean) as string[]
   const sayList = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`)
   // A row of cards is as wide as the cards it HAS (wave 159 round QZ, lane FQ3): one card spans the row, two split it — the
   // reviewer read an empty third column at 1440 beside "Seller Resources | Your Listing Team".
@@ -298,11 +304,13 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         listing={context.listing}
         metrics={context.metrics}
         activity={activity}
+        stage={listingStatus}
         contactId={contactId}
       />
 
-      {/* 1b. WHAT THIS MEANS + ONE "NEXT FOR YOU" LINE — directly under the status card */}
-      <Card>
+      {/* 1b. WHAT THIS MEANS + ONE "NEXT FOR YOU" LINE — directly under the status card. py-0: the content's p-5 is the padding
+           (the card's own py-6 on top of it drew a ~44 px empty band above the heading — lane XB). */}
+      <Card className="py-0">
         <CardContent className="p-5 space-y-3">
           <div>
             <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wide mb-1">
@@ -351,7 +359,9 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
           review or listing change and it is PROPOSED into the agent's approval
           queue via the gated /api/portal/client-action route — never executed
           by the portal (a seller action is the agent's decision). */}
-      <ClientActionCard contactId={contactId} audience="seller" />
+      {/* Folded to one button (lane XB, F09 task note: the open form — a textarea, a price field and two mode pills — outweighed
+          the status above it). One tap opens the same form; nothing is removed. */}
+      <ClientActionCard contactId={contactId} audience="seller" folded />
 
       {/* TOMBSTONE (wave 159 round QZ, lane FQ3): the "Days on Market" / "Offers Received" tiles were removed — both repeated a
           fact printed on this page by its survivor: the days on market by the status card (ListingStatsCard.tsx, its
@@ -524,10 +534,12 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
       )}
 
       {/* 6. DEAL TEAM CARD */}
+      {/* gap-0: the header's own pb-3 separates it from the list; the card's gap-6 on top of it drew a ~36 px empty band (XB). */}
       <DealTeamCard
         primaryAgent={primaryAgent}
         teamMembers={dealTeamMembers as any}
         variant="full"
+        className="gap-0"
       />
 
       {/* Bottom Row */}
@@ -576,7 +588,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         {/* 10a. VENDOR TOOLKIT — persona+stage-filtered marketplace preview. Titled by the LISTING's stage: the prep team
                   (stagers, photographers, cleaners — no lender or title company) before the home is listed, the sale team
                   once it is (portal-facts.ts sellerVendorTeam). */}
-        <ContactVendorToolkitCard contactId={contactId} portalView="seller" listingStatus={context.listing?.status ?? null} />
+        <ContactVendorToolkitCard contactId={contactId} portalView="seller" listingStatus={context.listing?.status ?? null} className="gap-0" />
 
         {/* 10b. ACTIVE VENDOR ASSIGNMENTS — pros already engaged on this
                   listing/transaction (assignment-status focused). Shown when

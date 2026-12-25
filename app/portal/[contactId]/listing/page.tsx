@@ -4,7 +4,7 @@ import { clientTransactionFilter, portalDealClient, scopeToDealTenant } from "@/
 import { isPositiveShowingInterest } from "@/lib/behavior-learning/signal-mapping"
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { resolveSellerContext, getShowingStats, readRecentFeedback, getOfferSummary } from "@/lib/portal/resolve-seller-context"
+import { resolveSellerContext, getShowingStats, readRecentFeedback, getOfferSummary, sellerListingStage } from "@/lib/portal/resolve-seller-context"
 import { getOpenHouseDashboard } from "@/app/actions/seller-open-house"
 import { getSellerDocuments } from "@/app/actions/portal-seller"
 import { resolvePersonaContext } from "@/lib/agents/persona-context"
@@ -43,6 +43,10 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
   }
 
   const listing = context.listing
+  // The sale's stage, judged ONCE as the seller home judges it (wave 159 round QZ, lane XB — seller-context-presentation.ts
+  // sellerListingStage): the listing's own status, unless the seller's own deal on it is in escrow. The row lags a deal created
+  // through the compliance gate, so "Active" here sat beside the accepted offer's milestones and close date below.
+  const listingStage = sellerListingStage(listing.status, context.dealStatus, true)
 
   // Seller access verification: ensure this contact is the seller_contact_id.
   // Also pull the REAL signals the marketing card grounds its channel statuses in (the MLS number +
@@ -283,7 +287,7 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
   const upcomingOpenHouse = openHouseData?.events?.find((e: any) => new Date(e.event_date) > new Date())
 
   // Under contract check
-  const isUnderContract = listing.status === "pending" || listing.status === "under_contract"
+  const isUnderContract = listingStage === "pending" || listingStage === "under_contract"
 
   // Transaction close date
   // Through the kernel's gate-then-service deal client (lib/kernel/portal.ts
@@ -378,7 +382,7 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
       <div className="max-w-2xl mx-auto px-4 -mt-4 pb-12 space-y-5">
         {/* Journey Meaning Card */}
         <SellerJourneyMeaningCard
-          listingStatus={listing.status}
+          listingStatus={listingStage}
           offerCount={offerSummary.total}
           showingCount={showingStats.total}
           daysOnMarket={daysOnMarket}
@@ -425,7 +429,7 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
 
         {/* Next Step Card */}
         <NextStepCard
-          listingStatus={listing.status}
+          listingStatus={listingStage}
           hasOffers={offerSummary.total > 0}
           isUnderContract={isUnderContract}
           nextMilestone={nextMilestone ? { name: nextMilestone.milestone_name, date: nextMilestone.target_date, status: nextMilestone.status } : null}
@@ -437,7 +441,7 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
           {/* Listing Activity */}
           <ListingActivityCard
             contactId={contactId}
-            listingStatus={listing.status}
+            listingStatus={listingStage}
             showingsThisWeek={showingStats.thisWeek}
             totalShowings={showingStats.total}
             showingsUnavailable={showingStats.unavailable}

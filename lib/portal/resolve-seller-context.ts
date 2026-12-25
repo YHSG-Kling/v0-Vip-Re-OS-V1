@@ -12,6 +12,7 @@ export * from "./seller-context-presentation"
 // `export *` re-exports for callers but creates no local bindings, so the resolvers
 // below still need these by name.
 import { computeDaysOnMarketForListing } from "@/lib/listings/compute-dom"
+import { isInEscrow } from "@/lib/transactions/transaction-status"
 import type {
   SellerContext, ListingData, ListingMetrics, OfferData, ShowingFeedback,
 } from "./seller-context-presentation"
@@ -76,18 +77,46 @@ export async function resolveSellerContext(
     metrics = metricsError ? null : (metricsData ?? null)
   }
 
-  // Get seller's active transaction
+  // The seller's OWN deal on this listing — through the kernel's deal gate (WAVE 159 · ROUND QZ · LANE XB). This read used the
+  // seller's session, and public.transactions has no contact policy, so for the seller themselves it came back successfully
+  // EMPTY (lib/kernel/portal.ts portalLayoutClient says the same of every portal deal read): no transactionId, so no milestones,
+  // and the stage was the listing row's own status even with an accepted offer in escrow. portalDealClient gates
+  // (requireContactAccess) and pins the read to THIS contact's deals (clientTransactionFilter — the writer,
+  // lib/transactions/offer-bridge.ts, stamps the listing's seller as seller_contact_id) and to the gate's tenant. A refused gate
+  // or read is SAID (dealUnavailable) and the stage stays the listing's own. Dynamic import: lib/kernel/portal reaches server-only
+  // modules, and this module's pure readers are loaded on their own (seller-context-presentation.ts header).
   let transactionId: string | null = null
+  let dealStatus: string | null = null
+  let dealUnavailable = false
   if (listing) {
-    const { data: transactions } = await supabase
-      .from("transactions")
-      .select("id")
-      .eq("listing_id", listing.id)
-      .not("status", "in", "(cancelled)")
-      .order("created_at", { ascending: false })
-      .limit(1)
-
-    transactionId = transactions?.[0]?.id ?? null
+    let rows: Array<{ id: string; status: string | null }> = []
+    try {
+      const { portalDealClient, clientTransactionFilter, scopeToDealTenant } = await import("@/lib/kernel/portal")
+      const { client: dealDb, brokerageId: dealTenant } = await portalDealClient(supabase, contactId)
+      const { data: transactions, error: dealError } = await scopeToDealTenant(
+        dealDb
+          .from("transactions")
+          .select("id, status")
+          .eq("listing_id", listing.id)
+          .or(clientTransactionFilter(contactId))
+          .not("status", "in", "(cancelled)")
+          .order("created_at", { ascending: false })
+          .limit(5),
+        dealTenant,
+      )
+      if (dealError) {
+        console.error("[resolveSellerContext] the seller's deal read was refused:", dealError.message)
+        dealUnavailable = true
+      } else rows = (transactions ?? []) as typeof rows
+    } catch (e) {
+      // Fail closed: a gate or read that could not run is "unknown", said on the page — never "no offer yet".
+      console.error("[resolveSellerContext] the seller's deal read could not run:", (e as Error)?.message ?? e)
+      dealUnavailable = true
+    }
+    // The deal in escrow leads (a newer lost deal must not hide an accepted offer); else the newest.
+    const deal = rows.find((t) => isInEscrow(t.status)) ?? rows[0] ?? null
+    transactionId = deal?.id ?? null
+    dealStatus = deal?.status ?? null
   }
 
   return {
@@ -97,6 +126,8 @@ export async function resolveSellerContext(
     metrics,
     metricsUnavailable,
     transactionId,
+    dealStatus,
+    dealUnavailable,
     agentId: contact?.agent_id ?? null,
   }
 }

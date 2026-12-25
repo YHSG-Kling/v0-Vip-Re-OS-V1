@@ -50,6 +50,9 @@ interface Props {
    * a title company. The title now follows this stage, and the prep team leaves transaction-side pros out.
    */
   listingStatus?: string | null
+  /** Extra classes for the card (the seller home passes "gap-0": the header's pb-3 plus the card's gap-6 drew a ~36 px empty
+   *  band between the title and the pros — wave 159 round QZ, lane XB). */
+  className?: string
 }
 
 type Headline = {
@@ -80,7 +83,7 @@ const HEADLINES: Record<Props["portalView"], Headline> = {
   },
 }
 
-export async function ContactVendorToolkitCard({ contactId, portalView, compact, limit, listingStatus }: Props) {
+export async function ContactVendorToolkitCard({ contactId, portalView, compact, limit, listingStatus, className }: Props) {
   const supabase = await createClient()
   const TOP_N = limit ?? 6
 
@@ -152,7 +155,7 @@ export async function ContactVendorToolkitCard({ contactId, portalView, compact,
   }
 
   return (
-    <Card>
+    <Card className={className}>
       <CardHeader className={compact ? "pb-2" : "pb-3"}>
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
