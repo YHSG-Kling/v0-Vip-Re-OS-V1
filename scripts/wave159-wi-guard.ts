@@ -187,8 +187,10 @@ async function main() {
 
   // T6 — where office websites come from.
   const introOf = (s: string) => visible(/data-testid="telephone-intro"[^>]*>([\s\S]*?)<\/p>/.exec(s)?.[1] ?? "")
+  // PIN MOVED (wave 159 round QZ, lane WL) — same rule (the intro says an office page is the brokerage website narrowed to that
+  // office, only when an office page is live), in plain words.
   check("T6 NEGATIVE (red at base: offices showed \"Website: Live\" with no word of where it came from) — the intro says an office website is the brokerage website for that office (the board's ?office= address), and says nothing of offices when there are none",
-    /\?office=/.test(String((pendingB?.lines ?? []).find((l: any) => l.owner === "location" && l.channel === "website")?.address ?? "")) && /office website is that brokerage website/i.test(introOf(pend)) && !!introOf(html(noOfficeB)) && !/office website/i.test(introOf(html(noOfficeB))),
+    /\?office=/.test(String((pendingB?.lines ?? []).find((l: any) => l.owner === "location" && l.channel === "website")?.address ?? "")) && /office's page is your brokerage website filtered to that office/i.test(introOf(pend)) && !!introOf(html(noOfficeB)) && !/office's page|office website/i.test(introOf(html(noOfficeB))),
     introOf(pend))
 
   // T7 — no side-by-side pair that leaves a hole.
