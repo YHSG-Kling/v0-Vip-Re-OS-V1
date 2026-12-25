@@ -193,8 +193,21 @@ async function main() {
     check("VE1 NEGATIVE (red at base) — the page's newsletter action carries the whole readable body (body_text) from the content the read already loads, and content_preview is unchanged (the Fair Housing pre-flight and the registry simulator read it)",
       typeof a.body_text === "string" && a.body_text === words && a.body_truncated === false && a.content_preview === STORED && String(long.content_preview ?? "").endsWith("…") && String(long.content_preview).length === 1201,
       { body: String(a.body_text ?? "").slice(0, 120), preview: String(a.content_preview ?? "").slice(0, 60), keys: Object.keys(a) })
-    const COPY_KEYS = /const COPY_KEYS = \[([^\]]*)\]/.exec(raw("lib/kernel/command-center.ts"))?.[1] ?? ""
-    check("VE1 FACT the new body key is not one of the Fair Housing pre-flight's copy keys (body_text is not scanned twice; content_preview still is)", /"content_preview"/.test(COPY_KEYS) && !/"body_text"/.test(COPY_KEYS), COPY_KEYS)
+    // PIN MOVED (integrator, 2026-12-25 — lane VE's O-VE-2 answered in code): the Fair Housing pre-flight used to read only
+    // content_preview, the first 1,200 RAW characters of a stored issue (JSON), so a sentence past the cut was never scanned and the
+    // issue read as clean. The rule now: where body_text is present the scan reads it IN PLACE OF the cut preview (one phrase is
+    // never counted twice); a source without body_text is scanned exactly as before. Checked on extractProposalCopy itself.
+    const KCC = await load("lib/kernel/command-center.ts")
+    const copyOf = typeof KCC.extractProposalCopy === "function" ? (KCC.extractProposalCopy as (i: Record<string, unknown>) => string) : null
+    const LATE = "Only families without children should apply."
+    const lateStored = JSON.stringify([...SECTIONS, { type: "tips", title: "Late note", content: `<p>${"Filler sentence. ".repeat(90)}${LATE}</p>` }])
+    const lateIn = built(lateStored)?.actionInput ?? {}
+    check("VE1 POSITIVE CONTROL a sentence past the 1,200-character cut is NOT in content_preview (the defect the scan had)",
+      String(lateStored).indexOf(LATE) > 1200 && !String(lateIn.content_preview ?? "").includes(LATE), { at: String(lateStored).indexOf(LATE) })
+    check("VE1 NEGATIVE the Fair Housing pre-flight's copy reads the whole readable body: the late sentence is scanned, and the raw JSON preview is not scanned beside it",
+      !!copyOf && copyOf(lateIn).includes(LATE) && !copyOf(lateIn).includes('"type"'), copyOf ? copyOf(lateIn).slice(-160) : absent("extractProposalCopy"))
+    check("VE1 a source without body_text (blog, social, ads) is scanned exactly as before — content_preview still read",
+      !!copyOf && copyOf({ title: "T", content_preview: "Blog body here." }) === "Blog body here.  T", copyOf ? copyOf({ title: "T", content_preview: "Blog body here." }) : absent("extractProposalCopy"))
 
     const full = railHtml("broker_owner", [NL_FULL]), empty = railHtml("broker_owner", [NL_EMPTY]), cut = railHtml("broker_owner", [NL_CUT]), ad = railHtml("broker_owner", [AD])
     const vf = visible(full)

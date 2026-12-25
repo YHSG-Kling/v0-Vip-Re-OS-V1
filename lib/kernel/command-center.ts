@@ -53,9 +53,21 @@ const COPY_KEYS = [
   "content", "content_preview", "subject", "subject_line", "body", "copy_text",
   "headline", "primary_text", "description", "call_to_action", "title", "excerpt",
 ] as const
-/** Pure: pull the outbound copy out of an action's input for the Fair Housing scan. */
+/**
+ * Pure: pull the outbound copy out of an action's input for the Fair Housing scan.
+ *
+ * THE WHOLE READABLE BODY (integrator, 2026-12-25; lane VE's O-VE-2): a stored newsletter is a JSON section list, and its
+ * `content_preview` is the first 1,200 RAW characters of it — so the scan read JSON and never saw anything past that point, and an
+ * issue whose problem sentence sat further down reported clean (CLAUDE.md §2 and §4: "nobody checked" must never read as "checked
+ * and fine"). Where the source also carries `body_text` — the same stored content, whole and as a person reads it
+ * (lib/kernel/approval-sources.ts newsletterReadingText) — the scan reads that IN PLACE OF the cut preview, so one phrase is not
+ * counted twice. A source without `body_text` (blog, social, ads) is scanned exactly as before.
+ */
 export function extractProposalCopy(input: Record<string, unknown>): string {
-  return COPY_KEYS.map((k) => (typeof input[k] === "string" ? (input[k] as string) : "")).filter(Boolean).join("  ")
+  const whole = typeof input.body_text === "string" && input.body_text.trim() ? input.body_text : null
+  return COPY_KEYS
+    .map((k) => (k === "content_preview" && whole ? whole : typeof input[k] === "string" ? (input[k] as string) : ""))
+    .filter(Boolean).join("  ")
 }
 
 export interface CommandCenterSession {

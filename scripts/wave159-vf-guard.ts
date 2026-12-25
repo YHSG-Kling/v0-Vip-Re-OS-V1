@@ -370,12 +370,27 @@ async function main() {
   }
 
   // ═══ G. REGISTRATION ══════════════════════════════════════════════════════════════════════════════════════════════════
-  section("G · this guard runs in the chain, right after test:wave159-uh")
+  section("G · this guard runs in the chain, once, after test:wave159-uh")
   {
     const pkg = (() => { try { return JSON.parse(read("package.json")) } catch { return {} } })() as { scripts?: Record<string, string> }
     const chain = pkg.scripts?.guard ?? ""
+    // PIN MOVED (integrator, 2026-12-25): WAS "immediately after test:wave159-uh" — a WAYPOINT (CLAUDE.md §2). Merging lane VE
+    // put test:wave159-ve between the two, and the check went red on a chain that still runs this guard. The rule is that the
+    // chain runs it exactly once, and after the guard whose pins it extends.
+    const placedOnceAfterUh = (c: string) => {
+      const steps = c.split("&&").map((s) => s.trim().replace(/^npm run (-s )?/, ""))
+      const at = steps.reduce<number[]>((acc, s, i) => (s === "test:wave159-vf" ? [...acc, i] : acc), [])
+      const uh = steps.indexOf("test:wave159-uh")
+      return at.length === 1 && uh >= 0 && uh < at[0]
+    }
     check("G1 NEGATIVE (red at base) — test:wave159-vf exists and runs this file", /tsx scripts\/wave159-vf-guard\.ts/.test(pkg.scripts?.["test:wave159-vf"] ?? ""))
-    check("G1 NEGATIVE (red at base) — the guard chain runs it immediately after test:wave159-uh", /npm run test:wave159-uh && npm run test:wave159-vf(?= |$)/.test(chain))
+    check("G1 NEGATIVE (red at base) — the guard chain runs it exactly once, after test:wave159-uh", placedOnceAfterUh(chain))
+    // positive controls: the same predicate refuses a chain that lacks it, lists it twice, or runs it before test:wave159-uh
+    check("G1 POSITIVE CONTROL — absent, doubled and before-uh chains are each refused; a step between them is accepted",
+      !placedOnceAfterUh("npm run test:a && npm run test:wave159-uh") &&
+      !placedOnceAfterUh("npm run test:wave159-uh && npm run test:wave159-vf && npm run test:wave159-vf") &&
+      !placedOnceAfterUh("npm run test:wave159-vf && npm run test:wave159-uh") &&
+      placedOnceAfterUh("npm run test:wave159-uh && npm run test:wave159-ve && npm run test:wave159-vf"))
   }
 
   console.log(`\nBLIND SPOTS: no browser — padding, the 1440 columns and the tab grid are judged on class tokens and arithmetic; effects do not run (self-loading cards read from stripped source); the header chip at 1280 is not judged here (CROSS-LANE in 159VF.md).`)
