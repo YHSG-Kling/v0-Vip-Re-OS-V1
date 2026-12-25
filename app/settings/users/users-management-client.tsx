@@ -482,7 +482,7 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName,
   const customPriced = billing.ok && billing.seatsCustomPriced === true
   const packagesSell = billing.ok && !customPriced && billing.packagesOnSale && !!billing.packageSize && billing.packagePriceCents !== null
   const purchaseRule = !billing.ok || packagesSell ? null
-    : customPriced ? `Seats on this plan are priced for you, so there are no seat packages to buy here${billing.seatLimit === null ? "" : " — contact us to add more"}.`
+    : customPriced ? `Seats on this plan are priced for ${scoped ? payerName : "you"}, so there are no seat packages to buy here${billing.seatLimit === null ? "" : " — contact us to add more"}.`
     : "Seat packages for this plan are not on sale yet — contact us to add seats; once they are, a live purchase needs the seat-spend cap set first."
   const run = (fn: () => Promise<{ ok?: boolean; success?: boolean; error?: string }>, done: string) => start(async () => {
     const r = await fn()
