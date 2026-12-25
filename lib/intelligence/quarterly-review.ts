@@ -104,8 +104,13 @@ export function composeQuarterlyReview(f: QuarterFacts): QuarterlyReview {
   if (f.conflictsCaught > 0) {
     trust.push(`${f.conflictsCaught} document/date conflict${f.conflictsCaught === 1 ? "" : "s"} caught before ${f.conflictsCaught === 1 ? "it" : "they"} cost anyone a deadline.`)
   }
+  // NO PRAISE FOR A QUARTER NOBODY REVIEWED (wave 159 round QZ pass 9i, lane WK — the review, owner: "Zero trust incidents … The
+  // standard held" under "No AI-prepared items were reviewed this quarter"). Lane WH's `quiet` covers a quarter where NOTHING ran;
+  // a quarter with closings but no AI-prepared work approved and nothing sent under a grant (`reviewed` false) ran — so the
+  // incident count is still said — but kept no standard to praise: the count is said plainly, without "The standard held".
+  const reviewed = f.approvals > 0 || f.autonomousActs > 0
   if (!quiet) trust.push(f.trustIncidents === 0
-    ? `Zero trust incidents — no send failed, no deal was flagged, nothing needed a recovery. The standard held.`
+    ? `Zero trust incidents — no send failed, no deal was flagged, nothing needed a recovery.${reviewed ? " The standard held." : ""}`
     : `${f.trustIncidents} trust incident${f.trustIncidents === 1 ? "" : "s"} (failed sends, flagged deals, recoveries) — each one is on the ledger with what happened next.`)
   // DEAL VELOCITY — the differentiator stat, only when the sample is honest.
   if (f.velocityLine) trust.push(f.velocityLine)

@@ -256,8 +256,12 @@ async function main() {
       tiles(withMoney) === 4 && /Money at risk \$12,500 Across 1 item that carries a dollar figure/.test(vm) && (vm.match(/\$12,500/g) ?? []).length === 2 && !/Money at risk is not shown/.test(vm), vm.slice(0, 700))
     check("U4 NEGATIVE (red at base) — fail closed: a view that could not be ranked still draws the tile, reading \"Unknown\" (the base read \"Not measured\", as if nothing were at risk) — never a quiet absence", /Money at risk Unknown/.test(vu), vu.slice(0, 400))
     const glance = tagWith(none, /aria-label="At a glance"/)
-    check("U4 NEGATIVE (red at base) — three tiles lay out as one row from @2xl (grid-cols-3) and the odd last one spans its row at two to a row — never a blank cell",
-      hasClass(classOf(glance), "@2xl:grid-cols-3") && hasClass(classOf(glance), "[&>*:last-child:nth-child(odd)]:col-span-2"), classOf(glance))
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K9; the review, owner at 1280: the three stats stood two over
+    // one beside the rail, whose column is narrower than @2xl). The rule held here is unchanged — three tiles make ONE row once the
+    // column can hold them, and the odd last tile spans its row at two to a row — and that row now starts at @lg (32rem), the width
+    // three tiles fit in; four tiles keep @2xl.
+    check("U4 NEGATIVE (red at base) — three tiles lay out as one row once their column holds three (a container query, grid-cols-3) and the odd last one spans its row at two to a row — never a blank cell",
+      /(?:^|\s)@(?:lg|xl|2xl):grid-cols-3(?=\s|$)/.test(classOf(glance)) && hasClass(classOf(glance), "[&>*:last-child:nth-child(odd)]:col-span-2"), classOf(glance))
   }
 
   // ═══ U5 — the ad's landing address ═════════════════════════════════════════════════════════════════════════════════════

@@ -338,7 +338,7 @@ async function main() {
       decidedBy: "Dana Whitfield (owner)", reason: "Dana Whitfield (owner) — the only person who may decide it", askWho: null, people: [], lens: { kind: "brokerage", words: "" }, machineGrants: [] }
     const goes = (g: Record<string, unknown>) => {
       const html = Inspector ? render(h(Inspector, { view: { domains: [{ key: "routine_message", label: "Routine client messages" }], chosen: "routine_message", general: { ...base, ...g }, protectedAct: null, refusal: null } })) : ""
-      return { goes: visible(/<dt[^>]*>It would go to<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? ""), why: visible(/<dt[^>]*>Why<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? ""), you: visible(/<dt[^>]*>You<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? "") }
+      return { goes: visible(/<dt[^>]*>It would go to<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? ""), why: visible(/<dt[^>]*>Why<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? ""), you: visible(/<dt[^>]*>You<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? ""), rest: visible(/<dt[^>]*>Rest of the brokerage<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? "") }
     }
     const SELF_IN_THIRD_PERSON = (r: { goes: string; you: string }, name: string) => /^You may decide this/.test(r.you) && r.goes === name
     check("H6 POSITIVE CONTROL the finder flags the reviewed pair: \"You may decide this …\" over the viewer's own name in the third person",
@@ -347,8 +347,12 @@ async function main() {
     check("H6 NEGATIVE (red at base) — the owner, who IS the selection's pick: \"It would go to: You\", and the folded reason says \"You — …\"",
       owner.goes === "You" && /^You — the only person who may decide it\.$/.test(owner.why) && !SELF_IN_THIRD_PERSON(owner, "Dana Whitfield (owner)"), owner)
     const office = goes({ you: { may: false, why: "as a broker, this office is yours (not the whole brokerage)", within: "clients in your office" }, decidedIsYou: false })
-    check("H6 NEGATIVE (red at base) — the office broker, who decides inside their office: the owner's name plus ONE clause saying the question is the whole brokerage's, not only theirs",
-      /^Dana Whitfield \(owner\) — this question covers the whole brokerage, not only clients in your office$/.test(office.goes) && office.goes.split(" — ").length === 2, office)
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K4; the review, office broker: "You may decide this for clients
+    // in your office" over "It would go to: Dana Whitfield (owner)" still read as two answers to one question; its fix: two labelled
+    // cases). The rule held here is unchanged — the office broker is told the owner's name, as the selection's pick, and that the
+    // question is wider than their office — now as TWO labelled rows: "You" (their office) and "Rest of the brokerage" (the pick).
+    check("H6 NEGATIVE (red at base) — the office broker, who decides inside their office: \"You\" is their office alone, and \"Rest of the brokerage\" names the owner — the selection's pick — never under \"It would go to\" beside a \"You may decide this\"",
+      /^You may decide this for clients in your office — as a broker, this office is yours \(not the whole brokerage\)\.$/.test(office.you) && /^It would go to Dana Whitfield \(owner\)\.$/.test(office.rest) && office.goes === "", office)
     const peer = goes({ you: { may: true, why: "as a broker admin, the whole brokerage is yours", within: null }, decidedIsYou: false })
     check("H6 NEGATIVE (red at base) — a seat that may decide but is not the pick: the pick, and that the viewer may decide it too",
       /^Dana Whitfield \(owner\) — the one the selection picks; you may decide it too$/.test(peer.goes), peer)
@@ -365,7 +369,10 @@ async function main() {
     const facts = (over: Record<string, unknown> = {}) => ({ windowLabel: "Oct 1 – Dec 25", planTier: null, closedDeals: 0, closedVolume: 0, activeDeals: 0, newContacts: 0, approvals: 0, autonomousActs: 0, grantsHeld: 0, conflictsCaught: 0, giftsOrdered: 0, briefingsOpened: 0, unusedRails: ["Gift Studio — order one gift to start"], trustIncidents: 0, expansion: null, ...over })
     const CLAIMS = /The standard held|went unread|Steady quarter/
     const lines = (r: any) => (r ? [...r.outcomes, ...r.trust, ...r.gaps, ...r.nextMoves].join(" | ") : "")
-    const real = compose ? compose(facts({ closedDeals: 1, activeDeals: 2 })) : null
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K8; the review, owner: "The standard held" praised a quarter in
+    // which nothing AI-prepared was reviewed). The praise now needs work that was reviewed (an approval, or an act under a grant), so
+    // the control's real quarter carries an approval; the rule held here — a real quarter keeps both lines — is unchanged.
+    const real = compose ? compose(facts({ closedDeals: 1, activeDeals: 2, approvals: 3 })) : null
     check("H7 POSITIVE CONTROL a quarter with a closing keeps both lines (\"The standard held\", \"went unread\") — the finder sees them, and nothing was dropped from a real quarter",
       !!real && /The standard held/.test(lines(real)) && /went unread/.test(lines(real)) && !real.quiet, lines(real))
     const empty = compose ? compose(facts()) : null
@@ -384,8 +391,12 @@ async function main() {
     const f = fields(html)
     const JARGON_FIELD = /^(Source freshness)$|^Not scored$/
     check("H8 POSITIVE CONTROL the finder flags the base card's fields", [["Source freshness", "Proposed 30 hours ago"], ["Confidence", "Not scored"]].some(([dt, dd]) => JARGON_FIELD.test(dt) || JARGON_FIELD.test(dd)))
-    check("H8 NEGATIVE (red at base) — the card says when it was proposed under \"Proposed\" (the loader's age), and an unscored confidence says no estimate was given; a given estimate is still the manager's own figure",
-      f.some(([dt, dd]) => dt === "Proposed" && dd === "30 hours ago") && f.some(([dt, dd]) => dt === "Confidence" && dd === "No estimate given by the manager") && f.some(([dt, dd]) => dt === "Confidence" && dd === "82%, the manager's own estimate")
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K2; the review, every seat: "Confidence: No estimate given by
+    // the manager" was a row of filler on every unscored card). The rule held here is unchanged — an unscored card never reads as a
+    // confident one, and a given estimate is the manager's own figure — but an unscored card now carries NO Confidence row (owner
+    // item OI-P7-5: the row stays when a value exists). Exactly one Confidence row: the scored card's.
+    check("H8 NEGATIVE (red at base) — the card says when it was proposed under \"Proposed\" (the loader's age); a given estimate is the manager's own figure, and an unscored card shows no confidence at all (never \"Not scored\")",
+      f.some(([dt, dd]) => dt === "Proposed" && dd === "30 hours ago") && f.filter(([dt]) => dt === "Confidence").length === 1 && f.some(([dt, dd]) => dt === "Confidence" && dd === "82%, the manager's own estimate")
         && !f.some(([dt, dd]) => JARGON_FIELD.test(dt) || JARGON_FIELD.test(dd)), f.slice(0, 8))
     // Every source's OWN sentence, as the loader builds it: each CONTENT_SOURCES entry's toAction run on a full row and a sparse
     // one (both branches of every optional part — a score present and absent, a quantity present and absent).
