@@ -507,7 +507,8 @@ async function memoryGuard(limitGb = RSS_LIMIT_GB): Promise<void> {
   if (alive && rss < limitGb) return
   if (!TREE_DIR || !LOG_DIR) { if (!alive) throw new Error("next dev is down and no --tree-dir/--log-dir was given to restart it"); return }
   console.log(`[memory guard] next dev ${alive ? `RSS ${rss.toFixed(1)} GB ≥ ${limitGb} GB` : "is down"} — restarting`)
-  try { execSync(`pkill -f "[n]ext dev" ; pkill -f "[n]ext-server" ; true`, { stdio: "ignore" }) } catch { /* none */ }
+  // Anchored to the server's own argv (start-dev.sh says why): an unanchored pattern killed any shell whose text named it.
+  try { execSync(`pkill -f "^node .*[n]ext dev" ; pkill -f "^[n]ext-server" ; true`, { stdio: "ignore" }) } catch { /* none */ }
   await sleep(4000)
   execSync(`${join(process.cwd(), "scripts/preview/start-dev.sh")} ${TREE_DIR} ${LOG_DIR}`, { stdio: "inherit" })
   if (!(await appReady())) throw new Error("next dev did not come back")
