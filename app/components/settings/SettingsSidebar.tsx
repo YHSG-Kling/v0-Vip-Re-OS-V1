@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth/useAuth';
 import { isResolvedPlatformSuperadmin } from '@/lib/platform/platform-staff-roster';
@@ -68,12 +69,38 @@ export function SettingsSidebar() {
       strip.scrollLeft = Math.max(0, strip.scrollLeft + lit.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - lit.offsetWidth) / 2);
     }
   }, [pathname, stripKey]);
+  // A VISIBLE SCROLL CUE (wave 159 round QZ pass 9, lane WS — the review at 390: the strip's last chip read "A…" at the edge and
+  // the fade alone did not say that more sections lie that way). While sections lie past an edge, an arrow sits on that edge and
+  // moves the strip by most of its width. Every section is reachable by Tab (focus scrolls the strip to the link), so the arrows
+  // are a pointer's affordance: out of the tab order and out of the accessibility tree, never a second way to name a section.
+  const [beyond, setBeyond] = useState<{ before: boolean; after: boolean }>({ before: false, after: false });
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const read = () => {
+      const before = strip.scrollLeft > 4;
+      const after = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 4;
+      setBeyond((prev) => (prev.before === before && prev.after === after ? prev : { before, after }));
+    };
+    read();
+    strip.addEventListener('scroll', read, { passive: true });
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
+    resize?.observe(strip);
+    return () => { strip.removeEventListener('scroll', read); resize?.disconnect(); };
+  }, [stripKey]);
+  const nudge = (direction: 1 | -1) => {
+    const strip = stripRef.current;
+    if (strip) strip.scrollBy({ left: direction * Math.round(strip.clientWidth * 0.7), behavior: 'smooth' });
+  };
+  const CUE = 'absolute inset-y-0 flex w-12 items-center text-gray-700';
+  const CUE_CHIP = 'grid h-8 w-8 place-items-center rounded-full border border-gray-200 bg-white shadow-sm';
 
   return (
     <>
       {/* Phones and tablets (wave 142, lane 142H; below lg since wave 159 round QZ, lane UF): the same sections as a horizontally
           scrolling strip above the content — the fixed 256px rail is desktop-only (app/settings/layout.tsx stacks below lg). */}
       <nav aria-label="Settings sections" className="lg:hidden border-b border-gray-200 bg-white">
+        <div className="relative">
         {/* The fade at the right edge says the strip scrolls: a chip cut at the edge now reads as "more this way". */}
         <ul
           ref={stripRef}
@@ -93,6 +120,17 @@ export function SettingsSidebar() {
             </li>
           ))}
         </ul>
+        {beyond.before && (
+          <button type="button" tabIndex={-1} aria-hidden="true" data-strip-cue="before" onClick={() => nudge(-1)} className={`${CUE} left-0 justify-start bg-gradient-to-r from-white via-white/90 to-transparent pl-2`}>
+            <span className={CUE_CHIP}><ChevronLeft className="h-4 w-4" /></span>
+          </button>
+        )}
+        {beyond.after && (
+          <button type="button" tabIndex={-1} aria-hidden="true" data-strip-cue="after" onClick={() => nudge(1)} className={`${CUE} right-0 justify-end bg-gradient-to-l from-white via-white/90 to-transparent pr-2`}>
+            <span className={CUE_CHIP}><ChevronRight className="h-4 w-4" /></span>
+          </button>
+        )}
+        </div>
       </nav>
     <aside className="hidden lg:block w-64 bg-white border-r border-gray-200 h-full">
       <div className="px-6 py-6 border-b border-gray-200">

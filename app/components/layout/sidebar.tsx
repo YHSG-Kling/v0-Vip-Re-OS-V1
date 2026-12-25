@@ -8,7 +8,7 @@ import type { NavigationConfig, NavItem, BadgeCounts } from '@/app/types/navigat
 import type { UserContext } from '@/app/types/roles'
 import { ChevronDown } from 'lucide-react'
 import * as Icons from 'lucide-react'
-import { groupNavigationByJourney } from '@/app/config/navigation-config'
+import { groupNavigationByJourney, COMMAND_CENTER_NAV_ID } from '@/app/config/navigation-config'
 // WAVE 159 (159I, OC-27): the rail names the product by its ONE configurable name (the neutral default), never "VIP Agents".
 import { DEFAULT_PRODUCT_BRAND, brandTileInitials } from '@/lib/platform/product-brand'
 
@@ -25,6 +25,12 @@ interface SidebarProps {
 // lib/platform/product-brand.ts (export brandTileInitials) so the Academy command strip draws the same letters from one rule.
 
 const pathOf = (href: string) => href.split('?')[0].replace(/\/+$/, '') || '/'
+
+/** On a page that refuses this seat (app/components/shared/role-gate-notice.tsx marks it data-role-gate) the CURRENT Command
+ *  Center item steps aside — the rule globals.css applies to the header's scope chip, primary and Decisions (lanes FC, FR-A).
+ *  While the badge route has not answered, the menu keeps the Command Center item on its own page (navigation-config.ts
+ *  withoutRefusedCommandCenter, wave 159 round QZ pass 9, lane WS); on a denial there it must not read as a highlighted door. */
+const HIDDEN_ON_A_DENIAL = '[body:has([data-role-gate])_&]:hidden'
 
 /** The one menu destination the current page belongs to: the deepest href equal to the path or an ancestor of it. */
 function activeHrefFor(pathname: string, items: readonly NavItem[]): string | null {
@@ -73,8 +79,9 @@ export function sidebarItemsShownOnPage(items: readonly NavItem[], pageHrefs: Re
 }
 
 /** The same-origin paths the page itself links to, in links a person can see (an anchor with a box on screen) — read from
- *  #main-content as the page renders, so a page's own buttons are known without the page telling the shell anything. */
-function usePageLinkPaths(pathname: string | null): ReadonlySet<string> {
+ *  #main-content as the page renders, so a page's own buttons are known without the page telling the shell anything. The
+ *  shell's office notice reads it too (app-shell.tsx OfficeScopeNotice: one "Offices and access" link per screen). */
+export function usePageLinkPaths(pathname: string | null): ReadonlySet<string> {
   const [paths, setPaths] = useState<ReadonlySet<string>>(() => new Set())
   useEffect(() => {
     const main = typeof document === 'undefined' ? null : document.getElementById('main-content')
@@ -169,7 +176,7 @@ export function Sidebar({ navigation, userContext, badgeCounts = {}, tenantName 
     )
 
     return (
-      <li key={item.id} className={cn(depth > 0 && 'pl-3')}>
+      <li key={item.id} className={cn(depth > 0 && 'pl-3', isActive && item.id === COMMAND_CENTER_NAV_ID && HIDDEN_ON_A_DENIAL)}>
         <div className="flex items-center gap-1">
           {item.href ? (
             <Link href={item.href} aria-current={isActive ? 'page' : undefined} className={rowClass(isActive)}>
