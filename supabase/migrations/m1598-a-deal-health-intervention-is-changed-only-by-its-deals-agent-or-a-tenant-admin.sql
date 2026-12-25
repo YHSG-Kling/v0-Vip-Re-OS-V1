@@ -5,9 +5,11 @@
 -- m1598 — A DEAL-HEALTH INTERVENTION IS CHANGED ONLY BY ITS DEAL'S AGENT OR A TENANT ADMIN
 --
 -- WHO RUNS IT: the integrator through the Supabase MCP (project hrvaqgvukzxfskkcrwbt), or the owner in the SQL editor as
--- postgres. ONE TRANSACTION. Step 0 refuses the whole packet on drift. APPLY ORDER: after its code half (the same branch,
--- app/actions/deal-health-actions.ts resolveInterventionAction and app/dashboard/transactions/[id]/health/page.tsx) is merged;
--- independent of every other packet. It creates NO table, column, function or trigger.
+-- postgres. ONE TRANSACTION. Step 0 refuses the whole packet on drift. APPLY ORDER: only after its code half (the same branch:
+-- app/actions/deal-health-actions.ts resolveInterventionAction, app/dashboard/transactions/[id]/health/page.tsx and
+-- app/dashboard/coaching/coaching-dashboard-client.tsx) is merged AND every deployment pointed at hrvaqgvukzxfskkcrwbt runs it —
+-- a build still on the old code answers a coordinator's "Mark resolved" with success while the narrowed UPDATE matches 0 rows.
+-- Independent of every other packet. It creates NO table, column, function or trigger.
 --
 -- ═ PURPOSE ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
 -- public.proactive_interventions holds one row per deal-health problem the platform found on a deal (transaction_id, NOT NULL,
@@ -27,7 +29,7 @@
 --           public.is_brokerage_admin(), the SQL form of TENANT_ADMIN_USER_TYPES (lib/auth/resolve-user-role.ts: broker,
 --           broker_admin, broker_owner, team_lead, admin, compliance_officer; the user_type or a same-tenant role grant).
 --           An UPDATE must also leave the row in the seat's tenant, on a deal of that tenant (public.document_deal_in_tenant,
---           the existing definer), still on a deal the seat may change, and may stamp only the seat itself as resolved_by.
+--           the existing definer), still on a deal the seat may change, and may name no one but the seat itself (or NULL) as resolved_by.
 --   INSERT  refused to anon and authenticated (grant revoked). Every writer that lands a row is the service role (census
 --           below); the one session-client insert never landed a row (it sends no brokerage_id, so WITH CHECK refused it).
 --
@@ -41,10 +43,9 @@
 --   UPDATE  app/actions/deal-health-actions.ts resolveInterventionAction — MOVED in this branch to the service client behind
 --           the existing deal-work gate (requireCaller → lib/auth/deal-work-ownership.ts loadDealWorkAccess, tenant from the
 --           session, the row read pinned to that tenant, the update counted), so an assigned coordinator keeps "Mark resolved"
---           on the deal page · app/dashboard/transactions/[id]/health/page.tsx — its browser update now calls that action ·
---           app/dashboard/coaching/coaching-dashboard-client.tsx handleResolveIntervention (browser session) — unchanged: the
---           page lists only interventions on the agent's own deals (transactions.agent_id = the agent's agents.id), so its
---           update is admitted by the agent arm.
+--           on the deal page · app/dashboard/transactions/[id]/health/page.tsx and
+--           app/dashboard/coaching/coaching-dashboard-client.tsx — their browser updates (the coaching one uncounted, inside
+--           bestEffort) now call that action and show its refusal. No session-client writer of the table remains.
 --   DELETE  none. SELECT: the pages above (session) and the composer, learning router, revenue scorer and briefs (each
 --           tenant-pinned in code). READ is not narrowed.
 --
@@ -217,13 +218,17 @@ commit;
 --   · ACL {postgres=arwdDxtm/postgres,anon=rm/postgres,authenticated=rwdm/postgres,service_role=arwdDxtm/postgres} (m is
 --     PostgreSQL 17's MAINTAIN, which writes no row; it was in xtm before and is not touched).
 --   · rows: unchanged (0 on 2026-12-25).
---   Positive (rolled back, two tenants): the deal's agent marks its intervention resolved (1 row), a buyer- or seller-side agent
---   on the deal does too, the tenant admin, the broker and the compliance officer of the same brokerage do (1 row each), the
---   other tenant's admin resolves its own tenant's row (1 row); every seat still reads its own brokerage's rows.
---   Negative (rolled back): another agent of the same brokerage, an agent who leads a team the deal's agent is not on, the
---   brokerage's coordinator, a vendor seat and a client seat update 0 rows and delete 0 rows; the other tenant's admin updates and
---   deletes 0 rows across tenants (both directions); the deal's agent cannot move the row to another tenant, onto a deal it is
---   not on, or stamp someone else as resolved_by (42501); a signed-in INSERT and every anon write are refused (42501).
+--   Positive (rolled back, two tenants — exactly what ran): the deal's agent marks its intervention resolved (1 row), the
+--   seller-side agent on another deal resolves that deal's (1 row), two tenant admins, the broker and the compliance officer of
+--   the same brokerage resolve (1 row each), the other tenant's admin resolves its own tenant's row (1 row), the deal's agent and
+--   the admin delete (1 row each); another agent and the deal's agent still read the row (1 each).
+--   Negative (rolled back): another agent of the same brokerage updates 0 rows and deletes 0 rows; an agent who leads a team the
+--   deal's agent is not on, the brokerage's coordinator, a vendor seat and a client seat update 0 rows; the vendor deletes 0
+--   rows; the other tenant's admin updates and deletes 0 rows across tenants (both directions); the deal's agent updates 0 rows
+--   on a deal it is not on, and cannot move the row to another tenant or onto another deal or stamp someone else as resolved_by
+--   (42501, RLS); a signed-in INSERT and every anon write are refused (42501, permission denied). Not probed: the buyer-side
+--   arm, the team_lead user_type and the role-grant branch of is_brokerage_admin(), a coordinator's / client's / team-leading
+--   agent's DELETE, and vendor / client reads.
 --
 -- ═ ROLLBACK (exact, one transaction; proven in the rolled-back live probe: the restored policy reads back with md5(qual) =
 -- md5(with_check) = 5ce777b496caa9d8033cb27bf5f043ab and the ACL equals the BEFORE string) ═════════════════════════════════
@@ -250,6 +255,8 @@ commit;
 -- (TENANT_ADMIN_USER_TYPES as ruled); the server door narrows both to the deal (loadDealWorkAccess) for the app's own writes.
 -- Two code defects this packet neither causes nor closes: lib/application/transactions.ts detectTransactionIssues sends no
 -- brokerage_id, so under a FULL support grant (its service-client branch) it lands a tenantless row that no seat's read
--- matches, and on a session it is refused (before and after); and the coaching client's "Mark resolved" wraps its update in
--- bestEffort without counting it (its rows are the agent's own deals, so the agent arm admits it — a refusal would still
--- read as success there).
+-- matches, and on a session it is refused (before and after). The deal's agent and every roster seat can still rewrite a row's
+-- other columns (issue, severity, resolved_at, a NULL resolved_by) or delete it directly through the API — no worse than live;
+-- with no session-client writer left (the three doors go through resolveInterventionAction), a follow-up packet can revoke
+-- signed-in UPDATE / DELETE outright. The agent arm reads transactions and agents under the caller's RLS; Step 0 does not pin
+-- those tables' policies.

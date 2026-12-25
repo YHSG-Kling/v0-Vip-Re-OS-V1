@@ -1,6 +1,5 @@
 "use client"
 
-import { bestEffort } from "@/lib/db/best-effort"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
@@ -38,7 +37,7 @@ import { respondToCoachingMomentAction } from "@/app/actions/onboarding/mentor-s
 import type { MomentPlan as MomentCard, TeamMomentRow } from "@/lib/kernel/agent-coaching"
 import { BUYER_STAGE_LABELS, isBuyerStage } from "@/lib/contacts/buyer-stage"
 import { WORDS_ONLY, plainLabel } from "@/app/components/layout/plain-label"
-import { createClient } from "@/lib/supabase/client"
+import { resolveInterventionAction } from "@/app/actions/deal-health-actions"
 import { aiCoachGoalProgress } from "@/app/actions/ai-agent-goals"
 import { getAgentCoachingInsights } from "@/app/actions/ai-predictions"
 import { completeSuggestion, dismissSuggestion } from "@/app/actions/assistant"
@@ -495,18 +494,19 @@ export function CoachingDashboardClient({
     }
   }
 
+  // THE ONE RESOLVE DOOR (wave 159 round QZ, lane SQ-PI — packet m1598, review P2-5). This was a browser UPDATE wrapped in
+  // bestEffort, so a refused or unmatched write (supabase-js resolves both, CLAUDE.md §3) still removed the card and said
+  // "Intervention resolved". It now goes through resolveInterventionAction (app/actions/deal-health-actions.ts) — the deal
+  // page's and the health page's door: session caller, the deal-work gate, a tenant-pinned and counted write. A refusal is
+  // shown and the card stays.
   const handleResolveIntervention = async (id: string) => {
     setResolvingId(id)
     try {
-      const supabase = createClient()
-      await bestEffort(supabase
-        .from("proactive_interventions")
-        .update({
-          resolved: true,
-          resolved_at: new Date().toISOString(),
-          resolved_by: userId,
-        })
-        .eq("id", id), "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent")
+      const r = await resolveInterventionAction({ interventionId: id })
+      if (!r.success) {
+        toast.error(r.error ?? "Failed to resolve intervention")
+        return
+      }
 
       setLocalInterventions((prev) => prev.filter((i) => i.id !== id))
       toast.success("Intervention resolved")

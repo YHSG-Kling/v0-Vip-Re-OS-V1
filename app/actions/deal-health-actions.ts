@@ -39,8 +39,11 @@ export async function resolveInterventionAction(params: {
   // tenant; the caller must hold a role on its deal (lib/auth/deal-work-ownership.ts loadDealWorkAccess — the owning agent on
   // any side, the assigned coordinator, the deal agent's team lead, a tenant admin in office scope, compliance in its grant; every
   // such role holds `flag`, the right to raise a problem on the deal, and closing one is the same work); the UPDATE is
-  // compare-and-set on resolved = false, tenant-pinned, stamps who resolved it and when, and is COUNTED. Another tenant's row,
-  // an unknown id and a deal the caller does not work all answer "Intervention not found"; a gate that cannot run refuses.
+  // compare-and-set on "not yet resolved" (resolved IS NOT TRUE — the column is nullable, and a NULL row is unresolved to every
+  // reader), tenant-pinned, stamps who resolved it and when, and is COUNTED. Another tenant's row, an unknown id and a deal the
+  // caller does not work all answer "Intervention not found"; a gate that cannot run refuses. An already-resolved row answers
+  // success only AFTER the gate (review P1-2): before, any seat of the tenant got success for it, and the ledger settled that as
+  // an executed receipt naming a person who could not have resolved it. Driven: scripts/wave159-sqpi-guard.ts.
   const { requireCaller } = await import("@/lib/auth/require-caller")
   const caller = await requireCaller()
   if (!caller.ok) return { success: false, error: caller.reason === "unauthenticated" ? "Unauthorized" : caller.error }
@@ -56,12 +59,12 @@ export async function resolveInterventionAction(params: {
     .maybeSingle()
   if (readErr) return { success: false, error: "The intervention could not be read. Try again in a moment." }
   if (!row) return { success: false, error: "Intervention not found" }
-  if (row.resolved) return { success: true }   // idempotent
 
   const { loadDealWorkAccess } = await import("@/lib/auth/deal-work-ownership")
   const work = await loadDealWorkAccess(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType, transactionId: row.transaction_id })
   if (!work.ok) return { success: false, error: "Your access to this deal could not be confirmed. Try again in a moment." }
   if (!work.access.capabilities.flag) return { success: false, error: "Intervention not found" }
+  if (row.resolved === true) return { success: true }   // idempotent — only for a seat the gate admits
 
   void params.resolutionNote   // reserved: proactive_interventions has no note column
   const { data: changed, error } = await svc
@@ -69,7 +72,7 @@ export async function resolveInterventionAction(params: {
     .update({ resolved: true, resolved_at: new Date().toISOString(), resolved_by: caller.userId })
     .eq("id", row.id)
     .eq("brokerage_id", caller.brokerageId)
-    .eq("resolved", false)
+    .not("resolved", "is", true)
     .select("id")
 
   if (error) return { success: false, error: error.message }
