@@ -1669,19 +1669,19 @@ function freshnessOf(a: CommandCenterAction): string {
   return a.ageHours > 72 ? `${hoursWords(a.ageHours)} ago; recheck the facts` : `${hoursWords(a.ageHours)} ago`
 }
 
-/** The manager's OWN confidence, only when it stated one — never a number this screen made up. NO ROW WITHOUT AN ESTIMATE (wave
- *  159 round QZ pass 9i, lane WK — the review, every seat: "Confidence: No estimate given by the manager" filled a field on every
- *  card that had no figure, a row of filler). Null when no figure was given, and the card leaves the row out; a card whose manager
- *  gave one keeps the row and the figure (owner item OI-P7-5: the row stays WHEN a value exists). An unscored card still never
- *  reads as a confident one — it shows no confidence at all. Lane WH's words for none ("No estimate given by the manager") are
- *  retired with the row. */
-function confidenceOf(input: Record<string, unknown>): string | null {
+/** The manager's OWN confidence, only when it stated one — never a number this screen made up. PLAIN WORDS FOR NONE (lane WH —
+ *  the review: "Confidence: Not scored"): a card whose manager gave no figure says so in words, and the row stays.
+ *  OWNER-HELD (integration, pass 9i): lane WK left the row out when no figure was given. That is the question owner item OI-P7-5
+ *  asks ("May the row be left out until there is a score?", docs/operations/WAVE159-OWNER-ITEMS.md), which is OPEN with the held
+ *  default "The row is shown, so an unscored card never reads as a confident one" — so the row is restored until the owner rules. */
+function confidenceOf(input: Record<string, unknown>): string {
   const raw = input.confidence
   const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN
-  if (!Number.isFinite(n) || n < 0) return null
+  if (!Number.isFinite(n) || n < 0) return CONFIDENCE_NONE
   const pct = n <= 1 ? Math.round(n * 100) : Math.round(n)
-  return pct <= 100 ? `${pct}%, the manager's own estimate` : null
+  return pct <= 100 ? `${pct}%, the manager's own estimate` : CONFIDENCE_NONE
 }
+const CONFIDENCE_NONE = "No estimate given by the manager"
 
 /** PURE — THE REASON A MANAGER RECORDED, or null (wave 159 round QZ pass 9i, lane WK — the review, owner and office broker: "Why,
  *  in the manager's words" read "Paid-ad creative … — review its headline, text and button before it can run as a paid ad", the
@@ -2074,7 +2074,7 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
         <div><dt className="text-xs text-muted-foreground">Deadline</dt><dd className={deadline.late ? "font-medium text-destructive" : "text-foreground"}>{deadline.text}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Proposed</dt><dd className="text-foreground">{freshnessOf(action)}</dd></div>
-        {confidence ? <div><dt className="text-xs text-muted-foreground">Confidence</dt><dd className="text-foreground">{confidence}</dd></div> : null}
+        <div><dt className="text-xs text-muted-foreground">Confidence</dt><dd className="text-foreground">{confidence}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.authority ? `${action.authority.ownerName}'s work; ${action.managerLabel} drafted it` : `${action.managerLabel} drafted it; ${canDecide ? "you decide" : "a broker decides"}`}</dd></div>
       </dl>
       {action.authority ? (

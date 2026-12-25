@@ -391,12 +391,11 @@ async function main() {
     const f = fields(html)
     const JARGON_FIELD = /^(Source freshness)$|^Not scored$/
     check("H8 POSITIVE CONTROL the finder flags the base card's fields", [["Source freshness", "Proposed 30 hours ago"], ["Confidence", "Not scored"]].some(([dt, dd]) => JARGON_FIELD.test(dt) || JARGON_FIELD.test(dd)))
-    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K2; the review, every seat: "Confidence: No estimate given by
-    // the manager" was a row of filler on every unscored card). The rule held here is unchanged — an unscored card never reads as a
-    // confident one, and a given estimate is the manager's own figure — but an unscored card now carries NO Confidence row (owner
-    // item OI-P7-5: the row stays when a value exists). Exactly one Confidence row: the scored card's.
-    check("H8 NEGATIVE (red at base) — the card says when it was proposed under \"Proposed\" (the loader's age); a given estimate is the manager's own figure, and an unscored card shows no confidence at all (never \"Not scored\")",
-      f.some(([dt, dd]) => dt === "Proposed" && dd === "30 hours ago") && f.filter(([dt]) => dt === "Confidence").length === 1 && f.some(([dt, dd]) => dt === "Confidence" && dd === "82%, the manager's own estimate")
+    // RESTORED (integration, pass 9i): lane WK moved this pin to "an unscored card shows no confidence row". That is the question owner
+    // item OI-P7-5 asks, OPEN with the held default "The row is shown" — so the rule is back to the held default: the row stays and
+    // says in words that no estimate was given.
+    check("H8 NEGATIVE (red at base) — the card says when it was proposed under \"Proposed\" (the loader's age), and an unscored confidence says no estimate was given; a given estimate is still the manager's own figure",
+      f.some(([dt, dd]) => dt === "Proposed" && dd === "30 hours ago") && f.some(([dt, dd]) => dt === "Confidence" && dd === "No estimate given by the manager") && f.some(([dt, dd]) => dt === "Confidence" && dd === "82%, the manager's own estimate")
         && !f.some(([dt, dd]) => JARGON_FIELD.test(dt) || JARGON_FIELD.test(dd)), f.slice(0, 8))
     // Every source's OWN sentence, as the loader builds it: each CONTENT_SOURCES entry's toAction run on a full row and a sparse
     // one (both branches of every optional part — a score present and absent, a quantity present and absent).

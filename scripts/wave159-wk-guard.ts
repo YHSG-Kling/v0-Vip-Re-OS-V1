@@ -10,7 +10,9 @@
  *   K1  SUBSTANCE — "Why, in the manager's words" is drawn only where a reason was RECORDED (an agent_actions queue's own
  *       rationale, the send gate's, a client message's producer's — actionInput.briefing); a sentence the loader COMPOSED from row
  *       fields (every CONTENT_SOURCES toAction) is never quoted as the manager's words. The briefing is said once.
- *   K2  SUBSTANCE — the Confidence row is drawn only when the manager gave a figure (owner item OI-P7-5: kept when a value exists).
+ *   K2  OWNER-HELD — every card keeps its Confidence row: the manager's own figure, or "No estimate given by the manager" (owner item
+ *       OI-P7-5 is OPEN, held default "The row is shown"; the integrator restored the row this lane had left out — a held default,
+ *       not a fix, so K2 is a POSITIVE check now and is green at base by design).
  *   K3  TASK — the "Your AI managers" caret stays on the title's line below 768px (flex order), the subtitle takes the next line.
  *   K4  CORRECTNESS — "Who may decide", for a seat that decides only its part: two labelled cases ("You" — its part; "Rest of the
  *       brokerage" — the selection's pick, and whom to ask), never "You may decide this" over "It would go to <someone else>".
@@ -263,15 +265,15 @@ async function main() {
   }
 
   // ═══ K2 — Confidence only with a figure ════════════════════════════════════════════════════════════════════════════════
-  section("K2 · substance: the Confidence row is drawn only when the manager gave a figure (OI-P7-5: kept when a value exists)")
+  section("K2 · owner-held: every card keeps its Confidence row (OI-P7-5 OPEN, held default \"The row is shown\")")
   {
     const fields = (s: string) => [...s.matchAll(/<dt[^>]*>([\s\S]*?)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)].map((m) => [visible(m[1]), visible(m[2])] as const)
-    const FILLER = (f: ReadonlyArray<readonly [string, string]>) => f.some(([dt, dd]) => dt === "Confidence" && !/\d/.test(dd))
-    check("K2 POSITIVE CONTROL the filler finder flags the base row (\"Confidence · No estimate given by the manager\")", FILLER([["Confidence", "No estimate given by the manager"]]))
     const unscored = act({ id: "k2-a", actionInput: { content: "Open house Sunday." } }), scored = act({ id: "k2-b", actionInput: { confidence: 0.82, content: "Open house Sunday." } })
     const f = fields(railHtml("broker_owner", [unscored, scored]))
-    check("K2 NEGATIVE (red at base) — two cards, one Confidence row: the scored card's own figure; the unscored card draws none (never filler, never invented)",
-      f.filter(([dt]) => dt === "Confidence").length === 1 && f.some(([dt, dd]) => dt === "Confidence" && /^82%/.test(dd)) && !FILLER(f) && f.filter(([dt]) => dt === "Proposed").length === 2, f.filter(([dt]) => /Confidence|Proposed/.test(dt)))
+    const rows = f.filter(([dt]) => dt === "Confidence").map(([, dd]) => dd)
+    check("K2 POSITIVE CONTROL the finder reads the rail's facts — both cards draw their Proposed row", f.filter(([dt]) => dt === "Proposed").length === 2, f.filter(([dt]) => /Proposed/.test(dt)))
+    check("K2 POSITIVE (OI-P7-5 held default) — two cards, two Confidence rows: the scored card's own figure, and the unscored card says in words that none was given (never invented, never \"Not scored\")",
+      rows.length === 2 && rows.some((d) => /^82%/.test(d)) && rows.includes("No estimate given by the manager") && !rows.some((d) => /Not scored/.test(d)), rows)
   }
 
   // ═══ K3 — the managers caret ═══════════════════════════════════════════════════════════════════════════════════════════
