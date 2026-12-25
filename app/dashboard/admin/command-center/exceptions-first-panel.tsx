@@ -207,74 +207,22 @@ export interface DecisionRailAuthority {
   /** Platform mode only — the audited act-as entrance (Brokerages → Enter tenant). */
   actAsHref: string | null
   /** What waits here that THIS viewer may decide on the Approvals page (/approvals) though not in the Command Center (wave 159
-   *  round QZ pass 8, lane VE): counted as theirs, never as waiting on someone else. Absent when nothing is. */
-  approvalsPage?: { yours: number; overdue: number; kinds: string; items?: ReadonlyArray<ApprovalsPageItem> } | null
+   *  round QZ pass 8, lane VE): counted as theirs, never as waiting on someone else. Absent when nothing is. `cards` — each item,
+   *  oldest first, as the read-only decision card the rail draws for it (pass 9k, lane WK2 — below). */
+  approvalsPage?: { yours: number; overdue: number; kinds: string; cards?: ReadonlyArray<CommandCenterAction> } | null
 }
 
-/** ONE ITEM THIS SEAT DECIDES ON THE APPROVALS PAGE, named (wave 159 round QZ pass 9b, lane WF — the review, team lead: "1 approval
- *  waits on you" and nothing said WHICH). Only what the loader already holds (lib/kernel/approval-sources.ts builds each row): its
- *  kind, the name a person gave it — a newsletter's campaign name or subject line, an ad's headline or variation name, a blog
- *  post's or podcast episode's title — how long ago it was proposed, and whether it is overdue. Never the whole body or a
- *  recipient: the rail of a review seat carries no draft card (decisionRailFor) — only a newsletter's bounded opening (`opening`,
- *  lane WK), for an item this seat decides on that page. The Approvals page gives no item an address of its own
- *  (app/approvals/page.tsx keys its cards by id but renders no id or anchor, and loads them after the page opens), so the link is
- *  that page, and the name is how it is found there. */
-export interface ApprovalsPageItem {
-  id: string
-  noun: string
-  subject: string | null
-  ageHours: number
-  proposed: boolean
-  overdue: boolean
-  /** WHAT THE ROW ALREADY HOLDS, SAID (wave 159 round QZ pass 9f, lane WH — the review, team lead: "the decision row gives only
-   *  title and age, with no preview or compliance result"). A newsletter named by its campaign also carries its subject line —
-   *  the line subscribers see, the Approvals page's own field (null when it is the name shown, or none was recorded). Never the
-   *  body or a recipient. Absent: an older builder. */
-  subjectLine?: string | null
-  /** The compliance pre-flight's verdict on this row (lib/kernel/command-center.ts loadCommandCenter → compliancePreflight, the
-   *  same verdict the decision card prints) and how many findings it recorded; null when no verdict was recorded — said as not
-   *  run, never as cleared (fail closed). Absent: an older builder. */
-  check?: { status: "clear" | "advisory" | "blocked"; findings: number } | null
-  /** THE OPENING OF A NEWSLETTER THIS SEAT DECIDES (wave 159 round QZ pass 9i, lane WK — the review, team lead: "no preview of the
-   *  newsletter in the row"). The first lines of the issue as stored — `body_text`, the issue as a person reads it, else
-   *  `content_preview` (the same two fields the decision card reads, newsletterBodyOf) — cut to APPROVALS_PAGE_OPENING characters
-   *  before it leaves the server, and only for an item the Approvals page's own gate admits this seat for (decisionRailFor
-   *  `approvalsPage`). Never the whole issue and never a recipient: the rest is read, and decided, on the Approvals page. Null when
-   *  nothing is stored; absent: an older builder. */
-  opening?: string | null
-}
-
-/** The most of a newsletter's stored text that reaches a review seat's rail — the row shows an excerpt of it (whole paragraphs,
- *  sentences or words, command-center-client.tsx ApprovalsPageYours), never more. */
-export const APPROVALS_PAGE_OPENING = 600
-
-/** PURE — the opening of a newsletter on the Approvals page, bounded (null for any other kind, or when nothing is stored). */
-function approvalsPageOpening(a: CommandCenterAction): string | null {
-  if (a.queue !== "newsletter") return null
-  const i = a.actionInput ?? {}
-  const text = typeof i.body_text === "string" && i.body_text.trim() ? i.body_text.trim() : typeof i.content_preview === "string" ? i.content_preview.trim() : ""
-  return text ? text.slice(0, APPROVALS_PAGE_OPENING) : null
-}
-
-/** PURE — the name a person gave an Approvals-page row, by its kind (null when none was recorded). */
-function approvalsPageSubject(a: CommandCenterAction): string | null {
-  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
-  const i = a.actionInput ?? {}
-  switch (a.queue) {
-    case "newsletter": return text(i.campaign_name) ?? text(i.subject_line) ?? text(i.subject)
-    case "ad_creative": return text(i.headline) ?? text(i.variation_name)
-    case "blog": case "podcast": return text(i.title)
-    default: return null
-  }
-}
-
-/** PURE — a newsletter's subject line when the row is named by its campaign and the subject says something else (null otherwise). */
-function approvalsPageSubjectLine(a: CommandCenterAction): string | null {
-  if (a.queue !== "newsletter") return null
-  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
-  const line = text(a.actionInput?.subject_line)
-  return line && line !== approvalsPageSubject(a) ? line : null
-}
+/* THE SAME DECISION CARD, READ-ONLY (wave 159 round QZ pass 9k, lane WK2 — the review, team lead: "the decision item is a flat grey
+ * text block … no deadline or days overdue, no owner or drafter, no Confidence row and no 'Read the whole newsletter'"; fix: "render
+ * the same decision card in read-only form, with 'Open the Approvals page' in place of Approve/Reject").
+ * TOMBSTONE — `ApprovalsPageItem` (its kind, name, age, overdue, subject line, compliance verdict and a newsletter's opening cut to
+ * `APPROVALS_PAGE_OPENING` = 600 characters) and its builders `approvalsPageSubject`, `approvalsPageSubjectLine` and
+ * `approvalsPageOpening` were the grey row's data. Survivor: `approvalsPage.cards` above — the item itself, as the loader built it,
+ * drawn by command-center-client.tsx DecisionCard with `door` (the Approvals page) in place of its controls: the card's own title,
+ * its Deadline / Proposed / Confidence / Owner rows, the same compliance line and the same preview, with "Read the whole
+ * newsletter". The body reaches this seat because the Approvals page's own gate admits it to DECIDE the item (decisionRailFor
+ * `approvalsPage`) — the rail's rule is that no draft a seat "may not act on" reaches its browser, and the card's own rule is that
+ * nothing is approved unread (newsletterUnseenReason); an item the gate does not admit sends nothing, as before. */
 
 /** The Approvals page — the other door for a newsletter, blog post, podcast episode or ad (app/api/approvals/approve). */
 const APPROVALS_PAGE_DOOR = { href: "/approvals", label: "Decide on the Approvals page" } as const
@@ -356,15 +304,23 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
   // never as waiting on someone else. An approver seat decides these here, so the set is not read for it.
   const there = new Set(AGENT_ACTION_APPROVER_USER_TYPES.has(seat) ? [] : (input.approvalsPage ?? []))
   const atApprovalsPage = input.actions.filter((a) => there.has(a.id))
+  // The read-only card's data (lane WK2): the item as the loader built it, plain words applied as for every card. The manager's
+  // working-notes session is not sent — that read is the Command Center's own, for the seats its door admits; this seat decides on
+  // the Approvals page. These cards are NOT the rail's actions: the decision queue (DecisionQueueProvider) never holds them, so no
+  // Approve / Reject reaches them; the card draws the Approvals page's link in place of its controls.
+  const doorCard = (a: CommandCenterAction): CommandCenterAction => ({ ...plain(a), managedAgentSessionId: null })
   const approvalsPage = atApprovalsPage.length
     ? {
         yours: atApprovalsPage.length, overdue: atApprovalsPage.filter((a) => a.slaLevel === "breached").length, kinds: approvalsPageKinds(atApprovalsPage),
-        // Named, oldest first, as the loader measured them (lane WF): what the seat looks for on the Approvals page.
-        items: [...atApprovalsPage].sort((x, y) => y.ageHours - x.ageHours).map((a) => ({ id: a.id, noun: APPROVALS_PAGE_NOUN[a.queue] ?? "item", subject: approvalsPageSubject(a), ageHours: a.ageHours, proposed: !!a.proposedAt, overdue: a.slaLevel === "breached",
-          subjectLine: approvalsPageSubjectLine(a), check: a.compliance ? { status: a.compliance.status, findings: a.compliance.findings.length } : null, opening: approvalsPageOpening(a) })),
+        // Oldest first, as the loader measured them (lane WF): each a read-only card (lane WK2).
+        cards: [...atApprovalsPage].sort((x, y) => y.ageHours - x.ageHours).map(doorCard),
       }
     : null
-  const thereLine = approvalsPage ? ` ${approvalsPage.kinds.charAt(0).toUpperCase() + approvalsPage.kinds.slice(1)} ${approvalsPage.yours === 1 ? "is" : "are"} yours to decide on the Approvals page.` : ""
+  // TOMBSTONE — `thereLine` ("1 newsletter is yours to decide on the Approvals page.") was a sentence of the rail's line in both
+  // modes below. The review, team lead (pass 9k, lane WK2): "Approvals page" said five times — the hero's button, the line beside
+  // it, this subtitle, the card's link and "Where it is decided"; fix: "one button and one link; delete the helper line and the
+  // subtitle sentence". Survivor: each card's own "Waiting on you" status and its "Open the Approvals page" link
+  // (command-center-client.tsx DecisionCard `door`), under the rail's figure, which counts it as this seat's.
   if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat) && mine && mine.size > 0) {
     const handed = input.actions.filter((a) => a.queue === "client_message" && mine.has(a.id))
     if (handed.length > 0) {
@@ -372,7 +328,7 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
       return {
         authority: {
           mode: "decide", canDecide: true,
-          line: `You decide the client messages that are yours to decide — each card says why.${thereLine}${rest.length ? ` ${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`,
+          line: `You decide the client messages that are yours to decide — each card says why.${rest.length ? ` ${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`,
           totals: null, actAsHref: null, approvalsPage,
         },
         actions: handed.map((a) => withCard(plain(a))),
@@ -387,8 +343,10 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
       // own, never that only a broker decides (wave 159 round QZ, lane R1: the rail's heading is "Decisions for you").
       authority: {
         mode: "review", canDecide: false,
+        // With an Approvals-page card the line says only what waits on someone else (empty when nothing does — the rail then draws
+        // no line; the card says it is this seat's).
         line: approvalsPage
-          ? `${thereLine.trim()}${rest.length ? ` ${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`
+          ? (rest.length ? `${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : "")
           : REVIEW_LINE[seat] ?? "Nothing waiting is yours to decide right now — an item that is yours to decide appears here as a card.",
         totals: railTotals(rest), actAsHref: null, approvalsPage,
       },
@@ -562,6 +520,11 @@ export interface ExceptionsFirstPanelProps {
    *  setup checklist, "Everything that needs a person" and the areas not checked stay in view, and a folded card that holds
    *  something flagged (data-needs-person) or the link's target (:target) shows anyway. Absent: no fold (every other seat). */
   foldLower?: { also?: readonly string[] } | null
+  /** THE PAGE'S OWN BROKERAGE-WIDE AREAS THIS VIEW DOES NOT SHOW (wave 159 round QZ pass 9k, lane WK2 — the review, office broker
+   *  and team lead: "the page says the brokerage-wide areas are hidden from this view, then shows Manager trust counts 'across the
+   *  brokerage'"). Names of blocks the page withholds from a narrower view for the reason the kernel withholds its areas — each
+   *  covers the whole brokerage — named in the same "not shown in this view" note, never dropped in silence. Absent: none. */
+  pageWithheld?: readonly string[] | null
 }
 
 /** THE LOWER FOLD'S RULE, one class (lane WK). Below 1024px, while the page's fold disclosure ([data-lower-fold]) is closed, an
@@ -616,7 +579,7 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null, scopeNote = null, decisionsJump = null, agentsUnit = null, scopeFilter = null, trailing = null, approvalsPageYours = null, foldLower = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null, scopeNote = null, decisionsJump = null, agentsUnit = null, scopeFilter = null, trailing = null, approvalsPageYours = null, foldLower = null, pageWithheld = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
   // Needs YOU = what this viewer may act on; an item the rail hands to someone else waits on them (lane SC1). Both are counted
@@ -653,6 +616,15 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
   // unchecked the hero never says "All clear" (the round-QZ review, team lead: "ALL CLEAR — all 5 areas clear" above three
   // areas nobody checked for the team) — it says how many were checked and how many were not.
   const unchecked = [...unread, ...withheld]
+  // THE "NOT SHOWN IN THIS VIEW" NOTE'S NAMES (lane WK2): the ranked areas withheld from this view, then the page's own blocks it
+  // withholds for the same reason (pageWithheld — Manager trust). When nothing here could be checked the hero already names the
+  // ranked areas (scopeUnchecked), so the note then carries only the page's.
+  const noteUnread = scopeUnchecked ? [] : unread
+  const noteWithheld = scopeUnchecked ? [] : withheld
+  const hidden = [
+    ...noteWithheld.map((c) => ({ key: String(c.key), label: c.label })),
+    ...(pageWithheld ?? []).filter((n) => !!n && !!n.trim()).map((n) => ({ key: `page:${n}`, label: n })),
+  ]
   const forThisScope = withheld.length === 0 ? "" : shape === "team" ? " for your team" : shape === "office_broker" ? " for your office" : ""
   const checkedLine = nothingChecked
     ? "No exception area could be checked for this view yet, so nothing is counted as clear."
@@ -703,8 +675,13 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
     // The areas not checked are named once, in their own list below (lane WF) — not counted again here.
     ? "Money at risk is not shown: no item that needs a person carries a dollar figure."
     : null
+  // THE COUNT SAID ONCE (wave 159 round QZ pass 9k, lane WK2 — the review, office broker: one item restated as the hero, "Needs
+  // you 1", "Decisions for you 1", "Waiting on you: 1" and "Overdue: 1"; owner: "drop the 'Needs you' tile when the hero already
+  // states it"). When the hero is the only item and it is this seat's (repeatsHero — the same test that drops the one-row list
+  // below), "Needs you" would restate the hero's own count, so the strip is compacted to the tiles that add a fact. Two or more
+  // items, or an item waiting on someone else, keep it.
   const stats: Array<{ label: string; value: string; hint: string }> = [
-    { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : needsYou.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : waitingOnOthers > 0 ? `Not counted: ${waitingOnOthers.toLocaleString("en-US")} waiting on someone else's decision` : "Ranked by urgency" },
+    ...(repeatsHero ? [] : [{ label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : needsYou.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : waitingOnOthers > 0 ? `Not counted: ${waitingOnOthers.toLocaleString("en-US")} waiting on someone else's decision` : "Ranked by urgency" }]),
     ...(moneyStat ? [moneyStat] : []),
     { label: "Oldest waiting", value: waitingFor(oldest, now) ?? (exceptions.length ? "Unknown" : "Nothing waiting"), hint: oldest ? "Since it first needed a person" : "No waiting time recorded" },
     { label: "Handled automatically", value: handled === null ? "Unknown" : handled.toLocaleString("en-US"), hint: handled === null ? "The count is not available" : `Actions ${when}` },
@@ -869,19 +846,22 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                     {verdict && !verdict.mayDecide ? "See who decides" : verdict?.door ? verdict.door.label : plainOr(top.door.label, CATEGORY_WORDS[top.category].ask)}
                     <span aria-hidden="true">→</span>
                   </a>
-                  <span className="text-sm text-vip-porcelain/85">
-                    {verdict && !verdict.mayDecide
+                  {(() => {
+                    // ONE BUTTON, NO HELPER LINE (wave 159 round QZ pass 9k, lane WK2 — the review, team lead: "Approvals page" said
+                    // five times; fix: "one button and one link; delete the helper line"). With the Approvals page as the door, the
+                    // button says it ("Decide on the Approvals page") and the rail's card holds the one link; the line beside the
+                    // button ("Approve or decline on the Approvals page.", lane WK) is gone. It stays only to say which of the item's
+                    // drafts are this seat's when not all are — a fact the button does not carry. Who decides in the Command Center
+                    // is "Who may decide"'s to say.
+                    const note = verdict && !verdict.mayDecide
                       ? `Not yours to decide — ${verdict.decidedBy ? `it goes to ${verdict.decidedBy}` : "a person whose seat covers it decides"}. You can follow it here.`
                       : verdict?.door
-                        // SAID ONCE, WITH ONE ROUTE (wave 159 round QZ pass 9i, lane WK — the review, team lead: one action explained five
-                        // times, among them "In the Command Center a broker, the brokerage owner or an admin decides it"). The button is the
-                        // one route; this line is the reviewer's short form ("Approve or decline on the Approvals page"), plus which of the
-                        // item's drafts are this seat's when not all are. Who decides in the Command Center is "Who may decide"'s to say.
-                        ? `${CATEGORY_WORDS[top.category].ask} on the Approvals page${verdict.mine < verdict.of ? ` — ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`}; the rest go to someone else` : ""}.`
+                        ? (verdict.mine < verdict.of ? `${verdict.mine === 1 ? "The one that is yours" : `The ${verdict.mine} that are yours`} — the rest go to someone else.` : null)
                       : verdict && verdict.mine < verdict.of
                         ? `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`} — the rest go to someone else`
-                        : `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on ${pluralize(top.evidence.count, "record")}`}
-                  </span>
+                        : `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on ${pluralize(top.evidence.count, "record")}`
+                    return note ? <span className="text-sm text-vip-porcelain/85" data-hero-note="">{note}</span> : null
+                  })()}
                 </div>
               </div>
             </article>
@@ -1001,8 +981,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               column is wide enough one row of all of them — never a blank cell. THREE IN A ROW FROM @lg (wave 159 round QZ pass 9i,
               lane WK — the review, owner at 1280: "the three-stat strip breaks 2+1, leaving a half-empty row"): beside the floated
               rail the column is ~550px, under @2xl (672px), so three tiles waited for a width the column never reached; three fit
-              from @lg (512px). Four tiles keep @2xl. */}
-          <ul className={`grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border shadow-panel [&>*:last-child:nth-child(odd)]:col-span-2 ${stats.length === 4 ? "@2xl:grid-cols-4 @2xl:[&>*:last-child:nth-child(odd)]:col-span-1" : "@lg:grid-cols-3 @lg:[&>*:last-child:nth-child(odd)]:col-span-1"}`} aria-label="At a glance" data-glance-tiles={stats.length}>
+              from @lg (512px). Four tiles keep @2xl. Two tiles (the compacted strip, lane WK2) are one row of two at every width. */}
+          <ul className={`grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border shadow-panel [&>*:last-child:nth-child(odd)]:col-span-2 ${stats.length === 4 ? "@2xl:grid-cols-4 @2xl:[&>*:last-child:nth-child(odd)]:col-span-1" : stats.length === 3 ? "@lg:grid-cols-3 @lg:[&>*:last-child:nth-child(odd)]:col-span-1" : ""}`} aria-label="At a glance" data-glance-tiles={stats.length}>
             {stats.map((s) => {
               const figure = /^[$\d]/.test(s.value)
               return (
@@ -1107,21 +1087,23 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             </section>
           )}
 
-          {/* Areas that were not checked — never shown as clear. */}
-          {!scopeUnchecked && (unread.length > 0 || withheld.length > 0) && (() => {
+          {/* Areas that were not checked — never shown as clear. The page's own brokerage-wide blocks this view withholds
+              (pageWithheld, lane WK2 — Manager trust) are named in the same note, for the same reason; when nothing here could be
+              checked the hero already names the ranked areas, so the note then names only the page's. */}
+          {(noteUnread.length > 0 || hidden.length > 0) && (() => {
             // WHAT "YOUR AGENTS" COVERS (wave 159 round QZ pass 9b, lane WF — the review, office broker: "Agent capacity problems"
             // listed as not shown while "Your agents" showed this office's agents). Both are true and they are different reads:
             // capacity is each agent's workload against the tier ceiling, read for every agent in the brokerage at once
             // (lib/kernel/exceptions-first.ts capacityItems over the twin's capacity.perAgent — no office or team column, so a
             // narrower view withholds it); "Your agents" is the adoption pulse of this seat's own agents (page.tsx agentPulse →
             // loadAdoptionPulse over listScope.agentIds) — who may need a hand, not how loaded they are.
-            const capacity = agentsUnit && withheld.some((c) => c.key === "agent_capacity") ? (
+            const capacity = agentsUnit && noteWithheld.some((c) => c.key === "agent_capacity") ? (
               <>{EXCEPTION_CATEGORIES.agent_capacity.label} measures each agent&apos;s workload across the whole brokerage at once. &ldquo;Your agents&rdquo; lists who {agentsUnit === "team" ? "on your team" : "in your office"} may need a hand this week, not how much work each one carries.</>
             ) : null
             const unit = shape === "team" ? "one team" : "one office"
             return (
             <ul className="space-y-1 text-sm xl:flow-root" aria-label="Areas not checked">
-              {unread.map((c) => (
+              {noteUnread.map((c) => (
                 <li key={c.key} className="text-destructive"><span className="font-medium">{c.label}</span> could not be read right now, so it is not counted as clear.</li>
               ))}
               {/* Wave 159 round QZ (lane QU0 — the round-Z review's "unused blank areas"): eight identical sentences down the
@@ -1130,16 +1112,16 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                   FOLDED UNDER ITS ONE LINE (wave 159 round QZ pass 9f, lane WH — the review, office broker: "the '6 areas are not
                   shown' list plus the capacity explanation is a dense internal-scope paragraph"). The count and why stay in view as
                   the summary; the names and what "Your agents" covers are one press away — folded, never dropped. */}
-              {withheld.length > 1 ? (
-                <li className="text-muted-foreground" data-areas-withheld={withheld.length}>
+              {hidden.length > 1 ? (
+                <li className="text-muted-foreground" data-areas-withheld={hidden.length}>
                   <details className="group" data-areas-fold="">
                     <summary className={`inline-flex min-h-touch cursor-pointer list-none items-center gap-2 rounded-md [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
-                      <span>{withheld.length} areas are not shown in this view — each covers the whole brokerage, not {unit}</span>
+                      <span>{hidden.length} areas are not shown in this view — each covers the whole brokerage, not {unit}</span>
                       <span aria-hidden="true" className="shrink-0 text-xs transition-transform group-open:rotate-180">▾</span>
                     </summary>
                     <p className="mt-1">
-                      {withheld.map((c, i) => (
-                        <span key={c.key}><span className="font-medium text-foreground">{c.label}</span>{i < withheld.length - 1 ? ", " : "."}</span>
+                      {hidden.map((c, i) => (
+                        <span key={c.key} data-area-withheld={c.key.startsWith("page:") ? "page" : "ranked"}><span className="font-medium text-foreground">{c.label}</span>{i < hidden.length - 1 ? ", " : "."}</span>
                       ))}
                     </p>
                     {capacity ? <p className="mt-1" data-capacity-vs-agents={agentsUnit ?? undefined}>{capacity}</p> : null}
@@ -1147,8 +1129,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 </li>
               ) : (
                 <>
-                  {withheld.map((c) => (
-                    <li key={c.key} className="text-muted-foreground"><span className="font-medium text-foreground">{c.label}</span> is not shown in this view — it covers the whole brokerage, not {unit}.</li>
+                  {hidden.map((c) => (
+                    <li key={c.key} className="text-muted-foreground" data-area-withheld={c.key.startsWith("page:") ? "page" : "ranked"}><span className="font-medium text-foreground">{c.label}</span> is not shown in this view — it covers the whole brokerage, not {unit}.</li>
                   ))}
                   {capacity ? <li className="text-muted-foreground" data-capacity-vs-agents={agentsUnit ?? undefined}>{capacity}</li> : null}
                 </>

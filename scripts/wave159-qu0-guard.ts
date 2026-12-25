@@ -410,8 +410,14 @@ async function main() {
     check(`QZ01 NEGATIVE (SC1) a team lead whose rail decides none of the ${n} overdue approvals reads "Nothing needs you" and "${n} items wait on someone else's decision" — Needs you 0, never "${n} items need you"`,
       n === 2 && lead.length === 1 && /Nothing needs you\./.test(leadText) && /2 items wait on someone else's decision\./.test(leadText) && /Needs you\s+0\b/.test(leadText) && !/2 items need you/.test(leadText),
       JSON.stringify({ n, lead, head: leadText.slice(0, 260) }))
-    check("QZ01 POSITIVE CONTROL (SC1) the owner, whose rail decides them, still reads \"2 items need you\" and Needs you 2 — the finder sees the count it judges",
-      owner.length === 0 && /2 items need you\./.test(ownerText) && /Needs you\s+2\b/.test(ownerText) && !/wait on someone else/.test(ownerText), ownerText.slice(0, 260))
+    // PIN MOVED (wave 159 round QZ pass 9k, lane WK2 — test:wave159-wk K20; the review, office broker: one item restated as the hero
+    // and "Needs you 1"). With ONE ranked item that is the owner's, the strip no longer repeats the hero's count, so the finder's
+    // "Needs you N" is read where the tile still adds a fact — the owner's view with a second item (Needs you 3 = 2 + 1). The rule
+    // held: the owner, whose rail decides them, is told they need them ("2 items need you"), never "wait on someone else".
+    const second = { ...v.exceptions[0], rank: 2, key: "transaction_at_risk:stalled", category: "transaction_at_risk", title: "1 stalled deal", count: 1, evidence: { ...v.exceptions[0].evidence, count: 1, ids: ["t1"] } }
+    const owner2Text = visible(render(h(EF.ExceptionsFirstPanel, { view: { ...v, exceptions: [...v.exceptions, second] }, shape: "multi_office_owner", scopeLabel: "Brokerage — all locations", now: NOW, notYours: owner })))
+    check("QZ01 POSITIVE CONTROL (SC1) the owner, whose rail decides them, still reads \"2 items need you\" (the strip does not repeat the one item's count) and, with a second item, Needs you 3 — the finder sees the count it judges",
+      owner.length === 0 && /2 items need you\./.test(ownerText) && !/Needs you\s+\d/.test(ownerText) && /Needs you\s+3\b/.test(owner2Text) && !/wait on someone else/.test(ownerText), { one: ownerText.slice(0, 260), two: owner2Text.slice(0, 260) })
     // PIN MOVED (wave 159 round QZ pass 8, lane VE — test:wave159-ve VE6): the verdict also takes `approvalsPage` (what the Approvals
     // page's own checks admit this seat to decide there). The rule is unchanged and now also read on the hero: notYours is computed
     // with the SAME verdict call, over the same rail and the same answer, that the hero's verdict uses.

@@ -1,7 +1,7 @@
 "use client"
 
 import { createContext, useContext, useMemo, useRef, useState, useTransition, type Dispatch, type ReactNode, type SetStateAction } from "react"
-import type { DecisionRailAuthority, ApprovalsPageItem } from "./exceptions-first-panel"
+import type { DecisionRailAuthority } from "./exceptions-first-panel"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -1230,16 +1230,21 @@ function NewsletterPreview({ input, bodyId }: { input: Record<string, unknown>; 
   const excerpt = newsletterExcerpt(body.text)
   const long = excerpt.cut
   const [whole, setWhole] = useState(false)
+  // THE CARD'S SPACING AND BODY COLOUR (wave 159 round QZ pass 9k, lane WK2 — the review, team lead at 390: "the newsletter preview
+  // is tightly set small grey and green text with almost no separation between title, subject, body and compliance line"). The
+  // preview reads like the card's own message box (the client message's: a rounded-xl panel on the page background, space-y-2):
+  // the subject and the body in the body colour, the body at a reading line height, the send date at the caption size (never
+  // under it). Same words, same parts, same order.
   return (
-    <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1" data-newsletter-body={body.text ? (body.whole ? "whole" : "cut") : "missing"}>
-      <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+    <div className="mt-3 space-y-2 rounded-xl border border-border bg-background p-3.5 sm:p-4" data-newsletter-body={body.text ? (body.whole ? "whole" : "cut") : "missing"}>
+      <div className="flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>Review before emailing subscribers</span>
         {ai && <Badge className="bg-emerald-100 text-emerald-800">AI-drafted</Badge>}
       </div>
-      {subject && <div className="text-sm font-medium">Subject: {subject}</div>}
+      {subject && <div className="text-sm font-medium text-foreground" data-newsletter-subject="">Subject: {subject}</div>}
       {body.text ? (
         <>
-          <p id={bodyId} className="whitespace-pre-wrap text-sm text-foreground" data-newsletter-excerpt={long && !whole ? "" : undefined}>{long && !whole ? excerpt.text : body.text}</p>
+          <p id={bodyId} className="whitespace-pre-wrap text-sm leading-relaxed text-foreground" data-newsletter-excerpt={long && !whole ? "" : undefined}>{long && !whole ? excerpt.text : body.text}</p>
           {long ? (
             // A READABLE TARGET (wave 159 round QZ pass 9i, lane WK — the review: a thin 12px link): 44px tall and body-sized words.
             <button type="button" onClick={() => setWhole((v) => !v)} aria-expanded={whole} aria-controls={bodyId} className={`inline-flex min-h-touch items-center rounded-md text-sm font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>
@@ -1251,7 +1256,7 @@ function NewsletterPreview({ input, bodyId }: { input: Record<string, unknown>; 
       ) : (
         <p className="text-sm text-muted-foreground">No body is stored for this issue — only its subject.</p>
       )}
-      {sendDate && <div className="text-[11px] text-muted-foreground">Scheduled to send: {new Date(sendDate).toLocaleString()}</div>}
+      {sendDate && <div className="text-xs text-muted-foreground">Scheduled to send: {new Date(sendDate).toLocaleString()}</div>}
     </div>
   )
 }
@@ -1472,57 +1477,47 @@ const APPROVALS_PAGE_QUEUES: ReadonlySet<string> = new Set(["newsletter", "blog"
 /** YOURS, ON THE APPROVALS PAGE (wave 159 round QZ pass 8, lane VE — the review, team lead: "Decisions for you" said a broker,
  *  owner or admin decides and the row said "Follow only", while the next paragraph said the lead may decide the newsletter on the
  *  Approvals page). The Approvals page's own gate admits this seat (decisionRailFor `approvalsPage`); the Command Center door does
- *  not, so no card is sent here — the block says so, counts it as this seat's, and links the door it is decided at. */
-/*  ONE LINE, ONE BUTTON ON THE PAGE (wave 159 round QZ pass 9, lane WC — the review, team lead: two identical "Decide on the
- *  Approvals page" buttons, the hero's and this block's, and the same explanation three times). The hero keeps the button
- *  (exceptions-first-panel.tsx, data-verdict="decide-elsewhere"; its "a broker, the brokerage owner or an admin decides it"
- *  sentence left in pass 9i, lane WK — "Who may decide" says who decides);
- *  the rail's own line above already names what is yours ("1 newsletter is yours to decide on the Approvals page."). This block is
- *  now one plain link to the door; the count is the rail's figure and its "Waiting on you: N · N overdue" chip, the kinds are the
- *  line above — the capability (the count, the lateness, the door) is kept, each said once. */
-/*  WHICH ONE (wave 159 round QZ pass 9b, lane WF — the review, team lead: the one decision on the page could not be identified).
- *  Each item is named from what the loader holds (exceptions-first-panel.tsx ApprovalsPageItem): its kind, the name a person gave
- *  it, how long ago it was proposed — in the decision card's own words (hoursWords, the "Proposed N ago" rule) — and whether it is
- *  overdue. A row with no recorded name says so. The one link is still the Approvals page: that page gives no item an address of
- *  its own, so the name is how it is found there. */
-/** PURE — the compliance pre-flight's verdict on an Approvals-page row, short (the card's words: complianceCheckWords). */
-function approvalsPageCheckWords(c: ApprovalsPageItem["check"]): string {
-  if (!c) return "Compliance check: not run on this item"
-  if (c.status === "blocked") return `Compliance check: blocked — ${pluralize(c.findings, "finding")} to fix before it can go out`
-  if (c.status === "advisory") return `Compliance check: advisory — ${pluralize(c.findings, "finding")} to read before you decide`
-  return "Compliance check: cleared — the Fair Housing wording check found nothing to change"
-}
-function approvalsPageCheckTone(c: ApprovalsPageItem["check"]): string {
-  return !c ? "text-warning" : c.status === "blocked" ? "font-medium text-destructive" : c.status === "advisory" ? "text-warning" : "text-success"
-}
-/** How much of a newsletter's opening the rail's row shows (characters; four lines at most) — shorter than a card's excerpt. */
-const ROW_OPENING_BUDGET = 240
-function ApprovalsPageYours({ elsewhere }: { elsewhere: { yours: number; overdue: number; kinds: string; items?: ReadonlyArray<ApprovalsPageItem> } }) {
-  const items = elsewhere.items ?? []
+ *  not — the block counts it as this seat's and links the door it is decided at. */
+/*  ONE BUTTON ON THE PAGE (wave 159 round QZ pass 9, lane WC — the review, team lead: two identical "Decide on the Approvals page"
+ *  buttons, the hero's and this block's). The hero keeps the button (exceptions-first-panel.tsx, data-verdict="decide-elsewhere");
+ *  this block's door is a link.
+ *  THE SAME DECISION CARD, READ-ONLY (wave 159 round QZ pass 9k, lane WK2 — the review, team lead: "the decision item is a flat grey
+ *  text block. Unlike the other roles' cards, it has no deadline or days overdue, no owner or drafter, no Confidence row and no
+ *  'Read the whole newsletter'"; and its preview was "tightly set small grey and green text"). Each item is now drawn by
+ *  DecisionCard — the card every deciding seat gets, its title, rows, compliance line and preview — with `door` (the Approvals page)
+ *  in place of its controls: no Approve, Edit or Reject, no form, nothing that calls the decision door. The cards are not the
+ *  rail's actions (the decision queue never holds them), and the Approvals page still re-checks every decision there.
+ *  TOMBSTONE — the grey row (each item's kind and name, age, "Subject line:", a short compliance verdict and the newsletter's opening
+ *  cut to 240 characters — `approvalsPageCheckWords`, `approvalsPageCheckTone`, `ROW_OPENING_BUDGET`) was this block's body.
+ *  Survivor: DecisionCard with `door`, below — the card's title (a newsletter by its campaign name, titleOf), the preview's
+ *  "Subject:", the card's own ComplianceCheckLine and NewsletterPreview's excerpt with "Read the whole newsletter". */
+const APPROVALS_PAGE_LINK = { href: "/approvals", label: "Open the Approvals page" } as const
+/** A read-only card is never resolved here: nothing on it decides. */
+const NO_DECISION = () => {}
+function ApprovalsPageYours({ elsewhere }: { elsewhere: NonNullable<DecisionRailAuthority["approvalsPage"]> }) {
+  const cards = elsewhere.cards ?? []
+  const [showAll, setShowAll] = useState(false)
+  const shown = showAll ? cards : cards.slice(0, RAIL_FIRST)
   return (
-    <div className="border-b border-border px-5 py-3 text-sm" data-approvals-page-yours={elsewhere.yours}>
-      {items.length > 0 ? (
-        <ul aria-label="Yours on the Approvals page" className="space-y-1.5">
-          {items.slice(0, RAIL_FIRST).map((it) => (
-            <li key={it.id} className="leading-snug" data-approvals-page-item={it.overdue ? "overdue" : "on-time"}>
-              <span className="font-medium text-foreground">{it.subject ? <>{capFirst(it.noun)} &ldquo;{it.subject}&rdquo;</> : `A ${it.noun} with no name recorded`}</span>
-              <span className="text-muted-foreground"> · {it.proposed ? `proposed ${hoursWords(it.ageHours)} ago` : "proposal time not recorded"}{it.overdue ? " · overdue" : ""}</span>
-              {/* What the row already holds (lane WH — the review, team lead: title and age only): the subject line subscribers
-                  see, and the compliance pre-flight's verdict — the decision card's own verdict, said short. No verdict is "not
-                  run", never "cleared". The whole body stays on the Approvals page (lane WK: only its opening is here). */}
-              {it.subjectLine ? <span className="block text-muted-foreground" data-approvals-page-subject-line="">Subject line: {it.subjectLine}</span> : null}
-              {/* THE OPENING (wave 159 round QZ pass 9i, lane WK — the review, team lead: "no newsletter preview in the row"): the
-                  first lines of the issue as stored, as the card's excerpt rule cuts them (whole paragraphs, sentences or words —
-                  newsletterExcerpt), from the bounded opening the server sends for an item this seat decides on the Approvals page.
-                  The rest is read there; the one link below goes to it. */}
-              {it.opening ? <span className="mt-1 block whitespace-pre-wrap border-l-2 border-vip-champagne pl-2.5 text-foreground" data-approvals-page-opening="">{newsletterExcerpt(it.opening, ROW_OPENING_BUDGET, 4).text}</span> : null}
-              {it.check !== undefined ? <span className={`block ${approvalsPageCheckTone(it.check)}`} data-approvals-page-check={it.check ? it.check.status : "not-run"}>{approvalsPageCheckWords(it.check)}</span> : null}
+    <div className="space-y-3 border-b border-border px-3 py-4 sm:px-4" data-approvals-page-yours={elsewhere.yours}>
+      {cards.length > 0 ? (
+        <ol aria-label="Yours on the Approvals page" className="space-y-3">
+          {shown.map((a) => (
+            <li key={a.id} data-manager={a.managerKey}>
+              <DecisionCard action={a} canDecide={false} door={APPROVALS_PAGE_LINK} onResolved={NO_DECISION} />
             </li>
           ))}
-          {items.length > RAIL_FIRST ? <li className="text-muted-foreground">and {pluralize(items.length - RAIL_FIRST, "more item")} there</li> : null}
-        </ul>
+        </ol>
+      ) : (
+        // An older payload without the cards: the door alone, still counted above.
+        <a href={APPROVALS_PAGE_LINK.href} className={`inline-flex min-h-touch items-center gap-1 px-2 text-sm font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>{APPROVALS_PAGE_LINK.label}<span aria-hidden="true">→</span></a>
+      )}
+      {cards.length > RAIL_FIRST ? (
+        <button type="button" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}
+          className={`flex min-h-touch w-full items-center justify-center rounded-full border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors duration-200 ease-premium hover:border-vip-champagne ${RAIL_FOCUS}`}>
+          {showAll ? `Show the first ${RAIL_FIRST} only` : `Show all ${cards.length} (${cards.length - RAIL_FIRST} more)`}
+        </button>
       ) : null}
-      <a href="/approvals" className={`inline-flex min-h-touch items-center gap-1 font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>Open the Approvals page<span aria-hidden="true">→</span></a>
     </div>
   )
 }
@@ -1756,6 +1751,9 @@ function titleOf(a: CommandCenterAction): string {
     case "social": return "Publish a social post"
     case "blog": return textOf(a.actionInput.title) ?? "Publish a blog post"
     case "podcast": return textOf(a.actionInput.title) ?? "Distribute a podcast episode"
+    // BY ITS NAME, LIKE A BLOG POST OR AN EPISODE (lane WK2): the campaign's name is how the issue is found on the Approvals page
+    // (app/approvals lists "campaign — subject"); the eyebrow already says "Newsletter". No name recorded: the action's words.
+    case "newsletter": return textOf(a.actionInput.campaign_name) ?? labelOf({}, a.actionType)
     default: return labelOf({}, a.actionType)
   }
 }
@@ -1823,22 +1821,28 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
           </h2>
           <p aria-hidden="true" className="font-display text-figure tabular-nums text-vip-ink">{platform ? waiting : yours}</p>
         </div>
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{authority.line}</p>
+        {/* An empty line draws nothing (lane WK2: with an Approvals-page card and nothing waiting on anyone else, the card says it). */}
+        {authority.line ? <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{authority.line}</p> : null}
         {/* A deciding seat holding a piece the Approvals page also lists is told it is not the only door, and that no order is set. */}
         {canDecide && actions.some((a) => APPROVALS_PAGE_QUEUES.has(a.queue)) ? <ApprovalOrderLine className="mt-1 text-sm leading-relaxed text-muted-foreground" /> : null}
         {/* NO ZERO CHIPS (wave 159 round QZ pass 9f, lane WH — the review, owner on the empty tenant: "Waiting on you: 0 / Overdue:
             0" under "Decisions for you 0"). With nothing waiting on anyone in this seat's view the chips are not drawn — the
             figure beside the heading and the empty state below say it once. Any count above zero draws them as before. */}
-        {!platform && (yours > 0 || (review ? waiting > 0 : overdue > 0)) ? (
+        {/* ONE CHIP FOR A DECIDING SEAT (wave 159 round QZ pass 9k, lane WK2 — the review, office broker: one item restated as
+            "Decisions for you 1", "Waiting on you: 1" and "Overdue: 1"; owner: "merge the two chips into one ('2 overdue')"). A
+            deciding seat's figure beside the heading IS what waits on it, so "Waiting on you: N" is not drawn again under it; how
+            many are late is ONE red chip ("2 overdue"), drawn only over several cards — a single card's own status and deadline
+            already say it is overdue. A review seat's chips are unchanged. */}
+        {!platform && (review ? yours > 0 || waiting > 0 : overdue > 0 && yours > 1) ? (
           <ul aria-label="Decision status" className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
-            <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">Waiting on you: {yours}{review && elsewhere && elsewhere.overdue > 0 ? ` · ${elsewhere.overdue} overdue` : ""}</li>
+            {review ? <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">Waiting on you: {yours}{elsewhere && elsewhere.overdue > 0 ? ` · ${elsewhere.overdue} overdue` : ""}</li> : null}
             {/* A REVIEW seat's lateness belongs to the items waiting on someone else (wave 159 round QZ pass 7, lane UH — the review,
                 team lead: a red "Overdue: 1" chip under "Decisions for you 0" read as this seat's late work). It rides on that
-                chip, neutral: "Waiting on someone else: 1 · 1 overdue". A deciding seat keeps its own red "Overdue" chip. */}
+                chip, neutral: "Waiting on someone else: 1 · 1 overdue". A deciding seat keeps its own red overdue chip. */}
             {review ? (
               elsewhere && waiting === 0 ? null : <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink" data-waiting-overdue={overdue}>Waiting on someone else: {waiting}{overdue > 0 ? ` · ${overdue} overdue` : ""}</li>
             ) : (
-              <li className={overdue > 0 ? "rounded-full bg-destructive px-3 py-1 text-destructive-foreground" : "rounded-full bg-vip-sand px-3 py-1 text-vip-ink"}>Overdue: {overdue}</li>
+              <li className="rounded-full bg-destructive px-3 py-1 text-destructive-foreground" data-overdue-chip={overdue}>{overdue} overdue</li>
             )}
             {/* "Handled automatically" is the hero's number (ExceptionsFirstPanel) — printed once at the top of the page, not
                 again here (the reviewer counted it three times on one screen; a missing count read "count unavailable" here). */}
@@ -1973,8 +1977,12 @@ function ComplianceCheckLine({ compliance, channel }: { compliance: NonNullable<
   )
 }
 
-/** One decision — the approval-queue row (formerly ActionRow), rebuilt as a decision card. Same door, same previews. */
-function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenterAction; canDecide: boolean; onResolved: (a: CommandCenterAction, verdict: DecisionVerdict, note?: string | null) => void }) {
+/** One decision — the approval-queue row (formerly ActionRow), rebuilt as a decision card. Same door, same previews.
+ *  `door` (lane WK2): the item is THIS seat's to decide, on another page (the Approvals page) — the card is read-only here: it says
+ *  "Waiting on you" and "you decide", and in place of Approve / Edit / Reject it draws that page's link. `canDecide` stays false
+ *  for it, so nothing on the card can call the decision door. */
+function DecisionCard({ action, canDecide, onResolved, door = null }: { action: CommandCenterAction; canDecide: boolean; onResolved: (a: CommandCenterAction, verdict: DecisionVerdict, note?: string | null) => void; door?: { href: string; label: string } | null }) {
+  const yours = canDecide || !!door
   const [pending, startTransition] = useTransition()
   const [running, setRunning] = useState<"approve" | "reject" | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -2046,7 +2054,7 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
   const status = isExpiredHold ? { text: "Not sent", cls: "bg-vip-caution text-white", edge: "bg-vip-caution" }
     : action.slaLevel === "breached" ? { text: "Overdue", cls: "bg-destructive text-destructive-foreground", edge: "bg-destructive" }
     : action.slaLevel === "due" ? { text: "Due soon", cls: "bg-vip-caution text-white", edge: "bg-vip-caution" }
-    : { text: canDecide ? "Waiting on you" : "Waiting on someone else", cls: "bg-vip-sand text-vip-ink", edge: "bg-vip-blue" }
+    : { text: yours ? "Waiting on you" : "Waiting on someone else", cls: "bg-vip-sand text-vip-ink", edge: "bg-vip-blue" }
 
   return (
     <article aria-labelledby={`${cardId}-title`} aria-busy={pending} className="relative overflow-hidden rounded-2xl border border-border bg-card p-4 pl-5 shadow-sm transition-shadow duration-200 ease-premium hover:shadow-panel sm:p-5 sm:pl-6">
@@ -2075,7 +2083,7 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
         <div><dt className="text-xs text-muted-foreground">Deadline</dt><dd className={deadline.late ? "font-medium text-destructive" : "text-foreground"}>{deadline.text}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Proposed</dt><dd className="text-foreground">{freshnessOf(action)}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Confidence</dt><dd className="text-foreground">{confidence}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.authority ? `${action.authority.ownerName}'s work; ${action.managerLabel} drafted it` : `${action.managerLabel} drafted it; ${canDecide ? "you decide" : "a broker decides"}`}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.authority ? `${action.authority.ownerName}'s work; ${action.managerLabel} drafted it` : `${action.managerLabel} drafted it; ${yours ? "you decide" : "a broker decides"}`}</dd></div>
       </dl>
       {action.authority ? (
         <div className="mt-3 rounded-xl border border-border px-3.5 py-3 text-sm">
@@ -2094,6 +2102,11 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
             </ul>
           ) : null}
         </div>
+      ) : APPROVALS_PAGE_QUEUES.has(action.queue) ? (
+        // NOT RUN, NEVER CLEARED (lane WK2 — merged from the Approvals-page row it replaced, which said so; lane WH): a newsletter,
+        // blog post, podcast episode or ad carries the compliance pre-flight's verdict (loadCommandCenter → compliancePreflight);
+        // none recorded is said as not run (fail closed), on every card of these kinds.
+        <p className="mt-3 text-sm font-medium text-warning" data-compliance-consent="not-run">Compliance check: not run on this item</p>
       ) : null}
 
       {action.managedAgentSessionId ? (
@@ -2179,6 +2192,9 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
               </Button>
             </div>
           </>
+        ) : door ? (
+          // THE ONE LINK, IN PLACE OF THE CONTROLS (lane WK2): this seat decides the item on that page — no button, no form here.
+          <a href={door.href} className={`inline-flex min-h-touch items-center gap-1 text-sm font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`} data-decision-door="">{door.label}<span aria-hidden="true">→</span></a>
         ) : (
           <p className="text-xs text-muted-foreground">Review only. Your seat can read this item; in the Command Center a broker, the brokerage owner or an admin approves or rejects it.</p>
         )}
