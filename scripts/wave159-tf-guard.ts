@@ -258,9 +258,11 @@ async function main() {
       /data-presence-rows="agent"/.test(boardHtml) && /data-presence-rows="team"/.test(boardHtml) && /data-presence-rows="location"/.test(boardHtml)
         && count(boardHtml, /<article\b/) === new Set((board?.lines ?? []).filter((l: any) => l.owner === "tenant").map((l: any) => l.ownerId)).size,
       { articles: count(boardHtml, /<article\b/), rows: count(boardHtml, /data-presence-row="/) })
+    // PIN MOVED (wave 159 round QZ, lane WI) — same rule: one lead line per row, the first gap that is not the domain. An agent's
+    // gaps all have a fallback, so the line leads "Optional:" instead of "Next step:".
     const rows = ["Ava Agent", "Ben Agent", "Cal Agent"].map((who) => {
       const row = closedView(rowOf(boardHtml, who)), e = expected(who)
-      return { who, steps: count(visible(row), /Next step:/), leads: e ? visible(row).includes(`Next step: ${e.nextStep ?? e.status}`) : /Everything required is set up/.test(visible(row)), channel: e?.channel ?? null }
+      return { who, steps: count(visible(row), /(?:Next step|Optional):/), leads: e ? visible(row).includes(`Optional: ${e.nextStep ?? e.status}`) : /Everything required is set up/.test(visible(row)), channel: e?.channel ?? null }
     })
     check("T8 NEGATIVE — before anything is opened, each agent's row shows exactly ONE next step, the required one (never the optional domain); the rest sits under that row's Details",
       rows.every((r) => r.steps <= 1 && r.leads && r.channel !== "domain") && rows.some((r) => r.steps === 1), rows)

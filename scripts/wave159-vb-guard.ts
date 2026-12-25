@@ -262,15 +262,17 @@ async function main() {
     />Request a number</.test(closedView(leadHtml)) && !/\?for=/.test(leadHtml), { request: count(closedView(leadHtml), />Request a number</) })
   const agentsList = sliceAt(closed, "data-presence-rows", "agent")
   const shared = /data-presence-shared-step="agent"[^>]*>([\s\S]*?)<\/p>/.exec(closed)?.[1] ?? ""
+  // PIN MOVED (wave 159 round QZ, lane WI) — same rule (T10, T11): a shared step said once, each row's own step once. An office's,
+  // team's or agent's step is optional (the sender ladder falls back), so it is led "Optional …" instead of "Next step …".
   check("T10 NEGATIVE (red before: every row repeated one sentence) — when every agent row leads with the same step by the same person, it is said ONCE above the list and the rows keep only their buttons",
-    /^Next step for each of these agents: Add a number on Phone & ISA Voice/.test(visible(shared)) && /Dana Owner \(brokerage owner\) or an admin/.test(visible(shared))
-      && count(visible(agentsList), /Next step:/) === 0 && count(agentsList, />Add a number<\/a>/) === 4,
-    { shared: visible(shared), rowSteps: count(visible(agentsList), /Next step:/), buttons: count(agentsList, />Add a number<\/a>/) })
+    /^Optional for each of these agents: Add a number on Phone & ISA Voice/.test(visible(shared)) && /Dana Owner \(brokerage owner\) or an admin/.test(visible(shared))
+      && count(visible(agentsList), /(?:Next step|Optional):/) === 0 && count(agentsList, />Add a number<\/a>/) === 4,
+    { shared: visible(shared), rowSteps: count(visible(agentsList), /(?:Next step|Optional):/), buttons: count(agentsList, />Add a number<\/a>/) })
   check("T10 NO-LOSS CONTROL (holds on both trees) — and nothing is lost: each agent row still holds its telephone line's full next step under its Details",
     ["Ava Agent", "Ben Agent", "Cal Agent", "Lena Lead"].every((who) => visible(sliceAt(ownHtml, "data-presence-row", who)).includes(line(own, "agent", (own?.lines ?? []).find((l: any) => l.ownerName === who)?.ownerId ?? "")?.nextStep ?? "∅")))
   const leadAgents = closedView(sliceAt(leadHtml, "data-presence-rows", "agent"))
   check("T11 POSITIVE CONTROL (holds on both trees) — rows whose steps differ (the team lead's own line and a teammate's) each keep their own ONE next step, and no shared line is drawn",
-    count(visible(leadAgents), /Next step:/) === 2 && !/data-presence-shared-step="agent"/.test(leadHtml), { steps: count(visible(leadAgents), /Next step:/) })
+    count(visible(leadAgents), /(?:Next step|Optional):/) === 2 && !/data-presence-shared-step="agent"/.test(leadHtml), { steps: count(visible(leadAgents), /(?:Next step|Optional):/) })
   check("T12 NEGATIVE (red before: \"Save cap\" sat beside the label's text, ~80px from the field) — the cap field and its button share ONE row, the label above them and tied to the field",
     /<label[^>]*for="telephone-spend-cap"[^>]*>Monthly telephone spending cap \(\$\)<\/label>\s*<div class="[^"]*\bflex\b[^"]*\bgap-2\b[^"]*"[^>]*>\s*<input[^>]*id="telephone-spend-cap"[^>]*\/?>\s*<button[^>]*type="submit"[^>]*>Save cap<\/button>\s*<\/div>/.test(ownHtml),
     /Monthly telephone spending cap[\s\S]{0,600}/.exec(ownHtml)?.[0])

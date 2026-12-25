@@ -1242,7 +1242,7 @@ export interface PhoneTestReadiness {
 }
 
 /** The number item of the test's outstanding list (step 1 of Phone & ISA Voice). */
-export const PHONE_TEST_NEEDS_NUMBER = "A phone number — pick a local number or move your existing one here (step 1)."
+export const PHONE_TEST_NEEDS_NUMBER = "A phone number — pick a local number or move your number here (step 1)."
 
 /** PURE, FAIL-CLOSED: the test feature runs only when EVERY lane the tenant's
  *  active numbers need is carrier-registered. No numbers → not ready. With no number, the outstanding list names the number AND
@@ -1258,7 +1258,7 @@ export function assessPhoneTestReadiness(state: A2pState, numbers: ReadonlyArray
       : !tollfreeOk
         ? ["Only if the number is toll-free: its own texting verification, approved by the carriers (local numbers are approved already)."]
         : []
-    return { ready: false, lanes: [], reason: "No active phone number yet — buy or port a number first.", outstanding: [PHONE_TEST_NEEDS_NUMBER, ...registration] }
+    return { ready: false, lanes: [], reason: "No active phone number yet — buy a number or move yours here first.", outstanding: [PHONE_TEST_NEEDS_NUMBER, ...registration] }
   }
   const needTollfree = numbers.some((n) => isTollFreeNumber(n.phone_number))
   const needLocal = numbers.some((n) => !isTollFreeNumber(n.phone_number))

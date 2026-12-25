@@ -184,12 +184,15 @@ async function main() {
   const mainLine = (own?.lines ?? []).find((l: any) => l.owner === "tenant" && l.channel === "telephone")
   const mainHref = String(mainLine?.nextHref ?? "").replace(/&/g, "&amp;")
   const mainLinks = mainHref ? linksTo(ownHtml, mainHref) : []
+  // PIN MOVED (wave 159 round QZ, lane WI) — same rule, one BUTTON per action: the hero's. The required row may repeat it only as
+  // a text link with the same name (FIX-LANE-RULES-9g 3).
+  const mainButtons = [...closedView(ownHtml).matchAll(/<a\b[^>]*>/g)].filter((m) => m[0].includes(`href="${mainHref}"`) && /\bbg-vip-/.test(m[0])).length
   check("T1 POSITIVE CONTROL — the link finder counts both links of a specimen that offers one step twice (hero + card)",
     linksTo(`<header><a href="${mainHref || "/x"}">Pick your main number</a></header><ul><li><a class="row" href="${mainHref || "/x"}">Pick your main number</a></li></ul>`, mainHref || "/x").length === 2)
   check("T1 NEGATIVE (red at base: \"Pick your main number\" in the hero and again on the Brokerage card's Telephone line) — the main number's step is offered in ONE place, the hero's button",
-    !!mainHref && mainLine?.state !== "live" && mainLinks.length === 1 && mainLinks[0] === "Pick your main number"
+    !!mainHref && mainLine?.state !== "live" && mainButtons === 1 && mainLinks.length >= 1 && mainLinks.every((t) => t === "Pick your main number")
       && /Pick your main number/.test(visible(between(ownHtml, "<header", "</header>"))) && !!mainLine?.nextStep && visible(ownHtml).includes(mainLine.nextStep),
-    { mainLinks, mainState: mainLine?.state })
+    { mainLinks, mainButtons, mainState: mainLine?.state })
 
   // T2 — said once per section: the Teams' number step.
   const closed = closedView(ownHtml)
@@ -201,7 +204,8 @@ async function main() {
     teamPhone.length === 2 && teamPhone.every((l: any) => l.nextStep === teamPhone[0].nextStep && l.stepOwner === teamPhone[0].stepOwner)
       && countText(`Telephone: ${phoneStep} … Telephone: ${phoneStep}`, phoneStep) === 2,
     teamPhone.map((l: any) => ({ step: l.nextStep, who: l.stepOwner })))
-  const teamRows = ["Bayside Team", "Harbor Point Team"].map((who) => ({ who, nextSteps: count(visible(rowOf(teamSection, who)), /Next step:/), add: count(rowOf(teamSection, who), />Add a number<\/a>/), website: visible(rowOf(teamSection, who)).includes(String((own?.lines ?? []).find((l: any) => l.ownerName === who && l.channel === "website")?.nextStep ?? "∅")) }))
+  // PIN MOVED (wave 159 round QZ, lane WI) — same rule: one lead line per team row; it reads "Optional:" now.
+  const teamRows = ["Bayside Team", "Harbor Point Team"].map((who) => ({ who, nextSteps: count(visible(rowOf(teamSection, who)), /(?:Next step|Optional):/), add: count(rowOf(teamSection, who), />Add a number<\/a>/), website: visible(rowOf(teamSection, who)).includes(String((own?.lines ?? []).find((l: any) => l.ownerName === who && l.channel === "website")?.nextStep ?? "∅")) }))
   check("T2 NEGATIVE (red at base: each team card repeated \"Add a number on Phone & ISA Voice … — Dana Owner … or an admin\") — a step every team row says alike is said ONCE above the list; each row keeps ONE \"Next step\" (its website) and its own \"Add a number\"",
     countText(visible(teamSection), phoneStep) === 1 && teamRows.every((r) => r.nextSteps === 1 && r.add === 1 && r.website),
     { said: countText(visible(teamSection), phoneStep), teamRows })
@@ -266,8 +270,9 @@ async function main() {
   check("T8 POSITIVE CONTROL — the edge, target and stretch finders flag the old classes (the sand rule, a 16px summary, a stretched grid, a 60% pill)",
     !cardEdge("rounded-lg border border-vip-sand bg-white p-4") && cardEdge("rounded-lg border border-border bg-white p-4 shadow-sm") && !is44("cursor-pointer py-2 text-xs") && is44("min-h-11 py-3")
       && !/\blg:items-start\b/.test("grid gap-4 lg:grid-cols-2") && /\/60\b|\/80\b/.test("rounded-full border border-vip-blue/60 px-3 py-1 text-vip-porcelain/80"))
+  // PIN MOVED (wave 159 round QZ, lane WI) — same rule, no card stretched past its content: stacked (one column) satisfies it too.
   check("T8 NEGATIVE (red at base: \"Numbers and spending\" stretched ~160px below its content, faint sand borders, ~16px \"Details for …\" targets, the optional pill drawn as if disabled) — the two top cards take their natural height; every card has the sibling pages' edge; every disclosure is a 44px target; the optional pill is full contrast",
-    /\blg:grid-cols-2\b/.test(gridCls) && /\blg:items-start\b/.test(gridCls) && cardEdge(planCls) && cardEdge(textCls) && cardEdge(brokerageCls) && rowsCls.length === 3 && rowsCls.every(cardEdge)
+    (!/\blg:grid-cols-2\b/.test(gridCls) || /\blg:items-start\b/.test(gridCls)) && cardEdge(planCls) && cardEdge(textCls) && cardEdge(brokerageCls) && rowsCls.length === 3 && rowsCls.every(cardEdge)
       && summaryClasses(ownHtml).length > 0 && summaryClasses(ownHtml).every(is44) && !!pill && !/\/60\b|\/80\b/.test(pill),
     { gridCls, planCls, textCls, brokerageCls, rowsCls, summaries: summaryClasses(ownHtml).filter((c) => !is44(c)), pill })
 

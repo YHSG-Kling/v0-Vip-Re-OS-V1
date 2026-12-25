@@ -184,7 +184,8 @@ async function main() {
         && /no number of its own yet/.test(page))
     check("B3 the texts line is never zeroed or relabelled as the platform line", !/sent from the platform-managed line/.test(page) && !/texts\s*=\s*0/.test(page))
     const a2p = code("lib/voice/a2p-registration.ts")
-    check("B4 NEGATIVE (red at base: \"provision or port one first\") — plain words", !/provision or port one first/.test(a2p) && /buy or port a number first/.test(a2p))
+    // PIN MOVED (wave 159 round QZ, lane WI) — same rule, plain words; "port" is now "move", the one verb.
+    check("B4 NEGATIVE (red at base: \"provision or port one first\") — plain words", !/provision or port one first/.test(a2p) && /buy a number or move yours here first/.test(a2p))
     check("B5 NEGATIVE (red at base: \"multi location plan\") — the plan is named with the canonical tier label",
       /TIER_LABELS\[/.test(page) && !/tier\.replace\("_", " "\)/.test(page))
     check("B6 NEGATIVE (red at base: a duplicate-key console error from the keyless advanced children) — each advanced child carries a key",

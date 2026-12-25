@@ -132,7 +132,7 @@ export function AgentPortInCard({ agents }: { agents: PortInAgentOption[] }) {
               onChange={(e) => setSource(e.target.value as "manually_added" | "ported_in")}
             >
               <option value="manually_added">Already in our Twilio account</option>
-              <option value="ported_in">Ported in from another carrier</option>
+              <option value="ported_in">Moved in from another carrier</option>
             </select>
           </div>
         </div>

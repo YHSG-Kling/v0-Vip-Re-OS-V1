@@ -71,7 +71,7 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
       if (!r.ok) { setError(r.error); return }
       setError(null)
       const blocked = r.verdicts.filter((v) => !v.portable)
-      setMissing(blocked.map((v) => `${v.phoneNumber} cannot be ported${v.notPortableReason ? `: ${v.notPortableReason}` : ""}`))
+      setMissing(blocked.map((v) => `${v.phoneNumber} cannot be moved${v.notPortableReason ? `: ${v.notPortableReason}` : ""}`))
       setPinNumbers(r.verdicts.filter((v) => v.pinAndAccountNumberRequired).map((v) => v.phoneNumber))
     })
   }
@@ -93,8 +93,8 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
       {/* TOMBSTONE (wave 159 round QZ, lane WA): the card's own title ("Your business number — pick one or bring yours") and its
           paragraph repeated step 1's heading and hint, and the paragraph promised "we register your business with the carriers
           automatically" with no word of the business details the filing needs. SURVIVOR: step 1's heading and hint at
-          app/dashboard/admin/phone-settings/phone-settings-client.tsx:443 (StepHeading n={1}), which says when registration files —
-          the same rule as step 2's card. */}
+          app/dashboard/admin/phone-settings/phone-settings-client.tsx:444 (StepHeading n={1}); when registration files is said by
+          step 2's card (./a2p-card.tsx). */}
       <CardContent className="space-y-3 text-sm">
         {/* A SEGMENTED CHOICE, NOT TWO BUTTONS (wave 159 round QZ, lane WE). The selected path was drawn as a filled primary
             Button — the same look as "Find local numbers" under it — so the card seemed to hold two primary actions. The two
@@ -111,7 +111,7 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
               onClick={() => setMode(m)}
               className={`min-h-11 rounded px-4 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue ${mode === m ? "bg-white text-vip-midnight shadow-sm ring-1 ring-vip-midnight" : "text-slate-800 hover:bg-white/60 hover:text-slate-900"}`}
             >
-              {m === "pick" ? "Pick a local number" : "Port my number instead"}
+              {m === "pick" ? "Pick a local number" : "Move my number instead"}
             </button>
           ))}
         </div>
@@ -130,7 +130,7 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
         {mode === "port" && (
           <form key={JSON.stringify(prefill)} className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); submit(e.currentTarget) }}>
             <div className="space-y-1 sm:col-span-2">
-              <Label htmlFor="port-numbers" className="text-xs">Number(s) to port — local or mobile (toll-free ports go through Twilio support)</Label>
+              <Label htmlFor="port-numbers" className="text-xs">Number(s) to move — local or mobile (Twilio support moves toll-free numbers)</Label>
               <Input id="port-numbers" name="phoneNumbers" placeholder="+15125551234, +15125559876" onBlur={(e) => checkPortable(e.target.value)} autoComplete="off" />
             </div>
             <div className="space-y-1">
@@ -154,7 +154,7 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
             </div>
             {pinNumbers.map((n) => (
               <div key={n} className="space-y-1">
-                <Label htmlFor={`pin-${n}`} className="text-xs">Port-out PIN for {n} (from your current carrier)</Label>
+                <Label htmlFor={`pin-${n}`} className="text-xs">PIN to move {n} (your carrier calls it a port-out PIN)</Label>
                 <Input id={`pin-${n}`} name={`pin:${n}`} autoComplete="off" />
               </div>
             ))}
@@ -178,7 +178,7 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
               <p className="sm:col-span-2 text-[11px] text-muted-foreground">Pre-filled from Settings → Branding → Business registration — change anything your carrier bill shows differently.</p>
             )}
             <div className="space-y-1">
-              <Label htmlFor="port-date" className="text-xs">Target port date (at least 7 days out)</Label>
+              <Label htmlFor="port-date" className="text-xs">Target move date (at least 7 days out)</Label>
               <Input id="port-date" name="targetPortInDate" type="date" defaultValue={defaultDate} />
             </div>
             {agents.length > 0 && (
@@ -196,7 +196,7 @@ export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPor
             </div>
             <div className="sm:col-span-2">
               <Button size="sm" type="submit" disabled={isPending}>
-                {isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Filing…</> : "Request the port"}
+                {isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Filing…</> : "Request the move"}
               </Button>
             </div>
           </form>

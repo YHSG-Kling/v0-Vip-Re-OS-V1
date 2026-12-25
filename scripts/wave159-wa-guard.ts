@@ -199,8 +199,10 @@ async function main() {
   const expectedBuys = (own?.lines ?? []).filter((l: any) => l.owner !== "tenant" && l.channel === "telephone" && requiredGap(l) && (l.actions ?? []).includes("buy_number")).length
   const isPrimary = (a: string) => /\bbg-vip-midnight\b/.test(a)
   check("T4 POSITIVE CONTROL — the primary-style finder sees the old dark row link", isPrimary('<a href="/x" class="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs">Add a number</a>'))
+  // PIN MOVED (wave 159 round QZ, lane WI) — same rule: a row's "Add a number" is never a primary. While the main number is not
+  // answering it is a quieter underlined text link; after that, the outlined secondary.
   check("T4 NEGATIVE (red at base: nine dark \"Add a number\" buttons competing with the gold \"Pick your main number\") — every row's \"Add a number\" is the outlined secondary style; the main-number action stays the one primary",
-    expectedBuys > 0 && rowLinks.length === expectedBuys && rowLinks.every((a) => !isPrimary(a) && /\bborder\b/.test(a)) && /Pick your main number/.test(visible(ownHtml)),
+    expectedBuys > 0 && rowLinks.length === expectedBuys && rowLinks.every((a) => !isPrimary(a) && /\b(?:border|underline)\b/.test(a)) && /Pick your main number/.test(visible(ownHtml)),
     { expected: expectedBuys, found: rowLinks.length, primary: rowLinks.filter(isPrimary).length })
 
   // Every required gap in sight, each action once.
@@ -225,8 +227,9 @@ async function main() {
     gapsSeen)
   check("T5 POSITIVE (kept, holds on both trees) — and no row offers one action twice: each step's link appears once in its row, Details included",
     gapsSeen.length > 0 && gapsSeen.every((g) => g.once), gapsSeen.map((g) => ({ who: g.who, once: g.once })))
+  // PIN MOVED (wave 159 round QZ, lane WI) — same rule: at most one lead line per row. A row's own step leads "Optional:" now.
   check("T5 POSITIVE CONTROL (lane TF holds on both trees) — each row still LEADS with at most one \"Next step:\" line",
-    [...owners.values()].every((o) => count(visible(closedView(rowOf(ownHtml, o.name))), /Next step:/) <= 1), [...owners.values()].map((o) => count(visible(closedView(rowOf(ownHtml, o.name))), /Next step:/)))
+    [...owners.values()].every((o) => count(visible(closedView(rowOf(ownHtml, o.name))), /(?:Next step|Optional):/) <= 1), [...owners.values()].map((o) => count(visible(closedView(rowOf(ownHtml, o.name))), /(?:Next step|Optional):/)))
 
   const capInput = /<input[^>]*id="telephone-spend-cap"[^>]*>/.exec(ownHtml)?.[0] ?? ""
   check("T6 NEGATIVE (red at base: a near-invisible border and no placeholder) — the spending-cap field shows an example and a border darker than the sand rule",
@@ -258,6 +261,7 @@ async function main() {
   const page = Client ? render(h(Client, { initialSettings: settings, genericVoices: VOICES, allowanceStatus: null, isaVoiceConsent: null })) : ""
   const step1 = (() => { const a = page.indexOf('aria-label="Step 1'); const b = page.indexOf('aria-label="Step 2', a + 1); return a < 0 ? "" : page.slice(a, b < 0 ? undefined : b) })()
   const step1Text = visible(step1.replace(/^[^>]*>/, ""))
+  const steps12 = visible(page.slice(page.indexOf('aria-label="Step 1'), page.indexOf('aria-label="Step 3')).replace(/^[^>]*>/, ""))
   check("V1 POSITIVE CONTROL — the page renders on both trees and step 1 holds the number search",
     !!step1 && /Find local numbers/.test(step1Text) && /Pick a local number/.test(step1Text), Client ? step1Text.slice(0, 300) : absent(`PhoneSettingsClient ${PC.__err ?? ""}`))
   // A sentence that says registration happens by itself must carry the filer's second condition: the business details.
@@ -267,11 +271,15 @@ async function main() {
     unconditional("Business texting registration starts on its own once a number exists.").length === 1
       && unconditional("Either way we register your business with the carriers automatically and unlock the phone test the moment they approve.").length === 1)
   check("V2 NEGATIVE (red at base: step 1 promised registration on its own once a number exists, while step 2 listed EIN, business type and two URLs still needed) — every step-1 sentence that says registration happens by itself names both of the filer's conditions: a number and the business details",
-    !!step1Text && unconditional(step1Text).length === 0 && sentences(step1Text).some((s) => /regist/i.test(s) && automatic.test(s) && /\bnumber\b/i.test(s) && /\bbusiness details\b/i.test(s)),
+    // PIN MOVED (wave 159 round QZ, lane WI) — same rule: a sentence promising automatic filing names both conditions. It is now
+    // said once, in step 2's card (not also in step 1's hint), so the sentence that names them is looked for in steps 1 and 2.
+    !!step1Text && unconditional(steps12).length === 0 && sentences(steps12).some((s) => /regist/i.test(s) && automatic.test(s) && /\bnumber\b/i.test(s) && /\bbusiness details\b/i.test(s)),
     unconditional(step1Text))
+  // PIN MOVED (wave 159 round QZ, lane WI) — same rule: one title, and the port path said once. It is now said with the one
+  // verb, "move your number" ("port" was the carriers' word).
   check("V3 NEGATIVE (red at base: the card repeated step 1's heading and its explanation inside it) — step 1 has ONE title (no card title of its own) and says \"port the number your clients already call\" once",
-    !!step1 && count(step1, /data-slot="card-title"/) === 0 && count(step1Text, /port the number your clients already call/i) === 1,
-    { cardTitles: count(step1, /data-slot="card-title"/), said: count(step1Text, /port the number your clients already call/i) })
+    !!step1 && count(step1, /data-slot="card-title"/) === 0 && count(step1Text, /move your number, the one your clients already call/i) === 1,
+    { cardTitles: count(step1, /data-slot="card-title"/), said: count(step1Text, /move your number, the one your clients already call/i) })
   const exactButton = /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*Exact area code only(?:(?!<\/button>)[\s\S])*<\/button>/
   check("V4 POSITIVE CONTROL — the button finder sees the old grey \"Exact area code only\" button",
     exactButton.test('<button data-slot="button" class="border bg-background" disabled="">Exact area code only</button>'))

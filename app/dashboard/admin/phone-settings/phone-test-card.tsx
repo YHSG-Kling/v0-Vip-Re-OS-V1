@@ -62,7 +62,7 @@ export function PhoneTestCard() {
             below says it. 14px, a darker grey. */}
         <CardDescription className="flex items-start gap-2 text-sm text-slate-700">
           <PhoneCall className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span>Rings your own phone from your business number. It opens once business texting registration is approved for every kind of number you have.</span>
+          <span>Rings your own phone from your business number. It opens once business texting registration is approved by the phone carriers.</span>
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
