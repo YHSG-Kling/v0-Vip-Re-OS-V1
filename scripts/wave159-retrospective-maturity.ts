@@ -652,11 +652,14 @@ const CAPS: Cap[] = [
   // comment above it grew by three lines); same token, same file, same role. The generated doc is the integrator's to re-write.
   // PIN MOVED again (pass 9b, lane WF): :56 → :57 — a plain-words comment above the office broker's lens added one line; same
   // token, same file, same role. --write was not run (report 159WF, CROSS-LANE).
+  // PIN MOVED (pass 9, lane WS): groupNavigationByJourney's definition :1567 → :1570 (navigation-config.ts — the office notice's
+  // plain-words comment above it grew) and the rail's call :115 → :122 (sidebar.tsx — the denial-step-aside constant and the
+  // hook's comment above it); same tokens, same files, same roles. --write was not run (report 159WS, CROSS-LANE).
   { id: "command_center", wave: 159, band: "158–159", req: "One Command Center by role: exceptions first, each manager's decision and its explanation visible (§11.2 M4 needs the explanation here).",
     src: SRC_159 + " (K1) + DIRECTIVE §11.2", keys: ["md:one_shell_seven_journeys_command_center_by_role", "md:command_center_surface", "acc:OC-C58"], covers: ["r_platform_ops", "z_kernel_arbiter_router_managers"],
     chain: "sidebar → groupNavigationByJourney; Command Center → commandCenterRoleShape → exceptions-first panel",
     status: "OPEN ENGINEERING", before: "M2", intended: "M3", target: "M3", verify: "rendered", lane: "ZC", owner: "none", priority: 12,
-    ev: [["app/config/navigation-config.ts", 1567, "groupNavigationByJourney", "d"], ["app/components/layout/sidebar.tsx", 115, "groupNavigationByJourney", "c"], ["app/dashboard/admin/command-center/exceptions-first-panel.tsx", 57, "commandCenterRoleShape", "d"], ["app/dashboard/admin/command-center/page.tsx", 451, "commandCenterRoleShape", "c"]],
+    ev: [["app/config/navigation-config.ts", 1570, "groupNavigationByJourney", "d"], ["app/components/layout/sidebar.tsx", 122, "groupNavigationByJourney", "c"], ["app/dashboard/admin/command-center/exceptions-first-panel.tsx", 57, "commandCenterRoleShape", "d"], ["app/dashboard/admin/command-center/page.tsx", 451, "commandCenterRoleShape", "c"]],
     note: "Role shape and exceptions exist; the per-decision rationale (governance block) is not rendered as a decision rail." },
   { id: "bounded_learning", wave: 108, band: "137–145", req: "Bounded, measured self-optimization: proposals evaluated against a baseline, promoted or rolled back, never unbounded.",
     src: SRC_EARLY("104–108 (earlier dependency)"), keys: ["md:self_optimizing_teams", "md:improvement_proposals"], covers: ["z_earlier_kernel"],

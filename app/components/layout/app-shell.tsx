@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import useSWR from 'swr'
 import { useAuth } from '@/lib/auth/useAuth'
 import { logUserActivity } from '@/app/actions/workflows'
-import { Sidebar } from './sidebar'
+import { Sidebar, usePageLinkPaths } from './sidebar'
 import { Header } from './header'
 import { MobileBottomNav } from './mobile-bottom-nav'
 import { getNavigationForRole, resolvePrimaryRole, scopeNavigation, withoutRefusedCommandCenter, OFFICE_ACCESS_HREF, type NavScope } from '@/app/config/navigation-config'
@@ -216,8 +216,10 @@ export function AppShell({ children }: AppShellProps) {
   )
   // The menu never offers the Command Center to a seat the page refuses (the reviewer saw an agent's rail hold it as an
   // active link to a denial): the verdict is the page's own entry rule, asked on the server; until it answers — or when it
-  // cannot — the link is hidden (fail closed). Wave 159 round QZ, lane FC.
-  const navigation = withoutRefusedCommandCenter(scopedNavigation, badgeCounts?.command_center)
+  // cannot — the link is hidden (fail closed). Wave 159 round QZ, lane FC. On the Command Center's own page the item stays
+  // while the verdict is pending — it marks where the person is, and the page already gated them (lane WS, pass 9).
+  // PIN MOVED, RULE KEPT (scripts/wave159-fc-guard.ts B, APPLIES): the same verdict on the same scoped menu, plus the path.
+  const navigation = withoutRefusedCommandCenter(scopedNavigation, badgeCounts?.command_center, pathname)
   const tenantName = badgeCounts?.tenant_name ?? null
   const tenantLogoUrl = badgeCounts?.tenant_logo_url ?? null
   // Where a surface genuinely needs ONE role name, it comes from the shared
@@ -264,14 +266,7 @@ export function AppShell({ children }: AppShellProps) {
           {/* ToS re-acceptance gate — visible only when the signed-in user's
               acceptance is behind the current platform_settings.tos_version. */}
           <TosReacceptanceBanner />
-          {scopeNotice && (
-            <p role="status" data-testid="office-scope-notice" className="border-b border-border bg-muted px-4 py-2 text-sm text-foreground">
-              {scopeNotice}{' '}
-              <a href={OFFICE_ACCESS_HREF} className="inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">
-                Offices and access
-              </a>
-            </p>
-          )}
+          {scopeNotice && <OfficeScopeNotice notice={scopeNotice} pathname={pathname} />}
 
           <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto pb-20 lg:pb-0 bg-canvas focus:outline-none">
             {/* The footer and the launcher clearance sit INSIDE this wrapper, after the page (wave 159 round QZ, lane QU0). The
@@ -353,6 +348,33 @@ export function AppShell({ children }: AppShellProps) {
 function ShellInboxOutlet() {
   const { inboxOpen, setInboxOpen } = useShell()
   return <UnifiedInboxSlideOut open={inboxOpen} onOpenChange={setInboxOpen} />
+}
+
+/**
+ * The narrowed roster admin's office notice (wave 158, lane 158K): the sentence (navigation-config.ts navScopeNotice) and the
+ * door to Settings → Offices. ONE "Offices and access" link per screen (wave 159 round QZ pass 9, lane WS — the review, office
+ * broker on the Command Center: the banner's link and the page's own scope block's link, side by side). The page that states
+ * the same scope keeps its own door; the banner keeps its sentence and leaves out only its link while a link to the same page
+ * is visible in the page itself — the rail's rule for a sub-menu item the page already links to (sidebar.tsx
+ * usePageLinkPaths, lane SH — SH9), read the same way. The banner never steps aside on a route's say-so: a page's block does
+ * not render for every viewer this notice reaches (a refused seat reads the page's denial; the page reads its own scope, which
+ * can differ from the badge route's), so where the page shows no link the banner keeps its own.
+ */
+function OfficeScopeNotice({ notice, pathname }: { notice: string; pathname: string }) {
+  const pageLinksOffices = usePageLinkPaths(pathname).has(OFFICE_ACCESS_HREF)
+  return (
+    <p role="status" data-testid="office-scope-notice" className="border-b border-border bg-muted px-4 py-2 text-sm text-foreground">
+      {notice}
+      {!pageLinksOffices && (
+        <>
+          {' '}
+          <a href={OFFICE_ACCESS_HREF} className="inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">
+            Offices and access
+          </a>
+        </>
+      )}
+    </p>
+  )
 }
 
 interface MobileSidebarDrawerProps {

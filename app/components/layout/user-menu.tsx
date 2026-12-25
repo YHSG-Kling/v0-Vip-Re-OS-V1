@@ -13,6 +13,7 @@ import type { UserContext } from '@/app/types/roles'
 import { useRouter } from 'next/navigation'
 import { User } from 'lucide-react'
 import { signOut } from '@/app/actions/auth'
+import { shellTip } from './shell-context'
 
 interface UserMenuProps {
   userContext: UserContext
@@ -40,9 +41,11 @@ export function UserMenu({ userContext }: UserMenuProps) {
 
   return (
     <DropdownMenu>
+      {/* The top bar's last control: it names itself on hover and on keyboard focus, right-aligned so the name stays on screen
+          (shellTip, wave 159 round QZ pass 9, lane WS). */}
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon">
-          <User className="w-5 h-5 text-gray-700" /><span className="sr-only">Account menu</span>
+        <Button variant="ghost" size="icon" className={shellTip('end')} data-tip="Account menu">
+          <User className="w-5 h-5 text-gray-700" aria-hidden="true" /><span className="sr-only">Account menu</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="border-gray-200 bg-white">

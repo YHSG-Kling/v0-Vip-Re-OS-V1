@@ -27,7 +27,7 @@
 import { Mic, MicOff } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { usePathname } from "next/navigation"
-import { useShell } from "./shell-context"
+import { useShell, shellTip } from "./shell-context"
 import { getVoiceAssistantAccess } from "@/app/actions/voice-access"
 
 const LONG_PRESS_MS = 500
@@ -99,7 +99,9 @@ export function FloatingVoiceFAB() {
   }
 
   // The header bar's mic, at every width: tap to talk, long-press to type, an icon button beside the assistant's. A keyboard's
-  // Enter / Space fires no pointer events, so its click (detail 0) is the tap.
+  // Enter / Space fires no pointer events, so its click (detail 0) is the tap. It names itself on hover and on keyboard focus
+  // like every icon control in the bar (shellTip; the native title it carried is gone, or a pointer would read the name twice).
+  const name = voiceOverlayOpen ? "Voice assistant active" : "Tap to talk; long-press to type"
   return (
     <button
       type="button"
@@ -108,11 +110,11 @@ export function FloatingVoiceFAB() {
       onPointerLeave={cancelPress}
       onPointerCancel={cancelPress}
       onClick={(e) => { if (e.detail === 0) setVoiceOverlayOpen(!voiceOverlayOpen) }}
-      aria-label={voiceOverlayOpen ? "Voice assistant active" : "Tap to talk; long-press to type"}
+      aria-label={name}
       aria-pressed={voiceOverlayOpen}
-      title="Tap to talk · Long-press for typed chat"
+      data-tip={name}
       data-voice-launcher="header"
-      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md select-none touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md select-none touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${shellTip()} ${
         voiceOverlayOpen ? "bg-red-600 text-white hover:bg-red-700" : "text-foreground hover:bg-muted"}`}
     >
       {voiceOverlayOpen ? <Mic className="h-5 w-5" aria-hidden="true" /> : <MicOff className="h-5 w-5" aria-hidden="true" />}

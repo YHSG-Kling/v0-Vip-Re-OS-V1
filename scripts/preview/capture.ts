@@ -511,6 +511,11 @@ async function memoryGuard(limitGb = RSS_LIMIT_GB): Promise<void> {
   await sleep(4000)
   execSync(`${join(process.cwd(), "scripts/preview/start-dev.sh")} ${TREE_DIR} ${LOG_DIR}`, { stdio: "inherit" })
   if (!(await appReady())) throw new Error("next dev did not come back")
+  // PREWARM the badge route after every restart (lane WS, report 159WS): it is the shell's only source of the tenant name and the
+  // Command Center item, and on a cold server it answered AFTER the first page was shot — so the first shot after each restart lost
+  // the rail's tenant name and its current item (logs-p9f/next-dev.log:19-20,48,77). Compiling it here, before the next shot, is
+  // what the run scripts' one-time curl already did for the first server only. Unauthenticated: the compile is the point.
+  await fetch(`${APP}/api/dashboard/badge-counts`, { redirect: "manual", signal: AbortSignal.timeout(300_000) }).catch(() => undefined)
 }
 
 async function main() {

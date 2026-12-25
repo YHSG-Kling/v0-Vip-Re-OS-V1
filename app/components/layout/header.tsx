@@ -13,6 +13,7 @@
 // pending decisions and one primary next action"). Every one of those is derived from the person's OWN menu and the server's
 // RECORDED scope (navigation-config.ts shellPageContext / navScopeChip) — the header names no page the role lacks, shows a
 // count only once the badge route has resolved it (never a guessed zero), and states an unconfirmed scope as unconfirmed.
+import { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Button } from '@/components/ui/button'
@@ -21,8 +22,8 @@ import type { UserContext } from '@/app/types/roles'
 import { GlobalSearch } from './global-search'
 import { UserMenu } from './user-menu'
 import { NotificationBell } from '@/app/components/notifications/notification-bell' // TOMBSTONE (wave 156): the three-line re-export shim app/components/layout/notification-bell.tsx is DELETED — this was its only importer; survivor: app/components/notifications/notification-bell.tsx (the bell, popover and read tracking)
-import { Menu, Inbox, Sparkles, FileText, Search, CircleHelp, CheckSquare, ChevronRight } from 'lucide-react'
-import { useShell } from './shell-context'
+import { Menu, Inbox, Sparkles, FileText, Search, CircleHelp, CheckSquare, ChevronRight, MoreHorizontal } from 'lucide-react'
+import { useShell, shellTip } from './shell-context'
 import { FloatingVoiceFAB } from './floating-voice-fab'
 import { navScopeChip, shellPageContext, type NavScope } from '@/app/config/navigation-config'
 
@@ -56,7 +57,9 @@ function findTransactionsNavItem(items: readonly NavItem[] | undefined): NavItem
   return null
 }
 
-const ICON_BUTTON = 'h-10 w-10 text-foreground hover:bg-muted'
+// Every icon button names itself on hover and on keyboard focus (shellTip, wave 159 round QZ pass 9, lane WS); the name it draws
+// is its `data-tip`, the words of its accessible name.
+const ICON_BUTTON = `h-10 w-10 text-foreground hover:bg-muted ${shellTip()}`
 
 export function Header({ navigation, userContext, badgeCounts, scope, scopeName, tenantName, voiceLauncher = false }: HeaderProps) {
   const { toggleInbox, toggleAiAssistant, toggleMobileSidebar, openCommandPalette } = useShell()
@@ -73,11 +76,21 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
   // The page's name (wave 159 round QZ, lane SH — SH1): its own menu's words, else its name in the one route → label source
   // (navigation-config.ts pageTitleFor, through shellPageContext) — a refused page reads its own name, not "Workspace".
   const current = page.title ?? page.crumbs[page.crumbs.length - 1]?.label
+  // BELOW 640px the help button is "More" (wave 159 round QZ pass 9, lane WS — the review at 360/390: Decisions and Inbox were
+  // nowhere in the bar). At 360 the row holds the menu, search, help, assistant, mic, bell and account buttons with ~16px to
+  // spare, so two more 40px buttons cannot fit; their entries go into the panel the help button already opens, first, and from
+  // 640px they are buttons of their own again (the panel then holds the help alone). Nothing is dropped at any width.
+  const more = useRef<HTMLDetailsElement>(null)
+  const closeMore = () => { if (more.current) more.current.open = false }
+  // A panel left open does not follow the person to the next page (the header outlives every navigation).
+  useEffect(() => { if (more.current) more.current.open = false }, [pathname])
+  const waiting = page.decisions?.count ?? null
 
   return (
     <header className="border-b border-border bg-card">
-      <div className="flex min-h-16 flex-wrap items-center gap-2 px-4 py-2 md:flex-nowrap lg:min-h-19 lg:gap-3 lg:px-6">
-        <Button variant="ghost" size="icon" className={`${ICON_BUTTON} lg:hidden`} onClick={toggleMobileSidebar} aria-label="Open navigation">
+      {/* relative: below 640px the More panel spans this row (see the help button below). */}
+      <div className="relative flex min-h-16 flex-wrap items-center gap-2 px-4 py-2 md:flex-nowrap lg:min-h-19 lg:gap-3 lg:px-6">
+        <Button variant="ghost" size="icon" className={`${ICON_BUTTON} ${shellTip('start')} lg:hidden`} onClick={toggleMobileSidebar} aria-label="Open navigation" data-tip="Open navigation">
           <Menu className="h-5 w-5" aria-hidden="true" />
         </Button>
 
@@ -149,7 +162,7 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
         <div className="hidden w-44 shrink min-[56.25rem]:block xl:w-56 2xl:w-72">
           <GlobalSearch />
         </div>
-        <Button variant="ghost" size="icon" className={`${ICON_BUTTON} ml-auto min-[56.25rem]:hidden`} onClick={openCommandPalette} aria-label="Search and jump to a page">
+        <Button variant="ghost" size="icon" className={`${ICON_BUTTON} ml-auto min-[56.25rem]:hidden`} onClick={openCommandPalette} aria-label="Search and jump to a page" data-tip="Search and jump to a page">
           <Search className="h-5 w-5" aria-hidden="true" />
         </Button>
 
@@ -158,8 +171,8 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
             <Link
               href={page.decisions.href}
               data-header-decisions
-              title={page.decisions.label}
-              className="hidden min-h-10 items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex"
+              data-tip={page.decisions.label}
+              className={`hidden min-h-10 items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex ${shellTip()} xl:after:content-none`}
             >
               <CheckSquare className="h-4 w-4" aria-hidden="true" />
               {/* The word shows from 1280px; below it the icon and the count stand for it and the name stays for screen
@@ -198,15 +211,65 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
               {page.primary.label}
             </Link>
           )}
-          {/* Contextual help: what this area is for, in one sentence, and the way to a person. */}
-          <details className="relative">
+          {/* Contextual help: what this area is for, in one sentence, and the way to a person. Below 640px it is "More" and
+              carries Decisions and Inbox first (see `more` above). Below 640px the panel spans the bar (inset-x-4 of the header
+              row) — right-aligned to this button it ran off the left edge at 390, "This page" cut by 25px (the pass-9
+              capture's clip report). Escape closes it and returns focus to its button. */}
+          <details
+            ref={more}
+            className="group/help sm:relative"
+            onKeyDown={(e) => { if (e.key === 'Escape' && more.current?.open) { closeMore(); more.current.querySelector('summary')?.focus() } }}
+          >
             <summary
-              aria-label="Help for this page"
-              className="grid h-10 w-10 cursor-pointer list-none place-items-center rounded-xl text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+              data-tip="More"
+              data-tip-sm="Help for this page"
+              className={`grid h-10 w-10 cursor-pointer list-none place-items-center rounded-xl text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden ${shellTip()} sm:after:content-[attr(data-tip-sm)] group-open/help:after:hidden!`}
             >
-              <CircleHelp className="h-5 w-5" aria-hidden="true" />
+              <MoreHorizontal className="h-5 w-5 sm:hidden" aria-hidden="true" />
+              <CircleHelp className="hidden h-5 w-5 sm:block" aria-hidden="true" />
+              {/* Its name says what the panel holds; the Decisions part (and the count) carries data-header-decisions, so on a
+                  denial it steps aside with the panel's Decisions entry and the bar's own (globals.css, lane FR-A). */}
+              <span className="sr-only sm:hidden">
+                More:{' '}
+                {page.decisions && <span data-header-decisions="">decisions{waiting ? ` (${waiting > 99 ? '99+' : waiting} waiting)` : ''}, </span>}
+                inbox and help
+              </span>
+              <span className="sr-only hidden sm:inline">Help for this page</span>
+              {waiting !== null && waiting > 0 && (
+                <span aria-hidden="true" data-header-decisions="" className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[0.625rem] font-semibold tabular-nums leading-none text-destructive-foreground dark:text-background sm:hidden">
+                  {waiting > 99 ? '99+' : waiting}
+                </span>
+              )}
             </summary>
-            <div className="absolute right-0 z-50 mt-2 w-72 rounded-panel border border-border bg-popover p-4 text-sm text-popover-foreground shadow-panel">
+            <div className="absolute inset-x-4 top-14 z-50 rounded-panel border border-border bg-popover p-4 text-sm text-popover-foreground shadow-panel sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72">
+              <ul className="mb-3 space-y-1 border-b border-border pb-3 sm:hidden">
+                {/* data-header-decisions: hidden on a denial, as the bar's own Decisions link is (globals.css, lane FR-A). */}
+                {page.decisions && (
+                  <li data-header-decisions>
+                    <Link href={page.decisions.href} onClick={closeMore} className="flex min-h-touch items-center gap-2 rounded-xl px-2 font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <CheckSquare className="h-4 w-4" aria-hidden="true" />
+                      {page.decisions.label}
+                      {waiting === null ? (
+                        <span className="sr-only">, count loading</span>
+                      ) : waiting > 0 ? (
+                        <span className="ml-auto rounded-full bg-destructive px-2 py-0.5 text-xs font-semibold tabular-nums text-destructive-foreground dark:text-background">
+                          {waiting > 99 ? '99+' : waiting}
+                          <span className="sr-only"> waiting on you</span>
+                        </span>
+                      ) : (
+                        <span className="ml-auto text-xs text-muted-foreground">None waiting</span>
+                      )}
+                    </Link>
+                  </li>
+                )}
+                <li>
+                  <button type="button" onClick={() => { closeMore(); toggleInbox() }} className="flex min-h-touch w-full items-center gap-2 rounded-xl px-2 text-left font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <Inbox className="h-4 w-4" aria-hidden="true" />
+                    Inbox
+                    <span className="ml-auto text-xs text-muted-foreground">press U</span>
+                  </button>
+                </li>
+              </ul>
               <p className="font-semibold">{page.section?.label ?? 'This page'}</p>
               <p className="mt-1 text-muted-foreground">
                 {page.section?.description ?? 'Use search or the menu to find what you need.'}
@@ -219,11 +282,11 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
               )}
             </div>
           </details>
-          <Button variant="ghost" size="icon" className={ICON_BUTTON} onClick={toggleAiAssistant} title="AI Copilot · ask anything" aria-label="Open AI assistant">
+          <Button variant="ghost" size="icon" className={ICON_BUTTON} onClick={toggleAiAssistant} aria-label="Open AI assistant" data-tip="Open AI assistant">
             <Sparkles className="h-5 w-5" aria-hidden="true" />
           </Button>
           {voiceLauncher && <FloatingVoiceFAB />}
-          <Button variant="ghost" size="icon" className={`${ICON_BUTTON} hidden sm:inline-flex`} onClick={toggleInbox} title="Inbox · press U anywhere" aria-label="Open inbox">
+          <Button variant="ghost" size="icon" className={`${ICON_BUTTON} hidden sm:inline-flex`} onClick={toggleInbox} aria-label="Open inbox" aria-keyshortcuts="U" data-tip="Open inbox · press U">
             <Inbox className="h-5 w-5" aria-hidden="true" />
           </Button>
           <NotificationBell />

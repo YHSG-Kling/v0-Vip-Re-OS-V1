@@ -163,3 +163,22 @@ export function useShell(): ShellContextValue {
   }
   return ctx
 }
+
+/**
+ * THE TOP BAR'S ICON CONTROLS NAME THEMSELVES (wave 159 round QZ pass 9, lane WS — the review at 390: "the header icons are
+ * unlabeled"). One rule for every icon-only control in the top bar (header.tsx, floating-voice-fab.tsx, user-menu.tsx,
+ * app/components/notifications/notification-bell.tsx): the control carries its name in `data-tip` — the words of its accessible
+ * name — and these classes draw that name under it on hover (where the pointer can hover; Tailwind 4's hover) and on KEYBOARD
+ * focus (:focus-visible), and never while the menu it opens is open (aria-expanded). The drawn name is decoration: the
+ * accessible name stays the control's own (aria-label or its text). `align` keeps the name on screen: 'start' for a control at
+ * the row's left edge, 'end' at its right edge; each alignment resets the others, so a later one overrides an earlier one
+ * through the Button's class merge.
+ */
+export function shellTip(align: "start" | "center" | "end" = "center"): string {
+  const at = align === "start"
+    ? "after:left-0 after:right-auto after:translate-x-0"
+    : align === "end"
+      ? "after:left-auto after:right-0 after:translate-x-0"
+      : "after:left-1/2 after:right-auto after:-translate-x-1/2"
+  return `relative after:pointer-events-none after:absolute after:top-full after:z-50 after:mt-1.5 after:hidden after:whitespace-nowrap after:rounded-md after:bg-foreground after:px-2 after:py-1 after:text-xs after:font-medium after:leading-tight after:text-background after:shadow-panel after:content-[attr(data-tip)] ${at} hover:after:block focus-visible:after:block aria-expanded:after:hidden!`
+}

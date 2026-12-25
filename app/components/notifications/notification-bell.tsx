@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { shellTip } from "@/app/components/layout/shell-context"
 import {
   Popover,
   PopoverContent,
@@ -171,11 +172,14 @@ export function NotificationBell() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
+        {/* The top bar's icon controls name themselves on hover and on keyboard focus (shellTip, wave 159 round QZ pass 9,
+            lane WS); the bell sits near the bar's right edge, so its name is drawn right-aligned. */}
         <Button
           variant="ghost"
           size="icon"
-          className="relative"
+          className={shellTip("end")}
           aria-label={`Notifications${unreadCount > 0 ? `, ${displayCount} unread` : ""}`}
+          data-tip="Notifications"
         >
           <Bell className="w-5 h-5 text-gray-700" />
           {unreadCount > 0 && (
