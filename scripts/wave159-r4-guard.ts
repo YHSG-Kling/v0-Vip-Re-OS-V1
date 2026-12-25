@@ -282,8 +282,11 @@ async function main() {
     const BR = await load("lib/branding/business-registration.ts")
     const blockers = fn(BR, "registrationBlockers")
     const noNum = blockers ? blockers({ hasNumber: false, profileMissing: [] }) : null
-    check("D3 NEGATIVE (RED AT BASE) — texting registration with no phone number names the number as a blocker (\"pick a local number or port yours\")",
-      Array.isArray(noNum) && noNum.length === 1 && noNum[0] === BR.REGISTRATION_NUMBER_BLOCKER && /pick a local number or port yours/.test(noNum[0]), blockers ? noNum : absent("registrationBlockers"))
+    // PIN MOVED (wave 159 round QZ, lane WE): "port yours" became "move your existing one here" (plain words; the review named
+    // "port yours" as jargon). Same rule — the ONE blocker names a number and BOTH ways to get one, picking a local number and
+    // bringing the one already held — asserted on the two paths, not on the carriers' word for the second.
+    check("D3 NEGATIVE (RED AT BASE) — texting registration with no phone number names the number as a blocker, with both ways to get one (pick a local number, or move your existing one here)",
+      Array.isArray(noNum) && noNum.length === 1 && noNum[0] === BR.REGISTRATION_NUMBER_BLOCKER && /pick a local number/.test(noNum[0]) && /\b(?:port yours|move your existing (?:one|number))\b/.test(noNum[0]), blockers ? noNum : absent("registrationBlockers"))
     const unknown = blockers ? blockers({ hasNumber: null, profileMissing: null }) : null
     check("D3 NEGATIVE — what could not be checked is named as a blocker (never read as \"nothing missing\")",
       Array.isArray(unknown) && unknown.length === 2 && unknown.every((s: string) => /could not be checked/.test(s)), unknown)

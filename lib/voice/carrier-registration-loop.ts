@@ -76,7 +76,9 @@ const TENANT_A2P_UI_LABELS: Readonly<Record<TenantA2pUiState, string>> = {
   AVAILABLE: "Available",
   PENDING_REGISTRATION: "Pending registration",
   ACTION_REQUIRED: "Action required",
-  RESTRICTED: "Restricted",
+  // Plain words (wave 159 round QZ, lane WE): "Restricted" said nothing about what was restricted, or why. RESTRICTED is "no
+  // number yet, or a number not filed yet" (above) — texting cannot start in either.
+  RESTRICTED: "Texting not allowed yet",
 }
 
 /** PURE: the phase → the tenant's state. Exhaustive over CarrierPhase. */
@@ -122,7 +124,8 @@ export function carrierRegistrationPhase(
   const needLocal = numbers.some((n) => !isTollFreeNumber(n.phone_number))
   const needTollfree = numbers.some((n) => isTollFreeNumber(n.phone_number))
   const statusLines = [...(needLocal ? [describeA2pState(state)] : []), ...(needTollfree ? [describeTollfreeState(state)] : [])]
-  if (!numbers.length) return { phase: "no_numbers", testUnlocked: false, needs: [], statusLines: ["No phone number yet — pick a local number or port yours."] }
+  // Plain words (lane WE): "port yours" → "move your existing one here" — the same words as REGISTRATION_NUMBER_BLOCKER.
+  if (!numbers.length) return { phase: "no_numbers", testUnlocked: false, needs: [], statusLines: ["No phone number yet — pick a local number or move your existing one here."] }
   if (readiness.ready) return { phase: "approved", testUnlocked: true, needs: [], statusLines }
   if (profileMissing.length) return { phase: "needs_input", testUnlocked: false, needs: profileMissing.map((m) => `Business profile: ${m}`), statusLines }
   // Wave 140G: a halted filing is a named needs-action (the provider's reason),

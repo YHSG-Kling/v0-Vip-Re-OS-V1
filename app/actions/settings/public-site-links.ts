@@ -119,6 +119,13 @@ export async function getWebsiteTelephoneBoardAction(): Promise<WebsiteTelephone
       blockers = registrationBlockers({ hasNumber: false, profileMissing: p ? (p.ok ? [] : p.missing) : null })
     }
     const rest = blockers ? blockers.filter((b) => b !== REGISTRATION_NUMBER_BLOCKER) : []
+    // WHO ACTS NEXT is the door's own gate (wave 159 round QZ, lane WE). The step said "Compliance officer or brokerage owner",
+    // but the business-registration door (app/actions/settings/business-registration.ts gate) admits the brokerage's FINANCE
+    // seat only — resolveBrokerageFinanceAdmin, which leaves the compliance officer out — and the number the registration also
+    // needs is bought through the same seat (purchaseBrokerageNumberAction). One phrase for that seat, the one Phone & ISA Voice
+    // uses for it ("Only the brokerage owner, a broker or an admin can change the calling voice").
+    const TENANT_STEP_OWNER = "The brokerage owner, a broker or an admin"
+    const CARRIERS_STEP_OWNER = "The phone carriers — nothing for you to do"
     const restForAll = rest.length === 1 && /could not be checked/.test(rest[0]) ? rest : rest.length ? [`${rest.length} business registration ${rest.length === 1 ? "detail" : "details"}`] : []
     if (blockers) {
       texting = {
@@ -126,7 +133,7 @@ export async function getWebsiteTelephoneBoardAction(): Promise<WebsiteTelephone
         reason: `Nothing can be filed with the carriers yet — ${blockers.length} ${blockers.length === 1 ? "thing is" : "things are"} missing.`,
         // The detail names go to the seat that may add them (as below); everyone else sees the number and a count.
         needs: s.actor.finance ? blockers : [REGISTRATION_NUMBER_BLOCKER, ...restForAll],
-        stepOwner: a.readiness.owner === "platform" ? "Platform support" : "Compliance officer or brokerage owner",
+        stepOwner: a.readiness.owner === "platform" ? "Platform support" : TENANT_STEP_OWNER,
         nextHref: s.actor.finance && rest.length ? BUSINESS_REGISTRATION_SETTINGS_PATH : null,
       }
       return { ok: true, board, texting, textingError }
@@ -135,7 +142,7 @@ export async function getWebsiteTelephoneBoardAction(): Promise<WebsiteTelephone
       tone, label: a.uiLabel,
       reason: a.needs.length ? `The business registration is missing ${a.needs.length} ${a.needs.length === 1 ? "detail" : "details"}${prefix ? ` in the ${prefix.slice(0, -2).toLowerCase()}` : ""} — nothing can be filed with the carriers until they are added.` : a.reason,
       needs: s.actor.finance ? a.needs.map((n) => n.slice(prefix.length)) : [],
-      stepOwner: a.uiState === "AVAILABLE" ? null : a.readiness.owner === "platform" ? "Platform support" : a.uiState === "PENDING_REGISTRATION" ? "The carriers (no action needed)" : "Compliance officer or brokerage owner",
+      stepOwner: a.uiState === "AVAILABLE" ? null : a.readiness.owner === "platform" ? "Platform support" : a.uiState === "PENDING_REGISTRATION" ? CARRIERS_STEP_OWNER : TENANT_STEP_OWNER,
       nextHref: s.actor.finance && a.needs.length ? BUSINESS_REGISTRATION_SETTINGS_PATH : null,
     }
   } catch (e) {

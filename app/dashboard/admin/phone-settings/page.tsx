@@ -11,10 +11,11 @@ import { TIER_LABELS, isCanonicalTier } from "@/lib/kernel/tier-role-matrix"
 import { getWebsiteTelephoneBoardAction } from "@/app/actions/settings/public-site-links"
 import { presenceBuyTarget } from "@/lib/kernel/tenant-creation"
 
+// Plain words (wave 159 round QZ, lane WE): "Platform-managed" named an arrangement, not what a person sees on the bill.
 const CRED_TIER_LABEL: Record<string, string> = {
-  byo: "Your own Twilio account (BYO)",
-  subaccount: "Platform-managed (your dedicated subaccount)",
-  master: "Platform-managed",
+  byo: "Your own Twilio account",
+  subaccount: "Through the platform's phone account (the brokerage has its own sub-account)",
+  master: "Through the platform's phone account",
   unconfigured: "Not configured yet",
 }
 
@@ -114,13 +115,16 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
     <div className="mx-auto w-full max-w-4xl space-y-6 p-4 sm:p-6">
       {/* Wave 159 (lane R4): the title and its scope first, then the usage, then one numbered path — one column width. */}
       <header>
-        <h1 className="text-2xl font-bold flex items-center gap-2">
+        {/* One title on screen (lane WE): the shell's top bar prints "Phone & ISA Voice" at every width, so the page's own heading
+            printed it a second time directly below. The heading stays for screen readers and the document outline (sr-only);
+            the halted-registration notification still points at it word for word (test:wave159-r4 E6). */}
+        <h1 className="sr-only">
           <Phone className="h-6 w-6 text-blue-600" aria-hidden="true" />
           Phone &amp; ISA Voice
         </h1>
         {/* The brokerage named in the content column, not only in the sidebar (wave 159 round QZ, lane VB) — the session's own
             brokerage, read beside its phone settings (getBrokeragePhoneSettings). */}
-        <p className="text-sm text-muted-foreground mt-1" data-testid="phone-settings-scope">
+        <p className="text-sm text-muted-foreground" data-testid="phone-settings-scope">
           For the whole of {settings.brokerageName ?? "your brokerage"}, in this order: 1 get your main number, 2 business texting
           registration, 3 a test call, 4 the AI calling voice.
         </p>
@@ -132,7 +136,7 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
             <div>
               <p className="text-sm font-semibold">Voice usage — {monthLabel(usageRes.usage.month)}</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Numbers: {CRED_TIER_LABEL[usageRes.credTier] ?? usageRes.credTier}. Every AI call is metered here.
+                Numbers: {CRED_TIER_LABEL[usageRes.credTier] ?? usageRes.credTier}. Every AI call is counted here.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
@@ -180,7 +184,7 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
               {phoneMeter.overageTotalCents === null ? (
                 <span className="font-bold text-amber-700">
                   Over the included allowance
-                  <span className="text-xs font-normal text-muted-foreground"> — metered rate not yet published; nothing has been billed for it</span>
+                  <span className="text-xs font-normal text-muted-foreground"> — the price for usage beyond the plan is not published yet; nothing has been billed for it</span>
                 </span>
               ) : phoneMeter.overageTotalCents > 0 ? (
                 <span className="font-bold tabular-nums text-amber-700">

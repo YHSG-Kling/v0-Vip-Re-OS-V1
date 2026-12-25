@@ -1235,19 +1235,39 @@ export interface PhoneTestReadiness {
   /** Which lanes the tenant's active numbers need, and each lane's status. */
   lanes: Array<{ lane: "10dlc" | "tollfree"; registered: boolean; statusLine: string }>
   reason: string | null
+  /** Wave 159 round QZ (lane WE): EVERYTHING still standing between the tenant and the test, in plain words — the card listed
+   *  only the missing number while saying it "says what is still outstanding", and the test also waits for the registration
+   *  approval. Empty when ready, and when the state could not be read (then `reason` says why). */
+  outstanding: string[]
 }
 
+/** The number item of the test's outstanding list (step 1 of Phone & ISA Voice). */
+export const PHONE_TEST_NEEDS_NUMBER = "A phone number — pick a local number or move your existing one here (step 1)."
+
 /** PURE, FAIL-CLOSED: the test feature runs only when EVERY lane the tenant's
- *  active numbers need is carrier-registered. No numbers → not ready. */
+ *  active numbers need is carrier-registered. No numbers → not ready. With no number, the outstanding list names the number AND
+ *  the registration approval the test then waits for — the approval of the lane a local number needs (10DLC, the default kind
+ *  step 1 searches) or, when that one is approved already and toll-free is not, the toll-free one; nothing about registration
+ *  when both are approved already. */
 export function assessPhoneTestReadiness(state: A2pState, numbers: ReadonlyArray<{ phone_number: string }>): PhoneTestReadiness {
-  if (!numbers.length) return { ready: false, lanes: [], reason: "No active phone number yet — buy or port a number first." }
+  if (!numbers.length) {
+    const localOk = a2pCampaignApproved(state)
+    const tollfreeOk = (state.tollfree_status ?? "").toUpperCase() === "TWILIO_APPROVED"
+    const registration = !localOk
+      ? ["Business texting registration approved by the carriers (step 2) — filed for you once there is a number and the business details are complete."]
+      : !tollfreeOk
+        ? ["Only if the number is toll-free: its own texting verification, approved by the carriers (local numbers are approved already)."]
+        : []
+    return { ready: false, lanes: [], reason: "No active phone number yet — buy or port a number first.", outstanding: [PHONE_TEST_NEEDS_NUMBER, ...registration] }
+  }
   const needTollfree = numbers.some((n) => isTollFreeNumber(n.phone_number))
   const needLocal = numbers.some((n) => !isTollFreeNumber(n.phone_number))
   const lanes: PhoneTestReadiness["lanes"] = []
   if (needLocal) lanes.push({ lane: "10dlc", registered: a2pCampaignApproved(state), statusLine: describeA2pState(state) })
   if (needTollfree) lanes.push({ lane: "tollfree", registered: (state.tollfree_status ?? "").toUpperCase() === "TWILIO_APPROVED", statusLine: describeTollfreeState(state) })
   const blocked = lanes.filter((l) => !l.registered)
-  return { ready: blocked.length === 0, lanes, reason: blocked.length ? `Registration not complete — ${blocked.map((l) => `${l.lane}: ${l.statusLine}`).join(" · ")}` : null }
+  const outstanding = blocked.map((l) => `${l.lane === "10dlc" ? "Business texting registration for your local numbers" : "Texting verification for your toll-free numbers"}, approved by the carriers (step 2).`)
+  return { ready: blocked.length === 0, lanes, reason: blocked.length ? `Registration not complete — ${blocked.map((l) => `${l.lane}: ${l.statusLine}`).join(" · ")}` : null, outstanding }
 }
 
 /**

@@ -547,21 +547,36 @@ export const TWILIO_CONNECT_DEAUTHORIZE_PATH = "/api/webhooks/twilio-connect-dea
  *  and carries no route, no environment-variable name and no setup recipe (wave 159 round QZ, lane SD). THE SETUP — for the
  *  platform owner, never on screen: create a Twilio Connect App whose Authorize URL is this app's TWILIO_CONNECT_AUTHORIZE_PATH
  *  and whose Deauthorize Callback URL is TWILIO_CONNECT_DEAUTHORIZE_PATH (both above), and put its CN… SID in the environment
- *  variable named by TWILIO_CONNECT_APP_ENV (scripts/operations-docs-data.ts lists it for the owner). The fallback it names is
- *  real: the brokerage's platform-managed line, and TwilioByoCard (app/dashboard/admin/phone-settings/twilio-byo-card.tsx),
- *  the one Twilio credential form, which a brokerage admin reaches under Advanced. */
+ *  variable named by TWILIO_CONNECT_APP_ENV (scripts/operations-docs-data.ts lists it for the owner).
+ *  WHAT WORKS MEANWHILE (wave 159 round QZ, lane WE): it said "calls and texts use the brokerage's platform-managed number" on a
+ *  screen whose brokerage had no number at all — "the … number" claimed one exists. What calls and texts go out on is the
+ *  brokerage's own numbers, by the one ladder (chooseTelephoneSender → pickTelephoneLine, above); with none, nothing is sent or
+ *  dialed (reason "no_number"). The sentence now names that, true with or without a number; the page's intro above the card
+ *  (phoneConnectionIntro, below) says which of the two it is.
+ *  TOMBSTONE: the third sentence ("On the Multi-Location plan, a brokerage admin can also enter the brokerage's own Twilio
+ *  credentials under Phone & ISA Voice → Advanced → Bring your own Twilio") — a path buried in a status line, shown to agents for
+ *  whom it is not theirs. SURVIVORS: the link a brokerage-scope viewer gets beside the other text providers
+ *  (app/dashboard/admin/phone-settings/twilio-byo-card.tsx:390, PhoneConnectForm — "Phone & ISA Voice → Advanced → Bring your own
+ *  Twilio", linked) and TwilioByoCard itself under Advanced on Phone & ISA Voice (app/dashboard/admin/phone-settings/page.tsx). */
 export const TWILIO_CONNECT_NOT_SET_UP =
-  "The platform still has to finish connecting Twilio before a Twilio account can be connected here — our team is completing that step. Until then, calls and texts use the brokerage's platform-managed number. On the Multi-Location plan, a brokerage admin can also enter the brokerage's own Twilio credentials under Phone & ISA Voice → Advanced → Bring your own Twilio."
+  "The platform still has to finish connecting Twilio before a Twilio account can be connected here — our team is completing that step. Until then, calls and texts go out on the brokerage's own numbers."
 
 /** PURE — the opening line of "Your phone connection" on Settings → Website and telephone (wave 159 round QZ, lane TF). It said
  *  "You can connect a Twilio account of your own below" directly above TWILIO_CONNECT_NOT_SET_UP, which says the platform still
  *  has to finish that step — two statements of one fact that disagreed. The intro now says the default (the platform-managed
  *  number) and promises the Connect button only when Connect can start; while it cannot, the card's not-set-up line is the ONE
- *  statement of where Connect stands, and it never calls Connect unavailable (owner: agents, teams and brokerages MAY connect). */
-export function phoneConnectionIntro(input: { statusOk: boolean; scope?: "agent" | "brokerage" | null; connectReady: boolean }): string {
-  const base = input.scope === "agent"
-    ? "Optional. Without any setup, your calls and texts use the brokerage's platform-managed number."
-    : "Optional. Without any setup, calls and texts use the brokerage's platform-managed number."
+ *  statement of where Connect stands, and it never calls Connect unavailable (owner: agents, teams and brokerages MAY connect).
+ *  THE DEFAULT IS THE LADDER, AND A COUNT OF ZERO IS SAID (wave 159 round QZ, lane WE): it said "calls and texts use the
+ *  brokerage's platform-managed number" while the same screen said the main number was waiting to be picked and 0 numbers were in
+ *  use. The default is pickTelephoneLine's order (above): the person's own line, then their team's, their office's, then the
+ *  brokerage main line; and with no number chooseTelephoneSender refuses ("no_number" — nothing is sent or dialed). `numbers` is
+ *  the brokerage's count of active numbers (the board's telephone.activeNumbers); 0 says so, null (unread) says nothing about it. */
+export function phoneConnectionIntro(input: { statusOk: boolean; scope?: "agent" | "brokerage" | null; connectReady: boolean; numbers?: number | null }): string {
+  const ladder = input.scope === "agent"
+    ? "Optional. Without any setup, your calls and texts go out on the brokerage's numbers — your own line if you have one, then your team's, your office's, then the main number."
+    : "Optional. Without any setup, calls and texts go out on the brokerage's numbers — a person's own line first, then their team's, their office's, then the main number."
+  const none = input.numbers === 0 ? " The brokerage has no number yet, so nothing is dialed or texted until it has one." : ""
+  const base = `${ladder}${none}`
   if (!input.statusOk) return base
   const own = input.connectReady ? " You can connect a Twilio account of your own below; it is used for your calls and texts only." : ""
   const texts = input.scope === "agent" ? "" : " Texts for the whole brokerage can also go out on a Telnyx or Bandwidth account, under Other text providers."

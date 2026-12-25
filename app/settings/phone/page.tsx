@@ -42,8 +42,10 @@ export default async function PhoneSettingsPage({ searchParams }: { searchParams
               {/* Wave 159 round QZ (lane TF): the intro promised "connect a Twilio account of your own below" while the card under it
                   said the platform still has to finish that step. phoneConnectionIntro (lib/voice/twilio-tenancy.ts, beside that
                   message) promises the button only when Connect can start; otherwise the card's line is the one statement. */}
+              {/* Lane WE: the intro also hears how many numbers the brokerage holds (the board's own count) — it said calls and texts
+                  "use the brokerage's platform-managed number" beside "0 of 100 included numbers in use". */}
               <p className="text-sm text-muted-foreground">
-                {phoneConnectionIntro({ statusOk: status.ok, scope: status.ok ? status.scope : null, connectReady: telephone.ok && telephone.connectConfigured })}
+                {phoneConnectionIntro({ statusOk: status.ok, scope: status.ok ? status.scope : null, connectReady: telephone.ok && telephone.connectConfigured, numbers: board.ok ? board.board.telephone.activeNumbers : null })}
               </p>
             </div>
             {telephone.ok ? (
