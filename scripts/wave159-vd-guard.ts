@@ -228,7 +228,15 @@ async function main() {
   const bandAt = at(/<div\b[^>]*data-listing-contact-band/)
   const band = bandAt < 0 ? "" : elementAt(lp.html, bandAt)
   check("VD3 NEGATIVE (red at base: the form in a third-width column ran ~1,300 px past the other) — the contact card and the outside-agent form are a full-width band under the two columns", /^<div\b[^>]*class="[^"]*\blg:col-span-3\b/.test(band) && band.includes('id="schedule"') && band.includes("representing a buyer") && !band.includes("data-similar-listings"), band.slice(0, 200))
-  check("VD3 NEGATIVE (red at base) — beside the home's details at lg: the agent card above the similar homes", /<section\b[^>]*class="[^"]*lg:col-start-3[^"]*lg:row-start-2[^"]*"[^>]*data-similar-listings|<section\b[^>]*data-similar-listings[^>]*class="[^"]*lg:col-start-3[^"]*lg:row-start-2/.test(lp.html))
+  // PIN MOVED (wave 159 round QZ, lane XF): WAS "the similar homes at lg:col-start-3 lg:row-start-2, under the agent card". That
+  // rail set the details' row height, so at 1440 the request band began after a ~210 px blank under "About This Property"
+  // (scores-p10/score-F07.md). The rule VD set — the third column holds the agent card beside the details, and nothing else
+  // stretches that row — now reads: the agent card is the only block in the third column, and the similar homes are a
+  // full-width row placed after the band (wave159-xf XF2).
+  const simTag = /<section\b[^>]*data-similar-listings[^>]*>/.exec(lp.html)?.[0] ?? ""
+  const agentTag = /<div\b[^>]*class="[^"]*"[^>]*>\s*<div\b[^>]*data-listing-agent-card/.exec(lp.html)?.[0] ?? ""
+  check("VD3 NEGATIVE (red at base) — beside the home's details at lg: the agent card alone in the third column; the similar homes a full-width row below",
+    /\blg:col-start-3\b/.test(agentTag) && /\blg:col-span-3\b/.test(simTag) && !/\blg:col-start-3\b/.test(simTag), { agentTag: agentTag.slice(0, 160), simTag })
 
   section("VD4 · the brokerage's colour")
   const BLUE = /\b(?:bg|text|border|ring|border-t)-blue-\d+/g

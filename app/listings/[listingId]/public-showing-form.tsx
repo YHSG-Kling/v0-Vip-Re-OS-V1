@@ -242,7 +242,8 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
         />
       </div>
 
-      <fieldset className="space-y-1.5">
+      {/* Tight on a phone (lane XF): each row is already a 44 px target, so the 6 px between them read as loose spacing at 390. */}
+      <fieldset className="space-y-0 sm:space-y-1.5">
         <legend className="text-xs font-medium text-gray-900">
           Are you currently working with another real estate agent?
         </legend>
@@ -259,7 +260,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
               checked={representation === opt.value}
               onChange={() => setRepresentation(opt.value as RepresentationStatus)}
               required
-              className="h-3.5 w-3.5 shrink-0"
+              className="h-4 w-4 shrink-0"
             />
             <span>{opt.label}</span>
           </label>
@@ -275,7 +276,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
       </div>
 
       {/* C15 — the ONE consent component (service delivery required; marketing optional, per channel). */}
-      <ConsentBoxes {...consent.boxProps} idPrefix="public-showing-consent" compact className="lg:text-sm [&_[data-privacy-notice-link]]:rounded-md [&_[data-privacy-notice-link]]:border [&_[data-privacy-notice-link]]:border-border [&_[data-privacy-notice-link]]:px-3 [&_[data-terms-link]]:min-w-11 [&_[data-terms-link]]:justify-center [&_[data-terms-link]]:rounded-md [&_[data-terms-link]]:border [&_[data-terms-link]]:border-border [&_[data-terms-link]]:px-3" />
+      <ConsentBoxes {...consent.boxProps} idPrefix="public-showing-consent" compact className="sm:text-sm [&_[data-privacy-notice-link]]:rounded-md [&_[data-privacy-notice-link]]:border [&_[data-privacy-notice-link]]:border-border [&_[data-privacy-notice-link]]:px-3 [&_[data-terms-link]]:min-w-11 [&_[data-terms-link]]:justify-center [&_[data-terms-link]]:rounded-md [&_[data-terms-link]]:border [&_[data-terms-link]]:border-border [&_[data-terms-link]]:px-3" />
 
       {errorMsg && (
         <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1.5">

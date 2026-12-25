@@ -272,7 +272,9 @@ async function main() {
     { plan: "public-listing (showing)", file: "app/listings/[listingId]/public-showing-form.tsx", exp: "PublicShowingForm", submit: "Request a showing", props: { listingId: LID, sessionToken: "t" } },
     { plan: "public-listing (question)", file: "app/listings/[listingId]/public-info-form.tsx", exp: "PublicInfoForm", submit: "Send Message", props: { listingId: LID } },
     { plan: "open-house-signin", file: "app/open-house/[eventId]/signin/sign-in-kiosk.tsx", exp: "SignInKiosk", submit: "Sign In", props: { event: { eventId: "e1", eventDate: "2026-12-27", dateLabel: "Sunday, December 27", timeLabel: "1:00 – 3:00 PM", ended: false, privateShowingHref: null, listing: { address: "214 Heron Bay Drive", city: "Port Wren", state: "FL" }, brokerageName: "Larkhaven Realty", branding: null, agent: { displayName: "Jordan Reyes", photoUrl: null } } } },
-    { plan: "public-lead-form", file: "app/forms/[slug]/FormRenderer.tsx", exp: "default", submit: "Submit", props: { form: { id: "f1", slug: "larkhaven-ask", fields: [{ key: "name", label: "Full name", type: "text", required: true }, { key: "email", label: "Email", type: "email", required: true }, { key: "message", label: "How can we help?", type: "textarea" }], tcpa_disclosure_text: null, thank_you_message: null, redirect_url: null }, consentBrandName: "Larkhaven Realty" } },
+    // PIN MOVED (wave 159 round QZ, lane XF): WAS "Submit". The lead form's button says what it sends — "Send my request", the
+    // web_form consent's own word for it (consent-component.ts CONSENT_DOOR_SERVICE.web_form). The rule is unchanged.
+    { plan: "public-lead-form", file: "app/forms/[slug]/FormRenderer.tsx", exp: "default", submit: "Send my request", props: { form: { id: "f1", slug: "larkhaven-ask", fields: [{ key: "name", label: "Full name", type: "text", required: true }, { key: "email", label: "Email", type: "email", required: true }, { key: "message", label: "How can we help?", type: "textarea" }], tcpa_disclosure_text: null, thank_you_message: null, redirect_url: null }, consentBrandName: "Larkhaven Realty" } },
   ]
   for (const f of FORMS) {
     const mod = await load(f.file)
