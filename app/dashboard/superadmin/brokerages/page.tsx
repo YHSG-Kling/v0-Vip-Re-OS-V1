@@ -91,6 +91,9 @@ export default async function SuperadminBrokeragesPage(
     getDemoTenantStatusAction(),
   ])
   const demoBrokerageId = demoStatus.ok ? demoStatus.status?.brokerage?.id ?? null : null
+  // The "no price on record" line links to where plan prices are kept only for a seat the plans console admits (its own
+  // gate, unchanged); anyone else is told whose it is instead of being sent into a refusal.
+  const mayOpenPlans = result.ok && result.totals.paying_without_price > 0 && (await requirePlatformCapability("plans")).ok
   const activeFilters = FILTER_KEYS.filter((k) => k !== "sort" && params[k])
   const filtersSet = activeFilters.length > 0 || !!params.search
   // A refused read (or an unrecorded view) is not a filter problem: "clear the filters" is offered only when one is set or the
@@ -98,7 +101,7 @@ export default async function SuperadminBrokeragesPage(
   const readable = result.ok || result.refusal === "filter"
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-3 sm:space-y-5">
       <div className="flex items-end justify-between flex-wrap gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold flex items-center gap-2 flex-wrap">
@@ -115,7 +118,12 @@ export default async function SuperadminBrokeragesPage(
           </p>
           {result.ok && result.totals.paying_without_price > 0 && (
             <p className="text-xs text-amber-900 mt-1" role="status">
-              {pluralize(result.totals.paying_without_price, "paying customer")} {result.totals.paying_without_price === 1 ? "has" : "have"} no monthly price on record, so the revenue above leaves {result.totals.paying_without_price === 1 ? "it" : "them"} out. Check plan pricing.
+              {pluralize(result.totals.paying_without_price, "paying customer")} {result.totals.paying_without_price === 1 ? "has" : "have"} no monthly price on record, so {result.totals.total_mrr_cents > 0
+                ? `the revenue above leaves ${result.totals.paying_without_price === 1 ? "it" : "them"} out`
+                : `no monthly revenue can be totalled for ${result.totals.paying_without_price === 1 ? "it" : "them"}`}.{" "}
+              {mayOpenPlans
+                ? <Link href="/dashboard/superadmin/plans" className="inline-flex min-h-touch items-center font-medium underline underline-offset-2 sm:min-h-0">Check plan pricing</Link>
+                : "Plan pricing is kept by platform staff whose role includes plans."}
             </p>
           )}
           <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
@@ -134,14 +142,14 @@ export default async function SuperadminBrokeragesPage(
 
       {/* Is it healthy? — the three answers first, each one a filter. */}
       {result.ok && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
           {(["at_risk", "attention", "healthy"] as const).map((h) => (
             <Link key={h} href={hrefWith({}, { health: params.health === h ? undefined : h, sort: h === "healthy" ? undefined : "health" })}
-              className={`rounded-lg border p-3 hover:bg-muted/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${params.health === h ? "ring-2 ring-primary" : ""}`}
+              className={`rounded-lg border p-2 sm:p-3 hover:bg-muted/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${params.health === h ? "ring-2 ring-primary" : ""}`}
               aria-current={params.health === h ? "true" : undefined}>
               <div className="text-xs text-muted-foreground">{TENANT_HEALTH_LABELS[h]}</div>
               <div className={`text-2xl font-semibold ${h === "at_risk" ? "text-red-700" : h === "attention" ? "text-amber-800" : "text-emerald-700"}`}>{result.healthCounts[h]}</div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-[11px] text-muted-foreground max-sm:sr-only">
                 {h === "at_risk" ? "Suspended, past due, AI allowance used up, or three or more open incidents" : h === "attention" ? "Setup unfinished, an open incident, nobody joined, AI allowance nearly used, or paying with no price on record" : "Nothing open and nothing overdue"}
               </div>
             </Link>
@@ -151,8 +159,12 @@ export default async function SuperadminBrokeragesPage(
 
       {/* Search and filters — one GET form, so the page stays server-rendered and every filter is a shareable link. */}
       <form action={BASE} className="rounded-lg border p-3 space-y-3" aria-label="Search and filter brokerages">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground"><Filter className="h-3.5 w-3.5" aria-hidden /> Find a customer</div>
-        <div className="grid grid-cols-2 lg:grid-cols-6 gap-2">
+        <div className="hidden lg:flex items-center gap-2 text-xs text-muted-foreground"><Filter className="h-3.5 w-3.5" aria-hidden /> Find a customer</div>
+        {/* Below lg the eleven controls pushed the first customer ~1,370px down (review, pass 9): the search box stays, the
+            selects sit behind "Filters". A checkbox, so the page stays server-rendered; hidden fields still submit, and the
+            chips below still name every filter that is on. */}
+        <div className="relative grid grid-cols-2 lg:grid-cols-6 gap-2">
+          <input type="checkbox" id="directory-filters" className="peer sr-only lg:hidden" />
           <label className="col-span-2 text-xs">
             <span className="block text-muted-foreground mb-1">Name, web address, city or state</span>
             <span className="relative block">
@@ -160,8 +172,11 @@ export default async function SuperadminBrokeragesPage(
               <input type="search" name="search" defaultValue={params.search ?? ""} placeholder="Search" className="w-full text-sm border rounded-md pl-7 pr-3 py-1.5 bg-background" />
             </span>
           </label>
+          <label htmlFor="directory-filters" className="col-span-2 lg:hidden flex min-h-touch cursor-pointer items-center justify-center gap-1.5 rounded-md border text-sm font-medium peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-primary">
+            <Filter className="h-3.5 w-3.5" aria-hidden /> Filters and order{activeFilters.length > 0 ? ` (${activeFilters.length} on)` : ""}
+          </label>
           {FILTER_KEYS.map((k) => (
-            <label key={k} className="text-xs min-w-0">
+            <label key={k} className="hidden peer-checked:block lg:block text-xs min-w-0">
               <span className="block text-muted-foreground mb-1">{OPTIONS[k].label}</span>
               <select name={k} defaultValue={params[k] ?? ""} className="w-full text-sm border rounded-md px-2 py-1.5 bg-background">
                 <option value="">{k === "sort" ? "Newest first" : "Any"}</option>
@@ -287,7 +302,7 @@ export default async function SuperadminBrokeragesPage(
                           <td className={`px-3 py-2.5 text-right ${r.price_on_record ? "" : r.is_demo ? "text-xs text-muted-foreground" : "text-xs text-amber-900"}`}>{revenueOf(r)}</td>
                           <td className="hidden min-[1400px]:table-cell px-3 py-2.5 text-xs">{label("usage", r.quota_status, "No allowance on record")}</td>
                           <td className="sticky right-0 bg-card px-3 py-2.5 text-right shadow-[-6px_0_6px_-6px_rgb(0_0_0/0.25)]">
-                            <Button asChild size="sm" variant="ghost">
+                            <Button asChild size="sm" variant="outline">
                               <Link href={`${BASE}/${r.id}`} aria-label={`Open ${r.name ?? "brokerage"}`}>Open</Link>
                             </Button>
                           </td>

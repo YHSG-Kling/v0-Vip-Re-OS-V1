@@ -196,6 +196,11 @@ export function DealMobilityCard({ choices }: { choices: MobilityChoices }) {
   const reload = () => listDealMobilityCasesAction().then((r) => { if (r.ok) { setCases(r.cases); setLoadError(null) } else setLoadError(r.error) }).catch((e) => setLoadError((e as Error).message))
   useEffect(() => { void reload() }, [])
 
+  // The card's own picker can finish a case only for an agent who has an open deal AND a brokerage that asked for them.
+  const canOpenCase = agents.some((a) => a.destinations.length > 0)
+  const noOpenDeals = choices?.ok === true && agents.length === 0
+  const nothingAtAll = !loadError && cases?.length === 0 && noOpenDeals
+
   const after = (r: { ok: true; status: string; decision: string; reasons: string[] } | { ok: false; error: string }, done: string) => {
     if (!r.ok) { setError(r.error); return }
     setNotice(`${done} ${MOBILITY_DECISION_WORDS[r.decision] ?? ""}${r.reasons.length ? ` Still missing: ${r.reasons.join("; ")}.` : ""}`)
@@ -220,7 +225,14 @@ export function DealMobilityCard({ choices }: { choices: MobilityChoices }) {
         {loadError ? <SurfaceState kind="unknown" title="The cases could not be read, so none are shown." detail={loadError} next={{ label: "Reload Settings → Users", href: "/settings/users" }} /> : null}
         {!loadError && cases === null ? <SurfaceState kind="loading" /> : null}
         {!loadError && cases?.length === 0 ? (
-          <SurfaceState kind="empty" title="No open-deal cases yet." detail="Open one below when a departing agent asks to take a specific deal." next={{ label: "Open a case below", href: "#deal-mobility-open" }} />
+          canOpenCase ? (
+            <SurfaceState kind="empty" title="No open-deal cases yet." detail="Open one below when a departing agent asks to take a specific deal." next={{ label: "Open a case below", href: "#deal-mobility-open" }} />
+          ) : noOpenDeals ? (
+            // Said once, with no link: there is nothing below to open (review, pass 9).
+            <p className="text-sm text-muted-foreground" data-testid="mobility-no-open-deals">No open-deal cases. None of your agents has an open deal right now. You can open a case here once one does and the brokerage they are joining has sent a transfer request for them.</p>
+          ) : (
+            <p className="text-sm text-muted-foreground">No open-deal cases yet.</p>
+          )
         ) : null}
         {(cases ?? []).map((c) => (
           <div key={c.id} className="space-y-2 rounded-md border p-3" data-mobility-case={c.status}>
@@ -264,7 +276,7 @@ export function DealMobilityCard({ choices }: { choices: MobilityChoices }) {
             ) : null}
           </div>
         ))}
-        <div id="deal-mobility-open" className="space-y-2 border-t pt-3">
+        {nothingAtAll ? null : <div id="deal-mobility-open" className="space-y-2 border-t pt-3">
           <p className="text-sm font-medium">Open a case for one deal</p>
           {!choices || !choices.ok ? (
             <SurfaceState kind="unknown" title="The deals a case can be opened on could not be read, so none are offered." detail={choices && !choices.ok ? choices.error : "They were not read for this view."} next={{ label: "Reload Settings → Users", href: "/settings/users" }} />
@@ -305,7 +317,7 @@ export function DealMobilityCard({ choices }: { choices: MobilityChoices }) {
               <Button className="min-h-touch" onClick={openCase} disabled={pending || !agentId || !dealId || !targetId}>{pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Open the case</Button>
             </>
           )}
-        </div>
+        </div>}
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         {notice ? <p role="status" className="text-sm text-success">{notice}</p> : null}
       </CardContent>

@@ -115,7 +115,7 @@ export function DemoShowcaseCard({ status }: { status: DemoTenantSnapshot | null
         )}
 
         {!unknown && <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={createOrReset} disabled={pending} className="gap-1.5">
+          <Button size="sm" variant="outline" onClick={createOrReset} disabled={pending} className="gap-1.5">
             {exists ? <RefreshCw className={`h-4 w-4 ${pending ? "animate-spin" : ""}`} /> : <Sparkles className="h-4 w-4" />}
             {pending ? (exists ? "Resetting…" : "Provisioning…") : exists ? "Reset demo data" : "Create demo tenant"}
           </Button>
