@@ -232,9 +232,28 @@ async function main() {
   const covers = (ag.html.match(/data-home-cover="titled"/g) ?? []).length
   check("SE2 NEGATIVE (red at base: a listing had no picture area at all) — each listing with no photo yet shows the titled cover saying \"Photos coming soon\"",
     covers === 2 && (ag.text.match(/Photos coming soon/g) ?? []).length === 2, { covers })
-  const asideAt = ag.html.indexOf("<aside"), wideAt = ag.html.indexOf("md:col-span-2"), formAt = ag.html.indexOf("Get in touch with Jordan"), asideEnd = ag.html.indexOf("</aside>")
-  check("SE2 NEGATIVE (red at base: the form filled the narrow right third, its consent text ~1,900 px tall, beside two small cards) — the form is in the WIDE column, the listings in the narrow one (listings first on a phone)",
-    asideAt >= 0 && wideAt > asideAt && asideEnd < wideAt && formAt > wideAt && ag.html.indexOf("9 Osprey Lane") < asideEnd, { asideAt, asideEnd, wideAt, formAt })
+  // PIN MOVED (wave 159 round QZ, lane XF): WAS "the form is in the md:col-span-2 column after the aside". That layout left a
+  // blank right third at 1440 (the listings ended at y≈870, the form ran to y≈1600 — scores-p10/score-F07.md), so the listings
+  // and the brokerage card are now a band ACROSS the page above the form, and the form takes the whole width. The rule this
+  // holds is the one SE set: the form is never in a narrow column — no column class narrower than the page sits on the form or
+  // any block around it — and the listings come first (wave159-xf XF1 holds the new band).
+  const asideAt = ag.html.indexOf("<aside"), formAt = ag.html.indexOf("Get in touch with Jordan"), asideEnd = ag.html.indexOf("</aside>")
+  const contactAt = ag.html.indexOf('id="contact"')
+  /** The classes of every element that is open at `at` (its ancestors), read from the rendered markup. */
+  const ancestorClasses = (html: string, at: number): string[] => {
+    const open: string[] = []
+    for (const m of html.slice(0, at).matchAll(/<(\/?)([a-z][a-z0-9]*)\b([^>]*?)(\/?)>/g)) {
+      if (/^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(m[2]) || m[4]) continue
+      if (m[1]) open.pop(); else open.push(/class="([^"]*)"/.exec(m[3])?.[1] ?? "")
+    }
+    return open
+  }
+  const NARROW = /(?:^|\s)(?:sm|md|lg|xl):col-span-[12](?:\s|$)|(?:^|\s)(?:sm|md|lg|xl):col-start-3(?:\s|$)/
+  const formColumn = contactAt < 0 ? ["NO FORM"] : ancestorClasses(ag.html, contactAt).filter((c) => NARROW.test(c))
+  check("SE2 POSITIVE CONTROL: the narrow-column finder flags the base layout's narrow third and its two-thirds column, and passes a full-width block",
+    NARROW.test("space-y-4 md:col-start-3 md:row-start-1") && NARROW.test("md:col-span-2 md:col-start-1 md:row-start-1 space-y-6") && !NARROW.test("space-y-6") && !NARROW.test("md:col-span-3"))
+  check("SE2 NEGATIVE (red at base: the form filled the narrow right third, its consent text ~1,900 px tall, beside two small cards) — the form is never in a narrow column, the listings come first (listings first on a phone)",
+    asideAt >= 0 && asideEnd > asideAt && formAt > asideEnd && formColumn.length === 0 && ag.html.indexOf("9 Osprey Lane") < asideEnd, { asideAt, asideEnd, formAt, formColumn })
   const eho = ag.html.indexOf("Equal Housing Opportunity"), clear = ag.html.indexOf("data-launcher-clearance")
   check("SE2 NEGATIVE (red at base: the bubble sat on the Equal Housing line at 390, nothing left to scroll) — the launcher mounts after the footer and its clearance block ends the page",
     eho >= 0 && clear > eho && ag.html.indexOf("</footer>") < clear, { eho, clear })

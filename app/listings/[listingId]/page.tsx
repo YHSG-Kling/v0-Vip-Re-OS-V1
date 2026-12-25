@@ -286,8 +286,8 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   // ONE fact is a tile, not a section of one row (lane WJ, round two).
   const lone = details.length === 1 ? details[0] : null
   const tileCount = [listing.bedrooms, listing.bathrooms, listing.sqft, listing.year_built].filter((v) => v != null).length + (lone ? 1 : 0)
-  // A rail of two or more similar homes is tall enough to stand beside the request form; with fewer, the form spans.
-  const tallRail = similarListings.length > 1
+  // TOMBSTONE (wave 159 round QZ, lane XF): `tallRail` (two or more similar homes stood beside the request form, which then
+  // spanned two columns) is gone — the similar homes are the grid's last, full-width row now and the form always spans it.
 
   // Fetch media, agent info, and brokerage in parallel
   const [mediaResult, agentInfo, brokerageResult] = await Promise.all([
@@ -437,8 +437,9 @@ export default async function PublicListingPage({ params, searchParams }: Listin
           brokerage's color with its mark, saying photos are coming and offering the tour — not 540 px of an empty-square icon
           over "No photos available". SHORTER AGAIN from lg up (lane WB): at 1440 the 340 px cover was mostly empty gradient
           above one line of title; its words need ~250 px once the title and price share a row, as they do from lg. A phone and a
-          tablet keep 340 px, where the price can wrap under the title. */}
-      <div className={`relative w-full bg-gray-900 ${hasHeroPhoto ? "" : "h-[340px] lg:h-[260px]"}`} style={hasHeroPhoto ? { height: "min(60vh, 540px)" } : undefined} data-listing-hero-frame="">
+          tablet keep 340 px, where the price can wrap under the title. SHORTER STILL from lg (lane XF): 260 px was still ~110 px of
+          bare color above the title at 1440 and pushed the request below the first screen; the top line and the title need ~210. */}
+      <div className={`relative w-full bg-gray-900 ${hasHeroPhoto ? "" : "h-[340px] lg:h-[220px]"}`} style={hasHeroPhoto ? { height: "min(60vh, 540px)" } : undefined} data-listing-hero-frame="">
         {hasHeroPhoto ? (
           <Image
             src={heroPhoto!.file_url || heroPhoto!.thumbnail_url}
@@ -549,10 +550,13 @@ export default async function PublicListingPage({ params, searchParams }: Listin
           third-width column and ran ~1,300 px past the home's details at 1440, leaving that much blank beside it. It is now a
           full-width band under the two columns; the similar homes sit under the agent card. Every block is PLACED at lg (column
           and row), so source order is only the phone's order — THIS home first (lane WB: another home came before this home's
-          agent and inquiry at 390): details, agent, request, outside agent, then similar homes. */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-3 lg:grid-rows-[auto_1fr_auto_auto] gap-8">
+          agent and inquiry at 390): details, agent, request, outside agent, then similar homes.
+          ROWS, NOT A RAIL (lane XF): the similar homes stood under the agent card in the third column, so at 1440 the details'
+          row grew to the rail's height and the request band began after a ~210 px blank under "About This Property", below the
+          first screen. They are the grid's last row now, across its width; the request band starts right under the details. */}
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* LEFT — Details */}
-        <div className="lg:col-span-2 lg:col-start-1 lg:row-start-1 lg:row-span-2 space-y-8">
+        <div className="lg:col-span-2 lg:col-start-1 lg:row-start-1 space-y-8">
           {/* Property stats */}
           <section>
             <div className={`grid grid-cols-2 gap-4 ${tileCount === 5 ? "sm:grid-cols-5" : "sm:grid-cols-4"}`} data-listing-tiles="">
@@ -638,7 +642,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
               consent block, not two full walls of it. */}
         </div>
 
-        {/* RIGHT — Agent card (the similar homes are placed under it at lg, after the requests in source order) */}
+        {/* RIGHT — Agent card (beside the details at lg) */}
         <div className="min-w-0 lg:col-start-3 lg:row-start-1">
           {/* Agent card. The Card's own py-6 sat on top of the content's p-5 (and a trailing mb-4), so the card was ~45 px of
               padding above its two lines and ~60 px below them (wave 159 round QZ, lane TE): the content's padding is the card's. */}
@@ -690,7 +694,9 @@ export default async function PublicListingPage({ params, searchParams }: Listin
                       data-listing-office-phone=""
                     >
                       <Phone className="h-4 w-4 text-gray-400 shrink-0" aria-hidden="true" />
-                      <span>{officePhone} <span className="text-gray-500">· {brokerageName ? `${brokerageName} office` : "Office"}</span></span>
+                      {/* The number, then whose line it is on its own line (lane XF): "· Larkhaven Realty office" wrapped, leaving
+                          "office" alone on a line in the third-width card. */}
+                      <span className="flex flex-col leading-tight">{officePhone}<span className="text-xs text-gray-600">{brokerageName ? `${brokerageName} office` : "Office"}</span></span>
                     </a>
                   )}
                   {agentEmail && (
@@ -711,7 +717,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
         {/* THE REQUESTS — a full-width band under both columns. ON THE PAGE'S COLUMN EDGES (wave 159 round QZ, lane WB): it was
             held to a centred max-w-3xl (336–1104 at 1440) with blank on both sides; it now spans the column like the header, hero
             and details, and the forms inside lay their fields out in two columns at lg (./public-showing-form.tsx). */}
-        <div className={`w-full space-y-6 lg:col-start-1 lg:row-start-3 ${tallRail ? "lg:col-span-2" : "lg:col-span-3"}`} data-listing-contact-band="">
+        <div className="w-full space-y-6 lg:col-span-3 lg:col-start-1 lg:row-start-2" data-listing-contact-band="">
           {/* THE contact card: request a showing OR ask a question — one form at a time, one consent block (wave 159 round
               QZ, lane SE). Each request keeps its own door and its own consent wording (showing_request / listing_inquiry). */}
           <Card className="gap-0 border border-gray-200 border-t-[3px] border-t-[var(--tenant)] bg-gray-50 py-0 overflow-hidden scroll-mt-20" id="schedule">
@@ -731,7 +737,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             of the grid. AFTER the requests (round two): lane WB's phone order kept this home first but left the calculator, inside the
             details, ahead of the agent card and the form; a phone, a keyboard and the wide layout now all meet the form first. */}
         {(isActive || neighborhood) && (
-          <div className="min-w-0 space-y-8 lg:col-span-3 lg:col-start-1 lg:row-start-4" data-listing-estimate="">
+          <div className="min-w-0 space-y-8 lg:col-span-3 lg:col-start-1 lg:row-start-3" data-listing-estimate="">
             {/* Payment from this home's own tax bill + HOA; the estimate runs only on click. The card is told what is on file (the
                 stored-facts read above), so its intro says that for THIS home. "Calculate" is an OUTLINE in the brokerage's color
                 (lane WB): filled, it competed with the page's one primary, the showing request. */}
@@ -746,11 +752,12 @@ export default async function PublicListingPage({ params, searchParams }: Listin
         )}
 
         {similarListings.length > 0 && (
-          <section className={`min-w-0 lg:col-start-3 lg:row-start-2 lg:self-start ${tallRail ? "lg:row-span-2" : ""}`} data-similar-listings="">
+          <section className={`min-w-0 lg:col-span-3 lg:col-start-1 ${isActive || neighborhood ? "lg:row-start-4" : "lg:row-start-3"}`} data-similar-listings="">
             <h2 className="text-lg font-semibold text-gray-900 mb-3">Similar Listings Nearby</h2>
-            {/* TWO across at most (wave 159 round QZ, lane TE: three made a ~230 px card); ONE across in the third-width
-                column at lg (lane VD), so a card stays ≥ ~300 px; the cover lays out in flow (HomeCover.tsx). */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
+            {/* TWO across at most (wave 159 round QZ, lane TE: three made a ~230 px card); two across at lg too now that the row
+                spans the grid (lane XF: one across was for the third-width rail), so a card is ~540 px; the cover lays out in flow
+                (HomeCover.tsx). */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {similarListings.map((similar) => {
                 const photo = listingPhotoUrl(similar.photo_url)
                 return (

@@ -1,12 +1,13 @@
 "use client"
 
 import { useState } from "react"
-import { CheckCircle, User } from "lucide-react"
+import { CheckCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 // C15 (wave 148, lane 148B): the ONE consent component (app/components/forms/ConsentBoxes.tsx).
 import { ConsentBoxes, useConsentBoxes } from "@/app/components/forms/ConsentBoxes"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { readableTextOn, tenantInitials } from "@/lib/platform/product-brand"
 
 // TOMBSTONE (wave 148, lane 148B — owner ruling 3, "all forms need to have the same consent boxes"): the kiosk's own one-box
 // TCPA_CONSENT_TEXT(brokerageName) wording lived here. The kiosk now renders the ONE consent component (C15) named for the same
@@ -68,6 +69,9 @@ export function SignInKiosk({ event }: Props) {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const primaryColor = branding?.primaryColor ?? "#2563eb"
+  // The words on the brand color are the color's readable pair (white on a dark brand, near-black on a light one), never a
+  // fixed white (lane XF): the brokerage's own color now reaches this page (getOpenHouseEventPublic), and some are light.
+  const onPrimary = readableTextOn(primaryColor)
   const agentName = agent?.displayName ?? "Your Agent"
   /**
    * The TCPA disclosure names the party the visitor is consenting to hear from,
@@ -141,8 +145,8 @@ export function SignInKiosk({ event }: Props) {
     >
       {/* Branded header */}
       <header
-        className="flex flex-col items-center gap-2 px-6 py-6 text-white"
-        style={{ backgroundColor: primaryColor }}
+        className="flex flex-col items-center gap-2 px-6 py-6"
+        style={{ backgroundColor: primaryColor, color: onPrimary }}
       >
         {/* The hosting business is named even with no logo on file (wave 159 round QZ, lane SC3). */}
         {branding?.logoUrl ? (
@@ -167,11 +171,14 @@ export function SignInKiosk({ event }: Props) {
         )}
         {agent && (
           <div className="flex items-center gap-2 mt-2">
+            {/* THE HOST'S FACE OR INITIALS (wave 159 round QZ, lane XF): with no photo on file this was a blank person icon; it is
+                the agent's initials now, by the one initials rule (product-brand.ts tenantInitials), as the listing page's agent
+                card draws them. The name beside it stays the accessible name; the circle is decoration. */}
             {agent.photoUrl ? (
-              <img src={agent.photoUrl} alt={agentName} className="h-8 w-8 rounded-full object-cover" />
+              <img src={agent.photoUrl} alt={agentName} className="h-10 w-10 rounded-full object-cover" />
             ) : (
-              <div className="h-8 w-8 rounded-full bg-white/20 flex items-center justify-center">
-                <User className="h-4 w-4 text-white" />
+              <div className="h-10 w-10 rounded-full bg-white/25 ring-1 ring-current/30 flex items-center justify-center" aria-hidden="true" data-kiosk-agent-initials="">
+                <span className="text-sm font-bold">{tenantInitials(agent.displayName) || agentName[0]?.toUpperCase()}</span>
               </div>
             )}
             <span className="text-sm font-medium">{agentName}</span>
@@ -180,7 +187,9 @@ export function SignInKiosk({ event }: Props) {
       </header>
 
       {/* Main content */}
-      <main className="flex-1 flex flex-col items-center justify-start px-4 py-8 max-w-xl mx-auto w-full">
+      {/* WIDER ON A DESKTOP (lane XF): at 1440 the 576 px column wrapped the consent words into a block taller than the screen
+          above "Sign In"; at 768 px they take a third fewer lines. A tablet held upright keeps the 576 px column. */}
+      <main className="flex-1 flex flex-col items-center justify-start px-4 py-8 max-w-xl lg:max-w-3xl mx-auto w-full">
         {event.ended ? (
           <OpenHouseEnded event={event} agentName={agent?.displayName ?? null} hostName={consentPartyName} color={primaryColor} />
         ) : step === "success" ? (
@@ -229,7 +238,8 @@ export function SignInKiosk({ event }: Props) {
               </div>
             </div>
 
-            {/* Email */}
+            {/* Email and phone — side by side on a tablet, like the name row (lane XF) */}
+            <div className="grid gap-4 sm:grid-cols-2" data-kiosk-reach-row="">
             <div className="flex flex-col gap-2">
               <Label htmlFor="email" className="text-base">Email *</Label>
               <Input
@@ -244,9 +254,9 @@ export function SignInKiosk({ event }: Props) {
               />
             </div>
 
-            {/* Phone */}
+            {/* Phone — optional: the sign-in requires only the starred fields (handleSubmit above) */}
             <div className="flex flex-col gap-2">
-              <Label htmlFor="phone" className="text-base">Phone</Label>
+              <Label htmlFor="phone" className="text-base">Phone (optional)</Label>
               <Input
                 id="phone"
                 type="tel"
@@ -257,6 +267,7 @@ export function SignInKiosk({ event }: Props) {
                 inputMode="tel"
                 autoComplete="tel"
               />
+            </div>
             </div>
 
             {/* Working with agent */}
@@ -301,7 +312,7 @@ export function SignInKiosk({ event }: Props) {
                 Broker open: agent sign-in. Your visit is recorded for the listing agent. You are not added to any consumer list.
               </p>
             ) : (
-            <ConsentBoxes {...kioskConsent.boxProps} idPrefix="kiosk-consent" className="rounded-lg border border-border bg-muted/40 p-4" />
+            <ConsentBoxes {...kioskConsent.boxProps} idPrefix="kiosk-consent" className="rounded-lg border border-border bg-muted/40 p-3 sm:p-4" />
             )}
 
             {error && (
@@ -310,7 +321,7 @@ export function SignInKiosk({ event }: Props) {
 
             <Button
               className="h-16 text-lg w-full rounded-xl font-semibold"
-              style={{ backgroundColor: primaryColor, color: "#fff" }}
+              style={{ backgroundColor: primaryColor, color: onPrimary }}
               onClick={handleSubmit}
               disabled={submitting}
             >
@@ -351,7 +362,7 @@ function OpenHouseEnded({ event, agentName, hostName, color }: { event: PublicOp
           : ` For questions about ${home}, please contact ${hostName}.`}
       </p>
       {event.privateShowingHref ? (
-        <Button asChild size="lg" className="h-14 w-full max-w-xs rounded-xl text-base font-semibold" style={{ backgroundColor: color, color: "#fff" }}>
+        <Button asChild size="lg" className="h-14 w-full max-w-xs rounded-xl text-base font-semibold" style={{ backgroundColor: color, color: readableTextOn(color) }}>
           <a href={event.privateShowingHref}>Request a private showing</a>
         </Button>
       ) : null}
@@ -379,8 +390,8 @@ function BigToggle({
       aria-pressed={active}
       className={`flex-1 rounded-xl border-2 font-semibold transition-all select-none ${
         small ? "h-12 text-sm" : "h-16 text-lg"
-      } ${active ? "text-white" : "bg-background text-foreground border-border hover:bg-muted/50"}`}
-      style={active ? { backgroundColor: color, borderColor: color } : {}}
+      } ${active ? "" : "bg-background text-foreground border-border hover:bg-muted/50"}`}
+      style={active ? { backgroundColor: color, borderColor: color, color: readableTextOn(color) } : {}}
     >
       {label}
     </button>

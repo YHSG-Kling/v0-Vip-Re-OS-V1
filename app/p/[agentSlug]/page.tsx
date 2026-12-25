@@ -5,7 +5,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
-  Star, Award, Phone, Mail, BadgeCheck, Home as HomeIcon, Sparkles,
+  Star, Award, Phone, Mail, BadgeCheck, Home as HomeIcon, Sparkles, MessageSquare,
 } from "lucide-react"
 import { ProfileLeadCaptureForm } from "./profile-lead-capture-form"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
@@ -341,6 +341,14 @@ export default async function AgentPublicProfilePage({
                   </a>
                 </Button>
               )}
+              {/* THE WAY TO THE FORM (wave 159 round QZ, lane XF): at 390 the form is the page's last block, below every listing,
+                  and the header offered no way to it. An OUTLINE link to it (#contact), so the header keeps its one filled action. */}
+              <Button asChild size="sm" variant="outline" className="gap-1.5">
+                <a href="#contact" data-agent-message-link="">
+                  <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                  Send {firstName} a message
+                </a>
+              </Button>
               {/* ONE PRIMARY PER VIEW (wave 159 round QZ, lane UG): this was a filled button in the brand color while the page's
                   main block, the contact form, ends in its own filled "Send Message" — two primaries competing. It is an outline
                   action now, like Call and Email beside it; "Send Message" is the page's one filled button. */}
@@ -359,12 +367,18 @@ export default async function AgentPublicProfilePage({
           consent text (held verbatim — counsel's copy) wrapped to ~1,900 px while the left two thirds held two small listing
           cards over empty space. The form now has the WIDE column, where the same words take half the height; the listings
           (now with a cover each) and the brokerage card take the right one. On a phone the listings still come first and the
-          form last. */}
-      <main className="max-w-5xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-3 gap-6">
-        <aside className="space-y-4 md:col-start-3 md:row-start-1" aria-label={`${firstName}'s listings and brokerage`}>
+          form last.
+          STACKED, NOT SIDE BY SIDE (wave 159 round QZ, lane XF). Two columns left a blank one: at 1440 the listings and the
+          brokerage card ended at y≈870 while the form beside them ran to y≈1600, ~730 px of nothing in the right third — and with no
+          bio, stats or reviews stored the form was the wide column's ONLY block, so no rebalancing could fill it. The listings and
+          the brokerage card are now one band across the page (the listings two across, the brokerage card beside them from lg),
+          and the form below it takes the page's whole width, its fields two across from md (./profile-lead-capture-form.tsx).
+          Source order is unchanged: the listings first, the form last. */}
+      <main className="max-w-5xl mx-auto px-6 py-8 space-y-6" data-agent-page-body="">
+        <aside className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-6" aria-label={`${firstName}'s listings and brokerage`} data-agent-listings-band="">
           {/* Active Listings — a listing with no photo yet shows the titled cover, never a blank box */}
           {listings.length > 0 && (
-            <Card className="gap-0 py-0">
+            <Card className="gap-0 py-0 lg:col-span-2">
               <CardContent className="p-5">
                 <h2 className="text-base font-semibold mb-3 flex items-center gap-2">
                   <HomeIcon className="h-4 w-4" aria-hidden="true" />
@@ -372,7 +386,7 @@ export default async function AgentPublicProfilePage({
                       list shows six of them); a refused read prints no number. */}
                   {profile.listingsActive != null ? `Active Listings (${profile.listingsActive})` : "Active Listings"}
                 </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {listings.map((l) => {
                     // The address once per card (lane TE). With no photo the card is TYPOGRAPHIC (lane UG): a thin band in the
                     // brokerage's color with its mark, the street and "Photos coming soon", then the price large, the city and
@@ -411,7 +425,7 @@ export default async function AgentPublicProfilePage({
             </Card>
           )}
 
-          <Card className="gap-0 py-0">
+          <Card className={`gap-0 py-0 ${listings.length > 0 ? "lg:self-start" : "lg:col-span-3"}`} data-agent-brokerage-card="">
             <CardContent className="p-4 text-xs text-gray-600 space-y-2">
               <p className="font-semibold uppercase tracking-wide text-gray-700">Brokerage</p>
               <p>{profile.brokerageName ?? "—"}</p>
@@ -429,7 +443,7 @@ export default async function AgentPublicProfilePage({
           </Card>
         </aside>
 
-        <div className="md:col-span-2 md:col-start-1 md:row-start-1 space-y-6">
+        <div className="space-y-6" data-agent-page-main="">
           {/* About */}
           {profile.bio && (
             <Card className="gap-0 py-0">
@@ -512,8 +526,8 @@ export default async function AgentPublicProfilePage({
             </Card>
           )}
 
-          {/* Get in touch — the one form on this page, in the wide column */}
-          <Card id="contact" className="gap-0 py-0" style={{ borderTopColor: brand, borderTopWidth: 3 }}>
+          {/* Get in touch — the one form on this page, the page's whole width (the header's "Send … a message" lands here) */}
+          <Card id="contact" className="gap-0 py-0 scroll-mt-20" style={{ borderTopColor: brand, borderTopWidth: 3 }}>
             <CardContent className="p-5 sm:p-6">
               <h2 className="text-lg font-semibold mb-1">Get in touch with {firstName}</h2>
               <p className="text-sm text-gray-600 mb-4">
@@ -532,25 +546,30 @@ export default async function AgentPublicProfilePage({
         </div>
       </main>
 
-      <footer className="border-t bg-white">
-        <div className="max-w-5xl mx-auto px-6 py-4 text-xs text-gray-600 text-center">
-          Equal Housing Opportunity. Real estate services provided by {profile.brokerageName ?? "the listed brokerage"}.
-        </div>
-      </footer>
+      {/* THE FOOTER'S GROUND RUNS TO THE PAGE'S END (wave 159 round QZ, lane XF): the launcher's clearance block came after the
+          white footer on the page's grey, so every capture ended in a ~96 px grey band holding only the bubble. The footer and
+          the launcher share one white ground now; the launcher is still mounted after the footer and still last. */}
+      <div className="bg-white" data-agent-page-end="">
+        <footer className="border-t bg-white">
+          <div className="max-w-5xl mx-auto px-6 py-4 text-xs text-gray-600 text-center">
+            Equal Housing Opportunity. Real estate services provided by {profile.brokerageName ?? "the listed brokerage"}.
+          </div>
+        </footer>
 
-      {/* LIVE AI — the agent's OWN assistant answers here (tier rule:
-          agent site/call → agent identity; cascade falls back team →
-          brokerage only when the agent hasn't configured one). Mounted LAST: its clearance block is the page's bottom margin,
-          so the Equal Housing line scrolls clear of the bubble at 390 (wave 159 round QZ, lane SE). */}
-      {chat.brokerageSlug && chat.widgetEnabled && (
-        <SiteChatLauncher
-          brokerageSlug={chat.brokerageSlug}
-          accentColor={brand}
-          assistantLabel={chat.assistantName}
-          widgetQuery={`agent=${agentSlug}`}
-          livePublicId={chat.livePublicId}
-        />
-      )}
+        {/* LIVE AI — the agent's OWN assistant answers here (tier rule:
+            agent site/call → agent identity; cascade falls back team →
+            brokerage only when the agent hasn't configured one). Mounted LAST: its clearance block is the page's bottom margin,
+            so the Equal Housing line scrolls clear of the bubble at 390 (wave 159 round QZ, lane SE). */}
+        {chat.brokerageSlug && chat.widgetEnabled && (
+          <SiteChatLauncher
+            brokerageSlug={chat.brokerageSlug}
+            accentColor={brand}
+            assistantLabel={chat.assistantName}
+            widgetQuery={`agent=${agentSlug}`}
+            livePublicId={chat.livePublicId}
+          />
+        )}
+      </div>
     </div>
   )
 }

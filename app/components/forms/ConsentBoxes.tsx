@@ -131,8 +131,12 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
           {CONSENT_COUNSEL_REVIEW_LABEL}{wordsHeld ? ` — ${CONSENT_WORDING_HELD_LABEL}` : ""}
         </p>
         <p className="text-foreground" data-consent-service-notice={wording.version}>{wording.serviceDelivery}</p>
-        <fieldset className="space-y-1 rounded-md border border-border p-2" data-consent-two-box={wording.version}>
-          <legend className="px-1 font-medium text-foreground">{wording.marketingLead}</legend>
+        {/* ONE BOX LESS ON A PHONE (wave 159 round QZ, lane XF): inside a form card that is itself boxed (the lead form, the
+            kiosk), this outline was the third box deep at 390 and left the words a ~195 px column, its legend astride the line.
+            Below sm the boxes stand under their legend with no outline; from sm the outline is as it was. The words, the legend,
+            the boxes and every attribute are unchanged. */}
+        <fieldset className="space-y-1 sm:rounded-md sm:border sm:border-border sm:p-2" data-consent-two-box={wording.version}>
+          <legend className="font-medium text-foreground sm:px-1">{wording.marketingLead}</legend>
           <ConsentCheck id={`${idPrefix}-box-a`} box="box_a" title="Service and appointment messages." text={wording.boxA}
             checked={value.serviceUpdates === true}
             onToggle={(next, via) => { tick("box_a", next, via); onChange({ ...value, serviceUpdates: next }) }} />

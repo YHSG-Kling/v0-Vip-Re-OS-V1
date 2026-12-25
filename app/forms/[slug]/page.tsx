@@ -55,7 +55,7 @@ export default async function FormPage({ params }: PageProps) {
   const replier = consentBrandName !== 'our brokerage' ? consentBrandName : officeRow?.name ?? null
 
   return (
-    <main className="min-h-screen bg-background flex items-center justify-center p-6">
+    <main className="min-h-screen bg-background flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-lg">
         {/* Whose form this is — the same name the consent words carry. */}
         {consentBrandName !== 'our brokerage' && <p className="mb-1 text-sm font-semibold text-muted-foreground" data-form-brand>{consentBrandName}</p>}

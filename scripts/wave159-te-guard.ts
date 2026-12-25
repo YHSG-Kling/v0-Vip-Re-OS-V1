@@ -326,8 +326,11 @@ async function main() {
   const cardOpen = /<div\b[^>]*data-slot="card"[^>]*>/.exec(agentCardOf(noPhone.html))?.[0] ?? ""
   check("TE5 NEGATIVE (red at base: the Card's own py-6 sat on the content's p-5, plus a trailing mb-4 — ~45 px above two lines, ~60 px below) — the agent card's padding is its content's",
     /\bpy-0\b/.test(cardOpen) && !/\bmb-4\b/.test(agentCardOf(noPhone.html)), cardOpen)
+  // PIN MOVED (wave 159 round QZ, lane XF): WAS "(850) 555-0142 · Larkhaven Realty office" on one line. In the third-width card
+  // "office" wrapped onto a line of its own, so the label is the number's second line now and the separator went with it. The
+  // rule is unchanged: the office number, labelled as the office's, straight after it.
   check("TE5 NEGATIVE (red at base: an email and no phone for an agent whose only number is the office's) — the card offers the office line, labelled as the office's",
-    telsIn(noPhone.html).join() === "(850) 555-0142" && /\(850\) 555-0142\s*·\s*Larkhaven Realty office/.test(visible(agentCardOf(noPhone.html))), visible(agentCardOf(noPhone.html)))
+    telsIn(noPhone.html).join() === "(850) 555-0142" && /\(850\) 555-0142\s*·?\s*Larkhaven Realty office/.test(visible(agentCardOf(noPhone.html))), visible(agentCardOf(noPhone.html)))
   check("TE5 NEGATIVE (red at base: users.phone alone — an agent with a mobile line showed none here while /p offered \"Call\") — the agent's own number in the cascade's order, and then no office line",
     telsIn(mobile.html).join() === "(850) 555-0123", telsIn(mobile.html))
   const CARD = await load("app/listings/[listingId]/public-showing-form.tsx")

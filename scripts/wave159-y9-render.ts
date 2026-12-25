@@ -129,9 +129,9 @@ function Profile() {
     <header className="bg-white border-b" style={{ borderTopColor: y9.accent, borderTopWidth: 4 }}>
       <div className="max-w-5xl mx-auto px-6 py-8 flex flex-col sm:flex-row gap-6 items-start"><div><h1 className="text-2xl font-bold">{y9.agentName}</h1><p className="text-sm text-gray-600">{y9.tenantBrand}</p></div></div>
     </header>
-    <main className="max-w-5xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-3 gap-6">
-      <aside className="space-y-4 md:col-start-3 md:row-start-1"><Card><CardContent className="p-4 text-xs text-gray-600">Brokerage (sample)</CardContent></Card></aside>
-      <div className="md:col-span-2 md:col-start-1 md:row-start-1 space-y-6"><Filler />
+    <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
+      <aside className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-6"><Card className="lg:self-start"><CardContent className="p-4 text-xs text-gray-600">Brokerage (sample)</CardContent></Card></aside>
+      <div className="space-y-6"><Filler />
         <Card id="contact" style={{ borderTopColor: y9.accent, borderTopWidth: 3 }}><CardContent className="p-5 sm:p-6">
           <h2 className="text-lg font-semibold mb-1">Get in touch with Robin</h2>
           <p className="text-sm text-gray-600 mb-4">Tell Robin a little about what you&apos;re looking for, and Robin will reply by email or phone.</p>
@@ -139,8 +139,8 @@ function Profile() {
         </CardContent></Card>
       </div>
     </main>
-    <footer className="border-t bg-white"><div className="max-w-5xl mx-auto px-6 py-4 text-xs text-gray-600 text-center">Equal Housing Opportunity. Real estate services provided by {y9.tenantBrand}.</div></footer>
-    <SiteChatLauncher brokerageSlug="harbor-realty-fake" accentColor={y9.accent} assistantLabel="Harbor assistant (fake)" widgetQuery="agent=robin-example-fake" />
+    <div className="bg-white"><footer className="border-t bg-white"><div className="max-w-5xl mx-auto px-6 py-4 text-xs text-gray-600 text-center">Equal Housing Opportunity. Real estate services provided by {y9.tenantBrand}.</div></footer>
+    <SiteChatLauncher brokerageSlug="harbor-realty-fake" accentColor={y9.accent} assistantLabel="Harbor assistant (fake)" widgetQuery="agent=robin-example-fake" /></div>
     <SiteConsentBanner />
   </div>)
 }
@@ -264,7 +264,10 @@ async function main() {
   // drift control: the profile replica's layout classes are still the real page's
   const pageSrc = existsSync(join(ROOT, "app/p/[agentSlug]/page.tsx")) ? stripComments(readFileSync(join(ROOT, "app/p/[agentSlug]/page.tsx"), "utf8")) : ""
   // Wave 159 round QZ (lane SE): the form moved to the wide column and the launcher to the very end (after the footer).
-  const LAYOUT = ["max-w-5xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-3 gap-6", "md:col-span-2 md:col-start-1 md:row-start-1 space-y-6", '<aside className="space-y-4 md:col-start-3 md:row-start-1"', "<SiteChatLauncher", "<ProfileLeadCaptureForm"]
+  // PIN MOVED (wave 159 round QZ, lane XF): WAS the three-column grid, the md:col-span-2 column and the md:col-start-3 aside. The
+  // page is stacked now — the listings band across the page, then the form across it — and the footer and the launcher share
+  // one white ground; the replica above carries the new classes, and this check still proves the page carries each one.
+  const LAYOUT = ["max-w-5xl mx-auto px-6 py-8 space-y-6", '<aside className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-6"', "<SiteChatLauncher", "<ProfileLeadCaptureForm"]
   const order = ["<ProfileLeadCaptureForm", "</footer>", "<SiteChatLauncher"].map((t) => pageSrc.indexOf(t))
   check("the profile replica's layout classes are the real /p page's (app/p/[agentSlug]/page.tsx still carries each one, and mounts the launcher after the footer as the replica does)",
     LAYOUT.every((c) => pageSrc.includes(c)) && order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), { missing: LAYOUT.filter((c) => !pageSrc.includes(c)), order })

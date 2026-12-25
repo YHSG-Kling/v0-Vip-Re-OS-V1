@@ -71,9 +71,12 @@ export function LoanAssumptionsFields({ values, set, hideTax, idPrefix }: { valu
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
       {FIELDS.filter((f) => !(hideTax && f.key === "propertyTaxRatePct")).map((f) => (
+        // READABLE (wave 159 round QZ, lane XF): the field wore the card's hairline border (--border, ~1.2:1 on white) and the
+        // browser's half-opacity placeholder, so on a listing page the six boxes and their hints read as faint outlines. The
+        // field now wears THE INPUT's border and placeholder, as app/components/ui/input.tsx does; the label is the foreground.
         <label key={f.key} htmlFor={`${idPrefix}-${f.key}`} className="space-y-1 text-xs">
-          <span className="block text-muted-foreground">{f.label}</span>
-          <input id={`${idPrefix}-${f.key}`} inputMode="decimal" className="h-11 sm:h-9 w-full rounded-md border bg-background px-2 py-1 text-sm" placeholder={f.placeholder}
+          <span className="block font-medium text-foreground/80">{f.label}</span>
+          <input id={`${idPrefix}-${f.key}`} inputMode="decimal" className="h-11 sm:h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-sm shadow-xs placeholder:text-muted-foreground" placeholder={f.placeholder}
             value={values[f.key] == null ? "" : String(values[f.key])} onChange={(e) => set(f.key, e.target.value)} />
         </label>
       ))}
