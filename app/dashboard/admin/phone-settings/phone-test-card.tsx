@@ -19,6 +19,7 @@ type Readiness = { ready: boolean; lanes: Array<{ lane: string; registered: bool
  *  and, with no number, listed only the number — not the registration approval the test also waits for. The list is the
  *  readiness rule's own (lib/voice/a2p-registration.ts assessPhoneTestReadiness `outstanding`); with none (a read that failed,
  *  or a state the rule did not word) the rule's reason is said instead, never nothing. Exported so it can be rendered alone. */
+/** @proofSeam scripts/wave159-we-guard.ts (V6) renders it alone over the readiness rule's own output; production caller: PhoneTestCard (this file). */
 export function PhoneTestOutstanding({ readiness }: { readiness: Readiness }) {
   const items = readiness.outstanding ?? []
   if (readiness.ready) return null

@@ -26,6 +26,7 @@
     "app/config/navigation-config.ts": 2,
     "app/constants/auth.ts": 1,
     "app/dashboard/admin/command-center/command-center-client.tsx": 1,
+    "app/dashboard/admin/phone-settings/phone-test-card.tsx": 1,
     "app/dashboard/agent/components/license-compliance-widget.tsx": 1,
     "app/dashboard/financials/brokerage/pl-expense-chart.tsx": 1,
     "app/dashboard/help/help-client.tsx": 2,
@@ -244,7 +245,7 @@
     "lib/intelligence/career-architect.ts": 2,
     "lib/intelligence/coaching-engine.ts": 1,
     "lib/intelligence/curriculum-board.ts": 1,
-    "lib/intelligence/daily-briefing-generator.ts": 1,
+    "lib/intelligence/daily-briefing-generator.ts": 2,
     "lib/intelligence/decision-velocity.ts": 1,
     "lib/intelligence/deliverables-summary.ts": 2,
     "lib/intelligence/dry-run-cockpit.ts": 1,
@@ -677,7 +678,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14962,
+  "census": 14981,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -1926,8 +1927,8 @@
     "app/components/layout/impersonation-banner.tsx": 1,
     "app/components/layout/mobile-bottom-nav.tsx": 1,
     "app/components/layout/plain-label.ts": 4,
-    "app/components/layout/shell-context.tsx": 2,
-    "app/components/layout/sidebar.tsx": 2,
+    "app/components/layout/shell-context.tsx": 3,
+    "app/components/layout/sidebar.tsx": 3,
     "app/components/layout/tos-reacceptance-banner.tsx": 1,
     "app/components/layout/unified-inbox-slideout.tsx": 1,
     "app/components/layout/user-menu.tsx": 1,
@@ -1973,7 +1974,7 @@
     "app/components/portal/DealTeamCard.tsx": 1,
     "app/components/portal/DocumentUploadDialog.tsx": 1,
     "app/components/portal/FitBadge.tsx": 2,
-    "app/components/portal/HomeCover.tsx": 2,
+    "app/components/portal/HomeCover.tsx": 3,
     "app/components/portal/HomeValueReportCard.tsx": 1,
     "app/components/portal/LessonCard.tsx": 2,
     "app/components/portal/LessonDetailDrawer.tsx": 1,
@@ -2041,7 +2042,7 @@
     "app/components/shared/internal-ai-assistant.tsx": 1,
     "app/components/shared/page-context-assistant.tsx": 1,
     "app/components/shared/push-permission-toggle.tsx": 1,
-    "app/components/shared/role-gate-notice.tsx": 2,
+    "app/components/shared/role-gate-notice.tsx": 4,
     "app/components/shared/staged-draft-banner.tsx": 1,
     "app/components/shell/todays-focus-card.tsx": 3,
     "app/components/skills/skill-marketplace-panel.tsx": 1,
@@ -2148,7 +2149,7 @@
     "app/dashboard/admin/command-center/autonomy-accuracy-card.tsx": 1,
     "app/dashboard/admin/command-center/autonomy-halt-banner.tsx": 1,
     "app/dashboard/admin/command-center/command-bar.tsx": 1,
-    "app/dashboard/admin/command-center/command-center-client.tsx": 5,
+    "app/dashboard/admin/command-center/command-center-client.tsx": 6,
     "app/dashboard/admin/command-center/coverage-card.tsx": 1,
     "app/dashboard/admin/command-center/earned-autonomy-panel.tsx": 1,
     "app/dashboard/admin/command-center/exceptions-first-panel.tsx": 9,
@@ -2157,7 +2158,7 @@
     "app/dashboard/admin/command-center/missions-card.tsx": 1,
     "app/dashboard/admin/command-center/network-benchmarks-card.tsx": 1,
     "app/dashboard/admin/command-center/policy-decisions-panel.tsx": 1,
-    "app/dashboard/admin/command-center/quarterly-review-card.tsx": 2,
+    "app/dashboard/admin/command-center/quarterly-review-card.tsx": 3,
     "app/dashboard/admin/command-center/scope-switcher.tsx": 1,
     "app/dashboard/admin/command-center/team-announcement-composer.tsx": 1,
     "app/dashboard/admin/command-center/trust-meter.tsx": 1,
@@ -2225,7 +2226,7 @@
     "app/dashboard/admin/phone-settings/a2p-card.tsx": 1,
     "app/dashboard/admin/phone-settings/agent-port-in-card.tsx": 1,
     "app/dashboard/admin/phone-settings/phone-settings-client.tsx": 1,
-    "app/dashboard/admin/phone-settings/phone-test-card.tsx": 1,
+    "app/dashboard/admin/phone-settings/phone-test-card.tsx": 2,
     "app/dashboard/admin/phone-settings/pick-or-port-card.tsx": 1,
     "app/dashboard/admin/phone-settings/twilio-byo-card.tsx": 3,
     "app/dashboard/admin/privacy/requests/dsar-row-actions.tsx": 1,
@@ -3910,7 +3911,7 @@
     "lib/intelligence/coaching-engine.ts": 2,
     "lib/intelligence/conversation-insights.ts": 3,
     "lib/intelligence/curriculum-board.ts": 2,
-    "lib/intelligence/daily-briefing-generator.ts": 3,
+    "lib/intelligence/daily-briefing-generator.ts": 5,
     "lib/intelligence/decision-receipts-runner.ts": 1,
     "lib/intelligence/decision-receipts.ts": 1,
     "lib/intelligence/decision-velocity.ts": 3,
@@ -4038,7 +4039,7 @@
     "lib/kernel/appraisal-negotiation.ts": 1,
     "lib/kernel/appraiser-packet.ts": 2,
     "lib/kernel/approval-authority.ts": 43,
-    "lib/kernel/approval-queue-aggregator.ts": 7,
+    "lib/kernel/approval-queue-aggregator.ts": 8,
     "lib/kernel/approval-sla.ts": 3,
     "lib/kernel/approval-sources.ts": 4,
     "lib/kernel/approval-tiers.ts": 4,
@@ -4193,7 +4194,7 @@
     "lib/kernel/neighbor-farm.ts": 3,
     "lib/kernel/newsletter/assemble.ts": 9,
     "lib/kernel/newsletter/section-planner.ts": 20,
-    "lib/kernel/newsletter/section-types.ts": 11,
+    "lib/kernel/newsletter/section-types.ts": 12,
     "lib/kernel/newsletter/template-blueprint.ts": 1,
     "lib/kernel/nothing-dropped-runner.ts": 1,
     "lib/kernel/nothing-dropped.ts": 2,
@@ -4251,7 +4252,7 @@
     "lib/kernel/schema-adaptation.ts": 4,
     "lib/kernel/schema-memory.ts": 4,
     "lib/kernel/scraping.ts": 8,
-    "lib/kernel/seat-usage.ts": 11,
+    "lib/kernel/seat-usage.ts": 12,
     "lib/kernel/second-opinion-runner.ts": 1,
     "lib/kernel/second-opinion.ts": 1,
     "lib/kernel/self-book.ts": 7,
@@ -4285,7 +4286,7 @@
     "lib/kernel/tenancy-principal.ts": 1,
     "lib/kernel/tenant-config-reads.ts": 3,
     "lib/kernel/tenant-creation-rollback.ts": 1,
-    "lib/kernel/tenant-creation.ts": 26,
+    "lib/kernel/tenant-creation.ts": 27,
     "lib/kernel/tenant-guard.ts": 1,
     "lib/kernel/tenant-operating-baseline.ts": 3,
     "lib/kernel/tenant-policy.ts": 19,
@@ -4657,7 +4658,7 @@
     "lib/onboarding/license-review.ts": 2,
     "lib/onboarding/license-verifier.ts": 1,
     "lib/onboarding/onboarding-decisions.ts": 3,
-    "lib/onboarding/onboarding-roster.ts": 4,
+    "lib/onboarding/onboarding-roster.ts": 7,
     "lib/onboarding/setup-readiness.ts": 3,
     "lib/onboarding/stalled-onboarding-reaction.ts": 2,
     "lib/onboarding/state-license-registry.ts": 3,
@@ -5102,7 +5103,7 @@
     "lib/vendors/vendor-payout-events.ts": 2,
     "lib/vendors/vendor-platform-identity.ts": 3,
     "lib/vendors/vendor-scope.ts": 11,
-    "lib/vendors/vendor-service-area.ts": 7,
+    "lib/vendors/vendor-service-area.ts": 9,
     "lib/vendors/vendor-validators.ts": 1,
     "lib/vendors/w9-vocab.ts": 3,
     "lib/vendors/w9.ts": 3,
@@ -11646,10 +11647,12 @@
     ],
     "app/components/layout/shell-context.tsx": [
       "ShellProvider",
-      "useShell"
+      "useShell",
+      "shellTip"
     ],
     "app/components/layout/sidebar.tsx": [
       "sidebarItemsShownOnPage",
+      "usePageLinkPaths",
       "Sidebar"
     ],
     "app/components/layout/tos-reacceptance-banner.tsx": [
@@ -11793,7 +11796,8 @@
     ],
     "app/components/portal/HomeCover.tsx": [
       "TenantMarkBadge",
-      "HomeCover"
+      "HomeCover",
+      "BrokerageBrand"
     ],
     "app/components/portal/HomeValueReportCard.tsx": [
       "HomeValueReportCard"
@@ -12008,7 +12012,9 @@
     ],
     "app/components/shared/role-gate-notice.tsx": [
       "RoleGateNotice",
-      "SurfaceState"
+      "SurfaceState",
+      "NotRunningRow",
+      "NothingToShowYetStrip"
     ],
     "app/components/shared/staged-draft-banner.tsx": [
       "StagedDraftBanner"
@@ -12357,6 +12363,7 @@
     "app/dashboard/admin/command-center/command-center-client.tsx": [
       "CommandCenterClient",
       "DecisionQueueProvider",
+      "DecisionsJump",
       "decisionOutcomeOf",
       "DecisionRail",
       "AuthorityControls"
@@ -12395,6 +12402,7 @@
     ],
     "app/dashboard/admin/command-center/quarterly-review-card.tsx": [
       "QuarterlyReviewCard",
+      "teamDoorLabel",
       "YourAgentsCard"
     ],
     "app/dashboard/admin/command-center/scope-switcher.tsx": [
@@ -12599,6 +12607,7 @@
       "PhoneSettingsClient"
     ],
     "app/dashboard/admin/phone-settings/phone-test-card.tsx": [
+      "PhoneTestOutstanding",
       "PhoneTestCard"
     ],
     "app/dashboard/admin/phone-settings/pick-or-port-card.tsx": [
@@ -20602,6 +20611,8 @@
     "lib/intelligence/daily-briefing-generator.ts": [
       "generateDailyBriefing",
       "markBriefingOpened",
+      "tenantLocalDay",
+      "isTaskOverdue",
       "taskDueWords"
     ],
     "lib/intelligence/decision-receipts-runner.ts": [
@@ -21323,6 +21334,7 @@
       "applyMarketingAssetRejection",
       "aggregatePendingApprovals",
       "pendingApprovalsForViewer",
+      "approvalsPageDecidableIds",
       "cascadeApprove",
       "cascadeReject",
       "cascadeCounterOffer"
@@ -22532,6 +22544,7 @@
       "newsletterHoldInWords",
       "campaignTimingLine",
       "storedIssueSections",
+      "newsletterReadingText",
       "aiWritingUnavailableWords",
       "handWrittenSectionSeeds",
       "contentStepComplete"
@@ -22975,6 +22988,7 @@
       "locationSeatGate",
       "isNotCountedRow",
       "resolveSeatLedger",
+      "readAccountSetupGaps",
       "previewSeatPackageChange"
     ],
     "lib/kernel/second-opinion-runner.ts": [
@@ -23229,6 +23243,7 @@
       "endScopedResponsibility",
       "provisionTenantStructure",
       "moveSeatToTeam",
+      "presenceBuyTarget",
       "buildPresenceBoard",
       "readPresenceFacts",
       "resolvePresenceActor",
@@ -25587,6 +25602,9 @@
     ],
     "lib/onboarding/onboarding-roster.ts": [
       "isOnboardingStalled",
+      "onboardingCalendarDays",
+      "isAgentCertified",
+      "isAwaitingCertification",
       "onboardingRowDetail",
       "onboardingRosterSummary",
       "loadOnboardingRoster"
@@ -28290,7 +28308,9 @@
       "coverageAdmits",
       "intersectTenantAreas",
       "licenceIsCurrent",
-      "vendorGeoVerdict"
+      "vendorGeoVerdict",
+      "readOwnVendorBench",
+      "ownCoverageStanding"
     ],
     "lib/vendors/vendor-validators.ts": [
       "validateVendorPlan"
