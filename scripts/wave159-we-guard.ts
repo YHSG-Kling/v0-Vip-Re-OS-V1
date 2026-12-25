@@ -269,8 +269,11 @@ async function main() {
   const ownMainLinks = mainHref ? linksTo(ownHtml, mainHref) : []
   check("W6 POSITIVE CONTROL — the main number is not answering, so the board links to its step (the finder sees the hero's link)",
     mainLine(own)?.state !== "live" && ownMainLinks.length >= 1, { line: mainLine(own)?.state, links: ownMainLinks })
+  // PIN MOVED (wave 159 round QZ, lane WG) — same rule: every link to the main number's step carries the one name "Pick your main
+  // number". It asked for two such links (the hero's and the Brokerage card's); lane WG made the hero the ONE place the action is
+  // offered (one button per action), so the count is one or more, every one of them so named.
   check("W6 NEGATIVE (red at base: \"Pick your main number\" in the hero and \"Go to phone settings\" on the Brokerage card, one destination) — every link to the main number's step carries the one name \"Pick your main number\"",
-    ownMainLinks.length >= 2 && ownMainLinks.every((t) => t === "Pick your main number"), ownMainLinks)
+    ownMainLinks.length >= 1 && ownMainLinks.every((t) => t === "Pick your main number"), ownMainLinks)
   check("W6 NEGATIVE (red at base: the gold button was drawn for every viewer) — the gold \"Pick your main number\" is drawn only for the seat the purchase door admits (board.canSetCap); a team lead, who requests a number, is not shown it",
     own?.canSetCap === true && lead?.canSetCap === false && filledControls(closedView(leadHtml)).every((t) => t !== "Pick your main number") && !/Pick your main number/.test(visible(between(leadHtml, "<header", "</header>"))),
     { leadFilled: filledControls(closedView(leadHtml)) })
@@ -392,11 +395,16 @@ async function main() {
     { exact: inputFor(step1, "Exact area code only"), toll: inputFor(step1, "toll-free numbers") })
 
   // V5 — the no-price sentence where the next number is beyond the plan.
-  const planLine = (s: string) => visible(/<p class="text-xs text-muted-foreground">Numbers inside your plan are included\.([\s\S]*?)<\/p>/.exec(s)?.[1] ?? "")
+  // PIN MOVED (wave 159 round QZ, lane WG) — same rule: at the plan's included count the page says none can be bought; while the
+  // next number is included, step 1 says no refusal. The plan line was read by its old class (12px grey); lane WG set helper text
+  // at 14px and draws the line only where it decides something (the next number beyond the plan) — while the next number is
+  // included, the badges say it ("N of M included in use", "Next number: included"). So the line is found by its own testid (or the
+  // old class), and the included state is read from the step's own words.
+  const planLine = (s: string) => visible(/<p\b[^>]*(?:data-testid="number-plan-line"|class="text-xs text-muted-foreground")[^>]*>Numbers inside your plan are included\.([\s\S]*?)<\/p>/.exec(s)?.[1] ?? "")
   check("V5 POSITIVE (holds on both trees) — at the plan's included count (the door: next number paid, no price), the page says no price is set and none can be bought",
     LIMIT_A.nextBilling === "overage" && /\bnone can be bought\b/.test(planLine(limitPage)), planLine(limitPage))
   check("V5 NEGATIVE (red at base: \"no price set, so none can be bought\" beside \"0 of 100 included in use\") — while the next number is included the plan line says no refusal",
-    FREE_A.nextBilling === "included" && /Numbers inside your plan are included\./.test(freePage) && !REFUSAL.test(planLine(freePage)), planLine(freePage))
+    FREE_A.nextBilling === "included" && /Next number: included/.test(visible(step1)) && !REFUSAL.test(planLine(freePage)) && !REFUSAL.test(visible(step1)), planLine(freePage) || visible(step1).slice(0, 200))
 
   // V6 — the test card lists everything the test waits for: the readiness rule's own list.
   const A2 = await load("lib/voice/a2p-registration.ts")

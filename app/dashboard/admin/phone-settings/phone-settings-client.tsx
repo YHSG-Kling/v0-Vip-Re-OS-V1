@@ -46,6 +46,10 @@ interface Props {
    *  office, team or agent ("Add a number"). Decided on the server from the viewer's own board (presenceBuyTarget); null = the
    *  brokerage's own number. A refused link arrives as { ok: false } and is said, and the buy stays the brokerage's. */
   buyFor?: PresenceBuyTarget | null
+  /** Wave 159 round QZ (lane WG): this month's usage and plan allowance — one collapsed "Usage this month", drawn by the server
+   *  page (it reads the meters) and placed here, AFTER the four steps: above step 1 it pushed "Get your main number" two thirds
+   *  down the first screen at 390. Folded, not deleted: every value it showed is inside. */
+  usage?: ReactNode
 }
 
 /** The recorded consent's state, in words (never the stored token). */
@@ -54,13 +58,16 @@ const CONSENT_STATE_WORDS: Record<IsaVoiceConsentStatus["consentState"], string>
   unknown: "The consent record couldn't be read.", not_needed: "No consent is needed.",
 }
 
+/** A step's marker and heading. The brand's own pair (lane WG): the markers were blue-600 circles beside the navy and gold of
+ *  Website and telephone settings, and read as another product — midnight with champagne text (champagne is a text colour only on
+ *  midnight or marine: app/globals.css). The hint is 14px slate-700, not 12px light grey. */
 function StepHeading({ n, title, hint }: { n: number; title: string; hint?: string }) {
   return (
     <div className="flex items-start gap-3">
-      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white" aria-hidden="true">{n}</span>
+      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-vip-midnight text-xs font-semibold text-vip-champagne" aria-hidden="true" data-step-marker>{n}</span>
       <div>
         <h2 className="text-base font-semibold">{title}</h2>
-        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+        {hint && <p className="text-sm text-slate-700">{hint}</p>}
       </div>
     </div>
   )
@@ -69,7 +76,7 @@ function StepHeading({ n, title, hint }: { n: number; title: string; hint?: stri
 /** The uses the ISA voice consent box grants by default — the phone use is the one this page exists for. */
 const ISA_DEFAULT_USES = ["ai_isa_phone"]
 
-export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceStatus, isaVoiceConsent = null, portInAgents = [], advanced = null, buyFor = null }: Props) {
+export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceStatus, isaVoiceConsent = null, portInAgents = [], advanced = null, buyFor = null, usage = null }: Props) {
   const buyingFor = buyFor && buyFor.ok ? buyFor : null
   const [settings, setSettings] = useState(initialSettings)
   const [consentStatus, setConsentStatus] = useState<IsaVoiceConsentStatus | null>(isaVoiceConsent)
@@ -278,10 +285,15 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
       {/* One sentence on both phone pages (wave 159 round QZ, lane TF): this said "beyond that they're metered overage" while
           Website and telephone settings said no price is set — numberOverageSentence words the plan's own rate for both. */}
       {/* Lane WE: the overage sentence is said where it decides the next number — at the plan's included count (nextBilling
-          "overage", the door's own verdict) — not beside "0 of 100 included in use", where no price is read. */}
-      <p className="text-xs text-muted-foreground">
-        Numbers inside your plan are included.{allowance && allowance.nextBilling === "overage" ? ` ${numberOverageSentence(allowance.overageNumberCents)}` : ""}
-      </p>
+          "overage", the door's own verdict) — not beside "0 of 100 included in use", where no price is read.
+          Lane WG: SAID ONCE. While the next number is included, "Numbers inside your plan are included." said what the badges
+          below already say ("N of M included in use", "Next number: included"); the line is drawn only where it decides
+          something — the next number is beyond the plan — and with no reading of the allowance, where it is the one statement. */}
+      {(!allowance || allowance.nextBilling === "overage") && (
+        <p className="text-sm text-slate-700" data-testid="number-plan-line">
+          Numbers inside your plan are included.{allowance && allowance.nextBilling === "overage" ? ` ${numberOverageSentence(allowance.overageNumberCents)}` : ""}
+        </p>
+      )}
       {allowance && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Badge variant="outline">
@@ -340,25 +352,26 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
               run are now one radio group: nearby local numbers (the default — suggestLocalNumbersAction, toll-free off), the same
               with toll-free numbers added (includeTollFree), or that area code only (searchBrokerageNumbersAction). The two
               state flags stay as they were; the group sets both, so no pair of them can disagree. */}
-          <fieldset className="space-y-1.5" data-testid="number-search-kind">
-            <legend className="text-xs font-medium text-foreground">Which numbers to show</legend>
-            <label className="flex items-start gap-2 text-xs text-muted-foreground">
-              <input type="radio" name="number-search-kind" className="mt-0.5" checked={!exactAreaCodeOnly && !includeTollFree} onChange={() => { setExactAreaCodeOnly(false); setIncludeTollFree(false) }} />
+          {/* 44px rows (lane WG): each option is a whole-row target at 14px, not a 16px line of 12px grey text. */}
+          <fieldset className="space-y-0.5" data-testid="number-search-kind">
+            <legend className="text-sm font-medium text-foreground">Which numbers to show</legend>
+            <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700">
+              <input type="radio" name="number-search-kind" className="h-4 w-4 shrink-0" checked={!exactAreaCodeOnly && !includeTollFree} onChange={() => { setExactAreaCodeOnly(false); setIncludeTollFree(false) }} />
               Local numbers (recommended — answered more often, and simpler to register for business texting)
             </label>
-            <label className="flex items-start gap-2 text-xs text-muted-foreground">
-              <input type="radio" name="number-search-kind" className="mt-0.5" checked={!exactAreaCodeOnly && includeTollFree} onChange={() => { setExactAreaCodeOnly(false); setIncludeTollFree(true) }} />
+            <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700">
+              <input type="radio" name="number-search-kind" className="h-4 w-4 shrink-0" checked={!exactAreaCodeOnly && includeTollFree} onChange={() => { setExactAreaCodeOnly(false); setIncludeTollFree(true) }} />
               Local and toll-free numbers
             </label>
-            <label className="flex items-start gap-2 text-xs text-muted-foreground">
-              <input type="radio" name="number-search-kind" className="mt-0.5" checked={exactAreaCodeOnly} onChange={() => { setExactAreaCodeOnly(true); setIncludeTollFree(false) }} data-testid="exact-area-code-only" />
+            <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700">
+              <input type="radio" name="number-search-kind" className="h-4 w-4 shrink-0" checked={exactAreaCodeOnly} onChange={() => { setExactAreaCodeOnly(true); setIncludeTollFree(false) }} data-testid="exact-area-code-only" />
               Exact area code only — no nearby or toll-free numbers
             </label>
           </fieldset>
           {exactAreaCodeOnly && areaCode.trim().length !== 3 && (
-            <p className="text-xs text-muted-foreground">Type a three-digit area code to search only that area code.</p>
+            <p className="text-sm text-slate-600">Type a three-digit area code to search only that area code.</p>
           )}
-          {searchAnchor && <p className="text-xs text-muted-foreground">Searching near: {searchAnchor}</p>}
+          {searchAnchor && <p className="text-sm text-slate-600">Searching near: {searchAnchor}</p>}
 
           {candidates.length > 0 && (
             <div className="divide-y rounded-md border">
@@ -449,7 +462,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
             heading "Choose the AI calling voice" — one heading twice. SURVIVOR: the step heading above (StepHeading n={4}); the
             card keeps its description, which says what the voice is used for. */}
         <CardHeader>
-          <CardDescription className="text-xs">
+          <CardDescription className="text-sm text-slate-700">
             Used when the AI calls a lead who isn&apos;t assigned to an agent yet.{" "}
             {!consentStatus
               ? "Whether cloned voices may speak couldn't be checked, so calls use a stock AI voice."
@@ -462,12 +475,12 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
           {/* Wave 158 (158G, Wave 157 §9 #3): the REAL consent state of the selected ISA voice — the same gate the call
               routes run. A cloned voice speaks on a call only under its owner's live consent for phone calls; otherwise
               calls use a standard AI voice, and this card says so. "Couldn't be checked" is never shown as consented. */}
-          <div className="mb-3 rounded border p-3 text-xs space-y-1" data-testid="isa-voice-consent">
+          <div className="mb-3 space-y-1 rounded-md border p-3 text-sm" data-testid="isa-voice-consent">
             <p className="font-medium">Voice consent</p>
             {!consentStatus ? (
               <p className="text-amber-700">The consent for this voice couldn't be checked right now, so calls use a standard AI voice. Reload to try again.</p>
             ) : consentStatus.voiceKind !== "clone" ? (
-              <p className="text-muted-foreground">{consentStatus.voiceKind === "stock" ? "A standard AI voice is selected — it is nobody's cloned voice and needs no consent." : "The platform standard voice is selected — no voice of the brokerage's own is chosen, and it needs no consent."}</p>
+              <p className="text-slate-600">{consentStatus.voiceKind === "stock" ? "A standard AI voice is selected — it is nobody's cloned voice and needs no consent." : "The platform standard voice is selected — no voice of the brokerage's own is chosen, and it needs no consent."}</p>
             ) : consentStatus.speaksOnCalls ? (
               <p className="text-green-700">Consent on record: this cloned voice may speak on calls. Uses granted: {consentStatus.allowedUses.map((u) => consentStatus.useLabels[u] ?? u).join(", ") || "—"}.</p>
             ) : (
@@ -476,15 +489,19 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                 {consentStatus.refusalMessage} Calls use {consentStatus.neutralVoiceLabel ?? "a standard AI voice"} until this is resolved.
               </p>
             )}
-            {consentStatus && (clonesAllowed ? (
-              <p className="text-muted-foreground">
+            {/* SAID ONCE (lane WG). TOMBSTONE: the else branch here, "Recording a cloned voice is paused: the spoken-consent step it
+                needs is not switched on yet. Stock voices work normally." — the third statement of one pause in this step, and the one
+                that named the build's state. Owner-held consent wording, so the two copies that remain are byte-identical where they
+                stand. SURVIVORS: what calls use, in this card's description ("Agent clones are off until consent is recorded — every
+                call uses a stock AI voice."), and what the person can do, at the recording row below ("Recording a custom voice opens
+                once spoken consent can be recorded."). */}
+            {consentStatus && clonesAllowed && (
+              <p className="text-slate-600">
                 {consentStatus.provider.statement
                   ? <>To record a cloned voice, its owner says: &ldquo;{consentStatus.provider.statement}&rdquo;</>
                   : "The spoken consent statement for cloned voices is not on record yet."}
               </p>
-            ) : (
-              <p className="text-muted-foreground">Recording a cloned voice is paused: the spoken-consent step it needs is not switched on yet. Stock voices work normally.</p>
-            ))}
+            )}
           </div>
           {/* THE VOICE LIST (wave 159 round QZ, lane VB). The nine cards showed only "Preview": choosing one meant pressing the card's
               text, with no visible control and no selected state, while the panel above said no voice was selected. Each voice is now
@@ -495,7 +512,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
               sees the controls off and why. TOMBSTONE: the "Clear (use the platform default)" button that sat under the cards — its
               one action (save no voice) is the standard-voice row's "Use this voice" below. */}
           {!settings.canChangeSettings && (
-            <p className="mb-2 text-xs text-muted-foreground" data-testid="isa-voice-locked">
+            <p className="mb-2 text-sm text-slate-600" data-testid="isa-voice-locked">
               Only the brokerage owner, a broker or an admin can change the calling voice — you can preview each one.
             </p>
           )}
@@ -516,15 +533,16 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                   data-voice-selected={isSelected ? "true" : "false"}
                   // flex-wrap (lane WE): at 390 the full "Use this voice" did not fit beside the name, so it shrank to a bare "Use".
                   // The buttons now wrap under the name when the row is narrow, and keep their whole label at every width.
-                  className={`flex min-w-0 flex-wrap items-center gap-2 rounded-md border-2 px-3 py-2 text-xs transition-colors ${isSelected ? "border-purple-500 bg-purple-50" : "border-border"}`}
+                  // The brand's selected state (lane WG): a saturated purple card and pill beside the navy and gold read as another product.
+                  className={`flex min-w-0 flex-wrap items-center gap-2 rounded-md border-2 px-3 py-2 text-xs transition-colors ${isSelected ? "border-vip-midnight bg-vip-porcelain" : "border-border"}`}
                 >
                   <div className="min-w-0 flex-1 basis-40">
                     <p className="truncate text-sm font-medium">
                       {v.name}{v.gender && <span className="ml-1 text-xs font-normal capitalize text-muted-foreground">· {v.gender}</span>}
                     </p>
                     {/* Wraps (lane WA): truncated, "Confident, energetic fem…" lost the voice's own description at 390. 12px, not 11
-                        (lane WE): the review read the descriptions as too small. */}
-                    <p className="text-xs text-muted-foreground" data-voice-description>{v.description}</p>
+                        (lane WE): the review read the descriptions as too small. 14px slate-600 (lane WG): 12px light grey still was. */}
+                    <p className="text-sm text-slate-600" data-voice-description>{v.description}</p>
                   </div>
                   {generic && v.id && (
                     <Button
@@ -540,7 +558,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                     </Button>
                   )}
                   {isSelected ? (
-                    <span className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-purple-600 px-2 text-xs font-medium text-white">
+                    <span className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-vip-midnight px-2 text-xs font-medium text-vip-champagne">
                       <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                       Selected
                     </span>
@@ -565,7 +583,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
           {/* Record a custom voice → clone → set as ISA voice. Offered only while the consent step it needs is switched on. */}
           <div className="mt-4 border-t pt-4">
             {!clonesAllowed && !recording ? (
-              <p className="text-xs text-muted-foreground">Recording a custom voice opens once spoken consent can be recorded.</p>
+              <p className="text-sm text-slate-600">Recording a custom voice opens once spoken consent can be recorded.</p>
             ) : !recording ? (
               <Button size="sm" variant="outline" className="gap-1.5" onClick={() => { setRecording(true); setVoiceError(null); setVoiceNote(null) }}>
                 <Mic className="h-4 w-4" />
@@ -633,6 +651,8 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
       </Card>
       </section>
 
+      {usage}
+
       {error && (
         <p className="text-sm text-red-600 flex items-center gap-2">
           <AlertCircle className="h-4 w-4" />
@@ -657,9 +677,10 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
       </Card>
 
       {/* Advanced — paths most brokerages never need; the numbered steps above are the way in. */}
-      <details className="rounded-lg border p-4">
-        <summary className="cursor-pointer text-sm font-semibold">Advanced: agent numbers, your own Twilio account, and numbers you already own</summary>
-        <div className="mt-4 space-y-4">
+      <details className="rounded-xl border bg-card px-4 shadow-sm">
+        {/* 44px (lane WG), and the sibling settings pages' Card edge. */}
+        <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">Advanced: agent numbers, your own Twilio account, and numbers you already own</summary>
+        <div className="space-y-4 pb-4 pt-1">
           {/* Auto-provision toggle */}
           <Card>
             <CardHeader>
