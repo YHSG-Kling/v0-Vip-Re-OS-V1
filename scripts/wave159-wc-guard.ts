@@ -306,18 +306,27 @@ async function main() {
     const answer = elementWith(shut, /data-inspector-answer=""/), rule = elementWith(shut, /<details\b[^>]*data-inspector-rule=""/)
     const CODE_NAME = /\b[a-z]+[A-Z][A-Za-z]+\b/
     check("WC7 POSITIVE CONTROL the finders recognise the base words in specimens (\"tie-break\", a code name)", /tie-break/.test(general.reason) && CODE_NAME.test(general.door))
-    check("WC7 NEGATIVE (red at base) — the answer is shown (You · It would go to · Where it is decided); the rule, the reason and the people fold under ONE closed disclosure",
-      /<dt[^>]*>You<\/dt>/.test(answer) && /<dt[^>]*>It would go to<\/dt>/.test(answer) && /<dt[^>]*>Where it is decided<\/dt>/.test(answer) && !!rule && !/<details\b[^>]*\bopen\b/.test(tagWith(rule, /data-inspector-rule/))
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K4): a seat that decides only its part (this fixture: a team
+    // lead, `within`) reads its second row as "Rest of the brokerage" — the pick and whom to ask — in place of "It would go to"
+    // (the review, office broker: two labelled cases). The rule held here — the answer shown in three rows, the rule folded — is
+    // unchanged; a whole-brokerage seat still reads "It would go to" (test:wave159-wh H6).
+    check("WC7 NEGATIVE (red at base) — the answer is shown (You · who it would go to · Where it is decided); the rule, the reason and the people fold under ONE closed disclosure",
+      /<dt[^>]*>You<\/dt>/.test(answer) && /<dt[^>]*>(?:It would go to|Rest of the brokerage)<\/dt>/.test(answer) && /<dt[^>]*>Where it is decided<\/dt>/.test(answer) && !!rule && !/<details\b[^>]*\bopen\b/.test(tagWith(rule, /data-inspector-rule/))
         && /<dt[^>]*>Who decides<\/dt>/.test(rule) && /<dt[^>]*>Why<\/dt>/.test(rule) && /Dana Whitfield/.test(visible(elementWith(rule, /<ul\b/))), { answer: visible(answer).slice(0, 300), rule: !!rule })
     check("WC7 POSITIVE chosen on arrival (?authority=) the rule opens", /<details\b[^>]*\bopen\b[^>]*data-inspector-rule|<details\b[^>]*data-inspector-rule=""[^>]*\bopen\b/.test(opened))
     const why = visible(/<dt[^>]*>Why<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(shut)?.[1] ?? "")
     const where = visible(/<dt[^>]*>Where it is decided<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(shut)?.[1] ?? "")
     check("WC7 NEGATIVE (red at base) — the reason never says \"tie-break\": a tie is said as a fixed order that picks the same person every time, and it still names the person first",
       /^Dana Whitfield \(owner\) — tied with/.test(why) && /fixed order chose them, the same person every time\.$/.test(why) && !/tie-break/.test(visible(shut)), why)
+    // PIN MOVED (wave 159 round QZ pass 9i, lane WK — test:wave159-wk K5; the review, team lead: "Where it is decided: Marketing
+    // approval and standing automation policies" — mechanisms, not a place; its fix: "On the Approvals page"). The rule held here is
+    // unchanged — no code name, and what waits on this viewer (1 newsletter) is said to be decided on the Approvals page — now said
+    // as places first: the Approvals page for what waits on them, then where other marketing is decided.
     check("WC7 NEGATIVE (red at base) — \"Where it is decided\" carries no code name, and says that what waits on this viewer (1 newsletter) is decided on the Approvals page",
-      where === "Marketing approval and standing automation policies. What waits on you now — 1 newsletter — is decided on the Approvals page." && !CODE_NAME.test(where), where)
+      /^On the Approvals page, for what waits on you now \(1 newsletter\)\./.test(where) && /Marketing Studio/.test(where) && !CODE_NAME.test(where), where)
     // The door's words are the rule's own (DECISION_DOMAINS[domain].door, read through inspection.door): only a code name is cut.
     const auth = code(P.AUTH)
+    // The kernel's door string is unchanged (lane WK words it as places in the panel — exceptions-first-panel.tsx DOOR_PLACES).
     check("WC7 FACT the door text is the authority module's own (rule.door, word for word) — the panel only removes the parenthesised code name",
       /door: "Marketing approval \(requireMarketingApprover\) and standing automation policies"/.test(auth) && /door: rule\.door/.test(auth))
   }

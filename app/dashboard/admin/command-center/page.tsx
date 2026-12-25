@@ -35,7 +35,7 @@ import { plainScopeBasis } from "@/app/components/layout/plain-label"
 import { namedScopeLabel, basisOnce } from "@/app/components/layout/plain-label" // MOVED from ./words.ts (wave 159 QZ lane FK)
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
-import { ExceptionsFirstPanel, AuthorityInspectorPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, setupLeadFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView, type HeroSuggestion } from "./exceptions-first-panel"
+import { ExceptionsFirstPanel, AuthorityInspectorPanel, LOWER_FOLD, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, setupLeadFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView, type HeroSuggestion } from "./exceptions-first-panel"
 import { commandCenterWorkspaces, getNavigationForRole } from "@/app/config/navigation-config"
 import { toCanonicalRoles } from "@/lib/security/types"
 import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
@@ -627,13 +627,25 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       <span data-offices-in-view="">
         {scopeBasisWords.length ? <span>Yours because {scopeBasisWords.join("; ")}. </span> : null}
         {scopeRefusal ? <span role="status" className="text-destructive">{plainScopeBasis([scopeRefusal], scopeNames).join(" ")} </span> : null}
-        <Link href="/dashboard/settings/offices" className="inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+        {/* A READABLE TARGET (wave 159 round QZ pass 9i, lane WK — the review, owner: "a thin 12px link" inside the 12px caption):
+            44px tall and body-sized words, in the caption's line. */}
+        <Link href="/dashboard/settings/offices" className="inline-flex min-h-touch items-center text-sm font-medium text-primary underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
           Offices and access
         </Link>
       </span>
     )
     : null
   const setupCard = setupLead && setupReadiness ? <CriticalSetupMeter readiness={setupReadiness} heading="Finish your setup" foldSteps /> : null
+  // THE OWNER'S LOWER FOLD (wave 159 round QZ pass 9i, lane WK — the review, owner at 360: ~8,900px, the quarter review and "Who
+  // may decide" suggested for a fold). The tenant principal's page only — the seat whose page carries the quarter review and the
+  // setup checklist; every other seat's page is unchanged. What this page adds to the fold, named in its summary, in page order:
+  // the agents card when it sits under the decisions, the quarter review, a policy card with nothing flagged (a flagged one needs
+  // a person and stays — data-needs-person), "Who may decide" and manager trust. Every card the fold hides is named in it.
+  const policyFlagged = !!(policyDecisions?.ok && policyDecisions.groups && policyDecisions.groups.some((g) => g.rows.length > 0))
+  const trustShown = !!(trust || autonomyAccuracy || (earned?.ok && earned.grants))
+  const foldLower = tenantPrincipalView && !isSuperadmin
+    ? { also: [agentsCard && !agentsBesideRail ? "your agents" : null, qbr?.ok ? "the quarter review" : null, policyDecisions?.ok && policyDecisions.groups && !policyFlagged ? "policy decisions" : null, inspector ? "who may decide" : null, trustShown ? "manager trust" : null].filter((n): n is string => !!n) }
+    : null
 
   // MORE TOOLS (wave 159 round QZ, lane SC1 — the review, owner: "after the decisions come about 15 more sections of forms with
   // buttons that all look alike"; its fix: "put Announce, Resource allocation, Missions, standing grants, availability and
@@ -688,6 +700,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           // a tall blank column under the rail's end). `trailing` gives it no formatting context and `reflow` drops its box from
           // 1280px, so its lines take the full width once the rail ends; the hero's "See who decides" still lands on it.
           trailing={inspector ? <AuthorityInspectorPanel view={inspector} reflow /> : null}
+          foldLower={foldLower}
         />
       </div>
       {tenantHalt?.halted && (
@@ -704,10 +717,11 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       {/* ONE CARD FOR MANAGER TRUST (wave 159 round QZ pass 9b, lane WF — the review: "Autonomy is earned", "Earned autonomy:" and
           "Manager trust" were three look-alike cards). The accuracy gate's glance and the standing permissions are parts of the
           trust card (trust-meter.tsx); drawn when any part has something to say, and a record that could not be counted is said. */}
-      {(trust || autonomyAccuracy || (earned?.ok && earned.grants)) && <div className="mx-4 mt-4 sm:mx-6"><TrustMeter outcomes={trust ? trust.outcomes : null} feedback={trust ? trust.feedback : {}}>
+      {/* In the owner's lower fold below 1024px (lane WK — LOWER_FOLD; the panel's "More on this page" names it). */}
+      {trustShown && <div className={foldLower ? LOWER_FOLD : undefined} data-lower={foldLower ? "trust" : undefined}><div className="mx-4 mt-4 sm:mx-6"><TrustMeter outcomes={trust ? trust.outcomes : null} feedback={trust ? trust.feedback : {}}>
         {autonomyAccuracy && <AutonomyAccuracyCard summary={autonomyAccuracy} />}
         {earned?.ok && earned.grants && <EarnedAutonomyPanel grants={earned.grants} />}
-      </TrustMeter></div>}
+      </TrustMeter></div></div>}
       {toolNames.length > 0 && (
         <details id="more-tools" open={toolsAttention.length > 0} className="group mx-4 mt-4 sm:mx-6">
           <summary className="flex min-h-touch cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-panel border border-border bg-card px-5 py-3 shadow-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">

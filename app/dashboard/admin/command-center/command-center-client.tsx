@@ -273,10 +273,13 @@ export function CommandCenterClient({
               block's heading is a step above its parts' (CC_H2), in the panel's own heading token ("Your workspaces"). */}
           <h2 id="managers-heading" className="font-display text-heading font-normal text-vip-ink">Your AI managers</h2>
           {/* The count is the roster below (managersOnDuty) — registered managers only; "Other AI sessions" is listed there, not counted as a manager. */}
-          <span className="text-sm text-muted-foreground" data-managers-count={onDuty.filter((m) => m.key !== "other").length}>
+          {/* THE CARET STAYS ON THE TITLE'S LINE (wave 159 round QZ pass 9i, lane WK — the review at 360 / 390: the subtitle wrapped
+              and left the ▾ alone on a third line). Below 768px the caret is ordered right after the heading, at the line's end, and
+              the subtitle takes the next line whole; from 768px the three share one line in reading order, as before. */}
+          <span className="text-sm text-muted-foreground max-md:order-2 max-md:basis-full" data-managers-count={onDuty.filter((m) => m.key !== "other").length}>
             {onDuty.filter((m) => m.key !== "other").length === 0 ? "none on duty right now" : `${pluralize(onDuty.filter((m) => m.key !== "other").length, "manager")} on duty`} · their plan, standups and finished work
           </span>
-          <span aria-hidden="true" className="ml-auto text-sm text-muted-foreground group-open:rotate-180">▾</span>
+          <span aria-hidden="true" className="ml-auto text-sm text-muted-foreground group-open:rotate-180 max-md:order-1" data-managers-caret="">▾</span>
         </summary>
         <div className="space-y-6 border-t border-border px-4 pb-5 pt-4 sm:px-5">
         <div className="min-w-0">
@@ -1238,7 +1241,8 @@ function NewsletterPreview({ input, bodyId }: { input: Record<string, unknown>; 
         <>
           <p id={bodyId} className="whitespace-pre-wrap text-sm text-foreground" data-newsletter-excerpt={long && !whole ? "" : undefined}>{long && !whole ? excerpt.text : body.text}</p>
           {long ? (
-            <button type="button" onClick={() => setWhole((v) => !v)} aria-expanded={whole} aria-controls={bodyId} className={`inline-flex min-h-touch items-center rounded-md text-xs font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>
+            // A READABLE TARGET (wave 159 round QZ pass 9i, lane WK — the review: a thin 12px link): 44px tall and body-sized words.
+            <button type="button" onClick={() => setWhole((v) => !v)} aria-expanded={whole} aria-controls={bodyId} className={`inline-flex min-h-touch items-center rounded-md text-sm font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>
               {whole ? "Show less" : "Read the whole newsletter"}
             </button>
           ) : null}
@@ -1470,8 +1474,9 @@ const APPROVALS_PAGE_QUEUES: ReadonlySet<string> = new Set(["newsletter", "blog"
  *  Approvals page). The Approvals page's own gate admits this seat (decisionRailFor `approvalsPage`); the Command Center door does
  *  not, so no card is sent here — the block says so, counts it as this seat's, and links the door it is decided at. */
 /*  ONE LINE, ONE BUTTON ON THE PAGE (wave 159 round QZ pass 9, lane WC — the review, team lead: two identical "Decide on the
- *  Approvals page" buttons, the hero's and this block's, and the same explanation three times). The hero keeps the button and the
- *  "a broker, the brokerage owner or an admin decides it" sentence (exceptions-first-panel.tsx:708, data-verdict="decide-elsewhere");
+ *  Approvals page" buttons, the hero's and this block's, and the same explanation three times). The hero keeps the button
+ *  (exceptions-first-panel.tsx, data-verdict="decide-elsewhere"; its "a broker, the brokerage owner or an admin decides it"
+ *  sentence left in pass 9i, lane WK — "Who may decide" says who decides);
  *  the rail's own line above already names what is yours ("1 newsletter is yours to decide on the Approvals page."). This block is
  *  now one plain link to the door; the count is the rail's figure and its "Waiting on you: N · N overdue" chip, the kinds are the
  *  line above — the capability (the count, the lateness, the door) is kept, each said once. */
@@ -1490,6 +1495,8 @@ function approvalsPageCheckWords(c: ApprovalsPageItem["check"]): string {
 function approvalsPageCheckTone(c: ApprovalsPageItem["check"]): string {
   return !c ? "text-warning" : c.status === "blocked" ? "font-medium text-destructive" : c.status === "advisory" ? "text-warning" : "text-success"
 }
+/** How much of a newsletter's opening the rail's row shows (characters; four lines at most) — shorter than a card's excerpt. */
+const ROW_OPENING_BUDGET = 240
 function ApprovalsPageYours({ elsewhere }: { elsewhere: { yours: number; overdue: number; kinds: string; items?: ReadonlyArray<ApprovalsPageItem> } }) {
   const items = elsewhere.items ?? []
   return (
@@ -1502,8 +1509,13 @@ function ApprovalsPageYours({ elsewhere }: { elsewhere: { yours: number; overdue
               <span className="text-muted-foreground"> · {it.proposed ? `proposed ${hoursWords(it.ageHours)} ago` : "proposal time not recorded"}{it.overdue ? " · overdue" : ""}</span>
               {/* What the row already holds (lane WH — the review, team lead: title and age only): the subject line subscribers
                   see, and the compliance pre-flight's verdict — the decision card's own verdict, said short. No verdict is "not
-                  run", never "cleared". The body stays on the Approvals page. */}
+                  run", never "cleared". The whole body stays on the Approvals page (lane WK: only its opening is here). */}
               {it.subjectLine ? <span className="block text-muted-foreground" data-approvals-page-subject-line="">Subject line: {it.subjectLine}</span> : null}
+              {/* THE OPENING (wave 159 round QZ pass 9i, lane WK — the review, team lead: "no newsletter preview in the row"): the
+                  first lines of the issue as stored, as the card's excerpt rule cuts them (whole paragraphs, sentences or words —
+                  newsletterExcerpt), from the bounded opening the server sends for an item this seat decides on the Approvals page.
+                  The rest is read there; the one link below goes to it. */}
+              {it.opening ? <span className="mt-1 block whitespace-pre-wrap border-l-2 border-vip-champagne pl-2.5 text-foreground" data-approvals-page-opening="">{newsletterExcerpt(it.opening, ROW_OPENING_BUDGET, 4).text}</span> : null}
               {it.check !== undefined ? <span className={`block ${approvalsPageCheckTone(it.check)}`} data-approvals-page-check={it.check ? it.check.status : "not-run"}>{approvalsPageCheckWords(it.check)}</span> : null}
             </li>
           ))}
@@ -1657,17 +1669,41 @@ function freshnessOf(a: CommandCenterAction): string {
   return a.ageHours > 72 ? `${hoursWords(a.ageHours)} ago; recheck the facts` : `${hoursWords(a.ageHours)} ago`
 }
 
-/** The manager's OWN confidence, only when it stated one — never a number this screen made up. PLAIN WORDS FOR NONE (lane WH —
- *  the review: "Confidence: Not scored"): a card whose manager gave no figure says so in words, and the row stays — an unscored
- *  card never reads as a confident one (owner item OI-P7-5, still open: whether the row may be left out until there is a score). */
-function confidenceOf(input: Record<string, unknown>): string {
+/** The manager's OWN confidence, only when it stated one — never a number this screen made up. NO ROW WITHOUT AN ESTIMATE (wave
+ *  159 round QZ pass 9i, lane WK — the review, every seat: "Confidence: No estimate given by the manager" filled a field on every
+ *  card that had no figure, a row of filler). Null when no figure was given, and the card leaves the row out; a card whose manager
+ *  gave one keeps the row and the figure (owner item OI-P7-5: the row stays WHEN a value exists). An unscored card still never
+ *  reads as a confident one — it shows no confidence at all. Lane WH's words for none ("No estimate given by the manager") are
+ *  retired with the row. */
+function confidenceOf(input: Record<string, unknown>): string | null {
   const raw = input.confidence
   const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN
-  if (!Number.isFinite(n) || n < 0) return CONFIDENCE_NONE
+  if (!Number.isFinite(n) || n < 0) return null
   const pct = n <= 1 ? Math.round(n * 100) : Math.round(n)
-  return pct <= 100 ? `${pct}%, the manager's own estimate` : CONFIDENCE_NONE
+  return pct <= 100 ? `${pct}%, the manager's own estimate` : null
 }
-const CONFIDENCE_NONE = "No estimate given by the manager"
+
+/** PURE — THE REASON A MANAGER RECORDED, or null (wave 159 round QZ pass 9i, lane WK — the review, owner and office broker: "Why,
+ *  in the manager's words" read "Paid-ad creative … — review its headline, text and button before it can run as a paid ad", the
+ *  task restated, not a reason). Only a reason someone recorded is quoted; a sentence this product composed is not passed off as
+ *  the manager's words:
+ *   · agent_actions (marketing, asset, ads) — `rationale` is the manager's own column (lib/kernel/command-center.ts mapAction).
+ *   · held_send — the send gate's recorded reason (governance.rationale, "Held by the send gate: …").
+ *   · client_message — the producer's own rationale (agent_client_messages.rationale), which the loader carries as
+ *     `actionInput.briefing`; its `rationale` is a sentence the loader composes ("… drafted a seller update via email —
+ *     review/edit before it reaches the client"), so it is not quoted.
+ *   · every content queue (lib/kernel/approval-sources.ts toAction — social, newsletter, direct mail, ad creative, predicted
+ *     seller, deal tasks, follow-ups, blog, podcast) — the loader builds the sentence from the row's fields ("Paid-ad creative
+ *     "X" — review its headline…"): no reason was recorded, and the card's own preview already shows those fields.
+ *  Nothing is invented: no reason recorded, no "Why" block. */
+function recordedReasonOf(a: CommandCenterAction): string | null {
+  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
+  switch (a.queue) {
+    case "marketing": case "asset": case "ads": case "held_send": return text(a.rationale)
+    case "client_message": return text(a.actionInput?.briefing)
+    default: return null
+  }
+}
 
 function nextStepOf(a: CommandCenterAction, expiredHold: boolean): string {
   if (expiredHold) return "It was not sent. Re-drafting puts it back for approval against the conversation as it stands; dismissing closes it."
@@ -1957,6 +1993,8 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
   // it, holds Approve and says why; Reject stays. This is the card's own care — the door's authority is unchanged.
   const unseen = action.queue === "newsletter" ? newsletterUnseenReason(action.actionInput) : null
   const deadline = deadlineOf(action, isExpiredHold)
+  const reason = recordedReasonOf(action)
+  const confidence = confidenceOf(action.actionInput)
   const title = titleOf(action)
   const cardId = `decision-${action.id}`
 
@@ -2021,18 +2059,22 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
         <span className={`mt-0.5 shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${status.cls}`}>{status.text}</span>
       </div>
 
-      <figure className="mt-3 rounded-xl bg-vip-sand/70 px-3.5 py-3">
-        <figcaption className="text-xs font-semibold uppercase tracking-[0.12em] text-vip-ink">Why, in the manager&apos;s words</figcaption>
-        <blockquote className="mt-1 text-sm leading-relaxed text-vip-ink">{action.rationale ?? "The manager gave no reason in words. Read the draft before you decide."}</blockquote>
-        <p className="mt-1.5 text-xs text-vip-ink">Its reasoning, not a checked fact.</p>
-      </figure>
+      {/* Only a reason someone recorded (recordedReasonOf, lane WK): a card with none shows no "Why" block — the loader's own
+          sentence restated the task, and "The manager gave no reason in words" filled the block with nothing. */}
+      {reason ? (
+        <figure className="mt-3 rounded-xl bg-vip-sand/70 px-3.5 py-3" data-recorded-reason="">
+          <figcaption className="text-xs font-semibold uppercase tracking-[0.12em] text-vip-ink">Why, in the manager&apos;s words</figcaption>
+          <blockquote className="mt-1 text-sm leading-relaxed text-vip-ink">{reason}</blockquote>
+          <p className="mt-1.5 text-xs text-vip-ink">Its reasoning, not a checked fact.</p>
+        </figure>
+      ) : null}
 
       <p className="mt-3 text-sm text-foreground"><span className="font-semibold">Next step: </span>{nextStepOf(action, isExpiredHold)}</p>
 
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
         <div><dt className="text-xs text-muted-foreground">Deadline</dt><dd className={deadline.late ? "font-medium text-destructive" : "text-foreground"}>{deadline.text}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Proposed</dt><dd className="text-foreground">{freshnessOf(action)}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Confidence</dt><dd className="text-foreground">{confidenceOf(action.actionInput)}</dd></div>
+        {confidence ? <div><dt className="text-xs text-muted-foreground">Confidence</dt><dd className="text-foreground">{confidence}</dd></div> : null}
         <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.authority ? `${action.authority.ownerName}'s work; ${action.managerLabel} drafted it` : `${action.managerLabel} drafted it; ${canDecide ? "you decide" : "a broker decides"}`}</dd></div>
       </dl>
       {action.authority ? (
@@ -2111,7 +2153,9 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
               ) : null}
             </>
           )}
-          {textOf(action.actionInput.briefing) ? <p className="text-xs text-muted-foreground">Note for the agent: {String(action.actionInput.briefing)}</p> : null}
+          {/* TOMBSTONE — "Note for the agent: {briefing}" was a small line here. The briefing IS the producer's own recorded
+              rationale (agent_client_messages.rationale, carried as actionInput.briefing), so it is now the card's "Why, in the
+              manager's words" block above (recordedReasonOf, lane WK) — the same words, said once, where a reason is read. */}
         </div>
       ) : null}
       {edited ? <p className="mt-2 text-xs font-medium text-foreground">Edited — your version is what will be sent.</p> : null}

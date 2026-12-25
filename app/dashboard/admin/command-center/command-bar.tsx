@@ -75,12 +75,13 @@ export function CommandBar() {
         {!result && !pending && (
           <div className="flex flex-wrap gap-1.5">
             {EXAMPLES.map((ex) => (
+              // 44 px at EVERY width, 14 px text (wave 159 round QZ pass 9i, lane WK — the review at 1440: the chips were ~24px tall
+              // with 12px words; lane FR-A's 44px stopped at lg). The same chips, the same examples.
               <button
                 key={ex}
                 type="button"
                 onClick={() => setText(ex)}
-                // 44 px below md, 12 px text (wave 159 round QZ, lane FR-A — the review: the suggestion chips were 22–32 px).
-                className="min-h-touch rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600 hover:bg-slate-200 lg:min-h-0"
+                className="inline-flex min-h-touch items-center rounded-full bg-slate-100 px-3.5 py-1 text-sm text-slate-700 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {ex}
               </button>

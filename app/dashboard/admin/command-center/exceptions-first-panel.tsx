@@ -214,8 +214,9 @@ export interface DecisionRailAuthority {
 /** ONE ITEM THIS SEAT DECIDES ON THE APPROVALS PAGE, named (wave 159 round QZ pass 9b, lane WF — the review, team lead: "1 approval
  *  waits on you" and nothing said WHICH). Only what the loader already holds (lib/kernel/approval-sources.ts builds each row): its
  *  kind, the name a person gave it — a newsletter's campaign name or subject line, an ad's headline or variation name, a blog
- *  post's or podcast episode's title — how long ago it was proposed, and whether it is overdue. Never the body or a recipient:
- *  the rail of a review seat carries no draft (decisionRailFor). The Approvals page gives no item an address of its own
+ *  post's or podcast episode's title — how long ago it was proposed, and whether it is overdue. Never the whole body or a
+ *  recipient: the rail of a review seat carries no draft card (decisionRailFor) — only a newsletter's bounded opening (`opening`,
+ *  lane WK), for an item this seat decides on that page. The Approvals page gives no item an address of its own
  *  (app/approvals/page.tsx keys its cards by id but renders no id or anchor, and loads them after the page opens), so the link is
  *  that page, and the name is how it is found there. */
 export interface ApprovalsPageItem {
@@ -234,6 +235,25 @@ export interface ApprovalsPageItem {
    *  same verdict the decision card prints) and how many findings it recorded; null when no verdict was recorded — said as not
    *  run, never as cleared (fail closed). Absent: an older builder. */
   check?: { status: "clear" | "advisory" | "blocked"; findings: number } | null
+  /** THE OPENING OF A NEWSLETTER THIS SEAT DECIDES (wave 159 round QZ pass 9i, lane WK — the review, team lead: "no preview of the
+   *  newsletter in the row"). The first lines of the issue as stored — `body_text`, the issue as a person reads it, else
+   *  `content_preview` (the same two fields the decision card reads, newsletterBodyOf) — cut to APPROVALS_PAGE_OPENING characters
+   *  before it leaves the server, and only for an item the Approvals page's own gate admits this seat for (decisionRailFor
+   *  `approvalsPage`). Never the whole issue and never a recipient: the rest is read, and decided, on the Approvals page. Null when
+   *  nothing is stored; absent: an older builder. */
+  opening?: string | null
+}
+
+/** The most of a newsletter's stored text that reaches a review seat's rail — the row shows an excerpt of it (whole paragraphs,
+ *  sentences or words, command-center-client.tsx ApprovalsPageYours), never more. */
+export const APPROVALS_PAGE_OPENING = 600
+
+/** PURE — the opening of a newsletter on the Approvals page, bounded (null for any other kind, or when nothing is stored). */
+function approvalsPageOpening(a: CommandCenterAction): string | null {
+  if (a.queue !== "newsletter") return null
+  const i = a.actionInput ?? {}
+  const text = typeof i.body_text === "string" && i.body_text.trim() ? i.body_text.trim() : typeof i.content_preview === "string" ? i.content_preview.trim() : ""
+  return text ? text.slice(0, APPROVALS_PAGE_OPENING) : null
 }
 
 /** PURE — the name a person gave an Approvals-page row, by its kind (null when none was recorded). */
@@ -322,7 +342,12 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
     const c = delegated?.cards[a.id]
     return c ? { ...a, authority: { ownerName: c.ownerName, whyYou: c.whyYou, alternates: [...c.alternates], routedTo: c.routedTo, revision: c.revision ?? null } } : a
   }
-  const plain = (a: CommandCenterAction): CommandCenterAction => ({ ...a, rationale: a.rationale === null ? null : plainOr(a.rationale, `${a.managerLabel} proposed this. Its stated reason is not in plain words; open the item to read the draft.`) })
+  // A client message's recorded reason travels as `actionInput.briefing` and is the card's "Why" now (lane WK — recordedReasonOf),
+  // so it gets the same plain-words rule as the rationale before it leaves the server.
+  const plainBriefing = (a: CommandCenterAction): Record<string, unknown> => (typeof a.actionInput?.briefing === "string" && a.actionInput.briefing.trim()
+    ? { ...a.actionInput, briefing: plainOr(a.actionInput.briefing, `${a.managerLabel} recorded a reason that is not in plain words; read the draft before you decide.`) }
+    : a.actionInput)
+  const plain = (a: CommandCenterAction): CommandCenterAction => ({ ...a, actionInput: plainBriefing(a), rationale: a.rationale === null ? null : plainOr(a.rationale, `${a.managerLabel} proposed this. Its stated reason is not in plain words; open the item to read the draft.`) })
   // YOURS ON THE APPROVALS PAGE (wave 159 round QZ pass 8, lane VE — the review, team lead: the rail said "Decisions for you 0" and
   // the row "Follow only" for a newsletter the next paragraph said the lead may decide on the Approvals page). A seat outside the
   // Command Center door's roster is handed no card for it (that door would refuse), but what the Approvals page's own gate admits
@@ -336,7 +361,7 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
         yours: atApprovalsPage.length, overdue: atApprovalsPage.filter((a) => a.slaLevel === "breached").length, kinds: approvalsPageKinds(atApprovalsPage),
         // Named, oldest first, as the loader measured them (lane WF): what the seat looks for on the Approvals page.
         items: [...atApprovalsPage].sort((x, y) => y.ageHours - x.ageHours).map((a) => ({ id: a.id, noun: APPROVALS_PAGE_NOUN[a.queue] ?? "item", subject: approvalsPageSubject(a), ageHours: a.ageHours, proposed: !!a.proposedAt, overdue: a.slaLevel === "breached",
-          subjectLine: approvalsPageSubjectLine(a), check: a.compliance ? { status: a.compliance.status, findings: a.compliance.findings.length } : null })),
+          subjectLine: approvalsPageSubjectLine(a), check: a.compliance ? { status: a.compliance.status, findings: a.compliance.findings.length } : null, opening: approvalsPageOpening(a) })),
       }
     : null
   const thereLine = approvalsPage ? ` ${approvalsPage.kinds.charAt(0).toUpperCase() + approvalsPage.kinds.slice(1)} ${approvalsPage.yours === 1 ? "is" : "are"} yours to decide on the Approvals page.` : ""
@@ -529,7 +554,21 @@ export interface ExceptionsFirstPanelProps {
    *  with no formatting context of its own: its lines and its own boxed parts (each a flow-root) narrow while the rail is beside
    *  them and run the full width the moment it ends. Absent: nothing. */
   trailing?: ReactNode
+  /** THE LOWER BLOCKS FOLD ON A NARROW SCREEN (wave 159 round QZ pass 9i, lane WK — the review, owner: the page ran ~8,900px at
+   *  360, its decisions followed by the numbers, the workspaces, what ran, the quarter review, policy decisions, "Who may decide"
+   *  and manager trust). Given, below 1024px those blocks are behind ONE disclosure under the decisions, closed on arrival; from
+   *  1024px nothing changes. `also` names the page's own lower blocks marked with LOWER_FOLD (page.tsx: manager trust), so the
+   *  summary lists everything it holds. Nothing is deleted, and nothing that needs a person folds: the hero, the decision rail, the
+   *  setup checklist, "Everything that needs a person" and the areas not checked stay in view, and a folded card that holds
+   *  something flagged (data-needs-person) or the link's target (:target) shows anyway. Absent: no fold (every other seat). */
+  foldLower?: { also?: readonly string[] } | null
 }
+
+/** THE LOWER FOLD'S RULE, one class (lane WK). Below 1024px, while the page's fold disclosure ([data-lower-fold]) is closed, an
+ *  element carrying it is not drawn — unless it is the URL's target or holds it (a link like "See who decides" still lands), or
+ *  holds something flagged for a person (data-needs-person). The DOM, the reading order and the float layout from 1280px are
+ *  unchanged: the blocks stay where they are (the beside-rail cards stay direct children of the work column, lane SC1 / WH). */
+export const LOWER_FOLD = "max-lg:[body:has([data-lower-fold]:not([open]))_&:not(:target):not(:has(:target)):not(:has([data-needs-person]))]:hidden"
 
 /** A suggested next step for an empty hero — words and a link, never a decision. */
 export interface HeroSuggestion {
@@ -577,7 +616,7 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null, scopeNote = null, decisionsJump = null, agentsUnit = null, scopeFilter = null, trailing = null, approvalsPageYours = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null, scopeNote = null, decisionsJump = null, agentsUnit = null, scopeFilter = null, trailing = null, approvalsPageYours = null, foldLower = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
   // Needs YOU = what this viewer may act on; an item the rail hands to someone else waits on them (lane SC1). Both are counted
@@ -699,11 +738,21 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
   const heroLeadsToApprovalsPage = darkHero && !!verdict?.door && darkDoorHref === verdict.door.href && verdict.mayDecide
   const heroIsAllThatWaits = heroLeadsToApprovalsPage && (queueWaiting ?? 0) === 0 && approvalsPageYours !== null && approvalsPageYours <= (verdict?.mine ?? 0)
   const masthead = heroLeadsToRail || heroIsAllThatWaits ? null : decisionsJump
+  // THE LOWER FOLD (lane WK): what it holds, named in its summary — the panel's own lower blocks, then the page's (`also`).
+  const foldNames = foldLower
+    ? [!scopeUnchecked ? "the numbers" : null, workspaces ? "your workspaces" : null, view && !scopeUnchecked ? "what ran" : null, ...(foldLower.also ?? [])].filter((n): n is string => !!n)
+    : []
+  const lower = foldNames.length > 0 ? ` ${LOWER_FOLD}` : ""
 
   return (
     <section aria-labelledby="command-center-heading" className="space-y-6 sm:space-y-8" data-role-shape={shape}>
       {/* The masthead — whose view this is, and the one sentence. */}
-      <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+      {/* FROM 1280px, TWO COLUMNS ON ONE TOP LINE (wave 159 round QZ pass 9i, lane WK — the review, owner at 1280 / 1440: the pill,
+          the "Yours because…" line and the Viewing select were "a loose right-hand stack that does not align with the headline").
+          There the header is a grid: the headline's column and the scope stack's, both starting on the eyebrow's line (items-start),
+          and the stack's lines end on the content column's right edge (xl:items-end, xl:text-right). Below 1280px it is the flex
+          row it was — beside the headline when it fits, under it, left-aligned, when it wraps (lane WC). */}
+      <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4 xl:grid xl:grid-cols-[minmax(0,1fr)_auto] xl:items-start" data-masthead="">
         <div className="min-w-0 max-w-3xl">
           {/* Wraps on a phone (the round-QZ review: at 360 / 390 "Command Center" and the brokerage's name were squeezed into two
               narrow columns of wrapped words beside each other). */}
@@ -713,7 +762,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption font-semibold uppercase tracking-[0.18em] text-brand-cyan" data-eyebrow="">
             <span aria-hidden="true" className="h-px w-8 bg-vip-champagne" />
             <span className="whitespace-nowrap">Command Center</span>
-            {tenantName ? <><span aria-hidden="true" className="hidden sm:inline" data-eyebrow-separator="">·</span><span className="basis-full normal-case tracking-normal sm:basis-auto" data-tenant-name>{tenantName}</span></> : null}
+            {tenantName ? <><span aria-hidden="true" className="hidden sm:inline" data-eyebrow-separator="">·</span><span className="basis-full normal-case tracking-normal sm:basis-auto" data-tenant-name data-session-tenant-name={tenantName}>{tenantName}</span></> : null}
           </p>
           <h1 id="command-center-heading" className="mt-3 font-display text-hero font-normal tracking-[-0.015em] text-vip-ink">
             What needs you <em className="font-normal italic text-vip-marine">right now</em>
@@ -724,18 +773,22 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             scope pill sat right-aligned under a left-aligned headline). The block had `ml-auto`, which pushes it right even on a
             line of its own. Without it the header's `justify-between` places it: at the right edge when it stands BESIDE the
             headline, at the left edge — in line with the headline — when it wraps under it. Its lines start at the left either way. */}
-        <div className="flex min-w-0 flex-col items-start gap-2" data-masthead-scope="">
+        <div className="flex min-w-0 flex-col items-start gap-2 xl:max-w-xs xl:items-end xl:text-right" data-masthead-scope="">
           {/* A plain label below sm (wave 159 round QZ, lane FR-A — at 390 the full-width bordered pill read as a disabled input);
               the pill from sm up. It is text, never a control. */}
           <p className="inline-flex max-w-full items-center gap-2 text-sm text-foreground sm:min-h-touch sm:rounded-full sm:border sm:border-border sm:bg-card sm:px-4 sm:shadow-panel">
             <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-vip-champagne" />
             <span className="font-semibold">{role.label}</span>
-            <span aria-hidden="true" className="text-muted-foreground">·</span>
-            <span className="truncate text-muted-foreground" title={scopeLabel}>{scopeLabel}</span>
+            {/* THE SCOPE SAID ONCE IN THE MASTHEAD (wave 159 round QZ pass 9i, lane WK — the review, office broker: the scope was stated
+                by the header chip, the shell's banner, this pill and the Viewing select). With a filter, the select right below
+                states the scope and changes it, so the pill names the role only; without one the pill keeps the scope — it is then
+                the masthead's only statement of it. The shell's banner is lane WS's rule and stays. */}
+            {scopeFilter ? null : <><span aria-hidden="true" className="text-muted-foreground">·</span>
+            <span className="truncate text-muted-foreground" title={scopeLabel}>{scopeLabel}</span></>}
           </p>
           <p className="max-w-sm text-caption text-muted-foreground" data-scope-caption={scopeNote ? "basis" : "lens"}>{scopeNote ?? role.lens}</p>
           {/* The filter narrows the scope named just above it (lane WH — survivor of the board's data-board-filter row). */}
-          {scopeFilter ? <div className="w-full max-w-sm sm:w-auto" data-masthead-filter="">{scopeFilter}</div> : null}
+          {scopeFilter ? <div className="w-full max-w-sm sm:w-auto xl:max-w-xs" data-masthead-filter="">{scopeFilter}</div> : null}
           {masthead}
         </div>
       </header>
@@ -820,7 +873,11 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                     {verdict && !verdict.mayDecide
                       ? `Not yours to decide — ${verdict.decidedBy ? `it goes to ${verdict.decidedBy}` : "a person whose seat covers it decides"}. You can follow it here.`
                       : verdict?.door
-                        ? `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} on the Approvals page${verdict.mine < verdict.of ? ` — ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`}; the rest go to someone else` : ""}. In the Command Center a broker, the brokerage owner or an admin decides it.`
+                        // SAID ONCE, WITH ONE ROUTE (wave 159 round QZ pass 9i, lane WK — the review, team lead: one action explained five
+                        // times, among them "In the Command Center a broker, the brokerage owner or an admin decides it"). The button is the
+                        // one route; this line is the reviewer's short form ("Approve or decline on the Approvals page"), plus which of the
+                        // item's drafts are this seat's when not all are. Who decides in the Command Center is "Who may decide"'s to say.
+                        ? `${CATEGORY_WORDS[top.category].ask} on the Approvals page${verdict.mine < verdict.of ? ` — ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`}; the rest go to someone else` : ""}.`
                       : verdict && verdict.mine < verdict.of
                         ? `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`} — the rest go to someone else`
                         : `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on ${pluralize(top.evidence.count, "record")}`}
@@ -918,14 +975,34 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               the setup hero leads, the checklist is inside it, above). */}
           {setupCard && !(!top && view && setup) ? <div className="min-w-0 xl:flow-root" data-setup-card="">{setupCard}</div> : null}
 
+          {/* THE LOWER FOLD'S ONE DISCLOSURE (lane WK — the review, owner: ~8,900px at 360). Below 1024px, under the decisions and
+              the setup checklist, closed on arrival; it names what it holds. The blocks stay where they are in the page (LOWER_FOLD
+              hides them while it is closed), so the layout from 1024px — where it is not drawn — is unchanged. */}
+          {foldNames.length > 0 ? (
+            <details className="group lg:hidden" data-lower-fold="">
+              <summary className={`flex min-h-touch cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-panel border border-border bg-card px-5 py-3 shadow-panel [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
+                <span className="min-w-0">
+                  <span className="block font-display text-title font-normal text-vip-ink">More on this page</span>
+                  <span className="block text-sm text-muted-foreground" data-lower-fold-holds={foldNames.length}>{grantList(foldNames).replace(/^./, (c) => c.toUpperCase())}</span>
+                </span>
+                <span aria-hidden="true" className="text-sm font-medium text-primary">
+                  <span className="group-open:hidden">Show</span><span className="hidden group-open:inline">Hide</span>
+                </span>
+              </summary>
+            </details>
+          ) : null}
+
           {/* The four numbers, on a hairline grid. The label comes first in the reading order, the figure under it. */}
           {/* The numbers size to the column they sit in (a container query), not the window: beside the rail on a 1280 screen the
               column is narrower than a phone in landscape, and four figures there would clip. */}
           {!scopeUnchecked && (
-          <div className="@container xl:flow-root">
-          {/* Four tiles, or three when money at risk is not drawn: at two to a row the odd last one spans its row, and from @2xl
-              one row of all of them — never a blank cell. */}
-          <ul className={`grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border shadow-panel [&>*:last-child:nth-child(odd)]:col-span-2 @2xl:[&>*:last-child:nth-child(odd)]:col-span-1 ${stats.length === 4 ? "@2xl:grid-cols-4" : "@2xl:grid-cols-3"}`} aria-label="At a glance" data-glance-tiles={stats.length}>
+          <div className={`@container xl:flow-root${lower}`} data-lower={lower ? "numbers" : undefined}>
+          {/* Four tiles, or three when money at risk is not drawn: at two to a row the odd last one spans its row, and once the
+              column is wide enough one row of all of them — never a blank cell. THREE IN A ROW FROM @lg (wave 159 round QZ pass 9i,
+              lane WK — the review, owner at 1280: "the three-stat strip breaks 2+1, leaving a half-empty row"): beside the floated
+              rail the column is ~550px, under @2xl (672px), so three tiles waited for a width the column never reached; three fit
+              from @lg (512px). Four tiles keep @2xl. */}
+          <ul className={`grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border shadow-panel [&>*:last-child:nth-child(odd)]:col-span-2 ${stats.length === 4 ? "@2xl:grid-cols-4 @2xl:[&>*:last-child:nth-child(odd)]:col-span-1" : "@lg:grid-cols-3 @lg:[&>*:last-child:nth-child(odd)]:col-span-1"}`} aria-label="At a glance" data-glance-tiles={stats.length}>
             {stats.map((s) => {
               const figure = /^[$\d]/.test(s.value)
               return (
@@ -946,7 +1023,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               this seat does not have is not described here (the review read "Not in your role's menu: Listings" under a setup
               step that opens Listings). */}
           {workspaces && (
-            <nav aria-labelledby="workspaces-heading" className="@container xl:flow-root">
+            <nav aria-labelledby="workspaces-heading" className={`@container xl:flow-root${lower}`} data-lower={lower ? "workspaces" : undefined}>
               <h2 id="workspaces-heading" className="font-display text-heading font-normal text-vip-ink">Your workspaces</h2>
               {workspaces.platform ? (
                 <p className="mt-3 max-w-2xl text-sm text-muted-foreground">
@@ -1082,7 +1159,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
 
           {/* Evidence — what the AI team and your people handled, and what was checked. */}
           {view && !scopeUnchecked && (
-            <div className="xl:flow-root">
+            <div className={`xl:flow-root${lower}`} data-lower={lower ? "what-ran" : undefined}>
             {/* ONE "HANDLED AUTOMATICALLY" (wave 159 round QZ pass 9, lane WC — the review, owner: the phrase and its count were a
                 glance tile AND this accordion's title). The tile is the count; this is what is behind it — the breakdown, and what
                 each area checked — titled for that, and it says which tile it breaks down. The count is the tile's (the same
@@ -1126,11 +1203,11 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           {/* Beside the rail (lane SC1): each card is its own formatting context, so it narrows beside the floated rail and takes
               the full width below it — the left column no longer ends hundreds of pixels above the rail. */}
           {besideRail(after).map((card, i) => (
-            <div key={i} className="min-w-0 xl:flow-root" data-beside-rail="">{card}</div>
+            <div key={i} className={`min-w-0 xl:flow-root${lower}`} data-beside-rail="" data-lower={lower ? "card" : undefined}>{card}</div>
           ))}
 
           {/* Flows around the rail (lane WH): no formatting context here, so its lines take the full width once the rail ends. */}
-          {trailing ? <div className="min-w-0" data-reflows-beside-rail="">{trailing}</div> : null}
+          {trailing ? <div className={`min-w-0${lower}`} data-reflows-beside-rail="" data-lower={lower ? "trailing" : undefined}>{trailing}</div> : null}
       </div>
     </section>
   )
@@ -1164,7 +1241,26 @@ export interface AuthorityInspectorView {
  *  DECISION_DOMAINS[domain].door, word for word except a code name in parentheses (a function a person never sees —
  *  "(requireMarketingApprover)"). When the rail counts items this seat decides on the Approvals page (decisionRailFor, the
  *  Approvals page's own gate), it says so: those are decided there, whatever kind of decision is chosen above. */
-function whereDecidedLine(door: string, approvalsPageKinds?: string | null): string {
+/*  PLACES A PERSON CAN FIND (wave 159 round QZ pass 9i, lane WK — the review, team lead: "Where it is decided: Marketing approval
+ *  and standing automation policies" — the names of two mechanisms, not a place; its fix: "On the Approvals page"). A door whose
+ *  words name a mechanism is said as the places it opens on, from the code that holds it:
+ *   · campaign — "Marketing approval (requireMarketingApprover)" is called only by app/actions/marketing-studio.ts approveAsset /
+ *     rejectAsset, whose callers are the Marketing Studio (app/dashboard/marketing/studio) and Settings → Campaign Bundles' stills
+ *     cards (app/settings/campaign-bundles); "standing automation policies" are the policies on record in the tenant's settings
+ *     (publication_approval.standing_automation). Who may SIGN one is not restated here (standingPolicySignerPermitted holds it).
+ *     When this seat decides something on the Approvals page right now, that place comes first.
+ *  Every other door is a place already ("Command Center decision cards and mobile approvals", "Finance desk", …) and reads as the
+ *  kernel wrote it. The kernel's door strings are unchanged — this is the panel's wording of them, never a second rule. */
+const DOOR_PLACES: Readonly<Record<string, { alone: string; withApprovalsPage: (kinds: string) => string }>> = {
+  campaign: {
+    alone: "In the Marketing Studio or Settings → Campaign Bundles, or under a standing automation policy on record.",
+    withApprovalsPage: (kinds) => `On the Approvals page, for what waits on you now (${kinds}). Other marketing is approved in the Marketing Studio or Settings → Campaign Bundles, or goes out under a standing automation policy on record.`,
+  },
+}
+
+function whereDecidedLine(door: string, approvalsPageKinds?: string | null, domain?: string | null): string {
+  const places = domain ? DOOR_PLACES[domain] : undefined
+  if (places) return approvalsPageKinds ? places.withApprovalsPage(approvalsPageKinds) : places.alone
   const plain = door.replace(/\s*\((?:[a-z]+[A-Z][A-Za-z]*|[a-z]+(?:_[a-z]+)+)\)/g, "").trim()
   const there = approvalsPageKinds ? ` What waits on you now — ${approvalsPageKinds} — is decided on the Approvals page.` : ""
   return `${plain.charAt(0).toUpperCase() + plain.slice(1)}${/[.!?]$/.test(plain) ? "" : "."}${there}`
@@ -1214,20 +1310,36 @@ function mayBadge(p: { may: boolean; away: boolean; within?: string | null }): s
   return "May not"
 }
 
-/** PURE — the inspector's "You" line, from the same answer: the whole question, the part of the brokerage that is yours, or not. */
+/** PURE — the inspector's "You" line, from the same answer: the whole question, the part of the brokerage that is yours, or not.
+ *  TWO LABELLED CASES FOR A PART (wave 159 round QZ pass 9i, lane WK — the review, office broker: "You may decide this for clients
+ *  in your office" above "It would go to: Dana Whitfield (owner)" read as two answers to one question; its fix: two labelled
+ *  cases). For a seat that decides only its own part (`you.within`) this row is that part alone; who decides the REST of the
+ *  brokerage, and whom to ask about it, is the next row's (restOfBrokerageLine) — one fact per row, each under its own label. */
 function youLine(g: { you: { may: boolean; why: string; within?: string | null }; askWho?: string | null }): string {
   const why = g.you.why.replace(/\.$/, "")
   if (g.you.may) return `You may decide this — ${why}.`
-  if (g.you.within) return `You may decide this for ${g.you.within} — ${why}.${g.askWho ? ` Ask ${g.askWho} about the rest of the brokerage.` : ""}`
+  if (g.you.within) return `You may decide this for ${g.you.within} — ${why}.`
   return `You may not decide this — ${why}.${g.askWho ? ` Ask ${g.askWho}.` : ""}`
+}
+
+/** PURE — the second labelled case for a seat that decides only its own part (lane WK): the rest of the brokerage goes to the
+ *  selection's pick for the whole brokerage (inspectDecisionAuthority → selectDecisionActor on `{ kind: "scope" }`, `decidedBy`),
+ *  and the viewer is told to ask them about it only when the kernel names them to ask (`askWho` — the pick, in the viewer's lens,
+ *  not the viewer). Nobody picked: it is escalated, as the kernel's own fallback says. */
+function restOfBrokerageLine(g: { decidedBy: string | null; decidedIsYou?: boolean; askWho?: string | null; you: { within?: string | null } }): string {
+  if (!g.decidedBy) return "Nobody — it would be escalated, never left unowned and never sent to the owner by default"
+  if (g.decidedIsYou) return "You"
+  const who = g.decidedBy.charAt(0).toUpperCase() + g.decidedBy.slice(1)
+  return `It would go to ${who}${g.askWho ? ` — ask them about anything outside ${g.you.within ?? "your part"}` : ""}.`
 }
 
 /** PURE — "It would go to": the person, and nothing else (wave 159 round QZ pass 8, lane VE — the review, office broker: this line
  *  gave one reason, "no client is named here", while "Why" beside it gave another, "the lightest recent load"). The ONE reason the
  *  selection used is "Why" — lib/kernel/approval-authority.ts selectDecisionActor → pickFrom / pickWhy, the first ranking key on
  *  which the person beat the runner-up. What lane FR-A's sentence carried — that the viewer decides it for their own part of the
- *  brokerage and whom to ask about the rest — is said by "You" (youLine: "You may decide this for clients in your office … Ask Dana
- *  Whitfield (owner) about the rest of the brokerage"), so nothing it told the broker is lost. */
+ *  brokerage and whom to ask about the rest — is said by two labelled rows since lane WK: "You" (youLine: "You may decide this for
+ *  clients in your office — …") and "Rest of the brokerage" (restOfBrokerageLine: "It would go to Dana Whitfield (owner) — ask them
+ *  about anything outside clients in your office"), so nothing it told the broker is lost. */
 /*  FOR THIS VIEWER (wave 159 round QZ pass 9f, lane WH — the review: the owner Dana Whitfield read "You may decide this" over "It
  *  would go to Dana Whitfield (owner)", her own name in the third person; the office broker and the team lead read "You may decide
  *  this for …" over the owner's name with nothing saying why). The person is still the selection's own pick, for the question the
@@ -1240,7 +1352,9 @@ function goesToLine(g: { decidedBy: string | null; decidedIsYou?: boolean; you: 
   if (g.decidedIsYou) return "You"
   const who = g.decidedBy.charAt(0).toUpperCase() + g.decidedBy.slice(1)
   if (g.you.may) return `${who} — the one the selection picks; you may decide it too`
-  if (g.you.within) return `${who} — this question covers the whole brokerage, not only ${g.you.within}`
+  // TOMBSTONE — the `you.within` clause ("— this question covers the whole brokerage, not only clients in your office") was this
+  // line's (lane WH). A seat that decides only its part now reads two labelled rows, "You" and "Rest of the brokerage"
+  // (restOfBrokerageLine above, lane WK), so this line is no longer drawn for it.
   return who
 }
 
@@ -1335,8 +1449,14 @@ export function AuthorityInspectorPanel({ view, reflow = false }: { view: Author
               selection's reason, the AI ISA's part and its standing grants, and every person with their own reason. */}
           <dl className={reflow ? "grid gap-3 text-sm xl:block xl:space-y-3" : "grid gap-3 text-sm"} data-inspector-answer="">
             <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">You</dt><dd className="text-foreground" data-you={g.you.may ? "yes" : g.you.within ? "within" : "no"}>{youLine(g)}</dd></div>
-            <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">It would go to</dt><dd className="text-foreground" data-goes-to={!g.decidedBy ? undefined : g.decidedIsYou ? "you" : g.you.may ? "also-you" : g.you.within ? "within" : undefined}>{g.decidedBy ? goesToLine(g) : "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
-            <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">Where it is decided</dt><dd className="text-foreground" data-where-decided="">{whereDecidedLine(g.door, view.approvalsPageKinds)}</dd></div>
+            {/* A seat that decides only its part reads TWO labelled cases (lane WK): its part ("You") and the rest of the brokerage
+                — who decides it, and whom to ask. Every other seat reads "It would go to", as before. */}
+            {!g.you.may && g.you.within ? (
+              <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">Rest of the brokerage</dt><dd className="text-foreground" data-goes-to="within">{restOfBrokerageLine(g)}</dd></div>
+            ) : (
+              <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">It would go to</dt><dd className="text-foreground" data-goes-to={!g.decidedBy ? undefined : g.decidedIsYou ? "you" : g.you.may ? "also-you" : undefined}>{g.decidedBy ? goesToLine(g) : "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
+            )}
+            <div className="sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"><dt className="text-xs text-muted-foreground sm:pt-0.5">Where it is decided</dt><dd className="text-foreground" data-where-decided="">{whereDecidedLine(g.door, view.approvalsPageKinds, g.domain)}</dd></div>
           </dl>
           <details open={view.open ?? false} className="group" data-inspector-rule="">
             <summary className={`inline-flex min-h-touch cursor-pointer items-center rounded-md text-sm font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>

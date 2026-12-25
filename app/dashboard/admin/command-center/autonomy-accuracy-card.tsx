@@ -42,17 +42,21 @@ export function AutonomyAccuracyCard({ summary }: { summary: AutonomyAccuracySum
         </Link>
       </div>
 
+      {/* WHAT THE COUNTS COVER (wave 159 round QZ pass 9i, lane WK — the review, office broker and team lead: "2 kinds of work a
+          person approves" inside a one-office / one-team view, beside one newsletter in scope). The accuracy gate is measured for
+          the whole brokerage (page.tsx: loadAccuracyGateReport(brokerageId) — per kind of work, with no office or team column), so
+          the counts say so in every view; true for the owner as well, and never read as this view's own. */}
       {hasSignal ? (
-        <div className="mt-3 flex flex-wrap gap-4 text-sm">
+        <div className="mt-3 flex flex-wrap gap-4 text-sm" data-accuracy-scope="brokerage">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="h-4 w-4 text-emerald-600" />
             <span className="font-semibold">{earned}</span>
-            <span className="text-muted-foreground">{earned === 1 ? "kind of work runs on its own" : "kinds of work run on their own"}</span>
+            <span className="text-muted-foreground">{earned === 1 ? "kind of work runs on its own" : "kinds of work run on their own"} across the brokerage</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Gauge className="h-4 w-4 text-amber-600" />
             <span className="font-semibold">{supervised}</span>
-            <span className="text-muted-foreground">{supervised === 1 ? "kind of work a person approves" : "kinds of work a person approves"}</span>
+            <span className="text-muted-foreground">{supervised === 1 ? "kind of work a person approves" : "kinds of work a person approves"} across the brokerage</span>
           </span>
           {gathering > 0 && (
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">

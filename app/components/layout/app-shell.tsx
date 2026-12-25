@@ -140,6 +140,9 @@ export function AppShell({ children }: AppShellProps) {
       router.push('/login')
     }
   }, [needsAuth, router])
+  // The page's own session-read brokerage name (usePageTenantName — the brand's fallback until the badge route answers, lane WK).
+  // A hook, so it is called on every render, before any early return; it reads once the shell (and its <main>) is drawn.
+  const pageTenantName = usePageTenantName(pathname, !shouldBypass && !isLoading && !!user)
 
   if (shouldBypass) {
     return <>{children}</>
@@ -220,7 +223,16 @@ export function AppShell({ children }: AppShellProps) {
   // while the verdict is pending — it marks where the person is, and the page already gated them (lane WS, pass 9).
   // PIN MOVED, RULE KEPT (scripts/wave159-fc-guard.ts B, APPLIES): the same verdict on the same scoped menu, plus the path.
   const navigation = withoutRefusedCommandCenter(scopedNavigation, badgeCounts?.command_center, pathname)
-  const tenantName = badgeCounts?.tenant_name ?? null
+  // THE BROKERAGE'S NAME BEFORE THE BADGE ROUTE ANSWERS (wave 159 round QZ pass 9i, lane WK — the review, owner at 1280 / 1440:
+  // the rail read "Real Estate OS / Dana Whitfield" while every other seat's read "Larkhaven Realty Group", and at 360 / 390 the top
+  // bar named no brokerage). Cause, in code: the rail's brand, the top bar's tenant line and the scope chip all read ONE source —
+  // the client fetch of /api/dashboard/badge-counts above, sent after hydration and the session — and until it answers each draws
+  // its fallback (sidebar.tsx: the product's name over the person's). Nothing is owner-specific: the owner's captures were the
+  // ones taken while that route was still being answered. A page that already read the brokerage's name on the server, from the
+  // session (the Command Center's masthead — page.tsx tenantName from brokerages by the session's brokerage), declares it
+  // (data-session-tenant-name); the shell uses it until the route answers. The route's answer wins once it is in; the scope chip
+  // still waits for the route (lane FR-A — a scope is never guessed). `pageTenantName` is read above, before the early returns.
+  const tenantName = badgeCounts?.tenant_name ?? pageTenantName
   const tenantLogoUrl = badgeCounts?.tenant_logo_url ?? null
   // Where a surface genuinely needs ONE role name, it comes from the shared
   // precedence — never from heldRoles[0], which is unordered.
@@ -348,6 +360,28 @@ export function AppShell({ children }: AppShellProps) {
 function ShellInboxOutlet() {
   const { inboxOpen, setInboxOpen } = useShell()
   return <UnifiedInboxSlideOut open={inboxOpen} onOpenChange={setInboxOpen} />
+}
+
+/** PURE-ish — the brokerage name a page rendered from the SESSION on the server (`data-session-tenant-name` inside #main-content —
+ *  exceptions-first-panel.tsx masthead), read after the page renders and re-read when the page's content changes (the same
+ *  observer pattern as sidebar.tsx usePageLinkPaths). Null when the page declares none. Never a request of its own. */
+function usePageTenantName(pathname: string | null, shellDrawn: boolean): string | null {
+  const [name, setName] = useState<string | null>(null)
+  useEffect(() => {
+    const main = !shellDrawn || typeof document === 'undefined' ? null : document.getElementById('main-content')
+    if (!main) { setName(null); return }
+    let frame = 0
+    const read = () => {
+      frame = 0
+      const v = main.querySelector<HTMLElement>('[data-session-tenant-name]')?.getAttribute('data-session-tenant-name')?.trim() || null
+      setName((prev) => (prev === v ? prev : v))
+    }
+    read()
+    const observer = new MutationObserver(() => { if (!frame) frame = window.requestAnimationFrame(read) })
+    observer.observe(main, { childList: true, subtree: true })
+    return () => { observer.disconnect(); if (frame) window.cancelAnimationFrame(frame) }
+  }, [pathname, shellDrawn])
+  return name
 }
 
 /**
