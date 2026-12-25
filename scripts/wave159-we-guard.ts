@@ -432,7 +432,8 @@ async function main() {
   check("V7 POSITIVE CONTROL — the fill finder sees the old filled \"Pick a local number\" beside \"Find local numbers\"",
     filledControls('<button data-slot="button" class="inline-flex bg-primary text-primary-foreground">Pick a local number</button><button data-slot="button" class="bg-primary">Find local numbers</button>').length === 2)
   check("V7 NEGATIVE (red at base: the selected path drawn as a second primary button) — step 1 has ONE filled button, the search itself; pick or port is a pressed/unpressed choice",
-    step1Filled.length === 1 && step1Filled[0] === "Find local numbers" && /aria-pressed="true"[^>]*>Pick a local number/.test(step1) && /aria-pressed="false"[^>]*>Port my number instead/.test(step1),
+    // PIN MOVED (wave 159 round QZ, lane WI) — same rule: porting stays the unpressed second path; its tab says "move".
+    step1Filled.length === 1 && step1Filled[0] === "Find local numbers" && /aria-pressed="true"[^>]*>Pick a local number/.test(step1) && /aria-pressed="false"[^>]*>Move my number instead/.test(step1),
     step1Filled)
 
   // V8 — plain words for carriers' and platform terms.

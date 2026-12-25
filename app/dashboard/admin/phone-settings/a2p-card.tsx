@@ -92,7 +92,7 @@ export function A2pRegistrationCard() {
               tooltip, for a person who has to name it to a carrier. */}
           <span title="Carriers call this A2P 10DLC registration">
           US phone carriers filter out business texts from numbers that are not registered. Once you have a number and your
-          business registration is complete, we file it with the carriers for you; an hourly check follows the
+          business details are complete, we file the registration with the carriers for you automatically; an hourly check follows the
           carrier review and unlocks the test call when it is approved.</span>
         </CardDescription>
       </CardHeader>

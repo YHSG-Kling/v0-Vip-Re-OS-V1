@@ -407,6 +407,46 @@ function presenceRowSteps(lines: readonly PresenceLine[]): PresenceLine[] {
  *  too — the review counted four filled buttons competing, so the hero's gold button is the ONE primary on the page. */
 const ROW_LINK = "inline-flex min-h-9 items-center rounded-md border border-vip-ink/60 bg-white px-3 text-xs font-medium text-vip-midnight hover:border-vip-blue hover:text-vip-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue"
 
+/** The same step before the main number answers (wave 159 round QZ, lane WI): a quiet text link, in sight and pressable, so a dozen
+ *  optional "Add a number" controls do not compete with the one required step above them. */
+const QUIET_LINK = "inline-flex min-h-9 items-center text-sm font-medium text-vip-blue underline underline-offset-2 hover:text-vip-midnight focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue"
+
+/** A roster of this many rows or more is folded to one line, its rows one press away (lane WI): seven agent rows that differ only
+ *  by name made the page a long scroll. Shorter lists stay open. */
+const ROSTER_FOLD_AT = 6
+
+/** PURE — a folded roster's one line, counted from the board's own lines. */
+function rosterSummary(title: string, rows: ReadonlyArray<{ lines: readonly PresenceLine[] }>): string {
+  const n = rows.length
+  const at = (channel: PresenceLine["channel"], state: PresenceState) => rows.filter((r) => r.lines.some((l) => l.channel === channel && l.state === state)).length
+  const sites = at("website", "live"), own = at("telephone", "live"), asked = at("telephone", "pending"), held = at("telephone", "held")
+  return [
+    `${n} ${title.toLowerCase()}`,
+    sites === n ? "websites live" : sites === 0 ? "no website live yet" : `${sites} of ${n} websites live`,
+    own === 0 ? "none has its own number" : own === n ? "each has its own number" : `${own} of ${n} with their own number`,
+    ...(asked ? [`${asked} ${asked === 1 ? "number" : "numbers"} requested`] : []),
+    ...(held ? [`${held} ${held === 1 ? "number" : "numbers"} on hold`] : []),
+  ].join(" · ")
+}
+
+/** PURE — what happens until an OPTIONAL office, team or agent step is done. The telephone words are the sender ladder's own order
+ *  (lib/voice/twilio-tenancy.ts pickTelephoneLine: the person's line → their team's → their office's → the brokerage main line);
+ *  with the main number not answering yet, the last rung is said to be still missing. */
+function optionalUntil(owner: PresenceOwnerKind, channel: PresenceLine["channel"], mainPending: boolean): string {
+  if (channel === "website") return owner === "location" ? "Until then the office has no page of its own." : owner === "team" ? "Until then there is no team page." : "Until then there is no profile page."
+  if (channel !== "telephone") return ""
+  const main = mainPending ? "the main number (still to be picked)" : "the main number"
+  if (owner === "location") return `Until then its people use ${main}, unless they or their team have one.`
+  if (owner === "team") return `Until then its members use their own number, their office's or ${main}.`
+  return `Until then each agent uses their team's number, their office's or ${main}.`
+}
+
+/** The words before a line's next step. Only the brokerage's own website and number are required: an office, team or agent has a
+ *  fallback for both (optionalUntil above), and a domain is optional for everyone (lane WI: "Next step" read as required). */
+// A step the kernel already words "Optional: …" (a domain) takes no second lead; its words are printed as the kernel wrote them.
+const stepWords = (l: PresenceLine) => l.nextStep ?? l.status
+const stepLead = (l: PresenceLine) => (/^Optional:/.test(stepWords(l)) ? "" : l.owner !== "tenant" || l.channel === "domain" ? "Optional:" : "Next step:")
+
 /** A card's edge on this board: the sibling settings pages' Card edge (app/components/ui/card.tsx — the theme border, shadow-sm), at
  *  the board's own corner (lane WG: the vip-sand rule on white was the faint border the review named). */
 const CARD_EDGE = "rounded-lg border border-border bg-white p-4 shadow-sm"
@@ -436,7 +476,12 @@ function presenceIntro(board: PresenceBoard): string {
     ? "Team and agent websites, numbers and domains are added from this page: you pick each number, and nothing is bought until you confirm it."
     // "a broker" added (lane WE): the purchase door's seat is the finance seat (resolveBrokerageFinanceAdmin) — owner, broker, admin.
     : "Team and agent websites, numbers and domains are added from this page: a number is requested here, and the brokerage owner, a broker or an admin buys it. Nothing is bought until one of them confirms it."
-  return `${made} ${rest} Showing: ${board.reach.toLowerCase()}.`
+  // WHERE AN OFFICE'S "Live" WEBSITE COMES FROM (lane WI): not a second site — the brokerage website filtered to the office,
+  // `${sitePath}?office=<office code>` (lib/kernel/tenant-creation.ts buildPresenceBoard, the location website line).
+  const officePages = board.lines.some((l) => l.owner === "location" && l.channel === "website" && l.state === "live")
+    ? " An office website is that brokerage website showing one office, there for each office with an office code."
+    : ""
+  return `${made}${officePages} ${rest} Showing: ${board.reach.toLowerCase()}.`
 }
 
 // TOMBSTONE (lane WG): sharedRowStep (lane VB) — one shared step, only when it was every row's FIRST step. Merged onto its survivor,
@@ -510,6 +555,10 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
   // the brokerage main line), and a team or agent website is offered, never demanded. The count is what is left once the optional
   // domains are taken out (board.optionalNotSetUp), i.e. the website and telephone lines not set up — so it is named that.
   const siteAndNumberGaps = board.counts.not_set_up - board.optionalNotSetUp
+  // The brokerage's own number is not answering yet (whoever is looking): the optional number controls below are quiet until it is.
+  const mainPending = board.lines.some((l) => l.owner === "tenant" && l.channel === "telephone" && l.state !== "live")
+  // Of the websites and numbers not set up, how many are an office's, a team's or an agent's — all of those are optional.
+  const optionalGaps = board.lines.filter((l) => l.owner !== "tenant" && l.channel !== "domain" && l.state === "not_set_up").length
   const hasOtherGroups = board.lines.some((l) => l.owner !== "tenant")
   const firstOtherKind = PRESENCE_GROUP_ORDER.find((k) => k !== "tenant" && board.lines.some((l) => l.owner === k)) ?? null
   const besideShownWithBrokerage = !!beside && board.lines.some((l) => l.owner === "tenant")
@@ -530,12 +579,16 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
           : <p className="break-all font-medium text-vip-midnight">{l.address}</p>)}
         <p className="text-vip-ink">{l.status}</p>
         {l.nextStep && (
-          <p className="text-vip-ink"><span className="font-medium">Next step:</span> {l.nextStep}{l.stepOwner ? <span className="text-slate-600"> — {l.stepOwner}</span> : null}</p>
+          <p className="text-vip-ink"><span className="font-medium">{stepLead(l)}</span> {stepWords(l)}{l.stepOwner ? <span className="text-slate-600"> — {l.stepOwner}</span> : null}</p>
         )}
         {/* The SECONDARY style (lane WE): "Go to phone settings" and "Go to branding settings" were two more filled buttons beside
             the hero's gold one and "Save cap" — four primaries, one of them for an optional domain. The hero is the one primary. */}
         {l.nextHref && opts.actions !== false && !heroOwnsMainStep(l) && (
           <a href={l.nextHref} aria-label={isBuyLine(l) ? `Add a number for ${l.ownerName}` : undefined} className={ROW_LINK}>{nextStepLinkLabel(l.nextHref, l, board.canSetCap)}</a>
+        )}
+        {/* THE REQUIRED ROW CARRIES ITS ACTION (lane WI): a text link with the hero button's name — the hero keeps the one button. */}
+        {l.nextHref && opts.actions !== false && heroOwnsMainStep(l) && (
+          <a href={l.nextHref} className={QUIET_LINK} data-main-number-link>{nextStepLinkLabel(l.nextHref, l, board.canSetCap)}</a>
         )}
         <p className="text-sm text-slate-600">Cost: {l.spend}</p>
         {(l.proofRecord || proofs[l.key]) && <ProofRecord proof={proofs[l.key] ?? null} record={l.proofRecord ?? null} />}
@@ -558,7 +611,9 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
           {(["live", "pending", "held"] as PresenceState[]).map((s) => (
             <li key={s} className="rounded-full border border-vip-blue px-3 py-1">{board.stateLabels[s]}: {board.counts[s]}</li>
           ))}
-          <li className="rounded-full border border-vip-blue px-3 py-1">Websites and numbers {board.stateLabels.not_set_up.toLowerCase()}: {siteAndNumberGaps}</li>
+          {/* Optional is not outstanding work (lane WI): the brokerage's own lines are live or pending, never "not set up", so what
+              this counts is offices', teams' and agents' — said to be optional when the board shows that is all of it. */}
+          <li className="rounded-full border border-vip-blue px-3 py-1">Websites and numbers {board.stateLabels.not_set_up.toLowerCase()}{optionalGaps === siteAndNumberGaps ? " (all optional)" : ""}: {siteAndNumberGaps}</li>
           {/* Full contrast (lane WG): at 60% border and 80% text the pill read as a disabled control beside the others. */}
           <li className="rounded-full border border-vip-blue px-3 py-1">Optional domains not added: {board.optionalNotSetUp}</li>
         </ul>
@@ -571,10 +626,11 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
 
       {notice && <p role={notice.ok ? "status" : "alert"} className={`rounded-md px-3 py-2 text-sm ${notice.ok ? "bg-vip-success/10 text-vip-success" : "bg-vip-caution/10 text-vip-ink"}`}>{notice.text}</p>}
 
-      {/* lg:items-start (lane WG): stretched to the texting card's height, "Numbers and spending" was ~160px of empty white. The card
+      {/* STACKED (lane WI): side by side at natural height still left a blank hole under the shorter card at 1440.
+          Lane WG: lg:items-start, since stretched to the texting card's height, "Numbers and spending" was ~160px of empty white. The card
           edges are the sibling settings pages' Card edge (app/components/ui/card.tsx: the theme border and shadow-sm) — the sand rule
           on white read as no edge at all. */}
-      <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+      <div className="grid gap-4">
         <section aria-labelledby="telephone-plan" className={CARD_EDGE}>
           <h2 id="telephone-plan" className="font-display text-lg font-semibold text-vip-midnight">Numbers and spending</h2>
           <p className="mt-1 text-sm text-vip-ink" data-testid="telephone-summary">{board.telephone.summary}</p>
@@ -632,16 +688,19 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
               to the main number. */}
           {kind === firstOtherKind && hasOtherGroups && mainNumber && (
             <p className="rounded-md border border-border bg-vip-porcelain px-4 py-3 text-sm text-vip-ink" data-testid="presence-order">
-              <span className="font-medium">The main number comes first.</span> Office, team and agent numbers are optional: a person
+              {/* The explicit space: Next's compiler drops the leading space of a multi-line text that holds an entity, and the page
+                  read "comes first.Office" (lane WI). */}
+              <span className="font-medium">The main number comes first.</span>{" "}
+              Office, team and agent numbers are optional: a person
               without a number of their own calls and texts from their team&apos;s number, then their office&apos;s, then the main number.
             </p>
           )}
           <section aria-labelledby={`presence-${kind}`} className="space-y-3">
             <h2 id={`presence-${kind}`} className="font-display text-lg font-semibold text-vip-midnight">{title}</h2>
-            {/* items-start where the viewer's own connection sits beside the Brokerage card: stretched to that column's height, the
-                card was a tall empty white block (wave 159 round QZ, lane SD). */}
+            {/* The viewer's own connection sits UNDER the Brokerage card (lane WI): as a second column it left a blank hole under
+                whichever of the two was shorter. */}
             {kind === "tenant" ? (
-              <div className={`grid gap-3 xl:grid-cols-2 ${besideShownWithBrokerage ? "xl:items-start" : ""}`}>
+              <div className="grid gap-3">
                 {group.map((o) => (
                   <article key={`${o.owner}-${o.lines[0]?.ownerId}`} className={`min-w-0 ${CARD_EDGE_BARE}`}>
                     <h3 className="border-b border-vip-sand px-4 py-2.5 font-medium text-vip-midnight">{o.name}</h3>
@@ -664,59 +723,66 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
                 <p className="text-sm text-vip-ink" data-presence-shared-step={kind}>
                   {shared.map((x, i) => (
                     <span key={x.channel} className={i > 0 ? "mt-1 block" : "block"} data-presence-shared-channel={x.channel}>
-                      <span className="font-medium">{x.leads ? `Next step for each of these ${title.toLowerCase()}:` : `${CHANNEL_LABEL[x.channel]}, for each of these ${title.toLowerCase()}:`}</span> {x.text}{x.stepOwner ? <span className="text-slate-600"> — {x.stepOwner}</span> : null}
+                      <span className="font-medium">{x.leads ? `Optional for each of these ${title.toLowerCase()}:` : `${CHANNEL_LABEL[x.channel]} (optional), for each of these ${title.toLowerCase()}:`}</span> {x.text}{x.stepOwner ? <span className="text-slate-600"> — {x.stepOwner}</span> : null}{" "}
+                      <span className="text-slate-600" data-presence-until>{optionalUntil(kind, x.channel, mainPending)}</span>
                     </span>
                   ))}
                 </p>
               )}
+              {/* A long roster is one line until asked for (lane WI, ROSTER_FOLD_AT): folded, not deleted — every row is inside. */}
+              <Roster fold={group.length >= ROSTER_FOLD_AT} summary={rosterSummary(title, group)}>
               <ul className={`divide-y divide-vip-sand ${CARD_EDGE_BARE}`} data-presence-rows={kind}>
                 {group.map((o) => {
                   const steps = presenceRowSteps(o.lines)
-                  // A step said above the list keeps only its button here. The row's first step, when it is the row's own, is its
-                  // "Next step"; any other step of its own goes under its channel's name.
+                  // A step said above the list keeps only its button here. A step of the row's own is said in the row: the first
+                  // as "Optional:", any other under its channel's name (lane WI: each is optional, and says what happens until then).
                   const actionable = (s: PresenceLine) => !!s.nextHref || s.actions.some((x) => x !== "buy_number")
                   const stepLink = (s: PresenceLine) => s.nextHref
-                    ? <a href={s.nextHref} aria-label={isBuyLine(s) ? `Add a number for ${s.ownerName}` : undefined} className={ROW_LINK}>{nextStepLinkLabel(s.nextHref, s)}</a>
+                    ? <a href={s.nextHref} aria-label={isBuyLine(s) ? `Add a number for ${s.ownerName}` : undefined} className={mainPending && s.channel === "telephone" ? QUIET_LINK : ROW_LINK}>{nextStepLinkLabel(s.nextHref, s)}</a>
                     : null
                   const stepActions = (s: PresenceLine) => (
                     <LineActions line={s} pending={pending} open={open === s.key} field={field} setField={setField} setOpen={(v) => { setOpen(v ? s.key : null); setField("") }} run={run} onProof={(p) => setProofs((x) => ({ ...x, [s.key]: p }))} />
                   )
+                  const own = steps.filter((s) => !sharedOn(s))
+                  const buttons = steps.filter((s) => sharedOn(s) && actionable(s))
                   return (
-                    <li key={`${o.owner}-${o.lines[0]?.ownerId}`} className="min-w-0 px-4 py-3" data-presence-row={o.name}>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <li key={`${o.owner}-${o.lines[0]?.ownerId}`} className="min-w-0 px-4 py-2" data-presence-row={o.name}>
+                      {/* COMPACT (lane WI): name, chips, the action and Details share one line where there is room (≥1024); a step
+                          of the row's own takes a line of its own, and opened Details takes the full width. */}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                         <h3 className="min-w-0 font-medium text-vip-midnight">{o.name}</h3>
                         <ul className="flex flex-wrap gap-1.5" aria-label={`${o.name} — where things stand`}>
                           {o.lines.map((l) => (
                             <li key={l.key}><StateChip state={l.state} label={`${CHANNEL_LABEL[l.channel]}: ${isOptionalGap(l) ? "Optional" : board.stateLabels[l.state]}`} /></li>
                           ))}
                         </ul>
-                      </div>
-                      {steps.length === 0 && <p className="mt-1 text-sm text-slate-600">Everything required is set up.</p>}
-                      {steps.map((s) => sharedOn(s)
-                        ? (actionable(s) && (
-                          <div key={s.key} className="mt-2 flex flex-wrap items-end gap-2 text-sm" data-presence-shared-button={s.channel}>
-                            {stepLink(s)}
-                            {stepActions(s)}
-                          </div>
-                        ))
-                        : (
-                          <div key={s.key} className="mt-2 space-y-1 text-sm" data-presence-also={s === steps[0] ? undefined : s.channel}>
-                            <p className="text-vip-ink"><span className="font-medium">{s === steps[0] ? "Next step:" : `${CHANNEL_LABEL[s.channel]}:`}</span> {s.nextStep ?? s.status}{s.stepOwner ? <span className="text-slate-600"> — {s.stepOwner}</span> : null}</p>
+                        {steps.length === 0 && <p className="text-sm text-slate-600">Everything required is set up.</p>}
+                        {own.map((s) => (
+                          <div key={s.key} className="w-full space-y-1 text-sm" data-presence-also={s === steps[0] ? undefined : s.channel}>
+                            <p className="text-vip-ink"><span className="font-medium">{s === steps[0] ? stepLead(s) : `${CHANNEL_LABEL[s.channel]} (optional):`}</span> {stepWords(s)}{s.stepOwner ? <span className="text-slate-600"> — {s.stepOwner}</span> : null}{s.channel === "telephone" ? <span className="text-slate-600" data-presence-until> {optionalUntil(kind, s.channel, mainPending)}</span> : null}</p>
                             {stepLink(s)}
                             {stepActions(s)}
                           </div>
                         ))}
-                      <details className="mt-1">
-                        {/* 44px (lane WG): at text-xs with py-2 the summary was a ~16px line of text to aim at. */}
-                        <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-vip-blue">Details for {o.name}</summary>
-                        <ul className="mt-1 divide-y divide-vip-sand rounded-md border border-border">
-                          {o.lines.map((l) => lineItem(l, { actions: !steps.some((s) => s.key === l.key) }))}
-                        </ul>
-                      </details>
+                        {buttons.map((s) => (
+                          <div key={s.key} className="flex flex-wrap items-center gap-2 text-sm lg:ml-auto" data-presence-shared-button={s.channel}>
+                            {stepLink(s)}
+                            {stepActions(s)}
+                          </div>
+                        ))}
+                        <details className={`open:w-full ${buttons.length ? "" : "lg:ml-auto"}`}>
+                          {/* 44px (lane WG): at text-xs with py-2 the summary was a ~16px line of text to aim at. */}
+                          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-vip-blue">Details for {o.name}</summary>
+                          <ul className="mt-1 divide-y divide-vip-sand rounded-md border border-border">
+                            {o.lines.map((l) => lineItem(l, { actions: !steps.some((s) => s.key === l.key) }))}
+                          </ul>
+                        </details>
+                      </div>
                     </li>
                   )
                 })}
               </ul>
+              </Roster>
               </>
             )}
           </section>
@@ -725,6 +791,17 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
       })}
       {beside && !besideShownWithBrokerage && beside}
     </div>
+  )
+}
+
+/** A roster, folded behind its one-line summary when it is long. */
+function Roster({ fold, summary, children }: { fold: boolean; summary: string; children: ReactNode }) {
+  if (!fold) return <>{children}</>
+  return (
+    <details className="rounded-lg" data-presence-fold>
+      <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-vip-midnight">{summary}</summary>
+      {children}
+    </details>
   )
 }
 

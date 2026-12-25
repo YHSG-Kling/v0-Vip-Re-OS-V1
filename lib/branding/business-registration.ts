@@ -431,7 +431,7 @@ export async function loadBusinessRegistrationSources(svc: any, brokerageId: str
 
 /** The number half of the registration blockers, in the words the carrier loop uses for a tenant with no number. Plain words
  *  (wave 159 round QZ, lane WE): "port yours" was the carriers' word; it is the same path, the Port tab of Phone & ISA Voice step 1. */
-export const REGISTRATION_NUMBER_BLOCKER = "A phone number — pick a local number or move your existing one here"
+export const REGISTRATION_NUMBER_BLOCKER = "A phone number — pick a local number or move your number here"
 
 /**
  * PURE (wave 159, lane R4). The ONE list of what stands between the brokerage and a carrier filing for business texting:
