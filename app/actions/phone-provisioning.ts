@@ -26,23 +26,23 @@ export interface BrokeragePhoneSettings {
   autoProvisionPhoneNumbers: boolean
   defaultIsaVoiceId: string | null
   twilioSubaccountSid: string | null
+  brokerageName: string | null // wave 159 round QZ (lane VB): the session's brokerage, named on the page
+  canChangeSettings: boolean // lane VB: the WRITER's own rule (updateBrokeragePhoneSettings) — the finance seat, never read-only
 }
 
 export async function getBrokeragePhoneSettings(): Promise<BrokeragePhoneSettings | null> {
   const ctx = await resolveActingContext()
   if (!ctx.ok || !ctx.brokerageId) return null
-
   const svc = createServiceClient()
-  const { data } = await svc
+  const { data, error } = await svc
     .from("brokerages")
-    .select("auto_provision_phone_numbers, default_isa_voice_id, twilio_subaccount_sid")
-    .eq("id", ctx.brokerageId)
-    .maybeSingle()
-
+    .select("name, auto_provision_phone_numbers, default_isa_voice_id, twilio_subaccount_sid")
+    .eq("id", ctx.brokerageId).maybeSingle()
+  if (error || !data) return null // lane VB (CLAUDE.md §3): a refused read is "unavailable", never the default shown as a choice
   return {
-    autoProvisionPhoneNumbers: data?.auto_provision_phone_numbers ?? false,
-    defaultIsaVoiceId: data?.default_isa_voice_id ?? null,
-    twilioSubaccountSid: data?.twilio_subaccount_sid ?? null,
+    autoProvisionPhoneNumbers: data.auto_provision_phone_numbers ?? false, defaultIsaVoiceId: data.default_isa_voice_id ?? null,
+    twilioSubaccountSid: data.twilio_subaccount_sid ?? null, brokerageName: (data as { name?: string | null }).name?.trim() || null,
+    canChangeSettings: isBrokerRole(ctx.userType) && !ctx.readOnly, // a read-only act-as grant is refused by the write context
   }
 }
 
@@ -139,12 +139,17 @@ export async function updateBrokeragePhoneSettings(params: {
     updates.default_isa_voice_id = params.defaultIsaVoiceId
   }
 
-  const { error } = await svc
+  // COUNTED (CLAUDE.md §3, wave 159 round QZ, lane VB): an update that matches no row resolves with no error, which read as
+  // "saved" — and the voice list would mark a choice that was never stored. Exactly one brokerage row must come back.
+  const { data: saved, error } = await svc
     .from("brokerages")
     .update(updates)
     .eq("id", ctx.brokerageId)
+    .select("id")
 
-  return error ? { success: false, error: error.message } : { success: true }
+  if (error) return { success: false, error: error.message }
+  if ((saved ?? []).length !== 1) return { success: false, error: "Your brokerage's phone settings were not found — nothing was changed." }
+  return { success: true }
   })
 }
 

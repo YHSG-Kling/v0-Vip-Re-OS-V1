@@ -250,16 +250,24 @@ async function main() {
     const actor = { userId: "u-own", brokerageId: "brk-1", userType: "broker_owner", scope: { kind: "tenant", aggregate: true, locationIds: [], teamIds: [] }, tenantAdmin: true, finance: true }
     const b = build ? build(facts("u-own"), actor) : null
     const L = (owner: string, id: string, ch: string) => b?.lines?.find((l: any) => l.owner === owner && l.ownerId === id && l.channel === ch)
+    // PIN MOVED (wave 159 round QZ, lane VB): the owner is the finance seat, so a NUMBER is now theirs to buy (its step owner is
+    // the finance seat) and no longer a request that the office manager or team lead makes. The telephone half of this rule is
+    // held for a viewer who still REQUESTS — the compliance officer, on the tenant roster with the same reach but not the finance
+    // seat (BROKERAGE_FINANCE_ADMIN_USER_TYPES leaves compliance_officer out) — and the owner's own number step is pinned below.
+    const asker = { ...actor, userId: "u-co", userType: "compliance_officer", finance: false }
+    const ba = build ? build(facts("u-own"), asker) : null
+    const LA = (owner: string, id: string, ch: string) => ba?.lines?.find((l: any) => l.owner === owner && l.ownerId === id && l.channel === ch)
     check("D1 NEGATIVE (RED AT BASE) — a step whose role is vacant names the owner on record and says the role is vacant (office with no manager, team with no lead, an agent run by that team) — never a bare \"office manager\" / \"team lead\"",
       L("location", "off-2", "domain")?.stepOwner === "Dana Owner (brokerage owner); no office manager assigned"
-        && L("location", "off-2", "telephone")?.stepOwner === "Dana Owner (brokerage owner); no office manager assigned"
+        && LA("location", "off-2", "telephone")?.stepOwner === "Dana Owner (brokerage owner); no office manager assigned"
         && L("team", "team-1", "website")?.stepOwner === "Dana Owner (brokerage owner); no team lead assigned"
-        && L("agent", "ag-1", "telephone")?.stepOwner === "Dana Owner (brokerage owner); no team lead assigned",
+        && LA("agent", "ag-1", "telephone")?.stepOwner === "Dana Owner (brokerage owner); no team lead assigned"
+        && L("agent", "ag-1", "telephone")?.stepOwner === "Dana Owner (brokerage owner) or an admin",
       build ? ["off-2", "team-1", "ag-1"].map((id) => (b?.lines ?? []).filter((l: any) => l.ownerId === id).map((l: any) => `${l.channel}: ${l.stepOwner}`)) : absent("buildPresenceBoard"))
     const bare = (b?.lines ?? []).filter((l: any) => typeof l.stepOwner === "string" && /^(office manager|team lead)$/.test(l.stepOwner))
     check("D1 NEGATIVE — across every line of the board, no step owner is a bare role word", !!b && bare.length === 0, bare.map((l: any) => `${l.ownerName}/${l.channel}`))
     check("D1 POSITIVE CONTROL — a role somebody holds still names that person (Hal Head runs Downtown and its agent's steps)",
-      L("location", "off-1", "domain")?.stepOwner === "Hal Head (office manager)" && L("agent", "ag-2", "telephone")?.stepOwner === "Hal Head (office manager)")
+      L("location", "off-1", "domain")?.stepOwner === "Hal Head (office manager)" && LA("agent", "ag-2", "telephone")?.stepOwner === "Hal Head (office manager)")
     const nob = build ? build(facts(null), actor) : null
     check("D1 NEGATIVE — with no owner on record the vacant step still has a doer: \"Brokerage owner or admin; no office manager assigned\"",
       nob?.lines?.find((l: any) => l.ownerId === "off-2" && l.channel === "domain")?.stepOwner === "Brokerage owner or admin; no office manager assigned")

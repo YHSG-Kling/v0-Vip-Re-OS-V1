@@ -135,7 +135,9 @@ async function main() {
   check("staff provisioning stays platform-side billing (no tenant allowance flag) and audits the carrier registration", !/enforceTenantAllowance/.test(bodyOf(staff, "export async function provisionNumberForTenant(")) && /carrier_registration:/.test(staff))
   const ui = stripped("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
   check("the tenant board: 'Find local numbers' runs the suggestion, each row shows its rung, toll-free is an opt-in OFF by default, the registration line shows after a buy",
-    /suggestLocalNumbersAction\(\{ areaCode: areaCode\.trim\(\) \|\| undefined, includeTollFree \}\)/.test(ui) && /Find local numbers/.test(ui) && /c\.rungLabel/.test(ui) && /const \[includeTollFree, setIncludeTollFree\] = useState\(false\)/.test(ui) && /res\.registration/.test(ui))
+    // PIN MOVED (wave 159 round QZ, lane VB): the call may also name the office the number is FOR (locationId, from the server's
+    // presenceBuyTarget), so the search is anchored on that office — the area code and the toll-free opt-in are still passed.
+    /suggestLocalNumbersAction\(\{ areaCode: areaCode\.trim\(\) \|\| undefined, includeTollFree(?:, locationId: [^}]+)? \}\)/.test(ui) && /Find local numbers/.test(ui) && /c\.rungLabel/.test(ui) && /const \[includeTollFree, setIncludeTollFree\] = useState\(false\)/.test(ui) && /res\.registration/.test(ui))
   const sui = stripped("app/dashboard/superadmin/numbers/numbers-client.tsx")
   check("the superadmin numbers board: the same suggestion per tenant with rung labels and a toll-free opt-in (off by default)", /suggestLocalNumbersForTenant\(\{ brokerageId, areaCode: areaCode\.trim\(\) \|\| undefined, includeTollFree \}\)/.test(sui) && /c\.rungLabel/.test(sui) && /const \[includeTollFree, setIncludeTollFree\] = useState\(false\)/.test(sui))
   check("CONTROL: the default-off finder would fail on a toll-free-first board", !/const \[includeTollFree, setIncludeTollFree\] = useState\(false\)/.test("const [includeTollFree, setIncludeTollFree] = useState(true)"))

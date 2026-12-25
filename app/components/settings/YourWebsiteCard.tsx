@@ -367,8 +367,13 @@ const STATE_TONE: Record<PresenceState, string> = {
 }
 const TEXTING_TONE = { good: "bg-vip-success/10 text-vip-success", waiting: "bg-vip-blue/10 text-vip-marine", action: "bg-vip-caution/10 text-vip-ink", stopped: "bg-vip-caution/15 text-vip-ink" }
 
+/** A line whose next step is to BUY its number (the kernel's "buy_number", for the finance seat): the link opens Phone & ISA Voice
+ *  told whose number it is (wave 159 round QZ, lane VB). */
+const isBuyLine = (l: PresenceLine) => l.actions.includes("buy_number") && !!l.nextHref
+
 /** The words on a line's next-step button, by where it goes — never a bare "Open". */
-function nextStepLinkLabel(href: string): string {
+function nextStepLinkLabel(href: string, line?: PresenceLine): string {
+  if (line && isBuyLine(line)) return "Add a number"
   if (href.startsWith("/dashboard/admin/phone-settings")) return "Go to phone settings"
   if (href.startsWith("/settings/branding")) return "Go to branding settings"
   if (href.startsWith("/dashboard/settings/offices")) return "Go to offices"
@@ -383,6 +388,16 @@ const isOptionalGap = (l: PresenceLine) => l.channel === "domain" && l.state ===
  *  missing; the optional domain and every other line stay under the row's Details. */
 function presenceRowStep(lines: readonly PresenceLine[]): PresenceLine | null {
   return lines.find((l) => l.state !== "live" && !isOptionalGap(l) && (!!l.nextStep || l.actions.length > 0 || !!l.nextHref)) ?? null
+}
+
+/** PURE — the step EVERY row of an office, team or agent list leads with, when there are two or more rows and each one says the same
+ *  next step by the same person (wave 159 round QZ, lane VB: ten rows repeated one sentence). Null otherwise — then each row says its
+ *  own. Nothing is lost: the step is said once above the list, and every line still sits in full under its row's Details. */
+function sharedRowStep(steps: ReadonlyArray<PresenceLine | null>): { text: string; stepOwner: string | null } | null {
+  if (steps.length < 2 || steps.some((s) => !s)) return null
+  const said = (s: PresenceLine) => `${s.nextStep ?? s.status}\u0000${s.stepOwner ?? ""}`
+  const first = steps[0] as PresenceLine
+  return steps.every((s) => said(s as PresenceLine) === said(first)) ? { text: first.nextStep ?? first.status, stepOwner: first.stepOwner } : null
 }
 
 function StateChip({ state, label }: { state: PresenceState; label: string }) {
@@ -437,7 +452,7 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
           <p className="text-vip-ink"><span className="font-medium">Next step:</span> {l.nextStep}{l.stepOwner ? <span className="text-muted-foreground"> — {l.stepOwner}</span> : null}</p>
         )}
         {l.nextHref && opts.actions !== false && (
-          <a href={l.nextHref} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">{nextStepLinkLabel(l.nextHref)}</a>
+          <a href={l.nextHref} aria-label={isBuyLine(l) ? `Add a number for ${l.ownerName}` : undefined} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">{nextStepLinkLabel(l.nextHref, l)}</a>
         )}
         {l.spend !== commonSpend && <p className="text-xs text-muted-foreground">Cost: {l.spend}</p>}
         {(l.proofRecord || proofs[l.key]) && <ProofRecord proof={proofs[l.key] ?? null} record={l.proofRecord ?? null} />}
@@ -450,7 +465,9 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
   return (
     <div className="space-y-6" data-testid="website-telephone-board">
       <header className="rounded-xl bg-vip-midnight px-5 py-5 text-vip-porcelain sm:px-6">
-        <p className="text-xs font-medium uppercase tracking-[0.18em] text-vip-champagne">Settings</p>
+        {/* The brokerage named beside "Settings", as on the sibling settings pages (wave 159 round QZ, lane VB) — the session's own
+            brokerage (board.brokerageName, read for the signed-in user's tenant). */}
+        <p className="text-xs font-medium uppercase tracking-[0.18em] text-vip-champagne" data-testid="telephone-eyebrow">Settings · {board.brokerageName}</p>
         <h1 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">Website and telephone</h1>
         <p className="mt-1 max-w-3xl text-sm text-vip-porcelain/80">
           {board.brokerageName}&apos;s websites, numbers and domains — set up when you subscribed. Showing: {board.reach.toLowerCase()}. Nothing here is bought or changed until a person confirms it.
@@ -499,6 +516,7 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
         const title = board.ownerLabels[kind]
         const group = [...owners.values()].filter((o) => o.owner === kind)
         if (!group.length) return null
+        const shared = kind === "tenant" ? null : sharedRowStep(group.map((o) => presenceRowStep(o.lines)))
         return (
           <section key={kind} aria-labelledby={`presence-${kind}`} className="space-y-3">
             <h2 id={`presence-${kind}`} className="font-display text-lg font-semibold text-vip-midnight">{title}</h2>
@@ -518,7 +536,15 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
               // ONE ROW PER OFFICE, TEAM AND AGENT (wave 159 round QZ, lane TF). Each was a full card of three lines, and twelve
               // cards repeated "Request a number" and "Add a domain" with the same paragraph — about ten screens at 390 px, the one
               // next step buried. A row is the name, one chip per channel, and the ONE next step that is required (presenceRowStep —
-              // never an optional domain); everything else, the optional domain included, opens under "Details".
+              // never an optional domain); everything else, the optional domain included, opens under "Details". When every row
+              // leads with the same step said by the same person, it is said ONCE above the list (sharedRowStep, lane VB) and each
+              // row keeps only its own button.
+              <>
+              {shared && (
+                <p className="text-sm text-vip-ink" data-presence-shared-step={kind}>
+                  <span className="font-medium">Next step for each of these {title.toLowerCase()}:</span> {shared.text}{shared.stepOwner ? <span className="text-muted-foreground"> — {shared.stepOwner}</span> : null}
+                </p>
+              )}
               <ul className="divide-y divide-vip-sand rounded-lg border border-vip-sand bg-white" data-presence-rows={kind}>
                 {group.map((o) => {
                   const step = presenceRowStep(o.lines)
@@ -533,13 +559,15 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
                         </ul>
                       </div>
                       {step ? (
+                        (!shared || !!step.nextHref || step.actions.length > 0) && (
                         <div className="mt-2 space-y-1 text-sm">
-                          <p className="text-vip-ink"><span className="font-medium">Next step:</span> {step.nextStep ?? step.status}{step.stepOwner ? <span className="text-muted-foreground"> — {step.stepOwner}</span> : null}</p>
+                          {!shared && <p className="text-vip-ink"><span className="font-medium">Next step:</span> {step.nextStep ?? step.status}{step.stepOwner ? <span className="text-muted-foreground"> — {step.stepOwner}</span> : null}</p>}
                           {step.nextHref && (
-                            <a href={step.nextHref} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">{nextStepLinkLabel(step.nextHref)}</a>
+                            <a href={step.nextHref} aria-label={isBuyLine(step) ? `Add a number for ${step.ownerName}` : undefined} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">{nextStepLinkLabel(step.nextHref, step)}</a>
                           )}
                           <LineActions line={step} pending={pending} open={open === step.key} field={field} setField={setField} setOpen={(v) => { setOpen(v ? step.key : null); setField("") }} run={run} onProof={(p) => setProofs((x) => ({ ...x, [step.key]: p }))} />
                         </div>
+                        )
                       ) : (
                         <p className="mt-1 text-sm text-muted-foreground">Everything required is set up.</p>
                       )}
@@ -553,6 +581,7 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
                   )
                 })}
               </ul>
+              </>
             )}
           </section>
         )
@@ -580,7 +609,8 @@ function LineActions({ line, pending, open, field, setField, setOpen, run, onPro
   line: PresenceLine; pending: boolean; open: boolean; field: string; setField: (v: string) => void; setOpen: (v: boolean) => void
   run: (fn: () => Promise<{ ok: boolean; error?: string }>, done: (r: any) => string) => void; onProof: (p: PresenceDomainProofView) => void
 }) {
-  if (!line.actions.length) return null
+  // "buy_number" is the line's "Add a number" link (its nextHref), never a button here (lane VB) — no empty row for it.
+  if (!line.actions.some((x) => x !== "buy_number")) return null
   const btn = "inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue"
   const ghost = "inline-flex min-h-9 items-center rounded-md border border-vip-sand px-3 text-xs font-medium text-vip-ink hover:border-vip-blue disabled:opacity-50"
   const a = line.actions
@@ -616,11 +646,14 @@ function LineActions({ line, pending, open, field, setField, setOpen, run, onPro
 function TelephoneCapForm({ current, pending, run }: { current: number | null; pending: boolean; run: (fn: () => Promise<{ ok: boolean; error?: string }>, done: (r: any) => string) => void }) {
   const [dollars, setDollars] = useState(current === null ? "" : String(Math.round(current / 100)))
   return (
-    <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); const v = dollars.trim(); run(() => setTelephoneSpendCapAction(v === "" ? null : Math.round(Number(v) * 100)), () => (v === "" ? "The telephone spending cap was cleared — paid numbers are refused until one is set." : `Paid numbers are now capped at $${v} a month.`)) }}>
-      <label className="text-xs text-vip-ink">Monthly telephone spending cap ($)
-        <input value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^\d]/g, "").slice(0, 6))} inputMode="numeric" className="mt-1 block w-32 rounded-md border border-vip-sand px-2 py-1.5 text-sm" />
-      </label>
-      <button type="submit" disabled={pending} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine disabled:opacity-50">Save cap</button>
+    // The label sits ABOVE the field, and the field and "Save cap" share one row (wave 159 round QZ, lane VB): the button sat beside
+    // the label's long text, about 80px from the field at 1440 and at the far right at 390.
+    <form className="mt-3" onSubmit={(e) => { e.preventDefault(); const v = dollars.trim(); run(() => setTelephoneSpendCapAction(v === "" ? null : Math.round(Number(v) * 100)), () => (v === "" ? "The telephone spending cap was cleared — paid numbers are refused until one is set." : `Paid numbers are now capped at $${v} a month.`)) }}>
+      <label htmlFor="telephone-spend-cap" className="block text-xs text-vip-ink">Monthly telephone spending cap ($)</label>
+      <div className="mt-1 flex items-center gap-2" data-testid="telephone-cap-row">
+        <input id="telephone-spend-cap" value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^\d]/g, "").slice(0, 6))} inputMode="numeric" className="block w-32 rounded-md border border-vip-sand px-2 py-1.5 text-sm" />
+        <button type="submit" disabled={pending} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine disabled:opacity-50">Save cap</button>
+      </div>
     </form>
   )
 }

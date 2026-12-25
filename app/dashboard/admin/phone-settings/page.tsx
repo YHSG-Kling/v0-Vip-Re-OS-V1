@@ -8,6 +8,8 @@ import { GENERIC_VOICES } from "@/lib/voice/voice-resolver"
 import { PhoneSettingsClient } from "./phone-settings-client"
 import { Phone } from "lucide-react"
 import { TIER_LABELS, isCanonicalTier } from "@/lib/kernel/tier-role-matrix"
+import { getWebsiteTelephoneBoardAction } from "@/app/actions/settings/public-site-links"
+import { presenceBuyTarget } from "@/lib/kernel/tenant-creation"
 
 const CRED_TIER_LABEL: Record<string, string> = {
   byo: "Your own Twilio account (BYO)",
@@ -35,10 +37,11 @@ function textsSourceLine(texts: number, ownNumbers: number): string {
 export const dynamic = "force-dynamic"
 export const metadata = { title: "Phone & ISA Voice" }
 
-export default async function PhoneSettingsPage() {
+export default async function PhoneSettingsPage({ searchParams }: { searchParams?: Promise<{ for?: string }> }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect("/login")
+  const sp = await (searchParams ?? Promise.resolve(undefined))
 
   const settings = await getBrokeragePhoneSettings()
   if (!settings) {
@@ -100,6 +103,11 @@ export default async function PhoneSettingsPage() {
   const telephone = await getTelephoneControlsAction().catch(() => null)
   const brokerageTelephone = telephone?.ok ? telephone.views.filter((v) => v.owner === "brokerage") : []
   const byoConfigured = byoRes?.ok ? byoRes.configured : false
+  // WHOSE NUMBER IS BEING BOUGHT (wave 159 round QZ, lane VB). Website and telephone settings sends the finance seat here with
+  // ?for=<office|team|agent>:<id> ("Add a number" on that owner's row). The link is never trusted: it is honoured only when the
+  // viewer's OWN board (the session's tenant, the kernel's reach) offers "buy_number" on that owner's line, and the name shown is
+  // the board's. The purchase door re-checks the owner against the session's brokerage on the buy.
+  const buyFor = sp?.for ? presenceBuyTarget(await getWebsiteTelephoneBoardAction().then((v) => (v.ok ? v.board : null)).catch(() => null), sp.for) : null
   const showByo = usageRes?.ok && (usageRes.planTier === "multi_location" || byoConfigured)
 
   return (
@@ -110,9 +118,11 @@ export default async function PhoneSettingsPage() {
           <Phone className="h-6 w-6 text-blue-600" aria-hidden="true" />
           Phone &amp; ISA Voice
         </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          For the whole brokerage, in this order: 1 get your main number, 2 business texting registration, 3 a test call,
-          4 the AI calling voice.
+        {/* The brokerage named in the content column, not only in the sidebar (wave 159 round QZ, lane VB) — the session's own
+            brokerage, read beside its phone settings (getBrokeragePhoneSettings). */}
+        <p className="text-sm text-muted-foreground mt-1" data-testid="phone-settings-scope">
+          For the whole of {settings.brokerageName ?? "your brokerage"}, in this order: 1 get your main number, 2 business texting
+          registration, 3 a test call, 4 the AI calling voice.
         </p>
       </header>
       {/* Voice usage — the meter behind the bill (metered platform telephony) */}
@@ -188,7 +198,7 @@ export default async function PhoneSettingsPage() {
           your own Twilio account and binding a number you already own to an agent go under Advanced (wave 159, lane R4). */}
       <PhoneSettingsClient
         initialSettings={settings} genericVoices={GENERIC_VOICES} allowanceStatus={allowanceStatus} isaVoiceConsent={isaVoiceConsent}
-        portInAgents={portInAgents}
+        portInAgents={portInAgents} buyFor={buyFor}
         advanced={
           // Keys: React Flight sends this fragment's children as a LIST, and the client logged "Each child in a list should have a
           // unique key prop … passed a child from PhoneSettingsPage" on every load (wave 159 round QZ, lane SD).
