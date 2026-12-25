@@ -218,8 +218,11 @@ async function main() {
   })
   const lp = await page(LP, { params: Promise.resolve({ listingId: LID }), searchParams: Promise.resolve({}) })
   const at = (re: RegExp) => lp.html.search(re)
-  const order = [at(/Property Details/), at(/data-similar-listings/), at(/data-listing-agent-card/), at(/id="schedule"/), at(/representing a buyer/)]
-  check("VD3 POSITIVE CONTROL: the real listing page renders, and a phone still reads details → similar homes → agent → request → outside agent", order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), order)
+  // PIN MOVED (wave 159 round QZ, lane WB): WAS details → similar homes → agent → request → outside agent. Screen pass 9 found
+  // another home's card before THIS home's agent and request at 390; the phone order is now details → agent → request →
+  // outside agent → similar homes (wave159-wb WB7), and every block is placed at lg, so the wide layout below is unchanged.
+  const order = [at(/Property Details/), at(/data-listing-agent-card/), at(/id="schedule"/), at(/representing a buyer/), at(/data-similar-listings/)]
+  check("VD3 POSITIVE CONTROL: the real listing page renders, and a phone reads details → agent → request → outside agent → similar homes", order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), order)
   const bandAt = at(/<div\b[^>]*data-listing-contact-band/)
   const band = bandAt < 0 ? "" : elementAt(lp.html, bandAt)
   check("VD3 NEGATIVE (red at base: the form in a third-width column ran ~1,300 px past the other) — the contact card and the outside-agent form are a full-width band under the two columns", /^<div\b[^>]*class="[^"]*\blg:col-span-3\b/.test(band) && band.includes('id="schedule"') && band.includes("representing a buyer") && !band.includes("data-similar-listings"), band.slice(0, 200))
@@ -233,8 +236,11 @@ async function main() {
   const button = (label: string) => [...lp.html.matchAll(/<(a|button)\b[^>]*>(?:(?!<\/\1>)[\s\S])*<\/\1>/g)].map((m) => m[0]).filter((b) => visible(b) === label).map((b) => /^<[^>]*>/.exec(b)![0])
   const requests = button("Request a showing")
   check("VD4 NEGATIVE (red at base) — the header link, the toggle and the submit are filled from --tenant", requests.length === 3 && requests.every((t) => /(^|[\s"])bg-\[var\(--tenant\)\](\s|")/.test(t) && !/\bbg-primary\b/.test(t)), requests.map((t) => t.slice(0, 200)))
-  const calcAt = lp.html.search(/<div class="\[&amp;_\[data-slot=button\]\]:bg-\[var\(--tenant\)\]/)
-  check("VD4 NEGATIVE (red at base: dark navy) — \"Calculate\" is inside the wrapper that fills its button from --tenant", calcAt >= 0 && visible(elementAt(lp.html, calcAt)).includes("Calculate"), calcAt)
+  // PIN MOVED (wave 159 round QZ, lane WB): WAS a wrapper that FILLS the button from --tenant. Filled, "Calculate" competed with
+  // the page's one filled action, the showing request; it is now an outline in the brokerage's colour (wave159-wb WB8). The rule
+  // held here is unchanged: its colour is the brokerage's (--tenant), never the fixed navy.
+  const calcAt = lp.html.search(/<div class="\[&amp;_\[data-slot=button\]\]:(?:bg|border|text)-\[var\(--tenant\)\]/)
+  check("VD4 NEGATIVE (red at base: dark navy) — \"Calculate\" is inside the wrapper that colours its button from --tenant", calcAt >= 0 && visible(elementAt(lp.html, calcAt)).includes("Calculate"), calcAt)
 
   section("VD5 · the similar home's way in")
   const sim = anchorFor(lp.html, `/listings/${uuid(2)}`)

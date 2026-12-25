@@ -152,8 +152,13 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
   // ONE way to say which fields are needed (wave 159 round QZ, lane TE): this form and the question form beside it mark the
   // OPTIONAL fields — "Phone (optional)", "Notes (optional)", as every public form here does — and the browser requires the rest.
   // The representation question alone carried a "*" while the required name, email and date carried nothing.
+  // TWO PANELS AT lg (wave 159 round QZ, lane WB): the card now spans the page's column (168–1272 at 1440, the edges of the
+  // header, hero and details) instead of a centred 768 px strip with blank on both sides. At that width one column would stretch
+  // every field and run the consent lines to ~170 characters, so the fields sit on the left and the consent block and the button
+  // on the right — the same elements in the same order (fields, consent, button); below lg it is the one column it was.
   return (
-    <form onSubmit={handleSubmit} className="space-y-3">
+    <form onSubmit={handleSubmit} className="space-y-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-8 lg:space-y-0" data-contact-form-panels="">
+      <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
         <div>
           <Label htmlFor="showing-first-name" className="text-xs text-gray-700">
@@ -263,7 +268,9 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           </p>
         )}
       </fieldset>
+      </div>
 
+      <div className="space-y-3">
       {/* C15 — the ONE consent component (service delivery required; marketing optional, per channel). */}
       <ConsentBoxes {...consent.boxProps} idPrefix="public-showing-consent" compact />
 
@@ -287,6 +294,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           "Request a showing"
         )}
       </Button>
+      </div>
     </form>
   )
 }

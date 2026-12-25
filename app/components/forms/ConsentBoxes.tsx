@@ -118,7 +118,10 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
     // the box as checked.
     const boxB = phoneBox && (!offered.includes("sms") || value.marketing.sms === true) && (!offered.includes("voice") || value.marketing.voice === true)
     return (
-      <div className={`space-y-2 ${text} text-muted-foreground ${className ?? ""}`} data-consent-component={wording.version} data-consent-sender={wording.brandName}>
+      // READABLE, AND TAPPABLE (wave 159 round QZ, lane WB): the words and notes were the muted grey at 12 px over a long block,
+      // and the two legal links were ~18 px tall tap targets. The block's text is now the foreground at 80% (the words, boxes and
+      // attributes are unchanged — the owner's), and each legal link is a 44 px target.
+      <div className={`space-y-2 ${text} text-foreground/80 ${className ?? ""}`} data-consent-component={wording.version} data-consent-sender={wording.brandName}>
         {/* THE LABEL LEADS THE WORDS IT QUALIFIES (wave 159 round QZ, lane UG). The owner's label is a statement about the
             WORDING — "the label every C15 two-box form shows beside its words until licensed counsel approves this exact version"
             (consent-component.ts CONSENT_COUNSEL_REVIEW_LABEL, addendum §4). It was the block's LAST line, so it sat between the
@@ -154,9 +157,9 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
           <p id={`${idPrefix}-phone-note`} data-consent-wording={phoneNote.key} data-consent-version={phoneNote.version}>{phoneNote.text}</p>
         )}
         {controller && <p data-consent-wording={controller.key} data-consent-version={controller.version}>{controller.text}</p>}
-        <p className="flex flex-wrap gap-x-4 gap-y-1">
-          <a href={noticeHref} className="underline underline-offset-2 hover:text-foreground" data-privacy-notice-link={door}>Privacy Notice and requests</a>
-          <a href={CONSENT_TERMS_HREF} className="underline underline-offset-2 hover:text-foreground" data-terms-link={door}>Terms</a>
+        <p className="flex flex-wrap gap-x-5">
+          <a href={noticeHref} className="inline-flex min-h-11 items-center underline underline-offset-2 hover:text-foreground" data-privacy-notice-link={door}>Privacy Notice and requests</a>
+          <a href={CONSENT_TERMS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-2 hover:text-foreground" data-terms-link={door}>Terms</a>
         </p>
       </div>
     )

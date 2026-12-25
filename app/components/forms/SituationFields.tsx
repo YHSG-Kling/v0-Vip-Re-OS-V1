@@ -52,7 +52,9 @@ export function SituationFields({ value, onChange, idPrefix = "situation", askAg
   // round QZ, lane TE: "I'm looking to (optional)" and "When (optional)" read as fine print beside the fields above them).
   const text = compact ? "text-xs font-medium" : "text-xs"
   const labelColor = compact ? "text-foreground" : "text-muted-foreground"
-  const select = `mt-1 w-full rounded-md border border-border bg-background px-2 ${compact ? "h-9 font-normal" : "py-1.5"} text-sm text-foreground`
+  // The compact selects wear THE INPUT's border (border-input, as app/components/ui/input.tsx does), not the lighter card border:
+  // beside the agent page's text fields they read as fainter, disabled-looking controls (wave 159 round QZ, lane WB).
+  const select = `mt-1 w-full rounded-md border ${compact ? "border-input shadow-xs h-9 font-normal" : "border-border py-1.5"} bg-background px-2 text-sm text-foreground`
   return (
     <div className={`grid ${compact ? "gap-3" : "gap-2 sm:grid-cols-2"} ${text}`} data-situation-fields={compact ? "compact" : "full"}>
       <label htmlFor={`${idPrefix}-intent`} className={labelColor}>
