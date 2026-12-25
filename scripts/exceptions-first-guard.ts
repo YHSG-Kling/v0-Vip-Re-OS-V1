@@ -230,7 +230,10 @@ async function main() {
   // the standup collapses when the panel leads — is unchanged.
   const collapseRe = /<details[^>]*open=\{!data\.exceptionsFirst\}[\s\S]{0,400}Manager standup/
   check("G5 the manager standup collapses under its 'Manager standup' summary when the panel leads", collapseRe.test(client))
-  check("G5c positive control — the collapse matcher misses a plain section", !collapseRe.test(client.replace(/open=\{!data\.exceptionsFirst\}/, "")))
+  // PIN MOVED (wave 159 round QZ pass 9b, lane WF): the board now has TWO disclosures that close when the panel leads — the one
+  // "Your AI managers" fold and, inside it, the standup's own. The control strips the collapse from EVERY disclosure (not only the
+  // first), so it still proves the matcher misses a plain, always-open section. The rule is unchanged.
+  check("G5c positive control — the collapse matcher misses a plain section", !collapseRe.test(client.replace(/open=\{!data\.exceptionsFirst\}/g, "")))
   check("G6 every category door's anchor exists (#approval-queue, #missions, #exception-center)",
     client.includes('id="approval-queue"') && page.includes('id="missions"') && src("app/dashboard/brokerage/page.tsx").includes('id="exception-center"'))
 

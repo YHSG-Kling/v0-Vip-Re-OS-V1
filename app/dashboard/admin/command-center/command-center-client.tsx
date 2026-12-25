@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useMemo, useRef, useState, useTransition, type Dispatch, type ReactNode, type SetStateAction } from "react"
 import { ScopeSwitcher } from "./scope-switcher"
-import type { DecisionRailAuthority } from "./exceptions-first-panel"
+import type { DecisionRailAuthority, ApprovalsPageItem } from "./exceptions-first-panel"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -173,34 +173,14 @@ export function CommandCenterClient({
     // 360 / 390, and centered in max-w-6xl under a full-width panel at 1440). The same gutter as every card above it
     // (page.tsx: mx-4 sm:mx-6), the full width of the page.
     <div className="mx-4 mb-6 mt-6 space-y-6 sm:mx-6" data-board="">
-      {/* THE ONE MANAGER SECTION (wave 159 round QZ pass 9, lane WC — the review, owner: "Manager standup", "AI Executive Standup",
-          "Managers on duty" and "Managers and approvals" were four sections, each restating the same two overdue items). They are
-          ONE section under ONE heading, in the order a person reads it: the decisions a client or the AI ISA is waiting on, who is
-          on duty with what is pending, the week's plan, then each manager's own standup (collapsed while the panel above leads).
-          Nothing was dropped: every block is the same component with the same data, now a part (h3) of this section. */}
-      <section aria-labelledby="managers-heading" className="space-y-6" data-managers="">
-      {/* Stacks on a phone (lane FA: at 360 / 390 the heading was squeezed beside the Viewing select, which was cut off). */}
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-        <div className="min-w-0">
-          {/* WAVE 159 (159K1): the page's one h1 is the "What needs you right now" heading above (exceptions-first-panel). The
-              block's heading is a step above its sections' (CC_H2), in the panel's own heading token ("Your workspaces"). */}
-          <h2 id="managers-heading" className="font-display text-heading font-normal text-vip-ink">Managers and approvals</h2>
-          {/* The subtitle is the ONE count (managersSubtitle over waitingOnYouCount — the rail's figure), and says where those
-              approvals are decided; the scope is the masthead's (it was stated here a second time). */}
-          <p className="text-sm text-muted-foreground" data-managers-subtitle="">
-            {managersSubtitle({ platform: scope === "platform", canDecide: decide?.canDecide ?? !othersDecide, cards: queue ? queue.actions.length : 0, approvalsPage: decide?.approvalsPage ?? 0 })}
-            {scope !== "platform" ? <>{" "}<a href="#approval-queue" className="font-medium text-primary underline underline-offset-4">Go to Decisions for you</a></> : null}
-          </p>
-          <a href="/dashboard/admin/compliance-ledger" className="mt-1 inline-flex min-h-touch items-center text-sm text-primary underline underline-offset-2">
-            Compliance ledger: every message that went out, and why
-          </a>
-        </div>
-        {/* The filter, when this seat has one; a seat with one view reads its scope in the masthead's pill (the static chip here
-            restated it a third time — lane WC; survivor: exceptions-first-panel.tsx:634, the pill's scopeLabel). */}
-        {scopeLabel && canSwitch && (
+      {/* The filter, when this seat has one — it narrows the whole page, so it stays in view, outside the managers' fold below; a
+          seat with one view reads its scope in the masthead's pill (the static chip here restated it a third time — lane WC;
+          survivor: exceptions-first-panel.tsx, the pill's scopeLabel). */}
+      {scopeLabel && canSwitch && (
+        <div className="flex justify-end" data-board-filter="">
           <ScopeSwitcher label={scopeLabel} canSwitch={canSwitch} options={scopeOptions} current={currentView} />
-        )}
-      </header>
+        </div>
+      )}
 
       {/* TOMBSTONE — the five summary tiles (Managers on duty · Running now · Errored · Pending approvals / Waiting on someone
           else · SLA breached) were DELETED in wave 159 round QZ pass 7, lane UH. The review, owner: the two overdue approvals were
@@ -280,6 +260,41 @@ export function CommandCenterClient({
         </section>
       )}
 
+      {/* YOUR AI MANAGERS — ONE CLOSED DISCLOSURE (wave 159 round QZ pass 9b, lane WF — the review, owner: "2 overdue approvals" said
+          about eight times, and six manager headings below the decisions: "Managers and approvals", "Managers on duty", "AI
+          Executive Standup", "Manager standup", "Managers talking", "What the managers did"). The hero and the decision cards say
+          the fact where it is acted on; every block here only reports on the managers, so they fold — NOT deleted — under one
+          summary that carries its own count (the managers on duty). Every component, data attribute and guard read is the same,
+          inside it: the subtitle (the rail's one count, and where it is decided), the compliance ledger, the on-duty roster, the
+          week's plan, each manager's standup, the managers' messages and what they finished. It opens on its own when the panel
+          above does not lead (no exceptions-first view), as the standup always has. What needs a PERSON — a client's decision, a
+          dial batch — stays above it, in view. "Go to Decisions for you" left the subtitle: the hero's door is the one route to
+          the rail (exceptions-first-panel.tsx heroLeadsToRail), and the masthead control is drawn when the hero is not.
+          TOMBSTONE — the section's own <header> ("Managers and approvals" h2 + the ScopeSwitcher) is gone: the heading is this
+          summary's ("Your AI managers"), the filter sits above the board (data-board-filter). */}
+      <section aria-labelledby="managers-heading" data-managers="">
+      <details className="group rounded-panel border border-border bg-card shadow-panel" open={!data.exceptionsFirst} data-managers-fold="">
+        <summary className="flex min-h-touch cursor-pointer list-none flex-wrap items-baseline gap-x-3 gap-y-1 rounded-panel px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-5 [&::-webkit-details-marker]:hidden">
+          {/* WAVE 159 (159K1): the page's one h1 is the "What needs you right now" heading above (exceptions-first-panel). The
+              block's heading is a step above its parts' (CC_H2), in the panel's own heading token ("Your workspaces"). */}
+          <h2 id="managers-heading" className="font-display text-heading font-normal text-vip-ink">Your AI managers</h2>
+          {/* The count is the roster below (managersOnDuty) — registered managers only; "Other AI sessions" is listed there, not counted as a manager. */}
+          <span className="text-sm text-muted-foreground" data-managers-count={onDuty.filter((m) => m.key !== "other").length}>
+            {onDuty.filter((m) => m.key !== "other").length === 0 ? "none on duty right now" : `${pluralize(onDuty.filter((m) => m.key !== "other").length, "manager")} on duty`} · their plan, standups and finished work
+          </span>
+          <span aria-hidden="true" className="ml-auto text-sm text-muted-foreground group-open:rotate-180">▾</span>
+        </summary>
+        <div className="space-y-6 border-t border-border px-4 pb-5 pt-4 sm:px-5">
+        <div className="min-w-0">
+          {/* The subtitle is the ONE count (managersSubtitle over waitingOnYouCount — the rail's figure), and says where those
+              approvals are decided; the scope is the masthead's (it was stated here a second time). */}
+          <p className="text-sm text-muted-foreground" data-managers-subtitle="">
+            {managersSubtitle({ platform: scope === "platform", canDecide: decide?.canDecide ?? !othersDecide, cards: queue ? queue.actions.length : 0, approvalsPage: decide?.approvalsPage ?? 0 })}
+          </p>
+          <a href="/dashboard/admin/compliance-ledger" className="mt-1 inline-flex min-h-touch items-center text-sm text-primary underline underline-offset-2">
+            Compliance ledger: every message that went out, and why
+          </a>
+        </div>
       {/* Managers on duty — THE roster (managersOnDuty; its summary tile was deleted in pass 7, lane UH): every pending activity is
           owned by an accountable manager, and a manager with a live session is on duty too. */}
       {/* Each card grows to share the row (wave 159 round QZ pass 7, lane UH — the review at 1440: ~120 px cards on an 1100 px
@@ -322,7 +337,8 @@ export function CommandCenterClient({
           <p className="text-sm text-muted-foreground">{data.weeklyExecPlan.headline}</p>
 
           {/* The one ask IS one of the ranked moves (lib/intelligence/manager-weekly-exec-plan.ts: the first move that needs a
-              person) — marked in place, never printed twice (lane FA: the reviewer read it as a card AND as move 1). */}
+              person) — marked in place, never printed twice (lane FA: the reviewer read it as a card AND as move 1). Its mark is
+              "Needs you first" — the same words as the other moves' "needs you", first (lane WF: "The one ask" read as jargon). */}
           <div className="space-y-2">
             {data.weeklyExecPlan.moves.map((mv) => {
               const chip = execMoveChip(mv)
@@ -338,7 +354,7 @@ export function CommandCenterClient({
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-semibold">{mv.title}</span>
                         <Badge className="bg-slate-100 text-slate-700">{mv.managerLabel}</Badge>
-                        {isAsk ? <Badge className="bg-indigo-600 text-white">The one ask</Badge> : mv.needsHuman && <Badge className="bg-indigo-100 text-indigo-800">needs you</Badge>}
+                        {isAsk ? <Badge className="bg-indigo-600 text-white">Needs you first</Badge> : mv.needsHuman && <Badge className="bg-indigo-100 text-indigo-800">needs you</Badge>}
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">{plainMoveWhy(mv.why)}</p>
                     </div>
@@ -420,20 +436,21 @@ export function CommandCenterClient({
         </details>
       )}
 
-      </section>
-
-      {/* Command your team (text) — routes through the SAME dispatcher the voice admin uses. */}
-      <CommandBar />
-
       {/* Managers talking — the inter-manager bus made visible: who told whom what,
           and what the addressed manager did about it. Registry-driven identity +
-          coordination-kind vocabulary (see manager-talk-feed.tsx). */}
+          coordination-kind vocabulary (see manager-talk-feed.tsx). Inside the one fold (lane WF). */}
       <ManagerTalkFeed talk={data.managerTalk ?? []} />
 
       {/* What the managers did — the completed-work ledger: the third manager story
           (alongside the pending queue + the talking feed). One chronological,
-          manager-attributed timeline composed from the per-manager stores. */}
+          manager-attributed timeline composed from the per-manager stores. Inside the one fold (lane WF). */}
       <ManagerActivityFeed activity={data.managerActivity ?? []} handled={handled} />
+        </div>
+      </details>
+      </section>
+
+      {/* Command your team (text) — routes through the SAME dispatcher the voice admin uses. */}
+      <CommandBar />
 
       {/* MORE INSIGHT (wave 159 round QZ, lane FA — the reviewer: the page ran on for screens of analytics below the work). The
           board's analytic sections — what the AI team delivered and earned, the twin, the ledgers, benchmarks, people health,
@@ -1434,11 +1451,28 @@ const APPROVALS_PAGE_QUEUES: ReadonlySet<string> = new Set(["newsletter", "blog"
  *  the rail's own line above already names what is yours ("1 newsletter is yours to decide on the Approvals page."). This block is
  *  now one plain link to the door; the count is the rail's figure and its "Waiting on you: N · N overdue" chip, the kinds are the
  *  line above — the capability (the count, the lateness, the door) is kept, each said once. */
-function ApprovalsPageYours({ elsewhere }: { elsewhere: { yours: number; overdue: number; kinds: string } }) {
+/*  WHICH ONE (wave 159 round QZ pass 9b, lane WF — the review, team lead: the one decision on the page could not be identified).
+ *  Each item is named from what the loader holds (exceptions-first-panel.tsx ApprovalsPageItem): its kind, the name a person gave
+ *  it, how long ago it was proposed — in the decision card's own words (hoursWords, the "Proposed N ago" rule) — and whether it is
+ *  overdue. A row with no recorded name says so. The one link is still the Approvals page: that page gives no item an address of
+ *  its own, so the name is how it is found there. */
+function ApprovalsPageYours({ elsewhere }: { elsewhere: { yours: number; overdue: number; kinds: string; items?: ReadonlyArray<ApprovalsPageItem> } }) {
+  const items = elsewhere.items ?? []
   return (
-    <p className="border-b border-border px-5 py-3 text-sm" data-approvals-page-yours={elsewhere.yours}>
+    <div className="border-b border-border px-5 py-3 text-sm" data-approvals-page-yours={elsewhere.yours}>
+      {items.length > 0 ? (
+        <ul aria-label="Yours on the Approvals page" className="space-y-1.5">
+          {items.slice(0, RAIL_FIRST).map((it) => (
+            <li key={it.id} className="leading-snug" data-approvals-page-item={it.overdue ? "overdue" : "on-time"}>
+              <span className="font-medium text-foreground">{it.subject ? <>{capFirst(it.noun)} &ldquo;{it.subject}&rdquo;</> : `A ${it.noun} with no name recorded`}</span>
+              <span className="text-muted-foreground"> · {it.proposed ? `proposed ${hoursWords(it.ageHours)} ago` : "proposal time not recorded"}{it.overdue ? " · overdue" : ""}</span>
+            </li>
+          ))}
+          {items.length > RAIL_FIRST ? <li className="text-muted-foreground">and {pluralize(items.length - RAIL_FIRST, "more item")} there</li> : null}
+        </ul>
+      ) : null}
       <a href="/approvals" className={`inline-flex min-h-touch items-center gap-1 font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>Open the Approvals page<span aria-hidden="true">→</span></a>
-    </p>
+    </div>
   )
 }
 

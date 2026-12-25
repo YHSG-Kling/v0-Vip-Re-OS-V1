@@ -46,7 +46,8 @@ const ROLE_SHAPE: Readonly<Record<CommandCenterRoleShape, { label: string; lens:
   // the solo or team plan, no team led — and never counts staff, so the label names the one fact it read: one office.
   brokerage: { label: "Single-office brokerage", lens: "The whole brokerage: deals, people, money and compliance in one place." },
   multi_office_owner: { label: "Multi-office owner", lens: "Every office, with an office filter — narrow the view to one office, team or agent." },
-  office_broker: { label: "Office broker", lens: "The offices your recorded access covers — other offices' details stay out of this view." },
+  // Plain words (wave 159 round QZ pass 9b, lane WF — the review, office broker: "recorded access" is the hierarchy's jargon).
+  office_broker: { label: "Office broker", lens: "The offices you have access to — other offices' details stay out of this view." },
 }
 
 /** PURE — which of the Command Center's shapes this viewer sees, from REAL facts the page already resolved: platform staff
@@ -164,17 +165,21 @@ function usd(cents: number): string {
   return `$${Math.round(cents / 100).toLocaleString("en-US")}`
 }
 
-/** PURE — how long something has waited, in words ("2 days", "5 hours"); null when unknown. */
+/** PURE — how long something has waited, in words ("2 days", "5 hours"); null when unknown.
+ *  ONE RULE WITH THE DECISION CARD (wave 159 round QZ pass 9b, lane WF — the review, owner: "Oldest waiting 4 days — since it first
+ *  needed a person" beside the card's "Proposed 5 days ago" for the same draft). Both read the same instant (an approval's
+ *  oldestAt IS its proposedAt — lib/kernel/exceptions-first.ts humanInterventionItems, `oldest(breached.map((a) => a.proposedAt))`),
+ *  but this rounded DOWN by whole days while the card (command-center-client.tsx hoursWords) rounds to the nearest, so 4.6 days
+ *  read "4" here and "5" there — and 4 happened to match the card's "4 days overdue". The words are now the card's own rule:
+ *  under an hour, whole hours below 48, then days rounded to the nearest. */
 function waitingFor(oldestAt: string | null, now: Date): string | null {
   if (!oldestAt) return null
   const t = Date.parse(oldestAt)
   if (Number.isNaN(t)) return null
-  const minutes = Math.max(0, Math.floor((now.getTime() - t) / 60_000))
-  if (minutes < 60) return minutes <= 1 ? "a minute" : `${minutes} minutes`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return hours === 1 ? "an hour" : `${hours} hours`
-  const days = Math.floor(hours / 24)
-  return days === 1 ? "a day" : `${days} days`
+  const hours = Math.max(0, (now.getTime() - t) / 3_600_000)
+  if (hours < 1) return "under an hour"
+  if (hours < 48) { const r = Math.round(hours); return `${r} hour${r === 1 ? "" : "s"}` }
+  return `${Math.round(hours / 24)} days`
 }
 
 /** A ledger row's status in words, in a sentence ("3 done, 1 failed") — the shell's one status vocabulary. */
@@ -203,7 +208,35 @@ export interface DecisionRailAuthority {
   actAsHref: string | null
   /** What waits here that THIS viewer may decide on the Approvals page (/approvals) though not in the Command Center (wave 159
    *  round QZ pass 8, lane VE): counted as theirs, never as waiting on someone else. Absent when nothing is. */
-  approvalsPage?: { yours: number; overdue: number; kinds: string } | null
+  approvalsPage?: { yours: number; overdue: number; kinds: string; items?: ReadonlyArray<ApprovalsPageItem> } | null
+}
+
+/** ONE ITEM THIS SEAT DECIDES ON THE APPROVALS PAGE, named (wave 159 round QZ pass 9b, lane WF — the review, team lead: "1 approval
+ *  waits on you" and nothing said WHICH). Only what the loader already holds (lib/kernel/approval-sources.ts builds each row): its
+ *  kind, the name a person gave it — a newsletter's campaign name or subject line, an ad's headline or variation name, a blog
+ *  post's or podcast episode's title — how long ago it was proposed, and whether it is overdue. Never the body or a recipient:
+ *  the rail of a review seat carries no draft (decisionRailFor). The Approvals page gives no item an address of its own
+ *  (app/approvals/page.tsx keys its cards by id but renders no id or anchor, and loads them after the page opens), so the link is
+ *  that page, and the name is how it is found there. */
+export interface ApprovalsPageItem {
+  id: string
+  noun: string
+  subject: string | null
+  ageHours: number
+  proposed: boolean
+  overdue: boolean
+}
+
+/** PURE — the name a person gave an Approvals-page row, by its kind (null when none was recorded). */
+function approvalsPageSubject(a: CommandCenterAction): string | null {
+  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
+  const i = a.actionInput ?? {}
+  switch (a.queue) {
+    case "newsletter": return text(i.campaign_name) ?? text(i.subject_line) ?? text(i.subject)
+    case "ad_creative": return text(i.headline) ?? text(i.variation_name)
+    case "blog": case "podcast": return text(i.title)
+    default: return null
+  }
 }
 
 /** The Approvals page — the other door for a newsletter, blog post, podcast episode or ad (app/api/approvals/approve). */
@@ -282,7 +315,11 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
   const there = new Set(AGENT_ACTION_APPROVER_USER_TYPES.has(seat) ? [] : (input.approvalsPage ?? []))
   const atApprovalsPage = input.actions.filter((a) => there.has(a.id))
   const approvalsPage = atApprovalsPage.length
-    ? { yours: atApprovalsPage.length, overdue: atApprovalsPage.filter((a) => a.slaLevel === "breached").length, kinds: approvalsPageKinds(atApprovalsPage) }
+    ? {
+        yours: atApprovalsPage.length, overdue: atApprovalsPage.filter((a) => a.slaLevel === "breached").length, kinds: approvalsPageKinds(atApprovalsPage),
+        // Named, oldest first, as the loader measured them (lane WF): what the seat looks for on the Approvals page.
+        items: [...atApprovalsPage].sort((x, y) => y.ageHours - x.ageHours).map((a) => ({ id: a.id, noun: APPROVALS_PAGE_NOUN[a.queue] ?? "item", subject: approvalsPageSubject(a), ageHours: a.ageHours, proposed: !!a.proposedAt, overdue: a.slaLevel === "breached" })),
+      }
     : null
   const thereLine = approvalsPage ? ` ${approvalsPage.kinds.charAt(0).toUpperCase() + approvalsPage.kinds.slice(1)} ${approvalsPage.yours === 1 ? "is" : "are"} yours to decide on the Approvals page.` : ""
   if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat) && mine && mine.size > 0) {
@@ -451,8 +488,15 @@ export interface ExceptionsFirstPanelProps {
    *  banner, pill with caption, and the "Showing" box). Absent: the lens. */
   scopeNote?: ReactNode
   /** The page's own labelled "Decisions for you" control (command-center-client.tsx DecisionsJump), placed in the masthead so it
-   *  is there at every width (the review at 360 / 390 / 768: the shell's Decisions control was an unlabelled icon or gone). */
+   *  is there at every width (the review at 360 / 390 / 768: the shell's Decisions control was an unlabelled icon or gone).
+   *  ONE ROUTE, ONE NAME (wave 159 round QZ pass 9b, lane WF — the review, owner: four routes to the same rail). It is drawn only
+   *  when the hero does NOT already link to the rail: a hero whose door is the rail ("Decide now", "Open the approval queue") is
+   *  that route, where the fact is acted on, so a second control beside the scope is not drawn. */
   decisionsJump?: ReactNode
+  /** Whose agents the page's "Your agents" card lists ("team" / "office" — page.tsx agentPulse.unit), when it is drawn. Given, an
+   *  agent-capacity area withheld from this view says what that card covers and what it does not (the review, office broker:
+   *  "Agent capacity problems" listed as brokerage-wide beside a card of this office's agents). Absent: no card, no clause. */
+  agentsUnit?: "team" | "office" | null
 }
 
 /** A suggested next step for an empty hero — words and a link, never a decision. */
@@ -501,7 +545,7 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null, scopeNote = null, decisionsJump = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null, scopeNote = null, decisionsJump = null, agentsUnit = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
   // Needs YOU = what this viewer may act on; an item the rail hands to someone else waits on them (lane SC1). Both are counted
@@ -561,7 +605,10 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           ? setupCard
             ? `${activitySentence} Setup is not finished — the next step and the full checklist are below.`
             : `${activitySentence} Your setup is ${setup.done} of ${setup.total} done — finish it first.`
-          : `${activitySentence} ${needsYouSentence(needsYou)}${waitingSentence}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}${withheld.length ? ` ${withheld.length === 1 ? "One area was" : `${withheld.length} areas were`} not checked${forThisScope}.` : ""}`
+          // SAID ONCE (wave 159 round QZ pass 9b, lane WF — the review, office broker: "6 areas not checked" in this sentence, in
+          // the glance's footnote and in the list that names them). The areas withheld from a narrower view are said where they
+          // are named — the "Areas not checked" list below; an area that could not be READ stays here too (a failure, fail closed).
+          : `${activitySentence} ${needsYouSentence(needsYou)}${waitingSentence}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}`
   const usablePages = (workspaces && !workspaces.platform ? workspaces.tiles : []).slice(0, 4)
 
   // MONEY AT RISK IS A FIGURE OR IT IS NOT A TILE (wave 159 round QZ pass 7, lane UH — the review, owner and team lead: "Money at
@@ -582,7 +629,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
   // plan's estimated impact (lib/intelligence/manager-weekly-exec-plan.ts totalKnownImpactCents). The footnote now names the list
   // it read, so it no longer reads as a claim about the plan.
   const moneyNote = !moneyStat && exceptions.length > 0
-    ? `Money at risk is not shown: no item that needs a person carries a dollar figure${unchecked.length ? `, and the ${pluralize(unchecked.length, "area")} not checked ${unchecked.length === 1 ? "is" : "are"} not counted` : ""}.`
+    // The areas not checked are named once, in their own list below (lane WF) — not counted again here.
+    ? "Money at risk is not shown: no item that needs a person carries a dollar figure."
     : null
   const stats: Array<{ label: string; value: string; hint: string }> = [
     { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : needsYou.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : waitingOnOthers > 0 ? `Not counted: ${waitingOnOthers.toLocaleString("en-US")} waiting on someone else's decision` : "Ranked by urgency" },
@@ -599,6 +647,17 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
       ? "Ranked by urgency — no area in this view could be checked"
       : `Ranked by urgency across the ${pluralize(published.length, "area")} checked${forThisScope} — ${unchecked.length} not checked, listed below`
   const handledLine = handledAutomaticallyLine(view)
+  // ONE ROUTE TO THE RAIL (wave 159 round QZ pass 9b, lane WF — the review, owner: the shell's "Decisions", the masthead's
+  // "Decisions for you", the hero's "Decide now" and the board's "Go to Decisions for you" all led to the same rail). The hero's
+  // door is where the fact is acted on, so when it IS a route to the rail the masthead control is not drawn beside it. The
+  // dark hero's door is the same expression its <a> renders below; the setup and plain heroes link the rail by "Open the
+  // approval queue" whenever a decision waits (queueWaiting).
+  const darkHero = !!top && !(onlyOthersDecide && suggestion)
+  const darkDoorHref = top ? (verdict && !verdict.mayDecide ? "#authority-inspector" : verdict?.door ? verdict.door.href : top.door.href) : null
+  const heroLeadsToRail = darkHero
+    ? !!darkDoorHref && darkDoorHref.endsWith("#approval-queue")
+    : !top && queueWaiting !== null && queueWaiting > 0
+  const masthead = heroLeadsToRail ? null : decisionsJump
 
   return (
     <section aria-labelledby="command-center-heading" className="space-y-6 sm:space-y-8" data-role-shape={shape}>
@@ -634,7 +693,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             <span className="truncate text-muted-foreground" title={scopeLabel}>{scopeLabel}</span>
           </p>
           <p className="max-w-sm text-caption text-muted-foreground" data-scope-caption={scopeNote ? "basis" : "lens"}>{scopeNote ?? role.lens}</p>
-          {decisionsJump}
+          {masthead}
         </div>
       </header>
       {scopeHeld && (
@@ -801,13 +860,15 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             </article>
           )}
 
-          {/* The setup checklist — the first card under the hero whenever setup is unfinished (it sat below the fold, under the
-              rail and the workspaces, while the hero said "All clear"). */}
-          {/* When the setup hero leads, the checklist is inside it (above); otherwise — something ranked leads — it stays here. */}
-          {setupCard && !(!top && view && setup) ? <div className="min-w-0 xl:flow-root" data-setup-card="">{setupCard}</div> : null}
-
-          {/* The decision rail — beside the work from 1280px, straight after the hero and the setup on a phone. */}
+          {/* The decision rail — beside the work from 1280px, straight after the hero on a phone.
+              THE DECISIONS BEFORE THE SETUP GRID (wave 159 round QZ pass 9b, lane WF — the review, owner at 390: the setup checklist's
+              tiles sat between the hero's "Decide now" and the decision cards it pointed to). The rail now comes first in reading
+              order; from 1280px it floats right as before and the checklist narrows beside it (each is its own formatting context). */}
           {rail ? <div className="min-w-0 xl:float-right xl:ml-6 xl:w-[25rem] 2xl:w-[27rem]" data-decision-rail="">{rail}</div> : null}
+
+          {/* The setup checklist — the first card after the decisions whenever setup is unfinished and something ranked leads (when
+              the setup hero leads, the checklist is inside it, above). */}
+          {setupCard && !(!top && view && setup) ? <div className="min-w-0 xl:flow-root" data-setup-card="">{setupCard}</div> : null}
 
           {/* The four numbers, on a hairline grid. The label comes first in the reading order, the figure under it. */}
           {/* The numbers size to the column they sit in (a container query), not the window: beside the rail on a 1280 screen the
@@ -941,6 +1002,17 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               ) : withheld.map((c) => (
                 <li key={c.key} className="text-muted-foreground"><span className="font-medium text-foreground">{c.label}</span> is not shown in this view — it covers the whole brokerage, not {shape === "team" ? "one team" : "one office"}.</li>
               ))}
+              {/* WHAT "YOUR AGENTS" COVERS (wave 159 round QZ pass 9b, lane WF — the review, office broker: "Agent capacity
+                  problems" listed as not shown while "Your agents" showed this office's agents). Both are true and they are
+                  different reads: capacity is each agent's workload against the tier ceiling, read for every agent in the brokerage
+                  at once (lib/kernel/exceptions-first.ts capacityItems over the twin's capacity.perAgent — no office or team column,
+                  so a narrower view withholds it); "Your agents" is the adoption pulse of this seat's own agents (page.tsx
+                  agentPulse → loadAdoptionPulse over listScope.agentIds) — who may need a hand, not how loaded they are. */}
+              {agentsUnit && withheld.some((c) => c.key === "agent_capacity") ? (
+                <li className="text-muted-foreground" data-capacity-vs-agents={agentsUnit}>
+                  {EXCEPTION_CATEGORIES.agent_capacity.label} measures each agent&apos;s workload across the whole brokerage at once. &ldquo;Your agents&rdquo; lists who {agentsUnit === "team" ? "on your team" : "in your office"} may need a hand this week, not how much work each one carries.
+                </li>
+              ) : null}
             </ul>
           )}
 
@@ -980,7 +1052,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 Counted: every action your people and the AI managers took through the governed record for this {view.scope === "team" ? "team" : view.scope === "narrow" ? "view (its own contacts and listings)" : "brokerage"}, {when}.
                 {a?.status === "counted" && a.blindSpots.length > 0 ? ` Not every action is counted: ${pluralize(a.blindSpots.length, "known gap")} (see the standup below).` : ""}
               </p>
-              <p className="mt-1 text-caption text-muted-foreground">Each manager&apos;s own standup is under Managers and approvals, below.</p>
+              <p className="mt-1 text-caption text-muted-foreground">Each manager&apos;s own standup is under Your AI managers, below.</p>
             </details>
             </div>
           )}

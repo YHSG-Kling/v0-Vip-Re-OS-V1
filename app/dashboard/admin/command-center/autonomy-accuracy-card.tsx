@@ -26,8 +26,10 @@ export function AutonomyAccuracyCard({ summary }: { summary: AutonomyAccuracySum
   const heldUnavailable = `Automatic sends held back by the accuracy check in the last ${lastDays} could not be counted`
   const heldMark = heldCounted ? String(held) : "unavailable"
 
+  // A PART OF THE ONE "Manager trust" CARD (wave 159 round QZ pass 9b, lane WF — trust-meter.tsx renders it as a part): no border,
+  // background or padding of its own; its heading, counts, words and link are unchanged.
   return (
-    <div className="rounded-lg border bg-card p-4">
+    <div data-autonomy-accuracy="">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-4 w-4 text-emerald-600" />
