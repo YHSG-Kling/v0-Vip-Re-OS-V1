@@ -158,8 +158,11 @@ async function main() {
     check("B3 NEGATIVE (red at base) — its row says \"Follow only\" and opens \"See who decides\"; no \"Approve or decline\", no \"Decide now\"",
       /Follow only — someone else decides/.test(theirs) && /See who decides/.test(theirs) && !/Approve or decline/.test(theirs) && !/Decide now/.test(theirs),
       (theirs.match(/.{0,80}(Approve or decline|Decide now).{0,40}/) ?? [theirs.slice(-300)])[0])
+    // PIN MOVED (wave 159 round QZ pass 8, lane VE — test:wave159-ve VE3): a list of ONE item that is the viewer's own no longer draws
+    // the "Everything that needs a person" table (its one row only repeated the hero), so the ask is read where it now stands — the
+    // hero's "Your part: approve or decline". The rule is unchanged: the viewer's own item still asks them to decide, and opens the door.
     check("B4 POSITIVE an item this viewer may decide still reads \"Next best action\", \"Approve or decline\" and \"Decide now\"",
-      /Next best action/.test(mine) && /Approve or decline/.test(mine) && /Decide now/.test(mine) && !/Follow only/.test(mine) && !/Waiting on someone else/.test(mine), mine.slice(0, 400))
+      /Next best action/.test(mine) && /Approve or decline|Your part: approve or decline/.test(mine) && /Decide now/.test(mine) && !/Follow only/.test(mine) && !/Waiting on someone else/.test(mine), mine.slice(0, 400))
   } else check("B the panel and the exception items load", false, EF.__err ?? EXC.__err ?? absent("ExceptionsFirstPanel"))
 
   // ═══ C. THE OFFICE BROKER'S WORDS ══════════════════════════════════════════════════════════════════════════════════════

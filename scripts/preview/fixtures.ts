@@ -396,7 +396,17 @@ export function buildFixtures(): Db {
   // ── newsletters: one sent issue, one the editorial review held, one draft ──────────────────────────────────────
   const nl = (n: number, r: Row) => put("newsletter_campaigns", { id: fx("fa", n), brokerage_id: TENANT, agent_id: PERSONAS.agent.agentId, created_by: PERSONAS.agent.userId, is_ai_generated: true, brand_compliance_passed: true, ...r })
   nl(1, { campaign_name: "December — Port Wren market pulse", subject_line: "What December means for Port Wren buyers", status: "sent", approval_status: "approved", send_date: iso(-9), open_rate: 46.2, click_rate: 7.9, unsubscribe_rate: 0.2, created_at: iso(-12) })
-  nl(2, { campaign_name: "First-home path — January", subject_line: "Your first home in 2027: the three steps that matter", status: "deferred", approval_status: "pending_review", defer_reason: "editorial_review:figure_not_in_reading", created_at: iso(-2) })
+  // The held issue carries its body, as every stored issue does (lib/kernel/content-creators.ts createNewsletterCampaign writes the
+  // section list as JSON): a figure the editorial review held it on ("figure_not_in_reading" — the 21 days below) and the rest of
+  // the issue an approver reads before releasing it (wave 159 round QZ pass 8, lane VE — the Command Center's newsletter card).
+  nl(2, { campaign_name: "First-home path — January", subject_line: "Your first home in 2027: the three steps that matter", status: "deferred", approval_status: "pending_review", defer_reason: "editorial_review:figure_not_in_reading", created_at: iso(-2),
+    content: JSON.stringify([
+      { type: "agent_intro", title: "A note from Jordan", content: "<p>Buying your first home in 2027 comes down to three steps. This issue walks through each one, in order, with what to do this month.</p>" },
+      { type: "tips", title: "Step 1 — Know your monthly number", content: "<p>Start with the monthly payment you are comfortable with, not the price. A lender's pre-approval turns that number into a price range you can shop in.</p>" },
+      { type: "tips", title: "Step 2 — Get pre-approved before you tour", content: "<p>Sellers in Port Wren expect a pre-approval letter with an offer. Having one first means you can act the week the right home lists.</p>" },
+      { type: "market_update", title: "Step 3 — Read the market you are buying in", content: "<p>Homes in Port Wren sold in a median of 21 days last month. That pace leaves time to compare two or three homes before you make an offer.</p>" },
+      { type: "cta", title: "Ready for step one?", content: "<p>Reply to this email and I will set up a 20-minute call to work out your monthly number together.</p>", ctaText: "Book a call", ctaUrl: "https://larkhaven.example/contact" },
+    ]) })
   nl(3, { campaign_name: "Holiday open-house roundup", subject_line: "Four homes to see before the holidays", status: "draft", approval_status: "draft", created_at: iso(-1) })
   for (let i = 0; i < 18; i++) put("newsletter_subscribers", { id: fx("fb", i + 1), brokerage_id: TENANT, agent_id: PERSONAS.agent.agentId, email: `reader${i + 1}@mail.example`, status: "subscribed", source: "portal", subscribed_at: iso(-90 + i), created_at: iso(-90 + i) })
 

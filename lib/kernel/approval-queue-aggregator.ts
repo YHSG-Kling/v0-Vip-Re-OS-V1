@@ -1003,6 +1003,46 @@ async function viewerMayDecide(
   return r.ok ? { ok: true, owner } : { ok: false, error: r.error }
 }
 
+/** The Command Center queues whose rows this queue also decides, by their id prefix here. */
+const APPROVALS_PAGE_PREFIX: Readonly<Record<string, string>> = { newsletter: "nl", blog: "bp", podcast: "pc", ad_creative: "acv" }
+
+/**
+ * WHICH OF THESE ITEMS THE SESSION SEAT MAY DECIDE HERE, ON THE APPROVALS PAGE — asked, never decided (wave 159 round QZ pass 8,
+ * lane VE — the review, team lead: the Command Center said "Follow only — someone else decides" for a newsletter this page lets
+ * the lead decide). READ ONLY and the SAME checks the approve path runs before it writes (cascade below): viewerMayDecide — the
+ * item read inside the tenant and its owner put to the one reach rule — and, for an ad creative, its publish authority
+ * (requirePublishApprover). Only the four kinds both doors list. A compliance officer's decision here is a recorded compliance
+ * write that also needs a current grant (complianceQueueDecision), so the seat is not answered for — never counted as theirs. A
+ * check that refuses or throws leaves the item out (fail closed: nothing is claimed that the door might refuse). The seat comes
+ * from the caller's SESSION. At most 50 items.
+ */
+export async function approvalsPageDecidableIds(
+  seat: { userId: string; brokerageId: string; userType: string | null | undefined },
+  items: ReadonlyArray<{ id: string; queue: string }>,
+): Promise<string[]> {
+  if (!seat.userId || !seat.brokerageId || (await isComplianceViewer(seat.userType))) return []
+  const svc = createServiceClient()
+  const ctx: CascadeContext = { brokerageId: seat.brokerageId, agentScopeId: null, reviewerUserId: seat.userId, viewer: { userId: seat.userId, userType: seat.userType } }
+  const out: string[] = []
+  for (const it of items.slice(0, 50)) {
+    const prefix = APPROVALS_PAGE_PREFIX[it.queue]
+    if (!prefix || !it.id) continue
+    try {
+      const may = await viewerMayDecide(svc, prefix, it.id, ctx)
+      if (!may.ok) continue
+      if (prefix === "acv") {
+        const { requirePublishApprover } = await import("@/lib/kernel/approval-authority")
+        const authority = await requirePublishApprover({ brokerageId: seat.brokerageId, assetKind: "ad_creative", assetTable: "ad_creative_variations", assetId: it.id, approverUserId: seat.userId, client: svc })
+        if (!authority.ok) continue
+      }
+      out.push(it.id)
+    } catch (e) {
+      console.error("[approval-queue] approvals-page check refused:", e instanceof Error ? e.message : String(e))
+    }
+  }
+  return out
+}
+
 /** Route an approve action to the right source table based on the prefixed id. */
 export async function cascadeApprove(
   prefixedId: string,

@@ -25,7 +25,7 @@ import { listEarnedAutonomyAction, listPolicyDecisionsAction } from "@/app/actio
 import { PolicyDecisionsPanel } from "./policy-decisions-panel"
 import { getQuarterlyReviewAction } from "@/app/actions/quarterly-review"
 import { listAiTeammatesAction } from "@/app/actions/ai-teammates"
-import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { isAdminOrBroker, AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 import { resolveCommandCenterEntry } from "@/lib/kernel/command-center-entry"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
@@ -503,12 +503,30 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       inspector = { domains: [], chosen: "routine_message", general: null, protectedAct: null, refusal: "Who may decide could not be shown right now. Every decision is still checked when it is made." }
     }
   }
-  const rail = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin, delegated })
+  // WHAT THIS SEAT DECIDES ON THE APPROVALS PAGE (wave 159 round QZ pass 8, lane VE — the review, team lead: "Decisions for you 0"
+  // and "Follow only" for a newsletter the lead may decide at /approvals). For a seat outside the Command Center door's roster, the
+  // Approvals page's OWN checks are asked — never run — for each waiting newsletter, blog post, podcast episode and ad
+  // (lib/kernel/approval-queue-aggregator.ts approvalsPageDecidableIds: viewerMayDecide, and an ad's requirePublishApprover), and
+  // what they admit is counted as this seat's, with that page as its door. No authority moves: the Command Center door still
+  // refuses this seat, and the Approvals page still re-checks every decision. A check that cannot run claims nothing.
+  let approvalsPage: string[] = []
+  if (!isSuperadmin && brokerageId && !AGENT_ACTION_APPROVER_USER_TYPES.has(userType)) {
+    const shared = data.pendingActions.filter((a) => a.queue === "newsletter" || a.queue === "blog" || a.queue === "podcast" || a.queue === "ad_creative")
+    if (shared.length) {
+      try {
+        const { approvalsPageDecidableIds } = await import("@/lib/kernel/approval-queue-aggregator")
+        approvalsPage = await approvalsPageDecidableIds({ userId: user.id, brokerageId, userType }, shared.map((a) => ({ id: a.id, queue: a.queue })))
+      } catch (e) {
+        console.error(`[command-center] approvals-page check refused — nothing is counted as yours there: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+  }
+  const rail = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin, delegated, approvalsPage })
   // THE NEXT BEST ACTION'S VERDICT is the rail's (lane QU0 cross-lane: the dark card said "Decide now" while the rail said a broker
   // decides the same item) — "Decide now" exactly when the rail holds this viewer's card for one of the item's drafts. Only where
   // the inspector renders below: "See who decides" links to it, so without it (platform staff) the card keeps its own door.
   const topItem = data.exceptionsFirst?.exceptions[0] ?? null
-  let verdict = inspector ? nextActionVerdictFor({ item: topItem, rail }) : null
+  let verdict = inspector ? nextActionVerdictFor({ item: topItem, rail, approvalsPage }) : null
   if (verdict && !verdict.mayDecide && routeOf) {
     const firstMessage = (topItem?.evidence.ids ?? []).find((id) => data.pendingActions.some((a) => a.id === id && a.queue === "client_message"))
     if (firstMessage) verdict = { ...verdict, decidedBy: await routeOf(firstMessage) }
@@ -571,7 +589,11 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // verdict the hero gets (nextActionVerdictFor over the SAME rail); an item none of whose drafts this seat may decide is counted
   // as waiting on someone else, never as needing this seat. Only where the inspector renders, as for the hero's verdict.
   const notYours = inspector
-    ? (data.exceptionsFirst?.exceptions ?? []).filter((x) => { const v = nextActionVerdictFor({ item: x, rail }); return !!v && !v.mayDecide }).map((x) => x.key)
+    ? (data.exceptionsFirst?.exceptions ?? []).filter((x) => { const v = nextActionVerdictFor({ item: x, rail, approvalsPage }); return !!v && !v.mayDecide }).map((x) => x.key)
+    : []
+  // …and an item this seat decides on the Approvals page is its own, with that page as its door (the same verdict, row by row).
+  const decidedElsewhere = inspector
+    ? (data.exceptionsFirst?.exceptions ?? []).filter((x) => !!nextActionVerdictFor({ item: x, rail, approvalsPage })?.door).map((x) => x.key)
     : []
   // UNFINISHED SETUP LEADS THE PAGE (wave 159 round QZ, fix lane FQ1): the same readiness the checklist renders gives the hero its
   // "Finish setup — N of M done" and next step, and the checklist is the first card under the hero — it sat after the panel,
@@ -609,7 +631,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           wide screen (lane SC1): the viewer's agents, the quarter, what the AI team has earned and the policy decisions — facts, not
           tools. */}
       <div className="mx-4 mt-4 sm:mx-6">
-        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} notYours={notYours}
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} notYours={notYours} elsewhere={decidedElsewhere}
           after={<>
             {agentPulse ? <YourAgentsCard pulse={agentPulse.pulse} refused={agentPulse.refused} unit={agentPulse.unit} coachHref={coachHref} teamHref={teamHref} /> : null}
             {qbr?.ok && tenantPrincipalView && (

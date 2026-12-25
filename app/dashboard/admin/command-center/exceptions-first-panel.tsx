@@ -198,6 +198,23 @@ export interface DecisionRailAuthority {
   totals: { waiting: number; overdue: number; byManager: Array<{ label: string; count: number }> } | null
   /** Platform mode only — the audited act-as entrance (Brokerages → Enter tenant). */
   actAsHref: string | null
+  /** What waits here that THIS viewer may decide on the Approvals page (/approvals) though not in the Command Center (wave 159
+   *  round QZ pass 8, lane VE): counted as theirs, never as waiting on someone else. Absent when nothing is. */
+  approvalsPage?: { yours: number; overdue: number; kinds: string } | null
+}
+
+/** The Approvals page — the other door for a newsletter, blog post, podcast episode or ad (app/api/approvals/approve). */
+const APPROVALS_PAGE_DOOR = { href: "/approvals", label: "Decide on the Approvals page" } as const
+
+/** The queues the Approvals page also lists, in words. */
+const APPROVALS_PAGE_NOUN: Readonly<Record<string, string>> = { newsletter: "newsletter", blog: "blog post", podcast: "podcast episode", ad_creative: "ad" }
+
+/** PURE — "1 newsletter", "2 newsletters and 1 blog post": what a list of Approvals-page items holds, by kind. */
+function approvalsPageKinds(actions: readonly CommandCenterAction[]): string {
+  const n = new Map<string, number>()
+  for (const a of actions) n.set(APPROVALS_PAGE_NOUN[a.queue] ?? "item", (n.get(APPROVALS_PAGE_NOUN[a.queue] ?? "item") ?? 0) + 1)
+  const parts = [...n].map(([noun, c]) => pluralize(c, noun))
+  return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
 }
 
 /** The audited act-as entrance (Brokerages → Enter tenant): ONE value for the rail's platform totals and the workspaces strip.
@@ -234,7 +251,7 @@ export interface DelegatedDecisions {
   cards: Readonly<Record<string, { ownerName: string; whyYou: string; alternates: readonly string[]; routedTo: string | null; revision?: string | null }>>
 }
 
-export function decisionRailFor(input: { actions: readonly CommandCenterAction[]; userType: string | null; isPlatform: boolean; delegated?: DelegatedDecisions | null }): { authority: DecisionRailAuthority; actions: CommandCenterAction[] } {
+export function decisionRailFor(input: { actions: readonly CommandCenterAction[]; userType: string | null; isPlatform: boolean; delegated?: DelegatedDecisions | null; approvalsPage?: readonly string[] | null }): { authority: DecisionRailAuthority; actions: CommandCenterAction[] } {
   if (input.isPlatform) {
     return {
       authority: {
@@ -253,26 +270,45 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
     return c ? { ...a, authority: { ownerName: c.ownerName, whyYou: c.whyYou, alternates: [...c.alternates], routedTo: c.routedTo, revision: c.revision ?? null } } : a
   }
   const plain = (a: CommandCenterAction): CommandCenterAction => ({ ...a, rationale: a.rationale === null ? null : plainOr(a.rationale, `${a.managerLabel} proposed this. Its stated reason is not in plain words; open the item to read the draft.`) })
+  // YOURS ON THE APPROVALS PAGE (wave 159 round QZ pass 8, lane VE — the review, team lead: the rail said "Decisions for you 0" and
+  // the row "Follow only" for a newsletter the next paragraph said the lead may decide on the Approvals page). A seat outside the
+  // Command Center door's roster is handed no card for it (that door would refuse), but what the Approvals page's own gate admits
+  // it for (`approvalsPage` — app/dashboard/admin/command-center/page.tsx asks lib/kernel/approval-queue-aggregator.ts
+  // approvalsPageDecidableIds, the door's checks without the decision) is counted as ITS OWN, with the door it is decided at —
+  // never as waiting on someone else. An approver seat decides these here, so the set is not read for it.
+  const there = new Set(AGENT_ACTION_APPROVER_USER_TYPES.has(seat) ? [] : (input.approvalsPage ?? []))
+  const atApprovalsPage = input.actions.filter((a) => there.has(a.id))
+  const approvalsPage = atApprovalsPage.length
+    ? { yours: atApprovalsPage.length, overdue: atApprovalsPage.filter((a) => a.slaLevel === "breached").length, kinds: approvalsPageKinds(atApprovalsPage) }
+    : null
+  const thereLine = approvalsPage ? ` ${approvalsPage.kinds.charAt(0).toUpperCase() + approvalsPage.kinds.slice(1)} ${approvalsPage.yours === 1 ? "is" : "are"} yours to decide on the Approvals page.` : ""
   if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat) && mine && mine.size > 0) {
     const handed = input.actions.filter((a) => a.queue === "client_message" && mine.has(a.id))
     if (handed.length > 0) {
-      const rest = input.actions.filter((a) => !handed.includes(a))
+      const rest = input.actions.filter((a) => !handed.includes(a) && !there.has(a.id))
       return {
         authority: {
           mode: "decide", canDecide: true,
-          line: `You decide the client messages that are yours to decide — each card says why.${rest.length ? ` ${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`,
-          totals: null, actAsHref: null,
+          line: `You decide the client messages that are yours to decide — each card says why.${thereLine}${rest.length ? ` ${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`,
+          totals: null, actAsHref: null, approvalsPage,
         },
         actions: handed.map((a) => withCard(plain(a))),
       }
     }
   }
   if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat)) {
+    const rest = input.actions.filter((a) => !there.has(a.id))
     return {
       // Any other review seat (a coordinator, an inside sales associate…) is a delegated decider too (owner: "team lead, broker
       // admin, compliance officer, agent, TC and ISA need the decision cards") — its line says a card arrives when one is its
       // own, never that only a broker decides (wave 159 round QZ, lane R1: the rail's heading is "Decisions for you").
-      authority: { mode: "review", canDecide: false, line: REVIEW_LINE[seat] ?? "Nothing waiting is yours to decide right now — an item that is yours to decide appears here as a card.", totals: railTotals(input.actions), actAsHref: null },
+      authority: {
+        mode: "review", canDecide: false,
+        line: approvalsPage
+          ? `${thereLine.trim()}${rest.length ? ` ${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`
+          : REVIEW_LINE[seat] ?? "Nothing waiting is yours to decide right now — an item that is yours to decide appears here as a card.",
+        totals: railTotals(rest), actAsHref: null, approvalsPage,
+      },
       actions: [],
     }
   }
@@ -293,6 +329,9 @@ export interface NextActionVerdict {
   of: number
   /** When none is theirs: who the one selection routes it to, in plain words — null when it could not be named. */
   decidedBy: string | null
+  /** Where this viewer decides it when that is not this page: the Approvals page (APPROVALS_PAGE_DOOR), for an item none of whose
+   *  drafts the rail holds as a card but which the Approvals page's own gate admits this viewer for. Absent otherwise. */
+  door?: { href: string; label: string } | null
 }
 
 /** PURE — the next best action's verdict, read off the SAME rail the cards come from (decisionRailFor over the delegated cards of
@@ -300,14 +339,18 @@ export interface NextActionVerdict {
  *  the panel offers "Decide now" exactly when the rail holds one of the item's drafts as a card this viewer may decide. Null for
  *  an item that does not stand for drafted actions (a deal, a figure, an incident — decided on its own page, not on the rail).
  *  FAIL CLOSED: a rail that may not decide holds nothing, so the verdict is "not yours". */
-export function nextActionVerdictFor(input: { item: Pick<ExceptionItem, "managers" | "evidence"> | null; rail: { authority: DecisionRailAuthority; actions: readonly CommandCenterAction[] }; decidedBy?: string | null }): NextActionVerdict | null {
+export function nextActionVerdictFor(input: { item: Pick<ExceptionItem, "managers" | "evidence"> | null; rail: { authority: DecisionRailAuthority; actions: readonly CommandCenterAction[] }; decidedBy?: string | null; approvalsPage?: readonly string[] | null }): NextActionVerdict | null {
   const item = input.item
   if (!item || !item.managers?.length) return null
   const ids = item.evidence.ids ?? []
   if (ids.length === 0) return null
   const handed = new Set(input.rail.authority.canDecide ? input.rail.actions.map((a) => a.id) : [])
-  const mine = ids.filter((id) => handed.has(id)).length
-  return { mayDecide: mine > 0, mine, of: ids.length, decidedBy: mine > 0 ? null : (input.decidedBy ?? null) }
+  const here = ids.filter((id) => handed.has(id)).length
+  // The drafts this viewer decides on the Approvals page (the same set the rail counts as theirs — decisionRailFor `approvalsPage`).
+  const elsewhere = new Set(input.approvalsPage ?? [])
+  const there = ids.filter((id) => !handed.has(id) && elsewhere.has(id)).length
+  const mine = here + there
+  return { mayDecide: mine > 0, mine, of: ids.length, decidedBy: mine > 0 ? null : (input.decidedBy ?? null), door: here === 0 && there > 0 ? { ...APPROVALS_PAGE_DOOR } : null }
 }
 
 /** PURE — what ran without a person, and over which window, in the words the panel and the rail both print (one sentence, so
@@ -391,6 +434,9 @@ export interface ExceptionsFirstPanelProps {
    *  needs you" and NEEDS YOU 1 beside "Decisions for you 0" and a hero that says "Not yours to decide"). Absent: every ranked
    *  item counts as the viewer's, as before. */
   notYours?: readonly string[] | null
+  /** The `key` of each ranked item this viewer decides on the Approvals page rather than here (nextActionVerdictFor's `door` —
+   *  wave 159 round QZ pass 8, lane VE): its row is theirs, and opens the Approvals page. Absent: none. */
+  elsewhere?: readonly string[] | null
   /** Cards that read beside the decision rail (wave 159 round QZ, lane SC1 — the review, owner at 1280 / 1440: "below 'Handled
    *  automatically' about 700 px of the left column is empty while 'Decisions for you' keeps running on the right"). Each is its
    *  own formatting context, so it narrows beside the floated rail and runs the full width once the rail has ended; on a phone
@@ -444,18 +490,21 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, after = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null, suggestion = null, notYours = null, elsewhere = null, after = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
   // Needs YOU = what this viewer may act on; an item the rail hands to someone else waits on them (lane SC1). Both are counted
   // the one way (needsYouCount — what each row stands for), so the two figures add up to the ranked work.
   const others = new Set(notYours ?? [])
+  const atApprovalsPage = new Set((elsewhere ?? []).filter((k) => !others.has(k)))
   const needsYou = needsYouCount(exceptions.filter((x) => !others.has(x.key)))
   const waitingOnOthers = needsYouCount(exceptions.filter((x) => others.has(x.key)))
   const waitingSentence = waitingOnOthers === 0 ? "" : ` ${waitingOnOthers.toLocaleString("en-US")} ${waitingOnOthers === 1 ? "item waits" : "items wait"} on someone else's decision.`
   const top = exceptions[0] ?? null
   // Every ranked item waits on someone else's decision (the rail's verdict, handed in as notYours) — none is this seat's.
   const onlyOthersDecide = !!view && exceptions.length > 0 && needsYou === 0 && waitingOnOthers > 0
+  // The ranked list only repeats the hero: one item, this viewer's own, and the dark hero card already shows all of it.
+  const repeatsHero = exceptions.length === 1 && !!top && !others.has(top.key) && !(onlyOthersDecide && suggestion)
   const money = exceptions.filter((x) => x.exposureCents !== null)
   const moneyCents = money.reduce((s, x) => s + (x.exposureCents ?? 0), 0)
   const oldest = exceptions.map((x) => x.oldestAt).filter((x): x is string => !!x).sort()[0] ?? null
@@ -512,8 +561,13 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
       : nothingChecked
         ? { label: "Money at risk", value: "Not checked", hint: "No area in this view could be read" }
         : null
+  // SCOPED TO WHAT IT MEASURES (wave 159 round QZ pass 8, lane VE — the review, owner at 360 / 390: this footnote said "no ranked
+  // item carries a dollar figure" a screen above the AI Executive Standup's "~$17,130 in play"). The two are different measures:
+  // this one reads only the items that need a person (the ranked exceptions — `exposureCents`); the standup's figure is the weekly
+  // plan's estimated impact (lib/intelligence/manager-weekly-exec-plan.ts totalKnownImpactCents). The footnote now names the list
+  // it read, so it no longer reads as a claim about the plan.
   const moneyNote = !moneyStat && exceptions.length > 0
-    ? `Money at risk is not shown: no ranked item carries a dollar figure${unchecked.length ? `, and the ${pluralize(unchecked.length, "area")} not checked ${unchecked.length === 1 ? "is" : "are"} not counted` : ""}.`
+    ? `Money at risk is not shown: no item that needs a person carries a dollar figure${unchecked.length ? `, and the ${pluralize(unchecked.length, "area")} not checked ${unchecked.length === 1 ? "is" : "are"} not counted` : ""}.`
     : null
   const stats: Array<{ label: string; value: string; hint: string }> = [
     { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : needsYou.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : waitingOnOthers > 0 ? `Not counted: ${waitingOnOthers.toLocaleString("en-US")} waiting on someone else's decision` : "Ranked by urgency" },
@@ -630,13 +684,16 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 </dl>
                 <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
                   {/* The verdict is the rail's (nextActionVerdictFor): "Decide now" only when the rail holds this viewer's card for it. */}
-                  <a href={verdict && !verdict.mayDecide ? "#authority-inspector" : top.door.href} data-verdict={verdict ? (verdict.mayDecide ? "decide" : "not-yours") : "unjudged"} className={`inline-flex min-h-touch items-center gap-2 whitespace-nowrap rounded-full bg-vip-champagne px-6 text-sm font-semibold text-vip-ink transition-transform duration-200 ease-premium hover:-translate-y-px ${FOCUS_RING_DARK}`}>
-                    {verdict && !verdict.mayDecide ? "See who decides" : plainOr(top.door.label, CATEGORY_WORDS[top.category].ask)}
+                  {/* Decided on the Approvals page (verdict.door — wave 159 round QZ pass 8, lane VE): the door goes there, by name. */}
+                  <a href={verdict && !verdict.mayDecide ? "#authority-inspector" : verdict?.door ? verdict.door.href : top.door.href} data-verdict={verdict ? (verdict.mayDecide ? (verdict.door ? "decide-elsewhere" : "decide") : "not-yours") : "unjudged"} className={`inline-flex min-h-touch items-center gap-2 whitespace-nowrap rounded-full bg-vip-champagne px-6 text-sm font-semibold text-vip-ink transition-transform duration-200 ease-premium hover:-translate-y-px ${FOCUS_RING_DARK}`}>
+                    {verdict && !verdict.mayDecide ? "See who decides" : verdict?.door ? verdict.door.label : plainOr(top.door.label, CATEGORY_WORDS[top.category].ask)}
                     <span aria-hidden="true">→</span>
                   </a>
                   <span className="text-sm text-vip-porcelain/85">
                     {verdict && !verdict.mayDecide
                       ? `Not yours to decide — ${verdict.decidedBy ? `it goes to ${verdict.decidedBy}` : "a person whose seat covers it decides"}. You can follow it here.`
+                      : verdict?.door
+                        ? `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} on the Approvals page${verdict.mine < verdict.of ? ` — ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`}; the rest go to someone else` : ""}. In the Command Center a broker, the brokerage owner or an admin decides it.`
                       : verdict && verdict.mine < verdict.of
                         ? `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`} — the rest go to someone else`
                         : `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on ${pluralize(top.evidence.count, "record")}`}
@@ -774,8 +831,11 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             </nav>
           )}
 
-          {/* Decisions — every ranked item, with its manager, what you are asked for and its state. */}
-          {exceptions.length > 0 && (
+          {/* Decisions — every ranked item, with its manager, what you are asked for and its state. NOT WHEN IT ONLY REPEATS THE
+              HERO (wave 159 round QZ pass 8, lane VE — the review, owner at every width: one row restating the next best action
+              above it, title, reason, manager and door alike). A list of one that is this viewer's own is the hero; a row that
+              waits on someone else stays, because the hero only points to it ("Follow it below"). */}
+          {exceptions.length > 0 && !repeatsHero && (
             <section aria-labelledby="decisions-heading" className="@container overflow-hidden rounded-panel border border-border bg-card shadow-panel">
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-5 py-4">
                 <h2 id="decisions-heading" className="font-display text-title font-normal text-vip-ink">Everything that needs a person</h2>
@@ -801,10 +861,10 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                       </td>
                       <td className="px-3 py-3.5"><span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x)}</span></td>
                       {/* Your part and the door read the rail's verdict for THIS row (notYours) — the hero's verdict, row by row. */}
-                      <td className="px-3 py-3.5 text-foreground" data-row-verdict={others.has(x.key) ? "not-yours" : "yours"}>{others.has(x.key) ? FOLLOW_ONLY.part : CATEGORY_WORDS[x.category].ask}</td>
+                      <td className="px-3 py-3.5 text-foreground" data-row-verdict={others.has(x.key) ? "not-yours" : atApprovalsPage.has(x.key) ? "yours-elsewhere" : "yours"}>{others.has(x.key) ? FOLLOW_ONLY.part : atApprovalsPage.has(x.key) ? `${CATEGORY_WORDS[x.category].ask} on the Approvals page` : CATEGORY_WORDS[x.category].ask}</td>
                       <td className="px-3 py-3.5"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{others.has(x.key) ? SEVERITY_FOR_OTHERS[x.severity] : SEVERITY[x.severity].label}</span></td>
                       <td className="px-5 py-3.5 text-right">
-                        <a href={others.has(x.key) ? FOLLOW_ONLY.href : x.door.href} className={`inline-flex min-h-touch items-center whitespace-nowrap font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{others.has(x.key) ? FOLLOW_ONLY.door : plainOr(x.door.label, "Open")}<span className="sr-only">: {plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</span></a>
+                        <a href={others.has(x.key) ? FOLLOW_ONLY.href : atApprovalsPage.has(x.key) ? APPROVALS_PAGE_DOOR.href : x.door.href} className={`inline-flex min-h-touch items-center whitespace-nowrap font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{others.has(x.key) ? FOLLOW_ONLY.door : atApprovalsPage.has(x.key) ? APPROVALS_PAGE_DOOR.label : plainOr(x.door.label, "Open")}<span className="sr-only">: {plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</span></a>
                       </td>
                     </tr>
                   ))}
@@ -821,7 +881,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                     <p className="font-medium text-foreground">{plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</p>
                     <p className="text-caption text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
                     {others.has(x.key) && <p className="text-caption text-foreground" data-row-verdict="not-yours">{FOLLOW_ONLY.part}</p>}
-                    <a href={others.has(x.key) ? FOLLOW_ONLY.href : x.door.href} className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{others.has(x.key) ? FOLLOW_ONLY.door : CATEGORY_WORDS[x.category].ask}</a>
+                    <a href={others.has(x.key) ? FOLLOW_ONLY.href : atApprovalsPage.has(x.key) ? APPROVALS_PAGE_DOOR.href : x.door.href} className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{others.has(x.key) ? FOLLOW_ONLY.door : atApprovalsPage.has(x.key) ? APPROVALS_PAGE_DOOR.label : CATEGORY_WORDS[x.category].ask}</a>
                   </li>
                 ))}
               </ol>
@@ -955,14 +1015,14 @@ function youLine(g: { you: { may: boolean; why: string; within?: string | null }
   return `You may not decide this — ${why}.${g.askWho ? ` Ask ${g.askWho}.` : ""}`
 }
 
-/** PURE — "It would go to", said so it cannot read as contradicting "You" (wave 159 round QZ, lane FR-A — the review, office
- *  broker: "You may decide this for clients in your office" beside "It would go to: Dana Whitfield (owner)", with no reason the
- *  broker could act on). The general question names no client, so the one selection picks the seat that covers the WHOLE
- *  brokerage; when the viewer decides it for part of the brokerage, the line says that the pick is for a client outside it. */
-function goesToLine(g: { decidedBy: string | null; you: { may: boolean; within?: string | null } }): string {
-  if (!g.decidedBy) return ""
-  if (g.you.may || !g.you.within) return g.decidedBy
-  return `${g.decidedBy} — no client is named here, so it goes to the seat that covers the whole brokerage. For ${g.you.within}, you may decide it yourself.`
+/** PURE — "It would go to": the person, and nothing else (wave 159 round QZ pass 8, lane VE — the review, office broker: this line
+ *  gave one reason, "no client is named here", while "Why" beside it gave another, "the lightest recent load"). The ONE reason the
+ *  selection used is "Why" — lib/kernel/approval-authority.ts selectDecisionActor → pickFrom / pickWhy, the first ranking key on
+ *  which the person beat the runner-up. What lane FR-A's sentence carried — that the viewer decides it for their own part of the
+ *  brokerage and whom to ask about the rest — is said by "You" (youLine: "You may decide this for clients in your office … Ask Dana
+ *  Whitfield (owner) about the rest of the brokerage"), so nothing it told the broker is lost. */
+function goesToLine(g: { decidedBy: string | null }): string {
+  return g.decidedBy ?? ""
 }
 
 /** The people list is the viewer's LENS as the server resolved it (inspectDecisionAuthority → inspectorLens): everyone for a

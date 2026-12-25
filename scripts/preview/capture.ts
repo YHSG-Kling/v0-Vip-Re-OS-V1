@@ -107,6 +107,9 @@ export interface ShotRecord {
   captureHeight?: { contentPx: number; capturedPx: number; truncatedAtPx: number | null }
   /** the app's own server stopped answering during this shot (serverLostDuringShot) — a capture defect, retaken by --resume */
   serverLost?: true
+  /** page.screenshot refused or timed out, so `file` names an image that was never written (studio-editor-conflict@1024 and
+   *  @1440, pass-8 capture, 2026-12-25: both logged as taken, neither on disk). --resume retakes it; the run log says so. */
+  imageMissing?: true
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -477,6 +480,7 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
     } : {}),
     captureHeight,
     ...(serverLostDuringShot(failedRequests) ? { serverLost: true as const } : {}),
+    ...(shot ? {} : { imageMissing: true as const }),
   }
 }
 
@@ -537,7 +541,7 @@ async function main() {
         lastRoute = route
         const rec = await capture(await live(), plan, plan.persona, "data", w)
         shots.push(rec)
-        console.log(`${plan.id}@${w}: ${rec.status} ${rec.finalUrl} ${rec.ms}ms console=${rec.consoleErrors.length} pageErr=${rec.pageErrors.length} failed=${rec.failedRequests.length} clipped=${rec.clipped.length} hscroll=${rec.horizontalScroll ? rec.horizontalScroll.scrollWidth : 0} dead=${rec.deadControls.length} kb=${rec.keyboard.reached.length}/${(plan.primary ?? []).length}${rec.layoutCounts ? ` cut=${rec.layoutCounts.clippedByAncestor} pastRight=${rec.layoutCounts.pastViewportRight} overlaps=${rec.layoutCounts.textOverlaps} occluded=${rec.layoutCounts.occluded} ellipsis=${rec.layoutCounts.ellipsisTexts} innerHscroll=${rec.layoutCounts.innerHorizontalScroll}` : " layout=unmeasured"}${rec.captureHeight?.truncatedAtPx ? ` TRUNCATED at ${rec.captureHeight.truncatedAtPx}px of ${rec.captureHeight.contentPx}px` : ""}${rec.canaryHits ? ` canaries=${rec.canaryHits.length}/${rec.canariesChecked}` : ""}${rec.stepNote ? " step: " + rec.stepNote : ""}`)
+        console.log(`${plan.id}@${w}: ${rec.status} ${rec.finalUrl} ${rec.ms}ms console=${rec.consoleErrors.length} pageErr=${rec.pageErrors.length} failed=${rec.failedRequests.length} clipped=${rec.clipped.length} hscroll=${rec.horizontalScroll ? rec.horizontalScroll.scrollWidth : 0} dead=${rec.deadControls.length} kb=${rec.keyboard.reached.length}/${(plan.primary ?? []).length}${rec.layoutCounts ? ` cut=${rec.layoutCounts.clippedByAncestor} pastRight=${rec.layoutCounts.pastViewportRight} overlaps=${rec.layoutCounts.textOverlaps} occluded=${rec.layoutCounts.occluded} ellipsis=${rec.layoutCounts.ellipsisTexts} innerHscroll=${rec.layoutCounts.innerHorizontalScroll}` : " layout=unmeasured"}${rec.captureHeight?.truncatedAtPx ? ` TRUNCATED at ${rec.captureHeight.truncatedAtPx}px of ${rec.captureHeight.contentPx}px` : ""}${rec.canaryHits ? ` canaries=${rec.canaryHits.length}/${rec.canariesChecked}` : ""}${rec.imageMissing ? " IMAGE NOT SAVED (screenshot refused) — --resume retakes it" : ""}${rec.stepNote ? " step: " + rec.stepNote : ""}`)
         writeFileSync(manifestPath, JSON.stringify({ tree: TREE, app: APP, label: SCREEN_LABEL, scale: SCALE, generated: new Date().toISOString(), personas: Object.fromEntries(Object.values(PERSONAS).map((p) => [p.key, p.label])), shots }, null, 2))
       }
       if (!NO_EMPTY && plan.emptyPersona && !have(plan.id, 1440, "empty")) {

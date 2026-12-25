@@ -165,17 +165,49 @@ export function namedScopeLabel(
   return fallback
 }
 
+/** plainScopeBasis's words, as the reason the VIEWER holds the scope: [pattern, strength (lower is stronger), words — `own` when the
+ *  office or team named is the one the "Showing:" label already names]. */
+const SHOWING_REASON: ReadonlyArray<readonly [RegExp, number, (name: string | null, own: boolean) => string]> = [
+  [/^owner of the brokerage$/i, 0, () => "you own the brokerage"],
+  [/^leadership of the whole brokerage$/i, 1, () => "you lead the whole brokerage"],
+  [/^admin of a single-office brokerage$/i, 2, () => "you are the admin of a single-office brokerage"],
+  [/^managing broker of (.+)$/i, 3, (n, own) => (own ? "you are its managing broker" : `you are managing broker of ${n}`)],
+  [/^office admin at (.+)$/i, 4, (n, own) => (own ? "you are its office admin" : `you are office admin at ${n}`)],
+  [/^leads (.+)$/i, 5, (n, own) => (own ? "you lead it" : `you lead ${n}`)],
+  [/^office leadership of (.+)$/i, 6, (n, own) => (own ? "you hold its office leadership" : `you hold office leadership of ${n}`)],
+  [/^team leadership of (.+)$/i, 7, (n, own) => (own ? "you hold its team leadership" : `you hold team leadership of ${n}`)],
+  [/^your own work$/i, 8, () => "your own work"],
+]
+
 /**
- * PURE — the "Showing:" line's reasons with the scope's own name said ONCE (the reviewer read the team's name in the label and
- * twice more in the reasons). Each name the label already carries becomes "this office" / "this team" in the reasons, and two
- * reasons that then read alike collapse to one.
+ * PURE — the "Showing:" line's reasons, in plain words, with the scope's own name said ONCE (the reviewer read the team's name in
+ * the label and twice more in the reasons). Wave 159 round QZ pass 8, lane VE — the review, office broker: the box read
+ * "Showing: Harbor Office — office leadership of this office; managing broker of this office", the fourth telling of the office
+ * scope on the page, in the hierarchy's own words. It now says, in the second person, the STRONGEST reason the hierarchy recorded
+ * for each office or team ("Showing: Harbor Office — you are its managing broker"; a team lead: "— you lead it"), from the same
+ * basis lines (plainScopeBasis's words, ids already names). "its" / "it" only when the label names that one office or team; with
+ * several, each is named. A line this map has no words for is kept as it reads, with a name the label carries said "this office" /
+ * "this team", as before; reasons that then read alike collapse to one.
  */
 export function basisOnce(words: readonly string[], labelNames: readonly string[], kind: "office" | "team"): string[] {
-  const out: string[] = []
+  const only = labelNames.filter((n) => n.trim()).length === 1 ? labelNames.find((n) => n.trim())!.trim() : null
+  const best = new Map<string, { rank: number; said: string }>()
   for (const w of words) {
-    let said = w
-    for (const n of labelNames) if (n.trim()) said = said.split(n).join(`this ${kind}`)
-    if (!out.includes(said)) out.push(said)
+    let key = w, rank = 9, said = w
+    const rule = SHOWING_REASON.find(([re]) => re.test(w))
+    if (rule) {
+      const name = (w.match(rule[0])?.[1] ?? "").trim() || null
+      key = name ?? "the brokerage"
+      rank = rule[1]
+      said = rule[2](name, !!name && name === only)
+    } else {
+      for (const n of labelNames) if (n.trim()) said = said.split(n).join(`this ${kind}`)
+      key = said
+    }
+    const prev = best.get(key)
+    if (!prev || rank < prev.rank) best.set(key, { rank, said })
   }
+  const out: string[] = []
+  for (const { said } of [...best.values()].sort((a, b) => a.rank - b.rank)) if (!out.includes(said)) out.push(said)
   return out
 }
