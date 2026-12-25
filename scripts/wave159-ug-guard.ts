@@ -445,8 +445,16 @@ async function main() {
     filled(`<a style="background-color:#1d4ed8" class="text-white" href="/home-value/x">What's My Home Worth?</a><button style="background-color:#1d4ed8">Send Message</button>`).length === 2 && filled(`<a class="border" href="/home-value/x">What's My Home Worth?</a><button style="background-color:#1d4ed8">Send Message</button>`).length === 1)
   const homeValue = anchorFor(ag.html, "/home-value/jordan-reyes")
   check("UG7 POSITIVE CONTROL: the page still offers \"What's My Home Worth?\" (it moved down a rank, it did not go away)", visible(homeValue).includes("What's My Home Worth?"), homeValue.slice(0, 200))
-  check("UG7 NEGATIVE (red at base: the header's filled \"What's My Home Worth?\" competed with the form's filled \"Send Message\") — \"Send Message\" is the page's ONE filled control; the home-value link is an outline action like Call and Email",
-    JSON.stringify(filled(ag.html)) === JSON.stringify(["Send Message"]) && !/background-color/.test(/<a\b[^>]*>/.exec(homeValue)?.[0] ?? "") && /\bborder\b/.test(/<a\b[^>]*>/.exec(homeValue)?.[0] ?? ""), { filled: filled(ag.html), homeValue: /<a\b[^>]*>/.exec(homeValue)?.[0]?.slice(0, 300) })
+  // PIN MOVED (wave 159 round QZ, lane WB): WAS "Send Message is the page's ONE filled control". Screen pass 9 found the header
+  // with NO primary (Call, Email and the home-value link three equal outlines). The rule this check holds is ONE FILLED PRIMARY
+  // PER VIEW: the header's one filled action is the first direct contact (here a number is on file: "Call Jordan"), the form's
+  // "Send Message" is the other, ~1,200 px below it at 1440 (further on a phone) — never in the same view — and the home-value
+  // link stays an outline (wave159-wb WB2).
+  const formAt = ag.html.indexOf("Get in touch with"), h1At = ag.html.indexOf("<h1")
+  const header = h1At >= 0 && formAt > h1At ? ag.html.slice(h1At, formAt) : ""
+  check("UG7 NEGATIVE (red at base: the header's filled \"What's My Home Worth?\" competed with the form's filled \"Send Message\") — one filled control per view: the header's first direct contact, then the form's \"Send Message\"; the home-value link is an outline action",
+    JSON.stringify(filled(header)) === JSON.stringify(["Call Jordan"]) && JSON.stringify(filled(ag.html.slice(formAt))) === JSON.stringify(["Send Message"]) && JSON.stringify(filled(ag.html)) === JSON.stringify(["Call Jordan", "Send Message"])
+      && !/background-color/.test(/<a\b[^>]*>/.exec(homeValue)?.[0] ?? "") && /\bborder\b/.test(/<a\b[^>]*>/.exec(homeValue)?.[0] ?? ""), { filled: filled(ag.html), header: filled(header), homeValue: /<a\b[^>]*>/.exec(homeValue)?.[0]?.slice(0, 300) })
 
   // UG8 (integrator, from this lane's note): agents.listings_active has no writer (live 2026-12-24: 0 of 5 rows set; only the
   // privileged-column trigger names it). Its two readers — the agent page's stat and the goals prompt — count the rows instead.
