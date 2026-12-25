@@ -358,6 +358,8 @@ export function YourWebsiteCard() {
 // The ORDER of the groups only — each heading's WORDS come from the server (board.ownerLabels, the kernel's PRESENCE_OWNER_LABELS).
 const PRESENCE_GROUP_ORDER: readonly PresenceOwnerKind[] = ["tenant", "location", "team", "agent"]
 const CHANNEL_LABEL: Record<PresenceLine["channel"], string> = { website: "Website", telephone: "Telephone", domain: "Domain" }
+// What the hero's counts count, per channel. A telephone LINE, not a number: one line may answer on two numbers.
+const CHANNEL_COUNT_NOUN: Record<PresenceLine["channel"], string> = { website: "Websites", telephone: "Telephone lines", domain: "Domains" }
 // Tone only — the WORDS for each state come from the server (board.stateLabels, the kernel's PRESENCE_STATE_LABELS).
 const STATE_TONE: Record<PresenceState, string> = {
   live: "bg-vip-success/10 text-vip-success ring-vip-success/30",
@@ -564,7 +566,11 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
   const optionalGaps = board.lines.filter((l) => l.owner !== "tenant" && l.channel !== "domain" && l.state === "not_set_up").length
   const hasOtherGroups = board.lines.some((l) => l.owner !== "tenant")
   const firstOtherKind = PRESENCE_GROUP_ORDER.find((k) => k !== "tenant" && board.lines.some((l) => l.owner === k)) ?? null
-  const besideShownWithBrokerage = !!beside && board.lines.some((l) => l.owner === "tenant")
+  // EACH COUNT SAYS WHAT IT COUNTS (lane WL): "Live: 10" did not say what was live and "On hold: 0" said nothing. The board's own
+  // lines, split by channel — the chips of one state add up to board.counts of that state — and no chip for a zero.
+  const stateChips = (["live", "pending", "held"] as PresenceState[]).flatMap((s) => (["website", "telephone", "domain"] as const).map((c) => (
+    { key: `${c}-${s}`, label: `${CHANNEL_COUNT_NOUN[c]} ${board.stateLabels[s].toLowerCase()}`, n: board.lines.filter((l) => l.channel === c && l.state === s).length }
+  ))).filter((x) => x.n > 0)
   // One line of the board in full — status, next step, cost, proof and its actions. The Brokerage card lists every line this way;
   // an office, team or agent shows it inside its row's details (below), and `actions: false` keeps a row's one action from being
   // offered twice.
@@ -614,14 +620,14 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
         {/* At desktop the one button sits to the right of the counts (lane WL): the hero's right side was empty at 1440. */}
         <div className="mt-4 flex flex-col items-start gap-4 lg:flex-row lg:items-center lg:justify-between">
           <ul className="flex flex-wrap gap-2 text-xs" aria-label="Where things stand">
-            {(["live", "pending", "held"] as PresenceState[]).map((s) => (
-              <li key={s} className="rounded-full border border-vip-blue px-3 py-1">{board.stateLabels[s]}: {board.counts[s]}</li>
+            {stateChips.map((x) => (
+              <li key={x.key} className="rounded-full border border-vip-blue px-3 py-1">{x.label}: {x.n}</li>
             ))}
             {/* Optional is not outstanding work (lane WI): the brokerage's own lines are live or pending, never "not set up", so what
                 this counts is offices', teams' and agents' — said to be optional when the board shows that is all of it. */}
-            <li className="rounded-full border border-vip-blue px-3 py-1">Websites and numbers {board.stateLabels.not_set_up.toLowerCase()}{optionalGaps === siteAndNumberGaps ? " (all optional)" : ""}: {siteAndNumberGaps}</li>
+            {siteAndNumberGaps > 0 && <li className="rounded-full border border-vip-blue px-3 py-1">Websites and numbers {board.stateLabels.not_set_up.toLowerCase()}{optionalGaps === siteAndNumberGaps ? " (all optional)" : ""}: {siteAndNumberGaps}</li>}
             {/* Full contrast (lane WG): at 60% border and 80% text the pill read as a disabled control beside the others. */}
-            <li className="rounded-full border border-vip-blue px-3 py-1">Optional domains not added: {board.optionalNotSetUp}</li>
+            {board.optionalNotSetUp > 0 && <li className="rounded-full border border-vip-blue px-3 py-1">Optional domains not added: {board.optionalNotSetUp}</li>}
           </ul>
           {mainNumber?.nextHref && (
             <a href={mainNumber.nextHref} className="inline-flex min-h-10 shrink-0 items-center rounded-md bg-vip-champagne px-4 text-sm font-semibold text-vip-midnight hover:bg-vip-porcelain focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">
@@ -633,55 +639,8 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
 
       {notice && <p role={notice.ok ? "status" : "alert"} className={`rounded-md px-3 py-2 text-sm ${notice.ok ? "bg-vip-success/10 text-vip-success" : "bg-vip-caution/10 text-vip-ink"}`}>{notice.text}</p>}
 
-      {/* STACKED (lane WI): side by side at natural height still left a blank hole under the shorter card at 1440.
-          Lane WG: lg:items-start, since stretched to the texting card's height, "Numbers and spending" was ~160px of empty white. The card
-          edges are the sibling settings pages' Card edge (app/components/ui/card.tsx: the theme border and shadow-sm) — the sand rule
-          on white read as no edge at all. */}
-      <div className="grid gap-4">
-        <section aria-labelledby="telephone-plan" className={CARD_EDGE}>
-          <h2 id="telephone-plan" className="font-display text-lg font-semibold text-vip-midnight">Numbers and spending</h2>
-          <p className="mt-1 text-sm text-vip-ink" data-testid="telephone-summary">{board.telephone.summary}</p>
-          {board.telephone.officeNumbers === "held" && board.lines.some((l) => l.owner === "location") && <p className="mt-2 text-sm text-slate-600">Office numbers are not switched on yet — office lines show On hold until they are.</p>}
-          {/* The cap is open where it decides something (lane WE): judgeTelephoneSpend reads it only for a paid number with a price
-              (board.telephone.capApplies). Until then it is one disclosure — still settable ahead of time, never shown as a rule
-              in force beside "you can add N more at no extra cost". */}
-          {board.canSetCap && (board.telephone.capApplies === false ? (
-            <details className="mt-3" data-testid="telephone-cap-later">
-              <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-vip-blue">
-                Monthly spending cap{board.telephone.capCents !== null ? ` — ${dollarsOf(board.telephone.capCents)} a month` : ""} (needed only once a number would cost extra)
-              </summary>
-              <TelephoneCapForm current={board.telephone.capCents} pending={pending} run={run} />
-            </details>
-          ) : <TelephoneCapForm current={board.telephone.capCents} pending={pending} run={run} />)}
-        </section>
-        <section aria-labelledby="texting" className={CARD_EDGE}>
-          <h2 id="texting" className="font-display text-lg font-semibold text-vip-midnight">Business texting registration</h2>
-          {/* Plain words (lane WE): "(A2P 10DLC)" was the carriers' name for it, shown to everyone; the admin page's registration step
-              keeps that name as a tooltip, for a person talking to a carrier (app/dashboard/admin/phone-settings/a2p-card.tsx). */}
-          <p className="mt-1 text-sm text-slate-600">Phone carriers require this registration before your numbers can send texts. One registration covers the whole brokerage.</p>
-          {texting ? (
-            <div className="mt-2 space-y-1 text-sm">
-              <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${TEXTING_TONE[texting.tone]}`}>{texting.label}</span>
-              <p className="text-vip-ink">{texting.reason}</p>
-              {/* A list, not a comma run (lane WL): an item carries commas of its own ("(LLC, corporation, …)"). */}
-              {texting.needs.length > 0 && (
-                <div className="text-vip-ink" data-testid="texting-needs">
-                  <p className="font-medium">Still needed:</p>
-                  <ul className="list-disc space-y-0.5 pl-5">{texting.needs.map((n) => <li key={n}>{n}</li>)}</ul>
-                </div>
-              )}
-              {/* The action, then who does it (lane WE): "Next step: Compliance officer or brokerage owner Complete business
-                  registration" ran the person into the link. The person named is the business-registration door's own gate
-                  (app/actions/settings/public-site-links.ts getWebsiteTelephoneBoardAction words it). */}
-              {texting.nextHref && <a href={texting.nextHref} className={`${ROW_LINK} mt-1`} data-testid="texting-next">Complete business registration</a>}
-              {texting.stepOwner && <p className="text-sm text-slate-600" data-testid="texting-who">Who acts next: {texting.stepOwner}</p>}
-            </div>
-          ) : (
-            <p role="alert" className="mt-2 text-sm text-vip-ink">{textingError ?? "The registration could not be read — it is not shown as ready."}</p>
-          )}
-        </section>
-      </div>
-
+      {/* THE ORDER OF THE PAGE IS THE ORDER OF THE STEPS (lane WL): the Brokerage card — the main number — comes first, then what
+          waits on it (texting registration's first missing item is "A phone number"), then the offices, teams and agents. */}
       {PRESENCE_GROUP_ORDER.map((kind) => {
         const title = board.ownerLabels[kind]
         const group = [...owners.values()].filter((o) => o.owner === kind)
@@ -710,8 +669,6 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
           )}
           <section aria-labelledby={`presence-${kind}`} className="space-y-3">
             <h2 id={`presence-${kind}`} className="font-display text-lg font-semibold text-vip-midnight">{title}</h2>
-            {/* The viewer's own connection sits UNDER the Brokerage card (lane WI): as a second column it left a blank hole under
-                whichever of the two was shorter. */}
             {kind === "tenant" ? (
               <div className="grid gap-3">
                 {group.map((o) => (
@@ -720,7 +677,6 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
                     <ul className="divide-y divide-vip-sand">{o.lines.map((l) => lineItem(l))}</ul>
                   </article>
                 ))}
-                {besideShownWithBrokerage && <div className="min-w-0">{beside}</div>}
               </div>
             ) : (
               // ONE ROW PER OFFICE, TEAM AND AGENT (wave 159 round QZ, lane TF). Each was a full card of three lines, and twelve
@@ -770,13 +726,6 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
                           ))}
                         </ul>
                         {steps.length === 0 && <p className="text-sm text-slate-600">Everything required is set up.</p>}
-                        {own.map((s) => (
-                          <div key={s.key} className="w-full space-y-1 text-sm" data-presence-also={s === steps[0] ? undefined : s.channel}>
-                            <p className="text-vip-ink"><span className="font-medium">{s === steps[0] ? stepLead(s) : `${CHANNEL_LABEL[s.channel]} (optional):`}</span> {stepWords(s)}{s.stepOwner ? <span className="text-slate-600"> — {s.stepOwner}.</span> : null}{s.channel === "telephone" ? <span className="text-slate-600" data-presence-until> {optionalUntil(kind, s.channel, mainPending)}</span> : null}</p>
-                            {stepLink(s)}
-                            {stepActions(s)}
-                          </div>
-                        ))}
                         {buttons.map((s) => (
                           <div key={s.key} className="flex flex-wrap items-center gap-2 text-sm max-sm:w-full lg:ml-auto" data-presence-shared-button={s.channel}>
                             {stepLink(s)}
@@ -792,6 +741,15 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
                             {o.lines.map((l) => lineItem(l, { actions: !steps.some((s) => s.key === l.key) }))}
                           </ul>
                         </details>
+                        {/* LAST (lane WL): the row's own step is full width, and ahead of the buttons it pushed "Add a number" and
+                            "Details" onto a line of their own, far from the team's name, unlike an office row. */}
+                        {own.map((s) => (
+                          <div key={s.key} className="w-full space-y-1 text-sm" data-presence-also={s === steps[0] ? undefined : s.channel}>
+                            <p className="text-vip-ink"><span className="font-medium">{s === steps[0] ? stepLead(s) : `${CHANNEL_LABEL[s.channel]} (optional):`}</span> {stepWords(s)}{s.stepOwner ? <span className="text-slate-600"> — {s.stepOwner}.</span> : null}{s.channel === "telephone" ? <span className="text-slate-600" data-presence-until> {optionalUntil(kind, s.channel, mainPending)}</span> : null}</p>
+                            {stepLink(s)}
+                            {stepActions(s)}
+                          </div>
+                        ))}
                       </div>
                     </li>
                   )
@@ -801,10 +759,65 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
               </>
             )}
           </section>
+          {/* Behind the Brokerage card and ahead of every other group. The viewer's own connection is optional, so it follows both
+              (lane WL); stacked, never a second column (lane WI). */}
+          {kind === "tenant" && (
+            <>
+            {/* STACKED (lane WI): side by side at natural height still left a blank hole under the shorter card at 1440.
+                Lane WG: lg:items-start, since stretched to the texting card's height, "Numbers and spending" was ~160px of empty white. The card
+                edges are the sibling settings pages' Card edge (app/components/ui/card.tsx: the theme border and shadow-sm) — the sand rule
+                on white read as no edge at all. */}
+            <div className="grid gap-4">
+              <section aria-labelledby="telephone-plan" className={CARD_EDGE}>
+                <h2 id="telephone-plan" className="font-display text-lg font-semibold text-vip-midnight">Numbers and spending</h2>
+                <p className="mt-1 text-sm text-vip-ink" data-testid="telephone-summary">{board.telephone.summary}</p>
+                {board.telephone.officeNumbers === "held" && board.lines.some((l) => l.owner === "location") && <p className="mt-2 text-sm text-slate-600">Office numbers are not switched on yet — office lines show On hold until they are.</p>}
+                {/* The cap is open where it decides something (lane WE): judgeTelephoneSpend reads it only for a paid number with a price
+                    (board.telephone.capApplies). Until then it is one disclosure — still settable ahead of time, never shown as a rule
+                    in force beside "you can add N more at no extra cost". */}
+                {board.canSetCap && (board.telephone.capApplies === false ? (
+                  <details className="mt-3" data-testid="telephone-cap-later">
+                    <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-vip-blue">
+                      Monthly spending cap{board.telephone.capCents !== null ? ` — ${dollarsOf(board.telephone.capCents)} a month` : ""} (needed only once a number would cost extra)
+                    </summary>
+                    <TelephoneCapForm current={board.telephone.capCents} pending={pending} run={run} />
+                  </details>
+                ) : <TelephoneCapForm current={board.telephone.capCents} pending={pending} run={run} />)}
+              </section>
+              <section aria-labelledby="texting" className={CARD_EDGE}>
+                <h2 id="texting" className="font-display text-lg font-semibold text-vip-midnight">Business texting registration</h2>
+                {/* Plain words (lane WE): "(A2P 10DLC)" was the carriers' name for it, shown to everyone; the admin page's registration step
+                    keeps that name as a tooltip, for a person talking to a carrier (app/dashboard/admin/phone-settings/a2p-card.tsx). */}
+                <p className="mt-1 text-sm text-slate-600">Phone carriers require this registration before your numbers can send texts. One registration covers the whole brokerage.</p>
+                {texting ? (
+                  <div className="mt-2 space-y-1 text-sm">
+                    <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${TEXTING_TONE[texting.tone]}`}>{texting.label}</span>
+                    <p className="text-vip-ink">{texting.reason}</p>
+                    {/* A list, not a comma run (lane WL): an item carries commas of its own ("(LLC, corporation, …)"). */}
+                    {texting.needs.length > 0 && (
+                      <div className="text-vip-ink" data-testid="texting-needs">
+                        <p className="font-medium">Still needed:</p>
+                        <ul className="list-disc space-y-0.5 pl-5">{texting.needs.map((n) => <li key={n}>{n}</li>)}</ul>
+                      </div>
+                    )}
+                    {/* The action, then who does it (lane WE): "Next step: Compliance officer or brokerage owner Complete business
+                        registration" ran the person into the link. The person named is the business-registration door's own gate
+                        (app/actions/settings/public-site-links.ts getWebsiteTelephoneBoardAction words it). */}
+                    {texting.nextHref && <a href={texting.nextHref} className={`${ROW_LINK} mt-1`} data-testid="texting-next">Complete business registration</a>}
+                    {texting.stepOwner && <p className="text-sm text-slate-600" data-testid="texting-who">Who acts next: {texting.stepOwner}</p>}
+                  </div>
+                ) : (
+                  <p role="alert" className="mt-2 text-sm text-vip-ink">{textingError ?? "The registration could not be read — it is not shown as ready."}</p>
+                )}
+              </section>
+            </div>
+              {beside && <div className="min-w-0">{beside}</div>}
+            </>
+          )}
           </Fragment>
         )
       })}
-      {beside && !besideShownWithBrokerage && beside}
+      {beside && !board.lines.some((l) => l.owner === "tenant") && beside}
     </div>
   )
 }

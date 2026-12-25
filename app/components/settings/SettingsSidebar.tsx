@@ -85,8 +85,21 @@ export function SettingsSidebar() {
       const after = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 4;
       setBeyond((prev) => (prev.before === before && prev.after === after ? prev : { before, after }));
       setMeasured(true);
+      // ONLY WHOLE LABELS (lane WL — the fade alone left the tail of the section before the lit one, a stray "c", beside the left
+      // arrow): a label whose words do not lie wholly between the drawn fades is not drawn until the strip is moved to it.
+      const box = strip.getBoundingClientRect();
+      const inset = 3.5 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+      const from = before ? box.left + inset : box.left;
+      const to = after ? box.right - inset : box.right;
+      for (const li of Array.from(strip.children)) {
+        const r = li.getBoundingClientRect();
+        const a = r.left + 12, b = r.right - 12; // the words: the link's px-3 inside its chip
+        const cut = b - a <= to - from && (a < from - 1 || b > to + 1);
+        li.toggleAttribute('data-strip-cut', cut);
+      }
     };
     read();
+    document.fonts?.ready.then(read);
     strip.addEventListener('scroll', read, { passive: true });
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
     resize?.observe(strip);
@@ -100,18 +113,18 @@ export function SettingsSidebar() {
   const CUE_CHIP = 'grid h-8 w-8 place-items-center rounded-full border border-gray-200 bg-white shadow-sm';
   // THE ARROWS NEVER SIT ON A LABEL (wave 159 round QZ pass 9i, lane WK — the review of /settings/phone at 390: "CRM Sync" read
   // "RM Sync" under the left arrow and "Brand Voice" ran into the right one). The strip FADES OUT before each arrow that is drawn:
-  // fully transparent under the arrow's 3rem, back to full at 4.5rem, so a label scrolled toward an arrow fades away beside it and
+  // fully transparent under the arrow's 3rem, back to full at 3.5rem, so a label scrolled toward an arrow fades away beside it and
   // is never drawn beneath it. The fade follows the arrows (none at an edge with nothing past it — the last section is no longer
   // faded at the end of the strip once it is measured; before that, the right edge fades as it always did). Every label stays
   // reachable: the arrows move the strip, a swipe scrolls it, and the strip's scroll padding (4.5rem each side) keeps a label
   // that snaps or takes focus clear of the arrow zones.
   const fadeAfter = beyond.after || !measured;
   const STRIP_FADE = beyond.before && fadeAfter
-    ? '[mask-image:linear-gradient(to_right,transparent_3rem,black_4.5rem,black_calc(100%_-_4.5rem),transparent_calc(100%_-_3rem))]'
+    ? '[mask-image:linear-gradient(to_right,transparent_3rem,black_3.5rem,black_calc(100%_-_3.5rem),transparent_calc(100%_-_3rem))]'
     : beyond.before
-      ? '[mask-image:linear-gradient(to_right,transparent_3rem,black_4.5rem)]'
+      ? '[mask-image:linear-gradient(to_right,transparent_3rem,black_3.5rem)]'
       : fadeAfter
-        ? '[mask-image:linear-gradient(to_right,black_calc(100%_-_4.5rem),transparent_calc(100%_-_3rem))]'
+        ? '[mask-image:linear-gradient(to_right,black_calc(100%_-_3.5rem),transparent_calc(100%_-_3rem))]'
         : '';
 
   return (
@@ -126,8 +139,9 @@ export function SettingsSidebar() {
           className={`flex gap-1 px-3 py-1 whitespace-nowrap overflow-x-auto snap-x scroll-px-[4.5rem] pr-10 ${STRIP_FADE}`}
           data-strip-fade={beyond.before && fadeAfter ? 'both' : beyond.before ? 'before' : fadeAfter ? 'after' : 'none'}
         >
+          {/* A cut label is not drawn, not removed: it stays a link in the tab order and shows the moment it takes focus. */}
           {items.map((item) => (
-            <li key={item.href} className="snap-start">
+            <li key={item.href} className="snap-start data-[strip-cut]:pointer-events-none data-[strip-cut]:opacity-0 data-[strip-cut]:focus-within:opacity-100">
               <Link
                 href={item.href}
                 aria-current={isActive(item.href) ? 'page' : undefined}

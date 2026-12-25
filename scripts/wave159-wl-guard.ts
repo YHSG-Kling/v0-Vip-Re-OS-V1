@@ -4,7 +4,7 @@
  * WAVE 159 ROUND QZ — FIX LANE WL (telephone settings, fifth round; scores-p9/score-W1k.md: 21). Each fix is held to its RULE
  * through the product's own board kernel and component, rendered with react-dom/server.
  *
- * Every NEGATIVE is red at cb87771c9 and green after; every POSITIVE holds on both trees.
+ * Round one's NEGATIVES are red at cb87771c9, round two's (O, K, W, Y, S) at 4f78bee17; all green after; every POSITIVE holds on both trees.
  * On the branch:  NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-wl-guard.ts
  * Elsewhere:      W159WL_ROOT=<tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-wl-guard.ts
  * Writes nothing. Calls no provider, database or network.
@@ -134,7 +134,7 @@ async function main() {
   check("T0 POSITIVE — the board renders for the finance seat and for a team lead", !!introOf(pend) && !!introOf(lead) && /Harbor Office/.test(pend), pend.slice(0, 200) || absent(`board ${YW.__err ?? ""}`))
 
   // The full stop between who does a step and what happens until then.
-  const runOn = /(?:or an admin|assigned|\((?:team lead|office manager|agent|brokerage owner)\)) Until then/
+  const runOn = /(?:\bYou|or an admin|assigned|\((?:team lead|office manager|agent|brokerage owner)\)) Until then/
   check("F1 POSITIVE CONTROL — the run-on finder sees the reviewed line", runOn.test("— the owner or an admin Until then the office"))
   check("F1 NEGATIVE (red at base: \"… or an admin Until then …\") — the person a step names ends a sentence before \"Until then\", in the shared line and in a row",
     !runOn.test(visible(pend)) && !runOn.test(visible(lead)) && /\. Until then/.test(visible(pend)), visible(pend).match(/.{60}Until then/g))
@@ -164,6 +164,58 @@ async function main() {
   const eyebrow = /data-testid="telephone-eyebrow">([\s\S]*?)<\/p>/.exec(pend)?.[1] ?? ""
   check("I1 NEGATIVE (red at base: the name's last word wrapped alone at 390) — the brokerage name is one inline block in the eyebrow, its words unchanged",
     /<span class="inline-block">Harbor Test Realty<\/span>/.test(eyebrow) && visible(eyebrow) === "Settings · Harbor Test Realty", eyebrow)
+
+  // ── round two (scores-p9/score-W1n.md) ──
+  section("round two · order, chips, rows, \"You\", the settings strip")
+  const at2 = (s: string, marker: string) => s.indexOf(marker)
+  const seq = ['id="presence-tenant"', 'id="telephone-plan"', 'id="texting"', 'data-testid="wl-beside"', 'data-testid="presence-order"', 'id="presence-location"']
+  const withBeside = Board && pendingB?.lines ? render(h(Board, { view: { ok: true, board: pendingB, texting, textingError: null }, beside: h("div", { "data-testid": "wl-beside" }, "own") })) : ""
+  const places = seq.map((m) => at2(withBeside, m))
+  check("O1 NEGATIVE (red at base: texting registration, first missing a phone number, sat above the Brokerage card) — Brokerage card, then numbers, texting, the viewer's connection, then the other groups",
+    places.every((p) => p > -1) && places.every((p, i) => i === 0 || p > places[i - 1]) && withBeside.split('data-testid="wl-beside"').length === 2, places)
+
+  const chips = (s: string) => [...(/aria-label="Where things stand"[^>]*>([\s\S]*?)<\/ul>/.exec(s)?.[1] ?? "").matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)].map((m) => visible(m[1]).replace(/\s+:/, ":"))
+  const liveMainB = await boardOf({ mainLive: true })
+  const sum = (list: string[], re: RegExp) => list.reduce((n, c) => n + (re.test(c) ? Number(c.split(": ").pop()) : 0), 0)
+  const agree = (b: any, list: string[]) => sum(list, /^(Websites|Telephone lines|Domains) live:/) === b.counts.live && sum(list, /^(Websites|Telephone lines|Domains) pending:/) === b.counts.pending && sum(list, /^(Websites|Telephone lines|Domains) on hold:/) === b.counts.held
+  const pc = chips(pend), lc = chips(html(liveMainB))
+  check("K1 NEGATIVE (red at base: \"Live: 10\", \"On hold: 0\") — every count chip says what it counts and no chip counts zero",
+    pc.length > 0 && [...pc, ...lc].every((c) => /^(Websites|Telephone lines|Domains|Websites and numbers|Optional domains)\b.*: [1-9]\d*$/.test(c)), pc)
+  check("K2 NEGATIVE — the chips of each state add up to the board's own count of it, with a live main number counted apart from the websites",
+    !!liveMainB?.counts && agree(pendingB, pc) && agree(liveMainB, lc) && lc.includes("Telephone lines live: 1"), { pc, lc })
+
+  // Two teams, so their number step is said once and each row keeps a shared button beside a step of its own.
+  const two: any = facts({})
+  two.teams = [...two.teams, { id: "team-2", name: "Ridge Team", publicSlug: null, locationId: null, leadUserId: null }]
+  const twoHtml = html(build ? await quiet(() => build(two, OWNER)) : null)
+  const teamRow = twoHtml.split('data-presence-row="Bayside Team"')[1]?.split("data-presence-rows=")[0] ?? ""
+  const iBtn = teamRow.indexOf("data-presence-shared-button"), iDet = teamRow.indexOf("<details"), iOwn = teamRow.indexOf("Create website")
+  check("W1 NEGATIVE (red at base: a team's \"Add a number\" and \"Details\" dropped under \"Create website\") — a row's shared action and Details sit on the name line, its own step after them, as on an office row",
+    iBtn > -1 && iDet > iBtn && iOwn > iDet, { iBtn, iDet, iOwn })
+
+  const who = (b: any) => (b?.lines ?? []).map((l: any) => String(l.stepOwner ?? "")).filter(Boolean)
+  const otherAdmin = await boardOf({}, { ...OWNER, userId: "u-other" })
+  const namesake = build ? await quiet(() => build({ ...facts({}), names: { ...facts({}).names, "u-other": "Dana Owner" } }, { ...OWNER, userId: "u-other" })) : null
+  const headB = await boardOf({}, { ...OWNER, userId: "u-head" })
+  check("Y1 POSITIVE CONTROL — another admin still reads the owner's name", who(otherAdmin).some((w) => w === "Dana Owner (brokerage owner) or an admin"), who(otherAdmin).slice(0, 4))
+  check("Y2 NEGATIVE (red at base: \"Dana … or an admin\" on every section while Dana reads it) — the viewer who owns a step is \"You\", vacant roles included",
+    who(pendingB).includes("You or an admin") && who(pendingB).some((w) => /^You; no team lead assigned$|^Lena Lead \(team lead\)$/.test(w)) && !who(pendingB).some((w) => /Dana Owner/.test(w))
+      && who(headB).includes("You") && who(teamB).includes("You"), { own: who(pendingB), head: who(headB), lead: who(teamB) })
+  check("Y3 NEGATIVE — decided by user id, never by name: a viewer who shares the owner's name is not \"You\"; the system plan keeps names",
+    who(namesake).some((w) => w === "Dana Owner (brokerage owner) or an admin") && !who(namesake).some((w) => /^You\b/.test(w)) && who(await boardOf({}, null)).every((w) => !/^You\b/.test(w)), who(namesake).slice(0, 4))
+  check("Y4 POSITIVE — wording only: the same lines offer the same actions and links to the owner as to another admin",
+    JSON.stringify((pendingB?.lines ?? []).map((l: any) => [l.key, l.actions, l.nextHref, l.state])) === JSON.stringify((otherAdmin?.lines ?? []).map((l: any) => [l.key, l.actions, l.nextHref, l.state])))
+
+  // The settings strip: the component's own window and cut expressions, run over the reviewed 390 geometry.
+  const strip = code("app/components/settings/SettingsSidebar.tsx")
+  const ex = (n: string) => new RegExp(`const ${n} = ([^;]+);`).exec(strip)?.[1] ?? "null"
+  let cutOf: ((before: boolean, after: boolean, a: number, b: number) => boolean | null) | null = null
+  try { cutOf = new Function("before", "after", "a", "b", `const box = { left: 0, right: 390 }, inset = 56; const from = ${ex("from")}; const to = ${ex("to")}; return ${ex("cut")};`) as any } catch { cutOf = null }
+  check("S1 NEGATIVE (red at base: the tail of \"CRM Sync\" read \"c\" beside the left arrow) — a label crossing either fade is not drawn; one wholly between them is; at an end with no arrow the first label is",
+    !!cutOf && cutOf(true, true, 10, 56) === true && cutOf(true, true, 84, 224) === false && cutOf(true, true, 252, 323) === false && cutOf(true, true, 351, 420) === true && cutOf(true, true, 30, 90) === true && cutOf(false, true, 24, 90) === false && /toggleAttribute\('data-strip-cut', cut\)/.test(strip))
+  const li = /<li key=\{item\.href\} className="(snap-start[^"]*)"/.exec(strip)?.[1] ?? ""
+  check("S2 NEGATIVE — a cut label is faded, never removed (still a focusable link), and shows when focused",
+    /data-\[strip-cut\]:opacity-0/.test(li) && /data-\[strip-cut\]:focus-within:opacity-100/.test(li) && !/invisible|hidden/.test(li), li)
 
   section("chain")
   const guardCmd = String(JSON.parse(raw("package.json") || "{}")?.scripts?.guard ?? "").split("&&").map((s) => s.trim())
