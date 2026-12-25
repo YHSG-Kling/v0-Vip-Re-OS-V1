@@ -439,7 +439,7 @@ async function main() {
   check("the catalog row carries the purpose from the send's own ledger row (detail.campaign_purpose) and lifetime touchpoints name theirs",
     /campaignPurpose:\s*CampaignPurpose \| null/.test(cat) && /campaign_purpose/.test(cat) && /campaignPurpose:\s*"lifetime_touchpoint"/.test(cat))
   check("the Command Center renders the purpose, a By-purpose view and the chain topic → asset → channel → receipt → engagement → next trigger",
-    /data-testid="ccc-campaign-purpose"/.test(ccc) && /value:\s*"purpose"/.test(ccc) && /data-testid="ccc-chain"/.test(ccc) && /function chainLine\(/.test(ccc) && /no next trigger/.test(ccc))
+    /data-testid="ccc-campaign-purpose"/.test(ccc) && /value:\s*"purpose"/.test(ccc) && /data-testid="ccc-chain"/.test(ccc) && /function chainLine\(/.test(ccc) && /next: \$\{next\}/.test(ccc) && /"next step"/.test(ccc)) /* PIN MOVED (round QZ pass 8, lane VA — reviewer T2: "no topic → … → engagement unknown → no next trigger on record" read as system language): the chain now holds only the links on record, its last the next step ("next: …"), and a next step the record lacks is said in the story's one "Not on record yet" sentence ("next step") — test:wave159-va drives both */
   check("the client imports the row TYPE only (no server value pulled into the client bundle)", /import type \{ CatalogRow/.test(raw("app/dashboard/marketing/studio/components/content-command-center.tsx")))
 
   console.log(`\n${passed} passed, ${failed} failed`)

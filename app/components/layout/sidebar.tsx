@@ -51,18 +51,18 @@ const containsHref = (item: NavItem, href: string | null): boolean =>
  * round QZ, lane SH — SH9: on Communications the rail's open group listed Inbox, AI Outreach and Comm Intelligence right beside
  * the page's own buttons to them). One destination is listed once per screen; none becomes unreachable, because the page's
  * own link is right there and the item returns on every other page. Never a top-level item, never a group, never the current
- * page, and never the last visible child of a group (a group is not left empty).
+ * page's PATH (round QZ pass 8, lane VA: a query-only sibling, ?tab=blog, hid the studio's own item), never a group's last child.
  * @proofSeam scripts/wave159-sh-guard.ts drives it on fixture menus; production caller: Sidebar (this file).
  */
 /** Returns the PATHS of the sub-menu items left out (an item is keyed by where it goes, not by its id: two groups may reuse an id). */
 export function sidebarItemsShownOnPage(items: readonly NavItem[], pageHrefs: ReadonlySet<string>, activeHref: string | null): Set<string> {
-  const hidden = new Set<string>()
+  const hidden = new Set<string>(), activePath = activeHref ? pathOf(activeHref) : null
   if (pageHrefs.size === 0) return hidden
   const visit = (list: readonly NavItem[] | undefined) => {
     for (const item of list ?? []) {
       const kids = (item.children ?? []).filter((c) => !c.divider)
       if (kids.length > 0) {
-        const onPage = kids.filter((c) => !!c.href && !c.children?.length && c.href !== activeHref && pageHrefs.has(pathOf(c.href)))
+        const onPage = kids.filter((c) => !!c.href && !c.children?.length && c.href !== activeHref && pathOf(c.href) !== activePath && pageHrefs.has(pathOf(c.href)))
         if (onPage.length < kids.length) onPage.forEach((c) => hidden.add(pathOf(c.href!)))
         visit(kids)
       }

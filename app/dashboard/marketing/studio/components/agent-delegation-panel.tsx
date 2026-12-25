@@ -76,12 +76,15 @@ function GrantCard() {
     setMsg(r.success ? "Review requirement saved." : r.error ?? "Not saved.")
     if (r.success) await refresh()
   }
-  const isSelf = board.principals.length === 1
+  // round QZ pass 8 (lane VA): the board says whether it lists the viewer alone (it read one principal as "you" before)
+  const isSelf = board.selfOnly === true
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base">Delegated authoring for an agent</CardTitle>
-        <CardDescription>Let a staff seat prepare, edit and submit marketing for one agent, in that agent&apos;s voice. Publishing, sending and spending are separate — only the agent can add them. The agent always approves the piece.</CardDescription>
+        {/* round QZ pass 8 (lane VA — reviewer T2): addressed to the agent themself (the board lists only them — `selfOnly`, the same
+            test as the "You" placeholder below), it said "only the agent can add these three" to the agent. */}
+        <CardDescription>Let a staff seat prepare, edit and submit marketing for one agent, in that agent&apos;s voice. Publishing, sending and spending are separate — {isSelf ? "only you can add them, and you always approve the piece." : "only the agent can add them. The agent always approves the piece."}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {board.staff.length === 0 && board.seatConstraint ? (
@@ -115,7 +118,7 @@ function GrantCard() {
             )}
             <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={send} onChange={(e) => setSend(e.target.checked)} /> may queue newsletter sends</label>
             <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={spend} onChange={(e) => setSpend(e.target.checked)} /> may start paid video renders you approved</label>
-            <span className="text-xs text-muted-foreground">(only the agent can add these three)</span>
+            <span className="text-xs text-muted-foreground">{isSelf ? "(only you can add these three)" : "(only the agent can add these three)"}</span>
             {/* round QZ (lane FD): a VISIBLE label — reviewer B could not tell what this date was */}
             <label className="grid gap-1 text-xs font-medium text-foreground">Access ends on
               <Input type="date" className="w-[160px]" value={expires} onChange={(e) => setExpires(e.target.value)} />
