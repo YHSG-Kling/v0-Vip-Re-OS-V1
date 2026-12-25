@@ -473,13 +473,16 @@ function presenceIntro(board: PresenceBoard): string {
     ? "The subscription created your brokerage website."
     : "Your brokerage website is not live yet — it is made automatically at subscription, and platform support finishes it if it is missing."
   const rest = board.canSetCap
-    ? "Team and agent websites, numbers and domains are added from this page: you pick each number, and nothing is bought until you confirm it."
+    // WHERE EACH THING IS DONE (lane WL): the hero said numbers "are added from this page" while every section said "Add a number on
+    // Phone & ISA Voice" (the kernel's PRESENCE_BUY_STEP). Websites and domains are added here (LineActions); the finance seat picks a
+    // number on Phone & ISA Voice; a request is made here (requestPresenceNumberAction).
+    ? "Team and agent websites and domains are added here; you pick each number on Phone & ISA Voice, and nothing is bought until you confirm it."
     // "a broker" added (lane WE): the purchase door's seat is the finance seat (resolveBrokerageFinanceAdmin) — owner, broker, admin.
-    : "Team and agent websites, numbers and domains are added from this page: a number is requested here, and the brokerage owner, a broker or an admin buys it. Nothing is bought until one of them confirms it."
+    : "Team and agent websites and domains are added here, and numbers are requested here. The brokerage owner, a broker or an admin buys each number, and nothing is bought until one of them confirms it."
   // WHERE AN OFFICE'S "Live" WEBSITE COMES FROM (lane WI): not a second site — the brokerage website filtered to the office,
   // `${sitePath}?office=<office code>` (lib/kernel/tenant-creation.ts buildPresenceBoard, the location website line).
   const officePages = board.lines.some((l) => l.owner === "location" && l.channel === "website" && l.state === "live")
-    ? " An office website is that brokerage website showing one office, there for each office with an office code."
+    ? " Each office's page is your brokerage website filtered to that office."
     : ""
   return `${made}${officePages} ${rest} Showing: ${board.reach.toLowerCase()}.`
 }
@@ -602,26 +605,30 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
     <div className="space-y-6" data-testid="website-telephone-board">
       <header className="rounded-xl bg-vip-midnight px-5 py-5 text-vip-porcelain sm:px-6">
         {/* The brokerage named beside "Settings", as on the sibling settings pages (wave 159 round QZ, lane VB) — the session's own
-            brokerage (board.brokerageName, read for the signed-in user's tenant). */}
-        <p className="text-xs font-medium uppercase tracking-[0.18em] text-vip-champagne" data-testid="telephone-eyebrow">Settings · {board.brokerageName}</p>
+            brokerage (board.brokerageName, read for the signed-in user's tenant). The name is one block (lane WL): at 390 it moves to
+            the next line whole instead of leaving its last word alone there. */}
+        <p className="text-xs font-medium uppercase tracking-[0.18em] text-vip-champagne" data-testid="telephone-eyebrow">Settings · <span className="inline-block">{board.brokerageName}</span></p>
         <h1 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">Website and telephone</h1>
         {/* What subscribing set up and who adds the rest, for the signed-in role (presenceIntro, wave 159 round QZ, lane WA). */}
         <p className="mt-1 max-w-3xl text-sm text-vip-porcelain/80" data-testid="telephone-intro">{presenceIntro(board)}</p>
-        <ul className="mt-4 flex flex-wrap gap-2 text-xs" aria-label="Where things stand">
-          {(["live", "pending", "held"] as PresenceState[]).map((s) => (
-            <li key={s} className="rounded-full border border-vip-blue px-3 py-1">{board.stateLabels[s]}: {board.counts[s]}</li>
-          ))}
-          {/* Optional is not outstanding work (lane WI): the brokerage's own lines are live or pending, never "not set up", so what
-              this counts is offices', teams' and agents' — said to be optional when the board shows that is all of it. */}
-          <li className="rounded-full border border-vip-blue px-3 py-1">Websites and numbers {board.stateLabels.not_set_up.toLowerCase()}{optionalGaps === siteAndNumberGaps ? " (all optional)" : ""}: {siteAndNumberGaps}</li>
-          {/* Full contrast (lane WG): at 60% border and 80% text the pill read as a disabled control beside the others. */}
-          <li className="rounded-full border border-vip-blue px-3 py-1">Optional domains not added: {board.optionalNotSetUp}</li>
-        </ul>
-        {mainNumber?.nextHref && (
-          <a href={mainNumber.nextHref} className="mt-4 inline-flex min-h-10 items-center rounded-md bg-vip-champagne px-4 text-sm font-semibold text-vip-midnight hover:bg-vip-porcelain focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">
-            Pick your main number
-          </a>
-        )}
+        {/* At desktop the one button sits to the right of the counts (lane WL): the hero's right side was empty at 1440. */}
+        <div className="mt-4 flex flex-col items-start gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <ul className="flex flex-wrap gap-2 text-xs" aria-label="Where things stand">
+            {(["live", "pending", "held"] as PresenceState[]).map((s) => (
+              <li key={s} className="rounded-full border border-vip-blue px-3 py-1">{board.stateLabels[s]}: {board.counts[s]}</li>
+            ))}
+            {/* Optional is not outstanding work (lane WI): the brokerage's own lines are live or pending, never "not set up", so what
+                this counts is offices', teams' and agents' — said to be optional when the board shows that is all of it. */}
+            <li className="rounded-full border border-vip-blue px-3 py-1">Websites and numbers {board.stateLabels.not_set_up.toLowerCase()}{optionalGaps === siteAndNumberGaps ? " (all optional)" : ""}: {siteAndNumberGaps}</li>
+            {/* Full contrast (lane WG): at 60% border and 80% text the pill read as a disabled control beside the others. */}
+            <li className="rounded-full border border-vip-blue px-3 py-1">Optional domains not added: {board.optionalNotSetUp}</li>
+          </ul>
+          {mainNumber?.nextHref && (
+            <a href={mainNumber.nextHref} className="inline-flex min-h-10 shrink-0 items-center rounded-md bg-vip-champagne px-4 text-sm font-semibold text-vip-midnight hover:bg-vip-porcelain focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">
+              Pick your main number
+            </a>
+          )}
+        </div>
       </header>
 
       {notice && <p role={notice.ok ? "status" : "alert"} className={`rounded-md px-3 py-2 text-sm ${notice.ok ? "bg-vip-success/10 text-vip-success" : "bg-vip-caution/10 text-vip-ink"}`}>{notice.text}</p>}
@@ -656,7 +663,13 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
             <div className="mt-2 space-y-1 text-sm">
               <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${TEXTING_TONE[texting.tone]}`}>{texting.label}</span>
               <p className="text-vip-ink">{texting.reason}</p>
-              {texting.needs.length > 0 && <p className="text-vip-ink"><span className="font-medium">Still needed:</span> {texting.needs.join(", ")}</p>}
+              {/* A list, not a comma run (lane WL): an item carries commas of its own ("(LLC, corporation, …)"). */}
+              {texting.needs.length > 0 && (
+                <div className="text-vip-ink" data-testid="texting-needs">
+                  <p className="font-medium">Still needed:</p>
+                  <ul className="list-disc space-y-0.5 pl-5">{texting.needs.map((n) => <li key={n}>{n}</li>)}</ul>
+                </div>
+              )}
               {/* The action, then who does it (lane WE): "Next step: Compliance officer or brokerage owner Complete business
                   registration" ran the person into the link. The person named is the business-registration door's own gate
                   (app/actions/settings/public-site-links.ts getWebsiteTelephoneBoardAction words it). */}
@@ -723,7 +736,7 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
                 <p className="text-sm text-vip-ink" data-presence-shared-step={kind}>
                   {shared.map((x, i) => (
                     <span key={x.channel} className={i > 0 ? "mt-1 block" : "block"} data-presence-shared-channel={x.channel}>
-                      <span className="font-medium">{x.leads ? `Optional for each of these ${title.toLowerCase()}:` : `${CHANNEL_LABEL[x.channel]} (optional), for each of these ${title.toLowerCase()}:`}</span> {x.text}{x.stepOwner ? <span className="text-slate-600"> — {x.stepOwner}</span> : null}{" "}
+                      <span className="font-medium">{x.leads ? `Optional for each of these ${title.toLowerCase()}:` : `${CHANNEL_LABEL[x.channel]} (optional), for each of these ${title.toLowerCase()}:`}</span> {x.text}{x.stepOwner ? <span className="text-slate-600"> — {x.stepOwner}.</span> : null}{" "}
                       <span className="text-slate-600" data-presence-until>{optionalUntil(kind, x.channel, mainPending)}</span>
                     </span>
                   ))}
@@ -759,18 +772,20 @@ export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephone
                         {steps.length === 0 && <p className="text-sm text-slate-600">Everything required is set up.</p>}
                         {own.map((s) => (
                           <div key={s.key} className="w-full space-y-1 text-sm" data-presence-also={s === steps[0] ? undefined : s.channel}>
-                            <p className="text-vip-ink"><span className="font-medium">{s === steps[0] ? stepLead(s) : `${CHANNEL_LABEL[s.channel]} (optional):`}</span> {stepWords(s)}{s.stepOwner ? <span className="text-slate-600"> — {s.stepOwner}</span> : null}{s.channel === "telephone" ? <span className="text-slate-600" data-presence-until> {optionalUntil(kind, s.channel, mainPending)}</span> : null}</p>
+                            <p className="text-vip-ink"><span className="font-medium">{s === steps[0] ? stepLead(s) : `${CHANNEL_LABEL[s.channel]} (optional):`}</span> {stepWords(s)}{s.stepOwner ? <span className="text-slate-600"> — {s.stepOwner}.</span> : null}{s.channel === "telephone" ? <span className="text-slate-600" data-presence-until> {optionalUntil(kind, s.channel, mainPending)}</span> : null}</p>
                             {stepLink(s)}
                             {stepActions(s)}
                           </div>
                         ))}
                         {buttons.map((s) => (
-                          <div key={s.key} className="flex flex-wrap items-center gap-2 text-sm lg:ml-auto" data-presence-shared-button={s.channel}>
+                          <div key={s.key} className="flex flex-wrap items-center gap-2 text-sm max-sm:w-full lg:ml-auto" data-presence-shared-button={s.channel}>
                             {stepLink(s)}
                             {stepActions(s)}
                           </div>
                         ))}
-                        <details className={`open:w-full ${buttons.length ? "" : "lg:ml-auto"}`}>
+                        {/* At phone width the action and Details each take a line of their own (lane WL): a short office name kept
+                            them side by side and a longer one stacked them, so identical rows looked different. */}
+                        <details className={`open:w-full max-sm:w-full ${buttons.length ? "" : "lg:ml-auto"}`}>
                           {/* 44px (lane WG): at text-xs with py-2 the summary was a ~16px line of text to aim at. */}
                           <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-vip-blue">Details for {o.name}</summary>
                           <ul className="mt-1 divide-y divide-vip-sand rounded-md border border-border">
