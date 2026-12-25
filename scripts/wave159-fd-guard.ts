@@ -558,7 +558,7 @@ async function main() {
     const s = {
       cancel: /\{restoring \? <button type="button" onClick=\{cancelRestore\}[^>]*>Cancel — keep editing<\/button> : null\}/.test(ed) && /onClose=\{restoring \? cancelRestore : \(\) => undefined\}/.test(ed),
       ago: /saved \{ago\(conflict\.current\.savedAt\)\}/.test(ed),
-      sides: /data-conflict-sides>Yours: \{mineW/.test(ed),
+      sides: /data-conflict-sides>[^\n]*x\.mine, mineW[^\n]*x\.theirs, theirsW/.test(ed), // PIN MOVED (lane WD): both values, whatever the two sides are called
       layers: /\{listName\.get\(l\.id\) \?\? l\.name\}/.test(ed),
       heading: /<h2 className="text-lg font-semibold">Campaigns[\s\S]{0,200}\(\{campaigns\.length\}\)[\s\S]{0,600}Performance Analytics/.test(nl),
       wrap: /line-clamp-2 mt-0\.5">\{campaign\.subject_line\}/.test(nl) && !/truncate mt-0\.5">\{campaign\.subject_line\}/.test(nl),
