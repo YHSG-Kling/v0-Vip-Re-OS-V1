@@ -244,8 +244,12 @@ async function main() {
     // seat's to decide, every place that names the waiting work says "someone else" — the header, and now the rail's own chip
     // (with no tile left to say "Waiting on you"), and the status chip on each card.
     check("B1 NEGATIVE (red at base) — when the rail is not this seat's to decide (queue.live false) the header says \"the approvals waiting on someone else\" and the rail's chip \"Waiting on someone else: N\"; \"waiting on you\" only when it is",
-      /const othersDecide = !!queue && !queue\.live/.test(CL) && /"the approvals waiting on someone else"/.test(CL) && /"the approvals waiting on you"/.test(CL)
-      && /live work and \$\{approvalsWhose\}/.test(CL) && !/<Stat\b/.test(CL) && />Waiting on someone else: \{waiting\}/.test(CL) && /canDecide \? "Waiting on you" : "Waiting on someone else"/.test(CL) && !/approvals waiting on you`\}/.test(CL))
+      // PIN MOVED (wave 159 round QZ pass 9, lane WC — the review, team lead: "the approvals waiting on someone else" in the header
+      // while the rail said "Waiting on you: 1"). The header no longer words it from `othersDecide` alone: it states the rail's OWN
+      // count (waitingOnYouCount — the rail's figure reads the same function) and where those approvals are decided. The rule —
+      // "waiting on you" only when the rail says so — is judged rendered in test:wave159-wc; here, the wiring.
+      /const othersDecide = !!queue && !queue\.live/.test(CL) && /managersSubtitle\(\{ platform: scope === "platform", canDecide: decide\?\.canDecide \?\? !othersDecide, cards: queue \? queue\.actions\.length : 0, approvalsPage: decide\?\.approvalsPage \?\? 0 \}\)/.test(CL)
+      && /const yours = waitingOnYouCount\(\{ canDecide, cards: actions\.length, approvalsPage: elsewhere\?\.yours \?\? 0 \}\)/.test(CL) && !/<Stat\b/.test(CL) && />Waiting on someone else: \{waiting\}/.test(CL) && /canDecide \? "Waiting on you" : "Waiting on someone else"/.test(CL) && !/approvals waiting on you`\}/.test(CL) && !/approvalsWhose/.test(CL))
     // PIN MOVED (wave 159 round QZ pass 7, lane UH — the review's "Unresolved" note): the sentence now names the Command Center
     // door's whole roster (AGENT_ACTION_APPROVER_USER_TYPES admits the admin too, which the old sentence left out) and says
     // where. Still one plain sentence; the old "Each one opens from its own page" line is still gone.

@@ -12,13 +12,24 @@ import { CalendarRange, HandHeart } from "lucide-react"
 import type { QuarterlyReview } from "@/lib/intelligence/quarterly-review"
 import type { PulseEntry } from "@/lib/intelligence/adoption-pulse"
 
+/** PLAIN WORDS FOR THE REVIEW'S INTERNAL TERMS (wave 159 round QZ pass 9, lane WC — the review, owner: "cadence engine", "unused
+ *  rail", "adoption pulse"). The review's lines are composed in lib/intelligence/quarterly-review.ts and quarterly-review-loader.ts
+ *  (another lane's — CROSS-LANE in the report); here, where they are shown, a line the map knows reads in plain words and says the
+ *  same fact: the social line is the loader's `social_media_accounts` read (no active account → nothing posts on a schedule); the
+ *  next move is the first item of the "Not in use yet" list. A line the map does not know is shown as written. */
+const PLAIN_REVIEW_LINE: Readonly<Record<string, string>> = {
+  "Social publishing isn't connected — the cadence engine is idle.": "Social posting is off — no social account is connected, so nothing posts on a schedule.",
+  "Turn on one unused rail this month — the first one on the list is the highest-leverage.": "Turn on one unused feature this month — start with the first one under Not in use yet; it has the most effect.",
+}
+const plainReviewLine = (line: string): string => PLAIN_REVIEW_LINE[line] ?? line
+
 export function QuarterlyReviewCard({ review, pulse }: { review: QuarterlyReview; pulse: PulseEntry[] }) {
   const section = (label: string, lines: string[]) =>
     lines.length > 0 ? (
       <div>
         <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
         <ul className="mt-1 space-y-0.5 text-xs">
-          {lines.map((l, i) => <li key={i}>{l}</li>)}
+          {lines.map((l, i) => <li key={i}>{plainReviewLine(l)}</li>)}
         </ul>
       </div>
     ) : null
@@ -35,9 +46,9 @@ export function QuarterlyReviewCard({ review, pulse }: { review: QuarterlyReview
         {section("Outcomes", review.outcomes)}
         {section("Trust earned", review.trust)}
         {section("Teamwork", review.teamwork ?? [])}
-        {section("Sitting unused", review.gaps)}
+        {section("Not in use yet", review.gaps)}
         {section("Next moves", review.nextMoves)}
-        {pulse.length === 0 && <p className="md:col-span-2 text-xs text-muted-foreground">Nothing flagged this week — no one on the team shows a stall in the adoption pulse.</p>}
+        {pulse.length === 0 && <p className="md:col-span-2 text-xs text-muted-foreground">Nothing flagged this week — no one on the team shows a stall in their recent activity.</p>}
         {pulse.length > 0 && (
           <div className="md:col-span-2 rounded-md border bg-amber-50/50 p-2">
             <p className="text-[11px] font-medium uppercase tracking-wide text-amber-900 flex items-center gap-1">

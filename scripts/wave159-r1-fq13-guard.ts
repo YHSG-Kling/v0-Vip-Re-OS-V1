@@ -310,9 +310,12 @@ async function main() {
     }
     const Client = fn(CC, "CommandCenterClient")
     const t = Client ? plainText(render(h(Client, { data, scope: "brokerage", scopeLabel: "Whole brokerage", handled: null }))) : ""
-    check("R4 POSITIVE CONTROL the finder reads the chip after a move's reason in a specimen", /breached SLA\. medium/.test(plainText("<p>2 proposals have breached SLA.</p><span>medium</span>")))
+    check("R4 POSITIVE CONTROL the finder reads the chip after a move's reason in a specimen", /are overdue\. (medium|high|low)\b/.test(plainText("<p>2 proposals are overdue.</p><span>medium</span>")) && /breached SLA/.test(plainText("<p>2 proposals have breached SLA.</p>")))
+    // PIN MOVED (wave 159 round QZ pass 9, lane WC — the review: "breached SLA" is jargon): the move's reason is shown in the page's
+    // word ("2 proposals are overdue", command-center-client.tsx plainMoveWhy). The rule is unchanged — the chip after it reads
+    // "Overdue — act today", never the bare band — and the old words must not reach the page.
     check("R4 NEGATIVE the breached approval's chip reads \"Overdue — act today\", the other move's \"Medium impact\" — never the bare band",
-      /breached SLA\. Overdue — act today/.test(t) && /They asked this week\. Medium impact/.test(t) && !/breached SLA\. (medium|high|low)\b/.test(t), t.slice(t.indexOf("Clear Campaign"), t.indexOf("Clear Campaign") + 260))
+      /2 proposals are overdue\. Overdue — act today/.test(t) && /They asked this week\. Medium impact/.test(t) && !/are overdue\. (medium|high|low)\b/.test(t) && !/breached SLA/.test(t), t.slice(t.indexOf("Clear Campaign"), t.indexOf("Clear Campaign") + 260))
   }
 
   // ═══ R7 / R8 / R9 — scoped empties, the review rail, a refused read ═════════════════════════════════════════════════════

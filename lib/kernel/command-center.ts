@@ -150,7 +150,18 @@ export interface CommandCenterAction {
   managerLabel: string
   /** Compliance Officer PRE-FLIGHT verdict (client_message proposals only) — the consent +
    *  Fair Housing sign-off the human sees BEFORE approving. Absent for non-outbound queues. */
-  compliance?: { status: "clear" | "advisory" | "blocked"; manager: ManagerKey; findings: string[] }
+  compliance?: {
+    status: "clear" | "advisory" | "blocked"; manager: ManagerKey; findings: string[]
+    /** WHAT THE CONSENT HALF OF THE CHECK READ (wave 159 round QZ pass 9, lane WC — the review, owner: "Compliance check: cleared,
+     *  consent verified" on a paid ad that has no recipient). compliancePreflight always runs the Fair Housing wording scan on the
+     *  copy; its consent half only means something when a recipient's consent row was read:
+     *    · "recipient" — a client message whose recipient's row was read (withdrawn, email and text opt-outs);
+     *    · "unread"    — a client message whose recipient row could not be read (no id, no row, or a refused read): the gate
+     *                    passed it with every flag false, which is "nobody checked", never "verified";
+     *    · "none"      — broadcast copy (OUTBOUND_COPY_QUEUES): no single recipient, so no consent was checked.
+     *  Absent on a verdict built elsewhere: the card claims the wording scan only. */
+    consent?: "recipient" | "unread" | "none"
+  }
   /** The managed_agent_sessions.id that proposed this action (marketing/asset/ads
    *  queues only) — lets the approver open the session transcript that led to
    *  this proposal instead of approving a rationale blind. */
@@ -643,10 +654,13 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
   )) as string[]
   const consentMap = new Map<string, { withdrawn: boolean; emailRevoked: boolean; smsRevoked: boolean }>()
   if (recipientIds.length > 0) {
-    const { data: contactRows } = await supabase
+    // The refusal is READ (CLAUDE.md §3): a refused read leaves the map empty, and every card then says the recipient's consent
+    // could not be read (compliance.consent "unread") — never that it was verified.
+    const { data: contactRows, error: consentReadError } = await supabase
       .from("contacts")
       .select("id, nurture_status, email_opt_out, email_unsubscribed, sms_opt_out")
       .in("id", recipientIds)
+    if (consentReadError) console.error(`[command-center] recipient consent read refused — no card claims consent was checked: ${consentReadError.message}`)
     for (const c of (contactRows ?? []) as any[]) {
       consentMap.set(c.id, {
         withdrawn: c.nurture_status === "withdrawn",
@@ -701,11 +715,15 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
   // actual seller/buyer message the human is releasing).
   const mapClientMsg = (m: any): RawAction => {
     const sla = evaluateApprovalSla(m.proposed_at ?? null, now)
-    const consent = consentMap.get(m.recipient_contact_id) ?? { withdrawn: false, emailRevoked: false, smsRevoked: false }
-    const compliance = compliancePreflight(
-      { proposer: m.agent_kind ?? "agent", channel: m.channel ?? "portal", subject: m.subject ?? null, body: m.body ?? "" },
-      { recipientWithdrawn: consent.withdrawn, emailRevoked: consent.emailRevoked, smsRevoked: consent.smsRevoked, hoursSinceLastSend: null, openFireDrill: false },
-    )
+    const read = m.recipient_contact_id ? consentMap.get(m.recipient_contact_id) ?? null : null
+    const consent = read ?? { withdrawn: false, emailRevoked: false, smsRevoked: false }
+    const compliance: NonNullable<CommandCenterAction["compliance"]> = {
+      ...compliancePreflight(
+        { proposer: m.agent_kind ?? "agent", channel: m.channel ?? "portal", subject: m.subject ?? null, body: m.body ?? "" },
+        { recipientWithdrawn: consent.withdrawn, emailRevoked: consent.emailRevoked, smsRevoked: consent.smsRevoked, hoursSinceLastSend: null, openFireDrill: false },
+      ),
+      consent: read ? "recipient" : "unread",
+    }
     // DELIVERABILITY LINT — an email draft with spam-filter triggers gets an
     // advisory BEFORE release (the human fixes the phrasing, the mail lands).
     if ((m.channel ?? "portal") === "email") {
@@ -750,10 +768,15 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
       if (!compliance && OUTBOUND_COPY_QUEUES.has(a.queue)) {
         const copy = extractProposalCopy(a.actionInput)
         if (copy) {
-          compliance = compliancePreflight(
-            { proposer: mgr.key, channel: "content", subject: null, body: copy },
-            { recipientWithdrawn: false, emailRevoked: false, smsRevoked: false, hoursSinceLastSend: null, openFireDrill: false },
-          )
+          // Broadcast copy has no single recipient: the consent flags are passed false because there is nothing to read, so the
+          // verdict says so (consent "none") — only the Fair Housing wording scan ran on it.
+          compliance = {
+            ...compliancePreflight(
+              { proposer: mgr.key, channel: "content", subject: null, body: copy },
+              { recipientWithdrawn: false, emailRevoked: false, smsRevoked: false, hoursSinceLastSend: null, openFireDrill: false },
+            ),
+            consent: "none",
+          }
         }
       }
       return { ...a, managerKey: mgr.key, managerLabel: mgr.label, compliance }

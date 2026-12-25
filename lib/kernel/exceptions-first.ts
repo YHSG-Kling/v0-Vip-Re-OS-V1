@@ -370,10 +370,16 @@ export function humanInterventionItems(decisions: CcDecision[], actions: CcActio
     // approvals): one manager or several, one draft or several, from the same list the title and `managers` read.
     const drafters = draftingManagers(breached)?.length ?? 0
     const one = breached.length === 1
+    // PLAIN WORDS, ONE WORD (wave 159 round QZ pass 9, lane WC — the review, owner, office and team lead: "SLA" and "breached" in
+    // the hero's title and reason). The key and the stored level are unchanged (`sla_breached`, slaLevel "breached" — vocabulary,
+    // not copy). The page already calls that level "overdue" — the decision rail's Overdue chip counts slaLevel "breached"
+    // (app/dashboard/admin/command-center/exceptions-first-panel.tsx railTotals) and the weekly plan's title says "overdue
+    // approvals" — so this says "overdue" too (lib/kernel/approval-sla.ts evaluateApprovalSla: unanswered 24 hours, or a day or
+    // less before the client's own deadline).
     out.push({
       key: "human_intervention:sla_breached", category: "human_intervention", severity: "high",
-      title: `${breached.length} approval${breached.length === 1 ? "" : "s"} past the SLA`,
-      why: `${drafters === 1 ? "The manager" : "The managers"} drafted ${one ? "it" : "them"}; nothing reaches a client until a human releases ${one ? "it" : "them"}, and the SLA is already breached.`,
+      title: `${breached.length} overdue approval${breached.length === 1 ? "" : "s"}`,
+      why: `${drafters === 1 ? "The manager" : "The managers"} drafted ${one ? "it" : "them"}; nothing reaches a client until a human releases ${one ? "it" : "them"}, and ${one ? "it is" : "they are"} already overdue.`,
       count: breached.length, exposureCents: null, oldestAt: oldest(breached.map((a) => a.proposedAt)),
       evidence: { table: "approval queues (agent_client_messages · marketing/asset/ad actions · content)", filter: "status=proposed · slaLevel=breached", count: breached.length, via: "evaluateApprovalSla (loadCommandCenter pendingActions)", ids: breached.map((a) => a.id).slice(0, 10) },
       door: doorOf("human_intervention"),

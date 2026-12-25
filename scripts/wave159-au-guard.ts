@@ -409,8 +409,13 @@ async function main() {
   } else for (const n of ["review principal", "review office broker", "setup principal", "setup office broker"]) check(`Z01 POSITIVE tenant-wide reads — ${n}`, false, absent(`getQuarterlyReviewAction ${QBR.__err ?? SETUP.__err ?? ""}`))
   {
     const page = code("app/dashboard/admin/command-center/page.tsx")
+    // PIN MOVED (wave 159 round QZ pass 9, lane WC — the review, office broker: the scope stated four times). The "Offices in
+    // this view" box and its "Showing: {scopeLabel}" line moved under the masthead's scope pill, which already shows that label
+    // (ExceptionsFirstPanel's scopeLabel); its basis is the panel's scopeNote. The rule is unchanged: the label is drawn from
+    // names (nameScope), the basis from plainScopeBasis, and the raw basis is never joined onto the page.
     check("Z01 POSITIVE the Command Center loads the tenant's setup facts only for the principal (tenantPrincipalView), hangs the coverage card and the acting-as log on the review's answer, and prints the \"Showing:\" line from names (namedScopeLabel / plainScopeBasis), never the raw basis",
-      /if \(brokerageId && !isSuperadmin && tenantPrincipalView\) \{[\s\S]{0,200}loadCriticalSetupFacts/.test(page) && /if \(qbr\?\.ok && brokerageId\) \{[\s\S]{0,120}svc\.from\("agents"\)/.test(page) && /Showing: \{scopeLabel\}/.test(page) && /const scopeLabel = nameScope\(/.test(page) && !/baseScope\?\.basis\?\.join\(/.test(page))
+      /if \(brokerageId && !isSuperadmin && tenantPrincipalView\) \{[\s\S]{0,200}loadCriticalSetupFacts/.test(page) && /if \(qbr\?\.ok && brokerageId\) \{[\s\S]{0,120}svc\.from\("agents"\)/.test(page)
+        && /<ExceptionsFirstPanel\b[^>]*\bscopeLabel=\{scopeLabel\}/.test(page) && /scopeNote=\{scopeNote\}/.test(page) && /plainScopeBasis\(\[scopeRefusal\], scopeNames\)/.test(page) && /const scopeLabel = nameScope\(/.test(page) && !/baseScope\?\.basis\?\.join\(/.test(page))
   }
 
   console.log(`\n${failed === 0 ? "WAVE159_AU_PASS" : "WAVE159_AU_FAIL"}`)

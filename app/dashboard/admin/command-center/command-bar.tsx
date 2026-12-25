@@ -55,12 +55,22 @@ export function CommandBar() {
             disabled={pending}
             placeholder="Tell the team what to do…"
             aria-label="Command your AI team"
+            aria-describedby="command-bar-hint"
             className="min-h-touch min-w-0 flex-1 rounded-md border border-slate-300 bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 disabled:opacity-60"
           />
           <Button onClick={submit} disabled={pending || !text.trim()} className="min-h-touch">
             {pending ? "Working…" : "Send"}
           </Button>
         </div>
+        {/* WHY SEND IS OFF (wave 159 round QZ pass 9, lane WC — the review: "Send" looked disabled and gave no hint). It is off
+            until there is something to send, and says so; the input points to this line (aria-describedby). */}
+        <p id="command-bar-hint" className="text-xs text-muted-foreground" data-command-hint={text.trim() ? "ready" : "empty"}>
+          {pending
+            ? "Working on it — the answer appears below."
+            : text.trim()
+              ? "Press Send or Enter. A request that acts is proposed into the approval queue first — nothing sends on its own."
+              : "Type an instruction or pick an example below — Send turns on once there is text."}
+        </p>
 
         {!result && !pending && (
           <div className="flex flex-wrap gap-1.5">
