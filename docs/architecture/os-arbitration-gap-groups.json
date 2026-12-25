@@ -1,7 +1,7 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3105,
+  "working": 3107,
   "owner-held": 68,
   "missing": 58
  },

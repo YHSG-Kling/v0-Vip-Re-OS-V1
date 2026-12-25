@@ -878,17 +878,32 @@ export async function recordShowingBuyerAgent(params: { showingId: string; name:
   { const reach = await showingListingReach(auth, listingId, "deal"); if (!reach.ok) return { success: false as const, error: reach.error } }
   if ((row as { buyer_agent_name?: string | null }).buyer_agent_name?.trim()) return { success: false as const, error: "This showing already has a buyer's agent on record." }
 
-  const { data: updated, error } = await svc
-    .from("showings")
-    .update({ buyer_agent_name: name, buyer_agent_email: email || null, buyer_agent_phone: phone || null, updated_at: new Date().toISOString() })
-    .eq("id", params.showingId)
-    .eq("brokerage_id", auth.brokerageId)
-    .eq("listing_id", listingId!)
-    .is("buyer_agent_name", null)
-    .select("id, buyer_agent_name, buyer_agent_email, buyer_agent_phone")
-  if (error) return { success: false as const, error: `The buyer's agent was not saved: ${error.message}` }
-  if (!updated || updated.length === 0) return { success: false as const, error: "The buyer's agent was not saved — the showing changed since you opened it. Reload and try again." }
+  // EVIDENCE (architectural law 5; test:os-coverage-ledger found this door unledgered, 2026-12-25): the buyer's agent recorded here
+  // is who Collect Feedback writes to, so the write runs inside the action ledger like this file's other writers
+  // (showing.request.deny, showing.request.suggest_alternative). The checks above stay outside: a refusal before the write is not an act.
+  type BuyerAgent = { name: string | null; email: string | null; phone: string | null }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const result = await ledgerSessionAction({
+    brokerageId: auth.brokerageId, action: "showing.buyer_agent.record", actor: { type: "user", userId: auth.userId },
+    subject: { type: "showing", id: params.showingId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
+    detail: { listing_id: listingId, email_given: !!email, phone_given: !!phone },
+  }, async (): Promise<{ success: true; buyerAgent: BuyerAgent } | { success: false; error: string }> => {
+    const { data: updated, error } = await svc
+      .from("showings")
+      .update({ buyer_agent_name: name, buyer_agent_email: email || null, buyer_agent_phone: phone || null, updated_at: new Date().toISOString() })
+      .eq("id", params.showingId)
+      .eq("brokerage_id", auth.brokerageId)
+      .eq("listing_id", listingId!)
+      .is("buyer_agent_name", null)
+      .select("id, buyer_agent_name, buyer_agent_email, buyer_agent_phone")
+    if (error) return { success: false, error: `The buyer's agent was not saved: ${error.message}` }
+    if (!updated || updated.length === 0) return { success: false, error: "The buyer's agent was not saved — the showing changed since you opened it. Reload and try again." }
+    const u = updated[0] as { buyer_agent_name: string | null; buyer_agent_email: string | null; buyer_agent_phone: string | null }
+    return { success: true, buyerAgent: { name: u.buyer_agent_name, email: u.buyer_agent_email, phone: u.buyer_agent_phone } }
+  })
+  if (!("buyerAgent" in result) || result.success !== true) {
+    return { success: false as const, error: ("error" in result && result.error) || "The buyer's agent was not saved — nothing was changed." }
+  }
   revalidatePath(`/dashboard/listings/${listingId}/showings`)
-  const u = updated[0] as { buyer_agent_name: string | null; buyer_agent_email: string | null; buyer_agent_phone: string | null }
-  return { success: true as const, buyerAgent: { name: u.buyer_agent_name, email: u.buyer_agent_email, phone: u.buyer_agent_phone } }
+  return { success: true as const, buyerAgent: result.buyerAgent }
 }
