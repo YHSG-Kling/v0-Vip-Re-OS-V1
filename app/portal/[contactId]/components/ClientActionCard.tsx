@@ -40,6 +40,9 @@ interface ClientActionCardProps {
    *  the price-review lane. The dispatcher re-derives the real contact_type
    *  server-side; this only shapes the UI. */
   audience: "buyer" | "seller"
+  /** Start as one "Make a request" button that opens the form in place (wave 159 round QZ, lane XB — the seller home: the
+   *  open form outweighed the listing status above it). Absent: the form is open, as before. */
+  folded?: boolean
 }
 
 interface ActionOutcome {
@@ -49,7 +52,8 @@ interface ActionOutcome {
   error?: string
 }
 
-export function ClientActionCard({ contactId, audience }: ClientActionCardProps) {
+export function ClientActionCard({ contactId, audience, folded = false }: ClientActionCardProps) {
+  const [open, setOpen] = useState(!folded)
   const [mode, setMode] = useState<Mode>(audience === "seller" ? "seller_ask" : "showing")
   const [message, setMessage] = useState("")
   const [address, setAddress] = useState("")
@@ -129,6 +133,29 @@ export function ClientActionCard({ contactId, audience }: ClientActionCardProps)
           { key: "free", label: "Something else" },
         ]
 
+  const description = audience === "seller"
+    ? "Ask for a price review or any change on your listing — your agent reviews and confirms every request."
+    : "Ask to tour a home or send any request — it goes straight onto your agent's desk."
+
+  // Folded: the heading, the one sentence and ONE button that opens the same form here (after every hook above).
+  if (!open) {
+    return (
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between" data-client-action-folded="">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-primary shrink-0" />
+            <h2 className="font-semibold text-base text-foreground">Make a Request</h2>
+          </div>
+          <p className="text-sm text-muted-foreground leading-relaxed">{description}</p>
+        </div>
+        <Button size="sm" variant="outline" className="shrink-0" aria-expanded={false} onClick={() => setOpen(true)}>
+          <Send className="mr-2 h-4 w-4" />
+          Make a request
+        </Button>
+      </div>
+    )
+  }
+
   return (
     <div className="rounded-xl border bg-card p-5">
       <div className="flex items-center gap-2 mb-1">
@@ -136,9 +163,7 @@ export function ClientActionCard({ contactId, audience }: ClientActionCardProps)
         <h2 className="font-semibold text-base text-foreground">Make a Request</h2>
       </div>
       <p className="text-sm text-muted-foreground mb-3 leading-relaxed">
-        {audience === "seller"
-          ? "Ask for a price review or any change on your listing — your agent reviews and confirms every request."
-          : "Ask to tour a home or send any request — it goes straight onto your agent's desk."}
+        {description}
       </p>
 
       <div className="flex flex-wrap gap-2 mb-3">

@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState, useTransition } from "react"
+import { useRef, useState, useTransition, type ReactNode } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -80,6 +80,8 @@ interface PersonaPropertiesDashboardProps {
     sqft: number | null
     lifecycle_stage?: string | null
     zip?: string | null
+    /** A deal is in escrow on it (lib/kernel/portal.ts portalListingsInEscrow — the stage lags the deal). Lane XB. */
+    under_contract?: boolean
   }>
   recommendedProperties?: Array<{
     id: string
@@ -142,6 +144,9 @@ interface PersonaPropertiesDashboardProps {
   brand?: TenantMark | null // the tenant's mark for a home with no photo (a titled cover, HomeCover.tsx) — plain data
   /** The contact's own agent's first name — whom a match card with no photo says to ask ("Photos coming — ask Jordan"). */
   agentFirstName?: string | null
+  /** The page's "Compare your finalists" card (properties/page.tsx). Drawn UNDER the matched homes it compares, in the matches
+   *  tab (wave 159 round QZ, lane XB — F09: it sat above them); a persona with no matches tab gets it above the tabs, as before. */
+  compareSlot?: ReactNode
 }
 
 // Persona-specific tab configurations
@@ -327,6 +332,7 @@ export default function PersonaPropertiesDashboard({
   sellerListing = null,
   brand = null,
   agentFirstName = null,
+  compareSlot = null,
 }: PersonaPropertiesDashboardProps) {
   const { toast } = useToast()
   const [isPending, startTransition] = useTransition()
@@ -361,6 +367,8 @@ export default function PersonaPropertiesDashboard({
   // Lane FQ3: the buyer's budget and areas read ONCE (buyerCriteria, as the page does for the compare card); minus homes passed on.
   const criteria = buyerCriteria({ smartSearches: buyerSmartSearches, inferredPrefs: buyerInferredPrefs })
   const matchHomes = visibleSavedProperties.filter((p: any) => p?.dismissed !== true)
+  // Lane XB: how many of them the board shows under contract (each card says so; the banner above them counts them).
+  const underContractCount = matchHomes.filter((p: any) => p?.market?.underContract === true).length
 
   const handleUnsave = (mlsNumber: string) => {
     setRemovingMls(mlsNumber)
@@ -1040,17 +1048,28 @@ export default function PersonaPropertiesDashboard({
       </div>
     ) : null
     const fitScoreBadge = fit.score != null && !investmentMetrics ? <FitBadge score={fit.score} size="sm" /> : null
+    // WHAT THE BOARD SAYS (wave 159 round QZ, lane XB): the page hands each saved tenant home its market state
+    // (lib/portal/saved-homes.ts savedHomeMarketState — the listing's own status, or under contract when a deal is in escrow on
+    // it). 157 Tidewater Drive read "Request a showing" with nothing saying otherwise while the title and lender portals showed it
+    // under contract. Anything but "still listed" is now said on the card, and an under-contract home leads with asking the agent.
+    const market = property.market as { status: string; words: string; underContract: boolean } | null | undefined
+    const marketBadge = market && market.status !== "active" && market.words !== "status not reported" ? (
+      <Badge className={market.underContract ? "border-amber-200 bg-amber-100 text-amber-900" : "border-slate-200 bg-slate-100 text-slate-700"} data-market-status={market.status}>
+        {market.words.charAt(0).toUpperCase() + market.words.slice(1)}
+      </Badge>
+    ) : null
+    const agentName = agentFirstName?.trim() || "your agent"
     return (
       <Card key={property.id || property.mlsNumber} className="gap-0 overflow-hidden py-0 hover:shadow-lg transition-shadow">
         <HomeCover photoUrl={property.listing_photos?.[0] || property.photos?.[0] || property.primary_photo_url || property.image || null}
           title={property.property_address || property.address || "Saved home"} subtitle={property.city ?? null} brand={brand} className="h-48"
           compact={{
             note: `Photos coming — ask ${agentFirstName?.trim() || "your agent"}`,
-            aside: fitScoreBadge || capRateBadge || statusBadge ? <div className="flex shrink-0 flex-col items-end gap-1">{fitScoreBadge}{capRateBadge}{statusBadge}</div> : null,
+            aside: marketBadge || fitScoreBadge || capRateBadge || statusBadge ? <div className="flex shrink-0 flex-col items-end gap-1">{marketBadge}{fitScoreBadge}{capRateBadge}{statusBadge}</div> : null,
           }}>
           {fitScoreBadge && <div className="absolute top-3 left-3 bg-white/95 rounded-full shadow-md px-1 py-0.5">{fitScoreBadge}</div>}
           {capRateBadge && <div className="absolute top-3 left-3 shadow-md rounded-full">{capRateBadge}</div>}
-          {statusBadge && <div className="absolute top-3 right-3">{statusBadge}</div>}
+          {(marketBadge || statusBadge) && <div className="absolute top-3 right-3 flex flex-col items-end gap-1">{marketBadge}{statusBadge}</div>}
         </HomeCover>
         <CardContent className="p-4 space-y-3">
           <div className="flex items-start justify-between gap-2">
@@ -1085,6 +1104,14 @@ export default function PersonaPropertiesDashboard({
               </Button>
             </div>
           </div>
+          {/* Under contract (lane XB): the fact, and the two things the buyer can still do — the agent's word on a backup offer
+              (an offer still open on a listing under contract IS a backup offer: app/dashboard/listings/page.tsx, lane TC) or
+              similar homes (the saved-home watch's own under-contract notice, lib/property-alerts/saved-home-watch.ts). */}
+          {market?.underContract && (
+            <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-under-contract-note="">
+              A buyer&apos;s offer on this home was accepted. Ask {agentName} whether a backup offer makes sense, or for similar homes.
+            </p>
+          )}
           {/* What rules the home out, named ("Over your budget by $118k", "$13.5k over “Port Wren 3-bed under $560k”"). */}
           {fit.notes.length > 0 && !investmentMetrics && (
             <div className="flex flex-wrap gap-1.5">{fit.notes.map((note) => <span key={note} className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900" data-fit-note="">{note}</span>)}</div>
@@ -1150,19 +1177,31 @@ export default function PersonaPropertiesDashboard({
           )}
 
           <div className="flex gap-2 pt-2">
-            <Button 
-              className="flex-1" 
+            {market?.underContract ? (
+              // The lead action on a home under contract is the conversation with the agent (above). The showing request is not
+              // removed — requestShowing has no status gate (app/actions/showings.ts) and the home's own page still offers it.
+              <Button className="flex-1" size="sm" asChild>
+                <Link href={`/portal/${contactId}/messages`} data-under-contract-ask="">
+                  <MessageSquare className="w-4 h-4 mr-2 max-[379px]:hidden" aria-hidden="true" />
+                  Ask {agentName}
+                </Link>
+              </Button>
+            ) : (
+            <Button
+              className="flex-1"
               size="sm"
               onClick={() => {
                 setSelectedProperty(property)
                 setShowShowingDialog(true)
               }}
             >
-              <Calendar className="w-4 h-4 mr-2" />
+              {/* The icon steps aside below 380 px, where it crowded the label against the edge (lane XB, F09 360 note). */}
+              <Calendar className="w-4 h-4 mr-2 max-[379px]:hidden" aria-hidden="true" />
               {/* ONE verb for the one action (it opens the showing-request dialog for every persona) — it was "Schedule Tour"
                   here beside "Request Showing" on the Coming Soon cards above. */}
               {SHOWING_REQUEST_VERB}
             </Button>
+            )}
             <Button variant="outline" size="sm" asChild className="bg-transparent">
               {/*
                 The detail route resolves its row with .eq("id", propertyId)
@@ -1255,6 +1294,7 @@ export default function PersonaPropertiesDashboard({
       {/* Main Tabs - Persona Specific. Round QZ pass 6 (lane TB): THE HOMES FIRST — the matched homes sat under the compare panel,
           the coming-soon row, the budget cards and the search box, a full screen down at every width. They lead the dashboard now
           (under the seller's own listing card, which stays first for a seller); the coming-soon row and the search follow. */}
+      {!tabConfig.tabs.includes("matches") && compareSlot}
       <Tabs ref={tabsRef} value={activeTab} onValueChange={setActiveTab} className="space-y-4 scroll-mt-20">
         <TabsList className={`grid h-auto w-full gap-1 ${TAB_GRID[tabConfig.tabs.length] ?? "grid-cols-2 sm:grid-cols-4"}`}>
           {tabConfig.tabs.map((tab) => (
@@ -1534,7 +1574,7 @@ export default function PersonaPropertiesDashboard({
                   <h3 className="font-semibold">AI Property Matches</h3>
                   <p className="text-sm text-muted-foreground">
                     {matchHomes.length > 0
-                      ? `${matchHomes.length} ${matchHomes.length === 1 ? "home" : "homes"}, each scored for how well it fits your saved searches and preferences.${matchHomes.some((p: any) => !homeFitForBuyer({ price: p.list_price ?? p.price, city: p.city }, criteria).withinCriteria) ? " A home outside your budget or areas says so instead of a score." : ""}`
+                      ? `${matchHomes.length} ${matchHomes.length === 1 ? "home" : "homes"}, each scored for how well it fits your saved searches and preferences.${matchHomes.some((p: any) => !homeFitForBuyer({ price: p.list_price ?? p.price, city: p.city }, criteria).withinCriteria) ? " A home outside your budget or areas says so instead of a score." : ""}${underContractCount > 0 ? ` ${underContractCount === matchHomes.length ? (underContractCount === 1 ? "It is" : "All of them are") : `${underContractCount} of them ${underContractCount === 1 ? "is" : "are"}`} under contract — ${underContractCount === 1 ? "its card says" : "each card says"} so.` : ""}`
                       : "Based on your search history and preferences, we're analyzing properties for you."}
                   </p>
                 </div>
@@ -1542,8 +1582,11 @@ export default function PersonaPropertiesDashboard({
             </CardContent>
           </Card>
 
+          {/* The last card of an odd row at 768 (two columns): lane SB made it span the row (it sat alone beside an empty half);
+              F09 then read it stretched alone to full width. It now spans the row at HALF its width, centred (lane XB) — neither
+              a hole on the right nor a card twice as wide as its neighbours. Three columns from lg, as before. */}
           {matchHomes.length > 0 ? (
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 md:[&>*:last-child:nth-child(odd)]:col-span-2 lg:[&>*:last-child:nth-child(odd)]:col-span-1">
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 md:[&>*:last-child:nth-child(odd)]:col-span-2 md:[&>*:last-child:nth-child(odd)]:w-[calc(50%-0.75rem)] md:[&>*:last-child:nth-child(odd)]:justify-self-center lg:[&>*:last-child:nth-child(odd)]:col-span-1 lg:[&>*:last-child:nth-child(odd)]:w-auto lg:[&>*:last-child:nth-child(odd)]:justify-self-stretch">
               {matchHomes.map((property: any) => renderPropertyCard(property))}
             </div>
           ) : (
@@ -1557,6 +1600,9 @@ export default function PersonaPropertiesDashboard({
               </CardContent>
             </Card>
           )}
+
+          {/* Compare your finalists — under the homes it compares (lane XB; the page renders it, properties/page.tsx). */}
+          {tabConfig.tabs.includes("matches") && compareSlot}
 
           {/* Buyer Smart Searches — active property alert subscriptions. Round QZ (lane SB, reviewer S2: the homes came LAST, under
               the searches and the learned preferences): the matched homes lead the tab and these follow them. */}
@@ -1636,7 +1682,7 @@ export default function PersonaPropertiesDashboard({
                             no way to the other three. The alert's own page (app/portal/[contactId]/alerts/[alertId]) lists every
                             home the last check matched. */}
                         {search.last_match_count != null && (
-                          <Link href={`/portal/${contactId}/alerts/${search.id}`} className="font-medium text-primary underline-offset-2 hover:underline" data-alert-matches-link="">
+                          <Link href={`/portal/${contactId}/alerts/${search.id}`} className="font-medium text-primary underline underline-offset-2" data-alert-matches-link="">
                             {search.last_match_count} new {search.last_match_count === 1 ? "match" : "matches"} at the last check
                           </Link>
                         )}
@@ -1723,7 +1769,13 @@ export default function PersonaPropertiesDashboard({
                     {/* The photo, else the titled cover (lane FQ3) — it was a grey box with a house glyph. */}
                     <HomeCover photoUrl={property.images?.[0] || property.primary_photo_url || null} title={property.address || property.property_address || "Saved home"}
                       subtitle={property.city ?? null} brand={brand} className="aspect-video">
-                      <Badge className="absolute top-2 right-2">{property.status || "Saved"}</Badge>
+                      {/* The board's word for the home when the page read it (lane XB: savedHomeMarketState — "Under contract", "Sold" …),
+                          so this tab never says less than the Smart Matches card for the same home. */}
+                      <Badge className="absolute top-2 right-2" data-market-status={property.market?.status ?? undefined}>
+                        {property.market && property.market.status !== "active" && property.market.words !== "status not reported"
+                          ? `${String(property.market.words).charAt(0).toUpperCase()}${String(property.market.words).slice(1)}`
+                          : (property.status || "Saved")}
+                      </Badge>
                     </HomeCover>
                     <CardContent className="p-4">
                       <p className="font-semibold truncate">{property.address || property.property_address}</p>
@@ -2297,7 +2349,10 @@ export default function PersonaPropertiesDashboard({
           <Card key={listing.id} className={`overflow-hidden ${flat ? "sm:flex" : ""}`} data-coming-soon-home="">
             <HomeCover title={listing.address} subtitle={listing.city} brand={brand} className={flat ? "h-40 sm:h-auto sm:min-h-44 sm:w-72 sm:shrink-0" : "h-40"}>
               <div className="absolute top-2 left-2 right-2 flex flex-wrap items-start gap-1.5">
-                <Badge className="text-xs">Coming soon</Badge>
+                {/* Lane XB: a coming-soon listing with a deal in escrow on it is under contract, whatever its stage still says. */}
+                {listing.under_contract
+                  ? <Badge className="border-amber-200 bg-amber-100 text-xs text-amber-900" data-market-status="pending">Under contract</Badge>
+                  : <Badge className="text-xs">Coming soon</Badge>}
                 {fit.notes.map((note) => (
                   <span key={note} className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 shadow-sm" data-fit-note="">{note}</span>
                 ))}
@@ -2316,6 +2371,15 @@ export default function PersonaPropertiesDashboard({
                 {baths !== null && <span>{baths} ba</span>}
                 {listing.sqft ? <span>{listing.sqft.toLocaleString()} sqft</span> : null}
               </div>
+              {listing.under_contract ? (
+                // Under contract (lane XB): the early-showing ask would read as "still coming"; the agent can say what is left.
+                <Button size="sm" className="w-full" asChild>
+                  <Link href={`/portal/${contactId}/messages`} data-under-contract-ask="">
+                    <MessageSquare className="h-3 w-3 mr-2" aria-hidden="true" />
+                    Ask {agentFirstName?.trim() || "your agent"}
+                  </Link>
+                </Button>
+              ) : (
               <Button
                 size="sm"
                 className="w-full"
@@ -2351,6 +2415,7 @@ export default function PersonaPropertiesDashboard({
                 <Calendar className="h-3 w-3 mr-2" />
                 {SHOWING_REQUEST_VERB}
               </Button>
+              )}
             </CardContent>
           </Card>
         ) }
@@ -2386,7 +2451,9 @@ export default function PersonaPropertiesDashboard({
         <div>
           {/* The page's heading ("Properties") is the h1 (properties/page.tsx); this SECTION is an h2 named for what it holds (FQ3). */}
           <h2 className="text-xl font-semibold">{personaConfig.propertySearchTitle || "Your home search"}</h2>
-          <p className="text-muted-foreground">{personaConfig.propertySearchDescription || "Your budget and areas, a search in your own words, and the homes scored against them."}</p>
+          {/* Lane XB (F09 substance note): it promised "the homes scored against them", and no home follows it — the scored homes
+              are the Smart Matches above. It now names what this section holds. */}
+          <p className="text-muted-foreground">{personaConfig.propertySearchDescription || "Your budget and areas, and a search in your own words."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {([["saved", Heart, `${matchHomes.length} Saved`], ["showings", Calendar, `${showings.length} Showings`]] as const).map(([tab, Icon, label]) =>

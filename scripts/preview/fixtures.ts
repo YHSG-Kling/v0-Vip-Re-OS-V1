@@ -294,12 +294,24 @@ export function buildFixtures(): Db {
     const closedDay = def[4] ?? -10 - i
     const ag = rosterAgents[i % rosterAgents.length]
     const c = contacts[(i + 2) % contacts.length]
-    const street = STREETS[i % STREETS.length]
+    // WAVE 159 · ROUND QZ · LANE XB. The seventh deal (Grace Abernathy's purchase, pending its appraisal, $462,000) has NO
+    // listing_id: it is a home outside the brokerage's own listings. Its address came from the same street formula as the
+    // listings, so it printed "342 Lantern Point Road" — the address of the brokerage's active $758,000 listing, the one this
+    // fixture names "the one active listing with no contract on it" (the threads below; Julia's offer; the open-house
+    // campaign). The title and lender portals then showed that house Pending while the buyer portal offered a showing on it.
+    // A deal ON a tenant listing carries its listing_id (lib/transactions/offer-bridge.ts writes `listing_id: offer.listing_id`),
+    // so this unlinked deal gets a street no listing uses. The deal, its loan and its title order are unchanged otherwise.
+    const street = i === 6 ? "Larkspur Court" : STREETS[i % STREETS.length]
+    // A deal on one of the tenant's listings carries that listing's seller as seller_contact_id — the product's writer resolves
+    // it from the listing (lib/transactions/offer-bridge.ts: `sellerContactId = listing.seller_contact_id`, written as
+    // `seller_contact_id: sellerContactId`). Only 120 Marsh Hawk Lane's listing names its seller (Helen), so only the first deal
+    // gains one: Helen's portal reads her own sale through the kernel's deal gate (clientTransactionFilter), as live would.
+    const onListing = i < 4 ? (db.listings ?? []).find((l) => l.id === fx("f1", i + 1)) : null
     const closed = status === "closed"
     const txnId = fx("f2", i + 1)
     const gross = Math.round(price * 0.03)
     put("transactions", {
-      id: txnId, brokerage_id: TENANT, agent_id: ag.agentId, contact_id: c.id, listing_id: i < 4 ? fx("f1", i + 1) : null, client_name: `${c.first_name} ${c.last_name}`,
+      id: txnId, brokerage_id: TENANT, agent_id: ag.agentId, contact_id: c.id, listing_id: i < 4 ? fx("f1", i + 1) : null, seller_contact_id: onListing?.seller_contact_id ?? null, client_name: `${c.first_name} ${c.last_name}`,
       deal_name: `${c.first_name} ${c.last_name} — ${120 + i * 37} ${street}`, deal_type: dealType, status, stage, purchase_price: price,
       property_address: `${120 + i * 37} ${street}`, property_city: CITIES[i % CITIES.length][0], property_state: "FL", property_zip: CITIES[i % CITIES.length][1],
       contract_date: day(closed ? closedDay - 38 : -30 + i * 3), estimated_close_date: day(closed ? closedDay : 9 + i * 5), close_date: closed ? day(closedDay) : null, actual_close_date: closed ? day(closedDay) : null,

@@ -18,6 +18,8 @@
 
 // signal-mapping is a PURE leaf (no kernel, no Supabase, no server-only) — safe here.
 import { isPositiveShowingInterest, isNegativeShowingInterest } from "@/lib/behavior-learning/signal-mapping"
+// transaction-status is a PURE leaf (no imports at all) — the one in-escrow rule (wave 159 round QZ, lane XB).
+import { isInEscrow } from "@/lib/transactions/transaction-status"
 
 export interface ListingData {
   id: string
@@ -109,10 +111,34 @@ export interface SellerContext {
    *  "no rollup row" (wave 159 round QZ, lane FQ3: the status card printed 0 views either way). Absent = not refused. */
   metricsUnavailable?: boolean
   transactionId: string | null
+  /** The status of the seller's OWN deal on this listing (transactions.status), read through the kernel's deal gate —
+   *  null when there is no deal (wave 159 round QZ, lane XB). */
+  dealStatus?: string | null
+  /** True when that deal read was REFUSED: whether an offer was accepted is then unknown, and the page says so rather than
+   *  presenting the listing's own status as the whole story. Absent = not refused. */
+  dealUnavailable?: boolean
   agentId: string | null
 }
 
 // ─── LISTING STATUS HELPERS ───────────────────────────────────────────────────
+
+/**
+ * PURE (wave 159 round QZ, lane XB) — the stage the seller's portal shows, as a LISTING_STATUS_CONFIG key.
+ *
+ * `listings.status` moves only through the listing's own lifecycle machine (lib/kernel/lifecycle.ts → statusForStage). An
+ * accepted offer that becomes a deal through the compliance gate (app/actions/buyer-offer/submit-to-compliance.ts →
+ * lib/transactions/offer-bridge.ts createTransactionFromOffer) moves the TRANSACTION to under contract and leaves the listing
+ * row "active" — the agent's listings board already derives its row from the deal for that reason (lane FQ4,
+ * app/dashboard/listings/page.tsx dealsByListing). Helen's home read "Active · Your Home Is Live · told when an offer
+ * arrives" while the lender and title portals showed the same house under contract with a title item open. So: a deal of the
+ * seller's IN ESCROW (isInEscrow — under_contract, pending, clear_to_close) makes the stage "under_contract"; otherwise the
+ * listing's own status; no listing at all is "pre_listing".
+ */
+export function sellerListingStage(listingStatus: string | null | undefined, dealStatus: string | null | undefined, hasListing = true): string {
+  if (isInEscrow(dealStatus)) return "under_contract"
+  if (!hasListing) return "pre_listing"
+  return (listingStatus ?? "").trim() || "active"
+}
 
 export const LISTING_STATUS_CONFIG: Record<string, { label: string; color: string }> = {
   active: { label: "Active", color: "bg-green-100 text-green-800" },

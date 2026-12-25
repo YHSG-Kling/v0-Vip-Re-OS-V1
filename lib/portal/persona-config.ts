@@ -2760,7 +2760,10 @@ export const JOURNEY_PORTAL_GUIDE: Readonly<Record<PortalContactType, JourneyGui
   },
   seller: {
     title: "Your home sale",
-    intro: "Your plan to sell, step by step — what is happening now, what you need to do next, and what each step means.",
+    // Wave 159 round QZ (lane XB, F09 substance note): it promised "your plan to sell, step by step" over a panel that holds
+    // the situation's focus list and a folded glossary — no steps. It now says what the panel holds; the steps and the stage
+    // are the status card and "What this means" at the top of the seller home.
+    intro: "Plain answers for your sale — the terms you will hear, explained.",
     terms: [
       { term: "CMA (comparative market analysis)", plain: "A look at similar nearby homes that sold, are for sale or did not sell, used to talk through where your home fits." },
       { term: "Net proceeds", plain: "What you keep after the sale: the price, minus your mortgage payoff, closing costs and any agreed fees. Your agent's estimate is an estimate until closing." },
