@@ -202,7 +202,10 @@ async function main() {
   } else for (const n of ["control", "drop", "only"]) check(`B withoutRefusedCommandCenter — ${n}`, false, absent(`withoutRefusedCommandCenter ${NAV.__err ?? ""}`))
   const shell = code("app/components/layout/app-shell.tsx")
   const SHELL_WIRED = /scopeNavigation\(\s*getNavigationForRole\(/
-  const APPLIES = /withoutRefusedCommandCenter\(\s*scopedNavigation\s*,\s*badgeCounts\?\.command_center\s*\)/
+  // PIN MOVED, RULE KEPT (wave 159 · round QZ · pass 9 · lane WS): the shell now also hands the filter the path it is on, so the
+  // Command Center item stays on its own page while the verdict is pending (scripts/wave159-ws-guard.ts A1). Same verdict, same
+  // ONE scoped menu; the optional third argument is the only thing this pin now admits.
+  const APPLIES = /withoutRefusedCommandCenter\(\s*scopedNavigation\s*,\s*badgeCounts\?\.command_center\s*(?:,\s*pathname\s*)?\)/
   check("B NEGATIVE POSITIVE CONTROL: the wiring finder refuses the round-QZ shell (the scoped menu used as is)", !APPLIES.test("const { navigation, notice: scopeNotice } = scopeNavigation(getNavigationForRole(heldRoles), x)"))
   check("B POSITIVE the shell applies the route's verdict to the ONE scoped menu (sidebar, drawer, bottom bar and header all read it)", SHELL_WIRED.test(shell) && APPLIES.test(shell) && /const navigation = withoutRefusedCommandCenter\(/.test(shell))
 

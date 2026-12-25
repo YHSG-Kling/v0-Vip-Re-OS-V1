@@ -1377,7 +1377,7 @@ export function getNavigationForRole(role: string | string[]): NavigationConfig 
 // An item a seat cannot use is ABSENT, not dead: Office Locations lists and edits every office, and its own gate
 // (app/actions/admin/locations.ts requireAdmin) refuses anyone without the all-office view — so it is shown only when the
 // recorded scope is `tenant`. Unknown scope (still loading, unreadable, or the route failed) hides it: fail closed.
-// When a roster admin is narrowed, the shell SAYS so and names where the tenant owner grants all-office access —
+// When a roster admin is narrowed, the shell SAYS so and names where the brokerage owner grants all-office access —
 // "nobody granted it" must never read as "there is nothing here".
 
 /** Items that need the all-office (tenant) view: their page refuses everyone else. Read only by the filter below. */
@@ -1394,7 +1394,7 @@ export interface NavScope {
   silent?: boolean; /** kind 'platform' only: the resolved staff role, whether the person also holds a seat in a tenant, and that seat's own scope. */ platformRole?: PlatformStaffRole | null; tenantSeat?: boolean; tenant?: NavScope | null
 }
 
-/** Where the tenant owner grants office and all-office access (Settings → Offices, lane 150C). */
+/** Where the brokerage owner grants office and all-office access (Settings → Offices, lane 150C). */
 export const OFFICE_ACCESS_HREF = '/dashboard/settings/offices'
 
 /** PURE — the scope the shell applies, from the hierarchy the server resolved. Null = not a tenant roster admin. */
@@ -1406,21 +1406,24 @@ export function navScopeFromHierarchy(
   return { kind: h.scope.kind, narrowed: h.scope.kind !== 'tenant', officeCount: h.scope.locationIds.length }
 }
 
-/** PURE — the plain sentence a narrowed roster admin reads above their work. Null when there is nothing to say. */
+/** PURE — the plain sentence a narrowed roster admin reads above their work: what they see, ONE reason, and who can widen it.
+ *  Null when there is nothing to say. Plain words (wave 159 round QZ pass 9, lane WS — the review, office broker: "recorded
+ *  access" and "tenant owner" are the hierarchy's words, and the "own" sentence gave two reasons): "your access", "the brokerage
+ *  owner" — the same words the Command Center's lens uses (exceptions-first-panel.tsx, lane WF). */
 function navScopeNotice(scope: NavScope | null | undefined): string | null {
   if (!scope || !scope.narrowed || scope.silent) return null
-  const where = 'The tenant owner grants all-office access in Settings → Offices.'
+  const widen = (what: string) => `The brokerage owner can give you ${what} in Settings → Offices.`
   switch (scope.kind) {
     case 'offices': {
       const n = scope.officeCount ?? 0
-      return `You are seeing ${n === 1 ? 'one office' : pluralize(n, 'office')} — the ${pluralNoun(n, 'office')} your recorded access covers, not the whole brokerage. ${where}`
+      return `You are seeing ${n === 1 ? 'one office' : pluralize(n, 'office')} — the ${pluralNoun(n, 'office')} your access covers, not the whole brokerage. ${widen('all-office access')}`
     }
     case 'teams':
-      return `You are seeing your team's work only — no office access is recorded for you. ${where}`
+      return `You are seeing your team's work only — your access covers your team, not an office. ${widen('office access')}`
     case 'own':
-      return `No office or all-office access is recorded for you, so you are seeing your own work only — other offices are not empty, they are outside your access. ${where}`
+      return `You are seeing your own work only — your access does not cover an office yet. ${widen('office access')}`
     case 'unknown':
-      return 'Your office access could not be confirmed just now, so items that cover every office are hidden. Reload the page; if this stays, ask the tenant owner to check Settings → Offices.'
+      return 'Your access could not be confirmed just now, so items that cover every office are hidden. Reload the page; if this stays, ask the brokerage owner to check Settings → Offices.'
     default:
       return null
   }
@@ -1710,13 +1713,13 @@ export function scopeWords(kind: 'tenant' | 'offices' | 'teams' | 'own', count?:
     case 'tenant': return { label: 'Whole brokerage', detail: 'You see every office in this brokerage.' }
     case 'offices': {
       const n = count ?? 0
-      return { label: n === 1 ? 'One office' : pluralize(n, 'office'), detail: `You see the ${pluralNoun(n, 'office')} your recorded access covers.` }
+      return { label: n === 1 ? 'One office' : pluralize(n, 'office'), detail: `You see the ${pluralNoun(n, 'office')} your access covers.` }
     }
     case 'teams': {
       const n = count ?? 1
       return n > 1 ? { label: `Your ${n} teams`, detail: 'You see your teams’ work.' } : { label: 'Your team', detail: 'You see your team’s work.' }
     }
-    case 'own': return { label: 'Your own work', detail: 'No office access is recorded for you, so you see your own work.' }
+    case 'own': return { label: 'Your own work', detail: 'Your access does not cover an office yet, so you see your own work.' }
   }
 }
 
@@ -1751,7 +1754,7 @@ export function navScopeChip(
       case 'tenant': case 'own': return { ...scopeWords(scope.kind), state: 'known' }
       case 'teams': return named ? { label: named, detail: `You see ${named}’s work.`, state: 'known' } : { ...scopeWords('teams'), state: 'known' }
       case 'offices': return named && scope.officeCount === 1
-        ? { label: named, detail: `You see ${named} — the office your recorded access covers.`, state: 'known' }
+        ? { label: named, detail: `You see ${named} — the office your access covers.`, state: 'known' }
         : { ...scopeWords('offices', scope.officeCount ?? 0), state: 'known' }
       default: return { label: 'Access not confirmed', detail: 'Your access could not be confirmed yet, so office-wide items stay hidden.', state: 'unknown' }
     }
@@ -1764,8 +1767,9 @@ export function navScopeChip(
   return null
 }
 
-/** The Command Center's menu item — the one destination whose page admits fewer seats than the menus that list it. */
-const COMMAND_CENTER_NAV_ID = 'command-center'
+/** The Command Center's menu item — the one destination whose page admits fewer seats than the menus that list it. The rail
+ *  reads it too (sidebar.tsx: the current Command Center item steps aside on a denial). */
+export const COMMAND_CENTER_NAV_ID = 'command-center'
 
 /**
  * PURE — the navigation without the Command Center when the server says this seat's Command Center refuses it (wave 159 round
@@ -1778,14 +1782,23 @@ const COMMAND_CENTER_NAV_ID = 'command-center'
  *   true       → the menu is unchanged;
  *   false      → the item is absent from every list (sidebar, top, bottom, palette), children included;
  *   null/undef → not answered yet, or the route failed: absent too (FAIL CLOSED, the same rule scopeNavigation applies to the
- *                all-office items) — the page itself still gates, so an admin loses nothing but a moment's link.
+ *                all-office items) — the page itself still gates, so an admin loses nothing but a moment's link —
+ *                EXCEPT on the Command Center's own page (`pathname`): there the item is not a door but the page the person is
+ *                already on, and that page's own entry rule ran on the server before it rendered (wave 159 round QZ pass 9,
+ *                lane WS — the review, owner at 1280/1440: the rail had no current item, and the header's "What needs you",
+ *                whose target is this item (shellPageContext), fell back to the dashboard and rendered on the page that is
+ *                itself "What needs you right now"; those shots were taken before the badge route answered). A refused seat
+ *                on that page reads the page's denial, and the rail hides the current item there (sidebar.tsx, the
+ *                [data-role-gate] marker); `false` still drops it from every list on every page.
  */
-export function withoutRefusedCommandCenter(nav: NavigationConfig, commandCenter: boolean | null | undefined): NavigationConfig {
+export function withoutRefusedCommandCenter(nav: NavigationConfig, commandCenter: boolean | null | undefined, pathname?: string | null): NavigationConfig {
   if (commandCenter === true) return nav
+  const here = commandCenter === false || !pathname ? null : pathOf(pathname)
+  const isCurrentPage = (item: NavItem) => !!here && !!item.href && (here === pathOf(item.href) || here.startsWith(`${pathOf(item.href)}/`))
   const drop = (items: NavItem[]): NavItem[] => {
     const out: NavItem[] = []
     for (const item of items ?? []) {
-      if (item.id === COMMAND_CENTER_NAV_ID) continue
+      if (item.id === COMMAND_CENTER_NAV_ID && !isCurrentPage(item)) continue
       if (item.children) {
         const children = drop(item.children)
         if (children.length === 0 && !item.href) continue
