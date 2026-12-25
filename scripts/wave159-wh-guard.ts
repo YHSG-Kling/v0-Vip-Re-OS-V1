@@ -30,7 +30,7 @@
  *   H11 SUBSTANCE — two or more areas not shown in a narrower view fold under ONE summary line; the names and the capacity note
  *       are inside it.
  *   H12 A11Y — the "Manager Trust" links are 44px targets.
- *   H13 CHAIN — the guard chain runs this guard exactly once, right after test:wave159-vf.
+ *   H13 CHAIN — the guard chain runs this guard exactly once, after test:wave159-vf.
  *
  * Harness: scripts/wave159-wc-guard.ts's — modules load from ROOT through react-dom/server; app/actions are stubs, the Supabase
  * clients are inert, fetch is blocked. ROOT = W159WH_ROOT or the cwd (red-at-base runs against an exported copy of the base
@@ -477,12 +477,15 @@ async function main() {
   }
 
   // ═══ H13 — chain ══════════════════════════════════════════════════════════════════════════════════════════════════════
-  section("H13 · the guard chain runs this guard exactly once, right after test:wave159-vf")
+  section("H13 · the guard chain runs this guard exactly once, after test:wave159-vf")
   {
     const pkg = (() => { try { return JSON.parse(raw("package.json")) } catch { return {} } })()
     const chain = String(pkg?.scripts?.guard ?? "")
-    check("H13 NEGATIVE (red at base) — test:wave159-wh runs this file, and the chain runs it exactly once, immediately after test:wave159-vf",
-      pkg?.scripts?.["test:wave159-wh"] === "tsx scripts/wave159-wh-guard.ts" && (chain.match(/npm run test:wave159-wh(?![\w-])/g) ?? []).length === 1 && /npm run test:wave159-vf && npm run test:wave159-wh(?![\w-])/.test(chain),
+    // PIN MOVED (integration, after lanes WB/WI): "immediately after test:wave159-vf" was a WAYPOINT — every later lane is inserted
+    // right after vf too, so the adjacency was true only until the next merge (CLAUDE.md §2). The RULE kept: exactly once, and after vf.
+    const steps = chain.split("&&").map((s) => s.trim().replace(/^npm run (?:-s )?/, ""))
+    check("H13 NEGATIVE (red at base) — test:wave159-wh runs this file, and the chain runs it exactly once, after test:wave159-vf",
+      pkg?.scripts?.["test:wave159-wh"] === "tsx scripts/wave159-wh-guard.ts" && steps.filter((s) => s === "test:wave159-wh").length === 1 && steps.indexOf("test:wave159-vf") >= 0 && steps.indexOf("test:wave159-wh") > steps.indexOf("test:wave159-vf"),
       { script: pkg?.scripts?.["test:wave159-wh"] ?? null })
   }
 
