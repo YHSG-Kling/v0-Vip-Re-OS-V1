@@ -30,12 +30,14 @@ export function AutonomyAccuracyCard({ summary }: { summary: AutonomyAccuracySum
   // background or padding of its own; its heading, counts, words and link are unchanged.
   return (
     <div data-autonomy-accuracy="">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-4 w-4 text-emerald-600" />
           <h3 className="text-sm font-semibold">Autonomy is earned</h3>
         </div>
-        <Link href="/dashboard/admin/manager-trust" className="text-xs text-blue-600 hover:underline">
+        {/* A TOUCH-SIZED LINK (wave 159 round QZ pass 9f, lane WH — the review, team lead at 390: a small "Manager Trust →"). The
+            same destination and words; a 44px target and the page's link style and focus ring. */}
+        <Link href="/dashboard/admin/manager-trust" className="inline-flex min-h-touch items-center text-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
           Manager Trust →
         </Link>
       </div>

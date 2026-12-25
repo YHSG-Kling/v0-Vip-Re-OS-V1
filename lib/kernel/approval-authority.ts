@@ -2253,6 +2253,10 @@ export interface AuthorityInspection {
    *  judge's own answer for their offices and teams (DecisionCandidate.within), addressed to them ("clients in your office"). */
   you: { may: boolean; why: string; within?: string | null }
   decidedBy: string | null
+  /** The selection picked THE VIEWER (sel.decided is the session's own user) — so "It would go to" can say "You" rather than the
+   *  viewer's own name in the third person (wave 159 round QZ pass 9f, lane WH). Read-only; nothing about who decides changes.
+   *  Optional: an older caller omits it (read as false). */
+  decidedIsYou?: boolean
   reason: string
   people: Array<{ name: string; seatWords: string; may: boolean; why: string; away: boolean; assigned: boolean; within?: string | null }>
   /** Whose people the list may hold — the viewer's own lens (see inspectorLens). "brokerage": everyone (a tenant-wide seat);
@@ -2336,6 +2340,7 @@ export async function inspectDecisionAuthority(client: Db | undefined, session: 
     ok: true, domain: input.domain, label: rule.label, who: rule.who, protectedRule: rule.protectedRule, actWords: input.act ? ACT_WORDS[input.act] ?? null : null, machine: rule.machine, door: rule.door,
     resourceLabel: sel.resource.label, ownerName: sel.resource.ownerName, you,
     decidedBy: sel.decided ? (named ? `${sel.decided.name} (${sel.decided.seatWords})` : outside) : null,
+    decidedIsYou: !!sel.decided && sel.decided.userId === session.userId,
     reason: !sel.decided || named ? sel.reason : `it goes to ${outside}`,
     askWho: !you.may && sel.decided && named && sel.decided.userId !== session.userId ? `${sel.decided.name} (${sel.decided.seatWords})` : null,
     people: people.slice(0, 40).map((c) => ({ name: c.name, seatWords: c.seatWords, may: c.eligible, why: c.why, away: !c.available, assigned: c.assigned, within: c.within ?? null })),

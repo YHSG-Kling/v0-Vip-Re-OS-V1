@@ -43,8 +43,21 @@ export function QuarterlyReviewCard({ review, pulse }: { review: QuarterlyReview
         </CardTitle>
       </CardHeader>
       <CardContent className="grid gap-3 md:grid-cols-2">
-        {section("Outcomes", review.outcomes)}
-        {section("Trust earned", review.trust)}
+        {/* NOTHING TO REVIEW YET (wave 159 round QZ pass 9f, lane WH — the review, an empty tenant: "The standard held" and "The
+            morning briefing went unread" where nothing had run). The composer marks a quarter of zeros `quiet`
+            (lib/intelligence/quarterly-review.ts composeQuarterlyReview) and writes neither line; here its zero outcomes and
+            trust read as ONE line that says so. What is not in use yet and the next move stay — both are true on day one. */}
+        {review.quiet ? (
+          <p className="md:col-span-2 text-sm text-foreground" data-quarter-quiet="">
+            <span className="font-semibold">Nothing to review yet.</span>{" "}
+            <span className="text-muted-foreground">This quarter recorded no closings, deals in flight, new contacts or decisions on AI-prepared work.</span>
+          </p>
+        ) : (
+          <>
+            {section("Outcomes", review.outcomes)}
+            {section("Trust earned", review.trust)}
+          </>
+        )}
         {section("Teamwork", review.teamwork ?? [])}
         {section("Not in use yet", review.gaps)}
         {section("Next moves", review.nextMoves)}

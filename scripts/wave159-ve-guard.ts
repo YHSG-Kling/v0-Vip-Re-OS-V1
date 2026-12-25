@@ -19,7 +19,8 @@
  *       viewerMayDecide and an ad's requirePublishApprover, asked and never run) is counted as the lead's, with that page as the
  *       door. The Command Center door is untouched: it still refuses the lead, and no card is handed to them.
  *   VE7 "WHO MAY DECIDE" GAVE TWO REASONS — "no client is named here" beside "the lightest recent load". "It would go to" is the
- *       person; "Why" is the ONE reason the selection used (approval-authority.ts pickWhy — the first ranking key on which the
+ *       person (plus, since lane WH, one scope clause when the viewer decides only inside their own scope — never a ranking
+ *       reason); "Why" is the ONE reason the selection used (approval-authority.ts pickWhy — the first ranking key on which the
  *       person beat the runner-up, never a key on which the two were tied).
  *   VE8 THE "SHOWING:" BOX — "office leadership of this office; managing broker of this office" → "you are its managing broker";
  *       a team lead's "leads this team; team leadership of this team" → "you lead it".
@@ -213,9 +214,14 @@ async function main() {
     const vf = visible(full)
     const toggle = buttons(full, /^Read the whole newsletter$/)[0] ?? ""
     const bodyId = /aria-controls="([^"]+)"/.exec(toggle)?.[1] ?? ""
+    // PIN MOVED (wave 159 round QZ pass 9f, lane WH — test:wave159-wh H11; the review, owner at 768: a six-line CSS clamp cut the
+    // preview mid-word, "pre-approv…"). The rule is unchanged — the collapsed card shows an EXCERPT of the issue's words (never
+    // JSON) under "Read the whole newsletter" (aria-expanded, aria-controls naming the body) — and the excerpt is now cut by code
+    // at a paragraph boundary (data-newsletter-excerpt), not by a CSS clamp that knows nothing of words.
+    const bodyP = new RegExp(`<p id="${bodyId}"[^>]*>([\\s\\S]*?)</p>`).exec(full)
     check("VE1 NEGATIVE (red at base) — the card shows the body as an excerpt (clamped) with \"Read the whole newsletter\" (aria-expanded, aria-controls naming the body), and the body is the issue's words, not JSON",
       /A note from Jordan Buying your first home comes down to three steps\./.test(vf) && !/"type":"agent_intro"/.test(vf) && !!toggle && /aria-expanded="false"/.test(toggle) && !!bodyId
-        && new RegExp(`<p id="${bodyId}" class="[^"]*\\bline-clamp-6\\b`).test(full), { toggle, text: vf.slice(0, 500) })
+        && !!bodyP && /data-newsletter-excerpt=""/.test(bodyP[0]) && !/\bline-clamp-6\b/.test(bodyP[0]) && /\.$/.test(bodyP[1].trim()) && !/Book a call/.test(bodyP[1]), { toggle, text: vf.slice(0, 500) })
     const approve = (html: string) => buttons(html, /^Approve\b|^Send\b|^Release\b|^Approve and/)[0] ?? ""
     check("VE1 POSITIVE CONTROL the finder sees an ENABLED Approve: the ad card and the whole newsletter keep a live Approve", !!approve(ad) && !disabled(approve(ad)) && !!approve(full) && !disabled(approve(full)), [approve(ad), approve(full)])
     check("VE1 NEGATIVE (red at base) — a newsletter with NO stored body holds Approve (disabled) and says why, in words; Reject stays",
@@ -353,8 +359,14 @@ async function main() {
     const why = visible(/<dt[^>]*>Why<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? "")
     const you = visible(/<dt[^>]*>You<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(html)?.[1] ?? "")
     check("VE7 POSITIVE CONTROL the finder recognises the base line's second reason in a specimen", /no client is named here/.test("Dana Whitfield (owner) — no client is named here, so it goes to the seat that covers the whole brokerage."))
-    check("VE7 NEGATIVE (red at base) — \"It would go to\" is the person and nothing else; the one reason is under \"Why\"",
-      goes === "Dana Whitfield (owner)" && /^Dana Whitfield \(owner\) — tied with/.test(why), { goes, why })
+    // PIN MOVED (wave 159 round QZ pass 9f, lane WH — test:wave159-wh H6; the review, office: "You may decide this …" and then
+    // "It would go to Dana Whitfield (owner)" with nothing joining them). The rule is unchanged — "It would go to" names the person
+    // the selection picks and carries NO ranking reason (that stays the one reason under "Why") — and it now says, in ONE clause,
+    // why the pick is not this viewer when the viewer decides inside their own scope: the question covers the whole brokerage.
+    const goesTail = goes.startsWith("Dana Whitfield (owner)") ? goes.slice("Dana Whitfield (owner)".length) : null
+    check("VE7 NEGATIVE (red at base) — \"It would go to\" is the person and no ranking reason; the one reason is under \"Why\"",
+      goesTail !== null && (goesTail === "" || /^ — this question covers the whole brokerage, not only clients in your office$/.test(goesTail))
+        && !/tied|tie-break|order|load|skill|assigned|only person/.test(goesTail) && /^Dana Whitfield \(owner\) — tied with/.test(why), { goes, why })
     check("VE7 POSITIVE what lane FR-A's sentence told the broker is still said, by \"You\": they decide it for their office, and whom to ask about the rest",
       /^You may decide this for clients in your office — .*Ask Dana Whitfield \(owner\) about the rest of the brokerage\.$/.test(you), you)
     // pickWhy is module-private: its text is lifted from stripped source and run on candidate rows (types dropped by a regex).

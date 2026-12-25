@@ -238,14 +238,19 @@ async function main() {
     const cards = (owner.html.match(/<article aria-labelledby="decision-/g) ?? []).length
     check("Z01 POSITIVE the owner's rail (section id=\"approval-queue\") opens on the three most urgent cards and offers the rest in one press (\"Show all 4 decisions\")",
       owner.html.includes('id="approval-queue"') && cards === 3 && /Show all 4 decisions/.test(owner.text), { cards })
-    const fields = ["Why, in the manager's words", "Its reasoning, not a checked fact.", "Next step:", "Deadline", "Source freshness", "Confidence", "Owner"]
+    // PIN MOVED (wave 159 round QZ pass 9f, lane WH — the review, owner: "Source freshness" and "Confidence: Not scored" are the
+    // program's words). The freshness field is labelled "Proposed" and reads the loader's age ("30 hours ago"); an unscored card's
+    // confidence says "No estimate given by the manager". The rule is unchanged: every card carries why / next step / deadline /
+    // freshness / confidence / owner, freshness is the loader's age (never the model's words), and confidence is the manager's own
+    // number or plainly none — never invented. (Whether the unscored row may be left out is owner item OI-P7-5, still open.)
+    const fields = ["Why, in the manager's words", "Its reasoning, not a checked fact.", "Next step:", "Deadline", "Proposed", "Confidence", "Owner"]
     check("Z01 POSITIVE every card carries the decision contract — why (labelled as the manager's reasoning), next step, deadline, source freshness, confidence, owner",
       fields.every((f) => (owner.text.split(f).length - 1) >= 3), fields.map((f) => `${f}:${owner.text.split(f).length - 1}`))
     const firstCard = owner.text.slice(owner.text.indexOf("Why, in the manager's words"))
     check("Z01 POSITIVE the model's reason sits INSIDE the reasoning block (between its caption and 'not a checked fact'), and freshness is the loader's age — never the model's words",
-      /Why, in the manager's words RATIONALE-ONE[^]*?Its reasoning, not a checked fact\./.test(firstCard) && /Source freshness Proposed 30 hours ago/.test(owner.text) && !/Source freshness[^.]{0,40}RATIONALE/.test(owner.text))
-    check("Z01 POSITIVE confidence is the manager's own number when it gave one, and 'Not scored' when it did not — never invented",
-      /Confidence 82%, the manager's own estimate/.test(owner.text) && /Confidence Not scored/.test(owner.text))
+      /Why, in the manager's words RATIONALE-ONE[^]*?Its reasoning, not a checked fact\./.test(firstCard) && /Proposed 30 hours ago/.test(owner.text) && !/Proposed[^.]{0,40}RATIONALE/.test(owner.text) && !/Source freshness/.test(owner.text))
+    check("Z01 POSITIVE confidence is the manager's own number when it gave one, and says plainly that none was given when it did not — never invented",
+      /Confidence 82%, the manager's own estimate/.test(owner.text) && /Confidence No estimate given by the manager/.test(owner.text) && !/Confidence Not scored/.test(owner.text))
     check("Z01 POSITIVE deadlines and states are explicit — overdue by hours, an expired hold says 'Not sent', a fresh item says when it is due",
       /Deadline 6 hours overdue/.test(owner.text) && /Not sent/.test(owner.text) && /Deadline Window closed; not sent/.test(owner.text) && /Deadline Due in 21 hours/.test(owner.text))
     check("Z01 POSITIVE Approve / Edit / Reject: Edit is offered exactly where the door takes an edited body (the client message, the expired hold) and nowhere else",
