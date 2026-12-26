@@ -102,7 +102,19 @@ export interface MediaPerformance {
   market: string | null
   last_source: string | null
   updated_at: string | null
+  /**
+   * SNAPSHOT READINGS by source key (wave 159 round QZ, integrator after lane XG). An ad platform reports a TRAILING 30-day
+   * total every 6 hours (lib/ads/ad-performance-ingest.ts), so each new reading of one campaign REPLACES that campaign's last
+   * one here — adding them counted the same impressions, leads and spend up to about 120 times. The totals above are
+   * `additive` + the sum of these.
+   */
+  snapshots?: Record<string, MediaReading & { at: string }>
+  /** Readings that are increments (no snapshot key): each one adds. */
+  additive?: MediaReading
 }
+
+/** One measurement's four counts. */
+export interface MediaReading { impressions: number; clicks: number; leads: number; spend_usd: number }
 
 /** The owner's structured media asset — marketing_assets after m719. */
 export interface MediaAssetRecord {
@@ -244,18 +256,41 @@ export function sufficiencyVerdict(asset: MediaAssetRecord, need: MediaNeed, now
   return { sufficient: reasons.length === 0, score, reasons }
 }
 
-/** Fold one measurement into the asset's performance (a running sum; score re-derived). PURE. */
-export function foldPerformance(prev: Partial<MediaPerformance> | null | undefined, sample: { impressions?: number; clicks?: number; leads?: number; spendUsd?: number; market?: string | null; source?: string | null }, now: Date): MediaPerformance {
+/**
+ * Fold one measurement into the asset's performance; score re-derived. PURE.
+ *
+ * A sample WITHOUT `snapshotKey` is an increment and adds (a running sum). A sample WITH one is a SNAPSHOT of a trailing
+ * window (an ad campaign's last 30 days, `ad_campaign:<id>`): it replaces the previous reading under that key, so the
+ * totals are the increments plus each source's newest reading — never the sum of every snapshot (the defect lane XG found
+ * in every `ad_performance` reader, and the integrator found here on the writer side). A row written before this has no
+ * `additive`; its totals are carried as increments, the only reading of them that adds nothing.
+ */
+export function foldPerformance(prev: Partial<MediaPerformance> | null | undefined, sample: { impressions?: number; clicks?: number; leads?: number; spendUsd?: number; market?: string | null; source?: string | null; snapshotKey?: string | null }, now: Date): MediaPerformance {
+  const n = (v: unknown) => Math.max(0, Number(v ?? 0) || 0)
+  const money = (v: number) => Math.round(v * 10000) / 10000
+  const reading: MediaReading = { impressions: n(sample.impressions), clicks: n(sample.clicks), leads: n(sample.leads), spend_usd: money(n(sample.spendUsd)) }
+  const snapshots: Record<string, MediaReading & { at: string }> = { ...(prev?.snapshots ?? {}) }
+  let additive: MediaReading = prev?.additive
+    ? { impressions: n(prev.additive.impressions), clicks: n(prev.additive.clicks), leads: n(prev.additive.leads), spend_usd: n(prev.additive.spend_usd) }
+    : { impressions: n(prev?.impressions), clicks: n(prev?.clicks), leads: n(prev?.leads), spend_usd: n(prev?.spend_usd) }
+  if (sample.snapshotKey) snapshots[sample.snapshotKey] = { ...reading, at: now.toISOString() }
+  else additive = { impressions: additive.impressions + reading.impressions, clicks: additive.clicks + reading.clicks, leads: additive.leads + reading.leads, spend_usd: money(additive.spend_usd + reading.spend_usd) }
+  const total = Object.values(snapshots).reduce<MediaReading>(
+    (s, r) => ({ impressions: s.impressions + n(r.impressions), clicks: s.clicks + n(r.clicks), leads: s.leads + n(r.leads), spend_usd: s.spend_usd + n(r.spend_usd) }),
+    additive,
+  )
   const p: MediaPerformance = {
-    impressions: Number(prev?.impressions ?? 0) + Math.max(0, Number(sample.impressions ?? 0)),
-    clicks: Number(prev?.clicks ?? 0) + Math.max(0, Number(sample.clicks ?? 0)),
-    leads: Number(prev?.leads ?? 0) + Math.max(0, Number(sample.leads ?? 0)),
-    spend_usd: Math.round((Number(prev?.spend_usd ?? 0) + Math.max(0, Number(sample.spendUsd ?? 0))) * 10000) / 10000,
+    impressions: total.impressions,
+    clicks: total.clicks,
+    leads: total.leads,
+    spend_usd: money(total.spend_usd),
     samples: Number(prev?.samples ?? 0) + 1,
     score: null,
     market: sample.market ?? prev?.market ?? null,
     last_source: sample.source ?? prev?.last_source ?? null,
     updated_at: now.toISOString(),
+    additive,
+    ...(Object.keys(snapshots).length ? { snapshots } : {}),
   }
   p.score = performanceScore(p)
   return p
@@ -300,6 +335,11 @@ export function redactForAudience<T extends Partial<MediaAssetRecord>>(row: T, v
   if (out.performance && typeof out.performance === "object") {
     const p = { ...(out.performance as Record<string, unknown>) }
     delete p.spend_usd
+    // The per-source readings carry spend too (foldPerformance) — an agent sees none of it.
+    if (p.additive && typeof p.additive === "object") { const a = { ...(p.additive as Record<string, unknown>) }; delete a.spend_usd; p.additive = a }
+    if (p.snapshots && typeof p.snapshots === "object") {
+      p.snapshots = Object.fromEntries(Object.entries(p.snapshots as Record<string, Record<string, unknown>>).map(([k, r]) => { const c = { ...r }; delete c.spend_usd; return [k, c] }))
+    }
     out.performance = p
   }
   return out as T
@@ -752,7 +792,7 @@ export interface LearnResult {
  */
 export async function learnFromPerformance(
   svc: Svc,
-  input: { brokerageId: string; assetId: string; sample: { impressions?: number; clicks?: number; leads?: number; spendUsd?: number; market?: string | null; source?: string | null } },
+  input: { brokerageId: string; assetId: string; sample: { impressions?: number; clicks?: number; leads?: number; spendUsd?: number; market?: string | null; source?: string | null; snapshotKey?: string | null } },
   opts: { now?: Date; propose?: boolean } = {},
 ): Promise<LearnResult> {
   const now = opts.now ?? new Date()

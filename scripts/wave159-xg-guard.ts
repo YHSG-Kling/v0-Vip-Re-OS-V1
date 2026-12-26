@@ -291,6 +291,14 @@ async function main() {
       const ad = (r?.channels ?? []).find((c: any) => c.channel_type === "ad")
       check("R2 NEGATIVE — recalculateChannelPerformance: the ad channel's spend in the window is the newest reading inside it ($500, 10 leads), never the window's rows added",
         r?.success === true && ad?.spend === 500 && ad?.leads === 10, ad ?? r)
+      // R2b (integrator; lane XG CROSS-LANE 7) — the window's LAST DAY counts. The newest reading is taken at 15:00 on the
+      // day the window ends; `.lte(captured_at, "YYYY-MM-DD")` read that as midnight and left the older reading standing.
+      const lastDay = day(-1 * DAY)
+      const late = use({ ...roiSeed(), ad_performance: [reading(OLD_ID, C1, ago(2 * DAY), OLD), reading(NEW_ID, C1, `${lastDay}T15:00:00.000Z`, NEW)] })
+      const r2 = (await quiet(() => chanRoi(B, day(-10 * DAY), lastDay, true, late))).r as any
+      const ad2 = (r2?.channels ?? []).find((c: any) => c.channel_type === "ad")
+      check("R2b NEGATIVE — a reading taken during the window's last day is inside the window (the month's last day is not dropped)",
+        r2?.success === true && ad2?.spend === 500 && ad2?.leads === 10, ad2 ?? r2)
     } else check("R2 NEGATIVE recalculateChannelPerformance loads", false, absent("recalculateChannelPerformance"))
 
     // R3 — the Ads Manager's deliberation facts.
@@ -598,6 +606,32 @@ async function main() {
     check("A2 NEGATIVE — every one of them reduces through lib/kernel/ads.ts newestAdReadingPerCampaign / totalNewestAdReadings (none adds snapshots on its own)",
       readers.length >= 10 && missing.length === 0, { readers: readers.length, missing })
     console.log(`  · census: ${readers.length} reader file(s) of ${files.length} scanned under app/, lib/, components/`)
+  }
+
+  // ═══ AS. THE WRITER SIDE: an asset's performance (integrator, after lane XG's CROSS-LANE 3) ═══
+  section("AS · marketing_assets.performance takes each campaign's newest reading")
+  {
+    const mi = await load("lib/kernel/media-intelligence.ts")
+    const fold = mi.foldPerformance as undefined | ((p: any, s: any, now: Date) => any)
+    const now = new Date("2026-12-26T12:00:00Z")
+    if (!fold) check("AS0 the fold loads", false, mi.__err)
+    else {
+      const snap = { impressions: 1000, clicks: 40, leads: 4, spendUsd: 300, source: "ad_performance:meta", snapshotKey: "ad_campaign:C1" }
+      const twice = fold(fold(null, snap, now), { ...snap, impressions: 1100, clicks: 44, leads: 5, spendUsd: 330 }, now)
+      check("AS1 NEGATIVE — two 30-day readings of ONE campaign leave the newest, not their sum", twice.impressions === 1100 && twice.leads === 5 && twice.spend_usd === 330, twice)
+      const two = fold(fold(null, snap, now), { ...snap, snapshotKey: "ad_campaign:C2" }, now)
+      check("AS2 CONTROL — readings of TWO campaigns on one asset add", two.impressions === 2000 && two.spend_usd === 600, two)
+      const inc = fold(fold(null, { impressions: 10, clicks: 1, leads: 0, spendUsd: 1 }, now), { impressions: 90, clicks: 9, leads: 2, spendUsd: 9 }, now)
+      check("AS3 CONTROL — a sample with no snapshot key is an increment and still adds", inc.impressions === 100 && inc.leads === 2 && inc.spend_usd === 10, inc)
+      const legacy = fold({ impressions: 50, clicks: 5, leads: 1, spend_usd: 5, samples: 2 }, snap, now)
+      check("AS4 NEGATIVE — a row written before snapshot keys keeps its totals once, plus the campaign's newest reading", legacy.impressions === 1050 && legacy.spend_usd === 305 && fold(legacy, snap, now).impressions === 1050, legacy)
+      const red = mi.redactForAudience?.({ performance: twice }, "agent")?.performance ?? {}
+      check("AS5 HOLD (green at base too: the old shape kept no per-campaign spend) — an agent sees no spend anywhere in the performance, per-campaign readings included", !JSON.stringify(red).includes("spend_usd") && Object.keys(red).length > 0, red)
+      check("AS5 CONTROL — the admin view keeps the spend", JSON.stringify(mi.redactForAudience?.({ performance: twice }, "admin") ?? {}).includes("spend_usd"))
+    }
+    const ingest = stripComments(raw("lib/ads/ad-performance-ingest.ts"))
+    check("AS6 NEGATIVE — the 6-hour ingest files each campaign's reading under its own snapshot key",
+      /learnFromPerformance\([\s\S]{0,400}?snapshotKey:\s*`ad_campaign:\$\{c\.id\}`/.test(ingest))
   }
 
   // ═══ P. REGISTRATION ════════════════════════════════════════════════════════════════════════════════════════════════

@@ -734,6 +734,14 @@ export async function recalculateChannelPerformance(
   try {
     const supabase = (client as ReturnType<typeof createServiceClient> | undefined) ?? (useServiceClient ? createServiceClient() : await createClient())
 
+    // THE WINDOW'S LAST DAY (integrator, wave 159 round QZ; lane XG CROSS-LANE 7). windowEnd is a calendar day (YYYY-MM-DD), and
+    // a timestamp column compared with it reads midnight at the START of that day — `.lte(created_at, "2026-12-31")` dropped
+    // everything on the 31st, so every channel lost the last day of each month (the cron passes the month's last day). The
+    // reads below take everything BEFORE the next day. A full timestamp passed in is used as given.
+    const windowEndBefore = /^\d{4}-\d{2}-\d{2}$/.test(windowEnd)
+      ? new Date(Date.parse(`${windowEnd}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+      : windowEnd
+
     // R9: "video" is NOT here (it was) — see `artifacts` below.
     const channelTypes = ["social", "newsletter", "direct_mail", "ad", "podcast"]
     const results: Array<{
@@ -769,7 +777,7 @@ export async function recalculateChannelPerformance(
           .select("clicks_count, leads_generated")
           .eq("brokerage_id", brokerageId)
           .gte("captured_at", windowStart)
-          .lte("captured_at", windowEnd)
+          .lt("captured_at", windowEndBefore)
 
         if (engagementError) {
           console.error("[ROI Calculator] social_engagement_tracking read refused:", engagementError.message)
@@ -790,7 +798,7 @@ export async function recalculateChannelPerformance(
           .select("id, ad_campaign_id, captured_at, spend, leads, conversions")
           .eq("brokerage_id", brokerageId)
           .gte("captured_at", windowStart)
-          .lte("captured_at", windowEnd)
+          .lt("captured_at", windowEndBefore)
           .order("captured_at", { ascending: false })
 
         // §3: a refused read is not "no ads ran" (wave 152 — this error was discarded).
@@ -895,7 +903,7 @@ export async function recalculateChannelPerformance(
           .select("id, response_type, campaign_id, contact_id, lead_id")
           .eq("brokerage_id", brokerageId)
           .gte("created_at", windowStart)
-          .lte("created_at", windowEnd)
+          .lt("created_at", windowEndBefore)
 
         if (mailResponsesError) {
           console.error(
@@ -948,7 +956,7 @@ export async function recalculateChannelPerformance(
           .select("recipient_count")
           .eq("brokerage_id", brokerageId)
           .gte("scheduled_time", windowStart)
-          .lte("scheduled_time", windowEnd)
+          .lt("scheduled_time", windowEndBefore)
 
         if (sendsError) {
           console.error("[ROI Calculator] newsletter_scheduled_sends read refused:", sendsError.message)
@@ -977,7 +985,7 @@ export async function recalculateChannelPerformance(
           .eq("brokerage_id", brokerageId)
           .eq("event_type", "cta_click")
           .gte("created_at", windowStart)
-          .lte("created_at", windowEnd)
+          .lt("created_at", windowEndBefore)
 
         if (eventsError) {
           console.error("[ROI Calculator] podcast_analytics_events read refused:", eventsError.message)
@@ -1069,7 +1077,7 @@ export async function recalculateChannelPerformance(
       .select("lead_conversions")
       .eq("brokerage_id", brokerageId)
       .gte("created_at", windowStart)
-      .lte("created_at", windowEnd)
+      .lt("created_at", windowEndBefore)
     if (videoPerfError) {
       console.error("[ROI Calculator] video_performance_tracking read refused:", videoPerfError.message)
       return { success: false, error: `video_performance_tracking read refused: ${videoPerfError.message}` }
