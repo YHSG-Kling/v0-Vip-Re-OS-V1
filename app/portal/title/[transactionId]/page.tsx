@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import Link from "next/link"
 import { getTitleTransactionDetail } from "@/app/actions/title-portal"
+import { openTitleIssues, parseTitleIssues } from "@/lib/title-portal/constants"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -89,7 +90,10 @@ export default async function TitleTransactionDetailPage({
   const emdStatus = titleEscrow?.earnest_money_status || "pending"
   const titleStatusConfig = TITLE_STATUS_CONFIG[titleStatus] || TITLE_STATUS_CONFIG.pending
   const emdStatusConfig = EMD_STATUS_CONFIG[emdStatus] || EMD_STATUS_CONFIG.pending
-  const titleIssues = titleEscrow?.title_issues || []
+  // THE one title-issue parser (lib/title-portal/constants.ts — wave 159 round QZ, lane YA, OI-P10-2): title_issues is a TEXT
+  // column, and `.map` on the text the deal page's editor writes threw, taking the whole page down. Its OPEN items, as the agent's
+  // deal page and the seller's home count them.
+  const titleIssues = openTitleIssues(parseTitleIssues(titleEscrow?.title_issues))
   const hasIssues = titleIssues.length > 0
 
   return (
@@ -143,7 +147,7 @@ export default async function TitleTransactionDetailPage({
                       >
                         {issue.severity || "warning"}
                       </Badge>
-                      {issue.description || issue.type || "Unspecified issue"}
+                      {issue.description || issue.text || issue.type || "Unspecified issue"}
                     </li>
                   ))}
                 </ul>

@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SurfaceState } from "@/app/components/shared/role-gate-notice"
-import { Loader2, Search, ExternalLink, Lock, Play, FileText, ArrowRight, RefreshCw, Palette } from "lucide-react"
+import { Loader2, Search, ExternalLink, Lock, Play, FileText, ArrowRight, RefreshCw, Palette, ChevronDown } from "lucide-react"
 import AgentDelegationPanel from "./agent-delegation-panel" // wave 157B: prepare marketing FOR one agent
 import dynamic from "next/dynamic"
 // WAVE 159 (159S, OC-29): THE ONE MOUNT POINT of the first-party Design Studio editor — loaded only when opened.
@@ -92,7 +92,7 @@ function groupKey(r: CatalogRow, view: View, contactNo: Map<string, number>, sta
 /** WAVE 158 (158I): the whole chain on one line — topic → asset → channel → receipt → engagement → next trigger — from the fields
  *  the record carries. ROUND QZ PASS 8 (lane VA — reviewer T2: "Chain: no topic → Newsletter → Email → no receipt → engagement
  *  unknown → no next trigger on record" is system language): the line now holds only the links the record CARRIES; a link it does not
- *  carry is said once, in words, in the story's "Not on record yet" sentence (storyFacts below) — never shown as a value. Null when
+ *  carry is said once, in words, in the story's "Not recorded for this piece yet" sentence (storyFacts below) — never shown as a value. Null when
  *  the chain would only repeat the Artifact and Channels rows above it. */
 function chainLine(r: Pick<CatalogRow, "topics" | "artifactLabel" | "channelLabels" | "receipts" | "engagement" | "nextAction" | "arbiterChoice">): string | null {
   const next = chainNext(r)
@@ -117,9 +117,14 @@ function chainNext(r: Pick<CatalogRow, "nextAction" | "arbiterChoice">): string 
  *  stated" rows). Each field is its value or null; a null field draws no row, and `notRecorded` says every missing one in ONE plain
  *  sentence — an unknown is said, never shown as a confident value and never dropped silently. A restricted field (cost, lead link)
  *  is a fact about the viewer's seat and keeps its row. */
+/*  ROUND QZ PASS 11 (lane YA — reviewer: "Not on record yet: rights, contact, version … so nothing is promised to follow" read as
+ *  system language): the sentence leads in plain words and names each gap as a thing ("usage rights", "a linked contact"), and
+ *  `nextShown` — the story already shows the viewer's next step (the piece is in their approval queue: "you decide it there") —
+ *  drops "next step" and "nothing is promised to follow", which would contradict that line. Every other gap is still said. */
 function storyFacts(
   r: Pick<CatalogRow, "creatorName" | "visibility" | "rightsVerdict" | "rights" | "providerCostVisibility" | "providerCostUsd" | "campaign" | "channelLabels" | "leadLinkVisibility" | "leadLink" | "recipientContactId" | "version" | "expiresAt" | "topics" | "campaignPurposeLabel" | "audience" | "scheduledAt" | "engagement" | "attributedResults" | "lastDecision" | "arbiterChoice" | "receipts" | "nextAction" | "artifactLabel">,
   budget: { budgetTotal: number | null; budgetSpent: number | null } | null,
+  nextShown = false,
 ) {
   const gaps: string[] = []
   const has = <T,>(v: T | null | undefined, gap: string): T | null => { if (v === null || v === undefined || v === "") { gaps.push(gap); return null } return v }
@@ -127,14 +132,14 @@ function storyFacts(
   const facts = {
     madeBy: has(r.creatorName, "who made it"),
     sendsAs: has(r.visibility ? SENDS_AS[r.visibility] : null, "whose name it carries"),
-    rights: has(r.rightsVerdict === "ok" ? "Cleared" : r.rightsVerdict ? "Not cleared — the rights record is incomplete" : r.rights ? "Recorded, not checked" : null, "rights"),
+    rights: has(r.rightsVerdict === "ok" ? "Cleared" : r.rightsVerdict ? "Not cleared — the rights record is incomplete" : r.rights ? "Recorded, not checked" : null, "usage rights"),
     cost: r.providerCostVisibility === "restricted" ? "Only finance admins see this" : has(r.providerCostUsd === null ? null : money(r.providerCostUsd), "cost"),
     // no campaign → no budget row; the missing campaign is said once, below
     budget: !r.campaign ? null : has(budget ? `${money(budget.budgetTotal)} budget · ${money(budget.budgetSpent)} spent` : null, "campaign budget"),
     channels: has(r.channelLabels.length ? r.channelLabels.join(", ") : null, "delivery channel"),
     leadLink: r.leadLinkVisibility === "restricted" ? "restricted to the lead desk"
-      : has(r.leadLink ? `${RELATION[r.leadLink.relation] ?? "Linked to"} ${r.leadLink.leadIds.length} lead${r.leadLink.leadIds.length === 1 ? "" : "s"} · owner: ${r.leadLink.communicationOwner === "contact" ? "the contact's agent" : "lead desk"}` : null, "lead link"),
-    contact: has(r.recipientContactId ? "linked" : null, "contact"),
+      : has(r.leadLink ? `${RELATION[r.leadLink.relation] ?? "Linked to"} ${r.leadLink.leadIds.length} lead${r.leadLink.leadIds.length === 1 ? "" : "s"} · owner: ${r.leadLink.communicationOwner === "contact" ? "the contact's agent" : "lead desk"}` : null, "linked leads"),
+    contact: has(r.recipientContactId ? "linked" : null, "a linked contact"),
     version: has(r.version, "version"),
     expires: r.expiresAt && day(r.expiresAt) !== "unknown" ? day(r.expiresAt) : null,
     topic: has(r.topics.length ? r.topics.map((t) => t.title ?? "untitled topic").join(" · ") : null, "topic"),
@@ -150,10 +155,10 @@ function storyFacts(
   if (!r.receipts.length) gaps.push("delivery receipt")
   // no decision about this person on record (wave 159 K2's rule: said plainly, and then nothing is promised to follow)
   const noDecision = !r.arbiterChoice
-  if (noDecision) gaps.push(r.lastDecision ? "decision about this person" : "decision")
-  if (!chainNext(r)) gaps.push("next step")
+  if (noDecision) gaps.push(r.lastDecision ? "decision about this person" : "decision on when and how it goes out")
+  if (!chainNext(r) && !nextShown) gaps.push("next step")
   const said = gaps.length > 1 ? `${gaps.slice(0, -1).join(", ")} or ${gaps[gaps.length - 1]}` : gaps[0]
-  const notRecorded = gaps.length ? `Not on record yet: ${said}${noDecision && !chainNext(r) ? ", so nothing is promised to follow" : ""}.` : null
+  const notRecorded = gaps.length ? `Not recorded for this piece yet: ${said}${noDecision && !chainNext(r) && !nextShown ? ", so nothing is promised to follow" : ""}.` : null
   return { ...facts, notRecorded }
 }
 
@@ -224,12 +229,21 @@ function MediaTile({ r }: { r: CatalogRow }) {
 /*  ROUND QZ PASS 8 (lane VA — reviewer T2: "1 more is with its approver" named neither the piece nor its approver, beside a rule line
  *  saying makers approve their own). `elsewhere` lists the awaiting pieces NOT in the viewer's queue, each with what its own door
  *  enforces (elsewhereDecider); when it is handed in and accounts for every one of them, the card names them. */
+/*  ROUND QZ PASS 11 (lane YA — reviewer: "2 pieces are waiting for your approval" beside the chip, the group heading and step 04's
+ *  "3 awaiting approval", and the video-script sentence did not say it was the third). When some of the awaiting pieces are the
+ *  viewer's and the rest are named, the line now LEADS with the same total as the chip and step 04, says how many are the viewer's
+ *  to decide (`yours` — the pieces in the viewer's approval queue, pendingApprovalsForViewer), and names the others as the others,
+ *  each with who decides it (elsewhereDecider — the door's own rule). The other readings are unchanged. */
 function decisionsEmptyLine(awaitingApproval: number, yours?: number | null, elsewhere?: ReadonlyArray<{ title: string; decider: string | null }>): string {
   if (awaitingApproval <= 0) return "Nothing is waiting on your decision."
   if (yours === null) return `${awaitingApproval} ${awaitingApproval === 1 ? "piece is" : "pieces are"} awaiting approval.`
   const mine = Math.min(Math.max(0, yours ?? 0), awaitingApproval), rest = awaitingApproval - mine
   const named = rest > 0 && elsewhere && elsewhere.length === rest ? namedElsewhere(elsewhere) : null
-  if (mine > 0) return `${mine} ${mine === 1 ? "piece is" : "pieces are"} waiting for your approval.${rest > 0 ? ` ${named ?? `${rest} more ${rest === 1 ? "is with its approver" : "are with their approver"}.`}` : ""}`
+  if (mine > 0 && named && elsewhere) {
+    const others = rest === 1 ? `The other one, “${elsewhere[0].title}”, ${elsewhere[0].decider ?? "is with its approver"}.` : `Of the other ${rest}: ${named}`
+    return `${awaitingApproval} pieces are awaiting approval — ${mine} ${mine === 1 ? "is" : "are"} yours to decide. ${others}`
+  }
+  if (mine > 0) return `${mine} ${mine === 1 ? "piece is" : "pieces are"} waiting for your approval.${rest > 0 ? ` ${rest} more ${rest === 1 ? "is with its approver" : "are with their approver"}.` : ""}`
   if (named) return `Nothing is waiting on your decision. ${named}`
   return `Nothing is waiting on your decision — ${awaitingApproval} ${awaitingApproval === 1 ? "piece is with its approver" : "pieces are with their approver"}.`
 }
@@ -527,7 +541,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
 
   const canLink = !!selected && !selected.secured && !!linkable?.linkableSources.includes(selected.sourceType as ContentSourceTable)
   const budget = selected?.campaign ? linkable?.campaigns.find((c) => c.id === selected.campaign!.id) ?? null : null
-  const facts = selected ? storyFacts(selected, budget) : null
+  const facts = selected ? storyFacts(selected, budget, selected.lifecycle.stage === "awaiting_approval" && !!queueIds?.has(selected.sourceId)) : null
 
   return (
     <div className="space-y-6">
@@ -576,7 +590,9 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
           {decisions.length === 0 ? (
             <>
               <p className="mt-3 text-sm text-muted-foreground" data-ccc-decisions-line="">{decisionsEmptyLine(awaitingShown, queueIds === undefined ? null : yoursShown, elsewhere)}</p>
-              {awaitingShown > 0 ? <p className="mt-1 text-xs text-muted-foreground" data-ccc-approval-rule="">{APPROVAL_RULE_LINE}</p> : null}
+              {/* round QZ pass 11 (lane YA — reviewer: two dense paragraphs of approval rules above the button): the rule is not legal
+                  text, so it waits behind "Who can approve?" — the same words, one tap away. */}
+              {awaitingShown > 0 ? <details className="mt-1 text-xs text-muted-foreground" data-ccc-approval-rules=""><summary className={`inline-flex min-h-touch cursor-pointer items-center gap-1 font-medium text-foreground ${focusRing}`}><ChevronDown className="h-3.5 w-3.5" aria-hidden />Who can approve?</summary><p className="pb-1" data-ccc-approval-rule="">{APPROVAL_RULE_LINE}</p></details> : null}
               {/* round QZ pass 7 (lane UC — reviewer, 1440: the link touched the button, 0 px apart): one wrapping row with a 16 px gap
                   between the two targets (12 px between rows when they wrap at 390) */}
               {yoursShown || firstDraft ? (
@@ -727,7 +743,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
             <section aria-labelledby="ccc-artifacts" className="rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-start-1 lg:row-start-1">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <h3 id="ccc-artifacts" className="text-lg font-semibold text-foreground">Artifacts <span className="font-normal text-muted-foreground">(kept apart from channels)</span></h3>
+                  <h3 id="ccc-artifacts" className="text-lg font-semibold text-foreground">Pieces</h3>
                   <p className="text-sm text-muted-foreground">What was made, and separately how it reaches people. Choose one to see the whole story.</p>
                 </div>
                 <div className="w-full sm:w-56">

@@ -44,7 +44,9 @@ import {
 } from "lucide-react"
 // WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
 import { plainLabel, STAGE_LABEL, STATUS_LABEL } from "@/app/components/layout/plain-label"
-import { listingMarketLine, sellerListingActivity } from "@/app/components/features/portal/portal-facts"
+import { listingMarketLine, sellerListingActivity, sellerTitleLine, SELLER_ACCEPTED_OFFER_STAGES } from "@/app/components/features/portal/portal-facts"
+// THE one vendor-category vocabulary (§6) — the same label the listing-team card prints (ContactVendorToolkitCard.tsx).
+import { VENDOR_CATEGORY_LABELS } from "@/lib/kernel/vendor-categories"
 import { sellerListingStage } from "@/lib/portal/seller-context-presentation"
 
 // ─── SELLER STAGE MEANING ─────────────────────────────────────────────────────
@@ -257,6 +259,10 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   // resolveSellerContext; the status card's badge and this "What this means" card both take this one value.
   const listingStatus = sellerListingStage(context.listing?.status, dashboard.dealStatus, !!context.listing)
   const inEscrow = listingStatus === "under_contract"
+  // An accepted offer — the seller's own deal in escrow, or the listing status the lifecycle writes at UNDER_CONTRACT ("pending",
+  // "accepted offer, off the active market": lib/listings/listing-status-sync.ts). The request card then offers no price review
+  // (wave 159 round QZ, lane YA).
+  const acceptedOffer = SELLER_ACCEPTED_OFFER_STAGES.has(listingStatus)
   const stageMeaning = SELLER_STAGE_MEANING[listingStatus] ?? {
     headline: "Your Listing",
     whatMeans: "Your agent is managing your listing and working to get you the best result.",
@@ -284,7 +290,11 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   // never left looking like "no showings yet" (FP2 residual: getShowingStats now says `unavailable`).
   const showingsUnavailable = !!showingStats?.unavailable
   // A refused deal read leaves the stage at the listing's own status — so it is named, never left looking like "no offer yet" (XB).
-  const unreadSections = [!!dashboard.dealUnavailable && "sale status", showingsUnavailable && "showing activity", feedbackUnavailable && "showing feedback", offersUnavailable && "offers", messagesUnavailable && "messages"].filter(Boolean) as string[]
+  // The seller's open title items (owner ruling 2026-12-26, OI-P10-2 — lane YA): getSellerDashboardData read them through the one
+  // title-issue reader and kept only those about the property or the seller. None → no card (the ruling above); a refused read
+  // is named in the sentence below, never drawn as "no open items" (portal-facts.ts sellerTitleLine).
+  const titleLine = sellerTitleLine(dashboard.titleItems)
+  const unreadSections = [!!dashboard.dealUnavailable && "sale status", showingsUnavailable && "showing activity", feedbackUnavailable && "showing feedback", offersUnavailable && "offers", messagesUnavailable && "messages", titleLine?.kind === "unread" && "title items"].filter(Boolean) as string[]
   const sayList = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`)
   // A row of cards is as wide as the cards it HAS (wave 159 round QZ, lane FQ3): one card spans the row, two split it — the
   // reviewer read an empty third column at 1440 beside "Seller Resources | Your Listing Team".
@@ -338,6 +348,17 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         </CardContent>
       </Card>
 
+      {/* 1c. TITLE — the seller's open title items in plain words, with who will say what is needed (OI-P10-2, lane YA). Not drawn
+           when there is none; a refused read is named in the "couldn't load" sentence instead. */}
+      {titleLine?.kind === "items" && (
+        <Card className="py-0" data-seller-title-items="">
+          <CardContent className="p-4 space-y-1 text-sm">
+            <p className="font-medium text-foreground">{titleLine.text}</p>
+            <p className="text-muted-foreground">{titleLine.next}</p>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Sprint 8 — Negotiation mirror: when a strategy exists for an
           offer on this seller's listing, the customer-mirror panel
           renders here. Hides on empty. */}
@@ -361,7 +382,9 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
           by the portal (a seller action is the agent's decision). */}
       {/* Folded to one button (lane XB, F09 task note: the open form — a textarea, a price field and two mode pills — outweighed
           the status above it). One tap opens the same form; nothing is removed. */}
-      <ClientActionCard contactId={contactId} audience="seller" folded />
+      {/* With an accepted offer the home is off the active market, so the card offers no price review: it says so and points to the
+          door that carries a contract or closing question to the agent (lane YA). */}
+      <ClientActionCard contactId={contactId} audience="seller" folded underContract={acceptedOffer} />
 
       {/* TOMBSTONE (wave 159 round QZ, lane FQ3): the "Days on Market" / "Offers Received" tiles were removed — both repeated a
           fact printed on this page by its survivor: the days on market by the status card (ListingStatsCard.tsx, its
@@ -588,13 +611,16 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         {/* 10a. VENDOR TOOLKIT — persona+stage-filtered marketplace preview. Titled by the LISTING's stage: the prep team
                   (stagers, photographers, cleaners — no lender or title company) before the home is listed, the sale team
                   once it is (portal-facts.ts sellerVendorTeam). */}
-        <ContactVendorToolkitCard contactId={contactId} portalView="seller" listingStatus={context.listing?.status ?? null} className="gap-0" />
+        {/* The page's ONE stage (sellerListingStage above), not the listing row's own status: with an accepted offer in escrow the
+            row can still read "active", and the card said "while your home is on the market" (lane YA). */}
+        <ContactVendorToolkitCard contactId={contactId} portalView="seller" listingStatus={listingStatus} className="gap-0" />
 
         {/* 10b. ACTIVE VENDOR ASSIGNMENTS — pros already engaged on this
                   listing/transaction (assignment-status focused). Shown when
                   someone is assigned, or when the read FAILED (it says so). */}
         {showVendorAssignments && (
-        <Card>
+        <Card className="gap-0">
+          {/* gap-0: the card's own gap-6 under the header's pb-3 drew a ~36 px empty band above the first vendor (lane YA). */}
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base flex items-center gap-2">
@@ -620,7 +646,9 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
                   <div key={va.id} className="flex items-center justify-between p-2 rounded-lg border">
                     <div className="min-w-0">
                       <p className="font-medium text-sm truncate">{va.vendor?.business_name || "Vendor"}</p>
-                      <p className="text-xs text-muted-foreground">{va.vendor?.vendor_type || va.assignment_type}</p>
+                      {/* The stored category through THE one label function (lane YA: it printed "lender", "title" beside the
+                          listing team's "Lender", "Title company"). */}
+                      <p className="text-xs text-muted-foreground">{plainLabel(VENDOR_CATEGORY_LABELS, va.vendor?.vendor_type || va.assignment_type, "Service")}</p>
                     </div>
                     <Badge variant="secondary">{plainLabel(STATUS_LABEL, va.status)}</Badge>
                   </div>
@@ -634,7 +662,8 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
 
       {/* 11. QUICK LINKS — headed, and only to pages that have something: "View Showing Feedback" once there is a showing or
            feedback, "See Offers" once an offer exists (wave 159 round QZ, lane FQ3: two of six links led to empty pages). */}
-      <Card data-quick-links="">
+      {/* py-0: the content's py-4 is the padding (the card's own py-6 on top of it drew a ~40 px band above the heading — lane YA). */}
+      <Card data-quick-links="" className="py-0">
         <CardContent className="py-4 space-y-3">
           <h2 className="text-sm font-semibold text-foreground">Quick links</h2>
           <div className="flex flex-wrap gap-3">

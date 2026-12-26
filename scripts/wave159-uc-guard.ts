@@ -229,7 +229,9 @@ async function main() {
     const rule = typeof seam.APPROVAL_RULE_LINE === "string" ? seam.APPROVAL_RULE_LINE : null
     check("C1 NEGATIVE (absent at base) — the decisions card states that rule beside \"N pieces are waiting for your approval\": the piece's own agent, or a team lead or broker over that agent; the first decision counts; a publication policy can reserve a kind for a broker",
       !!rule && /agent who made a piece can approve it/.test(rule) && /team lead or broker over that agent/.test(rule) && /first decision counts/.test(rule) && /publication policy/.test(rule)
-        && /\{awaitingShown > 0 \? <p[^>]*data-ccc-approval-rule="">\{APPROVAL_RULE_LINE\}<\/p> : null\}/.test(ccc), rule ?? absent("APPROVAL_RULE_LINE"))
+        /* PIN MOVED (round QZ pass 11, lane YA — reviewer: two dense paragraphs of rules above the button): the same rule line, still
+           beside the count whenever something awaits approval, now waits behind a "Who can approve?" disclosure */
+        && /\{awaitingShown > 0 \? <details[^>]*><summary[^>]*>[^]*?Who can approve\?<\/summary><p[^>]*data-ccc-approval-rule="">\{APPROVAL_RULE_LINE\}<\/p><\/details> : null\}/.test(ccc), rule ?? absent("APPROVAL_RULE_LINE"))
     check("C2 NEGATIVE (red at base) — the story's blocked line no longer says approval \"sits with a broker or admin\" (beside \"waiting for your approval\"); it says this panel's button is a broker's and the piece is decided in Approvals",
       !says(catalog, "approval sits with a broker or admin (the Command Center door)") && says(catalog, "approving from this panel is for a broker or admin — the piece's own agent, or a team lead or admin over that agent, decides it in Approvals"))
     check("C2 NEGATIVE (red at base) — a piece in the viewer's own approval queue says so in its story, with the same Approvals link as the card",
