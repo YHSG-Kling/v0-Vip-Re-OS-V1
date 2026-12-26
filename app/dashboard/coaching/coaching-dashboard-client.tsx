@@ -117,7 +117,7 @@ interface Intervention {
   id: string
   severity: "critical" | "high" | "medium" | "low"
   issue_detected: string
-  ai_recommendation: string
+  ai_recommendation: string | null; open_task?: InterventionOpenTask | null // the deal's open task, its tense worked out today (page.tsx)
   created_at: string
 }
 
@@ -664,13 +664,13 @@ export function CoachingDashboardClient({
           266 / 556 / 266): at a quarter it was the narrowest, densest column beside the widest (wave 159 round QZ pass 8, lane
           VF — the review). Below 1440 the four-track grid (1 / 2 / 1) is unchanged. */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-4 min-[1440px]:grid-cols-[minmax(0,5fr)_minmax(0,9fr)_minmax(0,4fr)]">
-        {/* LEFT — the Weekly Report, then the Interventions under it (1/4 width). Lane UB (the review: the report column ended
-            about 500 px above the playbooks at 1440, a tall blank under the score). TOMBSTONE: lane FQ6's `lg:sticky lg:top-6` on
-            the report card is gone — the card is taller than a laptop viewport (about 1,090 px at 1440), so while it stuck its own
-            bottom ("Also to fix" and the report button) sat below the fold until the grid ended, and a capture drew it as that
-            blank. The column now carries content instead: the Interventions card that stood first in the right column. Nothing in
-            the grid sticks at any width (FQ6's rule, nothing sticky below lg, holds a fortiori). */}
+        {/* LEFT (1/4 width) — the Weekly Report and the Interventions (lane UB; FQ6's `lg:sticky lg:top-6` is gone: the card was
+            taller than a laptop viewport and hid its own bottom — nothing in the grid sticks at any width). A HIGH or CRITICAL deal
+            finding LEADS the column (wave 159 round QZ pass 9, lane XA — the review: the appraisal at risk on a Jan 7 closing sat
+            below the fold at 1280/1440 and after the whole report at 360–768, under a training fix titled "Fix first"); otherwise
+            the card sits under the report. ONE card, drawn in one of the two places (InterventionsCard, end of this file). */}
         <div className="space-y-6 lg:col-span-1" data-coaching-report-column="">
+          {interventionLeads(localInterventions) && <InterventionsCard interventions={localInterventions} unread={interventionsUnread} resolvingId={resolvingId} onResolve={handleResolveIntervention} />}
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -679,7 +679,7 @@ export function CoachingDashboardClient({
               </CardTitle>
               {/* Its real source (lane UB): the report is worked out by lib/kernel/agent-coaching.ts from the agent's own rows and
                   calls no model, so AI being off neither stops it nor its button. */}
-              <CardDescription className="text-xs" data-weekly-report-source="">
+              <CardDescription className="text-sm" data-weekly-report-source="">
                 Worked out from your own deals, showings, calls and training. No AI writes it{aiOff ? ", so it keeps updating while AI is off" : ""}.
               </CardDescription>
             </CardHeader>
@@ -725,7 +725,7 @@ export function CoachingDashboardClient({
                   <div className="rounded-lg bg-primary/10 p-3">
                     <h4 className="mb-1 flex items-center gap-1 text-sm font-medium text-primary">
                       <Target className="h-4 w-4" />
-                      {weeklyReport.focus_is_fix ? "Fix first" : "Top Recommendation"}
+                      {weeklyReport.focus_is_fix ? "Coaching focus this week" : "Top Recommendation"}
                     </h4>
                     <p className="text-sm text-foreground">{weeklyReport.top_recommendation}</p>
                     {/* The page's one primary action is the fix itself (wave 159 round QZ pass 6, lane TA — the review: a pale
@@ -739,7 +739,7 @@ export function CoachingDashboardClient({
                     {weeklyReport.why_this_focus && (
                       // The sentence explains itself ("Chosen over … because …", lib/kernel/agent-coaching.ts whyFirstSentence) — no
                       // "Why this one:" label in front of it (pass 8, lane VF).
-                      <p className="mt-2 text-xs text-muted-foreground">{weeklyReport.why_this_focus}</p>
+                      <p className="mt-2 text-sm text-muted-foreground">{weeklyReport.why_this_focus}</p>
                     )}
                     {(weeklyReport.focus_evidence?.length ?? 0) > 0 && (
                       <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
@@ -815,67 +815,8 @@ export function CoachingDashboardClient({
             </CardContent>
           </Card>
 
-          {/* Proactive Interventions — under the report (lane UB; it stood first in the right column). A deal lands here when its
-              health check finds it at risk (app/api/cron/deal-health-scan/route.ts writes proactive_interventions for an at-risk or
-              critical deal). Empty, it is one line that says so and where to look next — no "(0)" over "No active interventions". */}
-          <Card data-coaching-interventions="">
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <AlertTriangle className="h-5 w-5 text-orange-600" aria-hidden="true" />
-                {localInterventions.length > 0 ? `Interventions (${localInterventions.length})` : "Interventions"}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {localInterventions.length === 0 && interventionsUnread ? (
-                <p className="text-sm text-muted-foreground" data-interventions-unread="">
-                  Your deals&apos; health checks could not be read just now, so this card cannot say whether any deal needs you.{" "}
-                  <Link href="/dashboard/transactions" className="font-medium text-foreground underline underline-offset-2">See your deals</Link>
-                </p>
-              ) : localInterventions.length === 0 ? (
-                <p className="text-sm text-muted-foreground" data-empty-next-step="">
-                  No deal needs you to step in. A deal shows here when its health check finds it at risk.{" "}
-                  <Link href="/dashboard/transactions" className="font-medium text-foreground underline underline-offset-2">See your deals</Link>
-                </p>
-              ) : (
-                localInterventions.map((intervention) => (
-                  <div
-                    key={intervention.id}
-                    className="rounded-lg border bg-card p-3"
-                  >
-                    <div className="mb-2 flex items-start justify-between">
-                      <Badge
-                        variant="outline"
-                        className={`capitalize ${severityColors[intervention.severity] ?? ""}`}
-                      >
-                        {intervention.severity}
-                      </Badge>
-                    </div>
-                    <p className="mb-1 text-sm font-medium text-foreground">
-                      {intervention.issue_detected}
-                    </p>
-                    <p className="mb-2 text-xs text-muted-foreground">
-                      {intervention.ai_recommendation}
-                    </p>
-                    {/* A compact text button (lane UB — the review: full-width outline buttons competed with the one primary). */}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="-ml-2 h-auto min-h-touch px-2 sm:min-h-8"
-                      onClick={() => handleResolveIntervention(intervention.id)}
-                      disabled={resolvingId === intervention.id}
-                    >
-                      {resolvingId === intervention.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      Mark resolved
-                    </Button>
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
+          {/* Under the report when no high or critical finding leads the column above (interventionLeads — lane XA). */}
+          {!interventionLeads(localInterventions) && <InterventionsCard interventions={localInterventions} unread={interventionsUnread} resolvingId={resolvingId} onResolve={handleResolveIntervention} />}
         </div>
 
         {/* CENTER — Stage Playbooks (2/4 width). No inner max-height scroll on any tab or side card (wave 159 round QZ, lane FQ6):
@@ -908,9 +849,11 @@ export function CoachingDashboardClient({
                       MouseEvent as `force` (truthy) and refetch on every tab click.
                       With AI off the tab is not offered (lane UB): goal coaching is a model call the missing provider refuses, and
                       the banner above names it among what is off. */}
-                  <TabsTrigger value="goals" className="text-xs gap-1" onClick={() => loadGoalCoaching()} disabled={!!aiOff} data-ai-needed={aiOff ? "off" : undefined}>
+                  {/* Disabled, it still READS (lane XA — the review: the 50%-opacity tab was barely visible): full-strength muted text
+                      that says why, instead of the shared trigger's disabled:opacity-50 (app/components/ui/tabs.tsx, untouched). */}
+                  <TabsTrigger value="goals" className="text-xs gap-1 disabled:opacity-100 disabled:text-muted-foreground" onClick={() => loadGoalCoaching()} disabled={!!aiOff} data-ai-needed={aiOff ? "off" : undefined}>
                     <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    Goal Coaching
+                    {aiOff ? "Goal Coaching (AI off)" : "Goal Coaching"}
                   </TabsTrigger>
                   {/* Arrow, not a bare reference — a bare handler passes the MouseEvent as
                       `force` (truthy) and refetches on every tab click.
@@ -1214,17 +1157,23 @@ export function CoachingDashboardClient({
                     <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
                       {/* WAVE 159 round Z (lane ZP, running app): the stored insight_type ("objection_handling") showed as "Objection_handling" */}
                       <Badge variant="outline" className="max-w-full whitespace-normal text-left capitalize">{String(tip.category ?? "").replace(/_/g, " ")}</Badge>
-                      <Badge
-                        variant="outline"
-                        className={`capitalize ${tip.priority === "high"
-                          ? "border-red-200 bg-red-50 text-red-700"
-                          : "border-amber-200 bg-amber-50 text-amber-700"}`}
-                      >
-                        {tip.priority}
-                      </Badge>
+                      {/* A STRENGTH carries no priority chip (lane XA — the review: "Strength" wore a "Low" chip, as if it were a
+                          low-priority problem). A note to work on keeps its priority, and "low" reads low (it was drawn amber, like
+                          medium). call_coaching_insights.insight_type "strength" is the live vocabulary (app/actions/assistant.ts). */}
+                      {tip.category !== "strength" && (
+                        <Badge
+                          variant="outline"
+                          className={`capitalize ${tip.priority === "high"
+                            ? "border-red-200 bg-red-50 text-red-700"
+                            : tip.priority === "low" ? "text-muted-foreground" : "border-amber-200 bg-amber-50 text-amber-700"}`}
+                          data-tip-priority=""
+                        >
+                          {tip.priority}
+                        </Badge>
+                      )}
                     </div>
                     <p className="text-sm font-medium text-foreground">{tip.tip}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{tip.improvement_area}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{tip.improvement_area}</p>
                   </div>
                 ))}
               </CardContent>
@@ -1308,3 +1257,80 @@ type BuyerReadState = { buyerCoachingUnread?: number; buyerListUnread?: boolean 
  *  a COUNT, no address), the seller twin of `buyerCoachingUnread`; `aiOff` is the one plain AI-off line (lib/ai/ai-error.ts
  *  aiOffNotice — it names who can turn AI on) and, for a tenant admin only, where to ask support. Null when AI is configured. */
 type CoachingPageState = { sellerCoachingUnread?: number; aiOff?: { line: string; supportHref: string | null } | null }
+
+/** The open task on an intervention's deal (app/dashboard/coaching/page.tsx reads it from tasks for the agent's own deal): its tense
+ *  is worked out when the page is read — `due_words` comes from the briefing's one rule (lib/intelligence/daily-briefing-generator.ts
+ *  taskDueWords, on the brokerage's own calendar day), never from a sentence stored when the finding was written. */
+type InterventionOpenTask = { id: string; title: string; due_words: string; overdue: boolean }
+
+/** PURE — does a deal finding lead the report column? Yes when any open one is HIGH or CRITICAL (wave 159 round QZ pass 9, lane XA):
+ *  a deal at risk outranks the week's training focus, so it is read first at every width. */
+function interventionLeads(list: readonly Pick<Intervention, "severity">[]): boolean {
+  return list.some((i) => i.severity === "high" || i.severity === "critical")
+}
+
+/** The Interventions card (lane UB's card, moved here whole so the column can draw it above or under the Weekly Report — lane XA).
+ *  A deal lands here when its health check finds it at risk (app/api/cron/deal-health-scan/route.ts writes proactive_interventions
+ *  for an at-risk or critical deal). Empty, it is one line that says so and where to look next — no "(0)" over "No active
+ *  interventions". Under the finding: the open task on that deal with its tense worked out today ("Overdue — was due Dec 24"), so
+ *  the card never reads a stored due date as current (the review: "covers this — due Dec 24" on Dec 25). */
+function InterventionsCard({ interventions, unread, resolvingId, onResolve }: {
+  interventions: Intervention[]; unread: boolean; resolvingId: string | null; onResolve: (id: string) => void
+}) {
+  return (
+    <Card data-coaching-interventions="">
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <AlertTriangle className="h-5 w-5 text-orange-600" aria-hidden="true" />
+          {interventions.length > 0 ? `Interventions (${interventions.length})` : "Interventions"}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {interventions.length === 0 && unread ? (
+          <p className="text-sm text-muted-foreground" data-interventions-unread="">
+            Your deals&apos; health checks could not be read just now, so this card cannot say whether any deal needs you.{" "}
+            <Link href="/dashboard/transactions" className="font-medium text-foreground underline underline-offset-2">See your deals</Link>
+          </p>
+        ) : interventions.length === 0 ? (
+          <p className="text-sm text-muted-foreground" data-empty-next-step="">
+            No deal needs you to step in. A deal shows here when its health check finds it at risk.{" "}
+            <Link href="/dashboard/transactions" className="font-medium text-foreground underline underline-offset-2">See your deals</Link>
+          </p>
+        ) : (
+          interventions.map((intervention) => (
+            <div key={intervention.id} className="rounded-lg border bg-card p-3">
+              <div className="mb-2 flex items-start justify-between">
+                <Badge variant="outline" className={`capitalize ${severityColors[intervention.severity] ?? ""}`}>
+                  {intervention.severity}
+                </Badge>
+              </div>
+              <p className="mb-1 text-sm font-medium text-foreground">{intervention.issue_detected}</p>
+              {intervention.ai_recommendation ? <p className="mb-2 text-sm text-muted-foreground">{intervention.ai_recommendation}</p> : null}
+              {intervention.open_task ? (
+                <p className="mb-1 text-sm text-foreground" data-intervention-task="">
+                  <span className={intervention.open_task.overdue ? "font-medium text-red-700" : "font-medium"}>{intervention.open_task.due_words}:</span>{" "}
+                  <Link href={`/dashboard/tasks/${intervention.open_task.id}`} className="underline underline-offset-2">{intervention.open_task.title}</Link>
+                </p>
+              ) : null}
+              {/* A compact text button (lane UB — the review: full-width outline buttons competed with the one primary). */}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="-ml-2 h-auto min-h-touch px-2 sm:min-h-8"
+                onClick={() => onResolve(intervention.id)}
+                disabled={resolvingId === intervention.id}
+              >
+                {resolvingId === intervention.id ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Mark resolved
+              </Button>
+            </div>
+          ))
+        )}
+      </CardContent>
+    </Card>
+  )
+}

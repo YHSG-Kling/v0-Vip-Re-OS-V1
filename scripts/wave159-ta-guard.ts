@@ -121,8 +121,11 @@ async function main() {
         pendingGCI: 19470, pendingNote: null, ytdGCI: null, ytdNote: "1 closed deal has no commission recorded.",
         pendingDeals: [{ id: "00000000-0000-4000-8000-000000000157", address: "157 Tidewater Drive", closeDate: "2027-01-07", figure: { amount: 19470, basis: "estimated" } }] })))
       check("A1 POSITIVE the card renders the deal in escrow (the fixture is live)", v.includes("157 Tidewater Drive") && !/^THREW/.test(v), v.slice(0, 300))
-      check("A1 NEGATIVE (red at base) — \"Deals in escrow\" and the soonest-closing line both say Jan 7 for a Jan 7 closing; never Jan 6",
-        occurrences(v, "Jan 7") === 2 && !/Jan 6/.test(v), v.slice(0, 600))
+      // PIN MOVED (wave 159 round QZ pass 9, lane XA — the review: the "Soonest expected closing" box repeated the escrow row): the
+      // soonest closing is now its own escrow row ("Jan 7 · in N days"), so the date is printed once. Same rule: a Jan 7 closing
+      // reads Jan 7 wherever it is printed, never Jan 6.
+      check("A1 NEGATIVE (red at base) — \"Deals in escrow\" (which now carries the soonest closing's day count) says Jan 7 for a Jan 7 closing; never Jan 6",
+        occurrences(v, "Jan 7") >= 1 && /Jan 7 · (in \d+ days?|closes today|\d+ days? past that date)/.test(v) && !/Jan 6/.test(v), v.slice(0, 600))
     } else check("A1 the financial card loads", false, FIN.__err)
   }
 
@@ -134,8 +137,11 @@ async function main() {
       const line = (o: any) => TV.composeTimeToValueLine(zero, o) as string
       const three = line({ draftsWaiting: 0, approvalsWaiting: 3 }), one = line({ draftsWaiting: 0, approvalsWaiting: 1 })
       const none = line({ draftsWaiting: 0, approvalsWaiting: 0 }), refused = line({ draftsWaiting: 0, approvalsWaiting: null }), old = line({ draftsWaiting: 0 })
-      check("A2 NEGATIVE (red at base) — with 3 items in the approval queue and no message drafts, the card names the 3 and never says \"nothing is drafted for you yet\"",
-        /3 items are waiting for your approval/.test(three) && !/nothing is (drafted|waiting)/.test(three) && /1 item is waiting for your approval/.test(one), [three, one])
+      // PIN MOVED (wave 159 round QZ pass 9, lane XA — the review: this card repeated Today's focus' "3 items waiting for your
+      // approval"): the count is printed once, above it, and this line points there. Same rule — with items in the queue the card
+      // speaks of THEM, never "nothing is drafted for you yet".
+      check("A2 NEGATIVE (red at base) — with 3 items in the approval queue and no message drafts, the card points at them (\"waiting for your approval above\") and never says \"nothing is drafted for you yet\"",
+        /waiting for your approval above/.test(three) && !/nothing is (drafted|waiting)/.test(three) && /waiting for your approval above/.test(one), [three, one])
       check("A2 NEGATIVE (red at base) — \"nothing\" only when BOTH reads came back empty; a refused queue claims neither a count nor \"nothing\"",
         /nothing is waiting for your approval/.test(none) && !/nothing is/.test(refused) && !/\d+ items? (is|are) waiting/.test(refused), [none, refused])
       check("A2 POSITIVE CONTROL lane SA's readings hold: drafts only (no queue read) still says \"nothing is drafted for you yet\", and every zero-hours line keeps \"hasn't saved you measurable time\"",
@@ -325,7 +331,10 @@ async function main() {
     // the report (the sticky card was taller than a laptop viewport and hid its own bottom; every capture drew the blank). Same
     // control, its subject moved: the column beside the playbooks is still the report's, now with the card that fills it.
     check("C2 POSITIVE CONTROL the report column beside the playbooks carries the Interventions card under the report (lane UB; it replaced lane FQ6's lg:sticky lg:top-6)",
-      /data-coaching-report-column=""/.test(CC) && CC.indexOf("data-coaching-interventions") > CC.indexOf("Generate New Report") && CC.indexOf("data-coaching-interventions") < CC.indexOf("Stage Playbooks") && !/lg:sticky/.test(CC))
+      // PIN MOVED (wave 159 round QZ pass 9, lane XA): the card is one component (InterventionsCard, end of the file) that the report
+      // column draws ABOVE the report when a high or critical finding is open and UNDER it otherwise. Same control: the column
+      // beside the playbooks carries the Interventions card, and nothing sticks.
+      /data-coaching-report-column=""/.test(CC) && (() => { const col = CC.slice(CC.indexOf('data-coaching-report-column=""'), CC.indexOf("Stage Playbooks")); return (col.match(/<InterventionsCard /g) ?? []).length === 2 && col.indexOf("<InterventionsCard ") < col.indexOf("Weekly Report") && col.lastIndexOf("<InterventionsCard ") > col.indexOf("Generate New Report") })() && /data-coaching-interventions=""/.test(CC) && !/lg:sticky/.test(CC))
 
     const AC = await load("lib/kernel/agent-coaching.ts")
     if (fn(AC, "composeCoachingBrief")) {
@@ -334,8 +343,11 @@ async function main() {
       const b = AC.composeCoachingBrief(stats(40)) as any
       const said = `${b.focusThisWeek} ¶ ${b.whyThisFocus}`
       check("C3 POSITIVE the brief ranks the competency gap first and assigned training second (the review's screen)", b.ranked?.[0]?.key === "competency_gap" && b.ranked?.[1]?.key === "education", b.ranked?.map((r: any) => r.key))
-      check("C3 NEGATIVE (red at base) — the focus says it plainly: \"Do this first: your buyer consultation score is 40/100, and we flag anything at 60/100 or below.\" — no \"the week's one rep\"",
-        /^Do this first: your buyer consultation score is 40\/100, and we flag anything at 60\/100 or below\. Take the Academy module assigned for it this week\.$/.test(b.focusThisWeek) && !/one rep/.test(said), b.focusThisWeek)
+      // PIN MOVED (wave 159 round QZ pass 9, lane XA — the review: "Fix first / Do this first:" competed with a deal at risk): the
+      // card titles the focus "Coaching focus this week", so the sentence drops "Do this first:". Same rule: plain words — the score,
+      // the line it is flagged at, the one thing to do — no "the week's one rep".
+      check("C3 NEGATIVE (red at base) — the focus says it plainly: \"Your buyer consultation score is 40/100, and we flag anything at 60/100 or below.\" — no \"the week's one rep\"",
+        /^Your buyer consultation score is 40\/100, and we flag anything at 60\/100 or below\. Take the Academy module assigned for it this week\.$/.test(b.focusThisWeek) && !/one rep/.test(said), b.focusThisWeek)
       // PIN MOVED (wave 159 round QZ pass 8, lane VF — the review: the why still exposed the ranking: "<Top> first: … (33%; we flag
       // anything at or below 50%) is further off, but …, so it comes second."). Same rule — plain words and TRUE, the same reason
       // from the same values — now "Chosen over <runner-up> (<its number>) because …", the flag line left to "How this is scored".

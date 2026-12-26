@@ -280,8 +280,13 @@ async function main() {
   section("C · the report column carries the Interventions; nothing sticks")
   {
     const iGen = vOff.indexOf("Generate New Report"), iInt = vOff.indexOf("Interventions (1)"), iPlay = vOff.indexOf("Stage Playbooks"), iCall = vOff.indexOf("Call Behavior")
-    check("C1 NEGATIVE (red at base) — the Interventions card sits under the Weekly Report, in its column: after \"Generate New Report\", before \"Stage Playbooks\"",
-      iGen > 0 && iInt > iGen && iPlay > iInt && iCall > iPlay, { iGen, iInt, iPlay, iCall })
+    // PIN MOVED (wave 159 round QZ pass 9, lane XA — the review: a HIGH deal finding sat below the fold under a training fix): this
+    // fixture's one intervention is "high", so the card now LEADS the report column, above "Weekly Report". Same rule — the
+    // Interventions card is in the report column, before "Stage Playbooks" and the right column's "Call Behavior";
+    // test:wave159-xa C1 holds that a medium finding still sits after "Generate New Report".
+    const iRep = vOff.indexOf("Weekly Report")
+    check("C1 NEGATIVE (red at base) — the Interventions card sits in the Weekly Report's column (leading it, for this high finding), before \"Stage Playbooks\"",
+      iGen > 0 && iInt > 0 && iInt < iRep && iPlay > iGen && iPlay > iInt && iCall > iPlay, { iGen, iInt, iRep, iPlay, iCall })
     const cls = classTokens(htmlOff)
     check("C2 POSITIVE CONTROL the class reader sees sticky tokens in a specimen", classTokens('<div class="lg:sticky lg:top-6"></div>').includes("lg:sticky"))
     check("C2 NEGATIVE (red at base) — nothing in the grid sticks at any width (the report card is taller than a laptop viewport, so a stuck card hid its own bottom)",

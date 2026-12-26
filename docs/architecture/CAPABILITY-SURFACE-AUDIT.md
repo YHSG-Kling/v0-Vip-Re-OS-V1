@@ -6,7 +6,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 
 **Verdicts.** BUILT — the screen reaches a data path. PARTIAL — it reaches one and says honestly that a part is not available / not configured. UNWIRED — interactive controls, no data path. STATIC — informational, no controls, no data (not a defect). REDIRECT — an alias that lands elsewhere. MISSING — no page serves the href. Dead CONTROLS inside a BUILT screen are `test:ui-wiring-census`'s (hard zero on every journey); page role gates are `test:page-role-gate-roster`'s; colour contrast is `test:ui-palette-contrast`'s.
 
-**Totals:** 912 role-surfaces — BUILT 808 · PARTIAL 87 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
+**Totals:** 914 role-surfaces — BUILT 810 · PARTIAL 87 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
 
 ## Role × domain (B = BUILT, P = PARTIAL, U = UNWIRED, S = STATIC, R = REDIRECT, M = MISSING; **GAP** = ruling 18 expects this level here and no surface exists; · = not expected, none)
 
@@ -24,7 +24,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 | **vendor marketplace** | B1 | · | B2 | · | B1 | · | B2 | B1 | B1 | B4 |
 | **education** | B1 | · | B7 | B5 | B6 | B1 | B1 | B1 | B2 | · |
 | **agent referral · recruiting · agreements · gamification** | B2 | · | B7 | B7 | B10 | · | · | · | B1 | · |
-| CRM · contacts · lifetime | B1 | · | B7 P1 | B7 P1 | B10 P1 | B1 P1 | B3 P1 | B3 | · | · |
+| CRM · contacts · lifetime | B1 | · | B7 P1 | B8 P1 | B11 P1 | B1 P1 | B3 P1 | B3 | · | · |
 | marketing · media · communications · AI | B2 | · | B41 P5 S1 | B28 P6 S1 | B36 P6 S2 | B12 P1 | B12 P4 | B14 P4 | · | · |
 | compliance · approvals | B5 | · | B12 P2 S1 | B8 S1 | B3 | · | B5 | B12 P1 S1 | · | · |
 | financials · billing | B9 P1 | · | B11 P1 | B7 | B6 | · | · | · | B1 | B4 |
@@ -742,7 +742,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | website · landing pages · lead magnets | ↳ from Settings `/settings/branding` | `app/settings/branding/page.tsx` | app/actions/custom-domains.ts (getCustomDomainsPanel, addCustomDomainAction, checkCustomDomainStatusAction, …) · app/actions/settings/public-site-links.ts (getMyPublicSiteLinks, createPresenceWebsiteAction, requestPresenceNumberAction, …) | BUILT |
 | website · landing pages · lead magnets | ↳ from Video Pages `/v/x` | `app/v/[slug]/page.tsx` | app/actions/listing-video.ts (trackVideoView) · lib/kernel/agent-identity.ts | BUILT |
 
-### teams · team leads (130)
+### teams · team leads (131)
 
 | domain | surface | page | action behind it | verdict |
 |---|---|---|---|---|
@@ -774,6 +774,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | CRM · contacts · lifetime | ↳ from CRM `/dashboard/buyers/fatigue` | `app/dashboard/buyers/fatigue/page.tsx` | app/actions/buyer-fatigue.ts (getBrokerageFatigueData, recalculateBrokerageFatigue, getContactFatigueWeights, …) | BUILT |
 | CRM · contacts · lifetime | Calendar `/dashboard/calendar` | `app/dashboard/calendar/page.tsx` | app/actions/ai-calendar-management.ts (scheduleSmartFollowUps, getAppointments, optimizeDailySchedule, …) · app/actions/tasks.ts (getTasks) | BUILT |
 | CRM · contacts · lifetime | ↳ from AI Briefing `/dashboard/showings/prep/x` | `app/dashboard/showings/prep/[showingId]/page.tsx` | app/dashboard/showings/prep/actions.ts (loadShowingBriefing, regenerateShowingBriefing) | BUILT |
+| CRM · contacts · lifetime | ↳ from Training & Coaching `/dashboard/tasks/x` | `app/dashboard/tasks/[taskId]/page.tsx` | app/actions/tasks.ts (getTaskById, updateTask, deleteTask, …) | BUILT |
 | CRM · contacts · lifetime | Sphere of Influence `/lifetime-customers` | `app/lifetime-customers/page.tsx` | app/actions/lifetime-customers.ts (getLifetimeCustomers, logTouchpoint, sendMarketUpdate, …) · app/actions/reputation-kernel.ts (loadReferralPipelineAction, loadReputationWorkspaceAction, sendThankYouNoteAction, …) | BUILT |
 | dedup · enrichment · behavioural intent | Resonance — Life Events `/dashboard/sphere` | `app/dashboard/sphere/page.tsx` | app/dashboard/sphere/actions.ts (loadSphereResonance, approveSphereTouch, updateSphereMessage, …) | BUILT |
 | dedup · enrichment · behavioural intent | Wealth Opportunities `/dashboard/wealth` | `app/dashboard/wealth/page.tsx` | app/dashboard/wealth/actions.ts (loadWealthOpportunities, markWealthActed, dismissWealthOpportunity, …) | BUILT |
@@ -877,7 +878,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | website · landing pages · lead magnets | ↳ from Ad Campaigns `/pricing` | `app/pricing/page.tsx` | lib/platform/public-tiers.ts · lib/platform/product-brand.ts | BUILT |
 | website · landing pages · lead magnets | ↳ from Video Pages `/v/x` | `app/v/[slug]/page.tsx` | app/actions/listing-video.ts (trackVideoView) · lib/kernel/agent-identity.ts | BUILT |
 
-### agents (183)
+### agents (184)
 
 | domain | surface | page | action behind it | verdict |
 |---|---|---|---|---|
@@ -910,6 +911,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | CRM · contacts · lifetime | Calendar `/dashboard/calendar` | `app/dashboard/calendar/page.tsx` | app/actions/ai-calendar-management.ts (scheduleSmartFollowUps, getAppointments, optimizeDailySchedule, …) · app/actions/tasks.ts (getTasks) | BUILT |
 | CRM · contacts · lifetime | Showing Prep `/dashboard/showings/prep` | `app/dashboard/showings/prep/page.tsx` | app/dashboard/showings/prep/actions.ts (loadUpcomingShowingsForAgent) | BUILT |
 | CRM · contacts · lifetime | ↳ from AI Briefing `/dashboard/showings/prep/x` | `app/dashboard/showings/prep/[showingId]/page.tsx` | app/dashboard/showings/prep/actions.ts (loadShowingBriefing, regenerateShowingBriefing) | BUILT |
+| CRM · contacts · lifetime | ↳ from Training & Coaching `/dashboard/tasks/x` | `app/dashboard/tasks/[taskId]/page.tsx` | app/actions/tasks.ts (getTaskById, updateTask, deleteTask, …) | BUILT |
 | CRM · contacts · lifetime | Sphere of Influence `/lifetime-customers` | `app/lifetime-customers/page.tsx` | app/actions/lifetime-customers.ts (getLifetimeCustomers, logTouchpoint, sendMarketUpdate, …) · app/actions/reputation-kernel.ts (loadReferralPipelineAction, loadReputationWorkspaceAction, sendThankYouNoteAction, …) | BUILT |
 | dedup · enrichment · behavioural intent | Behavioral Patterns `/dashboard/patterns` | `app/dashboard/patterns/page.tsx` | app/actions/pattern-actions.ts (getActivePatterns, getPatternAccuracyStats, updatePatternStatus, …) · app/actions/tasks.ts (createTask) | BUILT |
 | dedup · enrichment · behavioural intent | Resonance — Life Events `/dashboard/sphere` | `app/dashboard/sphere/page.tsx` | app/dashboard/sphere/actions.ts (loadSphereResonance, approveSphereTouch, updateSphereMessage, …) | BUILT |
