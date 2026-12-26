@@ -43,7 +43,7 @@ import { OFFER_EVENT }          from "@/lib/buyer-offer/offer-lifecycle"
 import { emitCompliancePassed } from "@/lib/buyer-offer/compliance-gate"
 // Imported from the defining modules, not the barrel (wave 144, lane 144Z — test:proxy-graph-budget: the barrel pulls every
 // sibling module into app/crm/page.tsx's graph; the same symbols, nothing else).
-import { createTransactionFromOffer } from "@/lib/transactions/offer-bridge"
+import { createTransactionFromOffer, type ListingUnderContractMove } from "@/lib/transactions/offer-bridge"
 import { auditOfferDocuments }       from "@/lib/compliance/required-documents"
 // THE SAME PURE READING THE TRANSACTION-CREATION GATE MAKES, made HERE too.
 // Imported, never re-spelled: this checkpoint and the gate that later refuses on
@@ -93,6 +93,9 @@ export interface SubmitToComplianceResult {
   unexecuted_required?: string[]
   /** When refused: which packet fields/signatures/initials are missing. */
   packet_blockers?:  Array<{ flagType: string; severity: string; title: string }>; /** wave 156 (156B): the substantive review's verdict when it stopped the submit. */ review?: { verdict: string; evidence_hash: string; reasons: Array<{ code: string; message: string; document_id: string | null; field: string | null }> }
+  /** When a deal was made: whether its listing now reads under contract, and if not, why (wave 159 QZ, lane YD — OI-P10-1;
+   *  lib/transactions/offer-bridge.ts moveListingUnderContract). `no_listing` is an outside property, not an error. */
+  listing_move?: ListingUnderContractMove
 }
 
 export async function submitOfferToCompliance(
@@ -941,6 +944,9 @@ export async function submitOfferToCompliance(
       brokerageId:         offer.brokerage_id as string,
       contractDate:        finalContractDate,
       compliancePassedAt:  now,
+      // The listing's under-contract event names who made the deal (the submitting user; for the internal path, the offer's
+      // own agent — lib/transactions/auto-execute-offer.ts). The bridge moves the listing (OI-P10-1).
+      actorUserId:         userId,
       contractTerms: {
         // earnestMoneyDue is a DATE term (milestone target), not the deposit amount —
         // passing String(offer.earnest_money) here fed "$5000" into the earnest-money
@@ -987,7 +993,8 @@ export async function submitOfferToCompliance(
       console.error(`[submit-to-compliance] offer ${offerId}: transaction ${result.transactionId} was created but the compliance flag ledger was not cleared:`, cleared.error)
     }
 
-    return { success: true, transaction_id: result.transactionId }
+    // THE LISTING'S MOVE IS REPORTED, NOT ASSUMED (wave 159 QZ, lane YD): the bridge read and counted it; the caller sees it.
+    return { success: true, transaction_id: result.transactionId, listing_move: "listingMove" in result ? result.listingMove : undefined }
   } catch (err: any) {
     return { success: false, error: err?.message ?? "Transaction creation threw" }
   }

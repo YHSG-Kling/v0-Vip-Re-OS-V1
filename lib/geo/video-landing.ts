@@ -169,6 +169,9 @@ export interface ListingJsonLdInput {
   price:       number | null
   bedrooms:    number | null
   bathrooms:   number | null
+  /** FALSE for a home under contract (wave 159 QZ, lane YD — OI-P10-1): the Offer keeps its price and drops the "InStock"
+   *  claim, so search engines are not told an under-contract home is available. Absent = the claim stands, as before. */
+  available?:  boolean
 }
 
 /** schema.org for a listing video — RealEstateListing wrapping a Residence
@@ -203,7 +206,7 @@ export function buildRealEstateListingJsonLd(l: ListingJsonLdInput): Record<stri
       "@type":         "Offer",
       price:           l.price,
       priceCurrency:   "USD",
-      availability:    "https://schema.org/InStock",
+      ...(l.available === false ? {} : { availability: "https://schema.org/InStock" }),
     }
   }
   return out

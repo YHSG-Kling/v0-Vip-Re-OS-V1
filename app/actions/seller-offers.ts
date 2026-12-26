@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
-import { transitionLifecycle } from "@/lib/kernel/lifecycle"
+// TOMBSTONE (wave 159 QZ, lane YD): the transitionLifecycle import — the listing moves through offer-bridge.ts moveListingUnderContract.
 import { emitTransactionEvent } from "@/lib/kernel/transactions"
 import { KernelEvent } from "@/lib/kernel/events"
 import { analyzeAndCompareOffers, calcNetToSeller } from "@/lib/offers/offer-analyzer"
@@ -272,22 +272,22 @@ export async function acceptOffer(params: {
         .eq("listing_id", listingId)
         .eq("brokerage_id", brokerageId)
         .neq("id", offerId)
-      await transitionLifecycle({
-        brokerageId,
-        entityType:  "listing_stage_machine",
-        entityId:    listingId,
-        fromState:   "",
-        toState:     "UNDER_CONTRACT",
-        actorUserId: agentUserId,
-        eventType:   "UNDER_CONTRACT",
-        metadata:    { winning_offer_id: offerId, transaction_id: turn.transactionId, via: "offer_compliance_gate" },
+      // TOMBSTONE (wave 159 QZ, lane YD — OI-P10-1): a bare, unread transitionLifecycle(listing_stage_machine → UNDER_CONTRACT)
+      // stood here. Survivor: lib/transactions/offer-bridge.ts moveListingUnderContract — the gate's own bridge call already moved
+      // the listing; this CONFIRMS it through the same mover (idempotent: `already`, no second event) and reads the outcome.
+      const { moveListingUnderContract } = await import("@/lib/transactions/offer-bridge")
+      const listingMove = await moveListingUnderContract(supabase, {
+        brokerageId, listingId, offerId, transactionId: String(turn.transactionId), actorUserId: agentUserId, via: "accept_offer",
       })
+      const listingRefused = "error" in listingMove ? [`the listing was not moved under contract: ${listingMove.error}`] : []
+      // A listing that did not move is said in the one answer below, beside the winning-offer flags — never assumed moved.
+
       revalidatePath(`/dashboard/listings/${listingId}/offers`)
       revalidatePath(`/dashboard/transactions`)
       const flagRefused = [winErr, sibErr].filter(Boolean).map((e) => e!.message)
-      return flagRefused.length === 0
+      return flagRefused.length === 0 && listingRefused.length === 0
         ? { success: true, transactionId: turn.transactionId }
-        : { success: false, transactionId: turn.transactionId, error: `The transaction was created, but the winning-offer flags were refused (${flagRefused.join(" | ")}) — correct them on the offers list.` }
+        : { success: false, transactionId: turn.transactionId, error: `The transaction was created, but ${[flagRefused.length > 0 ? `the winning-offer flags were refused (${flagRefused.join(" | ")}) — correct them on the offers list` : "", ...listingRefused].filter(Boolean).join("; ")}.` }
     }
     if (turn.outcome === "blocked") {
       return { success: false, error: `Executed contract on file. Compliance gate blocked the transaction: ${turn.reason ?? "missing required documents"}`, needs_compliance: true }
@@ -403,17 +403,17 @@ export async function acceptOffer(params: {
     // Revert: clear winning status so offer is not stranded
     return { success: false, error: `[acceptOffer] Could not load offer data — ${await rollbackAcceptance()}` }
   }
-
+  let bridged: { transactionId: string } | null = null // the deal the bridge made (wave 159 QZ, lane YD): its id is returned and named on the listing's move
   try {
     const { createTransactionFromOffer } = await import("@/lib/transactions/offer-bridge")
-    await createTransactionFromOffer({
+    bridged = await createTransactionFromOffer({
       offerId,
       brokerageId,
       // deal_type is auto-resolved inside the bridge from ground truth (our listing + buyer-agent vs
       // listing-agent) so a seller-side accept becomes 'seller' OR 'dual' (in-house buyer on our own
       // listing) — never the old blanket 'buyer'. No need to declare it here.
       contractDate: new Date().toISOString().split("T")[0],
-      // Use the already-verified compliance timestamp from the gate above
+      actorUserId: agentUserId, // the listing's under-contract event names the accepting agent (session users.id). Next: use the already-verified compliance timestamp from the gate above
       compliancePassedAt: complianceCheck.complianceTimestamp ?? new Date().toISOString(),
       contractTerms: {
         closingDate: acceptedOffer.closing_date ?? undefined,
@@ -443,22 +443,22 @@ export async function acceptOffer(params: {
     }
   }
 
-  // transitionLifecycle — listing_stage_machine → UNDER_CONTRACT, only once the
-  // hard-required transaction exists (wave 93: moved below createTransactionFromOffer).
-  await transitionLifecycle({
-    brokerageId,
-    entityType:  "listing_stage_machine",
-    entityId:    listingId,
-    fromState:   "",
-    toState:     "UNDER_CONTRACT",
-    actorUserId: agentUserId,
-    eventType:   "UNDER_CONTRACT",
-    metadata:    { winning_offer_id: offerId },
-  })
+  // TOMBSTONE (wave 159 QZ, lane YD — OI-P10-1): a bare, unread transitionLifecycle(listing_stage_machine → UNDER_CONTRACT)
+  // stood here. Survivor: lib/transactions/offer-bridge.ts moveListingUnderContract, which createTransactionFromOffer above now
+  // calls once the deal exists (wave 93's order holds: never before the transaction). This CONFIRMS it through the same mover
+  // (idempotent: `already`, no second event) and reads the outcome — a listing that did not move is said, never assumed.
+  const { moveListingUnderContract } = await import("@/lib/transactions/offer-bridge")
+  const transactionId = bridged?.transactionId
+  const listingMove = await moveListingUnderContract(supabase, { brokerageId, listingId, offerId, transactionId: transactionId ?? "", actorUserId: agentUserId, via: "accept_offer" })
+  if ("error" in listingMove) {
+    revalidatePath(`/dashboard/listings/${listingId}/offers`)
+    return { success: false, transactionId, error: `The transaction was created, but the listing was not moved under contract: ${listingMove.error}` }
+  }
+  // The transaction id now comes back to the offers screen on this path too, as the gate path's always did.
 
   revalidatePath(`/dashboard/listings/${listingId}/offers`)
   revalidatePath(`/dashboard/transactions`)
-  return { success: true }
+  return { success: true, transactionId }
 }
 
 // ── SEND COUNTER OFFER ────────────────────────────────────────────────────────

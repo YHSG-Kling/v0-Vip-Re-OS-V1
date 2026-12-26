@@ -380,7 +380,7 @@ export function listingMarketLine(listing: (MlsLiveDateColumns & { listing_date?
 const TRANSACTION_CATEGORIES: ReadonlySet<string> = new Set(VENDOR_CATEGORY_GROUPS.find((g) => g.label === "Transaction")?.categories ?? [])
 
 /** Listing statuses before the home is on the market (or with no listing yet). */
-const PRE_MARKET_STATUSES: ReadonlySet<string> = new Set(["pre_listing", "draft", "coming_soon", "preparing", "prep"])
+const PRE_MARKET_STATUSES: ReadonlySet<string> = new Set(["pre_listing", "draft", "listing_signed", "coming_soon", "preparing", "prep"]) // wave 159 QZ, lane YD: "listing_signed" is what the lifecycle writes when the listing agreement is signed (lib/listings/listing-status-sync.ts STATUS_AT_LISTING_AGREEMENT_SIGNED), before coming_soon — pre-market, so the prep team, not "while your home is on the market"
 
 /**
  * PURE. The seller vendor card's title, description and vendors for the listing's stage. Before the home is on the market

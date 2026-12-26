@@ -142,7 +142,7 @@ export function sellerListingStage(listingStatus: string | null | undefined, dea
 
 export const LISTING_STATUS_CONFIG: Record<string, { label: string; color: string }> = {
   active: { label: "Active", color: "bg-green-100 text-green-800" },
-  pending: { label: "Pending", color: "bg-amber-100 text-amber-800" },
+  pending: { label: "Under Contract", color: "bg-amber-100 text-amber-800" }, // wave 159 QZ, lane YD (OI-P10-1): "Pending" says the contingencies are cleared — no deal records that (offer-bridge.ts moveListingUnderContract writes pending at contract)
   under_contract: { label: "Under Contract", color: "bg-blue-100 text-blue-800" },
   coming_soon: { label: "Coming Soon", color: "bg-purple-100 text-purple-800" },
   sold: { label: "Sold", color: "bg-slate-100 text-slate-600" },
