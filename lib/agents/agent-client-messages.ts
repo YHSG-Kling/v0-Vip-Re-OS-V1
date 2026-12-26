@@ -12,6 +12,22 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { inferOutreachReason } from "@/lib/kernel/outreach-reasons"
 import { evalManagerMessage } from "@/lib/agents/manager-outbound-eval"
 
+/**
+ * AUDIENCE "agent" MEANS THE AGENT DECIDES — AND, UNLESS THE PRODUCER SAYS OTHERWISE, THAT THE WORDS ARE THE AGENT'S (wave 159
+ * round QZ, lane YJ). A proposal keeps `recipient_contact_id` as the client it is ABOUT (routing, reach and dedupe read it), so
+ * the column alone never said who the words were for: approving an agent note posted it to that client's portal. A note for the
+ * agent is now delivered to the responsible agent, never to the client. A draft whose body is written TO the client declares
+ * `bodyIsForClient`, recorded as this sentence on the rationale the approver reads; no marker means the agent (fail closed,
+ * including rows filed before this lane and model-written proposals).
+ */
+export const CLIENT_READY_NOTE = "Written for the client: approving sends it to them."
+export function isNoteForAgent(m: { audience?: string | null; rationale?: string | null }): boolean {
+  // Before lane YJ the portal's "agreement needed" note (lib/portal/client-action-dispatch.ts) was filed audience "buyer" though
+  // written to the agent: a row still waiting is recognised by its rationale, so approving it cannot post it to the client.
+  if ((m.rationale ?? "").includes("showing blocked, BBA not on file")) return true
+  return m.audience === "agent" && !(m.rationale ?? "").includes(CLIENT_READY_NOTE)
+}
+
 export interface ProposeClientMessageInput {
   brokerageId:           string
   managedAgentSessionId?: string | null
@@ -23,6 +39,8 @@ export interface ProposeClientMessageInput {
    *  approved pre-consent channels only — email + direct mail. */
   recipientLeadId?:      string | null
   audience:              "seller" | "buyer" | "lead" | "agent"
+  /** audience "agent" only: the body is written TO the client, so approving sends it to them (see CLIENT_READY_NOTE). */
+  bodyIsForClient?:      boolean
   subject?:              string | null
   body:                  string
   rationale?:            string | null
@@ -49,7 +67,7 @@ export async function proposeClientMessage(
   // dispatch in approveClientMessage — so it never blocks. Its findings are put
   // where the approver READS: appended to the rationale, so the human sees the
   // flags beside the draft they are asked to approve.
-  let rationale = input.rationale ?? null
+  let rationale = input.rationale?.split(CLIENT_READY_NOTE).join("").trim() || null
   try {
     const ev = evalManagerMessage({
       managerKind: input.agentKind, subject: input.subject ?? null, body: input.body,
@@ -62,6 +80,8 @@ export async function proposeClientMessage(
   } catch (e) {
     console.error("[proposeClientMessage] outbound eval annotation failed (proposal continues):", (e as Error).message)
   }
+
+  if (input.audience === "agent" && input.bodyIsForClient) rationale = `${rationale ? `${rationale} ` : ""}${CLIENT_READY_NOTE}`
 
   const { data, error } = await supabase.from("agent_client_messages").insert({
     brokerage_id: input.brokerageId,
@@ -218,10 +238,10 @@ export async function approveClientMessage(
     .update(patch).eq("id", messageId).in("status", ["proposed", "approved"])
   if (pin) claim = claim.eq("brokerage_id", pin.brokerageId)
   const { data: claimed, error: claimErr } = await claim
-    .select("brokerage_id, entity_type, entity_id, recipient_contact_id, recipient_lead_id, audience, subject, body, channel").single()
+    .select("brokerage_id, entity_type, entity_id, recipient_contact_id, recipient_lead_id, audience, subject, body, channel, rationale").single()
   if (claimErr) return { status: "failed", result: { error: `Could not claim the message for sending: ${claimErr.message}` } }
   if (!claimed) return { status: "skipped", result: { reason: "not in proposed/approved state" } }
-  const m = claimed as { brokerage_id: string; entity_type: string; entity_id: string | null; recipient_contact_id: string | null; recipient_lead_id: string | null; audience: string; subject: string | null; body: string; channel: string }
+  const m = claimed as { brokerage_id: string; entity_type: string; entity_id: string | null; recipient_contact_id: string | null; recipient_lead_id: string | null; audience: string; subject: string | null; body: string; channel: string; rationale?: string | null }
 
   // WAVE 107B — PROCUREMENT APPROVAL. A proposal on a vendor_booking in status 'requested' IS the
   // procurement approval (lib/kernel/procurement.ts requestProcurement put it here): approving it BOOKS
@@ -249,9 +269,53 @@ export async function approveClientMessage(
     }
   }
 
+  const channel = m.channel ?? "portal"
+  // ACTION LEDGER FOR THE PORTAL HOP (lane 140O, LAW 5). Email / SMS / direct mail already run
+  // inside withActionLedger through the dispatcher (`ledger` above); the portal card and the
+  // approved-draft notification were the two consequential writes with NO evidence row. Same
+  // cycle (the proposal is the unit of once), the portal egress vocabulary
+  // (lib/portal/portal-message-egress.ts: action comms.portal.send, provider "portal", risk
+  // COMMUNICATION); a replayed claim IS the earlier delivery — never a second card. Each write
+  // `.select()`s its row and COUNTS it (§3): a write that returned no row is a failure, not a send.
+  const portalHop = async (subject: { type: string; id: string }, write: () => Promise<{ id: string | null; error: string | null }>) => {
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    return withActionLedger<{ id: string | null; error: string | null }>({
+      brokerageId: m.brokerage_id, action: "comms.portal.send", channel,
+      actor: approverUserId ? { type: "user", userId: approverUserId } : { type: "system" },
+      subject, reasonCode: ledger.reasonCode ?? null, reasonDetail: ledger.reasonDetail ?? null, cycle: ledger.cycle,
+      riskClass: "COMMUNICATION", systemSource: "agent_client_message",
+      detail: { agent_client_message_id: messageId, entity_type: m.entity_type, audience: m.audience },
+    }, write, {
+      settle: (r) => r.error || !r.id
+        ? { status: "failed", outcome: "insert_refused", provider: "portal", error: r.error ?? "no row" }
+        : { status: "executed", outcome: "delivered_to_portal", provider: "portal", providerRef: r.id, costUsd: 0 },
+      replay: (claim) => claim.kind === "replay"
+        ? { id: claim.entry.provider_ref ?? null, error: null }
+        : { id: null, error: claim.kind === "refused" ? claim.error : `portal delivery ${claim.kind === "unknown" ? "outcome unknown" : "already in flight"} — not re-sent` },
+    }, { client: supabase })
+  }
+
   try {
-    const channel = m.channel ?? "portal"
-    if (m.recipient_lead_id && !m.recipient_contact_id) {
+    if (isNoteForAgent(m)) {
+      // A NOTE FOR THE AGENT (recruiting outreach, a partner thank-you, a coaching or risk brief, a client's portal request):
+      // approving delivers it to the responsible agent's notifications, on any channel, whoever the row is about. The person
+      // sends it themselves; the client gets nothing from this path (lane YJ).
+      const { resolveResponsibleAgentUserId } = await import("@/lib/intelligence/mobile-approval-queue")
+      const agentUserId = (await resolveResponsibleAgentUserId(supabase, {
+        recipient_contact_id: m.recipient_contact_id, entity_type: m.entity_type, entity_id: m.entity_id,
+      })) ?? (m.recipient_contact_id ? approverUserId : null)
+      if (!agentUserId) return await fail(supabase, messageId, "no responsible agent to deliver the approved draft to")
+      const hop = await portalHop({ type: "user", id: agentUserId }, async () => {
+        const { data, error } = await supabase.from("notifications").insert({
+          user_id: agentUserId, brokerage_id: m.brokerage_id, type: "approved_draft",
+          title: m.subject ?? "Approved draft ready to send",
+          body: m.body.slice(0, 2000),
+          entity_type: "agent_client_message", entity_id: messageId, priority: "medium", is_read: false,
+        }).select("id").maybeSingle()
+        return { id: (data as { id?: string } | null)?.id ?? null, error: error?.message ?? null }
+      })
+      if (hop.error || !hop.id) return await fail(supabase, messageId, `draft delivery failed: ${hop.error ?? "no row written"}`)
+    } else if (m.recipient_lead_id && !m.recipient_contact_id) {
       // LEAD recipient (pre-conversion, no contact row) — email + direct mail ONLY. Leads carry
       // no phone-consent columns and have no portal surface, so other channels are rejected.
       const { data: ld, error: ldErr } = await supabase.from("leads")
@@ -369,56 +433,7 @@ export async function approveClientMessage(
       // transparency_updates is the canonical "what happened on my deal" card the portal
       // reads; writing it directly makes the final hop provable.)
       //
-      // ACTION LEDGER FOR THE PORTAL HOP (lane 140O, LAW 5). Email / SMS / direct mail already run
-      // inside withActionLedger through the dispatcher (`ledger` above); the portal card and the
-      // approved-draft notification were the two consequential writes with NO evidence row. Same
-      // cycle (the proposal is the unit of once), the portal egress vocabulary
-      // (lib/portal/portal-message-egress.ts: action comms.portal.send, provider "portal", risk
-      // COMMUNICATION); a replayed claim IS the earlier delivery — never a second card. Each write
-      // `.select()`s its row and COUNTS it (§3): a write that returned no row is a failure, not a send.
-      const portalHop = async (subject: { type: string; id: string }, write: () => Promise<{ id: string | null; error: string | null }>) => {
-        const { withActionLedger } = await import("@/lib/kernel/action-ledger")
-        return withActionLedger<{ id: string | null; error: string | null }>({
-          brokerageId: m.brokerage_id, action: "comms.portal.send", channel,
-          actor: approverUserId ? { type: "user", userId: approverUserId } : { type: "system" },
-          subject, reasonCode: ledger.reasonCode ?? null, reasonDetail: ledger.reasonDetail ?? null, cycle: ledger.cycle,
-          riskClass: "COMMUNICATION", systemSource: "agent_client_message",
-          detail: { agent_client_message_id: messageId, entity_type: m.entity_type, audience: m.audience },
-        }, write, {
-          settle: (r) => r.error || !r.id
-            ? { status: "failed", outcome: "insert_refused", provider: "portal", error: r.error ?? "no row" }
-            : { status: "executed", outcome: "delivered_to_portal", provider: "portal", providerRef: r.id, costUsd: 0 },
-          replay: (claim) => claim.kind === "replay"
-            ? { id: claim.entry.provider_ref ?? null, error: null }
-            : { id: null, error: claim.kind === "refused" ? claim.error : `portal delivery ${claim.kind === "unknown" ? "outcome unknown" : "already in flight"} — not re-sent` },
-        }, { client: supabase })
-      }
-      if (!m.recipient_contact_id) {
-        // INTERNAL drafts (audience 'agent' — e.g. recruiting outreach, partner thank-yous
-        // with no contact): approving delivers the APPROVED DRAFT to the responsible
-        // agent's notifications — the human sends it personally (recruiting mail should
-        // come from the recruiter, not the machine). Client audiences still require a
-        // recipient contact.
-        if (m.audience === "agent") {
-          const { resolveResponsibleAgentUserId } = await import("@/lib/intelligence/mobile-approval-queue")
-          const agentUserId = await resolveResponsibleAgentUserId(supabase, {
-            recipient_contact_id: null, entity_type: m.entity_type, entity_id: m.entity_id,
-          })
-          if (!agentUserId) return await fail(supabase, messageId, "no responsible agent to deliver the approved draft to")
-          const hop = await portalHop({ type: "user", id: agentUserId }, async () => {
-            const { data, error } = await supabase.from("notifications").insert({
-              user_id: agentUserId, brokerage_id: m.brokerage_id, type: "approved_draft",
-              title: m.subject ?? "Approved draft ready to send",
-              body: m.body.slice(0, 2000),
-              entity_type: "agent_client_message", entity_id: messageId, priority: "medium", is_read: false,
-            }).select("id").maybeSingle()
-            return { id: (data as { id?: string } | null)?.id ?? null, error: error?.message ?? null }
-          })
-          if (hop.error || !hop.id) return await fail(supabase, messageId, `draft delivery failed: ${hop.error ?? "no row written"}`)
-        } else {
-          return await fail(supabase, messageId, "portal channel needs a recipient contact")
-        }
-      } else {
+      if (!m.recipient_contact_id) return await fail(supabase, messageId, "portal channel needs a recipient contact")
       // MEETING RECAP (round 41): a recap proposal (entity_type 'meeting_recap',
       // entity_id = the voice_calls meeting id) renders as the portal's DISTINCT
       // "Meeting recap" card — its own update_type; the deterministic subject
@@ -453,7 +468,6 @@ export async function approveClientMessage(
             subject: m.subject, body: m.body,
           })
         } catch { /* non-blocking — generic portal card already delivered */ }
-      }
       }
     }
   } catch (e) {

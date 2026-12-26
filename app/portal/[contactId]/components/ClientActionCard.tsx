@@ -57,6 +57,7 @@ interface ActionOutcome {
   outcome?: string
   spoken?: string
   delivered?: boolean
+  desk?: boolean
   error?: string
 }
 
@@ -306,7 +307,7 @@ export function ClientActionCard({ contactId, audience, folded = false, underCon
           ) : (
             <span>
               {result.spoken || "Request sent — your agent will follow up."}
-              {result.delivered && (
+              {result.delivered && !result.desk && (
                 <>
                   {" "}
                   <Link href={`/portal/${contactId}/messages`} className="underline font-medium">

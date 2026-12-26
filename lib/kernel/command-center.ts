@@ -14,6 +14,7 @@
  * convention so the simulator can drive it end-to-end against real rows; never
  * import from a client component. Zero mock data.
  */
+import { isNoteForAgent } from "@/lib/agents/agent-client-messages"
 import { createServiceClient } from "@/lib/supabase/service"
 import { describeOutreachReason } from "@/lib/kernel/outreach-reasons"
 import { lintSpamRisk } from "@/lib/kernel/email-deliverability"
@@ -735,7 +736,7 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
     }
     return {
       id: m.id, queue: "client_message", brokerageId: m.brokerage_id, actionType: "approve_client_message",
-      rationale: `${describeOutreachReason(m.outreach_reason) ? `Why now: ${describeOutreachReason(m.outreach_reason)} · ` : ""}${(m.agent_kind ?? "agent").replace(/_/g, " ")} drafted a ${m.audience} update via ${m.channel ?? "portal"} — review/edit before it reaches the client.`,
+      rationale: `${describeOutreachReason(m.outreach_reason) ? `Why now: ${describeOutreachReason(m.outreach_reason)} · ` : ""}${(m.agent_kind ?? "agent").replace(/_/g, " ")} ${isNoteForAgent({ audience: m.audience, rationale: m.rationale }) ? "wrote a note for the agent — approving delivers it to the agent; the client is not sent it." : `drafted a ${m.audience} update via ${m.channel ?? "portal"} — review/edit before it reaches the client.`}`,
       actionInput: { agent_kind: m.agent_kind, entity_type: m.entity_type, audience: m.audience, subject: m.subject, body: m.body, briefing: m.rationale, recipient_contact_id: m.recipient_contact_id, channel: m.channel ?? "portal" },
       status: "proposed", proposedAt: m.proposed_at ?? null, ageHours: sla.ageHours, slaLevel: sla.level, compliance,
     }
