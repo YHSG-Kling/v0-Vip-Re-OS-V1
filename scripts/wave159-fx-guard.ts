@@ -181,7 +181,9 @@ async function main() {
       const ADS = await load("lib/kernel/ads.ts")
       const loadWs = fn(ADS, "loadAdsWorkspace"), kpis = fn(ADS, "presentAdsKpis")
       if (loadWs && kpis) {
-        const run = async (key: string) => { const p = P[key]; seat(key); return quiet(() => loadWs({ ctx: { brokerageId: p.brokerageId, agentId: p.userId, userId: p.userId } })) }
+        // PIN MOVED (wave 159 round QZ, lane YE): loadAdsWorkspace takes the caller's clock (`now`, required — OI-P10-7 leaves a
+        // campaign whose newest reading is older than 48 hours out of the current totals). Here the caller is the preview clock.
+        const run = async (key: string) => { const p = P[key]; seat(key); return quiet(() => loadWs({ ctx: { brokerageId: p.brokerageId, agentId: p.userId, userId: p.userId }, now: new Date(NOW) })) }
         const r: any = await run("owner")
         const ws = r?.workspace
         const campaigns: any[] = ws?.campaigns ?? [], perf: any[] = ws?.performance ?? []

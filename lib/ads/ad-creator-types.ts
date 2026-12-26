@@ -274,12 +274,20 @@ export function adReadingWindowLabel(input: { capturedAt: string | null | undefi
  * date — and which campaigns have stopped syncing (the same rule and date as each card's notice, adCampaignAccountNotice
  * above), so the owner knows their 30 days end at that older reading. Null with no result rows (the kpis note "No ad results
  * yet" covers that). PURE.
+ * Lane YE (OI-P10-7): given the server's `staleness`, the totals are said over the CURRENT campaigns only — the headline figures
+ * leave out a campaign whose newest reading is older than 48 hours — and `leftOut` says how many campaigns they leave out.
  */
 export function adResultsScopeLine(input: {
   campaigns: ReadonlyArray<{ id: string; status: string; platform: string; targeting_config?: unknown }>
   rows: ReadonlyArray<{ ad_campaign_id: string | null; captured_at: string | null }>
   accountTruth: Readonly<Record<string, "confirmed" | "saved_unconfirmed" | "not_configured" | null | undefined>>
-}): { totals: string; stale: string | null } | null {
+  /**
+   * The server's currency verdict (lib/kernel/ads.ts loadAdsWorkspace readingCurrency — wave 159 round QZ, lane YE, OI-P10-7):
+   * the campaigns whose newest reading is stale. Given, the totals are said over the CURRENT campaigns only — the ones the
+   * headline figures add — and `leftOut` says how many they leave out. Absent, the line reads as it did (no currency judged).
+   */
+  staleness?: { staleAfterHours: number; staleCampaigns: ReadonlyArray<{ campaignId: string; capturedAt: string | null }> } | null
+}): { totals: string; leftOut: string | null; stale: string | null } | null {
   const ids = new Set(input.campaigns.map((c) => c.id))
   const lastBy = new Map<string, string>()
   for (const r of input.rows) {
@@ -287,37 +295,71 @@ export function adResultsScopeLine(input: {
     const prev = lastBy.get(r.ad_campaign_id)
     if (!prev || r.captured_at > prev) lastBy.set(r.ad_campaign_id, r.captured_at)
   }
-  if (lastBy.size === 0) return null
-  const latest = [...lastBy.values()].reduce((m, v) => (v > m ? v : m))
+  // The stale campaigns of THIS list (the server judged them; this file reads no clock).
+  const staleOf = new Map<string, string | null>()
+  for (const x of input.staleness?.staleCampaigns ?? []) if (ids.has(x.campaignId)) staleOf.set(x.campaignId, x.capturedAt)
+  if (lastBy.size === 0 && staleOf.size === 0) return null
+  const counted = new Map([...lastBy].filter(([cid]) => !staleOf.has(cid)))
   const n = input.campaigns.length
-  const latestDay = adResultDate(latest) ?? "date unknown"
   const W = AD_READING_WINDOW_DAYS
-  const totals = lastBy.size === 1
+  const latest = [...(counted.size > 0 ? counted : lastBy).values()].reduce((m, v) => (v > m ? v : m), "")
+  const latestDay = (latest && adResultDate(latest)) || "date unknown"
+  const H = input.staleness?.staleAfterHours ?? 48
+  const totals = counted.size === 0
+    ? `These totals count no campaign: ${n === 1 ? "yours has not" : `none of your ${n} has`} updated in the last ${H} hours.`
+    : counted.size === 1
     ? `These totals are the last ${W} days of ${n === 1 ? "your campaign" : `1 of your ${n} campaigns`}, as of its latest reading on ${latestDay}.`
-    : `These totals add up the last ${W} days of ${lastBy.size === n ? `all ${n} campaigns` : `${lastBy.size} of your ${n} campaigns`}, each as of its own latest reading (the newest: ${latestDay}).`
-  const imported = input.campaigns.filter((c) => lastBy.has(c.id) && readingProvenanceOf(c.targeting_config).source === "report_import").length
+    : `These totals add up the last ${W} days of ${counted.size === n ? `all ${n} campaigns` : `${counted.size} of your ${n} campaigns`}, each as of its own latest reading (the newest: ${latestDay}).`
+  const imported = input.campaigns.filter((c) => counted.has(c.id) && readingProvenanceOf(c.targeting_config).source === "report_import").length
   const importNote = imported > 0 ? ` ${imported === 1 ? "One campaign's figures are" : `${imported} campaigns' figures are`} from an imported report, over that report's own dates.` : ""
+  // Newest first, grouped by day; the year is dropped only where it is the latest result's year.
+  const year = latestDay === "date unknown" ? null : latestDay.slice(-4)
+  const dayParts = (ats: ReadonlyArray<string | null>, undatedWord: string): string[] => {
+    const byDay = new Map<string, number>()
+    for (const at of ats.filter((a): a is string => !!a).sort((a, b) => (a < b ? 1 : -1))) {
+      const d = adResultDate(at) ?? "an unknown date"
+      const shown = year && d.endsWith(`, ${year}`) ? d.slice(0, -`, ${year}`.length) : d
+      byDay.set(shown, (byDay.get(shown) ?? 0) + 1)
+    }
+    const parts = [...byDay.entries()].map(([d, k]) => `${k} on ${d}`)
+    const undated = ats.filter((a) => !a).length
+    if (undated > 0) parts.push(`${undated} ${undatedWord}`)
+    return parts
+  }
+  const s = staleOf.size
+  const leftOut = s === 0 ? null
+    : `They leave out ${s === 1 ? "1 campaign" : `${s} campaigns`} not updated in the last ${H} hours (latest ${s === 1 ? "reading" : "readings"}: ${dayParts([...staleOf.values()], "with no date").join(", ")}); ${s === 1 ? "it still shows its" : "each still shows its"} own figures below.`
   const stale: Array<{ at: string | null; truth: string }> = []
   for (const c of input.campaigns) {
     const truth = input.accountTruth[c.id]
     if (!adCampaignAccountNotice({ status: c.status, platform: c.platform, accountTruth: truth, lastResultAt: null })) continue
     stale.push({ at: lastBy.get(c.id) ?? null, truth: String(truth) })
   }
-  if (stale.length === 0) return { totals: totals + importNote, stale: null }
-  // Newest first, grouped by day; the year is dropped only where it is the latest result's year.
-  const year = latestDay === "date unknown" ? null : latestDay.slice(-4)
-  const byDay = new Map<string, number>()
-  for (const x of [...stale].filter((x) => x.at).sort((a, b) => (a.at! < b.at! ? 1 : -1))) {
-    const d = adResultDate(x.at!) ?? "an unknown date"
-    const shown = year && d.endsWith(`, ${year}`) ? d.slice(0, -`, ${year}`.length) : d
-    byDay.set(shown, (byDay.get(shown) ?? 0) + 1)
-  }
-  const parts = [...byDay.entries()].map(([d, k]) => `${k} on ${d}`)
-  const never = stale.filter((x) => !x.at).length
-  if (never > 0) parts.push(`${never} never synced`)
+  if (stale.length === 0) return { totals: totals + importNote, leftOut, stale: null }
+  const parts = dayParts(stale.map((x) => x.at), "never synced")
   const k = stale.length
   const unconfirmed = stale.every((x) => x.truth === "saved_unconfirmed"), mixed = !unconfirmed && stale.some((x) => x.truth === "saved_unconfirmed")
   const state = unconfirmed ? "is not confirmed" : mixed ? "is not connected or not confirmed" : "is not connected"
   const staleLine = `${k} ${k === 1 ? "campaign has" : "campaigns have"} stopped syncing because ${k === 1 ? "its" : "their"} ad account ${state} (latest readings: ${parts.join(", ")}), so ${k === 1 ? "its figures are" : "their figures are"} the last ${W} days as of ${k === 1 ? "that reading" : "those readings"} — anything spent since then is not in them.`
-  return { totals: totals + importNote, stale: staleLine }
+  return { totals: totals + importNote, leftOut, stale: staleLine }
+}
+
+/** The statuses the 6-hour ingest reads results for — lib/ads/ad-performance-ingest.ts ingestAdPerformance
+ *  `.in("status", ["live", "launching"])`. A campaign in any other status gets no new reading, connected or not. */
+const AD_STATUSES_SYNCED: ReadonlySet<string> = new Set(["live", "launching"])
+
+/**
+ * A STALE campaign's line (wave 159 round QZ, lane YE, OI-P10-7): its newest reading is older than 48 hours, so its figures —
+ * still shown — are left out of the headline totals. "Not updated since <date>: reconnect the ad account" is the ruling's
+ * sentence and holds for a campaign the ingest syncs (AD_STATUSES_SYNCED). For a paused or ended campaign reconnecting would
+ * change nothing (the ingest never reads it), so the remedy says what does; for an imported report, a newer report. PURE: the
+ * server decides WHICH campaigns are stale (lib/kernel/ads.ts loadAdsWorkspace readingCurrency); this only words one.
+ */
+export function adReadingStaleNotice(input: { status: string; capturedAt: string | null | undefined; targetingConfig?: unknown }): string {
+  const day = input.capturedAt ? adResultDate(input.capturedAt) : null
+  const since = day ? `Not updated since ${day}` : "Not updated since a result with no date"
+  const remedy = readingProvenanceOf(input.targetingConfig).source === "report_import" ? "import a newer report"
+    : AD_STATUSES_SYNCED.has(input.status) ? "reconnect the ad account"
+    : "results sync only while a campaign is live"
+  return `${since}: ${remedy}. These figures are left out of the totals.`
 }

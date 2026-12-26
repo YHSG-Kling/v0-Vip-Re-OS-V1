@@ -639,7 +639,8 @@ export async function loadExceptionsFirst(svc: any, input: ExceptionsFirstInput)
     }),
     run("campaign_overspend", async () => {
       const { loadCampaignOverruns } = await import("@/lib/ads/ad-manager")
-      const r = await loadCampaignOverruns(brokerageId, { teamId: scope === "team" ? input.teamId : null }, svc)
+      // The load's own clock (lane YE): a campaign whose newest reading is stale at `now` is not judged an overrun.
+      const r = await loadCampaignOverruns(brokerageId, { teamId: scope === "team" ? input.teamId : null, now }, svc)
       if (!r.ok) return { status: "refused", reason: r.error }
       return { status: "published", items: overspendItems(input.pendingActions, r.overruns), blindSpot: r.blindSpot }
     }),

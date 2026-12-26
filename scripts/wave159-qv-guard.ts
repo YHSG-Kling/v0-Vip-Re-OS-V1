@@ -559,9 +559,12 @@ async function main() {
         { id: A, brokerage_id: T1, campaign_name: "Producer (sample)", status: "live", daily_budget: 40, targeting_config: stamp({}, { source: "provider_api", platform: "meta", at: days(1) }) },
         { id: B, brokerage_id: T1, campaign_name: "Lagging (sample)", status: "live", daily_budget: 40, targeting_config: bCfg },
       ],
+      // PIN MOVED (wave 159 round QZ, lane YE): the readings were 3 days old. A reading older than 48 hours is stale and the
+      // rebalance never acts on it (OI-P10-7; test:wave159-xg section ST), so this control — about imported reports, not
+      // staleness — reads them a day old.
       ad_performance: [
-        { brokerage_id: T1, ad_campaign_id: A, spend: 500, leads: 40, clicks: 400, captured_at: days(3) },
-        { brokerage_id: T1, ad_campaign_id: B, spend: 500, leads: 5, clicks: 400, captured_at: days(3) },
+        { brokerage_id: T1, ad_campaign_id: A, spend: 500, leads: 40, clicks: 400, captured_at: days(1) },
+        { brokerage_id: T1, ad_campaign_id: B, spend: 500, leads: 5, clicks: 400, captured_at: days(1) },
       ],
       manager_signals: [],
     })

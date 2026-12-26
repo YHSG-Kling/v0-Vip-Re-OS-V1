@@ -148,13 +148,19 @@ export default async function AdsCampaignsPage() {
   // their marketing campaign + creative variations), audiences (with sync runs),
   // ONE ad_performance reading per campaign — its newest, the platform's last 30
   // days as of that sync (wave 159 round QZ, lane XG: the rows used to be summed)
-  // — and a spend/CTR/CPL summary added across those readings.
+  // — and a spend/CTR/CPL summary added across those readings. The summary is
+  // CURRENT as of `now` (wave 159 round QZ, lane YE, OI-P10-7): a campaign whose
+  // newest reading is older than 48 hours is left out of it and listed in
+  // workspace.readingCurrency. This is the page's ONE clock read; the client
+  // never reads its own.
+  const now = new Date()
   const workspaceResult = await loadAdsWorkspace({
     ctx: {
       brokerageId: profile.brokerage_id,
       agentId: user.id,
       userId: user.id,
     },
+    now,
   })
 
   // A refusal is rendered as a refusal. It is not flattened into an empty
@@ -237,6 +243,7 @@ export default async function AdsCampaignsPage() {
       campaigns={workspace.campaigns}
       performanceData={workspace.performance}
       performanceReadCut={workspace.performanceReadCut}
+      readingCurrency={workspace.readingCurrency}
       kpis={presentAdsKpis(workspace.performanceSummary, workspace.performance.length)}
       audiences={workspace.audiences}
       adConnections={adConnections}
