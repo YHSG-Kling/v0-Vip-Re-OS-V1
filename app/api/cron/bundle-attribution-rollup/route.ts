@@ -72,9 +72,11 @@
  *     leads = COUNT contacts CREATED via the podcast's QR/CTA
  *
  *   AD_RETARGET (ad_performance by ad_campaign_id from dispatch metadata)
- *     scans = SUM impressions (engagement-equivalent on the retarget
- *             channel — clicks are higher-signal but lower-volume)
- *     leads = SUM conversions
+ *     scans = impressions of the campaign's NEWEST reading (engagement-
+ *             equivalent on the retarget channel — clicks are higher-signal
+ *             but lower-volume). A reading is the platform's last 30 days as
+ *             of its sync; summing the rows counted them once per sync.
+ *     leads = conversions of that same reading
  *
  *   PORTAL_PUSH (portal_event_stream view tracking)
  *     scans = portal card views in the 14d after staging
@@ -131,6 +133,7 @@ export async function GET(req: NextRequest) {
   let leadDispatches = 0
   let leadConversions = 0
   let leadLookupRefusals = 0
+  let adReadRefusals = 0
   const byBundle = new Map<string, { dispatches: number; scans: number; leads: number }>()
 
   for (const d of dispatches) {
@@ -294,14 +297,26 @@ export async function GET(req: NextRequest) {
     }
 
     // ── AD_RETARGET — ad_performance ───────────────────────────────────────
+    // The campaign's NEWEST reading (wave 159 round QZ, lane XG): a row is the platform's last-30-days total as of its sync
+    // (lib/kernel/ads.ts newestAdReadingPerCampaign), so adding every row the campaign ever synced counted the same
+    // impressions once per 6-hour pass. Pinned to the dispatch's tenant (the read had no brokerage filter) and its error READ
+    // (§3: a refused read is not "no impressions" — it is counted and logged, and adds nothing).
     const adCampaignId = outcomes.ad_retarget?.message_id
     if (adCampaignId) {
-      const { data: adPerf } = await svc.from("ad_performance")
-        .select("impressions, conversions")
+      const { newestAdReadingPerCampaign, AD_READING_TIE_WINDOW } = await import("@/lib/kernel/ads")
+      const { data: adPerf, error: adPerfErr } = await svc.from("ad_performance")
+        .select("id, ad_campaign_id, captured_at, impressions, conversions")
         .eq("ad_campaign_id", adCampaignId)
-      for (const p of (adPerf ?? []) as Array<{ impressions: number | null; conversions: number | null }>) {
-        scans += p.impressions ?? 0
-        leads += p.conversions ?? 0
+        .eq("brokerage_id", d.brokerage_id)
+        .order("captured_at", { ascending: false })
+        .limit(AD_READING_TIE_WINDOW)
+      if (adPerfErr) {
+        adReadRefusals++
+        console.error("[bundle-attribution-rollup] ad_performance read refused:", adPerfErr.message, { dispatch: d.id })
+      } else {
+        const reading = newestAdReadingPerCampaign((adPerf ?? []) as Array<{ id: string; ad_campaign_id: string; captured_at: string | null; impressions: number | null; conversions: number | null }>).byCampaign.get(String(adCampaignId))
+        scans += reading?.impressions ?? 0
+        leads += reading?.conversions ?? 0
       }
     }
 
@@ -349,7 +364,9 @@ export async function GET(req: NextRequest) {
     lead_dispatches:      leadDispatches,
     lead_conversions:     leadConversions,
     lead_lookup_refusals: leadLookupRefusals,
-    bundle_summaries:     [...byBundle.entries()].map(([id, a]) => ({
+    // Ad readings REFUSED (not zero) — each such dispatch carries no ad impressions rather than a guessed number.
+    ad_read_refusals:     adReadRefusals,
+    bundle_summaries:    [...byBundle.entries()].map(([id, a]) => ({
       bundle_id:    id,
       dispatches:   a.dispatches,
       total_scans:  a.scans,

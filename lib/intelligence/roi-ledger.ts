@@ -1250,7 +1250,7 @@ export async function loadRoiOutcomeLedger(
     const [scanR, respR, perfR] = await Promise.all([
       readByIds(svc, "qr_scan_events", "id, brokerage_id, qr_code_id, contact_id, is_first_scan, scanned_at, traffic_class", brokerageId, "qr_code_id", qrCodes.map((q) => q.id), (q) => q.gte("scanned_at", sinceIso).lte("scanned_at", untilIso)),
       readByIds(svc, "mail_response_tracking", "id, brokerage_id, campaign_id, contact_id, lead_id, created_at", brokerageId, "campaign_id", mailCampaigns.map((m) => m.id), (q) => q.gte("created_at", sinceIso).lte("created_at", untilIso)),
-      readByIds(svc, "ad_performance", "id, brokerage_id, ad_campaign_id, spend, captured_at", brokerageId, "ad_campaign_id", adCampaigns.map((a) => a.id), (q) => q.gte("captured_at", sinceDay).lte("captured_at", untilIso)),
+      readByIds(svc, "ad_performance", "id, brokerage_id, ad_campaign_id, spend, captured_at", brokerageId, "ad_campaign_id", adCampaigns.map((a) => a.id), (q) => q.gte("captured_at", sinceDay).lte("captured_at", untilIso).order("captured_at", { ascending: false })),
     ])
     for (const [label, r] of [["QR scans", scanR], ["mail responses", respR], ["ad performance", perfR]] as const) if (!r.ok) return refused(label)
     // A replayed event is ONE event: rows dedupe on their own id before anything is counted.
@@ -1284,6 +1284,11 @@ export async function loadRoiOutcomeLedger(
     const verified = new Set(reachedContacts.filter((c) => c.email_verified === true || c.phone_verified === true).map((c) => c.id))
 
     // ── 5. Spend per campaign: confirmed / partial / tenant-reported / unknown / none ──
+    // AD SPEND IS EACH AD CAMPAIGN'S NEWEST READING IN THE WINDOW (wave 159 round QZ, lane XG — lib/kernel/ads.ts
+    // newestAdReadingPerCampaign): a reading is the platform's own last-30-days total as of its sync, so adding the window's rows
+    // counted the same dollars once per 6-hour sync. A time-windowed reader: it keeps the window's rows and never adds snapshots.
+    const { newestAdReadingPerCampaign } = await import("@/lib/kernel/ads")
+    const newestAd = newestAdReadingPerCampaign(perf)
     const spend = new Map<string, RoiCampaignRow["cost"]>()
     for (const c of campaigns) {
       const ads = adCampaigns.filter((a) => a.marketing_campaign_id === c.id)
@@ -1292,9 +1297,10 @@ export async function loadRoiOutcomeLedger(
       const refs: string[] = [], notes: string[] = []
       if (ads.length) {
         ledgers++
-        const rows = perf.filter((p) => adCampaign.get(p.ad_campaign_id) === c.id)
+        const rows = newestAd.readings.filter((p) => adCampaign.get(p.ad_campaign_id) === c.id)
+        const read = perf.filter((p) => adCampaign.get(p.ad_campaign_id) === c.id).length
         for (const p of rows) { const s = cents(p.spend); if (s == null) uncosted++; else { known += s; refs.push(`ad_performance:${p.id}`) } }
-        notes.push(`ad spend from ${rows.length} ad performance row(s) of ${ads.length} ad campaign(s) in the window`)
+        notes.push(`ad spend is each ad campaign's latest reading in the window (its last 30 days as of that sync): ${rows.length} of ${ads.length} ad campaign(s), from ${read} reading(s)`)
       }
       if (mail.length) {
         ledgers++

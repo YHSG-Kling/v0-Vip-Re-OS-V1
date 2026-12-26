@@ -1326,16 +1326,21 @@ const DEFAULT_SLICE_READERS: Partial<Record<ManagerKey, TwinSliceReader>> = {
   ads_manager: async (svc, b, ctx) => {
     const [live, perf] = await Promise.all([
       sliceHead("ad_campaigns(live)", svc.from("ad_campaigns").select("id", { count: "exact", head: true }).eq("brokerage_id", b).eq("status", "live")),
-      sliceRead<{ spend: number | null; leads: number | null; conversions: number | null; captured_at: string | null }>("ad_performance(30d)", svc.from("ad_performance").select("spend, leads, conversions, captured_at").eq("brokerage_id", b).gte("captured_at", sinceFrom(ctx.at, 30)).limit(5000)),
+      sliceRead<{ id: string | null; ad_campaign_id: string | null; spend: number | null; leads: number | null; conversions: number | null; captured_at: string | null }>("ad_performance(30d)", svc.from("ad_performance").select("id, ad_campaign_id, spend, leads, conversions, captured_at").eq("brokerage_id", b).gte("captured_at", sinceFrom(ctx.at, 30)).order("captured_at", { ascending: false }).limit(5000)),
     ])
-    const spendCents30d = perf.reduce((s, r) => s + cents(r.spend), 0), leads30d = perf.reduce((s, r) => s + (Number(r.leads) || 0), 0)
-    const measures: Record<string, number> = { liveCampaigns: live, spendCents30d, leads30d, conversions30d: perf.reduce((s, r) => s + (Number(r.conversions) || 0), 0) }
+    // EACH CAMPAIGN'S NEWEST READING in the 30 days, added across campaigns (wave 159 round QZ, lane XG — lib/kernel/ads.ts
+    // totalNewestAdReadings). A reading is the platform's own last-30-days total as of its sync; adding the 30 days' rows counted
+    // each campaign's same dollars once per 6-hour sync — up to 120×.
+    const { totalNewestAdReadings } = await import("@/lib/kernel/ads")
+    const ads = totalNewestAdReadings(perf)
+    const spendCents30d = cents(ads.spend), leads30d = ads.leads
+    const measures: Record<string, number> = { liveCampaigns: live, spendCents30d, leads30d, conversions30d: ads.conversions }
     if (leads30d > 0) measures.costPerLeadCents = Math.round(spendCents30d / leads30d)
     const asOf = newest(perf.map((r) => r.captured_at))
     const stale = live > 0 && (!asOf || new Date(asOf).getTime() < ctx.at.getTime() - SLICE_STALE_DAYS * 86_400_000) ? `${live} live campaign(s) but no ad_performance reading in ${SLICE_STALE_DAYS}d — spend is a floor` : null
     return { measures, asOf: asOf ?? ctx.at.toISOString(), stale, evidence: [
       { table: "ad_campaigns", filter: `brokerage_id=${b} ∧ status=live`, count: live, via: "lib/kernel/ads.ts (campaign lifecycle)" },
-      { table: "ad_performance", filter: `brokerage_id=${b} ∧ captured_at ≥ at−30d`, count: perf.length, via: "lib/ads/ad-performance-ingest.ts" },
+      { table: "ad_performance", filter: `brokerage_id=${b} ∧ captured_at ≥ at−30d ∧ each campaign's newest reading (${ads.campaigns} campaign(s), ${perf.length} reading(s) read${ads.unattributed ? `, ${ads.unattributed} naming no campaign not counted` : ""})`, count: ads.campaigns, via: "lib/ads/ad-performance-ingest.ts → lib/kernel/ads.ts totalNewestAdReadings" },
     ] }
   },
   campaign_orchestrator: async (svc, b, ctx) => {

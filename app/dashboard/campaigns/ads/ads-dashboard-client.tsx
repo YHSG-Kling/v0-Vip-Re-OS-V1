@@ -75,7 +75,7 @@ import {
   launchAdCampaign,
   updateCampaignStatus,
 } from "@/lib/ads/ad-creator"
-import { adCallToActionLabel, adCampaignAccountNotice, adCampaignFilterKey, adCampaignStatusTabs, adObjectiveLabel, adPlatformLabel, adResultsScopeLine, adSpendLabel, adStatusLabel, type TargetingConfig } from "@/lib/ads/ad-creator-types"
+import { adCallToActionLabel, adCampaignAccountNotice, adCampaignFilterKey, adCampaignStatusTabs, adObjectiveLabel, adPlatformLabel, adReadingWindowLabel, adResultsScopeLine, adSpendLabel, adStatusLabel, type TargetingConfig } from "@/lib/ads/ad-creator-types"
 import {
   createAudience,
   approveAudience,
@@ -173,7 +173,10 @@ interface AdsDashboardClientProps {
   userRole: string
   agentName: string
   campaigns: AdCampaign[]
+  /** ONE row per campaign — its newest reading (lib/kernel/ads.ts loadAdsWorkspace → newestAdReadingPerCampaign). */
   performanceData: AdPerformance[]
+  /** Set when loadAdsWorkspace's bounded read was cut (lib/kernel/ads.ts performanceReadCut); its note is printed as-is. */
+  performanceReadCut?: { note: string } | null
   /** The KPI tiles, worded on the server from the kernel's ONE summary (lib/kernel/ads.ts presentAdsKpis) — printed, never recomputed. */
   kpis?: { tiles: AdsKpiTile[]; note: string | null } | null
   /** The "tell me the ad you want" prompt, rendered under the page title (the title comes first). */
@@ -360,6 +363,7 @@ export function AdsDashboardClient({
   agentName,
   campaigns: initialCampaigns,
   performanceData,
+  performanceReadCut = null,
   audiences: initialAudiences,
   adConnections = [],
   campaignAccountTruth = {},
@@ -517,10 +521,15 @@ export function AdsDashboardClient({
     return true
   })
 
-  // Get performance for a campaign
-  const getCampaignPerformance = (campaignId: string) => {
-    return performanceData.filter((p) => p.ad_campaign_id === campaignId)
-  }
+  // A campaign's results: its NEWEST reading — the ad platform's own last-30-days total as of that sync (wave 159 round QZ, lane
+  // XG). The server already reduced performanceData to ONE row per campaign (lib/kernel/ads.ts newestAdReadingPerCampaign,
+  // inside loadAdsWorkspace), so this finds that row; it never adds rows together — every row is a snapshot of the same 30
+  // days, and the card and the table used to sum them (one campaign that synced 120 times read as 120 × its spend).
+  const getCampaignReading = (campaignId: string): AdPerformance | null =>
+    performanceData.find((p) => p.ad_campaign_id === campaignId) ?? null
+  const campaignById = new Map(campaigns.map((c) => [c.id, c]))
+  const readingWindowOf = (r: AdPerformance | null): string | null =>
+    r ? adReadingWindowLabel({ capturedAt: r.captured_at, targetingConfig: campaignById.get(r.ad_campaign_id)?.targeting_config }) : null
 
   // ── MAY THIS AUDIENCE BE USED AS AN EXCLUSION? ────────────────────────────
   // THE SAME PURE GATE THE SERVER RUNS (lib/ads/audience-exclusion.ts), asked
@@ -917,13 +926,15 @@ export function AdsDashboardClient({
 
         {/* Results — the kernel's summary, worded by presentAdsKpis: "—" until an ad has produced a result. */}
         <section aria-label="Ad results" className="mb-6">
-          {/* WHAT THE TILES TOTAL, AND AS OF WHEN (wave 159 round QZ, lane XD) — lib/ads/ad-creator-types.ts adResultsScopeLine:
-              every synced result added up (the summary has no date window), the last sync, and the campaigns whose account
-              stopped syncing — the same rule and date as each card's notice below. */}
-          {resultsScope && (
+          {/* WHAT THE TILES ADD UP, AND AS OF WHEN (wave 159 round QZ, lanes XD and XG) — lib/ads/ad-creator-types.ts
+              adResultsScopeLine: each campaign's last 30 days as of its own latest reading, added across the campaigns, the
+              newest reading's date, and the campaigns whose account stopped syncing — the same rule and date as each card's
+              notice below. When the server's bounded read was cut, its note says so (lib/kernel/ads.ts performanceReadCut). */}
+          {(resultsScope || performanceReadCut) && (
             <div className="mb-3 space-y-1 text-sm text-muted-foreground" data-ads-results-scope>
-              <p>{resultsScope.totals}</p>
-              {resultsScope.stale && <p className="text-amber-800">{resultsScope.stale}</p>}
+              {resultsScope && <p>{resultsScope.totals}</p>}
+              {resultsScope?.stale && <p className="text-amber-800">{resultsScope.stale}</p>}
+              {performanceReadCut && <p data-ads-read-cut>{performanceReadCut.note}</p>}
             </div>
           )}
           {/* Compact tiles (lane XD): the Card's own py-6 + gap-6 under a pt-4 left each one number in a tall empty box. */}
@@ -1040,17 +1051,19 @@ export function AdsDashboardClient({
                 ) : (
                   filteredCampaigns.map((campaign) => {
                     const isHighlighted = highlightCampaignId === campaign.id
-                    const perf = getCampaignPerformance(campaign.id)
-                    const campaignSpend = perf.reduce((sum, p) => sum + (p.spend || 0), 0)
-                    const campaignClicks = perf.reduce((sum, p) => sum + (p.clicks || 0), 0)
-                    const campaignImpressions = perf.reduce((sum, p) => sum + (p.impressions || 0), 0)
+                    // The campaign's newest reading (its last 30 days as of that sync) — never its readings added together.
+                    const reading = getCampaignReading(campaign.id)
+                    const campaignSpend = reading?.spend || 0
+                    const campaignClicks = reading?.clicks || 0
+                    const campaignImpressions = reading?.impressions || 0
                     const campaignCtr = campaignImpressions > 0 ? (campaignClicks / campaignImpressions) * 100 : 0
+                    const readingWindow = readingWindowOf(reading)
                     const statusConfig = STATUS_CONFIG[campaign.status] || STATUS_CONFIG.draft
                     const hasApprovedCreatives = campaign.ad_creative_variations?.some(
                       (c) => c.approval_status === "approved"
                     )
                     // The latest result synced for this campaign — the "as of" of everything this card says it did.
-                    const lastResultAt = perf.reduce<string | null>((m, p) => (p.captured_at && (!m || p.captured_at > m) ? p.captured_at : m), null)
+                    const lastResultAt = reading?.captured_at ?? null
                     const accountNotice = adCampaignAccountNotice({
                       status: campaign.status, platform: campaign.platform,
                       accountTruth: campaignAccountTruth[campaign.id], lastResultAt,
@@ -1183,8 +1196,9 @@ export function AdsDashboardClient({
                         </CardHeader>
                         <CardContent>
                           {/* Performance Summary */}
-                          {perf.length > 0 && (
-                            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                          {reading && (
+                            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground" data-ad-reading-window>
+                              {readingWindow && <span className="font-medium text-foreground">{readingWindow}:</span>}
                               <span>{adSpendLabel(campaignSpend)} spent</span>
                               <span>{campaignImpressions.toLocaleString()} impressions</span>
                               <span>{campaignClicks.toLocaleString()} clicks</span>
@@ -1760,17 +1774,19 @@ export function AdsDashboardClient({
                     </TableHeader>
                     <TableBody>
                       {campaigns.map((campaign) => {
-                        const perf = getCampaignPerformance(campaign.id)
-                        if (perf.length === 0) return null
+                        // The campaign's newest reading — its last 30 days as of that sync, never its readings added together.
+                        const reading = getCampaignReading(campaign.id)
+                        if (!reading) return null
 
-                        const spend = perf.reduce((sum, p) => sum + (p.spend || 0), 0)
-                        const impressions = perf.reduce((sum, p) => sum + (p.impressions || 0), 0)
-                        const clicks = perf.reduce((sum, p) => sum + (p.clicks || 0), 0)
-                        const leads = perf.reduce((sum, p) => sum + (p.leads || 0), 0)
-                        const conversions = perf.reduce((sum, p) => sum + (p.conversions || 0), 0)
-                        const revenue = perf.reduce((sum, p) => sum + (p.revenue_attributed || 0), 0)
+                        const spend = reading.spend || 0
+                        const impressions = reading.impressions || 0
+                        const clicks = reading.clicks || 0
+                        const leads = reading.leads || 0
+                        const conversions = reading.conversions || 0
+                        const revenue = reading.revenue_attributed || 0
                         const ctr = impressions > 0 ? (clicks / impressions) * 100 : 0
                         const cpl = leads > 0 ? spend / leads : 0
+                        const readingWindow = readingWindowOf(reading)
 
                         return (
                           <TableRow key={campaign.id}>
@@ -1785,6 +1801,7 @@ export function AdsDashboardClient({
                                   {adPlatformLabel(campaign.platform)}
                                 </Badge>
                               </div>
+                              {readingWindow && <div className="text-xs text-muted-foreground" data-ad-reading-window>{readingWindow}</div>}
                             </TableCell>
                             <TableCell className="text-right">{adSpendLabel(spend)}</TableCell>
                             <TableCell className="text-right">{impressions.toLocaleString()}</TableCell>

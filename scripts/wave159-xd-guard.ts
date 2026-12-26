@@ -321,13 +321,18 @@ async function main() {
     ]
     const truth = { c1: "not_configured", c2: "not_configured", c3: "not_configured", c4: "not_configured", c5: "confirmed" }
     const line = scope ? scope({ campaigns, rows, accountTruth: truth }) : null
-    check("A2 NEGATIVE (red at base: \"Total spend $1,221.15\" with no period, beside cards saying \"stopped updating\") — the tiles say what they total and the last sync, and which campaigns stopped syncing and since when",
-      line?.totals === "Totals of every result synced for 4 of your 5 campaigns. Last result synced: Dec 25, 2026."
-        && line?.stale === "3 campaigns have stopped syncing because their ad account is not connected (last results: 2 on Dec 23, 1 on Dec 18), so anything spent since then is not in these totals.",
+    // PIN MOVED (wave 159 round QZ, lane XG): the tiles are no longer "every result synced" added up — they add each campaign's
+    // NEWEST reading, the platform's last 30 days as of that sync (lib/kernel/ads.ts newestAdReadingPerCampaign), so the line
+    // that said "Totals of every result synced" became untrue and was reworded (lib/ads/ad-creator-types.ts adResultsScopeLine).
+    // The pins are the RULE now, not the sentence: the period (last 30 days), how many campaigns, the newest reading's date, and
+    // which campaigns stopped syncing and when — test:wave159-xg holds the words to the reading rule.
+    check("A2 NEGATIVE (red at base: \"Total spend $1,221.15\" with no period, beside cards saying \"stopped updating\") — the tiles say what they add up and as of when, and which campaigns stopped syncing and since when",
+      !!line && /last 30 days/.test(line.totals) && /4 of your 5 campaigns/.test(line.totals) && /Dec 25, 2026/.test(line.totals) && !/every result/.test(line.totals)
+        && /^3 campaigns have stopped syncing because their ad account is not connected/.test(line.stale ?? "") && /2 on Dec 23, 1 on Dec 18/.test(line.stale ?? "") && /last 30 days as of/.test(line.stale ?? ""),
       line ?? absent("adResultsScopeLine"))
     const allOk = scope ? scope({ campaigns: [C("c5", "live", "google")], rows, accountTruth: { c5: "confirmed" } }) : undefined
     check("A2 NEGATIVE (edges) — a row for another tenant's campaign is never counted; all confirmed → no stale line; no rows → no line at all (the tiles' own \"No ad results yet\" says it)",
-      allOk?.totals === "Totals of every result synced for your campaign. Last result synced: Dec 25, 2026." && allOk?.stale === null && scope?.({ campaigns, rows: [], accountTruth: truth }) === null, allOk)
+      !!allOk && /your campaign/.test(allOk.totals) && /last 30 days/.test(allOk.totals) && /Dec 25, 2026/.test(allOk.totals) && !/Dec 26/.test(allOk.totals) && allOk.stale === null && scope?.({ campaigns, rows: [], accountTruth: truth }) === null, allOk)
 
     const cl = code("app/dashboard/campaigns/ads/ads-dashboard-client.tsx")
     const AD = await load("app/dashboard/campaigns/ads/ads-dashboard-client.tsx")
@@ -346,8 +351,9 @@ async function main() {
     const text = visible(html)
     check("A3 POSITIVE CONTROL the Ads Manager renders the five campaigns (both trees)", /Campaign 5/.test(text) && /All \(5\)/.test(text), /^THREW/.test(html) ? html : text.slice(0, 200) || absent(`AdsDashboardClient ${AD.__err ?? ""}`))
     const scopeBlock = visible(/<div[^>]*data-ads-results-scope[^>]*>[\s\S]*?<\/div>/.exec(html)?.[0] ?? "")
-    check("A3 NEGATIVE (rendered; red at base: no as-of line) — above the tiles: what they total, the last sync, the three campaigns that stopped syncing",
-      /Totals of every result synced for 4 of your 5 campaigns\. Last result synced: Dec 25, 2026\./.test(scopeBlock) && /3 campaigns have stopped syncing/.test(scopeBlock) && html.indexOf("data-ads-results-scope") < html.indexOf("Total spend"),
+    // PIN MOVED (wave 159 round QZ, lane XG): the rule, not lane XD's sentence (see A2).
+    check("A3 NEGATIVE (rendered; red at base: no as-of line) — above the tiles: what they add up and as of when, the three campaigns that stopped syncing",
+      /last 30 days of 4 of your 5 campaigns/.test(scopeBlock) && /Dec 25, 2026/.test(scopeBlock) && /3 campaigns have stopped syncing/.test(scopeBlock) && html.indexOf("data-ads-results-scope") < html.indexOf("Total spend"),
       scopeBlock || text.slice(0, 300))
     const reconnect = [...html.matchAll(/<a\b[^>]*data-campaign-reconnect[^>]*>([^<]*)<\/a>/g)]
     check("A4 NEGATIVE (rendered; red at base: \"reconnect the account\" with no control on the card) — each card on a disconnected account carries a Reconnect link to the same OAuth start the Ad accounts card uses; a confirmed account's card has none",
@@ -380,8 +386,9 @@ BLIND SPOTS:
     source (it proves the cells, the total and its fold), F1 proves the fold's arithmetic on a ledger with cents.
   · The expense split (F8) is an async server component over the live expense reader; its empty branch is read in source.
   · The recharts axis (F12) does not draw under react-dom/server (no measured width); its props are read in source.
-  · A2/A3 judge the WORDING of what the tiles total. Whether those totals are right is not judged here: every ad_performance
-    row is a provider's trailing-30-day snapshot written every 6 h, and the kernel adds them all up (159XD.md, OWNER).`)
+  · A2/A3 judge the WORDING of what the tiles total. Whether those totals are right is judged by test:wave159-xg: every
+    ad_performance row is a provider's trailing-30-day snapshot written every 6 h, and every reader takes each campaign's
+    NEWEST reading (lib/kernel/ads.ts newestAdReadingPerCampaign) — it no longer adds them all up (159XD.md OWNER 1, 159XG.md).`)
   process.exit(failed === 0 ? 0 : 1)
 }
 main().catch((e) => { console.error(e); console.log("WAVE159_XD_FAIL"); process.exit(1) })

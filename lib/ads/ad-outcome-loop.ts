@@ -206,17 +206,21 @@ async function proposeBudgetRebalance(svc: any, brokerageId: string): Promise<{ 
     .eq("brokerage_id", brokerageId).eq("status", "live").limit(50)
   if (campaignsErr) { console.error("[ad-outcome-loop] live campaigns unreadable:", campaignsErr.message); return { proposed: false } }
   const rows: CampaignCplRow[] = []
+  // EACH CAMPAIGN'S NEWEST READING (wave 159 round QZ, lane XG). An ad_performance row is the platform's last-30-days total as of
+  // its sync (lib/kernel/ads.ts newestAdReadingPerCampaign); adding the window's rows weighted each campaign by how often it
+  // synced, so the $50 floor and the CPL ratio judged up to 120× the real spend. A campaign with no reading in the window still
+  // enters at $0, exactly as before (the floor drops it; its daily budget stays in the envelope's basis).
+  const { newestAdReadingPerCampaign, AD_READING_TIE_WINDOW } = await import("@/lib/kernel/ads")
   for (const c of ((campaigns ?? []) as Array<{ id: string; campaign_name: string | null; daily_budget: number | null; targeting_config?: unknown }>)) {
     if (!readingProvenanceOf(c.targeting_config).verifiedSince(since)) continue
     const { data: perf, error: perfErr } = await svc.from("ad_performance")
-      .select("spend, leads, clicks")
-      .eq("ad_campaign_id", c.id).eq("brokerage_id", brokerageId).gte("captured_at", since).limit(200)
+      .select("id, ad_campaign_id, captured_at, spend, leads, clicks")
+      .eq("ad_campaign_id", c.id).eq("brokerage_id", brokerageId).gte("captured_at", since)
+      .order("captured_at", { ascending: false }).limit(AD_READING_TIE_WINDOW)
     // A refused reading is not a campaign with no spend — no comparison is made on a partial set.
     if (perfErr) { console.error("[ad-outcome-loop] readings unreadable:", perfErr.message); return { proposed: false } }
-    const spend = ((perf ?? []) as any[]).reduce((s, p) => s + (Number(p.spend) || 0), 0)
-    const leads = ((perf ?? []) as any[]).reduce((s, p) => s + (Number(p.leads) || 0), 0)
-    const clicks = ((perf ?? []) as any[]).reduce((s, p) => s + (Number(p.clicks) || 0), 0)
-    rows.push({ campaignId: c.id, campaignName: c.campaign_name, spend, leads, clicks, dailyBudget: Number(c.daily_budget ?? 0) })
+    const reading = (newestAdReadingPerCampaign((perf ?? []) as any[]).byCampaign.get(String(c.id)) ?? null) as any
+    rows.push({ campaignId: c.id, campaignName: c.campaign_name, spend: Number(reading?.spend) || 0, leads: Number(reading?.leads) || 0, clicks: Number(reading?.clicks) || 0, dailyBudget: Number(c.daily_budget ?? 0) })
   }
   const decision = decideBudgetRebalance(rows)
   if (!decision) return { proposed: false }

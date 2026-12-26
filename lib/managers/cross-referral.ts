@@ -295,17 +295,24 @@ async function publishLeadQualityReferrals(client?: Svc): Promise<SlaReferralSwe
     }
     const candidates = Array.from(byBrokerage.keys()).slice(0, MAX_BROKERAGES_PER_SWEEP)
     result.candidates = candidates.length
+    // EACH CAMPAIGN'S NEWEST READING, added across the tenant's campaigns (wave 159 round QZ, lane XG). A row is the platform's
+    // last-30-days total as of its sync (lib/kernel/ads.ts totalNewestAdReadings); adding every row in the window put up to
+    // 120× the real spend and leads in front of the ISA. A refused read skips the tenant — never a dispute built on a part.
+    const { totalNewestAdReadings, AD_READING_TIE_WINDOW } = await import("@/lib/kernel/ads")
     for (const brokerageId of candidates) {
       try {
-        let spend = 0, adLeads = 0
+        const readings: Array<{ id?: string | null; ad_campaign_id?: string | null; captured_at?: string | null; spend: number | null; leads: number | null }> = []
+        let refused: string | null = null
         for (const camp of (byBrokerage.get(brokerageId) ?? []).slice(0, 10)) {
-          const { data: perf } = await svc.from("ad_performance")
-            .select("spend, leads").eq("ad_campaign_id", camp.id).gte("captured_at", sinceIso).limit(200)
-          for (const p of (perf ?? []) as Array<{ spend: number | null; leads: number | null }>) {
-            spend += Number(p.spend) || 0
-            adLeads += Number(p.leads) || 0
-          }
+          const { data: perf, error: perfErr } = await svc.from("ad_performance")
+            .select("id, ad_campaign_id, captured_at, spend, leads").eq("ad_campaign_id", camp.id).eq("brokerage_id", brokerageId)
+            .gte("captured_at", sinceIso).order("captured_at", { ascending: false }).limit(AD_READING_TIE_WINDOW)
+          if (perfErr) { refused = perfErr.message; break }
+          readings.push(...((perf ?? []) as typeof readings))
         }
+        if (refused) { result.errors.push(`${brokerageId}: ad_performance read refused: ${refused}`); continue }
+        const totals = totalNewestAdReadings(readings)
+        const spend = totals.spend, adLeads = totals.leads
         if (spend <= 0 || adLeads < LEAD_QUALITY_MIN_PAID_LEADS) continue
         const { data: quals } = await svc.from("ai_isa_qualifications")
           .select("qualification_result").eq("brokerage_id", brokerageId).gte("qualified_at", sinceIso).limit(1000)
@@ -322,7 +329,7 @@ async function publishLeadQualityReferrals(client?: Svc): Promise<SlaReferralSwe
           fromManager: "ai_isa",
           toManager: "ads_manager",
           collabDomain: "lead_quality_spend",
-          ask: `Paid campaigns spent ${usd(spend)} for ${adLeads} reported leads in 30d (${usd(cpl)}/lead), but the qualification ledger shows ` +
+          ask: `Paid campaigns spent ${usd(spend)} for ${adLeads} reported leads in their last 30 days (${usd(cpl)}/lead, each campaign's latest reading), but the qualification ledger shows ` +
             (qualRows.length === 0
               ? `NO ISA qualification passes in the window — the CPL math has no conversion evidence behind it.`
               : `only ${qualified} of ${qualRows.length} qualification passes qualifying (${Math.round(qualifiedShare * 100)}% of the reported paid leads).`) +

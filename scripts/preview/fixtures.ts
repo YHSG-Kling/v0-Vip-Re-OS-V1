@@ -608,7 +608,7 @@ export function buildFixtures(): Db {
   const after = (isoAt: string, minutes: number) => new Date(Date.parse(isoAt) + minutes * 60_000).toISOString()
   const round2 = (n: number) => Math.round(n * 100) / 100
 
-  // ── FX1 · ads (lib/kernel/ads.ts loadAdsWorkspace): campaigns in five states, their creatives, their daily results ──
+  // ── FX1 · ads (lib/kernel/ads.ts loadAdsWorkspace): campaigns in five states, their creatives, their results readings ──
   // Housing ads run under the special ad category: 18–65, a 15-mile radius, no interest targeting (the fair-housing floor).
   {
     const targeting = (city: string) => ({ age_min: 18, age_max: 65, locations: [{ city, state: "FL", radius_miles: 15 }], interests: [] as string[], custom_audience_ids: [] as string[], excluded_audience_ids: [] as string[], lookalike_source_audience_id: null, income_percentile: "any", homeowner_status: "any" })
@@ -647,20 +647,33 @@ export function buildFixtures(): Db {
           approval_status: status === "draft" ? "draft" : "approved", created_at: iso((start ?? -2) - 2), updated_at: iso((start ?? -1) - 1),
         }))
       if (start === null) continue
-      // one results row per reporting day: a live campaign through yesterday, a paused one until its pause, an ended one to its end
+      // ONE READING PER SYNC, and each reading is a SNAPSHOT (wave 159 round QZ, lane XG; this fixture is shared — CROSS-LANE): the
+      // ingest (lib/ads/ad-performance-ingest.ts) asks each platform for its total over the LAST 30 DAYS and inserts a new row on
+      // every pass, so a row is "the last 30 days as of captured_at", never one day's delivery. These rows used to be daily
+      // increments, which made the old sum-every-row reader look right on the preview while the live table read up to 120× too
+      // high. A sync a day here: a live campaign through yesterday, a paused one until its pause, an ended one to its end; each
+      // reading carries what the campaign delivered in the 30 days ending that day, so its NEWEST reading is its last 30 days.
+      // creative_variation_id is null because the writer never sets it (toAdPerformanceRow).
       const lastDay = status === "ended" ? (end as number) : status === "paused" ? -6 : -1
       const step = status === "ended" ? 5 : 1
       const days: number[] = []
       for (let d = start; d <= lastDay; d += step) days.push(d)
-      days.forEach((d, k) => {
+      // What the campaign delivered on each delivery day (an ended campaign's day stands for its five).
+      const delivered = days.map((_, k) => {
         const f = 0.8 + ((k * 37) % 9) / 20
         const spend = round2((daily ?? (lifetime as number) / days.length) * f)
         const impressions = Math.round((spend / cpm) * 1000)
         const clicks = Math.round((impressions * ctrPct) / 100)
-        const leads = Math.round(clicks * leadRate)
+        return { spend, impressions, clicks, leads: Math.round(clicks * leadRate), link: Math.max(0, clicks - (k % 3)) }
+      })
+      days.forEach((d, k) => {
+        // The reading on day d: everything delivered in the 30 days ending d (d − 30, d].
+        const inWindow = delivered.filter((_, j) => days[j] <= d && days[j] > d - 30)
+        const sum = (pick: (x: (typeof delivered)[number]) => number) => inWindow.reduce((s, x) => s + pick(x), 0)
+        const spend = round2(sum((x) => x.spend)), impressions = sum((x) => x.impressions), clicks = sum((x) => x.clicks), leads = sum((x) => x.leads)
         put("ad_performance", {
-          id: fx("b5", n * 100 + k + 1), ad_campaign_id: id, brokerage_id: TENANT, creative_variation_id: fx("b4", n * 10 + (k % 2) + 1), captured_at: iso(d, 23),
-          impressions, clicks, link_clicks: Math.max(0, clicks - (k % 3)), ctr: impressions > 0 ? round2((clicks / impressions) * 100) : 0, spend, leads, conversions: leads,
+          id: fx("b5", n * 100 + k + 1), ad_campaign_id: id, brokerage_id: TENANT, creative_variation_id: null, captured_at: iso(d, 23),
+          impressions, clicks, link_clicks: sum((x) => x.link), ctr: impressions > 0 ? round2((clicks / impressions) * 100) : 0, spend, leads, conversions: leads,
           cost_per_lead: leads > 0 ? round2(spend / leads) : null, revenue_attributed: null, video_plays_3s: null, video_thruplays: null,
         })
       })

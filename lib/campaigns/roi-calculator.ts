@@ -108,7 +108,8 @@ export async function recalculateCampaignROI(
     // writers are the two create paths, app/actions/marketing-studio.ts:235 and
     // lib/kernel/marketing.ts:1534, both writing a literal 0; nothing in the
     // tree ever updates it from a ledger) — while the channel rollup below
-    // DERIVES cost for the same money: ad = Σ ad_performance.spend, direct_mail
+    // DERIVES cost for the same money: ad = each ad campaign's newest ad_performance reading (lib/kernel/ads.ts
+    // totalNewestAdReadings — wave 159 round QZ, lane XG; it was Σ over every snapshot), direct_mail
     // = Σ per_piece_cost × pieces_mailed. So a campaign's own row and the
     // channel it belongs to could disagree about what it cost and nothing said
     // so: cost_per_lead and roi_percentage were computed over a number the
@@ -219,29 +220,36 @@ export async function recalculateCampaignROI(
       if (adCampaigns && adCampaigns.length > 0) {
         const adCampaignIds = adCampaigns.map((a) => a.id)
 
-        // Sum ad performance. `spend` was ALREADY SELECTED here and thrown
-        // away while total_spend came from the hand-entered budget_spent — the
-        // ledger was in hand and unused. It is the derived spend now, the same
-        // Σ ad_performance.spend the channel rollup uses.
+        // The ad spend. `spend` was ALREADY SELECTED here and thrown away while
+        // total_spend came from the hand-entered budget_spent — the ledger was
+        // in hand and unused. It is the derived spend now.
+        //
+        // EACH AD CAMPAIGN'S NEWEST READING, added across the ad campaigns (wave
+        // 159 round QZ, lane XG). Every ad_performance row is the platform's
+        // last-30-days total as of its sync (lib/kernel/ads.ts, above
+        // newestAdReadingPerCampaign), so Σ over every row counted the same
+        // dollars once per 6-hour sync. The figure is therefore each campaign's
+        // trailing 30 days as of its latest reading — a lifetime total is not
+        // derivable from snapshots, and the note says which it is. Newest first,
+        // so a row cap keeps the newest readings, never the oldest.
         const { data: adPerf, error: adPerfError } = await supabase
           .from("ad_performance")
-          .select("spend, leads, conversions")
+          .select("id, ad_campaign_id, captured_at, spend, leads, conversions")
           .in("ad_campaign_id", adCampaignIds)
           .eq("brokerage_id", brokerageId)
+          .order("captured_at", { ascending: false })
 
         if (adPerfError) {
           console.error("[ROI Calculator] ad_performance read refused:", adPerfError.message)
           return { success: false, error: `ad_performance read refused: ${adPerfError.message}` }
         }
 
-        let adSpend = 0
-        for (const p of adPerf ?? []) {
-          adSpend += Number(p.spend ?? 0)
-          totalLeads += p.leads ?? 0
-          totalConversions += p.conversions ?? 0
-        }
-        derivedSpend = adSpend
-        derivedSpendNote = `Σ ad_performance.spend over ${adPerf?.length ?? 0} row(s) of ${adCampaignIds.length} ad campaign(s)`
+        const { totalNewestAdReadings } = await import("@/lib/kernel/ads")
+        const ads = totalNewestAdReadings(adPerf ?? [])
+        totalLeads += ads.leads
+        totalConversions += ads.conversions
+        derivedSpend = ads.spend
+        derivedSpendNote = `each ad campaign's newest ad_performance reading (its last 30 days as of ${ads.newestAt ? ads.newestAt.slice(0, 10) : "no reading"}): ${ads.campaigns} of ${adCampaignIds.length} ad campaign(s) have one, from ${ads.rowsRead} reading(s) read`
       } else {
         // No ad_campaigns child → the ledger exists but holds nothing for this
         // campaign: an HONEST ZERO, not "unknown". Stored budget_spent is not
@@ -773,25 +781,29 @@ export async function recalculateChannelPerformance(
       }
 
       if (channelType === "ad") {
+        // A TIME-WINDOWED reader (wave 159 round QZ, lane XG): it keeps the window's rows, and takes EACH CAMPAIGN'S NEWEST
+        // reading inside the window (lib/kernel/ads.ts totalNewestAdReadings) — the platform's last 30 days as of that sync.
+        // Adding every row in the window counted each campaign's same 30 days once per 6-hour sync. Blind spot: a snapshot's
+        // 30 days do not line up with this window's dates; the newest one inside it is the closest reading there is.
         const { data: adPerf, error: adPerfError } = await supabase
           .from("ad_performance")
-          .select("spend, leads, conversions")
+          .select("id, ad_campaign_id, captured_at, spend, leads, conversions")
           .eq("brokerage_id", brokerageId)
           .gte("captured_at", windowStart)
           .lte("captured_at", windowEnd)
+          .order("captured_at", { ascending: false })
 
         // §3: a refused read is not "no ads ran" (wave 152 — this error was discarded).
         if (adPerfError) {
           console.error("[ROI Calculator] ad_performance read refused:", adPerfError.message)
           return { success: false, error: `ad_performance read refused: ${adPerfError.message}` }
         }
-        let unpriced = 0
-        for (const p of adPerf ?? []) {
-          if (p.spend == null) unpriced++
-          spend += Number(p.spend ?? 0)
-          leads += p.leads ?? 0
-          conversions += p.conversions ?? 0
-        }
+        const { totalNewestAdReadings } = await import("@/lib/kernel/ads")
+        const ads = totalNewestAdReadings(adPerf ?? [])
+        const unpriced = ads.unpriced
+        spend += ads.spend
+        leads += ads.leads
+        conversions += ads.conversions
         channelSpendStatus = unpriced > 0 ? (spend > 0 ? "partial" : "unknown") : spend > 0 ? "confirmed" : "none"
       }
 
