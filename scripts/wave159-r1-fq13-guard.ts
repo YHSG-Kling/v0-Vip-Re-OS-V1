@@ -480,8 +480,11 @@ async function main() {
     const unmeasured = Stats ? plainText(render(h(Stats, { listing, metrics: null, contactId: C1 }))) : ""
     const measured = Stats ? plainText(render(h(Stats, { listing, metrics: { total_views: 12, showing_count: 0, inquiry_count: 0 }, contactId: C1 }))) : ""
     check("R14 POSITIVE CONTROL a measured rollup prints its counts, a measured zero included (\"12 Views\", \"0 Showings\")", /12 Views/.test(measured) && /0 Showings/.test(measured), measured.slice(0, 300))
-    check("R14 NEGATIVE with no rollup written each count says \"Not measured\" — never \"0 Views\"",
-      /Not measured Views/.test(unmeasured) && /Not measured Showings/.test(unmeasured) && /Not measured Inquiries/.test(unmeasured) && !/\b0 Views\b/.test(unmeasured), unmeasured.slice(0, 300))
+    // PIN MOVED (wave 159 round QZ, lane YA): the counts nobody took left their tiles — a tile is where a number goes — and are
+    // named together in one line ("Views, showings and inquiries are not measured for this listing yet"). The rule is unchanged:
+    // each such count is SAID as not measured, and none prints as 0.
+    check("R14 NEGATIVE with no rollup written each count is said as not measured — never \"0 Views\"",
+      /not measured/i.test(unmeasured) && /\bviews\b/i.test(unmeasured) && /\bshowings\b/i.test(unmeasured) && /\binquiries\b/i.test(unmeasured) && !/\b0 (Views|Showings|Inquiries)\b/.test(unmeasured), unmeasured.slice(0, 300))
     const act = fn(PF, "sellerListingActivity")
     const line = act ? act({ metrics: null, daysOnMarket: 42 }).activeLine : ""
     const zero = act ? act({ metrics: { total_views: 0, showing_count: 0, inquiry_count: 0 }, daysOnMarket: 42 }).activeLine : ""

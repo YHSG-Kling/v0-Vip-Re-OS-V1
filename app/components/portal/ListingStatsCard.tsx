@@ -94,6 +94,18 @@ export function ListingStatsCard({
   // listing_metrics rollup no one had written, beside "buyers are seeing it". Each count now says what it is: the number when
   // it was measured, "Not measured" when there is no rollup, "Unavailable" when the read was refused (portal-facts.ts).
   const counts = activity ?? sellerListingActivity({ metrics, daysOnMarket: market.days })
+  // WAVE 159 round QZ (lane YA): two of three tiles read "Not measured" — a tile is where a number goes, so a count nobody took
+  // still sat where a measurement sits. A count that was taken (a measured 0 included) or whose read was refused ("Unavailable")
+  // keeps its tile; the counts nobody takes are named together in ONE line instead, and never as 0.
+  const tiles: Array<{ icon: typeof Eye; label: string; count: ActivityCount }> = [
+    { icon: Eye, label: "Views", count: counts.views },
+    { icon: Users, label: "Showings", count: counts.showings },
+    { icon: TrendingUp, label: "Inquiries", count: counts.inquiries },
+  ]
+  const unmeasured = tiles.filter((t) => t.count.state === "not_measured").map((t) => t.label.toLowerCase())
+  const unmeasuredLine = unmeasured.length
+    ? `${(unmeasured.length === 1 ? unmeasured[0] : `${unmeasured.slice(0, -1).join(", ")} and ${unmeasured[unmeasured.length - 1]}`).replace(/^./, (c) => c.toUpperCase())} are not measured for this listing yet.`
+    : null
 
   // Determine banner color based on status
   const isUnderContract = stageKey === "under_contract" || stageKey === "pending"
@@ -141,9 +153,12 @@ export function ListingStatsCard({
 
           {/* Metrics */}
           <div className="flex flex-wrap items-center gap-6">
-            <MetricBadge icon={Eye} label="Views" count={counts.views} />
-            <MetricBadge icon={Users} label="Showings" count={counts.showings} />
-            <MetricBadge icon={TrendingUp} label="Inquiries" count={counts.inquiries} />
+            {tiles.filter((t) => t.count.state !== "not_measured").map((t) => (
+              <MetricBadge key={t.label} icon={t.icon} label={t.label} count={t.count} />
+            ))}
+            {unmeasuredLine && (
+              <p className="max-w-[16rem] text-xs text-muted-foreground" data-activity-unmeasured="">{unmeasuredLine}</p>
+            )}
             <Button variant="outline" asChild>
               <Link href={`/portal/${contactId}/listing`}>
                 View Details

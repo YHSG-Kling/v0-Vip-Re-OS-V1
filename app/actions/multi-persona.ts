@@ -15,6 +15,7 @@ import {
   isMilestoneStatus,
 } from "@/lib/transactions/coordination-status"
 import { requireContactAccess } from "@/lib/portal/require-contact-access"
+import { openTitleIssues, readTitleIssues } from "@/lib/title-portal/constants"
 
 // Multi-persona file covers brokerage admin, TC, lender, vendor, compliance,
 // team, agent, and client surfaces. Every dashboard read in this file used
@@ -1670,26 +1671,15 @@ export async function trackConditionClearance(loanId: string, promoteOnFullClear
 export async function trackTitleIssues(transactionId: string) {
   const supabase = await createClient()
 
-  const { data: titleInfo } = await supabase
-    .from("transaction_title_escrow")
-    .select("*")
-    .eq("transaction_id", transactionId)
-    .single()
+  // THE one reader and parser of a deal's title issues (lib/title-portal/constants.ts readTitleIssues — wave 159 round QZ, lane
+  // YA): the seller's home reads the same column through it (app/actions/portal-seller.ts getSellerDashboardData, OI-P10-2). The
+  // parse that lived here moved there unchanged: a JSON array is its items, plain text is one open moderate issue. The session
+  // client and its RLS scope this read, as before. A REFUSED read used to come back as no issues and `canClose: true`; it is now
+  // null, which the deal page already draws as "the triage could not run" (app/dashboard/transactions/[id]/page.tsx).
+  const read = await readTitleIssues(supabase, transactionId, null)
+  if (!read.ok) return null
 
-  // title_issues is a text column in schema — parse as JSON if structured
-  let issues: any[] = []
-  try {
-    issues = titleInfo?.title_issues
-      ? JSON.parse(titleInfo.title_issues)
-      : []
-  } catch {
-    // Plain text — treat as single unresolved issue
-    issues = titleInfo?.title_issues
-      ? [{ text: titleInfo.title_issues, status: "open", severity: "moderate" }]
-      : []
-  }
-
-  const unresolvedIssues = issues.filter((i) => i.status !== "resolved")
+  const unresolvedIssues = openTitleIssues(read.issues)
   const critical = unresolvedIssues.filter(
     (i) => i.severity === "critical"
   )

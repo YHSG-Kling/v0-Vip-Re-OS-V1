@@ -43,6 +43,14 @@ interface ClientActionCardProps {
   /** Start as one "Make a request" button that opens the form in place (wave 159 round QZ, lane XB — the seller home: the
    *  open form outweighed the listing status above it). Absent: the form is open, as before. */
   folded?: boolean
+  /** The seller's home has an accepted offer (wave 159 round QZ, lane YA — seller-home.tsx: the deal in escrow, or the listing
+   *  status the lifecycle writes at UNDER_CONTRACT, "pending" — "accepted offer, off the active market",
+   *  lib/listings/listing-status-sync.ts). The card then offers no price review and no free-text request: the dispatcher sends a
+   *  price ask to the agent's queue in any status (lib/portal/client-action-dispatch.ts — no status test), and a question about
+   *  the contract or closing classifies as advisory, which reaches no one (lib/voice-admin/intent-interface.ts
+   *  classifyClientIntent). The door that carries such a question to the agent is Messages, so that is what it offers. Sellers
+   *  only; absent, the card is as before. */
+  underContract?: boolean
 }
 
 interface ActionOutcome {
@@ -52,7 +60,7 @@ interface ActionOutcome {
   error?: string
 }
 
-export function ClientActionCard({ contactId, audience, folded = false }: ClientActionCardProps) {
+export function ClientActionCard({ contactId, audience, folded = false, underContract = false }: ClientActionCardProps) {
   const [open, setOpen] = useState(!folded)
   const [mode, setMode] = useState<Mode>(audience === "seller" ? "seller_ask" : "showing")
   const [message, setMessage] = useState("")
@@ -136,6 +144,30 @@ export function ClientActionCard({ contactId, audience, folded = false }: Client
   const description = audience === "seller"
     ? "Ask for a price review or any change on your listing — your agent reviews and confirms every request."
     : "Ask to tour a home or send any request — it goes straight onto your agent's desk."
+
+  // Accepted offer (sellers): one sentence from what the status means and ONE link to the door that reaches the agent (after
+  // every hook above).
+  if (audience === "seller" && underContract) {
+    return (
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between" data-client-action-under-contract="">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-primary shrink-0" />
+            <h2 className="font-semibold text-base text-foreground">Questions about your sale</h2>
+          </div>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            You have an accepted offer, so your home is off the active market. Ask your agent about the contract or closing in Messages — your agent sees it.
+          </p>
+        </div>
+        <Button size="sm" variant="outline" className="shrink-0" asChild>
+          <Link href={`/portal/${contactId}/messages`}>
+            <MessageCircleQuestion className="mr-2 h-4 w-4" />
+            Ask about the contract or closing
+          </Link>
+        </Button>
+      </div>
+    )
+  }
 
   // Folded: the heading, the one sentence and ONE button that opens the same form here (after every hook above).
   if (!open) {

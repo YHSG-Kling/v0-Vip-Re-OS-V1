@@ -172,7 +172,10 @@ async function main() {
     const sparse = facts ? facts(storyRow(), null) : null
     check("B2 NEGATIVE (absent at base) — a sparse record (a title, an artifact and one channel — the shape of the fixture's January newsletter) draws only what it holds, and says the rest in ONE sentence that names each missing fact",
       !!sparse && sparse.channels === "Email" && sparse.madeBy === null && sparse.topic === null && sparse.campaign === null && sparse.purpose === null && sparse.budget === null && sparse.chain === null
-        && typeof sparse.notRecorded === "string" && /^Not on record yet: /.test(sparse.notRecorded) && (sparse.notRecorded.match(/\./g) ?? []).length === 1
+        // PIN MOVED (round QZ pass 11, lane YA — reviewer: "Not on record yet: rights, contact, version …" read as system language):
+        // the sentence leads in plain words ("Not recorded for this piece yet: usage rights, a linked contact …"); the rule held is
+        // unchanged — ONE sentence that names each missing fact
+        && typeof sparse.notRecorded === "string" && /^Not recorded for this piece yet: /.test(sparse.notRecorded) && (sparse.notRecorded.match(/\./g) ?? []).length === 1
         && ["who made it", "rights", "cost", "version", "topic", "campaign", "purpose", "audience", "schedule", "engagement", "results", "delivery receipt", "decision", "next step"].every((w) => sparse.notRecorded.includes(w))
         && !/unknown|\bnone\b|not stated/.test(sparse.notRecorded), sparse ?? absent("storyFacts"))
     check("B2 NEGATIVE (absent at base) — with no decision on record and nothing set to follow, the sentence says so (wave 159 K2's rule: \"nothing is promised to follow\")",
@@ -192,7 +195,10 @@ async function main() {
       !!chain && chain(storyRow()) === null && chain(storyRow({ receipts: [{ id: "r" }] })) === "Newsletter → Email → 1 receipt" && !/no topic|no receipt|engagement unknown|no next trigger/.test(String(chain(storyRow({ receipts: [{ id: "r" }] })))),
       chain ? [chain(storyRow()), chain(storyRow({ receipts: [{ id: "r" }] }))] : absent("chainLine"))
     check("B5 NEGATIVE (red at base) — the story draws each row only from its fact (facts.X ? <dt>…) and the missing ones in the one sentence; the decision box only when a decision is on record",
-      /const facts = selected \? storyFacts\(selected, budget\) : null/.test(ccc) && /\{facts\.madeBy \? <><dt/.test(story) && /\{facts\.topic \? <><dt/.test(story)
+      /* PIN MOVED (round QZ pass 11, lane YA): the story also tells storyFacts whether it already shows the viewer's next step (the
+         piece is in their approval queue — the same test as "you decide it there"), so the sentence does not also say "next step"
+         is missing; wave159-ya drives that */
+      /const facts = selected \? storyFacts\(selected, budget, selected\.lifecycle\.stage === "awaiting_approval" && !!queueIds\?\.has\(selected\.sourceId\)\) : null/.test(ccc) && /\{facts\.madeBy \? <><dt/.test(story) && /\{facts\.topic \? <><dt/.test(story)
         && /\{facts\.chain \? <><dt className="text-muted-foreground">Path<\/dt><dd data-testid="ccc-chain">/.test(story) && /\{facts\.purpose \? <><dt className="text-muted-foreground">Purpose<\/dt><dd data-testid="ccc-campaign-purpose">/.test(story)
         && /data-ccc-not-recorded="">\{facts\.notRecorded\}/.test(story) && /\{selected\.arbiterChoice \? \(\s*<div[^>]*data-testid="ccc-arbiter-choice"/.test(story))
   }
@@ -219,8 +225,11 @@ async function main() {
     const line = fn(seam, "decisionsEmptyLine"), decider = fn(seam, "elsewhereDecider")
     const scriptDecider = decider ? decider({ sourceType: "video_scripts_library" }) : null
     const named = line && decider ? line(3, 2, [{ title: "Three costs first-time buyers forget", decider: scriptDecider }]) : null
+    // PIN MOVED (round QZ pass 11, lane YA — reviewer: "2 pieces are waiting for your approval" beside "3 awaiting approval", and the
+    // script sentence did not say it was the third): the line now leads with the total and calls the named piece "the other one".
+    // The rule held is unchanged — the piece and who decides it are named, in the door's own words (wave159-ya pins the new shape).
     check("C2 NEGATIVE (absent at base) — \"1 more is with its approver\" names the piece and its approver: the video script, and a team lead or broker over its writer or the compliance officer, in the video library",
-      named === "2 pieces are waiting for your approval. “Three costs first-time buyers forget” is a video script: a team lead or broker over the agent who wrote it, or the compliance officer, approves it in the video library.", named ?? absent("elsewhereDecider"))
+      !!named && named.includes("“Three costs first-time buyers forget”") && named.includes(`${scriptDecider}.`) && /\b2 are yours to decide\b/.test(named), named ?? absent("elsewhereDecider"))
     check("C3 POSITIVE CONTROL the readings without that list are unchanged (wave159-ta D4, wave159-fd A1), and a list that does not account for every piece is never named as the whole",
       !!line && line(3, 1) === "1 piece is waiting for your approval. 2 more are with their approver." && line(3, null) === "3 pieces are awaiting approval." && line(3, 0) === "Nothing is waiting on your decision — 3 pieces are with their approver."
         && line(0, 0) === "Nothing is waiting on your decision." && line(3, 1, [{ title: "x", decider: null }]) === "1 piece is waiting for your approval. 2 more are with their approver.")
