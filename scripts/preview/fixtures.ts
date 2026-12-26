@@ -889,6 +889,8 @@ export function buildFixtures(): Db {
     fields: [
       { key: "name", label: "Full name", type: "text", required: true },
       { key: "email", label: "Email", type: "email", required: true },
+      // Not "property_address": that key makes the submission a home-value request (lib/kernel/lead-magnets.ts).
+      { key: "home_asked_about", label: "Which home or address? (optional)", type: "text" },
       { key: "message", label: "How can we help?", type: "textarea" },
     ],
     thank_you_message: "Thank you — someone from Larkhaven Realty Group will be in touch.", redirect_url: null, tcpa_disclosure_text: null, created_at: iso(-20), updated_at: iso(-2),

@@ -5,6 +5,7 @@ import { ConsentBoxes, useConsentBoxes } from '@/app/components/forms/ConsentBox
 import { PHONE_FIELD_KEY, formHasPhoneField, phoneFieldProblem } from '@/lib/kernel/compliance/consent-component'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import { readableTextOn } from '@/lib/platform/product-brand'
 
 type FormField = {
   key: string
@@ -28,9 +29,11 @@ interface Props {
   form: FormDef
   /** The name the consent names — THE one brand rule, resolved by the page exactly as the kernel re-renders it. */
   consentBrandName?: string
+  /** The brokerage's own color, when it set one — paints the one button. */
+  brandColor?: string
 }
 
-export default function FormRenderer({ form, consentBrandName = 'our brokerage' }: Props) {
+export default function FormRenderer({ form, consentBrandName = 'our brokerage', brandColor }: Props) {
   const router = useRouter()
   const [values, setValues] = useState<Record<string, string>>({})
   const consent = useConsentBoxes('web_form', consentBrandName)
@@ -170,6 +173,7 @@ export default function FormRenderer({ form, consentBrandName = 'our brokerage' 
       <button
         type="submit"
         disabled={isPending || !consent.serviceGiven}
+        style={brandColor ? { backgroundColor: brandColor, color: readableTextOn(brandColor) } : undefined}
         className="w-full rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
       >
         {/* WHAT THE BUTTON DOES (lane XF): "Submit" named the mechanism. A lead form sends the visitor's request — the word

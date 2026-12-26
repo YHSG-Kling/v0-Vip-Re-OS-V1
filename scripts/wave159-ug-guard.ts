@@ -454,9 +454,10 @@ async function main() {
   // link stays an outline (wave159-wb WB2).
   const formAt = ag.html.indexOf("Get in touch with"), h1At = ag.html.indexOf("<h1")
   const header = h1At >= 0 && formAt > h1At ? ag.html.slice(h1At, formAt) : ""
-  check("UG7 NEGATIVE (red at base: the header's filled \"What's My Home Worth?\" competed with the form's filled \"Send Message\") — one filled control per view: the header's first direct contact, then the form's \"Send Message\"; the home-value link is an outline action",
+  // PIN MOVED (wave 159 round QZ, lane YB): the home-value action is a text link now, not an outline button; never filled.
+  check("UG7 NEGATIVE (red at base: the header's filled \"What's My Home Worth?\" competed with the form's filled \"Send Message\") — one filled control per view: the header's first direct contact, then the form's \"Send Message\"; the home-value link is never filled",
     JSON.stringify(filled(header)) === JSON.stringify(["Call Jordan"]) && JSON.stringify(filled(ag.html.slice(formAt))) === JSON.stringify(["Send Message"]) && JSON.stringify(filled(ag.html)) === JSON.stringify(["Call Jordan", "Send Message"])
-      && !/background-color/.test(/<a\b[^>]*>/.exec(homeValue)?.[0] ?? "") && /\bborder\b/.test(/<a\b[^>]*>/.exec(homeValue)?.[0] ?? ""), { filled: filled(ag.html), header: filled(header), homeValue: /<a\b[^>]*>/.exec(homeValue)?.[0]?.slice(0, 300) })
+      && !/background-color/.test(/<a\b[^>]*>/.exec(homeValue)?.[0] ?? ""), { filled: filled(ag.html), header: filled(header), homeValue: /<a\b[^>]*>/.exec(homeValue)?.[0]?.slice(0, 300) })
 
   // UG8 (integrator, from this lane's note): agents.listings_active has no writer (live 2026-12-24: 0 of 5 rows set; only the
   // privileged-column trigger names it). Its two readers — the agent page's stat and the goals prompt — count the rows instead.

@@ -261,8 +261,10 @@ async function main() {
   check("WB2 POSITIVE CONTROL: the header renders Call, Email and the home-value link", /Call Jordan/.test(visible(hero)) && /Email Jordan/.test(visible(hero)) && !!homeValueTag, visible(hero).slice(0, 300))
   check("WB2 NEGATIVE (red at base: Call / Email / What's My Home Worth were three equal outlines) — the header has exactly ONE filled action, the first way to reach the agent (a number is on file: Call)",
     JSON.stringify(filled(hero)) === JSON.stringify(["Call Jordan"]), filled(hero))
-  check("WB2 POSITIVE: the home-value link stays an outline, and the rest of the page fills only \"Send Message\" (far below the header — never in its view)",
-    !/background-color|\bbg-primary\b/.test(homeValueTag) && /\bborder\b/.test(homeValueTag) && JSON.stringify(filled(ag.html.slice(ag.html.indexOf("Get in touch with")))) === JSON.stringify(["Send Message"]),
+  // PIN MOVED (wave 159 round QZ, lane YB): WAS "stays an outline". Screen pass 10 found four equal buttons; the home-value
+  // link is a text link now. The rule kept: it is never filled.
+  check("WB2 POSITIVE: the home-value link is never filled, and the rest of the page fills only \"Send Message\" (far below the header — never in its view)",
+    !/background-color|\bbg-primary\b/.test(homeValueTag) && JSON.stringify(filled(ag.html.slice(ag.html.indexOf("Get in touch with")))) === JSON.stringify(["Send Message"]),
     { homeValueTag: homeValueTag.slice(0, 200), rest: filled(ag.html.slice(ag.html.indexOf("Get in touch with"))) })
   const mailOnly = await agentPage({ agent: { phone_mobile: null, phone_office: null }, user: { phone: null } })
   const neither = await agentPage({ agent: { phone_mobile: null, phone_office: null }, user: { phone: null, email: null } })
