@@ -13,6 +13,66 @@ export type LeadIntent = ContactIntent
 export type LeadStatus = "new" | "enriched" | "qualified" | "converted" | "rejected"
 export type LeadSource = "scraped" | "website_form" | "ghl" | "manual"
 
+// ── REJECTING A LEAD: THE ONE REASON LIST ───────────────────────────────────────────────────────────────────────────
+// OWNER RULING 2026-12-26 (OI-P10-4), verbatim: "Rejecting a lead should prompt a reason". The list is the integrator's, from
+// normal lead-routing practice (wave 159 round QZ pass 11, lane YC). The CODE is what is stored and ledgered and never changes;
+// the LABEL is what a person reads. Every reader decides through decideLeadRejectionReason below: the Lead Desk's dialog
+// (app/leads/page.tsx), the server action (app/actions/lead-management.ts rejectLead) and the service
+// (lib/application/lead-application-service.ts serviceRejectLead) — so the dialog is never the only check.
+export const LEAD_REJECTION_REASONS = [
+  { code: "duplicate", label: "Duplicate of another lead", noteRequired: false },
+  { code: "bad_contact_details", label: "Wrong or unreachable contact details", noteRequired: false },
+  { code: "not_a_real_inquiry", label: "Not a real inquiry (spam or test)", noteRequired: false },
+  { code: "has_another_agent", label: "Already working with another agent", noteRequired: false },
+  { code: "outside_service_area", label: "Outside our service area", noteRequired: false },
+  { code: "not_buying_or_selling", label: "Not looking to buy or sell", noteRequired: false },
+  { code: "other", label: "Other", noteRequired: true },
+] as const
+
+export type LeadRejectionReasonCode = (typeof LEAD_REJECTION_REASONS)[number]["code"]
+
+/** What a caller passes: a reason code alone, or a code with an optional note (required for "other"). */
+export type LeadRejectionInput = LeadRejectionReasonCode | { code: string; note?: string | null }
+
+/** The longest note kept with a rejection. */
+export const LEAD_REJECTION_NOTE_MAX = 500
+
+export type LeadRejectionDecision =
+  | { ok: true; code: LeadRejectionReasonCode; label: string; note: string | null }
+  | { ok: false; error: string }
+
+/**
+ * PURE — is this a reason a lead may be rejected for? A code from the list is required; "other" also needs a note. Anything
+ * else (nothing, an empty string, a code not on the list, "other" with a blank note, an over-long note) is refused in words a
+ * person can read, and the caller writes nothing.
+ */
+export function decideLeadRejectionReason(input: unknown): LeadRejectionDecision {
+  const raw: { code?: unknown; note?: unknown } | null =
+    typeof input === "string" ? { code: input } : input && typeof input === "object" ? (input as { code?: unknown; note?: unknown }) : null
+  const code = typeof raw?.code === "string" ? raw.code.trim() : ""
+  const reason = LEAD_REJECTION_REASONS.find((r) => r.code === code)
+  if (!reason) return { ok: false, error: "Choose a reason for rejecting this lead. Nothing was changed." }
+  const note = typeof raw?.note === "string" ? raw.note.trim() : ""
+  if (reason.noteRequired && !note) return { ok: false, error: "Add a short note when the reason is Other. Nothing was changed." }
+  if (note.length > LEAD_REJECTION_NOTE_MAX) {
+    return { ok: false, error: `Keep the note to ${LEAD_REJECTION_NOTE_MAX} characters or fewer. Nothing was changed.` }
+  }
+  return { ok: true, code: reason.code, label: reason.label, note: note || null }
+}
+
+/**
+ * PURE — a lead's notes after it is rejected: every note already there, kept byte for byte, then one dated line saying why.
+ * A rejection never replaces what a person wrote (the service used to overwrite `notes` with "Rejected: …").
+ */
+export function leadNotesAfterRejection(
+  existing: string | null | undefined,
+  reason: { label: string; note: string | null },
+  now: Date,
+): string {
+  const line = `Rejected ${now.toISOString().slice(0, 10)}: ${reason.label}${reason.note ? ` (${reason.note})` : ""}`
+  return typeof existing === "string" && existing.trim() ? `${existing}\n\n${line}` : line
+}
+
 export interface Lead {
   id: string
   source: LeadSource
