@@ -1,4 +1,5 @@
 import { documentOpenHref } from "@/lib/storage/signed-doc-url"
+import { VENDOR_COI_DOCUMENT_TYPE, type VendorCoiUpload } from "@/lib/vendors/insurance-posture"
 import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { Suspense } from "react"
@@ -304,6 +305,24 @@ export default async function VendorsPage({
   }))
   const canRevokeAccess = isAdminOrBroker({ user_type: profile.user_type ?? "" })
 
+  // VENDOR CERTIFICATE UPLOADS WAITING FOR REVIEW (lane YG, OI-P7-2) — this tenant's only (brokerage from the session).
+  // A refused read is logged; the insurance badges are computed from the vendor rows and do not depend on it.
+  const { data: coiRows, error: coiErr } = await createServiceClient()
+    .from("client_documents")
+    .select("document_url, expiration_date, created_at, metadata")
+    .eq("brokerage_id", profile.brokerage_id)
+    .eq("document_type", VENDOR_COI_DOCUMENT_TYPE)
+    .is("verified_at", null)
+    .order("created_at", { ascending: false })
+    .limit(200)
+  if (coiErr) console.error("[vendors] certificate uploads read refused:", coiErr.message)
+  const pendingCoiByVendor: Record<string, VendorCoiUpload> = {}
+  for (const r of (coiRows ?? []) as any[]) {
+    const id = r.metadata?.vendor_id as string | undefined
+    if (!id || pendingCoiByVendor[id]) continue // newest first
+    pendingCoiByVendor[id] = { href: documentOpenHref(r.document_url), ref: r.document_url, statedExpiry: r.expiration_date ?? null, uploadedAt: r.created_at, reviewedAt: null }
+  }
+
   // PLATFORM INVITATIONS — the front door for the vendor portal. vendor_invitations
   // has had a writer (app/actions/vendor-invite.ts) and an acceptance page
   // (/vendor-invite/[token]) since round 15, but NO surface ever called the
@@ -484,6 +503,7 @@ export default async function VendorsPage({
         <TabsContent value="marketplace" className="space-y-4">
           <Suspense fallback={<div className="animate-pulse">Loading vendor directory...</div>}>
             <VendorDirectoryClient
+              pendingCoiByVendor={pendingCoiByVendor}
               initialVendors={vendors}
               recentBookings={recentBookings}
               pendingRatings={pendingRatings}

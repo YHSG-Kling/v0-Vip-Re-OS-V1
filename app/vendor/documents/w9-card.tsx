@@ -14,6 +14,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { FileBadge, Loader2, ExternalLink, AlertTriangle } from "lucide-react"
 import { uploadVendorW9Action, getMyVendorW9Action } from "@/app/actions/vendor-w9"
+import { uploadMyVendorCoiAction, type MyVendorCoi } from "@/app/actions/vendor-documents"
+import { VENDOR_COI_REVIEWED_LABEL, VENDOR_COI_WAITING_LABEL } from "@/lib/vendors/insurance-posture"
 // Client-safe pure vocab module — never the IO half (keeps the dispatch rail
 // out of the client bundle).
 import {
@@ -173,6 +175,102 @@ export function VendorW9Card({ vendorId, w9: initialW9 }: { vendorId: string; w9
                 <Button size="sm" variant="ghost" onClick={() => setShowForm(false)} disabled={isPending}>Cancel</Button>
               )}
             </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+/**
+ * The vendor's certificate of insurance (wave 159 round QZ, lane YG — OI-P7-2). What the brokerage has on record, and the
+ * vendor's latest upload, which reads "waiting" until staff record it. Kept beside the W-9 card: same page, same rail.
+ */
+export function VendorCoiCard({ vendorId, coi }: { vendorId: string; coi: MyVendorCoi }) {
+  const router = useRouter()
+  const [isPending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  const [expiry, setExpiry] = useState("")
+  const [file, setFile] = useState<File | null>(null)
+
+  function handleSubmit() {
+    setError(null)
+    if (!file) { setError("Attach the certificate (PDF or scan)"); return }
+    startTransition(async () => {
+      const reader = new FileReader()
+      const base64 = await new Promise<string>((resolve, reject) => {
+        reader.onload = () => resolve((reader.result as string).split(",")[1] ?? "")
+        reader.onerror = () => reject(new Error("Could not read the file"))
+        reader.readAsDataURL(file)
+      }).catch(() => null)
+      if (!base64) { setError("Could not read the file"); return }
+      const r = await uploadMyVendorCoiAction({ vendorId, file: { name: file.name, type: file.type, base64 }, expiry })
+      if (!r.success) { setError(r.error); return }
+      setFile(null)
+      setExpiry("")
+      router.refresh()
+    })
+  }
+
+  const upload = coi.ok ? coi.latestUpload : null
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm flex items-center gap-2">
+          <FileBadge className="h-4 w-4" />
+          Certificate of insurance
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {!coi.ok ? (
+          <p className="text-amber-700">{coi.error}</p>
+        ) : (
+          <div className="rounded border p-3">
+            <p className="font-medium">
+              {coi.insurance.expiry ? `Expiry on the brokerage's record: ${coi.insurance.expiry}` : "The brokerage has no expiry date on record yet."}
+            </p>
+            {coi.insurance.expiry && (
+              <p className="text-xs text-muted-foreground">
+                {coi.insurance.label}{coi.insurance.carrier ? ` · ${coi.insurance.carrier}` : ""}
+              </p>
+            )}
+          </div>
+        )}
+        {upload && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded border p-3">
+            <div>
+              <p className="font-medium">{upload.reviewedAt ? VENDOR_COI_REVIEWED_LABEL : VENDOR_COI_WAITING_LABEL}</p>
+              <p className="text-xs text-muted-foreground">
+                Your upload of {new Date(upload.uploadedAt).toLocaleDateString()}
+                {upload.statedExpiry ? ` · expiry you entered: ${upload.statedExpiry}` : ""}
+              </p>
+            </div>
+            {upload.href && (
+              <a href={upload.href} target="_blank" rel="noopener noreferrer"
+                 className="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                <ExternalLink className="h-3 w-3" /> Open
+              </a>
+            )}
+          </div>
+        )}
+        {coi.ok && (
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs">
+                <span className="font-medium">New certificate (PDF or scan)</span>
+                <input type="file" accept="application/pdf,image/png,image/jpeg"
+                       onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block text-sm" />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium">Expiry date on it</span>
+                <input type="date" className="w-full rounded border px-2 py-1.5 text-sm" value={expiry}
+                       onChange={(e) => setExpiry(e.target.value)} />
+              </label>
+            </div>
+            {error && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded p-2">{error}</p>}
+            <Button size="sm" onClick={handleSubmit} disabled={isPending}>
+              {isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Uploading…</> : "Upload certificate"}
+            </Button>
           </div>
         )}
       </CardContent>
