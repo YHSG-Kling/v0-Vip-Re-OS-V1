@@ -34,10 +34,10 @@ interface PublicOpenHouseEvent {
   ended: boolean
   /** The listing's public showing request, when the listing is publicly visible (getOpenHouseEventPublic decides). */
   privateShowingHref: string | null
-  listing: { address: string; city: string | null; state: string | null } | null
+  listing: { address: string; city: string | null; state: string | null; facts?: { price: number | null; beds: number | null; baths: number | null; sqft: number | null } | null } | null
   brokerageName: string | null
   branding: { appName: string | null; logoUrl: string | null; primaryColor: string | null } | null
-  agent: { displayName: string | null; photoUrl: string | null } | null
+  agent: { displayName: string | null; photoUrl: string | null; phone?: string | null; phoneIsOffice?: boolean } | null
   /** A broker open (wave 147, lane 147Z): the visitors are cooperating agents — no consumer consent is asked of them. */
   brokerOpen?: boolean
 }
@@ -73,6 +73,13 @@ export function SignInKiosk({ event }: Props) {
   // fixed white (lane XF): the brokerage's own color now reaches this page (getOpenHouseEventPublic), and some are light.
   const onPrimary = readableTextOn(primaryColor)
   const agentName = agent?.displayName ?? "Your Agent"
+  const facts = event.listing?.facts
+  const factsLine = [
+    facts?.price ? `$${Number(facts.price).toLocaleString("en-US")}` : "",
+    facts?.beds != null ? `${facts.beds} bd` : "",
+    facts?.baths != null ? `${facts.baths} ba` : "",
+    facts?.sqft != null ? `${Number(facts.sqft).toLocaleString("en-US")} sqft` : "",
+  ].filter(Boolean).join(" · ")
   /**
    * The TCPA disclosure names the party the visitor is consenting to hear from,
    * so it prefers brokerages.name — the actual entity — over the white-label
@@ -163,6 +170,7 @@ export function SignInKiosk({ event }: Props) {
                 {[event.listing.city, event.listing.state].filter(Boolean).join(", ")}
               </p>
             )}
+            {factsLine ? <p className="text-base font-semibold mt-1" data-kiosk-home-facts="">{factsLine}</p> : null}
             <p className="text-sm font-medium mt-1 opacity-90">
               <time dateTime={event.eventDate}>{event.dateLabel}</time>
               {event.timeLabel && ` · ${event.timeLabel}`}
@@ -181,7 +189,15 @@ export function SignInKiosk({ event }: Props) {
                 <span className="text-sm font-bold">{tenantInitials(agent.displayName) || agentName[0]?.toUpperCase()}</span>
               </div>
             )}
-            <span className="text-sm font-medium">{agentName}</span>
+            <span className="flex flex-col text-left" data-kiosk-host="">
+              <span className="text-xs opacity-90">Your host</span>
+              <span className="text-sm font-medium leading-tight">{agentName}</span>
+              {agent.phone ? (
+                <a href={`tel:${agent.phone}`} className="inline-flex min-h-11 items-center text-sm underline underline-offset-2">
+                  {agent.phone}{agent.phoneIsOffice ? " (office)" : ""}
+                </a>
+              ) : null}
+            </span>
           </div>
         )}
       </header>

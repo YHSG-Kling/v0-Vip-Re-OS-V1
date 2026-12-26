@@ -311,8 +311,10 @@ async function main() {
     errLines.length > 0 && !errLines.some((l) => STALE.test(l)) && errLines.some((l) => /name and an email or a phone number/i.test(l)), errLines)
   const consentRoot = (html: string) => classOf(/<div\b[^>]*data-consent-component="[^"]*"[^>]*>/.exec(html)?.[0] ?? /<div\b[^>]*class="[^"]*"[^>]*data-consent-component[^>]*>/.exec(html)?.[0] ?? "")
   const agentConsent = consentRoot(form)
-  check("XF2 NEGATIVE (red at base: the legal words 12 px at every width on a page that has the room) — the consent words are 14 px from sm (12 px, the widget floor, only on a phone)",
-    agentConsent.includes("text-xs") && agentConsent.includes("leading-relaxed") && agentConsent.includes("sm:text-sm"), agentConsent)
+  // PIN MOVED (wave 159 round QZ, lane YB): WAS 12 px on a phone and 14 px from sm (the compact widget size). Screen pass 10
+  // still read the words as small grey type, so these pages drop `compact`: 14 px at every width, never smaller.
+  check("XF2 NEGATIVE (red at base: the legal words 12 px at every width on a page that has the room) — the consent words are 14 px at every width",
+    agentConsent.includes("text-sm") && agentConsent.includes("leading-relaxed") && !agentConsent.includes("text-xs"), agentConsent)
   check("XF2 POSITIVE CONTROL (OWNER, unchanged): the form shows the owner's label, the same words, leading the consent", labelOf(form) === LABEL_TEXT && form.indexOf("data-consent-counsel-review") < form.indexOf("data-consent-service-notice"), labelOf(form))
 
   // ═══ XF3 — the listing page ═══
@@ -369,7 +371,8 @@ async function main() {
     const M = await load(file)
     const html = fn(M, name) ? render(h(M[name], props)) : `NOT RENDERED ${M?.__err ?? ""}`
     const root = consentRoot(html)
-    check(`XF3 NEGATIVE (${name}; red at base: 12 px until lg — 1024 px) — the consent words are 14 px from sm, as on the agent page`, root.includes("text-xs") && root.includes("sm:text-sm") && !root.includes("lg:text-sm"), root.filter((c) => /text-/.test(c)))
+    // PIN MOVED (lane YB): as XF2 — 14 px at every width now.
+    check(`XF3 NEGATIVE (${name}; red at base: 12 px until lg — 1024 px) — the consent words are 14 px, as on the agent page`, root.includes("text-sm") && !root.includes("text-xs") && !root.includes("lg:text-sm"), root.filter((c) => /text-/.test(c)))
     check(`XF3 POSITIVE CONTROL (${name}; OWNER, unchanged): the owner's label leads the consent words`, labelOf(html) === LABEL_TEXT, labelOf(html))
     if (name === "PublicShowingForm") {
       const fs = /<fieldset\b[^>]*>\s*<legend\b[^>]*>\s*Are you currently working/.exec(html)?.[0] ?? ""

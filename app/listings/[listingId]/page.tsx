@@ -438,8 +438,9 @@ export default async function PublicListingPage({ params, searchParams }: Listin
           over "No photos available". SHORTER AGAIN from lg up (lane WB): at 1440 the 340 px cover was mostly empty gradient
           above one line of title; its words need ~250 px once the title and price share a row, as they do from lg. A phone and a
           tablet keep 340 px, where the price can wrap under the title. SHORTER STILL from lg (lane XF): 260 px was still ~110 px of
-          bare color above the title at 1440 and pushed the request below the first screen; the top line and the title need ~210. */}
-      <div className={`relative w-full bg-gray-900 ${hasHeroPhoto ? "" : "h-[340px] lg:h-[220px]"}`} style={hasHeroPhoto ? { height: "min(60vh, 540px)" } : undefined} data-listing-hero-frame="">
+          bare color above the title at 1440 and pushed the request below the first screen; the top line and the title need ~210.
+          TIGHTER (lane YB): 200 px from lg and 300 px below it — what the top line, the title and a wrapped price need. */}
+      <div className={`relative w-full bg-gray-900 ${hasHeroPhoto ? "" : "h-[300px] lg:h-[200px]"}`} style={hasHeroPhoto ? { height: "min(60vh, 540px)" } : undefined} data-listing-hero-frame="">
         {hasHeroPhoto ? (
           <Image
             src={heroPhoto!.file_url || heroPhoto!.thumbnail_url}
@@ -559,7 +560,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
         <div className="lg:col-span-2 lg:col-start-1 lg:row-start-1 space-y-8">
           {/* Property stats */}
           <section>
-            <div className={`grid grid-cols-2 gap-4 ${tileCount === 5 ? "sm:grid-cols-5" : "sm:grid-cols-4"}`} data-listing-tiles="">
+            <div className={`grid grid-cols-2 gap-4 ${tileCount === 5 ? "sm:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.4fr)]" : "sm:grid-cols-4"}`} data-listing-tiles="">
               {listing.bedrooms != null && (
                 <div className="flex flex-col items-center gap-1 p-4 rounded-xl border border-gray-200 bg-gray-50">
                   <Bed className="h-6 w-6 text-[var(--tenant)]" />
@@ -592,7 +593,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
                 </div>
               )}
               {lone && (
-                <div className={`flex flex-col items-center justify-center gap-1 p-4 rounded-xl border border-gray-200 bg-gray-50 text-center ${tileCount % 2 === 1 ? "col-span-2 sm:col-span-1" : ""}`} data-listing-lone-fact="">
+                <div className={`flex flex-col items-center justify-center gap-1 px-2 py-4 rounded-xl border border-gray-200 bg-gray-50 text-center ${tileCount % 2 === 1 ? "col-span-2 sm:col-span-1" : ""}`} data-listing-lone-fact="">
                   <Home className="h-6 w-6 text-[var(--tenant)]" aria-hidden="true" />
                   <span className="text-lg font-bold leading-tight text-gray-900">{lone[1]}</span>
                   <span className="text-xs text-gray-500">{lone[0]}</span>
