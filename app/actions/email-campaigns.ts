@@ -517,8 +517,9 @@ async function campaignRevisionAfter(campaignId: string, brokerageId: string, up
 }
 
 // ─── STANDING AUTOMATION POLICY (wave 159, lane Y10 — DG-08, G159-N22) ──────────
-// A brokerage-level approver (a roster seat — broker, admin, owner, compliance officer — or a role grant pinned to this tenant:
-// lib/kernel/approval-authority.ts standingPolicySignerPermitted) may authorize an EXACT class of low-risk scheduled email sends:
+// A brokerage signer (a roster seat — broker, broker admin, owner, admin — or a role grant of one pinned to this tenant:
+// lib/kernel/approval-authority.ts standingPolicySignerPermitted; owner ruling OI-P9-7, lane YF: never a compliance officer, who
+// reviews pieces and does not commit the brokerage to automated sending) may authorize an EXACT class of low-risk scheduled email sends:
 // channel, purpose, audience, templates (never free-written copy), senders, a recipient ceiling, a start and an expiry. The
 // policy is stored under publication_approval.standing_automation (the ONE settings writer, versioned as tenant policy), signed
 // with a SHA-256 digest and receipted on the action ledger under the signer's session. Revoking it is a separate receipted act.
@@ -621,7 +622,7 @@ export async function revokeStandingEmailAutomationPolicy(policyId: string, reas
     const { createServiceClient } = await import("@/lib/supabase/service")
     const svc = createServiceClient()
     const authority = await import("@/lib/kernel/approval-authority")
-    const signer = await authority.standingPolicySignerPermitted(svc, auth.brokerageId, auth.userId)
+    const signer = await authority.standingPolicySignerPermitted(svc, auth.brokerageId, auth.userId, "revoke")
     if (!signer.ok) return { success: false, error: `Not revoked — ${signer.reason}.` }
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     const revoked = async (): Promise<{ success: true } | { success: false; error: string }> => {

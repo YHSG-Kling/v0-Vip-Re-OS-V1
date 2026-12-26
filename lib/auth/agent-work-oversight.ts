@@ -53,7 +53,7 @@ type Svc = SupabaseClient<any, any, any>
 const TEAM_LEAD_USER_TYPES: ReadonlySet<string> = new Set(["team_lead", "team_leader"])
 /** The roster's office admins — the roster minus the two seats judged by another rule here (a team lead by their team, a
  *  compliance officer tenant-wide). Derived by subtraction, never restated (CLAUDE.md §4). */
-const OFFICE_ADMIN_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
+export const OFFICE_ADMIN_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
 
 /** `unreadable` marks a refusal because a READ failed (fail closed) — distinct from "out of reach", so a caller that has another
  *  way to admit (the deal desk's own-deal step) never takes a blind read as a plain "no". */

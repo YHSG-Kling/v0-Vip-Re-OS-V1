@@ -51,6 +51,11 @@ export async function sendPortalMessage(params: SendMessageParams): Promise<{
   success: boolean
   message?: PortalMessage
   error?: string
+  /** The contact has no assigned agent: the words went to the brokerage's lead desk (no thread row), and `notice` says so. */
+  deskDelivered?: boolean
+  notice?: string
+  /** No desk seat could be told. `error` is the sentence for the client. */
+  undeliverable?: boolean
 }> {
   try {
     const supabase = await createClient()
@@ -87,7 +92,7 @@ export async function sendPortalMessage(params: SendMessageParams): Promise<{
     // branches below are what decide access.
     const { data: contact, error: contactError } = await createServiceClient()
       .from("contacts")
-      .select("id, agent_id, brokerage_id")
+      .select("id, agent_id, brokerage_id, team_id")
       .eq("id", contactId)
       .maybeSingle()
 
@@ -131,7 +136,7 @@ export async function sendPortalMessage(params: SendMessageParams): Promise<{
         return { success: false, error: "No access to this contact" }
       }
       if (!contact.agent_id) {
-        return { success: false, error: "No agent is assigned to this account yet" }
+        return await deliverToLeadDesk({ userId: user.id, contactId, brokerageId: contact.brokerage_id, teamId: contact.team_id ?? null, body: messageBody.trim() })
       }
       agentId = contact.agent_id
       // A client cannot post as their agent, whatever the caller asked for.
@@ -244,6 +249,48 @@ export async function sendPortalMessage(params: SendMessageParams): Promise<{
   } catch (error) {
     return handleError(error, "sendPortalMessage")
   }
+}
+
+/**
+ * A PORTAL MESSAGE FROM A CONTACT WITH NO ASSIGNED AGENT goes to the brokerage's lead desk (wave 159 round QZ, lane YJ; contacts
+ * belong to the brokerage, CLAUDE.md §5). The seats are the ones lib/auth/lead-visibility.ts admits, of the CONTACT'S OWN tenant
+ * (read from the contact row, never the request): the brokerage-wide human desk, plus a team lead only where the lead rule gives
+ * them this contact (the team IS the tenant, or the contact is stamped to their team). The bell is the notification rows; there is
+ * no thread row (client_portal_messages.agent_id is required). No seat, or no row written, is never "sent". Nothing replies.
+ * Not exported: every export of this file is a public endpoint.
+ */
+async function deliverToLeadDesk(p: { userId: string; contactId: string; brokerageId: string; teamId: string | null; body: string }) {
+  const svc = createServiceClient()
+  const { data: b, error: bErr } = await svc.from("brokerages").select("name").eq("id", p.brokerageId).maybeSingle()
+  const name = bErr ? null : ((b as { name?: string | null } | null)?.name?.trim() || null)
+  const undelivered = { success: false, undeliverable: true, error: `Your message could not be delivered. Please call ${name ? `the ${name} office` : "the office"}.` }
+
+  const { leadDeskRecipientUserIds, resolveLeadVisibility } = await import("@/lib/auth/lead-visibility")
+  const seats = new Set(await leadDeskRecipientUserIds(svc, p.brokerageId, { limit: 10 }))
+  const { data: leads, error: leadsErr } = await svc.from("users").select("id").eq("brokerage_id", p.brokerageId).eq("user_type", "team_lead").limit(25)
+  if (leadsErr) console.error(`[Portal Messages] team leads unreadable for the desk: ${leadsErr.message}`)
+  for (const lead of (leads ?? []) as Array<{ id: string }>) {
+    const v = await resolveLeadVisibility(svc, { userId: lead.id, userType: "team_lead", platformRole: null, brokerageId: p.brokerageId })
+    if (v.allowed && (v.scope.kind === "brokerage" || (v.scope.kind === "team" && !!p.teamId && v.scope.teamIds.includes(p.teamId)))) seats.add(lead.id)
+  }
+  if (seats.size === 0) return undelivered
+
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const sent = await ledgerSessionAction({ brokerageId: p.brokerageId, action: "portal.message.lead_desk", actor: { type: "user", userId: p.userId }, subject: { type: "contact", id: p.contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { desk_seats: seats.size } }, async () => {
+    const { data: rows, error } = await svc.from("notifications").insert([...seats].map((userId) => ({
+      brokerage_id: p.brokerageId, user_id: userId, contact_id: null, type: "portal_message", channel: "in_app",
+      title: "Portal message from a client with no assigned agent", body: p.body, priority: "high",
+      entity_type: "contact", entity_id: p.contactId, is_read: false,
+    }))).select("id")
+    if (error || !rows?.length) return { success: false, error: error?.message ?? "no notification row was written" }
+    return { success: true }
+  })
+  if (!sent.success) {
+    console.error(`[Portal Messages] the lead desk was NOT told: ${(sent as { error?: string }).error}`)
+    return undelivered
+  }
+  emitKernelEvent({ event: KernelEvent.CLIENT_PORTAL_MESSAGE_SENT, entityType: "contact", entityId: p.contactId, brokerageId: p.brokerageId, contactId: p.contactId, metadata: { direction: "client_to_agent" } }).catch(() => {})
+  return { success: true, deskDelivered: true, notice: `Your message went to ${name ? `the ${name} team` : "your brokerage's team"}. Someone will reply.` }
 }
 
 /**

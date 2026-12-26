@@ -218,8 +218,15 @@ async function main() {
     const R = await load("lib/auth/resolve-user-role.ts")
     const admits = fn(R, "isAdminOrBroker")
     const seats = admits ? Object.fromEntries(["agent", "team_lead", "broker", "compliance_officer"].map((t) => [t, admits({ user_type: t })])) : null
-    check("C1 POSITIVE CONTROL the door the sentence names enforces what it says: updateScriptApprovalStatus admits only the tenant-admin roster (an agent no, a team lead, broker or compliance officer yes) with reach over the writer, refuses the writer; and the approval queue lists no video script from its own table (its one read of it is its approve writer) — a script reaches the queue only as a legacy approval_items row, which the card counts as the viewer's",
-      /if \(!isAdminOrBroker\(\{ user_type: callerType \}\)\)/.test(fnBody) && /assertOverseesAgentWork\(/.test(fnBody) && /You wrote this script, so someone else must approve it/.test(fnBody)
+    // PIN MOVED (round QZ pass 11, lane YF — the owner, 2026-12-26: "an agent can approve their video script"; owner ruling OI-P7-8).
+    // The door the sentence names now admits the roster with reach over the script's agent AND the script's own agent for its own
+    // script, and asks ONE rule for its writer (lib/kernel/approval-authority.ts scriptSelfApprovalVerdict — an agent's own script
+    // unless its words carry a hard fair-housing finding; any other writer refused with the library's sentence, which moved there).
+    // The rule held is unchanged: the door enforces exactly what elsewhereDecider says (test:wave159-yf drives the door).
+    const kernelSrc = code("lib/kernel/approval-authority.ts")
+    check("C1 POSITIVE CONTROL the door the sentence names enforces what it says: updateScriptApprovalStatus admits the tenant-admin roster (an agent no, a team lead, broker or compliance officer yes) with reach over the writer, an agent for its OWN script only, and asks the one writer rule; and the approval queue lists no video script from its own table (its one read of it is its approve writer) — a script reaches the queue only as a legacy approval_items row, which the card counts as the viewer's",
+      /if \(!isAdminOrBroker\(\{ user_type: callerType \}\)\) \{\s*if \(reach\.basis !== "own work"\) throw/.test(fnBody) && /assertOverseesAgentWork\(/.test(fnBody) && /scriptSelfApprovalVerdict\(/.test(fnBody)
+        && /You wrote this script, so someone else must approve it/.test(kernelSrc) && /if \(agentSeat && !flagged\) return \{ self: true, allowed: true/.test(kernelSrc)
         && !!seats && seats.agent === false && seats.team_lead === true && seats.broker === true && seats.compliance_officer === true
         && scriptsListed.writer === 1 && scriptsListed.elsewhere === 0 && /id: `vsn:\$\{/.test(q), { seats, R: R?.__err, body: fnBody.length, scriptsListed })
     const line = fn(seam, "decisionsEmptyLine"), decider = fn(seam, "elsewhereDecider")
@@ -240,8 +247,11 @@ async function main() {
       /const elsewhere = queueIds \? shown\.filter\(\(r\) => r\.lifecycle\.stage === "awaiting_approval" && !queueIds\.has\(r\.sourceId\)\)\.map\(\(r\) => \(\{ title: r\.title, decider: elsewhereDecider\(r\) \}\)\) : undefined/.test(ccc)
         && /decisionsEmptyLine\(awaitingShown, queueIds === undefined \? null : yoursShown, elsewhere\)/.test(ccc))
     const rule = typeof seam.APPROVAL_RULE_LINE === "string" ? seam.APPROVAL_RULE_LINE : ""
+    // PIN MOVED (round QZ pass 11, lane YF — the owner: "an agent can approve their video script"): the video-script exception now
+    // says what that door enforces — the video library, and someone over the agent only for a fair-housing problem. Rule held: the
+    // line names the script's door and its one exception, beside wave159-uc C1's rule.
     check("C6 NEGATIVE (red at base) — the rule line beside the count carries the video-script exception, and keeps wave159-uc C1's rule (maker, team lead or broker over them, first decision, publication policy)",
-      /except a video script, which someone over its writer approves in the video library/.test(rule) && /agent who made a piece can approve it/.test(rule) && /team lead or broker over that agent/.test(rule) && /first decision counts/.test(rule) && /publication policy/.test(rule), rule)
+      /a video script in the video library/.test(rule) && /fair-housing problem goes to someone over its agent/.test(rule) && /agent who made a piece can approve it/.test(rule) && /team lead or broker over that agent/.test(rule) && /first decision counts/.test(rule) && /publication policy/.test(rule), rule)
     const blocked = fn(seam, "storyBlocked")
     const panelReason = "approving from this panel is for a broker or admin — the piece's own agent, or a team lead or admin over that agent, decides it in Approvals"
     const nl = storyRow({ blocked: [{ kind: "approve", reason: panelReason }] })
@@ -254,8 +264,11 @@ async function main() {
     const arm = /case "newsletter_campaigns":[^\n]*?:\s*\n/.exec(catalog)?.[0] ?? ""
     const armSources = [...arm.matchAll(/case "([a-z_]+)":/g)].map((m) => m[1]).sort().join()
     const mirror = seam.QUEUE_DECIDED_SOURCES instanceof Set ? [...seam.QUEUE_DECIDED_SOURCES].sort().join() : ""
-    check("C8 POSITIVE CONTROL (absent at base) the Catalog's list of queue-decided sources IS the catalog's own arm (the one whose Approve writes approve_queue and whose refusal says \"decides it in Approvals\")",
-      armSources.length > 0 && mirror === armSources && catalog.includes(panelReason) && /add\("approve", "Approve", "approve_queue"\)/.test(catalog), { armSources, mirror })
+    // PIN MOVED (round QZ pass 11, lane YF — owner ruling OI-P7-3): the arm's offer is now THE ONE function's answer
+    // (offerPieceDecision, writing approve_queue), and its refusals are that function's own words — the old panel line is gone. The
+    // rule held is unchanged: the mirror list IS the arm.
+    check("C8 POSITIVE CONTROL (absent at base) the Catalog's list of queue-decided sources IS the catalog's own arm (the one whose Approve writes approve_queue, decided by the one function)",
+      armSources.length > 0 && mirror === armSources && !catalog.includes(panelReason) && /offerPieceDecision\(piece, add, blocked, \{ approve: "Approve", approveWriter: "approve_queue"/.test(catalog), { armSources, mirror })
     const story = ccc.slice(ccc.indexOf('aria-labelledby="ccc-detail"'), ccc.indexOf("{canLink ? ("))
     check("C9 NEGATIVE (red at base) — the story lists storyBlocked (not every refusal), says \"you decide it there\" for a queue piece, and names who decides a piece the queue does not hold",
       /storyBlocked\(selected, queueIds \?\? null\)\.map/.test(story) && !/selected\.blocked\.map/.test(story) && /It is in your approval queue — you decide it there\./.test(story)

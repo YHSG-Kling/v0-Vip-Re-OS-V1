@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { getAgentContext } from "@/lib/identity"
-import { pendingApprovalsForViewer } from "@/lib/kernel/approval-queue-aggregator"
+import { pendingApprovalsForViewer, approvalsPageButtons } from "@/lib/kernel/approval-queue-aggregator"
 
 /**
  * Daily approval queue — unified across content channels.
@@ -52,7 +52,10 @@ export async function GET() {
       return NextResponse.json({ error: pending.error }, { status: 503 })
     }
 
-    return NextResponse.json({ items: pending.items, total: pending.items.length })
+    // OI-P7-10 (wave 159 round QZ pass 11, lane YF): each marketing piece carries the buttons THE ONE rule admits for this seat,
+    // and one sentence when it leaves one out (lib/kernel/approval-queue-aggregator.ts approvalsPageButtons).
+    const items = await approvalsPageButtons({ userId, brokerageId, userType }, pending.items)
+    return NextResponse.json({ items, total: items.length })
   } catch (error) {
     console.error("[Approvals Pending] Unexpected error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

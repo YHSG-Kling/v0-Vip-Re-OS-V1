@@ -16,7 +16,7 @@ import { revalidatePath } from "next/cache"
 import { executeAction } from "@/lib/agents/marketing-agent-actions"
 import { executeAssetManagerAction } from "@/lib/agents/asset-manager-actions"
 import { executeAdManagerAction } from "@/lib/ads/ad-manager"
-import { approveContentSource, rejectContentSource, type ContentQueue } from "@/lib/kernel/approval-sources"
+import { approveContentSource, rejectContentSource, CONTENT_PIECE_QUEUES, type ContentQueue } from "@/lib/kernel/approval-sources"
 
 type Queue = "marketing" | "asset" | "ads" | "client_message" | "held_send" | ContentQueue
 type AgentQueue = "marketing" | "asset" | "ads"
@@ -561,10 +561,30 @@ async function loadScopedAction(queue: AgentQueue, actionId: string, brokerageId
   return { ok: true as const }
 }
 
+/**
+ * A MARKETING PIECE'S DECISION AT THIS CARD (wave 159 round QZ pass 11, lane YF — owner ruling OI-P7-3: "The Command Center card,
+ * /approvals, and the Studio story's Approve button decide through ONE function in the existing approval-authority kernel … No door
+ * keeps its own role list"). A newsletter, blog post, podcast episode, mailer or ad creative (CONTENT_PIECE_QUEUES) is decided by
+ * lib/kernel/approval-authority.ts decideContentPieceApproval, inside approveContentSource / rejectContentSource — the SESSION seat
+ * (requireSessionSeat: person, tenant, machine refusal; no role list) is handed in as it is. The Command Center's roster
+ * (requireApprover) still admits every other queue. The compliance ledger records a decision only once the rule admitted it.
+ */
+async function contentPieceDecision(verdict: "approve" | "reject", queue: ContentQueue, actionId: string) {
+  const actor = await requireSessionSeat()
+  if ("error" in actor) return { ok: false, error: actor.error }
+  const ctx = { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: false, userType: actor.role }
+  const res = verdict === "approve" ? await approveContentSource(queue, actionId, ctx) : await rejectContentSource(queue, actionId, ctx)
+  if (res.ok) await recordContentDecision(queue, actionId, actor, verdict === "approve" ? "approved" : "rejected")
+  revalidatePath("/dashboard/admin/command-center")
+  return verdict === "approve" ? { ok: res.ok, status: res.status, error: res.error } : { ok: res.ok, status: "rejected" as const, error: res.error }
+}
+
 export async function approveAgentAction(params: { queue: Queue; actionId: string; editedBody?: string; revision?: string }) {
   // Deal-critical managers' client messages: approving SENDS the seller/buyer update — decided by the delegated-authority rule
   // (wave 159 round QZ, lane QA), tenant + office + assignment reach BEFORE the claim, the send and the ledger row.
   if (params?.queue === "client_message") return clientMessageDecision("approve", params.actionId, params.editedBody, params.revision)
+  // OI-P7-3 (lane YF): a marketing piece is decided by THE ONE function, for every seat it admits — never by this card's roster.
+  if (CONTENT_PIECE_QUEUES.has(params?.queue as ContentQueue)) return contentPieceDecision("approve", params.queue as ContentQueue, params.actionId)
   const actor = await requireApprover()
   if ("error" in actor) return { ok: false, error: actor.error }
 
@@ -577,9 +597,9 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
     revalidatePath("/dashboard/admin/command-center")
     return { ok: !!res.success, status: res.success ? "approved" : "failed", error: res.error }
   }
-  // Newsletter + direct-mail + ad-creative + predictive-touch + transaction-task
-  // all release through the content-approval registry.
-  if (params.queue === "newsletter" || params.queue === "direct_mail" || params.queue === "ad_creative" || params.queue === "predictive_listing" || params.queue === "transaction_task" || params.queue === "transaction_smart_task" || params.queue === "agent_followup" || params.queue === "blog" || params.queue === "podcast") {
+  // Predictive-touch + transaction-task + follow-up all release through the content-approval registry (the marketing pieces —
+  // newsletter, direct mail, ad creative, blog, podcast — were decided above, by the ONE function: contentPieceDecision).
+  if (params.queue === "predictive_listing" || params.queue === "transaction_task" || params.queue === "transaction_smart_task" || params.queue === "agent_followup") {
     // WAVE 159 (lane 159A0b, §7.1 item 8): the session seat rides as userType (the reach rule inside approveContentSource), and
     // the compliance ledger records the decision only once the gate admitted it — never a refused attempt as "approved".
     const res = await approveContentSource(params.queue, params.actionId, { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: actor.isSuperadmin, userType: actor.role })
@@ -605,6 +625,7 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
 
 export async function rejectAgentAction(params: { queue: Queue; actionId: string; revision?: string }) {
   if (params?.queue === "client_message") return clientMessageDecision("reject", params.actionId, undefined, params.revision)
+  if (CONTENT_PIECE_QUEUES.has(params?.queue as ContentQueue)) return contentPieceDecision("reject", params.queue as ContentQueue, params.actionId)
   const actor = await requireApprover()
   if ("error" in actor) return { ok: false, error: actor.error }
 
@@ -615,7 +636,7 @@ export async function rejectAgentAction(params: { queue: Queue; actionId: string
     revalidatePath("/dashboard/admin/command-center")
     return { ok: !!res.success, status: "rejected" as const, error: res.error }
   }
-  if (params.queue === "newsletter" || params.queue === "direct_mail" || params.queue === "ad_creative" || params.queue === "predictive_listing" || params.queue === "transaction_task" || params.queue === "transaction_smart_task" || params.queue === "agent_followup" || params.queue === "blog" || params.queue === "podcast") {
+  if (params.queue === "predictive_listing" || params.queue === "transaction_task" || params.queue === "transaction_smart_task" || params.queue === "agent_followup") {
     const res = await rejectContentSource(params.queue, params.actionId, { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: actor.isSuperadmin, userType: actor.role })
     if (res.ok) await recordContentDecision(params.queue, params.actionId, actor, "rejected")
     revalidatePath("/dashboard/admin/command-center")
@@ -710,7 +731,7 @@ export async function runTeamCommand(
 
 /**
  * Record a STANDING GRANT for the AI ISA (directive §2: "AI ISA acts under explicit, scoped policy grants as a machine actor").
- * Signed by a person who holds a brokerage approver seat (standingPolicySignerPermitted) — never by the machine itself; scoped to
+ * Signed by a person who holds a signer seat (standingPolicySignerPermitted — a broker, owner or admin; never a compliance officer) — never by the machine itself; scoped to
  * the kinds of routine message, channels and audiences named, with a daily cap and a window; digest-signed, with the ledger
  * receipt the release door checks. The AI ISA releases nothing on its own without one.
  */
@@ -826,7 +847,7 @@ export async function revokeMachineGrantAction(grantId: string, reason: string):
   if ("error" in actor) return { ok: false, error: actor.error }
   const svc = createServiceClient()
   const authority = await import("@/lib/kernel/approval-authority")
-  const signer = await authority.standingPolicySignerPermitted(svc, actor.brokerageId, actor.userId)
+  const signer = await authority.standingPolicySignerPermitted(svc, actor.brokerageId, actor.userId, "revoke")
   if (!signer.ok) return { ok: false, error: `Not revoked — ${signer.reason}.` }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const out = await ledgerSessionAction({

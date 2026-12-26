@@ -5051,7 +5051,7 @@ function EmailCampaignSendButton({ campaignId, campaignName, version, onDone }: 
 // ═══ WAVE 159 (lane Y11, gate N27 — owner ruling DG-08 / G159-N22): THE STANDING AUTOMATION POLICY SCREEN ═══
 // The two doors lane Y10 built (app/actions/email-campaigns.ts recordStandingEmailAutomationPolicy / revokeStandingEmailAutomationPolicy)
 // had no screen, so no approver could ever authorize the class a scheduled send needs — every scheduled send stayed HELD_UNAPPROVED.
-// This is that screen. A brokerage approver (broker, admin, compliance officer) signs ONE exact class: purposes, audience, templates (never free-written copy),
+// This is that screen. A brokerage signer (broker, owner, admin — never a compliance officer: owner ruling OI-P9-7, lane YF) signs ONE exact class: purposes, audience, templates (never free-written copy),
 // senders, a per-send recipient ceiling, a start and an expiry. The scheduler is the EXECUTOR only; consent and suppression are still
 // checked per recipient at send time. The server refuses anyone who is not an approver and shows its reason verbatim.
 function StandingAutomationPanel({ segments }: { segments: Array<{ segmentId: string; memberCount: number }> }) {
@@ -5102,7 +5102,7 @@ function StandingAutomationPanel({ segments }: { segments: Array<{ segmentId: st
       <div>
         <p className="text-sm font-semibold">Standing automation</p>
         <p className="text-xs text-muted-foreground">
-          A broker, admin or compliance officer can pre-approve one exact class of scheduled email — the templates, audience, senders and a recipient ceiling —
+          A broker, the brokerage owner or an admin can pre-approve one exact class of scheduled email — the templates, audience, senders and a recipient ceiling —
           for a limited time. Without one, a scheduled campaign is held until a person approves it. Each recipient&apos;s consent and opt-outs are still checked at send time.
         </p>
       </div>

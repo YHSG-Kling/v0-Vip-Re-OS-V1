@@ -421,10 +421,16 @@ async function main() {
     const gated = (src: string) => /async function requireApprover\(\)[\s\S]*?AGENT_ACTION_APPROVER_USER_TYPES\.has\(role\)/.test(src) && /clientMessageDecision\([\s\S]*?const actor = await requireApprover\(\)[\s\S]*?approveContentSource\(/.test(approveBody(src))
     const skipped = doorCode.replace(approveBody(doorCode), approveBody(doorCode).replace("const actor = await requireApprover()", "const actor = {} as any"))
     check("U11 POSITIVE CONTROL the door scan fails a copy whose approve path skips requireApprover", approveBody(doorCode).length > 0 && skipped !== doorCode && !gated(skipped))
-    check("U11 FACT the Command Center door decides every marketing queue only after requireApprover admits the seat by AGENT_ACTION_APPROVER_USER_TYPES (a client message alone goes to its delegated rule first)",
-      gated(doorCode) && /\bAGENT_ACTION_APPROVER_USER_TYPES\b/.test(door))
+    // PIN MOVED (round QZ pass 11, lane YF — owner ruling OI-P7-3): a marketing PIECE (newsletter, blog, podcast, mailer, ad creative)
+    // is now decided at this door by THE ONE function (contentPieceDecision → approveContentSource → decideContentPieceApproval),
+    // ahead of requireApprover; every other queue keeps the roster. The rule held: the door names who it admits, by code.
+    const pieceFirst = (src: string) => /clientMessageDecision\([\s\S]*?CONTENT_PIECE_QUEUES\.has\([\s\S]*?contentPieceDecision\("approve"[\s\S]*?const actor = await requireApprover\(\)/.test(approveBody(src))
+    check("U11 FACT the Command Center door decides a marketing piece by the one function and every other queue only after requireApprover admits the seat by AGENT_ACTION_APPROVER_USER_TYPES (a client message alone goes to its delegated rule first)",
+      gated(doorCode) && pieceFirst(doorCode) && /\bAGENT_ACTION_APPROVER_USER_TYPES\b/.test(door) && /decideContentPieceApproval\(/.test(code("lib/kernel/approval-sources.ts")))
     const agg = code("lib/kernel/approval-queue-aggregator.ts"), src2 = code("lib/kernel/approval-sources.ts")
-    const reach = /async function viewerMayDecide\([\s\S]*?assertOverseesAgentWork\(/.test(agg) && /const may = await viewerMayDecide\(svc, prefix, targetId, ctx\)/.test(agg)
+    // PIN MOVED (round QZ pass 11, lane YF — OI-P7-3): the cascade asks viewerMayDecide for its OUTCOME, and viewerMayDecide answers the
+    // four kinds by THE ONE function (decideContentPieceApproval — the same reach rule, and an ad's publish authority).
+    const reach = /async function viewerMayDecide\([\s\S]*?decideContentPieceApproval\([\s\S]*?assertOverseesAgentWork\(/.test(agg) && /const may = await viewerMayDecide\(svc, prefix, targetId, ctx, outcome\)/.test(agg)
       && /case "nl":[\s\S]{0,300}marketingCascade\("newsletter"/.test(agg) && /case "bp":[\s\S]{0,600}marketingCascade\("blog"/.test(agg) && /case "pc":[\s\S]{0,500}marketingCascade\("podcast"/.test(agg) && /case "acv":[\s\S]{0,900}requirePublishApprover\(/.test(agg)
     check("U11 FACT the Approvals page decides the same four kinds by the one reach rule (viewerMayDecide → assertOverseesAgentWork), and an ad also by its publish authority (requirePublishApprover)", reach)
     // The seats the order line names are the ones the Approvals page's reach rule admits (lib/auth/agent-work-oversight.ts

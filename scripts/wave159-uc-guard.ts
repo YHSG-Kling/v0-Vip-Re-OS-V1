@@ -232,8 +232,12 @@ async function main() {
         /* PIN MOVED (round QZ pass 11, lane YA — reviewer: two dense paragraphs of rules above the button): the same rule line, still
            beside the count whenever something awaits approval, now waits behind a "Who can approve?" disclosure */
         && /\{awaitingShown > 0 \? <details[^>]*><summary[^>]*>[^]*?Who can approve\?<\/summary><p[^>]*data-ccc-approval-rule="">\{APPROVAL_RULE_LINE\}<\/p><\/details> : null\}/.test(ccc), rule ?? absent("APPROVAL_RULE_LINE"))
-    check("C2 NEGATIVE (red at base) — the story's blocked line no longer says approval \"sits with a broker or admin\" (beside \"waiting for your approval\"); it says this panel's button is a broker's and the piece is decided in Approvals",
-      !says(catalog, "approval sits with a broker or admin (the Command Center door)") && says(catalog, "approving from this panel is for a broker or admin — the piece's own agent, or a team lead or admin over that agent, decides it in Approvals"))
+    // PIN MOVED (round QZ pass 11, lane YF — owner ruling OI-P7-3: this panel's door now decides a piece by the ONE function the
+    // Approvals page asks, so the panel offers Approve to the piece's own agent and a team lead or admin over them, and a seat it
+    // refuses reads that function's own reason). The rule held is unchanged: the story never says approval "sits with a broker or
+    // admin" beside "waiting for your approval" — and now it does not say the panel's button is a broker's either.
+    check("C2 NEGATIVE (red at base) — the story's blocked line no longer says approval \"sits with a broker or admin\" (beside \"waiting for your approval\"); the panel offers the piece's decision by the one rule both doors ask (decideContentPieceApproval)",
+      !says(catalog, "approval sits with a broker or admin (the Command Center door)") && !says(catalog, "approving from this panel is for a broker or admin") && /offerPieceDecision\(piece, add, blocked, \{ approve: "Approve", approveWriter: "approve_queue"/.test(catalog) && /decideContentPieceApproval\(/.test(catalog))
     check("C2 NEGATIVE (red at base) — a piece in the viewer's own approval queue says so in its story, with the same Approvals link as the card",
       /selected\.lifecycle\.stage === "awaiting_approval" && queueIds\?\.has\(selected\.sourceId\)/.test(ccc) && /data-ccc-story-queue=""/.test(ccc) && /Review it in Approvals/.test(ccc))
   }
