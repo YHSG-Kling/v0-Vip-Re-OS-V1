@@ -276,8 +276,11 @@ async function main() {
       !/Pipeline health/i.test(vEmpty) && !/^THREW/.test(vEmpty), vEmpty.slice(0, 300))
     const vPend = visible(render(h(FIN.AgentFinancialIntelligence, { ...empty, pendingGCI: 19470, pendingNote: null, ytdGCI: null, ytdNote: "1 closed deal has no commission recorded.",
       pendingDeals: [{ id: T(3), address: "7 Bay Rd", closeDate: `${Y + 1}-01-15`, figure: { amount: 19470, basis: "estimated" } }] })))
-    check("A6 with a deal in escrow the card lists it with its figure, and an unrecorded YTD reads \"—\" with the reason",
-      vPend.includes("7 Bay Rd") && vPend.includes("$19,470") && vPend.includes("—") && /no commission recorded/.test(vPend), vPend.slice(0, 400))
+    // PIN MOVED (wave 159 round QZ pass 9, lane XA — the review: the deal's commission was printed six times on agent home): this
+    // card no longer repeats the radar's "Pending Commission" / "YTD Gross" tiles. Same rule — the deal in escrow is listed with its
+    // figure, and an unrecorded YTD reads "—" with the reason — now said ONCE, by the survivor: the radar (A5 above renders it).
+    check("A6 with a deal in escrow the card lists it with its figure, and an unrecorded YTD reads \"—\" with the reason (said once, by the radar — A5)",
+      vPend.includes("7 Bay Rd") && vPend.includes("$19,470") && !/YTD Gross Income|Pending Commission/.test(vPend), vPend.slice(0, 400))
   } else check("A6 the financial card renders", false, FIN.__err)
 
   // ═══ B. ONE ACTIVE-DEAL DEFINITION ════════════════════════════════════════════════════════════════════════════════════

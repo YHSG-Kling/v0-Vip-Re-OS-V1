@@ -106,9 +106,11 @@ const SEVERITY_URGENCY: Record<ActionSeverity, number> = {
 }
 
 /** The words for a severity-weighted figure: WHICH share of WHOSE commission it is — so "$9k" never sits beside "the commission
- *  estimate entered on this deal" while every other card gives that deal its whole $13,380 (wave 159 round QZ, lane FR-A). */
+ *  estimate entered on this deal" while every other card gives that deal its whole $13,380 (wave 159 round QZ, lane FR-A) — and
+ *  WHERE the share comes from: the finding's severity (severityImpactMultiplier), said beside it, so "70%" is never read as the
+ *  deal's health score or a probability (pass 9, lane XA — the review: "70% of $13,380 at risk" beside "67 At Risk"). */
 function atRiskNote(full: number, sev: ActionSeverity, basis: string | null | undefined): string {
-  return `${Math.round(severityImpactMultiplier(sev) * 100)}% of $${Math.round(full).toLocaleString("en-US")} at risk — ${basis ?? ""}`.replace(/ — $/, "")
+  return `${Math.round(severityImpactMultiplier(sev) * 100)}% of $${Math.round(full).toLocaleString("en-US")} at risk (${sev}-severity finding) — ${basis ?? ""}`.replace(/ — $/, "")
 }
 
 function severityImpactMultiplier(s: ActionSeverity): number {

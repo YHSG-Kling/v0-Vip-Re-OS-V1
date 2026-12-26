@@ -720,6 +720,14 @@ export default function AgentDashboard() {
     setBriefRefreshing(false)
   }, [])
 
+  // ONE refresh for Today's focus and the briefing link inside it (wave 159 round QZ pass 9, lane XA — the review: a second refresh
+  // icon floated beside "View full briefing" between two cards). It does what the strip's button did — write today's briefing again
+  // (generateBriefing(true)) — and then re-reads the brief Today's focus is built from (the same ai_daily_briefings row).
+  const handleRefreshFocus = useCallback(async () => {
+    await handleRefreshBriefing()
+    await handleRefreshUserTypeBrief()
+  }, [handleRefreshBriefing, handleRefreshUserTypeBrief])
+
   const handleWhisperBridge = useCallback(async (contactId: string, context: string) => {
     setCallingId(contactId + 'whisper')
     try {
@@ -768,8 +776,17 @@ export default function AgentDashboard() {
         {userTypeBrief ? (
           <TodaysFocusCard
             brief={userTypeBrief}
-            onRefresh={handleRefreshUserTypeBrief}
-            refreshing={briefRefreshing}
+            onRefresh={briefing ? handleRefreshFocus : handleRefreshUserTypeBrief}
+            refreshing={briefRefreshing || refreshing}
+            footer={briefing ? (
+              <AgentCommandStrip
+                briefing={briefing}
+                onRefreshBriefing={handleRefreshBriefing}
+                refreshing={refreshing}
+                bookSize={bookKnown ? { contacts: stats.contactCount, activeDeals: stats.activeTransactions } : undefined}
+                inFocusCard
+              />
+            ) : undefined}
           />
         ) : loading ? (
           <SurfaceState kind="loading" title="Loading today's focus" />
@@ -807,12 +824,16 @@ export default function AgentDashboard() {
         {/* Usage warning — generic, superadmin-gated (no vendor names / amounts) */}
         <BudgetWarningBanner />
 
-        <AgentCommandStrip
-          briefing={briefing}
-          onRefreshBriefing={handleRefreshBriefing}
-          refreshing={refreshing}
-          bookSize={bookKnown ? { contacts: stats.contactCount, activeDeals: stats.activeTransactions } : undefined}
-        />
+        {/* The briefing strip stands alone only when Today's focus cannot carry it: no brief yet, or no briefing yet (then it is the
+            "Generate today's briefing" box). With both, it is Today's focus' last line (lane XA). */}
+        {!(userTypeBrief && briefing) && (
+          <AgentCommandStrip
+            briefing={briefing}
+            onRefreshBriefing={handleRefreshBriefing}
+            refreshing={refreshing}
+            bookSize={bookKnown ? { contacts: stats.contactCount, activeDeals: stats.activeTransactions } : undefined}
+          />
+        )}
 
         <AgentOperatingRadar stats={stats} loading={loading} />
 
@@ -869,7 +890,9 @@ export default function AgentDashboard() {
                   <p className="text-sm text-foreground">Nothing on today&apos;s gameplan yet. It fills in from your contacts and deals.</p>
                 </div>
               ) : gameplan && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                // As many columns as lists it HAS (wave 159 round QZ pass 9, lane XA — the review at 768: one list in a three-column
+                // grid wrapped "Script ready to post" in a third of the card).
+                <div className={`grid grid-cols-1 gap-4 ${({ 3: "md:grid-cols-3", 2: "md:grid-cols-2" } as Record<number, string>)[[gameplan.people_to_call, gameplan.deals_to_protect, gameplan.content_to_post].filter((l) => l?.length > 0).length] ?? ""}`.trim()} data-gameplan-lists="">
                   {gameplan.people_to_call?.length > 0 && (
                     <div>
                       <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Call Today</p>
@@ -1048,7 +1071,7 @@ export default function AgentDashboard() {
         {/* Agent OS Action Queue — Sprint 6. THE morning starting point.
             Composes deal-health, listing-health, NPV-due, and portal-event
             actions into one priority-ranked list. Hidden when zero items. */}
-        <AgentActionQueueCard />
+        <AgentActionQueueCard coveredDealId={userTypeBrief?.priorities?.[0]?.transactionId ?? null} />
 
         {/* Connection health — the tenant's own connectivity-fabric view: what
             broke, what it costs, one tap to fix. Renders only when unhealthy. */}

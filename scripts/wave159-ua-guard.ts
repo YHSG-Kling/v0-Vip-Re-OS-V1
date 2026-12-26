@@ -343,8 +343,12 @@ async function main() {
     const CONTRA = /confirm the appraisal order/i
     check("E1 NEGATIVE (red at base) — the finding on the appraisal deal (read by the Action Queue and the coaching Intervention card) no longer asks to \"confirm the appraisal order\" for an appraisal it says was never ordered",
       !!finding && !CONTRA.test(rec), rec || "(no finding)")
-    check("E1 NEGATIVE (red at base) — its step is the task's step: order the appraisal (through the lender, the live rule), naming the task and its due date",
-      /^Ask the lender to order the appraisal\b/.test(String(task?.title)) && rec.includes(`“${task?.title}”`) && rec.includes(`due ${due}`) && !/\b(?:is|was) due\b/.test(rec), { rec, due })
+    // PIN MOVED (wave 159 round QZ pass 9, lane XA): the finding no longer stores the task's name and due date (a stored date cannot
+    // keep its tense — the review read "due Dec 24" on Dec 25); the coaching card names the open task on the deal with its due date
+    // worked out when the page is read (app/dashboard/coaching/page.tsx → taskDueWords). Same rule: ONE step — the task's (the
+    // lender orders it) — and the finding is never a second, contradicting one.
+    check("E1 NEGATIVE (red at base) — its step is the task's step: order the appraisal (through the lender, the live rule); the finding restates no step and no due date, and the card names the task",
+      /^Ask the lender to order the appraisal\b/.test(String(task?.title)) && !/^Ask the lender/.test(rec) && !rec.includes(`due ${due}`) && !/\b(?:is|was) due\b/.test(rec) && /taskDueWords\(t\.due_date, today\)/.test(code("app/dashboard/coaching/page.tsx")), { rec, due })
     check("E1 POSITIVE CONTROL the contradiction finder matches the old copy", CONTRA.test("Ask the lender to confirm the appraisal order today."))
     check("E1 POSITIVE the live rule it follows exists: an unordered appraisal is the lender's to order (Ping the lender)",
       /detail:\s*`Lender hasn't recorded an appraisal-ordered date\.[^`]*Ping the lender now\.`/.test(code("lib/transactions/closing-orchestration.ts")) && /suggestedRecipient: "lender",\s*bucketKey:\s*"appraisal"/.test(code("lib/transactions/closing-orchestration.ts")))

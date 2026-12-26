@@ -589,18 +589,15 @@ export function buildFixtures(): Db {
   // was never placed. The task's name and due date are read from the task row, never restated.
   const appraisalDeal = (db.transactions ?? [])[1]
   const appraisalClose = appraisalDeal?.estimated_close_date ? new Date(`${String(appraisalDeal.estimated_close_date)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : null
-  const appraisalTask = (db.tasks ?? []).find((t) => t.transaction_id === fx("f2", 2) && /^Ask the lender to order the appraisal\b/.test(String(t.title ?? "")))
-  const appraisalDue = appraisalTask?.due_date ? new Date(`${String(appraisalTask.due_date)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : null
-  // ONE instruction, ONE verb, NO tense (wave 159 round QZ pass 8, lane VF — the review: Today's focus said "Overdue — was due
-  // Dec 24" while this line said the same task "is due Dec 24", and the appraisal was asked for three times in three verbs).
-  // The task itself now carries the live rule's verb ("Ask the lender to order the appraisal …", the taskTitles row above), so
-  // this line NAMES that task instead of restating it, and gives its due day without "is"/"was": a stored sentence compares no
-  // date, so it must not claim a tense — the hero's words do, from the one rule (lib/intelligence/daily-briefing-generator.ts
-  // isTaskOverdue, on the brokerage's own day).
-  const appraisalStep = appraisalTask && appraisalDue
-    ? `Your open task “${String(appraisalTask.title)}” covers this — due ${appraisalDue}.`
-    : "Ask the lender to order the appraisal today."
-  put("proactive_interventions", { id: fx("fd", 20), brokerage_id: TENANT, transaction_id: fx("f2", 2), issue_detected: appraisalClose ? `Appraisal is not ordered, and the deal is set to close ${appraisalClose}.` : "Appraisal is not ordered.", ai_recommendation: appraisalStep, client_impacted: String((db.transactions ?? [])[1]?.client_name ?? ""), severity: "high", resolved: false, created_at: iso(-1) })
+  // NO STORED STEP, NO STORED DATE (wave 159 round QZ pass 9, lane XA — the review, coaching: "Your open task … covers this — due
+  // Dec 24" on a screen dated Dec 25, the task overdue and the card silent about it). TOMBSTONE: pass 8's sentence naming the task
+  // and its due day stood here. A stored sentence cannot keep a due date's tense, and no live writer writes one: the deal-health
+  // scan (app/api/cron/deal-health-scan/route.ts) stores `ai_recommendation: result.aiNarrative || null` — a model summary of the
+  // deal's health (lib/deal-health/health-scorer.ts generateDealHealthNarrative), never a task or a due date. The step survives
+  // where it is TRUE today: the coaching Intervention card reads the open task on the same deal and words its due date with the
+  // briefing's one rule when the page is read (app/dashboard/coaching/page.tsx, interventionsWithTasks → taskDueWords), and the
+  // agent home's Next best action already names that task. This row now holds what the writer stores when no summary is written.
+  put("proactive_interventions", { id: fx("fd", 20), brokerage_id: TENANT, transaction_id: fx("f2", 2), issue_detected: appraisalClose ? `Appraisal is not ordered, and the deal is set to close ${appraisalClose}.` : "Appraisal is not ordered.", ai_recommendation: null, client_impacted: String((db.transactions ?? [])[1]?.client_name ?? ""), severity: "high", resolved: false, created_at: iso(-1) })
 
   // ══ wave 159 round QZ (lane FX): the rows four "data" captures were missing ════════════════════════════════════════════
   // Ads, the lender and title portals, Jordan's communications and the owner's intelligence page rendered like the EMPTY

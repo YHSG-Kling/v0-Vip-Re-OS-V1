@@ -209,11 +209,18 @@ async function main() {
     check("[control] the fixture builds, with the appraisal task and its open finding (a blind build would pass anything)", !!task && !!finding, { task: task?.title, finding: !!finding, err: FX.__err })
     check("B1 NEGATIVE (red at base) — the task carries the live rule's verb: the LENDER orders the appraisal (closing-orchestration \"Ping the lender\"), so the task is \"Ask the lender to order the appraisal for 157 Tidewater Drive\"",
       String(task?.title) === "Ask the lender to order the appraisal for 157 Tidewater Drive" && !tasks.some((t: any) => String(t.title) === "Order the appraisal for 157 Tidewater Drive"), task?.title)
+    // PIN MOVED (wave 159 round QZ pass 9, lane XA): the stored line is now what the live writer stores when no summary is written
+    // (app/api/cron/deal-health-scan/route.ts: `result.aiNarrative || null`) — it may be empty. Same rule: a stored line states no tense.
     check("A5 NEGATIVE (red at base) — the Action Queue's stored line states no tense (\"is due\" never compared a date; the hero's words do)",
-      rec.length > 0 && !TENSE.test(rec), rec)
+      !!finding && !TENSE.test(rec), rec)
     check("A5 POSITIVE CONTROL the tense finder matches the old line", TENSE.test("Ask the lender to order the appraisal today — your task “Order the appraisal for 157 Tidewater Drive” is due Dec 24."))
-    check("B2 NEGATIVE (red at base) — the finding NAMES that task and its due day instead of a second instruction (it began \"Ask the lender to order the appraisal today\")",
-      !!task && rec.includes(`“${task.title}”`) && rec.includes(`due ${dueWords}`) && !/^Ask the lender/.test(rec), { rec, dueWords })
+    // PIN MOVED (wave 159 round QZ pass 9, lane XA — the review: the stored "covers this — due Dec 24" read on Dec 25 with no word
+    // that the task was overdue). A stored sentence cannot keep a due date's tense, so the finding no longer carries the task or its
+    // date; the coaching card reads the open task on that deal and words its due date when the page is read
+    // (app/dashboard/coaching/page.tsx → taskDueWords; test:wave159-xa C4). Same rule: ONE instruction — the finding is not a second
+    // instruction beside the task, and the task is named where its tense is true.
+    check("B2 NEGATIVE (red at base) — the finding is not a second instruction beside the task (it began \"Ask the lender to order the appraisal today\"), and the task is named, with its due day worked out today, by the coaching card",
+      !!task && !/^Ask the lender/.test(rec) && !rec.includes(`due ${dueWords}`) && /taskDueWords\(t\.due_date, today\)/.test(code("app/dashboard/coaching/page.tsx")), { rec, dueWords })
 
     const BR = await load("lib/intelligence/user-type-briefs/index.ts")
     const genBrief = fn(BR, "generateUserTypeBrief")

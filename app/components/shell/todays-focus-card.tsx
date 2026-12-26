@@ -14,7 +14,7 @@
  */
 
 import Link from "next/link"
-import { useRef, useState, useTransition } from "react"
+import { useRef, useState, useTransition, type ReactNode } from "react"
 import {
   Sparkles, RefreshCw, AlertCircle, AlertTriangle, ShieldAlert,
   Pause, Loader2, Volume2,
@@ -30,6 +30,9 @@ interface Props {
   brief: UserTypeBrief
   onRefresh?: () => void
   refreshing?: boolean
+  /** A caller's last line inside the card (wave 159 round QZ pass 9, lane XA — agent home puts its "View full briefing →" link
+   *  here, so it no longer floats between two cards with a second refresh). Absent for every other caller: nothing changes. */
+  footer?: ReactNode
 }
 
 // WAVE 159 (lane 159K1): the owner's visual reference — the card is a white panel on the canvas, severity is said in words
@@ -147,7 +150,7 @@ export function metricLabel(m: Pick<BriefMetric, "label" | "labelOne" | "value">
   return m.value === 1 && m.labelOne ? m.labelOne : m.label
 }
 
-export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
+export function TodaysFocusCard({ brief, onRefresh, refreshing, footer }: Props) {
   const [isPending, startTransition] = useTransition()
   const busy = refreshing || isPending
 
@@ -441,6 +444,7 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
             Saved earlier today · regenerate for fresh data
           </p>
         )}
+        {footer ? <div className="border-t border-border pt-3" data-focus-footer="">{footer}</div> : null}
       </CardContent>
     </Card>
   )
