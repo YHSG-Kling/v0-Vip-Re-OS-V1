@@ -74,7 +74,7 @@ export function PropertyDetailsView({
     // refusal must render as a refusal.
     setContactAgentMsg(
       res.success
-        ? { ok: true, text: "Sent — your agent will get back to you." }
+        ? { ok: true, text: res.notice ?? "Sent — your agent will get back to you." }
         : { ok: false, text: res.error ?? "That did not send. Try the Messages tab." },
     )
   }

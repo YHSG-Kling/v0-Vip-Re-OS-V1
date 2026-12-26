@@ -40,8 +40,10 @@ export interface ClientActionResult {
   outcome: "showing_requested" | "bba_required_proposed" | "proposed_to_agent" | "search" | "advisory" | "needs_detail"
   /** What the concierge says back to the client. */
   spoken: string
-  /** The client's own words were put in their agent's Messages thread. */
+  /** The client's own words were put in their agent's Messages thread (or, with no assigned agent, the brokerage's desk). */
   delivered?: boolean
+  /** No assigned agent: the words went to the brokerage's lead desk, so there is no thread to open. */
+  desk?: boolean
   proposalId?: string
   showingId?: string
 }
@@ -56,27 +58,35 @@ export async function dispatchClientAction(input: ClientActionInput, client?: Sv
   const gen = (goal: string, facts: string[], fallback: string, words = 40) =>
     generatePersonaCopy({ goal, facts, channel: "portal", persona, words }, { body: fallback }, { generator: input.copyGenerator })
 
-  // The client's words into their agent's thread, with the agent's bell. A refusal (no agent assigned, a refused write) is
-  // returned and SAID — never a "sent" over nothing.
-  const toAgent = async (): Promise<boolean> => {
-    if (input.clientIsSender === false) return false
+  // NO ASSIGNED AGENT (lane YJ): nothing is proposed "to your agent" and nothing claims one. The words go to the brokerage's
+  // lead desk through the same message door, which says so. An unread contact row is treated as assigned: the door decides.
+  let unassigned = false
+  if (client) {
+    const { data: own, error: ownErr } = await client.from("contacts").select("agent_id").eq("id", input.contactId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    unassigned = !ownErr && !!own && !(own as { agent_id?: string | null }).agent_id
+  }
+
+  // The client's words into their agent's thread (or the desk), with the bell. A refused write is returned and SAID — never a
+  // "sent" over nothing.
+  const toAgent = async (): Promise<{ delivered: boolean; desk?: boolean; notice?: string; refusal?: string }> => {
+    if (input.clientIsSender === false) return { delivered: false }
     const body = `${input.message}${input.newPrice ? ` (suggested new price: $${input.newPrice.toLocaleString()})` : ""}`
     try {
       const { sendPortalMessage } = await import("@/app/actions/portal-messages")
       const sent = await sendPortalMessage({ contactId: input.contactId, messageBody: body, direction: "client_to_agent" })
-      if (!sent.success) console.error(`[client-action] the client's message did not reach the agent: ${sent.error}`)
-      return sent.success
+      if (!sent.success) console.error(`[client-action] the client's message did not reach anyone: ${sent.error}`)
+      return { delivered: sent.success, desk: sent.deskDelivered, notice: sent.notice, refusal: sent.undeliverable ? sent.error : undefined }
     } catch (err) {
       console.error("[client-action] the client's message did not reach the agent:", err instanceof Error ? err.message : err)
-      return false
+      return { delivered: false }
     }
   }
   const NOT_SENT = input.clientIsSender === false
     ? "Nothing was sent: only the client's own sign-in sends a message to their agent."
     : "Your message didn't reach your agent — please call or text them."
   const handToAgent = async (outcome: ClientActionResult["outcome"], said: string): Promise<ClientActionResult> => {
-    const delivered = await toAgent()
-    return { ok: delivered, outcome, delivered, spoken: delivered ? said : NOT_SENT }
+    const t = await toAgent()
+    return { ok: t.delivered, outcome, delivered: t.delivered, desk: t.desk, spoken: t.delivered ? (t.notice ?? said) : (t.refusal ?? NOT_SENT) }
   }
 
   switch (route.kind) {
@@ -93,12 +103,18 @@ export async function dispatchClientAction(input: ClientActionInput, client?: Sv
         clientNotes:     `Requested via portal concierge: "${input.message}"`,
       })
       if (r.success) {
+        const showingId = (r as { showing?: { id?: string } }).showing?.id
+        if (unassigned) {
+          const told = await handToAgent("showing_requested", "")
+          return { ...told, ok: true, showingId, spoken: `I've put in that showing request. ${told.spoken}` }
+        }
         const say = await gen("a one-sentence concierge reply confirming the showing request was placed and the agent will confirm a time",
           [`Property: ${input.propertyAddress}`], "Done — I've put in that showing request and your agent will confirm the time.")
-        return { ok: true, outcome: "showing_requested", spoken: say.body, showingId: (r as { showing?: { id?: string } }).showing?.id }
+        return { ok: true, outcome: "showing_requested", spoken: say.body, showingId }
       }
       // BBA gate blocked it (NAR 2024) — propose a signing-link nudge to the agent, don't drop it.
       if ((r as { errorCode?: string }).errorCode === "bba_required") {
+        if (unassigned) return handToAgent("needs_detail", "I've sent your message to your agent.")
         const note = await gen("a short note to the AGENT that the buyer asked to tour this property and needs the representation agreement sent so it can be scheduled",
           [`Buyer wants to tour ${input.propertyAddress}`, `Client said: "${input.message}"`], `Your buyer asked to tour ${input.propertyAddress}. Send the Buyer Representation Agreement so we can schedule it.`)
         const { proposeClientMessage } = await import("@/lib/agents/agent-client-messages")
@@ -108,7 +124,7 @@ export async function dispatchClientAction(input: ClientActionInput, client?: Sv
           entityType:         "contact",
           entityId:           input.contactId,
           recipientContactId: input.contactId,
-          audience:           "buyer",
+          audience:           "agent", // written to the agent: approving it never reaches the client (lane YJ)
           subject:            note.subject ?? "Buyer wants a showing — agreement needed",
           body:               note.body,
           rationale:          `Client portal request: "${input.message}" — showing blocked, BBA not on file (NAR 2024)`,
@@ -123,6 +139,7 @@ export async function dispatchClientAction(input: ClientActionInput, client?: Sv
     }
 
     case "propose_to_agent": {
+      if (unassigned) return handToAgent("proposed_to_agent", "I've sent your message to your agent.")
       const facts = [`Client request: "${input.message}"`, ...(input.newPrice ? [`Requested new price: $${input.newPrice.toLocaleString()}`] : [])]
       const note = await gen("a short note to the AGENT summarizing the seller's request so they can review and approve it",
         facts, `Your seller requested: "${input.message}"${input.newPrice ? ` (new price $${input.newPrice.toLocaleString()})` : ""}. Review and approve to action it.`)

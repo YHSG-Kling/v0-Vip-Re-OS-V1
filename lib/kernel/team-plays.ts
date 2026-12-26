@@ -108,7 +108,7 @@ export async function runTeamPlays(
       .select("id, to_manager, from_manager, message, contact_id")
       .eq("brokerage_id", brokerageId).eq("status", "open").not("contact_id", "is", null).limit(500),
     supabase.from("agent_client_messages")
-      .select("id, agent_kind, subject, body, recipient_contact_id, rationale")
+      .select("id, agent_kind, subject, body, recipient_contact_id, rationale, audience")
       .eq("brokerage_id", brokerageId).eq("status", "proposed").not("recipient_contact_id", "is", null).limit(500),
   ])
 
@@ -120,7 +120,10 @@ export async function runTeamPlays(
       fragment: { kind: "signal", id: s.id, manager: m, managerLabel: m === "unknown" ? s.to_manager : MANAGERS[m].label, line: s.message },
     })
   }
+  const { isNoteForAgent } = await import("@/lib/agents/agent-client-messages")
   for (const p of (proposals ?? []) as any[]) {
+    // A note for the AGENT is never folded into the client's one note, nor superseded by it (lane YJ).
+    if (isNoteForAgent(p)) continue
     // Team plays themselves are proposals — never re-absorb one (idempotency).
     if ((p.rationale ?? "").startsWith("TEAM PLAY")) continue
     const m = (p.agent_kind in MANAGERS ? p.agent_kind : "unknown") as ManagerKey | "unknown"
