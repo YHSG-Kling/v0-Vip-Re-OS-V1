@@ -259,8 +259,12 @@ function namedElsewhere(list: ReadonlyArray<{ title: string; decider: string | n
  *  without one, its door is app/actions/video-generation.ts updateScriptApprovalStatus (the video library's), which admits only the
  *  tenant-admin roster (isAdminOrBroker) with reach over the script's agent (assertOverseesAgentWork: a team lead over the team, a
  *  broker over the office, the compliance officer tenant-wide) and refuses the script's own writer. */
+/*  ROUND QZ PASS 11 (lane YF — the owner, 2026-12-26: "an agent can approve their video script"). The door now admits the
+ *  script's own agent (an agent seat — its writer, or the agent it is filed under: lib/kernel/approval-authority.ts
+ *  scriptSelfApprovalVerdict), except a script whose text carries a hard fair-housing finding, and, as before, the roster with reach
+ *  over the agent; any other writer still asks someone over them. The sentence follows the door. */
 function elsewhereDecider(r: Pick<CatalogRow, "sourceType">): string | null {
-  if (r.sourceType === "video_scripts_library") return "is a video script: a team lead or broker over the agent who wrote it, or the compliance officer, approves it in the video library"
+  if (r.sourceType === "video_scripts_library") return "is a video script: its agent approves it in the video library, and so can a team lead or broker over that agent, or the compliance officer — someone over the agent when its words carry a fair-housing problem"
   return null
 }
 /** PURE — the source ids in the viewer's approval queue (/api/approvals/pending items carry a prefixed id, "nl:<id>", "acv:<id>"…,
@@ -299,7 +303,9 @@ function catalogView(chosen: View | null, rows: ReadonlyArray<Pick<CatalogRow, "
 /*  ROUND QZ PASS 8 (lane VA — reviewer T2: "the screen says makers can approve their own", yet one awaiting piece was not the
  *  maker's to approve): the line now carries the exception the video library's door enforces (an admin-roster seat with reach over
  *  the writer, and never the writer — see elsewhereDecider). */
-const APPROVAL_RULE_LINE = "The agent who made a piece can approve it, and so can a team lead or broker over that agent — except a video script, which someone over its writer approves in the video library. The first decision counts, unless your brokerage's publication policy reserves that kind of piece for a broker."
+/*  ROUND QZ PASS 11 (lane YF — the owner, 2026-12-26: "an agent can approve their video script"): the video-script exception now
+ *  says what that door enforces — the agent approves their own script there, unless its words carry a fair-housing problem. */
+const APPROVAL_RULE_LINE = "The agent who made a piece can approve it, and so can a team lead or broker over that agent — a video script in the video library, where a script whose words carry a fair-housing problem goes to someone over its agent. The first decision counts, unless your brokerage's publication policy reserves that kind of piece for a broker."
 /** PURE — the piece the story opens on before anyone chooses (round QZ pass 7, lane UC — reviewer: at 1440 the side column held only
  *  "Choose a piece to see its story" over ~1,100 px of blank): the first piece awaiting approval in list order, else the first piece;
  *  a secured piece is never opened unasked. Null when there is nothing to open. */
@@ -331,8 +337,9 @@ function handedOffStep(rows: ReadonlyArray<Pick<CatalogRow, "lifecycle">>): { co
   const delivered = rows.filter((r) => r.lifecycle.stage === "delivered" || r.lifecycle.stage === "recovered").length
   return { count: handed, unit: handed === 0 ? "handed off" : `handed off · ${delivered} with a delivery receipt` }
 }
-/** The sources whose awaiting piece is decided at the APPROVAL QUEUE's door (app/api/approvals/approve/route.ts → cascadeApprove),
- *  while this panel's own Approve button (approveAgentAction) is a broker's or admin's — lib/marketing/content-catalog.ts offerActions,
+/** The sources whose awaiting piece the APPROVAL QUEUE's door (app/api/approvals/approve/route.ts → cascadeApprove) also decides —
+ *  since round QZ pass 11 (lane YF, OI-P7-3) by the SAME one function as this panel's own Approve button (approveAgentAction →
+ *  decideContentPieceApproval), which the panel offers exactly when that function admits the seat — lib/marketing/content-catalog.ts offerActions,
  *  the `case "newsletter_campaigns": case "direct_mail_campaigns": case "blog_posts": case "podcast_episodes":` arm. test:wave159-va
  *  holds this list equal to that arm. */
 const QUEUE_DECIDED_SOURCES: ReadonlySet<string> = new Set(["newsletter_campaigns", "direct_mail_campaigns", "blog_posts", "podcast_episodes"])

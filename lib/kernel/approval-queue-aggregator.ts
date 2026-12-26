@@ -63,6 +63,7 @@ import {
   PODCAST_PENDING_APPROVAL_STATUS,
   VIDEO_SNIPPET_PENDING_APPROVAL_STATUS,
 } from "./approval-pending"
+import { newsletterReadableBody, newsletterReadingText, newsletterUnreadHold } from "./newsletter/section-types"
 
 export type ApprovalSource = "newsletter" | "email" | "ad_creative" | "video_snippet" | "blog" | "podcast" | "video" | "offer" | "property_alert" | "legacy"
 
@@ -110,6 +111,19 @@ export async function applyMarketingAssetApproval(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const svc = createServiceClient()
   const table = MARKETING_TABLE_BY_KIND[kind]
+
+  // OI-P7-9 (wave 159 round QZ pass 11, lane YF): NOTHING IS APPROVED UNREAD — the transition itself refuses a newsletter whose
+  // readable body is empty or past the reading cap, by the card's own rule (lib/kernel/newsletter/section-types.ts
+  // newsletterUnreadHold over newsletterReadableBody — one rule, not a copy). Every door rides this transition: the admin console,
+  // the Approvals page (cascade) and the Command Center (approveContentSource). Read BEFORE the write; a refused read refuses.
+  if (kind === "newsletter") {
+    const { data: issue, error: issueErr } = await svc.from("newsletter_campaigns").select("content").eq("id", id).maybeSingle()
+    if (issueErr) return { ok: false, error: "The issue could not be read — nothing was approved." }
+    if (!issue) return { ok: false, error: "Not found" }
+    const hold = newsletterUnreadHold(newsletterReadableBody(newsletterReadingText((issue as { content?: unknown }).content)))
+    if (hold === "no_body") return { ok: false, error: "No body is stored for this issue, so there is nothing to read before it emails your subscribers — nothing was approved. You can still reject it." }
+    if (hold === "past_reading_cap") return { ok: false, error: "This issue is longer than an approver can be shown in full, and nothing is approved unread — nothing was approved. You can still reject it." }
+  }
 
   // Some marketing tables (newsletter_campaigns) don't carry updated_at;
   // keep the update minimal to the column we know exists everywhere.
@@ -292,6 +306,12 @@ export interface UnifiedApprovalItem {
    *  pair every source has). Offers carry the full negotiation response set:
    *  approve (= accept), reject, counter. */
   actions?: Array<"approve" | "reject" | "counter">
+  /**
+   * OI-P7-10 (wave 159 round QZ pass 11, lane YF — owner, 2026-12-26: "When the Approvals page shows a seat the queue without
+   * decision buttons, one plain sentence says why"). Set exactly when `actions` leaves out a button the item would otherwise
+   * carry: the reason, written from the rule (lib/kernel/approval-authority.ts contentPieceDeciderSentence).
+   */
+  decisionNote?: string
   /**
    * WHY THIS WAS FLAGGED — decoded from approval_items.review_notes, which the
    * content guardian writes as `{ violations, excerpt }` JSON. Present only on
@@ -837,6 +857,41 @@ export async function pendingApprovalsForViewer(seat: { userId: string; brokerag
   }
 }
 
+/**
+ * OI-P7-10 (lane YF): WHICH BUTTONS THIS SEAT GETS on the Approvals page, per marketing piece — asked of THE ONE function the
+ * approve and reject paths ask (viewerMayDecide → decideContentPieceApproval), once per outcome, READ ONLY. A button the rule
+ * would refuse is not drawn, and the item says why in one sentence (contentPieceDeciderSentence). A check that refuses or throws
+ * draws no button for that outcome (fail closed: nothing is offered that the door would refuse). Other kinds keep their own
+ * pair. At most 50 pieces are asked; past that, the door still decides each click. The Approvals page's list route asks it
+ * (app/api/approvals/pending); a count of the same queue (a badge, a brief) does not.
+ */
+export async function approvalsPageButtons(
+  seat: { userId: string; brokerageId: string; userType: string | null | undefined },
+  items: UnifiedApprovalItem[],
+): Promise<UnifiedApprovalItem[]> {
+  const svc = createServiceClient()
+  const ctx: CascadeContext = { brokerageId: seat.brokerageId, agentScopeId: null, reviewerUserId: seat.userId, viewer: { userId: seat.userId, userType: seat.userType } }
+  const { contentPieceDeciderSentence } = await import("@/lib/kernel/approval-authority")
+  let asked = 0
+  const out: UnifiedApprovalItem[] = []
+  for (const it of items) {
+    const colon = it.id.indexOf(":")
+    const prefix = colon > 0 ? it.id.slice(0, colon) : ""
+    const targetId = colon > 0 ? it.id.slice(colon + 1) : ""
+    if (!APPROVALS_PAGE_KIND[prefix] || !targetId || asked >= 50) { out.push(it); continue }
+    asked++
+    const ask = async (o: "approved" | "rejected") => {
+      try { return await viewerMayDecide(svc, prefix, targetId, ctx, o) } catch { return { ok: false as const, error: "could not be checked" } }
+    }
+    const [approve, reject] = await Promise.all([ask("approved"), ask("rejected")])
+    if (approve.ok && reject.ok) { out.push(it); continue }
+    const actions: Array<"approve" | "reject"> = [...(approve.ok ? ["approve" as const] : []), ...(reject.ok ? ["reject" as const] : [])]
+    const reserved = !approve.ok && "policyReserved" in approve && approve.policyReserved === true
+    out.push({ ...it, actions, decisionNote: await contentPieceDeciderSentence({ policyReserved: reserved, canReject: reject.ok }) })
+  }
+  return out
+}
+
 // ─── Dispatch approve / reject by prefix ─────────────────────────────────────
 
 export type CascadeOutcome =
@@ -955,13 +1010,14 @@ async function complianceQueueDecision(
   return w.ok ? w.result : { success: false, error: w.error }
 }
 
-/** Whose item each prefix names — the owner column and its id class (agents.id vs users.id; CLAUDE.md §3). */
+/** Whose item each prefix names — the owner column and its id class (agents.id vs users.id; CLAUDE.md §3).
+ *  TOMBSTONE (wave 159 round QZ pass 11, lane YF — owner ruling OI-P7-3): the newsletter (nl), blog post (bp) and podcast (pc)
+ *  rows left this map, and the ad creative's (acv) owner walk left viewerMayDecide: the four marketing pieces both doors list are
+ *  decided by THE ONE function, lib/kernel/approval-authority.ts decideContentPieceApproval (CONTENT_PIECE_OWNER holds their owner
+ *  columns now), through APPROVALS_PAGE_KIND below. */
 const APPROVAL_OWNER_BY_PREFIX: Record<string, { table: string; col: string; form: "agent" | "user" }> = {
-  nl: { table: "newsletter_campaigns", col: "agent_id", form: "agent" },
   // em: its own door (updateEmailCampaign) decides who may decide a campaign — never this map.
   vsn: { table: "video_snippets", col: "created_by", form: "user" },
-  bp: { table: "blog_posts", col: "agent_user_id", form: "user" },
-  pc: { table: "podcast_episodes", col: "agent_id", form: "agent" },
   vp: { table: "ai_video_projects", col: "agent_id", form: "agent" },
   of: { table: "offers", col: "agent_id", form: "agent" },
   pa: { table: "property_alerts", col: "agent_user_id", form: "user" },
@@ -970,34 +1026,30 @@ const APPROVAL_OWNER_BY_PREFIX: Record<string, { table: string; col: string; for
 
 /**
  * May the SESSION viewer decide this queue item? The item is read inside the tenant (not found = refused; a refused read
- * refuses), its owner crossed to the reach rule in its own id class. An ad creative's owner is its campaign's agent
- * (ad_campaigns.agent_user_id). An item with no owner is decided only by a tenant-wide seat. FAILS CLOSED.
+ * refuses), its owner crossed to the reach rule in its own id class. An item with no owner is decided only by a tenant-wide
+ * seat. A marketing piece both doors list (a newsletter, blog post, podcast episode or ad creative — APPROVALS_PAGE_KIND) is
+ * decided by THE ONE function, decideContentPieceApproval (owner ruling OI-P7-3): the reach rule, and to approve, the piece's
+ * publishing policy (OI-P7-4). FAILS CLOSED.
  */
 async function viewerMayDecide(
-  svc: ReturnType<typeof createServiceClient>, prefix: string, targetId: string, ctx: CascadeContext,
-): Promise<{ ok: true; owner: string | { agentId: string | null } | null } | { ok: false; error: string }> {
+  svc: ReturnType<typeof createServiceClient>, prefix: string, targetId: string, ctx: CascadeContext, outcome: "approved" | "rejected" | "countered" = "approved",
+): Promise<{ ok: true; owner: string | { agentId: string | null } | null } | { ok: false; error: string; policyReserved?: true }> {
   if (!ctx.viewer) return { ok: true, owner: null }
   if (!ctx.brokerageId || !ctx.viewer.userId) return { ok: false, error: "Forbidden" }
-  let owner: string | { agentId: string | null } | null = null
-  if (prefix === "acv") {
-    const { data: v, error: vErr } = await svc.from("ad_creative_variations").select("ad_campaign_id").eq("id", targetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
-    if (vErr) return { ok: false, error: "The item could not be read — nothing was decided" }
-    if (!v) return { ok: false, error: "Not found" }
-    const campaignId = (v as { ad_campaign_id: string | null }).ad_campaign_id
-    if (campaignId) {
-      const { data: c, error: cErr } = await svc.from("ad_campaigns").select("agent_user_id").eq("id", campaignId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
-      if (cErr) return { ok: false, error: "The item could not be read — nothing was decided" }
-      owner = ((c as { agent_user_id: string | null } | null)?.agent_user_id) ?? null
-    }
-  } else {
-    const spec = APPROVAL_OWNER_BY_PREFIX[prefix]
-    if (!spec) return { ok: false, error: `Unknown approval id prefix: ${prefix}` }
-    const { data, error } = await svc.from(spec.table).select(spec.col).eq("id", targetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
-    if (error) return { ok: false, error: "The item could not be read — nothing was decided" }
-    if (!data) return { ok: false, error: "Not found" }
-    const v = ((data as unknown as Record<string, unknown>)[spec.col] as string | null) ?? null
-    owner = spec.form === "agent" ? { agentId: v } : v
+  const pieceKind = APPROVALS_PAGE_KIND[prefix]
+  if (pieceKind) {
+    const { decideContentPieceApproval } = await import("@/lib/kernel/approval-authority")
+    const d = await decideContentPieceApproval({ brokerageId: ctx.brokerageId, viewer: ctx.viewer, kind: pieceKind, id: targetId, decision: outcome === "approved" ? "approve" : "reject", client: svc })
+    return d.ok ? { ok: true, owner: d.owner } : d.policyReserved ? { ok: false, error: d.reason, policyReserved: true } : { ok: false, error: d.reason }
   }
+  let owner: string | { agentId: string | null } | null = null
+  const spec = APPROVAL_OWNER_BY_PREFIX[prefix]
+  if (!spec) return { ok: false, error: `Unknown approval id prefix: ${prefix}` }
+  const { data, error } = await svc.from(spec.table).select(spec.col).eq("id", targetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The item could not be read — nothing was decided" }
+  if (!data) return { ok: false, error: "Not found" }
+  const v = ((data as unknown as Record<string, unknown>)[spec.col] as string | null) ?? null
+  owner = spec.form === "agent" ? { agentId: v } : v
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
   const r = await assertOverseesAgentWork(svc, { userId: ctx.viewer.userId, brokerageId: ctx.brokerageId, userType: ctx.viewer.userType }, owner, "approval item")
   return r.ok ? { ok: true, owner } : { ok: false, error: r.error }
@@ -1005,13 +1057,16 @@ async function viewerMayDecide(
 
 /** The Command Center queues whose rows this queue also decides, by their id prefix here. */
 const APPROVALS_PAGE_PREFIX: Readonly<Record<string, string>> = { newsletter: "nl", blog: "bp", podcast: "pc", ad_creative: "acv" }
+/** The same map read the other way: which marketing piece (decideContentPieceApproval's kind) an id prefix names. */
+const APPROVALS_PAGE_KIND: Readonly<Record<string, "newsletter" | "blog" | "podcast" | "ad_creative">> = { nl: "newsletter", bp: "blog", pc: "podcast", acv: "ad_creative" }
 
 /**
  * WHICH OF THESE ITEMS THE SESSION SEAT MAY DECIDE HERE, ON THE APPROVALS PAGE — asked, never decided (wave 159 round QZ pass 8,
  * lane VE — the review, team lead: the Command Center said "Follow only — someone else decides" for a newsletter this page lets
- * the lead decide). READ ONLY and the SAME checks the approve path runs before it writes (cascade below): viewerMayDecide — the
- * item read inside the tenant and its owner put to the one reach rule — and, for an ad creative, its publish authority
- * (requirePublishApprover). Only the four kinds both doors list. A compliance officer's decision here is a recorded compliance
+ * the lead decide). READ ONLY and the SAME check the approve path runs before it writes (cascade below): viewerMayDecide, which
+ * for these four kinds is THE ONE function (lib/kernel/approval-authority.ts decideContentPieceApproval — owner ruling OI-P7-3):
+ * the item read inside the tenant, its owner put to the one reach rule, and the piece's publishing approval (an ad creative's
+ * requirePublishApprover; a newsletter's, blog post's or podcast's publication policy — OI-P7-4). Only the four kinds both doors list. A compliance officer's decision here is a recorded compliance
  * write that also needs a current grant (complianceQueueDecision), so the seat is not answered for — never counted as theirs. A
  * check that refuses or throws leaves the item out (fail closed: nothing is claimed that the door might refuse). The seat comes
  * from the caller's SESSION. At most 50 items.
@@ -1028,13 +1083,10 @@ export async function approvalsPageDecidableIds(
     const prefix = APPROVALS_PAGE_PREFIX[it.queue]
     if (!prefix || !it.id) continue
     try {
-      const may = await viewerMayDecide(svc, prefix, it.id, ctx)
+      // OI-P7-3 (lane YF): the ONE function the approve path asks (viewerMayDecide → decideContentPieceApproval) — the reach rule,
+      // and for an APPROVAL the piece's publishing approval (an ad's C5 check; a newsletter's, blog post's or podcast's policy).
+      const may = await viewerMayDecide(svc, prefix, it.id, ctx, "approved")
       if (!may.ok) continue
-      if (prefix === "acv") {
-        const { requirePublishApprover } = await import("@/lib/kernel/approval-authority")
-        const authority = await requirePublishApprover({ brokerageId: seat.brokerageId, assetKind: "ad_creative", assetTable: "ad_creative_variations", assetId: it.id, approverUserId: seat.userId, client: svc })
-        if (!authority.ok) continue
-      }
       out.push(it.id)
     } catch (e) {
       console.error("[approval-queue] approvals-page check refused:", e instanceof Error ? e.message : String(e))
@@ -1097,8 +1149,9 @@ async function cascade(
       : { success: false, error: typeof r?.error === "string" && r.error ? r.error : "The campaign decision was not saved." }
   }
 
-  // WAVE 159 (lane 159A0b): the viewer's reach over the item's owner, BEFORE any write, release, send or delete below.
-  const may = await viewerMayDecide(svc, prefix, targetId, ctx)
+  // WAVE 159 (lane 159A0b): the viewer's reach over the item's owner, BEFORE any write, release, send or delete below. For a
+  // newsletter, blog post, podcast episode or ad creative it is THE ONE function (OI-P7-3), asked for THIS outcome.
+  const may = await viewerMayDecide(svc, prefix, targetId, ctx, outcome)
   if (!may.ok) return { success: false, error: may.error }
 
   // Scope pre-check for the sources whose approve/reject rides the shared
@@ -1155,7 +1208,9 @@ async function cascade(
       // decided by the real authority hierarchy (lib/kernel/approval-authority.ts) — the campaign's owner, their team lead
       // / the brokerage as oversight, the brokerage only where policy or a recorded legal requirement requires it. Before
       // this, any seat in the brokerage could approve any ad creative. A rejection stays brokerage-scoped (it publishes nothing).
-      if (outcome === "approved") {
+      // A SEAT's approval was decided above by THE ONE function (viewerMayDecide → decideContentPieceApproval, which asks this same
+      // publish check — OI-P7-3). A caller with no seat (a system caller) still answers to it here, before the write.
+      if (outcome === "approved" && !ctx.viewer) {
         const { requirePublishApprover } = await import("@/lib/kernel/approval-authority")
         const authority = await requirePublishApprover({ brokerageId: ctx.brokerageId, assetKind: "ad_creative", assetTable: "ad_creative_variations", assetId: targetId, approverUserId: ctx.reviewerUserId, client: svc })
         if (!authority.ok) return { success: false, error: authority.reason }

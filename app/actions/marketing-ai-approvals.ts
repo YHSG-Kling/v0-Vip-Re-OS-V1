@@ -228,13 +228,49 @@ export async function approveMarketingAssetAction(
 
   const svc = createServiceClient()
   const table = MARKETING_TABLE_BY_KIND[kind]
-  const { data: row } = await svc.from(table).select("brokerage_id").eq("id", id).maybeSingle()
+  const script = kind === "video_script"
+  const { data: row, error: rowErr } = await svc.from(table).select(script ? "brokerage_id, agent_id, created_by, script_content" : "brokerage_id").eq("id", id).maybeSingle()
+  if (rowErr) return { ok: false, error: "The item could not be read — nothing was approved." }
   if (!row) return { ok: false, error: "Not found" }
-  if (row.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
+  if ((row as { brokerage_id: string | null }).brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
+
+  // OI-P7-8 (wave 159 round QZ pass 11, lane YF): a video script's writer is judged HERE by the same rule the video library asks
+  // (lib/kernel/approval-authority.ts scriptSelfApprovalVerdict) — its own agent approves it unless its text carries a hard
+  // fair-housing finding; any other writer is refused with the library's own sentence, except the sole seat of a one-person
+  // workspace, whose self-approval is recorded on the action ledger as one.
+  let soleSeat: { basis: string } | null = null
+  if (script) {
+    const authority = await import("@/lib/kernel/approval-authority")
+    const { detectFairHousingRedFlags } = await import("@/lib/video/script-compliance")
+    const r = row as { agent_id: string | null; created_by: string | null; script_content: string | null }
+    const text = String(r.script_content ?? "")
+    const verdict = await authority.scriptSelfApprovalVerdict(svc, {
+      brokerageId: auth.brokerageId, userId: auth.userId, userType: auth.userType,
+      script: { agentId: r.agent_id ?? null, createdBy: r.created_by ?? null },
+      hardFairHousingFlags: Array.from(new Set([...detectFairHousingRedFlags(text, "buyer"), ...detectFairHousingRedFlags(text, "seller")])),
+    })
+    if (verdict.self && !verdict.allowed) return { ok: false, error: verdict.reason }
+    if (verdict.self && verdict.allowed && verdict.soleSeat) soleSeat = { basis: verdict.basis }
+  }
 
   // The SESSION user is the approver of record (wave 146, 146Z) — a video's approved_by, which the staging verdict requires
   // to be an approver the authority hierarchy assigned (lib/video/video-staging.ts); never a caller-supplied id.
-  const res = await applyMarketingAssetApproval(kind, id, { userId: auth.userId })
+  let res: Awaited<ReturnType<typeof applyMarketingAssetApproval>>
+  if (soleSeat) {
+    const authority = await import("@/lib/kernel/approval-authority")
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const led = await ledgerSessionAction({
+      brokerageId: auth.brokerageId, action: authority.SCRIPT_SOLE_SEAT_SELF_APPROVAL_ACTION, actor: { type: "user", userId: auth.userId },
+      subject: { type: "video_script", id }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED",
+      detail: { sole_seat_self_approval: true, basis: soleSeat.basis, door: "marketing_approvals_console", rule: "scriptSelfApprovalVerdict" },
+    }, async () => {
+      const out = await applyMarketingAssetApproval(kind, id, { userId: auth.userId })
+      return out.ok ? { success: true as const } : { success: false as const, error: out.error }
+    })
+    res = (led as { success?: unknown }).success === true ? { ok: true } as Awaited<ReturnType<typeof applyMarketingAssetApproval>> : { ok: false, error: String((led as { error?: unknown }).error ?? "The approval was not recorded — nothing was approved.") }
+  } else {
+    res = await applyMarketingAssetApproval(kind, id, { userId: auth.userId })
+  }
   if (!res.ok) return res
 
   revalidatePath("/dashboard/admin/marketing-approvals")
