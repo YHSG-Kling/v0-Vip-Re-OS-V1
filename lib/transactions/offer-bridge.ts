@@ -181,7 +181,7 @@ export async function createTransactionFromOffer(params: {
    *  targets) are 'buyer' (default). deal_type drives compliance REQUIRED-DOC seeding, client persona,
    *  and seller-close logic, so a seller deal mislabeled 'buyer' seeds the wrong docs. 'dual' (we hold
    *  both sides of one deal) needs an explicit signal and is left to the caller. */
-  dealType?: "buyer" | "seller" | "dual"
+  dealType?: "buyer" | "seller" | "dual"; /** wave 159 QZ (lane YD; one line — this file is cited by line): the users.id whose act made the deal, for the LISTING's under-contract event (moveListingUnderContract, end of file); absent = the system's act (NULL actor). Never an agents.id. */ actorUserId?: string
 }) {
   const supabase = createServiceClient()
 
@@ -726,12 +726,18 @@ export async function createTransactionFromOffer(params: {
     console.error("[offer-bridge] notifyTransactionParties threw (non-fatal):", err?.message ?? err)
   }
 
+  // THE LISTING GOES UNDER CONTRACT WITH ITS DEAL (wave 159 round QZ, lane YD — owner, OI-P10-1). Every door that makes a deal
+  // from an offer passes here, so the listing moves here: once, after the deal exists, read and counted (end of this file).
+  const listingMove = await moveListingUnderContract(supabase, { brokerageId: params.brokerageId, listingId: ((offer as any).listing_id as string | null) ?? null, offerId: params.offerId, transactionId: transaction.id, actorUserId: params.actorUserId ?? null, via: "offer_bridge" })
+
   return {
     success: true,
     transactionId: transaction.id,
     // Reported, not assumed: callers (and the e2e proof) can see whether the
     // parties were actually told.
     partiesNotified: partiesNotified?.sent ?? false,
+    // Reported the same way: whether the listing now reads under contract, and if not, why.
+    listingMove,
   }
 }
 
@@ -788,4 +794,72 @@ export async function clearOfferTransactionPointer(
   const { data, error } = await svc.from("offers").update({ transaction_id: null })
     .eq("id", a.offerId).eq("brokerage_id", a.brokerageId).eq("transaction_id", a.transactionId).select("id")
   return { data: (data ?? null) as Array<{ id: string }> | null, error: error ? { message: String(error.message ?? error) } : null }
+}
+
+/**
+ * THE LISTING GOES UNDER CONTRACT WITH ITS DEAL — ONE MOVER FOR EVERY DOOR (wave 159 round QZ, lane YD; owner, register row
+ * OI-P10-1: "Listing status after a compliance-gate deal should go active-under contract.").
+ *
+ * Every door that turns an offer into a deal passes createTransactionFromOffer above: the compliance gate
+ * (app/actions/buyer-offer/submit-to-compliance.ts submitOfferToCompliance — the agent's button, the e-sign webhook, the cron,
+ * an upload, the compliance officer's approval), acceptOfferConditionally (lib/kernel/transactions.ts), convertOfferToTransaction
+ * (app/actions/buyer-offer/convert-to-transaction.ts) and the listing side's acceptOffer (app/actions/seller-offers.ts). Only
+ * acceptOffer moved the listing, with two bare transitionLifecycle calls whose results nobody read. A deal the gate made left
+ * its listing "active": offered for a showing on the public page and counted in the agent's "Active Listings".
+ *
+ * ONE VOCABULARY (§6): the move is the stage machine's UNDER_CONTRACT, which writes listings.status 'pending' in the same
+ * UPDATE (lib/listings/listing-status-sync.ts statusForStage) — the value acceptOffer, markUnderContract
+ * (app/actions/seller-listing/execution-engine.ts) and the agent's status picker write, and the value the IDX importer gives an
+ * MLS "Active Under Contract" (lib/property-alerts/saved-home-watch.ts idxFeedStatus). No new status, no new column.
+ *
+ *  · No listing on the deal (an outside property): `no_listing` — not an error.
+ *  · The listing is read pinned to the deal's brokerage. Another tenant's listing, or one that is gone, reads as no row:
+ *    `not_found`, said, and nothing is written. The stage write itself is pinned and COUNTED by transitionLifecycle
+ *    (lib/kernel/lifecycle.ts): a write that matched nothing comes back `refused` with its words, never as success (§3).
+ *  · Already pending or sold, or already at UNDER_CONTRACT: `already`, no write and no second event — so a second door
+ *    reaching the same listing (acceptOffer confirms after the gate) cannot fan CONTRACT_SIGNED out twice.
+ *  · Never throws. The deal is made; a listing that did not move is returned to the caller and logged, never turned into a
+ *    failed deal.
+ */
+export type ListingUnderContractMove =
+  | { outcome: "moved"; listingId: string; status: "pending" }
+  | { outcome: "already"; listingId: string; status: string }
+  | { outcome: "no_listing" }
+  | { outcome: "not_found" | "refused"; listingId: string; error: string }
+
+export async function moveListingUnderContract(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  svc: any,
+  a: { brokerageId: string; listingId: string | null | undefined; offerId: string; transactionId: string; actorUserId?: string | null; via: string },
+  transition: typeof transitionLifecycle = transitionLifecycle,
+): Promise<ListingUnderContractMove> {
+  if (!a.listingId) return { outcome: "no_listing" }
+  const listingId = a.listingId
+  const notMoved = (outcome: "not_found" | "refused", error: string): ListingUnderContractMove => {
+    console.error(`[offer-bridge] deal ${a.transactionId}: listing ${listingId} was NOT moved under contract (${outcome}) — ${error}`)
+    return { outcome, listingId, error }
+  }
+  try {
+    const { data: row, error: readError } = await svc
+      .from("listings").select("id, status, lifecycle_stage").eq("id", listingId).eq("brokerage_id", a.brokerageId).maybeSingle()
+    if (readError) return notMoved("refused", `the listing could not be read: ${String(readError.message ?? readError)}`)
+    if (!row) return notMoved("not_found", "it matched no listing in the deal's brokerage (another brokerage's, or removed) — nothing was written")
+    const status = String((row as { status?: string | null }).status ?? "")
+    const stage = String((row as { lifecycle_stage?: string | null }).lifecycle_stage ?? "")
+    if (status === "pending" || status === "sold" || stage === "UNDER_CONTRACT") return { outcome: "already", listingId, status }
+    const moved = await transition({
+      brokerageId: a.brokerageId,
+      entityType:  "listing_stage_machine",
+      entityId:    listingId,
+      fromState:   stage,
+      toState:     "UNDER_CONTRACT",
+      actorUserId: a.actorUserId ?? "",
+      eventType:   "UNDER_CONTRACT",
+      metadata:    { winning_offer_id: a.offerId, transaction_id: a.transactionId, via: a.via, from_status: status || null },
+    }, svc)
+    if (!moved.ok) return notMoved("refused", moved.error ?? "the stage machine refused the move")
+    return { outcome: "moved", listingId, status: "pending" }
+  } catch (err) {
+    return notMoved("refused", err instanceof Error ? err.message : String(err))
+  }
 }

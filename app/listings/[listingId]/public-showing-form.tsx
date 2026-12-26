@@ -21,15 +21,16 @@ interface Props {
  *  page (§6, wave 159 round QZ lane SE): the link, the card's switch and the submit button all say "Request a showing" — the
  *  portal's verb too (app/components/features/portal/portal-facts.ts SHOWING_REQUEST_VERB) — not "Schedule Showing" and
  *  "Request Showing". */
-export function ScheduleShowingAnchor({ listingId, sessionToken }: { listingId: string; sessionToken: string }) {
+export function ScheduleShowingAnchor({ listingId, sessionToken, underContract = false }: { listingId: string; sessionToken: string; underContract?: boolean }) {
+  // UNDER CONTRACT (wave 159 QZ, lane YD — OI-P10-1): the home is not offered as available, so the link asks about it instead.
   return (
     <Button asChild size="sm" className="bg-[var(--tenant)] hover:bg-[var(--tenant)] hover:opacity-90 text-[var(--on-tenant)] text-xs px-3 h-11 sm:h-8">
-      <a href="#schedule" onClick={() => { void trackCtaClick(listingId, sessionToken) }}>Request a showing</a>
+      <a href="#schedule" onClick={() => { void trackCtaClick(listingId, sessionToken) }}>{underContract ? "Ask about this home" : "Request a showing"}</a>
     </Button>
   )
 }
 
-type ContactRequest = "showing" | "question"
+type ContactRequest = "showing" | "question" | "backup"
 
 /**
  * WAVE 159 ROUND QZ (lane SE): THE LISTING'S ONE CONTACT CARD. The page carried two competing forms — "Request More Information"
@@ -38,18 +39,23 @@ type ContactRequest = "showing" | "question"
  * `showing_request`, this file) or the question (door `listing_inquiry`, ./public-info-form.tsx). Each form is unchanged —
  * its fields, its server door, its consent wording and what it records — only one is on the page at a time.
  */
-export function ListingContactCard({ listingId, sessionToken, agentName }: Props & { sessionToken: string; agentName?: string | null }) {
-  const [request, setRequest] = useState<ContactRequest>("showing")
-  const options: Array<{ key: ContactRequest; label: string }> = [
-    { key: "showing", label: "Request a showing" },
-    { key: "question", label: "Ask a question" },
-  ]
+export function ListingContactCard({ listingId, sessionToken, agentName, underContract = false }: Props & { sessionToken: string; agentName?: string | null; underContract?: boolean }) {
+  // UNDER CONTRACT (wave 159 QZ, lane YD — owner, OI-P10-1): a home under contract is never offered as if open — no showing
+  // request. The card offers the two questions instead, both through the inquiry door (`listing_inquiry`, ./public-info-form.tsx)
+  // with its own consent wording, unchanged: about the home, or about a backup offer.
+  const [request, setRequest] = useState<ContactRequest>(underContract ? "question" : "showing")
+  const options: Array<{ key: ContactRequest; label: string }> = underContract
+    ? [{ key: "question", label: "Ask about this home" }, { key: "backup", label: "Ask about backup offers" }]
+    : [{ key: "showing", label: "Request a showing" }, { key: "question", label: "Ask a question" }]
+  const agent = agentName ? agentName : "the listing agent"
   return (
-    <div className="space-y-4" data-listing-contact={request}>
+    <div className="space-y-4" data-listing-contact={request} data-listing-under-contract={underContract ? "" : undefined}>
       <div>
-        <h2 className="text-base font-semibold text-gray-900">Interested in this home?</h2>
+        <h2 className="text-base font-semibold text-gray-900">{underContract ? "This home is under contract" : "Interested in this home?"}</h2>
         <p className="text-xs text-gray-700 mt-0.5">
-          Book a private tour, or ask {agentName ? agentName : "the listing agent"} anything about it.
+          {underContract
+            ? `It is not open for showings. Ask ${agent} where it stands, or about making a backup offer.`
+            : `Book a private tour, or ask ${agent} anything about it.`}
         </p>
       </div>
       <div role="group" aria-label="What would you like to do?" className="grid grid-cols-2 gap-1 rounded-lg bg-white p-1 ring-1 ring-gray-200">
@@ -66,10 +72,10 @@ export function ListingContactCard({ listingId, sessionToken, agentName }: Props
           </button>
         ))}
       </div>
-      {request === "showing" ? (
+      {request === "showing" && !underContract ? (
         <PublicShowingForm listingId={listingId} sessionToken={sessionToken} />
       ) : (
-        <PublicInfoForm listingId={listingId} />
+        <PublicInfoForm key={request} listingId={listingId} backupOffer={request === "backup"} />
       )}
     </div>
   )
