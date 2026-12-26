@@ -267,8 +267,6 @@ export default async function IntelligencePage() {
   const operationalInsights = generateOperationalInsights(
     valueDashboard,
     { score: trustCapitalScore, insights: trustCapital?.insights },
-    patterns.length,
-    highPriorityPatterns.length
   )
 
   return (
@@ -294,6 +292,8 @@ export default async function IntelligencePage() {
       pointDrivers={pointDrivers}
       operationalInsights={operationalInsights}
       brokerageId={brokerageId}
+      // A seat with no agents row has no agent book: trust and value given are scored per agent (lane XD).
+      agentBook={agentId != null}
     />
     {/* GEO / AI-search visibility — citation outcomes for published pages.
         Hidden when the citation monitor has no observations yet. */}
@@ -309,8 +309,6 @@ export default async function IntelligencePage() {
 function generateOperationalInsights(
   valueDashboard: any,
   trustCapital: { score: number | null; insights?: any },
-  patternCount: number,
-  highPriorityCount: number
 ) {
   const insights = []
 
@@ -321,7 +319,7 @@ function generateOperationalInsights(
     insights.push({
       id: "trust-low",
       type: "risk" as const,
-      title: "Trust Capital Below Target",
+      title: "Client trust below target",
       description: trustCapital.insights?.value_given_assessment || "Focus on delivering more value to build trust",
       priority: "high" as const,
       actionUrl: "/dashboard/analytics",
@@ -331,34 +329,20 @@ function generateOperationalInsights(
     insights.push({
       id: "trust-high",
       type: "milestone" as const,
-      title: "High Trust Capital Achieved",
-      description: trustCapital.insights?.strength || "Strong trust capital score",
+      title: "High client trust",
+      description: trustCapital.insights?.strength || "Strong client trust score",
       priority: "low" as const,
     })
   }
 
-  // Pattern insights
-  if (highPriorityCount > 3) {
-    insights.push({
-      id: "patterns-urgent",
-      type: "risk" as const,
-      title: `${highPriorityCount} High-Priority Patterns`,
-      description: "Multiple patterns require immediate attention",
-      priority: "high" as const,
-      actionUrl: "/dashboard/patterns",
-      actionLabel: "Review Patterns",
-    })
-  } else if (patternCount > 0) {
-    insights.push({
-      id: "patterns-active",
-      type: "trend" as const,
-      title: `${patternCount} Active Patterns Detected`,
-      description: "AI has identified behavioral patterns in your pipeline",
-      priority: "medium" as const,
-      actionUrl: "/dashboard/patterns",
-      actionLabel: "View Patterns",
-    })
-  }
+  // TOMBSTONE (wave 159 round QZ, lane XD — CLAUDE.md §1 case 3, owner ruling "if there is nothing new, then dont show
+  // those sections"): the two PATTERN insights are gone. "N Active Patterns Detected" (patterns-active) and "N High-Priority
+  // Patterns" (patterns-urgent) restated counts this page already prints three times. The survivors:
+  //   · the count — app/dashboard/intelligence/components/os/pattern-radar.tsx ("Active Patterns" / "High Priority" tiles) and
+  //     intelligence-command-strip.tsx ("N active patterns", and "N patterns need review" past five);
+  //   · which cards — behavior-patterns-panel.tsx ("N high priority — marked below", each card marked "High priority");
+  //   · the way to them — behavior-patterns-panel.tsx "View All Patterns" (/dashboard/patterns).
+  // With nothing else to say the insights card is not drawn (intelligence-os-client.tsx showInsights).
 
   // Value delivery insight. The dashboard's key is total_value_delivered (app/actions/analytics.ts loadValueDrivenDashboard);
   // this read `totalValueDelivered`, a second spelling that is never written, so the insight could not fire (CLAUDE.md §6).

@@ -37,6 +37,10 @@ interface MarginBreakdownPanelProps {
   description?: string
   /** The trend said in words, shown under the header in place of the bare `netMarginTrend` chip (lane TC). */
   netMarginTrendNote?: string | null
+  /** What the `bySource` rows ARE, in words (wave 159 round QZ, lane XD). Optional: the default heading is "Margin by
+   *  Source" with bare figures. The brokerage books pass offices whose dollar figure is GCI, so "Margin by Source" over an
+   *  office's GCI read as a margin it was not; they name the heading and the two units. */
+  bySourceLabels?: { title: string; revenue: string; margin: string }
 }
 
 export function MarginBreakdownPanel({
@@ -48,6 +52,7 @@ export function MarginBreakdownPanel({
   netLabel = "Net Profit",
   description = "From gross to net",
   netMarginTrendNote,
+  bySourceLabels,
 }: MarginBreakdownPanelProps) {
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat("en-US", {
@@ -181,17 +186,17 @@ export function MarginBreakdownPanel({
         {/* Margin by Source */}
         {bySource && bySource.length > 0 && (
           <div>
-            <h4 className="text-sm font-medium mb-2">Margin by Source</h4>
+            <h4 className="text-sm font-medium mb-2">{bySourceLabels?.title ?? "Margin by Source"}</h4>
             <div className="space-y-2">
               {bySource.slice(0, 4).map((source) => (
                 <div
                   key={source.source}
-                  className="flex items-center justify-between p-2 rounded-lg bg-muted/30"
+                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 p-2 rounded-lg bg-muted/30"
                 >
-                  <span className="text-sm">{source.source}</span>
+                  <span className="min-w-0 text-sm">{source.source}</span>
                   <div className="flex items-center gap-3">
-                    <span className="text-sm text-muted-foreground">
-                      {formatCurrency(source.revenue)}
+                    <span className="text-sm text-muted-foreground tabular-nums">
+                      {formatCurrency(source.revenue)}{bySourceLabels ? ` ${bySourceLabels.revenue}` : ""}
                     </span>
                     <Badge
                       variant="outline"
@@ -203,7 +208,7 @@ export function MarginBreakdownPanel({
                             : "border-red-200 text-red-700"
                       }`}
                     >
-                      {formatPercent(source.margin)}
+                      {formatPercent(source.margin)}{bySourceLabels ? ` ${bySourceLabels.margin}` : ""}
                     </Badge>
                   </div>
                 </div>

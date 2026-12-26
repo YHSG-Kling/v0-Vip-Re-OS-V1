@@ -75,7 +75,7 @@ import {
   launchAdCampaign,
   updateCampaignStatus,
 } from "@/lib/ads/ad-creator"
-import { adCallToActionLabel, adCampaignAccountNotice, adCampaignFilterKey, adCampaignStatusTabs, adObjectiveLabel, adSpendLabel, type TargetingConfig } from "@/lib/ads/ad-creator-types"
+import { adCallToActionLabel, adCampaignAccountNotice, adCampaignFilterKey, adCampaignStatusTabs, adObjectiveLabel, adPlatformLabel, adResultsScopeLine, adSpendLabel, adStatusLabel, type TargetingConfig } from "@/lib/ads/ad-creator-types"
 import {
   createAudience,
   approveAudience,
@@ -890,6 +890,8 @@ export function AdsDashboardClient({
 
   // Status tabs — one per badge a card can show, each campaign counted once, so they always sum to All (an Ended campaign had
   // no tab, and "Live" counted campaigns whose cards said "Account disconnected"). Empty tabs are left out. Wave 159 QZ, lane TF.
+  const resultsScope = adResultsScopeLine({ campaigns, rows: performanceData, accountTruth: campaignAccountTruth })
+
   const statusTabs = adCampaignStatusTabs(
     campaigns.map((c) => ({ status: c.status, platform: c.platform, accountTruth: campaignAccountTruth[c.id] })),
     statusFilter,
@@ -915,12 +917,22 @@ export function AdsDashboardClient({
 
         {/* Results — the kernel's summary, worded by presentAdsKpis: "—" until an ad has produced a result. */}
         <section aria-label="Ad results" className="mb-6">
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+          {/* WHAT THE TILES TOTAL, AND AS OF WHEN (wave 159 round QZ, lane XD) — lib/ads/ad-creator-types.ts adResultsScopeLine:
+              every synced result added up (the summary has no date window), the last sync, and the campaigns whose account
+              stopped syncing — the same rule and date as each card's notice below. */}
+          {resultsScope && (
+            <div className="mb-3 space-y-1 text-sm text-muted-foreground" data-ads-results-scope>
+              <p>{resultsScope.totals}</p>
+              {resultsScope.stale && <p className="text-amber-800">{resultsScope.stale}</p>}
+            </div>
+          )}
+          {/* Compact tiles (lane XD): the Card's own py-6 + gap-6 under a pt-4 left each one number in a tall empty box. */}
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             {kpis.tiles.map((t) => {
               const Icon = KPI_ICON[t.key]
               return (
-                <Card key={t.key}>
-                  <CardContent className="pt-4">
+                <Card key={t.key} className="gap-0 py-0">
+                  <CardContent className="space-y-1 p-4">
                     <div className="flex items-center gap-2">
                       <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                       <span className="text-sm text-muted-foreground">{t.label}</span>
@@ -1001,10 +1013,11 @@ export function AdsDashboardClient({
 
             {/* Status Tabs */}
             <Tabs value={statusFilter} onValueChange={setStatusFilter}>
-              {/* An even grid on a phone (two per row) instead of a wrapping strip that left one tab alone on a second row. */}
+              {/* An even grid on a phone (two per row) instead of a wrapping strip that left one tab alone on a second row. The
+                  phone size is text-xs so "Account disconnected (3)" holds one line in its half (lane XD). */}
               <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:flex sm:w-auto sm:flex-wrap sm:justify-start">
                 {statusTabs.map((t) => (
-                  <TabsTrigger key={t.key} value={t.key} className="whitespace-normal">{t.label} ({t.count})</TabsTrigger>
+                  <TabsTrigger key={t.key} value={t.key} className="whitespace-normal text-xs sm:text-sm">{t.label} ({t.count})</TabsTrigger>
                 ))}
               </TabsList>
 
@@ -1067,11 +1080,11 @@ export function AdsDashboardClient({
                                 ) : (
                                   <Badge className={`${statusConfig.bgColor} ${statusConfig.color}`}>
                                     {statusConfig.icon}
-                                    <span className="ml-1 capitalize">{campaign.status.replace("_", " ")}</span>
+                                    <span className="ml-1">{adStatusLabel(campaign.status)}</span>
                                   </Badge>
                                 )}
                                 <Badge className={PLATFORM_COLORS[campaign.platform] || "bg-gray-100 text-gray-700"}>
-                                  {campaign.platform}
+                                  {adPlatformLabel(campaign.platform)}
                                 </Badge>
                               </div>
                               <CardDescription>
@@ -1080,6 +1093,18 @@ export function AdsDashboardClient({
                                 {campaign.daily_budget ? "/day" : " lifetime"}
                               </CardDescription>
                               {accountNotice && <p className="mt-1 text-xs text-amber-800">{accountNotice.detail}</p>}
+                              {/* The notice says "reconnect the account"; the control is right here (lane XD) — the same OAuth start
+                                  route the Ad accounts card links to (adAccountConnectHref), for the provider the notice names. */}
+                              {accountNotice && (() => {
+                                const connectPlatform = campaign.platform === "google" ? "google" : "facebook"
+                                const href = adAccountConnectHref(connectPlatform)
+                                const provider = connectPlatform === "google" ? "Google Ads" : "Meta"
+                                return href ? (
+                                  <Button asChild size="sm" variant="outline" className="mt-2 border-amber-300 text-amber-900">
+                                    <a href={href} data-campaign-reconnect aria-label={`Reconnect ${provider} for ${campaign.campaign_name}`}>Reconnect {provider}</a>
+                                  </Button>
+                                ) : null
+                              })()}
                             </div>
                             <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
                               {campaign.status === "draft" && (
@@ -1188,7 +1213,7 @@ export function AdsDashboardClient({
                                           <Badge
                                             className={`${creativeStatusConfig.bgColor} ${creativeStatusConfig.color}`}
                                           >
-                                            {creative.approval_status}
+                                            {adStatusLabel(creative.approval_status)}
                                           </Badge>
                                         </div>
                                         {creative.headline && (
@@ -1205,7 +1230,7 @@ export function AdsDashboardClient({
                                             {adCallToActionLabel(creative.call_to_action)}
                                           </Badge>
                                         )}
-                                        <div className="flex items-center gap-2 mt-2">
+                                        <div className="flex flex-wrap items-center gap-2 mt-2">
                                           {creative.approval_status === "draft" && (
                                             <>
                                               <Button
@@ -1215,7 +1240,9 @@ export function AdsDashboardClient({
                                                 disabled={isLoading}
                                                 aria-label={`Approve ${creative.variation_name || "this variation"}`}
                                               >
-                                                <Check className="h-4 w-4" />
+                                                {/* A word beside the mark (lane XD): ✓ and ✕ alone were two unlabeled squares at 390. */}
+                                                <Check className="h-4 w-4 mr-1" aria-hidden />
+                                                Approve
                                               </Button>
                                               <Button
                                                 size="sm"
@@ -1224,7 +1251,8 @@ export function AdsDashboardClient({
                                                 disabled={isLoading}
                                                 aria-label={`Reject ${creative.variation_name || "this variation"}`}
                                               >
-                                                <X className="h-4 w-4" />
+                                                <X className="h-4 w-4 mr-1" aria-hidden />
+                                                Reject
                                               </Button>
                                             </>
                                           )}
@@ -1664,7 +1692,7 @@ export function AdsDashboardClient({
                         <Badge
                           className={PLATFORM_COLORS[lift.platform] || "bg-gray-100 text-gray-700"}
                         >
-                          {lift.platform}
+                          {adPlatformLabel(lift.platform)}
                         </Badge>
                         <div className="mt-2 flex items-baseline gap-2">
                           <span className="text-2xl font-semibold">
@@ -1674,7 +1702,7 @@ export function AdsDashboardClient({
                         </div>
                         {!lift.hasBaseline ? (
                           <p className="mt-1 text-xs text-muted-foreground">
-                            No organic posts measured on {lift.platform} in the last 28 days — no
+                            No organic posts measured on {adPlatformLabel(lift.platform)} in the last 28 days — no
                             floor to compare against yet.
                           </p>
                         ) : lift.liftRatio === null ? (
@@ -1754,17 +1782,17 @@ export function AdsDashboardClient({
                                     PLATFORM_COLORS[campaign.platform] || "bg-gray-100 text-gray-700"
                                   }
                                 >
-                                  {campaign.platform}
+                                  {adPlatformLabel(campaign.platform)}
                                 </Badge>
                               </div>
                             </TableCell>
-                            <TableCell className="text-right">${spend.toLocaleString()}</TableCell>
+                            <TableCell className="text-right">{adSpendLabel(spend)}</TableCell>
                             <TableCell className="text-right">{impressions.toLocaleString()}</TableCell>
                             <TableCell className="text-right">{clicks.toLocaleString()}</TableCell>
                             <TableCell className="text-right">{ctr.toFixed(2)}%</TableCell>
                             <TableCell className="text-right">{leads.toLocaleString()}</TableCell>
                             <TableCell className="text-right">{conversions.toLocaleString()}</TableCell>
-                            <TableCell className="text-right">${cpl.toFixed(2)}</TableCell>
+                            <TableCell className="text-right">{leads > 0 ? adSpendLabel(cpl) : "—"}</TableCell>
                             <TableCell className="text-right">${revenue.toLocaleString()}</TableCell>
                           </TableRow>
                         )

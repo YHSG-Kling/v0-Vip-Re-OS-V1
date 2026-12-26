@@ -23,6 +23,9 @@ interface IntelligenceCommandStripProps {
   onRefresh?: () => void
   onFilterChange?: (filter: string) => void
   currentFilter?: string
+  /** Does this seat have an agent book? Optional, default true. False (an owner with no agents row): trust is scored per
+   *  agent, so the line says that instead of "not enough data yet", which promised a score this seat never gets (lane XD). */
+  agentBook?: boolean
 }
 
 export function IntelligenceCommandStrip({
@@ -31,6 +34,7 @@ export function IntelligenceCommandStrip({
   onRefresh,
   onFilterChange,
   currentFilter = "all",
+  agentBook = true,
 }: IntelligenceCommandStripProps) {
   const filterOptions = [
     { value: "all", label: "All Insights" },
@@ -52,9 +56,10 @@ export function IntelligenceCommandStrip({
           <div className="min-w-0">
             <h1 className="text-lg font-semibold">Intelligence</h1>
             <p className="text-sm text-muted-foreground" data-trust-capital={trustCapitalScore ?? "none"}>
-              Trust capital:{" "}
+              {/* "Client trust" — plain words for "Trust capital" (wave 159 round QZ, lane XD). */}
+              Client trust:{" "}
               <span className="font-medium text-foreground">
-                {trustCapitalScore === null ? "not enough data yet" : `${trustCapitalScore}/100`}
+                {trustCapitalScore !== null ? `${trustCapitalScore}/100` : agentBook ? "not enough data yet" : "scored per agent, on each agent's own book"}
               </span>
               {" · "}
               <span className="text-amber-700">{pluralize(activePatternCount, "active pattern")}</span>

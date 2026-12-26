@@ -195,7 +195,11 @@ async function main() {
   const APL = await load("app/dashboard/financials/brokerage/agent-pl-table.tsx")
   if (fn(APL, "AgentPLTable")) {
     const t = visible(render(h(APL.AgentPLTable, { rows: [], monthYear: "2026-12" })))
-    check("A8 NEGATIVE the empty agent P&L says when it appears, in the owner's words (\"Agent P&L for December appears after tonight's update.\")", t === "Agent P&L for December appears after tonight's update.", t)
+    // PIN MOVED (wave 159 round QZ, lane XD): the empty card now carries a title like every card on the page ("Agent P&L —
+    // December"), and its sentence says what fills in and when. The rule is unchanged: the month in words, when it appears
+    // ("after tonight's update"), in the owner's words — no cron or table name (CAPTION, above), no "2026-12" key.
+    check("A8 NEGATIVE the empty agent P&L says when it appears, in the owner's words (\"Agent P&L — December … after tonight's update.\")",
+      /^Agent P&L — December\b/.test(t) && /appear[s]? here after tonight's update\.$/.test(t) && !CAPTION.test(t) && !/2026-12/.test(t), t)
   } else check("A8 the agent P&L table loads", false, APL.__err)
   check("A8 a refused ledger read is said in words; the table names go to the server log, not the screen", /refusedReads\.length > 0 && \(/.test(fp) && !/\[\.\.\.graph\.warnings,\s*\.\.\.rec\.warnings\]\)\.join\(" · "\)\}/.test(fp))
 
