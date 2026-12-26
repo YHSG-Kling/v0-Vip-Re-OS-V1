@@ -2,10 +2,10 @@ import { redirect } from "next/navigation"
 import Link from "next/link"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { getVendorDocuments } from "@/app/actions/vendor-documents"
+import { getMyVendorCoiAction, getVendorDocuments, type MyVendorCoi } from "@/app/actions/vendor-documents"
 import { readVendorW9, type VendorW9Read } from "@/lib/vendors/w9"
 import { readRoleGrants, selectVendorId } from "@/lib/auth/role-grants"
-import { VendorW9Card } from "./w9-card"
+import { VendorCoiCard, VendorW9Card } from "./w9-card"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import {
@@ -37,6 +37,7 @@ export default async function VendorDocumentsPage() {
   // whole W-9 card off the page.
   let vendorId: string | null = null
   let w9: VendorW9Read | null = null
+  let coi: MyVendorCoi | null = null
   const grantsResult = await readRoleGrants(supabase, user.id)
   if (!grantsResult.ok) {
     console.error("[vendor/documents] role grant read failed:", grantsResult.error)
@@ -48,6 +49,7 @@ export default async function VendorDocumentsPage() {
     if (resolved) {
       vendorId = resolved
       w9 = await readVendorW9(createServiceClient(), vendorId).catch(() => null)
+      coi = await getMyVendorCoiAction(vendorId)
     }
   }
 
@@ -85,6 +87,9 @@ export default async function VendorDocumentsPage() {
 
       {/* W-9 on file (owner round 43) — the payer-side tax-compliance basic. */}
       {vendorId && w9 && <VendorW9Card vendorId={vendorId} w9={w9} />}
+
+      {/* Certificate of insurance (OI-P7-2) — see it, upload a new one, know it is not reviewed yet. */}
+      {vendorId && coi && <VendorCoiCard vendorId={vendorId} coi={coi} />}
 
       {summary.totalCount === 0 ? (
         <Card>

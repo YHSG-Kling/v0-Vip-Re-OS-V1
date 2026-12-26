@@ -306,7 +306,9 @@ async function main() {
     selectedRows(none).length === 1 && /^Platform standard voice/.test(selectedRows(none)[0] ?? "") && /Selected$/.test(selectedRows(none)[0] ?? "") && useCount(none) === VOICES.length,
     { selected: selectedRows(none), use: useCount(none) })
   const noneStatus = { voiceId: null, voiceKind: "none", consentState: "not_needed", speaksOnCalls: true, refusalMessage: null, neutralVoiceLabel: null, allowedUses: [], useLabels: {}, wording: { version: "v1", attestation: "I attest.", approval: "Approved." }, provider: { provider: "p", product: "x", kind: "k", url: "https://example.invalid", statement: null, usable: false, heldReason: "held" } }
-  const noneWithPanel = page({}, { isaVoiceConsent: noneStatus })
+  // PIN MOVED (wave 159 round QZ, lane YG — OI-P9-5): the panel now shows only when a consent is needed for something this
+  // seat can do, so it is read here with recording open (usable); the rule held is unchanged — panel and list agree.
+  const noneWithPanel = page({}, { isaVoiceConsent: { ...noneStatus, provider: { ...noneStatus.provider, usable: true } } })
   const panel = visible(/data-testid="isa-voice-consent"[^>]*>([\s\S]*?)<\/div>/.exec(noneWithPanel)?.[1] ?? "")
   check("V1 NEGATIVE (red before: the panel said \"No ISA voice is selected\" beside the voices) — with nothing chosen, the consent panel and the list say the SAME thing: the platform standard voice is selected",
     /The platform standard voice is selected/.test(panel) && !/No ISA voice is selected/.test(panel) && /^Platform standard voice/.test(selectedRows(noneWithPanel)[0] ?? ""), panel.slice(0, 240))
