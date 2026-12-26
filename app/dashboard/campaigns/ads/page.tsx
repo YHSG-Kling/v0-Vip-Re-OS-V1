@@ -146,7 +146,9 @@ export default async function AdsCampaignsPage() {
   // ── Canonical workspace read (kernel) ────────────────────────────────────
   // Entitlement-gated, error-checked, brokerage-scoped. Returns campaigns (with
   // their marketing campaign + creative variations), audiences (with sync runs),
-  // the ad_performance rows newest-first, and a spend/CTR/CPL summary.
+  // ONE ad_performance reading per campaign — its newest, the platform's last 30
+  // days as of that sync (wave 159 round QZ, lane XG: the rows used to be summed)
+  // — and a spend/CTR/CPL summary added across those readings.
   const workspaceResult = await loadAdsWorkspace({
     ctx: {
       brokerageId: profile.brokerage_id,
@@ -234,6 +236,7 @@ export default async function AdsCampaignsPage() {
       agentName={agentName}
       campaigns={workspace.campaigns}
       performanceData={workspace.performance}
+      performanceReadCut={workspace.performanceReadCut}
       kpis={presentAdsKpis(workspace.performanceSummary, workspace.performance.length)}
       audiences={workspace.audiences}
       adConnections={adConnections}

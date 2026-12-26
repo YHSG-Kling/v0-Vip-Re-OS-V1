@@ -3,6 +3,9 @@
 // "use server" file (Next 16 / Turbopack only allows async function
 // exports in "use server" modules — type exports are rejected).
 
+// PURE (wave 159 round QZ, lane XG): the client reads this file, so its one import is another pure module with no imports.
+import { readingProvenanceOf } from "./ad-engagement-decay"
+
 /**
  * The ad-creator door's targeting shape. A STRICTER spelling of
  * `TargetingConfig` in lib/kernel/ads.ts (every field required here, all
@@ -240,16 +243,40 @@ function adResultDate(iso: string): string | null {
 }
 
 /**
- * WHAT THE RESULT TILES TOTAL, AND AS OF WHEN (wave 159 round QZ, lane XD). The six tiles ("Total spend $1,221.15") carried no
- * period, while three campaign cards below said "stopped updating… Results as of Dec 23". The tiles are lib/kernel/ads.ts
- * loadAdsWorkspace's performanceSummary: the sum of EVERY ad_performance row read for the brokerage's campaigns, with no
- * date window. So the line says exactly that — every result synced, for how many of the campaigns, through the latest
- * row's captured_at — and which campaigns have stopped syncing (the same rule and date as each card's notice,
- * adCampaignAccountNotice above), so the owner knows spend since then is not in the totals. Null with no result rows (the
- * kpis note "No ad results yet" covers that). PURE.
+ * THE PERIOD ONE AD READING COVERS, in days (wave 159 round QZ, lane XG). Every ad_performance row is the ad platform's OWN
+ * total for the trailing window the sync asks for — lib/ads/ad-performance-ingest.ts passes `sinceIso` 30 days back, and Meta
+ * (`date_preset=last_30d`), Google (`DURING LAST_30_DAYS`), StackAdapt, GroundTruth and ChatGPT's API each return one total over
+ * it; Vibe reads the same span (it caps at 45 days). So a row is a SNAPSHOT of the last 30 days as of its captured_at, never
+ * one day's increment, and the screen says which 30 days. test:wave159-xg holds this number to the ingest's own literal.
+ */
+export const AD_READING_WINDOW_DAYS = 30
+
+/**
+ * PURE — the period a campaign's figures cover, in words, from its newest reading (wave 159 round QZ, lane XG). The platform's
+ * own sync reads "Last 30 days, as of Dec 10, 2026". A report a person imported (lib/ads/chatgpt-campaign.ts — the CSV's own
+ * date range, which the import does not record) reads "From the report imported Dec 10, 2026, over its own dates" — never "last
+ * 30 days", which nothing measured. Null with no reading. The source is the campaign's own record (readingProvenanceOf).
+ */
+export function adReadingWindowLabel(input: { capturedAt: string | null | undefined; targetingConfig?: unknown }): string | null {
+  if (!input.capturedAt) return null
+  const day = adResultDate(input.capturedAt)
+  if (!day) return null
+  if (readingProvenanceOf(input.targetingConfig).source === "report_import") return `From the report imported ${day}, over its own dates`
+  return `Last ${AD_READING_WINDOW_DAYS} days, as of ${day}`
+}
+
+/**
+ * WHAT THE RESULT TILES ADD UP, AND AS OF WHEN (wave 159 round QZ, lane XD; reworded by lane XG). The six tiles ("Total spend
+ * $1,221.15") carried no period. They are lib/kernel/ads.ts loadAdsWorkspace's performanceSummary: EACH CAMPAIGN'S NEWEST
+ * READING — the platform's last 30 days as of that sync — added across the campaigns (lane XD's words, "Totals of every result
+ * synced", described the old sum of every 6-hour snapshot, which counted the same dollars once per sync). So the line says
+ * that — each campaign's last 30 days as of its own latest reading, for how many of the campaigns, and the newest reading's
+ * date — and which campaigns have stopped syncing (the same rule and date as each card's notice, adCampaignAccountNotice
+ * above), so the owner knows their 30 days end at that older reading. Null with no result rows (the kpis note "No ad results
+ * yet" covers that). PURE.
  */
 export function adResultsScopeLine(input: {
-  campaigns: ReadonlyArray<{ id: string; status: string; platform: string }>
+  campaigns: ReadonlyArray<{ id: string; status: string; platform: string; targeting_config?: unknown }>
   rows: ReadonlyArray<{ ad_campaign_id: string | null; captured_at: string | null }>
   accountTruth: Readonly<Record<string, "confirmed" | "saved_unconfirmed" | "not_configured" | null | undefined>>
 }): { totals: string; stale: string | null } | null {
@@ -263,18 +290,22 @@ export function adResultsScopeLine(input: {
   if (lastBy.size === 0) return null
   const latest = [...lastBy.values()].reduce((m, v) => (v > m ? v : m))
   const n = input.campaigns.length
-  const who = lastBy.size === n ? (n === 1 ? "your campaign" : `all ${n} campaigns`) : `${lastBy.size} of your ${n} campaigns`
-  const latestDay = adResultDate(latest)
-  const totals = `Totals of every result synced for ${who}. Last result synced: ${latestDay ?? "date unknown"}.`
+  const latestDay = adResultDate(latest) ?? "date unknown"
+  const W = AD_READING_WINDOW_DAYS
+  const totals = lastBy.size === 1
+    ? `These totals are the last ${W} days of ${n === 1 ? "your campaign" : `1 of your ${n} campaigns`}, as of its latest reading on ${latestDay}.`
+    : `These totals add up the last ${W} days of ${lastBy.size === n ? `all ${n} campaigns` : `${lastBy.size} of your ${n} campaigns`}, each as of its own latest reading (the newest: ${latestDay}).`
+  const imported = input.campaigns.filter((c) => lastBy.has(c.id) && readingProvenanceOf(c.targeting_config).source === "report_import").length
+  const importNote = imported > 0 ? ` ${imported === 1 ? "One campaign's figures are" : `${imported} campaigns' figures are`} from an imported report, over that report's own dates.` : ""
   const stale: Array<{ at: string | null; truth: string }> = []
   for (const c of input.campaigns) {
     const truth = input.accountTruth[c.id]
     if (!adCampaignAccountNotice({ status: c.status, platform: c.platform, accountTruth: truth, lastResultAt: null })) continue
     stale.push({ at: lastBy.get(c.id) ?? null, truth: String(truth) })
   }
-  if (stale.length === 0) return { totals, stale: null }
+  if (stale.length === 0) return { totals: totals + importNote, stale: null }
   // Newest first, grouped by day; the year is dropped only where it is the latest result's year.
-  const year = latestDay?.slice(-4)
+  const year = latestDay === "date unknown" ? null : latestDay.slice(-4)
   const byDay = new Map<string, number>()
   for (const x of [...stale].filter((x) => x.at).sort((a, b) => (a.at! < b.at! ? 1 : -1))) {
     const d = adResultDate(x.at!) ?? "an unknown date"
@@ -287,6 +318,6 @@ export function adResultsScopeLine(input: {
   const k = stale.length
   const unconfirmed = stale.every((x) => x.truth === "saved_unconfirmed"), mixed = !unconfirmed && stale.some((x) => x.truth === "saved_unconfirmed")
   const state = unconfirmed ? "is not confirmed" : mixed ? "is not connected or not confirmed" : "is not connected"
-  const staleLine = `${k} ${k === 1 ? "campaign has" : "campaigns have"} stopped syncing because ${k === 1 ? "its" : "their"} ad account ${state} (last results: ${parts.join(", ")}), so anything spent since then is not in these totals.`
-  return { totals, stale: staleLine }
+  const staleLine = `${k} ${k === 1 ? "campaign has" : "campaigns have"} stopped syncing because ${k === 1 ? "its" : "their"} ad account ${state} (latest readings: ${parts.join(", ")}), so ${k === 1 ? "its figures are" : "their figures are"} the last ${W} days as of ${k === 1 ? "that reading" : "those readings"} — anything spent since then is not in them.`
+  return { totals: totals + importNote, stale: staleLine }
 }

@@ -247,7 +247,7 @@ async function loadObjectiveEvidenceFacts(svc: Client, brokerageId: string, opts
     rows<{ appointment_at: string | null }>("listing_presentations", span(svc.from("listing_presentations").select("appointment_at"), "appointment_at")),
     rows<{ source: string | null; contact_id: string | null; lead_type: string | null; created_at: string }>("leads", span(svc.from("leads").select("source, contact_id, lead_type, created_at"), "created_at")),
     rows<{ source: string | null; processing_status: string | null; lead_id: string | null; created_at: string }>("raw_scraped_leads", span(svc.from("raw_scraped_leads").select("source, processing_status, lead_id, created_at"), "created_at")),
-    rows<{ spend: number | null; leads: number | null; conversions: number | null; captured_at: string | null }>("ad_performance", span(svc.from("ad_performance").select("spend, leads, conversions, captured_at"), "captured_at")),
+    rows<{ id: string | null; ad_campaign_id: string | null; spend: number | null; leads: number | null; conversions: number | null; captured_at: string | null }>("ad_performance", span(svc.from("ad_performance").select("id, ad_campaign_id, spend, leads, conversions, captured_at"), "captured_at").order("captured_at", { ascending: false })),
     rows<{ created_at: string }>("marketing_campaign_touchpoints", span(svc.from("marketing_campaign_touchpoints").select("created_at"), "created_at")),
     rows<{ created_at: string; replied_at: string | null }>("sequence_step_executions", span(svc.from("sequence_step_executions").select("created_at, replied_at"), "created_at")),
     rows<{ converted_at: string | null }>("sequence_enrollments", span(svc.from("sequence_enrollments").select("converted_at"), "converted_at")),
@@ -268,6 +268,13 @@ async function loadObjectiveEvidenceFacts(svc: Client, brokerageId: string, opts
     for (const b of opts.twin.blindSpots) blindSpots.push(`twin: ${b}`)
   } else blindSpots.push("the brokerage twin could not be built — capacity is unmeasured")
 
+  // THE ADS COMPARISON IS A TIME SERIES (wave 159 round QZ, lane XG): it keeps each window's rows, and takes EACH CAMPAIGN'S NEWEST
+  // reading inside each window (lib/kernel/ads.ts totalNewestAdReadings) — never the window's snapshots added together, which
+  // read a campaign that synced 120 times as 120 campaigns. Each reading is the platform's own last 30 days as of its sync.
+  const { totalNewestAdReadings } = await import("@/lib/kernel/ads")
+  const adCur = totalNewestAdReadings(ad.cur), adPrev = totalNewestAdReadings(ad.prev)
+  blindSpots.push(`ad spend, leads and conversions per window are each campaign's NEWEST reading inside it — the ad platform's last 30 days as of that sync, not this ${opts.windowDays}-day window's own dates`)
+  if (adCur.unattributed + adPrev.unattributed > 0) blindSpots.push(`ad_performance: ${adCur.unattributed + adPrev.unattributed} reading(s) name no ad campaign and are not counted`)
   const lite = (r: { source: string | null; contact_id: string | null }) => ({ source: r.source, contact_id: r.contact_id, ai_isa_owner: null, lead_score: null, notes: null })
   const rawLite = (r: { source: string | null; processing_status: string | null; lead_id: string | null }) => ({ source: r.source, processing_status: r.processing_status, lead_id: r.lead_id })
   return {
@@ -276,7 +283,7 @@ async function loadObjectiveEvidenceFacts(svc: Client, brokerageId: string, opts
     sellerContacts: n2(split(sellerContactRows, (r) => r.created_at)),
     sourceMix: { current: groupBySource(rw.cur.map(rawLite), l.cur.map(lite)), previous: groupBySource(rw.prev.map(rawLite), l.prev.map(lite)) },
     intake: { current: computeFunnel(rw.cur.map(rawLite)), previous: computeFunnel(rw.prev.map(rawLite)) },
-    ads: { spendCents: sum2(ad, (r) => cents(r.spend)), leads: sum2(ad, (r) => Number(r.leads) || 0), conversions: sum2(ad, (r) => Number(r.conversions) || 0) },
+    ads: { spendCents: { current: cents(adCur.spend), previous: cents(adPrev.spend) }, leads: { current: adCur.leads, previous: adPrev.leads }, conversions: { current: adCur.conversions, previous: adPrev.conversions } },
     campaigns: { touches: n2(tp), executions: n2(ex), replied: n2(ex, (r) => !!r.replied_at), converted: n2(cv) },
     closings: { count: n2(cl), gciCents: sum2(cl, (r) => cents(r.commission_amount)) },
     capacity, blindSpots,

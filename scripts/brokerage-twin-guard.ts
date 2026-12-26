@@ -405,7 +405,10 @@ const sliceRows = (brokerage: string, tag: string, n: number): Record<string, Ro
   marketing_assets: Array.from({ length: n }, (_, i) => ({ id: `${tag}-ma${i}`, brokerage_id: brokerage, team_id: i === 0 ? TEAM : null, approval_status: i === 0 ? "approved" : "pending", cost_usd: 2.5, created_at: iso(3), performance: i === 0 ? { ctr: 0.02 } : {} })),
   ai_video_projects: [{ id: `${tag}-v1`, brokerage_id: brokerage, agent_id: `${tag}-ag1`, status: "generating" }, { id: `${tag}-v2`, brokerage_id: brokerage, agent_id: `${tag}-ag1`, status: "completed" }],
   ad_campaigns: [{ id: `${tag}-ac1`, brokerage_id: brokerage, status: "live" }, { id: `${tag}-ac2`, brokerage_id: brokerage, status: "paused" }],
-  ad_performance: Array.from({ length: n }, (_, i) => ({ id: `${tag}-ap${i}`, brokerage_id: brokerage, spend: 40, leads: 2, conversions: i === 0 ? 1 : 0, captured_at: iso(2) })),
+  // PIN MOVED (wave 159 round QZ, lane XG): each reading names its ad campaign — n campaigns, one newest reading each — as the
+  // writer always stamps one (lib/ads/ad-performance-ingest.ts toAdPerformanceRow). A reading naming no campaign is never counted
+  // by the ONE reader (lib/kernel/ads.ts newestAdReadingPerCampaign). K5's rule is unchanged: A's 3 campaigns at $40 = $120.
+  ad_performance: Array.from({ length: n }, (_, i) => ({ id: `${tag}-ap${i}`, brokerage_id: brokerage, ad_campaign_id: `${tag}-apc${i}`, spend: 40, leads: 2, conversions: i === 0 ? 1 : 0, captured_at: iso(2) })),
   agent_action_ledger: [
     ...Array.from({ length: n }, (_, i) => ({ id: `${tag}-je${i}`, brokerage_id: brokerage, action: i === 0 ? "journey.experience.wait" : "journey.experience.education", created_at: iso(4) })),
     { id: `${tag}-jx`, brokerage_id: brokerage, action: "allocation.recommend.lead", created_at: iso(4) },

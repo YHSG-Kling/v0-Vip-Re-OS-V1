@@ -118,22 +118,27 @@ export async function loadCampaignOverruns(
   if (error) return { ok: false, error: `ad_campaigns: ${error.message}` }
   const live = (camps ?? []) as Array<{ id: string; campaign_name: string | null; daily_budget: number | null }>
   if (live.length === 0) return { ok: true, overruns: [], blindSpot: null }
-  const { data: perf, error: perfErr } = await supabase.from("ad_performance").select("ad_campaign_id, spend, captured_at")
+  const READ_LIMIT = 1000
+  const { data: perf, error: perfErr } = await supabase.from("ad_performance").select("id, ad_campaign_id, spend, captured_at")
     .eq("brokerage_id", brokerageId).in("ad_campaign_id", live.map((c) => c.id))
-    .order("captured_at", { ascending: false }).limit(1000)
+    .order("captured_at", { ascending: false }).limit(READ_LIMIT)
   if (perfErr) return { ok: false, error: `ad_performance: ${perfErr.message}` }
-  const latest = new Map<string, number>()
-  for (const p of (perf ?? []) as Array<{ ad_campaign_id: string; spend: number | null }>) {
-    if (!latest.has(p.ad_campaign_id)) latest.set(p.ad_campaign_id, Number(p.spend ?? 0))
-  }
+  // TOMBSTONE (wave 159 round QZ, lane XG, §1.1): a first-row-seen Map kept each campaign's latest spend here — a second spelling
+  // of the one ad_performance reduction. Survivor: lib/kernel/ads.ts newestAdReadingPerCampaign (same rule, plus a deterministic
+  // tie-break at an equal captured_at).
+  const rows = (perf ?? []) as Array<{ id: string; ad_campaign_id: string; spend: number | null; captured_at: string | null }>
+  const { newestAdReadingPerCampaign } = await import("@/lib/kernel/ads")
+  const latest = newestAdReadingPerCampaign(rows).byCampaign
   const overruns = live.flatMap((c) => {
-    const spend = latest.get(c.id)
-    if (spend == null) return []
-    const o = detectBudgetOverrun({ campaignId: c.id, name: c.campaign_name, dailyBudget: Number(c.daily_budget ?? 0), spend })
+    const reading = latest.get(String(c.id))
+    if (!reading) return []
+    const o = detectBudgetOverrun({ campaignId: c.id, name: c.campaign_name, dailyBudget: Number(c.daily_budget ?? 0), spend: Number(reading.spend ?? 0) })
     return o ? [o] : []
   })
-  const unread = live.filter((c) => !latest.has(c.id)).length
-  return { ok: true, overruns, blindSpot: `spend window as each connector reports it (Meta last_${SPEND_WINDOW_DAYS}d)${unread ? ` · ${unread} live campaign${unread === 1 ? "" : "s"} with no performance reading yet` : ""}` }
+  const unread = live.filter((c) => !latest.has(String(c.id))).length
+  // The bound is SAID: a live campaign whose newest reading fell past it is not one with "no reading yet".
+  const cut = rows.length >= READ_LIMIT
+  return { ok: true, overruns, blindSpot: `spend window as each connector reports it (Meta last_${SPEND_WINDOW_DAYS}d)${unread ? ` · ${unread} live campaign${unread === 1 ? "" : "s"} ${cut ? `with no reading among the newest ${READ_LIMIT.toLocaleString("en-US")} read` : "with no performance reading yet"}` : ""}` }
 }
 
 // ── Proposer — reads performance, proposes into the Command Center ──────────
@@ -160,16 +165,21 @@ export async function proposeAdOptimizations(
   if (live.length === 0) return { scanned: 0, proposed: 0 }
 
   const perfs: CampaignPerf[] = []
+  // TOMBSTONE (wave 159 round QZ, lane XG, §1.1): `.limit(1).maybeSingle()` picked the latest snapshot here — a second spelling of
+  // the one ad_performance reduction, which left a tie at the newest captured_at to the database and read no tenant and no error.
+  // Survivor: lib/kernel/ads.ts newestAdReadingPerCampaign; the read is pinned to the tenant and a refused one skips the campaign.
+  const { newestAdReadingPerCampaign, AD_READING_TIE_WINDOW } = await import("@/lib/kernel/ads")
   for (const c of live) {
     // Latest performance snapshot for the campaign.
-    const { data: perf } = await supabase
+    const { data: perf, error: perfErr } = await supabase
       .from("ad_performance")
-      .select("spend, impressions, leads, cost_per_lead, captured_at")
+      .select("id, ad_campaign_id, spend, impressions, leads, cost_per_lead, captured_at")
       .eq("ad_campaign_id", c.id)
+      .eq("brokerage_id", brokerageId)
       .order("captured_at", { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    const p = perf as { spend?: number; impressions?: number; leads?: number; cost_per_lead?: number | null } | null
+      .limit(AD_READING_TIE_WINDOW)
+    if (perfErr) { console.error("[ad-manager] ad_performance read refused:", perfErr.message); continue }
+    const p = (newestAdReadingPerCampaign((perf ?? []) as Array<{ id: string; ad_campaign_id: string; captured_at: string | null; spend?: number; impressions?: number; leads?: number; cost_per_lead?: number | null }>).byCampaign.get(String(c.id)) ?? null)
     if (!p) continue
     perfs.push({
       campaignId: c.id, dailyBudget: Number(c.daily_budget ?? 0), spend: Number(p.spend ?? 0),

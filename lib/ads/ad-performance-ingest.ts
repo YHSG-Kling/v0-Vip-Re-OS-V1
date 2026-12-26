@@ -172,7 +172,7 @@ export async function ingestAdPerformance(
         const { learnFromPerformance } = await import("@/lib/kernel/media-intelligence")
         const geo = (c.targeting_config?.geo ?? null) as { city?: string; cities?: string[] } | null
         for (const assetId of assetIds) {
-          const learned = await learnFromPerformance(supabase, { brokerageId, assetId, sample: { impressions: perf.impressions, clicks: perf.clicks, leads: perf.leads, spendUsd: perf.spend, market: geo?.city ?? geo?.cities?.[0] ?? null, source: `ad_performance:${c.platform}` } })
+          const learned = await learnFromPerformance(supabase, { brokerageId, assetId, sample: { impressions: perf.impressions, clicks: perf.clicks, leads: perf.leads, spendUsd: perf.spend, market: geo?.city ?? geo?.cities?.[0] ?? null, source: `ad_performance:${c.platform}`, snapshotKey: `ad_campaign:${c.id}` } })
           if (!learned.ok) console.error("[ad-performance-ingest] asset performance not learned:", assetId, learned.error)
         }
       }
