@@ -72,11 +72,14 @@ export async function evaluateLeadReadiness(leadId: string): Promise<ReadinessEv
   const warnings: string[] = []
 
   // RULE 1: AI ISA is still qualifying
-  // Low scores, early stage, enrichment pending
+  // Low scores, early stage, enrichment pending — and the assignment gate would refuse it. A lead that has replied positively
+  // (or is qualified) passes that gate whatever its enrichment, so "wait" would contradict the assign button (integrator,
+  // wave 159 round QZ pass 10; test:wave159-xc).
   if (
     !lead.agent_id &&
     (lead.enrichment_status === "pending" || lead.enrichment_status === "in_progress") &&
-    (lead.lead_score === null || lead.lead_score < 50)
+    (lead.lead_score === null || lead.lead_score < 50) &&
+    !evaluateAssignmentEligibility(lead.lead_stage, lead.lifecycle_state).ok
   ) {
     return {
       state: "ai_qualifying",
