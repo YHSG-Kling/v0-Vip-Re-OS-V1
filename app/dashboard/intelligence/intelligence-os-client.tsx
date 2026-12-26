@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
+import Link from "next/link"
 import { IntelligenceCommandStrip } from "@/app/dashboard/intelligence/components/os/intelligence-command-strip"
 import { PatternRadar } from "@/app/dashboard/intelligence/components/os/pattern-radar"
 import { TeamHeatmapPanel } from "@/app/dashboard/intelligence/components/os/team-heatmap-panel"
@@ -149,6 +150,8 @@ interface IntelligenceOSClientProps {
   }>
   operationalInsights: OperationalInsight[]
   brokerageId: string
+  /** Does this seat have an agent book (an agents row)? Optional, default true — see PatternRadar.agentBook (lane XD). */
+  agentBook?: boolean
 }
 
 export function IntelligenceOSClient({
@@ -172,6 +175,7 @@ export function IntelligenceOSClient({
   pointDrivers,
   operationalInsights,
   brokerageId,
+  agentBook = true,
 }: IntelligenceOSClientProps) {
   const router = useRouter()
   const [currentFilter, setCurrentFilter] = useState("all")
@@ -196,6 +200,17 @@ export function IntelligenceOSClient({
   // "0%" with no scored prediction reads as "every prediction was wrong": no outcome yet → "—".
   const accuracyRate = accuracyStats.correct + accuracyStats.incorrect > 0 ? Math.round(accuracyStats.accuracy_rate) : null
 
+  // NOTHING NEW, NO CARD (owner ruling: "if there is nothing new, then dont show those sections"; wave 159 round QZ, lane XD).
+  // The insights card held one line, "4 Active Patterns Detected", the count the strip and the radar already print; that
+  // repeat is gone (page.tsx generateOperationalInsights tombstone), and a card with no insight is not drawn. Its footer was
+  // the page's way to the full analytics, so that link stays reachable beside the radar while the card is hidden.
+  const showInsights = operationalInsights.length > 0
+  const analyticsLink = showInsights ? null : (
+    <Link href="/dashboard/analytics" className="block text-sm font-medium text-primary underline-offset-4 hover:underline" data-analytics-link>
+      Full analytics: leads, sources and conversions →
+    </Link>
+  )
+
   return (
     // TOMBSTONE (wave 159 round QZ, lane SH — SH4): the page's own pb-24 for the floating launcher is gone; the clearance is the
     // shell's, once, equal to the dock (app/components/layout/app-shell.tsx data-launcher-clearance).
@@ -204,6 +219,7 @@ export function IntelligenceOSClient({
       <IntelligenceCommandStrip
         trustCapitalScore={trustCapitalScore}
         activePatternCount={activePatternCount}
+        agentBook={agentBook}
         onRefresh={handleRefresh}
         onFilterChange={handleFilterChange}
         currentFilter={currentFilter}
@@ -235,11 +251,14 @@ export function IntelligenceOSClient({
                 highPriorityPatterns={highPriorityPatterns}
                 accuracyRate={accuracyRate}
                 pendingPredictions={accuracyStats.pending}
+                agentBook={agentBook}
               />
-              <OperationalInsightsPanel
-                insights={operationalInsights}
-                periodLabel={periodLabel}
-              />
+              {showInsights ? (
+                <OperationalInsightsPanel
+                  insights={operationalInsights}
+                  periodLabel={periodLabel}
+                />
+              ) : analyticsLink}
               {pointsData ? (
               <MotivationRail
                 currentPoints={pointsData.points}
@@ -271,12 +290,15 @@ export function IntelligenceOSClient({
         </TabsContent>
 
         <TabsContent value="patterns" className="space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start [&>*]:min-w-0">
+          {/* With no insight the patterns take the whole width, and the analytics link sits under them (lane XD). */}
+          <div className={showInsights ? "grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start [&>*]:min-w-0" : "space-y-4"}>
             <BehaviorPatternsPanel patterns={filteredPatterns} checked={exceptionsChecked} />
-            <OperationalInsightsPanel
-              insights={operationalInsights}
-              periodLabel={periodLabel}
-            />
+            {showInsights ? (
+              <OperationalInsightsPanel
+                insights={operationalInsights}
+                periodLabel={periodLabel}
+              />
+            ) : analyticsLink}
           </div>
         </TabsContent>
 
@@ -310,6 +332,7 @@ export function IntelligenceOSClient({
               highPriorityPatterns={highPriorityPatterns}
               accuracyRate={accuracyRate}
               pendingPredictions={accuracyStats.pending}
+              agentBook={agentBook}
             />
           </div>
         </TabsContent>

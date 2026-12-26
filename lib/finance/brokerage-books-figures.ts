@@ -195,7 +195,7 @@ export function brokerageBooksActions(f: BooksActionFacts): FinancialAction[] {
   if (f.expensesLoggedThisMonth == null) {
     actions.push({
       id: "log-expenses", title: `Log ${month}'s operating expenses`, priority: "medium", type: "expense",
-      description: `Nothing logged for ${month} yet, so net profit can't be worked out`, href: "#log-expense",
+      description: `Nothing logged for ${month} yet, so net profit can't be worked out`, href: "#log-expense", ctaLabel: "Log expenses",
     })
   }
   return actions
@@ -216,7 +216,9 @@ export function bannerFromActions(actions: readonly FinancialAction[], anchor = 
     title: high.length > 0 ? `${n} high-priority item${n === 1 ? "" : "s"}` : `${n} item${n === 1 ? "" : "s"} to review`,
     description: `${lead.title} — ${lead.description}`,
     urgency: high.length > 0 ? "high" : "medium",
-    ctaLabel: n === 1 ? "See it" : "See them",
+    // A banner that links straight to its ONE action (booksActionsLayout) says what the link does — "Log expenses" lands on
+    // the expense form — instead of "See it" (wave 159 round QZ, lane XD). A link to the list still reads "See it/them".
+    ctaLabel: n === 1 && lead.ctaLabel && lead.href === anchor ? lead.ctaLabel : n === 1 ? "See it" : "See them",
     ctaHref: anchor,
   }
 }
@@ -289,6 +291,25 @@ export function ledgerProductionByOffice(input: {
   return Array.from(acc.values())
     .map(({ agents, ...r }) => ({ ...r, agentCount: agents.size, gci: dollars(r.gci), companyDollar: dollars(r.companyDollar), agentPayouts: dollars(r.agentPayouts) }))
     .sort((a, b) => b.gci - a.gci)
+}
+
+/**
+ * THE OFFICE TABLE'S TOTAL ROW, from the same cents as its rows (wave 159 round QZ, lane XD). Each row is the ledger's integer
+ * cents converted once (`dollars` above), and the rows partition the ledger's closings — every closing lands in exactly one
+ * row, "No office assigned" included — so these sums ARE the company's year-to-date figures (graph.brokerage, the KPI
+ * tiles' source) to the cent. The table printed each row rounded to whole dollars on its own ($29,101 + $17,951 = $47,052
+ * against the tile's $47,051 — the true total is $47,051.10); it now prints cents and this row, so the column adds up.
+ * Summed in integer cents, never in floating dollars.
+ */
+export function ledgerOfficeTotals(rows: readonly LedgerOfficeRow[]): { closings: number; gci: number; companyDollar: number; agentPayouts: number } {
+  const cents = (d: number) => Math.round(d * 100)
+  const t = rows.reduce((s, r) => ({
+    closings: s.closings + r.closings,
+    gci: s.gci + cents(r.gci),
+    companyDollar: s.companyDollar + cents(r.companyDollar),
+    agentPayouts: s.agentPayouts + cents(r.agentPayouts),
+  }), { closings: 0, gci: 0, companyDollar: 0, agentPayouts: 0 })
+  return { closings: t.closings, gci: dollars(t.gci), companyDollar: dollars(t.companyDollar), agentPayouts: dollars(t.agentPayouts) }
 }
 
 // ─── the forecast: closed (ledger) + projected (weighted pipeline) ────────────

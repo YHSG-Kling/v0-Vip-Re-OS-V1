@@ -620,8 +620,12 @@ async function main() {
     const pt = visible(pg.html)
     const askedNull = (G.__R5.calls as any[]).filter(([, a]) => a === null || a === undefined)
     check("the owner's page asks no agent-scoped loader for a null agent id", !pg.threw && askedNull.length === 0, pg.threw ?? askedNull)
+    // PIN MOVED (wave 159 round QZ, lane XD): the owner's seat has no agents row, so its trust line now says WHERE trust is
+    // scored ("scored per agent, on each agent's own book" — intelligence-command-strip.tsx / pattern-radar.tsx agentBook) instead
+    // of "not enough data yet", which promised a score this seat never gets. The rule is unchanged: the owner is told trust is
+    // not scored here, never shown the 50-point base.
     check("the owner's page: trust not scored, exceptions \"Not checked yet\", top agents instead of points",
-      /not enough data yet/.test(pt) && /Not checked yet/.test(pt) && /Top agents/.test(pt) && !/Your Progress/.test(pt) && !/50\/100/.test(pt), pt.slice(0, 400))
+      /not enough data yet|scored per agent/.test(pt) && /Not checked yet/.test(pt) && /Top agents/.test(pt) && !/Your Progress/.test(pt) && !/50\/100/.test(pt), pt.slice(0, 400))
     Object.assign(G.__R5, { agentCtx: { agentId: A1, brokerageId: B1, userId: U_AG }, calls: [] })
     const ag = visible((await runPage(page.default, fakeDb({ agents: [], pattern_detections: [{ id: "d1", brokerage_id: B1, status: "dismissed" }], ai_search_citation_observations: [] }, { user: userOf(U_AG) }))).html)
     // PIN MOVED (wave 159 round QZ, lane TF): the reviewed tenant's all-clear is now said by the survivor, BehaviorPatternsPanel

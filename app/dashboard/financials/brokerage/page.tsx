@@ -7,6 +7,7 @@ import {
   brokerageBooksActions,
   bannerFromActions,
   ledgerProductionByOffice,
+  ledgerOfficeTotals,
   sixMonthForecast,
   expenseCell,
   marginTrendPoints,
@@ -392,7 +393,8 @@ export default async function BrokeragePLPage() {
       <div className="container mx-auto space-y-6 px-4 py-6 sm:px-6">
         <BrokerageBooksHeader brokerageName={brokerageName} scope="whole" activeAgents={capSummary.totalAgents} />
         <BrokerageNoClosingsYet brokerageName={brokerageName} />
-        <div className="grid gap-6 lg:grid-cols-2">
+        {/* items-start (lane XD): the empty list card stretched to the form's height and stood mostly blank. */}
+        <div className="grid gap-6 lg:grid-cols-2 items-start">
           <ScopedExpenseEntry
             teams={(teamOptions ?? []).map((t) => ({ id: t.id as string, name: (t.name as string) ?? "Team" }))}
             canLogAgentScope={Boolean(brokerAgentId)}
@@ -576,7 +578,8 @@ export default async function BrokeragePLPage() {
       </nav>
 
       {/* ─── SECTION 1: BROKERAGE KPI ROW — the ledger ─────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
+      {/* Two per row on a phone, the fifth across both (lane XD): one per row made five tall cards of one number each. */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-5">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
@@ -585,7 +588,7 @@ export default async function BrokeragePLPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{usdFormat(figures.gciMtd)}</div>
+            <div className="text-xl sm:text-2xl font-bold tabular-nums">{usdFormat(figures.gciMtd)}</div>
             <p className="text-xs text-muted-foreground">Gross commission income, {month}</p>
           </CardContent>
         </Card>
@@ -598,7 +601,7 @@ export default async function BrokeragePLPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{usdFormat(figures.gciYtd)}</div>
+            <div className="text-xl sm:text-2xl font-bold tabular-nums">{usdFormat(figures.gciYtd)}</div>
             <p className="text-xs text-muted-foreground">{`Year to date · ${figures.closingsYtd} closing${figures.closingsYtd === 1 ? "" : "s"}`}</p>
           </CardContent>
         </Card>
@@ -611,7 +614,7 @@ export default async function BrokeragePLPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-600">{usdFormat(figures.companyDollarMtd)}</div>
+            <div className="text-xl sm:text-2xl font-bold tabular-nums text-green-600">{usdFormat(figures.companyDollarMtd)}</div>
             <p className="text-xs text-muted-foreground">Kept after agent payouts</p>
           </CardContent>
         </Card>
@@ -624,12 +627,12 @@ export default async function BrokeragePLPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-600">{usdFormat(figures.companyDollarYtd)}</div>
+            <div className="text-xl sm:text-2xl font-bold tabular-nums text-green-600">{usdFormat(figures.companyDollarYtd)}</div>
             <p className="text-xs text-muted-foreground">Year to date</p>
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="col-span-2 md:col-span-1">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
               <Percent className="h-4 w-4" />
@@ -637,7 +640,7 @@ export default async function BrokeragePLPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{formatPercent(figures.companyDollarSharePct)}</div>
+            <div className="text-xl sm:text-2xl font-bold tabular-nums">{formatPercent(figures.companyDollarSharePct)}</div>
             <p className="text-xs text-muted-foreground">Of GCI, year to date</p>
           </CardContent>
         </Card>
@@ -701,8 +704,9 @@ export default async function BrokeragePLPage() {
                   )
                 })}
                 <div className="flex justify-between items-center gap-3 py-3 bg-muted/50 rounded-lg px-3 mt-2">
-                  <span className="font-bold">Net profit</span>
-                  <div className="text-right">
+                  {/* The label never breaks: at 390 the sentence beside it squeezed "Net profit" onto two lines (lane XD). */}
+                  <span className="shrink-0 whitespace-nowrap font-bold">Net profit</span>
+                  <div className="min-w-0 text-right">
                     {expensesLoggedThisMonth != null ? (
                       <>
                         <span className={`font-bold text-lg tabular-nums ${figures.companyDollarMtd - expensesLoggedThisMonth >= 0 ? "text-green-700" : "text-red-600"}`}>
@@ -786,7 +790,7 @@ export default async function BrokeragePLPage() {
       <section aria-labelledby="books-year-heading" className="scroll-mt-24 space-y-6" id="books-year">
         <div className="border-b pb-2">
           <h2 id="books-year-heading" className="text-lg font-semibold">This year</h2>
-          <p className="text-sm text-muted-foreground">Month by month, margin, caps, the six-month forecast and recruiting economics</p>
+          <p className="text-sm text-muted-foreground">Month by month, the margin beside recruiting and referral economics, agent caps, and the six-month forecast</p>
         </div>
         {/* ─── SECTION 5: THIS YEAR BY MONTH — the ledger's months, zero-filled ──── */}
         <Card>
@@ -824,8 +828,11 @@ export default async function BrokeragePLPage() {
           </CardContent>
         </Card>
 
-        {/* ─── SECTION 7: MARGIN BREAKDOWN beside AGENT CAPS (lane TC: the action list moved up under the banner it serves) ─── */}
-        <div className="grid gap-6 lg:grid-cols-2 items-start">
+        {/* ─── SECTION 7: MARGIN BREAKDOWN beside RECRUITING + REFERRAL ECONOMICS (lane TC: the action list moved up under the
+            banner it serves). Wave 159 round QZ, lane XD: the caps card stood here, 180px tall beside the 508px margin card —
+            a blank half-screen at 1440. The two economics cards stack beside the margin instead (about the same height), and
+            the caps card takes the full width under them. */}
+        <div className="grid gap-6 lg:grid-cols-2 items-start" data-books-year-pair>
           {/* TOMBSTONE (§1.3, wave 159 QZ, lane FQ5): MarginBreakdownSection streamed this panel from generateBrokeragePnl
               (commission_splits) and the nightly P&L row — "Margin by Source $156,837 at 0.0%". The panel now reads the
               ledger folds above: marginDeductions, marginTrendPoints and officeProduction. */}
@@ -842,6 +849,8 @@ export default async function BrokeragePLPage() {
                 revenue: o.gci,
                 margin: o.gci > 0 ? (o.companyDollar / o.gci) * 100 : 0,
               }))}
+              // The rows are OFFICES and the dollar figure is each office's GCI (not a margin): the heading and units say so.
+              bySourceLabels={{ title: "By office — GCI and the share kept", revenue: "GCI", margin: "kept" }}
             />
           ) : (
             <Card>
@@ -851,7 +860,21 @@ export default async function BrokeragePLPage() {
             </Card>
           )}
 
-          {/* ─── SECTION 4: AGENT CAPS SUMMARY ───────────────────────────────────── */}
+          {/* ─── SECTION 8: RECRUITING & REFERRAL ECONOMICS ────────────────────────
+              KEEP-ONE. /dashboard/admin/brokerage-pnl rendered a second "Brokerage P&L"
+              — same nav label, same owner audience, a fraction of the depth (134 lines
+              against this page's 1,421). It was removed, but NOT before porting the two
+              things it had that this page did not: recruiting ROI and referral value.
+              A grep for recruit|referral across this directory previously returned
+              nothing, so deleting the smaller page without this section would have lost
+              the owner's whole recruiting-economics view. Same generateBrokeragePnl
+              source, so the numbers agree with what that page showed. */}
+          <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+            <RecruitingAndReferralEconomics brokerageId={profile.brokerage_id} />
+          </Suspense>
+        </div>
+
+          {/* ─── SECTION 4: AGENT CAPS SUMMARY — the full width under the pair above (lane XD) ─── */}
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -958,7 +981,6 @@ export default async function BrokeragePLPage() {
               )}
             </CardContent>
           </Card>
-        </div>
 
         {/* ─── SECTION 6: 6-MONTH FORECAST — closed (ledger) + projected (weighted pipeline) ─── */}
         <Card>
@@ -987,19 +1009,7 @@ export default async function BrokeragePLPage() {
             )}
           </CardContent>
         </Card>
-
-        {/* ─── SECTION 8: RECRUITING & REFERRAL ECONOMICS ────────────────────────
-            KEEP-ONE. /dashboard/admin/brokerage-pnl rendered a second "Brokerage P&L"
-            — same nav label, same owner audience, a fraction of the depth (134 lines
-            against this page's 1,421). It was removed, but NOT before porting the two
-            things it had that this page did not: recruiting ROI and referral value.
-            A grep for recruit|referral across this directory previously returned
-            nothing, so deleting the smaller page without this section would have lost
-            the owner's whole recruiting-economics view. Same generateBrokeragePnl
-            source, so the numbers agree with what that page showed. */}
-        <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-          <RecruitingAndReferralEconomics brokerageId={profile.brokerage_id} />
-        </Suspense>
+        {/* Recruiting & referral economics moved up beside the margin card (lane XD) — the same component, mounted once. */}
       </section>
 
       {/* ─── GROUP: OFFICES (wave 159 round QZ, lane TC) ─── */}
@@ -1009,7 +1019,7 @@ export default async function BrokeragePLPage() {
           <p className="text-sm text-muted-foreground">Production and expenses by office of record</p>
         </div>
         {/* ─── PRODUCTION BY OFFICE — the ledger's closings, by office of record (wave 159 QZ, lane FQ5) ─── */}
-        <ProductionByOffice rows={officeProduction} />
+        <ProductionByOffice rows={officeProduction} agentCount={ledgerAgentIds.length} />
 
         {/* ─── SECTION 7.6: EXPENSES BY OFFICE (wave 153, lane 153A) — renders only on a multi-location tenant ─── */}
         <Suspense fallback={<Skeleton className="h-40 w-full" />}>
@@ -1109,9 +1119,13 @@ export default async function BrokeragePLPage() {
  * ledger's own figure, and every agent read "No office assigned". A stacked card per office below `md` (no table cut
  * at the card edge at 390); the table from `md` up.
  */
-function ProductionByOffice({ rows }: { rows: LedgerOfficeRow[] | null }) {
+function ProductionByOffice({ rows, agentCount }: { rows: LedgerOfficeRow[] | null; agentCount: number }) {
   if (rows !== null && rows.length === 0) return null
   const placed = (rows ?? []).reduce((s, r) => s + r.placedByCurrentOffice, 0)
+  // TO THE CENT, WITH A TOTAL (wave 159 round QZ, lane XD). Each row rounded to whole dollars on its own read $29,101 +
+  // $17,951 = $47,052 under a tile saying $47,051 (the ledger's $47,051.10). The cells print cents and the total row sums
+  // the same cents (ledgerOfficeTotals) — the column adds up, and it is the tiles' figure, not an adjusted one.
+  const total = ledgerOfficeTotals(rows ?? [])
   return (
     <Card data-testid="production-by-office">
       <CardHeader>
@@ -1134,13 +1148,24 @@ function ProductionByOffice({ rows }: { rows: LedgerOfficeRow[] | null }) {
                   {o.locationId === null && <span className="ml-2 text-xs text-amber-700">needs an office</span>}
                 </p>
                 <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-                  <dt className="text-muted-foreground">GCI</dt><dd className="text-right tabular-nums">{usdFormat(o.gci)}</dd>
-                  <dt className="text-muted-foreground">Company dollar</dt><dd className="text-right tabular-nums">{usdFormat(o.companyDollar)}</dd>
-                  <dt className="text-muted-foreground">Agent payouts</dt><dd className="text-right tabular-nums">{usdFormat(o.agentPayouts)}</dd>
+                  <dt className="text-muted-foreground">GCI</dt><dd className="text-right tabular-nums">{usd2Grouped(o.gci)}</dd>
+                  <dt className="text-muted-foreground">Company dollar</dt><dd className="text-right tabular-nums">{usd2Grouped(o.companyDollar)}</dd>
+                  <dt className="text-muted-foreground">Agent payouts</dt><dd className="text-right tabular-nums">{usd2Grouped(o.agentPayouts)}</dd>
                   <dt className="text-muted-foreground">Closings · agents</dt><dd className="text-right tabular-nums">{`${o.closings} · ${o.agentCount}`}</dd>
                 </dl>
               </li>
             ))}
+            {rows.length > 1 && (
+              <li className="bg-muted/30 px-4 py-3" data-office-total>
+                <p className="font-semibold">All offices</p>
+                <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm font-medium">
+                  <dt>GCI</dt><dd className="text-right tabular-nums">{usd2Grouped(total.gci)}</dd>
+                  <dt>Company dollar</dt><dd className="text-right tabular-nums">{usd2Grouped(total.companyDollar)}</dd>
+                  <dt>Agent payouts</dt><dd className="text-right tabular-nums">{usd2Grouped(total.agentPayouts)}</dd>
+                  <dt>Closings · agents</dt><dd className="text-right tabular-nums">{`${total.closings} · ${agentCount}`}</dd>
+                </dl>
+              </li>
+            )}
           </ul>
           <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-sm">
@@ -1163,12 +1188,24 @@ function ProductionByOffice({ rows }: { rows: LedgerOfficeRow[] | null }) {
                     </td>
                     <td className="px-4 py-2 text-right tabular-nums">{o.agentCount}</td>
                     <td className="px-4 py-2 text-right tabular-nums">{o.closings}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{usdFormat(o.gci)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{usdFormat(o.companyDollar)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{usdFormat(o.agentPayouts)}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{usd2Grouped(o.gci)}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{usd2Grouped(o.companyDollar)}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{usd2Grouped(o.agentPayouts)}</td>
                   </tr>
                 ))}
               </tbody>
+              {rows.length > 1 && (
+                <tfoot className="border-t bg-muted/30 font-semibold" data-office-total>
+                  <tr>
+                    <td className="px-4 py-2">All offices</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{agentCount}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{total.closings}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{usd2Grouped(total.gci)}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{usd2Grouped(total.companyDollar)}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{usd2Grouped(total.agentPayouts)}</td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         </CardContent>
@@ -1193,7 +1230,8 @@ async function RecruitingAndReferralEconomics({ brokerageId }: { brokerageId: st
         lib/finance/brokerage-books-figures.ts ledgerProductionByOffice. generateBrokeragePnl keeps its byOffice
         rollup for its other callers; this section keeps recruiting and referral economics, which the ledger does not
         carry. */}
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+    {/* Two side by side from md; stacked again from lg, where the pair sits in the right column beside the margin card. */}
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-6">
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

@@ -118,9 +118,11 @@ export function BehaviorPatternsPanel({
   return (
     <Card>
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <TrendingUp className="h-4 w-4 text-primary" />
+        {/* At 390 the badge squeezed the title onto two lines and shrank its icon (wave 159 round QZ, lane XD): the row wraps,
+            the title never breaks, and the icon keeps its size. */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2 whitespace-nowrap text-base">
+            <TrendingUp className="h-4 w-4 shrink-0 text-primary" />
             Behavior Patterns
           </CardTitle>
           {highConfidence.length > 0 && (
@@ -212,7 +214,9 @@ export function BehaviorPatternsPanel({
                     Dismiss
                   </Button>
                   {getEntityLink(pattern.entityType, pattern.entityId) !== "#" && (
-                    <Button asChild variant="outline" size="sm" className="h-8 text-xs sm:ml-auto">
+                    // On a phone the three do not fit one row, so Investigate takes a full-width row of its own by design (a
+                    // large target), instead of wrapping alone under the other two; from sm it sits at the row's end (lane XD).
+                    <Button asChild variant="outline" size="sm" className="h-8 w-full text-xs sm:ml-auto sm:w-auto">
                       <Link href={getEntityLink(pattern.entityType, pattern.entityId)} data-pattern-action="investigate">
                         Investigate
                         <ArrowRight className="ml-1 h-3 w-3" aria-hidden="true" />

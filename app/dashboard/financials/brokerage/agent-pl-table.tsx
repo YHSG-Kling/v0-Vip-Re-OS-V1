@@ -31,10 +31,18 @@ function roiBadge(roi: number | null) {
 export function AgentPLTable({ rows, monthYear }: Props) {
   if (rows.length === 0) {
     return (
-      <Card>
-        <CardContent className="pt-6 text-center text-sm text-muted-foreground">
+      // A title like every card on the page (wave 159 round QZ, lane XD): the bare sentence read as an orphan line. The title
+      // names the card and the month; the sentence says when it fills in.
+      <Card data-agent-pl-empty>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-sm flex items-center gap-2">
+            <DollarSign className="h-4 w-4 text-emerald-600" aria-hidden />
+            {`Agent P&L — ${monthWord(monthYear)}`}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="text-sm text-muted-foreground">
           {/* The owner's sentence, not the operator's (wave 159 QZ, lane FQ5): it named the cron job to run. */}
-          {`Agent P&L for ${monthWord(monthYear)} appears after tonight's update.`}
+          {"Each agent's GCI, payout, AI spend and margin for the month appear here after tonight's update."}
         </CardContent>
       </Card>
     )
@@ -56,7 +64,8 @@ export function AgentPLTable({ rows, monthYear }: Props) {
       <CardHeader className="pb-3">
         <CardTitle className="text-sm flex items-center gap-2">
           <DollarSign className="h-4 w-4 text-emerald-600" />
-          Agent P&amp;L Truth — {monthYear}
+          {/* The month in words, as on the empty card ("2026-12" was the period key printed raw) — lane XD. */}
+          {`Agent P&L — ${monthWord(monthYear)}`}
           <span className="ml-auto text-xs font-normal text-muted-foreground">
             {rows.length} agents · {totals.txCount} transactions
           </span>

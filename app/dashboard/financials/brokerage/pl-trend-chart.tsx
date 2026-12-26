@@ -97,9 +97,14 @@ export function PLTrendChart({ data }: PLTrendChartProps) {
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={chartData}>
           <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+          {/* EVERY MONTH LABELLED (wave 159 round QZ, lane XD). At 390 recharts dropped "Jan 26 … Dec 26" ticks that did not fit
+              and kept four, so eight bars had no month under them. The axis shows each month's three letters (the card says
+              "this year"; the tooltip still names the month and year), every tick, in a narrower axis gutter. */}
           <XAxis
             dataKey="period"
-            tick={{ fontSize: 12 }}
+            interval={0}
+            tickFormatter={(v: string) => String(v).split(" ")[0]}
+            tick={{ fontSize: 11 }}
             tickLine={false}
             axisLine={false}
           />
@@ -108,6 +113,7 @@ export function PLTrendChart({ data }: PLTrendChartProps) {
             tick={{ fontSize: 12 }}
             tickLine={false}
             axisLine={false}
+            width={48}
           />
           <Tooltip
             active={engaged.active}
