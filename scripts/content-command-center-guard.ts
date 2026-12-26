@@ -518,7 +518,10 @@ async function decisionSection() {
   const nlPlan = planContentAction(nl, { sourceType: "newsletter_campaigns", sourceId: E1, action: "approve" })
   check("a newsletter approval goes through the Command Center door (approveAgentAction, queue newsletter)", nlPlan.ok && nlPlan.writer === "approve_queue" && (nlPlan.args as any).queue === "newsletter")
   const nlAnn = byKey((await readContentCatalog(db, ann)).rows, `newsletter_campaigns:${E1}`)!
-  check("an agent seat is not shown that approval (the door admits only its approver seats) and is told who decides", !nlAnn.actions.some((a) => a.kind === "approve") && nlAnn.blocked.some((b) => b.kind === "approve"))
+  // PIN MOVED (wave 159 round QZ pass 11, lane YF — owner ruling OI-P7-3): the door no longer admits a role list; it admits what
+  // the ONE function (lib/kernel/approval-authority.ts decideContentPieceApproval) admits — the piece's own agent among them. This
+  // issue names no agent, so another agent seat is still refused, and still told why. Rule held: no button the writer refuses.
+  check("an agent seat is not shown the approval of a piece that is not theirs (the one rule the door asks) and is told why",!nlAnn.actions.some((a) => a.kind === "approve") && nlAnn.blocked.some((b) => b.kind === "approve"))
   check("CONTROL: an action that is not offered is refused by the plan even when asked for", !planContentAction(img2, { sourceType: "marketing_assets", sourceId: I1, action: "release_direct_mail" }).ok)
   db.tables.marketing_agent_actions.push({ id: U(81), brokerage_id: "bA", action_type: "omnipresence_topic_fanout", action_input: { topic_id: TOPIC }, rationale: "the topic that drove scans", status: "proposed", proposed_at: now })
   const topicRow = byKey((await readContentCatalog(db, admin)).rows, `content_topic_bank:${TOPIC}`)!

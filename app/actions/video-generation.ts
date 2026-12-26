@@ -348,8 +348,8 @@ export async function updateScriptApprovalStatus(
 
   // THE ROLE GATE, merged in from the deleted routes. An approval is the last
   // human stop before a script can spend provider credits and reach a client's
-  // screen; the author must not be the approver. Resolved from the session's own
-  // users row — never from an argument.
+  // screen. Resolved from the session's own users row — never from an argument.
+  // Who may approve their OWN script is one rule (scriptSelfApprovalVerdict, below).
   const { data: callerUser, error: callerUserError } = await supabase
     .from("users")
     .select("user_type")
@@ -361,9 +361,6 @@ export async function updateScriptApprovalStatus(
     throw new Error(`Could not verify your role — approval refused (${callerUserError.message})`)
   }
   const callerType = (callerUser as { user_type?: string } | null)?.user_type ?? ""
-  if (!isAdminOrBroker({ user_type: callerType })) {
-    throw new Error("Only brokers and admins can change a script's approval status")
-  }
 
   // REACH (wave 159, lane 159A4). The roster admitted a team lead and every office broker to approve ANY script of the
   // tenant — and an approval releases the render (VIDEO_SCRIPT_APPROVED below). The script is judged by its agent
@@ -372,7 +369,7 @@ export async function updateScriptApprovalStatus(
   // with neither is tenant work — a tenant-wide seat's. Asked BEFORE the update and the event.
   const { data: target, error: targetErr } = await supabase
     .from("video_scripts_library")
-    .select("id, agent_id, created_by")
+    .select("id, agent_id, created_by, script_content")
     .eq("id", scriptId)
     .eq("brokerage_id", brokerageId)
     .maybeSingle()
@@ -384,11 +381,27 @@ export async function updateScriptApprovalStatus(
     : ((target as { created_by: string | null }).created_by ?? { agentId: null })
   const reach = await assertOverseesAgentWork(supabase, { userId: actorUserId, brokerageId, userType: callerType }, owner, "script")
   if (!reach.ok) throw new Error(reach.error)
-  // AUTHOR ≠ APPROVER (wave 159, lane 159F5 — R2D-P2g). The comment above said it; nothing enforced it, so a broker who wrote a
-  // script (or whose own agent row it is filed under) approved it and released its render. A self-approval is refused; rejecting
-  // or returning one's own script to draft stays open (it releases nothing).
-  if (approvalStatus === "approved" && ((target as { created_by: string | null }).created_by === actorUserId || reach.basis === "own work")) {
-    throw new Error("You wrote this script, so someone else must approve it — another broker or admin who oversees your work, or the compliance officer.")
+  // THE ROLE GATE, after the reach rule (wave 159 round QZ pass 11, lane YF — owner, 2026-12-26: "an agent can approve their
+  // video script"): a seat outside the tenant-admin roster changes ONLY its own script; the roster decides the scripts it reaches.
+  if (!isAdminOrBroker({ user_type: callerType })) {
+    if (reach.basis !== "own work") throw new Error("Only brokers and admins can change a script's approval status")
+  }
+  // WHEN THE WRITER MAY APPROVE (lane 159F5's R2D-P2g refusal, moved into ONE rule both script doors ask — lib/kernel/
+  // approval-authority.ts scriptSelfApprovalVerdict): the script's own agent approves it unless its text carries a hard
+  // fair-housing finding (CLAUDE.md §5 — read here, by the one finder); any other writer is refused, except the sole seat of a
+  // one-person workspace, whose self-approval the ledger records. Rejecting or returning one's own script to draft stays open.
+  let soleSeat: { basis: string } | null = null
+  if (approvalStatus === "approved") {
+    const authority = await import("@/lib/kernel/approval-authority")
+    const text = String((target as { script_content?: string | null }).script_content ?? "")
+    const hardFairHousingFlags = Array.from(new Set([...detectFairHousingRedFlags(text, "buyer"), ...detectFairHousingRedFlags(text, "seller")]))
+    const verdict = await authority.scriptSelfApprovalVerdict(supabase, {
+      brokerageId, userId: actorUserId, userType: callerType,
+      script: { agentId: (target as { agent_id: string | null }).agent_id ?? null, createdBy: (target as { created_by: string | null }).created_by ?? null },
+      hardFairHousingFlags,
+    })
+    if (verdict.self && !verdict.allowed) throw new Error(verdict.reason)
+    if (verdict.self && verdict.allowed && verdict.soleSeat) soleSeat = { basis: verdict.basis }
   }
 
   const now = new Date().toISOString()
@@ -409,17 +422,36 @@ export async function updateScriptApprovalStatus(
     decision.rejection_reason = complianceReviewNotes ?? null
   }
 
-  const { data: script, error } = await supabase
-    .from("video_scripts_library")
-    .update(decision)
-    .eq("id", scriptId)
-    .eq("brokerage_id", brokerageId)
-    .select()
-    .single()
+  const writeDecision = async () => {
+    const { data, error } = await supabase
+      .from("video_scripts_library")
+      .update(decision)
+      .eq("id", scriptId)
+      .eq("brokerage_id", brokerageId)
+      .select()
+      .single()
 
-  if (error) {
-    console.error("[video-generation] Error updating approval status:", error)
-    throw error
+    if (error) {
+      console.error("[video-generation] Error updating approval status:", error)
+      throw error
+    }
+    return data
+  }
+  // OI-P7-8 (lane YF): a sole-seat self-approval is recorded on the action ledger AS ONE — who, why the exception applied, which
+  // rule permitted it (law 5). Every other decision keeps its lifecycle event below.
+  let script: Awaited<ReturnType<typeof writeDecision>>
+  if (soleSeat) {
+    const authority = await import("@/lib/kernel/approval-authority")
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const r = await ledgerSessionAction({
+      brokerageId, action: authority.SCRIPT_SOLE_SEAT_SELF_APPROVAL_ACTION, actor: { type: "user", userId: actorUserId },
+      subject: { type: "video_script", id: scriptId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED",
+      detail: { sole_seat_self_approval: true, basis: soleSeat.basis, door: "video_library", rule: "scriptSelfApprovalVerdict" },
+    }, writeDecision)
+    if (r && typeof r === "object" && (r as { success?: unknown }).success === false) throw new Error(String((r as { error?: unknown }).error ?? "The approval was not recorded — nothing was approved."))
+    script = r as Awaited<ReturnType<typeof writeDecision>>
+  } else {
+    script = await writeDecision()
   }
 
   // Write lifecycle event

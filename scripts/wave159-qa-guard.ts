@@ -1130,8 +1130,14 @@ async function main() {
     const gapOwn = await gapHtml(U.OWN), gapAg = await gapHtml(U.AG1)
     check("TR5 POSITIVE (RED AT BASE) the signer of an older routine grant is offered one action, \"Add voice drops to the standing policy\", saying the new grant keeps the cap and end date and revokes the old one",
       /Add voice drops to the standing policy/.test(gapOwn) && /same 50 a day and the same end date/.test(gapOwn) && /revokes the old one/.test(gapOwn), { gapOwn: gapOwn.slice(-600) })
+    // PIN MOVED (round QZ pass 11, lane YF — owner ruling OI-P9-7: "a standing automation policy is signed by a broker, broker owner
+    // or admin seat only"; a compliance officer reviews pieces and does not commit the brokerage to automated sending). The rule held
+    // is unchanged: the read-only line names who can extend the grant — now the signer seats, and never the compliance officer.
+    // The seat names are judged in the gap SENTENCE only: the page also renders the people picker, where a compliance officer seat
+    // is listed by role and is not a claim about who may extend the grant.
+    const gapLine = /does not cover voice drops[\s\S]*?can add them\./.exec(gapAg)?.[0] ?? ""
     check("TR5 NEGATIVE (RED AT BASE) an agent sees what the grant covers and who can extend it, and no action",
-      /does not cover voice drops/.test(gapAg) && /broker, admin or compliance officer/.test(gapAg) && !/Add voice drops to the standing policy/.test(gapAg), { gapAg: gapAg.slice(-600) })
+      /does not cover voice drops/.test(gapAg) && /A broker, the brokerage owner or an admin/.test(gapLine) && !/compliance officer/.test(gapLine) && !/Add voice drops to the standing policy/.test(gapAg), { gapLine, gapAg: gapAg.slice(-600) })
     // ── THE OPEN ESCALATIONS, rendered in the inspector (plain words: who, why, since when — no key, no id).
     fresh()
     const preE = select ? ((await quiet(() => select(Q.mem, { brokerageId: BA, domain: "routine_message", resource: { kind: "client_message", id: M.M2 } }))).r as any) : null

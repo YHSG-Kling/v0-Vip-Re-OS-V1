@@ -102,9 +102,10 @@ async function agentTeamIds(svc: Db, brokerageId: string, agentId: string): Prom
 }
 
 /** The brokerage-level approvers: users of this tenant whose seat is on the roster (ORG_STAFF_ROLES), plus role GRANTS
- *  pinned to this tenant (user_role_assignments — the second half of is_brokerage_admin()). Errors are READ. */
-async function brokerageApprovers(svc: Db, brokerageId: string): Promise<{ ok: true; ids: string[] } | { ok: false; reason: string }> {
-  const roles = [...ORG_STAFF_ROLES]
+ *  pinned to this tenant (user_role_assignments — the second half of is_brokerage_admin()). Errors are READ. `seatSet` narrows the
+ *  roster by a set DERIVED from it (the standing-policy signers, STANDING_POLICY_SIGNER_ROLES) — never a list typed beside it. */
+async function brokerageApprovers(svc: Db, brokerageId: string, seatSet: Iterable<string> = ORG_STAFF_ROLES): Promise<{ ok: true; ids: string[] } | { ok: false; reason: string }> {
+  const roles = [...seatSet]
   const { data: seats, error } = await svc.from("users").select("id").eq("brokerage_id", brokerageId).in("user_type", roles)
   if (error) return { ok: false, reason: `the brokerage's approver seats could not be read (${error.message ?? "refused"})` }
   const { data: grants, error: gErr } = await svc.from("user_role_assignments").select("user_id").eq("brokerage_id", brokerageId).in("role", roles)
@@ -255,6 +256,21 @@ async function scopeOfAsset(svc: Db, brokerageId: string, assetTable: string, as
     const p = data as { agent_id: string | null; user_id: string | null }
     return { ok: true, scope: p.agent_id ? { agentId: p.agent_id } : p.user_id ? { agentUserId: p.user_id } : {} }
   }
+  // OI-P7-4 (lane YF): a newsletter, blog post or podcast episode is advertising too — its scope for the publishing-policy check,
+  // by the same owner columns decideContentPieceApproval reads (CONTENT_PIECE_OWNER).
+  if (assetTable === "newsletter_campaigns" || assetTable === "podcast_episodes") {
+    const { data, error } = await svc.from(assetTable).select("id, agent_id").eq("id", assetId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { ok: false, reason: `piece read refused: ${error.message ?? "refused"}` }
+    if (!data) return { ok: false, reason: "piece not in this brokerage" }
+    const agentId = (data as { agent_id: string | null }).agent_id
+    return { ok: true, scope: agentId ? { agentId } : {} }
+  }
+  if (assetTable === "blog_posts") {
+    const { data, error } = await svc.from("blog_posts").select("id, agent_user_id, team_id, visibility_scope").eq("id", assetId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { ok: false, reason: `post read refused: ${error.message ?? "refused"}` }
+    if (!data) return { ok: false, reason: "post not in this brokerage" }
+    return { ok: true, scope: fromVisibility(data) }
+  }
   return { ok: false, reason: `no approval scope is declared for '${assetTable}'` }
 }
 
@@ -387,6 +403,199 @@ export async function requirePublishApprover(input: {
     if (!reach.ok) return { ok: false, decision, reason: `you are not an approver of this ${input.assetKind}: ${reach.reason}` }
   }
   return { ok: true, decision }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// ONE APPROVER LIST AT EVERY DOOR — wave 159 round QZ pass 11, lane YF (owner ruling OI-P7-3, 2026-12-26: "The Command Center
+// card, /approvals, and the Studio story's Approve button decide through ONE function in the existing approval-authority kernel.
+// No door keeps its own role list.").
+//
+// The three doors, and where each asks this function:
+//   · the Command Center card — app/actions/command-center.ts approveAgentAction / rejectAgentAction → lib/kernel/approval-sources.ts
+//     approveContentSource / rejectContentSource (the Command Center's roster, AGENT_ACTION_APPROVER_USER_TYPES, no longer gates
+//     these five kinds);
+//   · the Approvals page — app/api/approvals/approve|reject → lib/kernel/approval-queue-aggregator.ts cascade → viewerMayDecide,
+//     and its read-only twin approvalsPageDecidableIds (what the Command Center counts as "yours on the Approvals page");
+//   · the Studio story — lib/marketing/content-catalog.ts readContentCatalog asks it per awaiting piece and offerActions offers
+//     Approve exactly when it admits; the buttons' writers are the two doors above and, for an ad, lib/ads/ad-creator.ts
+//     approveCreativeVariation / rejectCreativeVariation, which ask it too.
+// The list is the Approvals page's rule — the most specific that existed:
+//   · the piece's owner, read INSIDE the tenant, put to THE ONE reach rule (lib/auth/agent-work-oversight.ts
+//     assertOverseesAgentWork): the piece's own agent, the team lead over that team, an admin whose office reaches the piece, and the
+//     compliance officer tenant-wide — whose decision is the recorded, version-checked compliance write (`via: "compliance_write"`,
+//     which only the Approvals page runs: it carries the version the officer saw);
+//   · to APPROVE an ad, its publishing approval as well (requirePublishApprover — C5 and the multi-location office reach);
+//   · OI-P7-4 (owner, 2026-12-26: "Newsletters, blog posts and podcasts are advertising too … They take the same brokerage
+//     publishing-policy check as ads, through the same check, before approval"): to APPROVE a newsletter, blog post or podcast
+//     episode, requirePublishApprover under the `publication` kind (the C5 vocabulary's word for a publication — the entry that
+//     already governs an email campaign). Where the tenant's policy reserves it (or the policy cannot be read — fail closed), only
+//     the brokerage roster inside its reach approves; where none is recorded, the reach rule above is the list.
+// A REJECTION publishes nothing, so it asks the reach rule alone (the Approvals page's rule for an ad's rejection, unchanged).
+// FAIL CLOSED: any refused read refuses, with its reason; a machine seat is refused first (N25).
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** The marketing pieces the three doors decide by this rule (the Command Center's content-queue keys, one vocabulary — §6). */
+const CONTENT_PIECE_KINDS = ["newsletter", "blog", "podcast", "direct_mail", "ad_creative"] as const
+export type ContentPieceKind = (typeof CONTENT_PIECE_KINDS)[number]
+
+/** Whose piece each kind holds: its table, the owner column and that column's id class (agents.id ≠ users.id — CLAUDE.md §3). An
+ *  ad creative's owner is its campaign's agent (ad_campaigns.agent_user_id). */
+const CONTENT_PIECE_OWNER: Readonly<Record<ContentPieceKind, { table: string; col: string; form: "agent" | "user" | "campaign" }>> = {
+  newsletter: { table: "newsletter_campaigns", col: "agent_id", form: "agent" },
+  blog: { table: "blog_posts", col: "agent_user_id", form: "user" },
+  podcast: { table: "podcast_episodes", col: "agent_id", form: "agent" },
+  direct_mail: { table: "direct_mail_campaigns", col: "agent_id", form: "agent" },
+  ad_creative: { table: "ad_creative_variations", col: "ad_campaign_id", form: "campaign" },
+}
+const CONTENT_PIECE_NOUN: Readonly<Record<ContentPieceKind, string>> = { newsletter: "newsletter", blog: "blog post", podcast: "podcast episode", direct_mail: "mailer", ad_creative: "ad" }
+
+/** The publishing-policy kind each piece's APPROVAL asks (requirePublishApprover). Direct mail is not named by OI-P7-4: none. */
+const CONTENT_PIECE_POLICY_KIND: Readonly<Record<ContentPieceKind, ApprovalAssetKind | null>> = { newsletter: "publication", blog: "publication", podcast: "publication", direct_mail: null, ad_creative: "ad_creative" }
+
+export type ContentPieceDecision =
+  | { ok: true; kind: ContentPieceKind; owner: string | { agentId: string | null } | null; via: "reach" | "compliance_write"; basis: string; policyReserved: boolean }
+  | { ok: false; reason: string; policyReserved?: true }
+
+/** THE ONE FUNCTION: may this SESSION seat approve (or reject) this piece? The seat and the tenant come from the caller's session. */
+export async function decideContentPieceApproval(input: {
+  brokerageId: string
+  viewer: { userId: string; userType: string | null | undefined }
+  kind: ContentPieceKind
+  id: string
+  decision: "approve" | "reject"
+  client?: Db
+}): Promise<ContentPieceDecision> {
+  if (!(CONTENT_PIECE_KINDS as readonly string[]).includes(input.kind)) return { ok: false, reason: `not a marketing piece this rule decides ('${String(input.kind)}')` }
+  if (!input.brokerageId || !input.viewer?.userId || !input.id) return { ok: false, reason: "Your seat could not be confirmed." }
+  const svc = await db(input.client)
+  // N25 (lane AU): a machine never approves or rejects a piece, whatever seat its row carries.
+  const machine = await machineDeciderRefusal(svc, input.viewer.userId)
+  if (machine) return { ok: false, reason: machine }
+  const spec = CONTENT_PIECE_OWNER[input.kind]
+  const { data, error } = await svc.from(spec.table).select(`id, ${spec.col}`).eq("id", input.id).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (error) return { ok: false, reason: "The item could not be read — nothing was decided" }
+  if (!data) return { ok: false, reason: "Not found" }
+  const v = ((data as Record<string, unknown>)[spec.col] as string | null | undefined) ?? null
+  let owner: string | { agentId: string | null } | null = null
+  if (spec.form === "campaign") {
+    if (v) {
+      const { data: c, error: cErr } = await svc.from("ad_campaigns").select("agent_user_id").eq("id", v).eq("brokerage_id", input.brokerageId).maybeSingle()
+      if (cErr) return { ok: false, reason: "The item could not be read — nothing was decided" }
+      owner = ((c as { agent_user_id: string | null } | null)?.agent_user_id) ?? null
+    }
+  } else owner = spec.form === "agent" ? { agentId: v } : v
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc as never, { userId: input.viewer.userId, brokerageId: input.brokerageId, userType: input.viewer.userType }, owner, CONTENT_PIECE_NOUN[input.kind])
+  if (!reach.ok) return { ok: false, reason: reach.error }
+  let policyReserved = false
+  const policyKind = CONTENT_PIECE_POLICY_KIND[input.kind]
+  if (input.decision === "approve" && policyKind) {
+    // A newsletter, blog post or podcast episode: the brokerage's publishing policy for a publication (the same entry C5 reads,
+    // brokerageRequirement). Recorded — or unreadable (fail closed) — it reserves the piece, and the ad's own check decides who
+    // inside the roster approves it (requirePublishApprover). None recorded: the reach rule above is the list. An ad: always its
+    // publishing approval (C5 — the Approvals page's rule since lane VE).
+    const reserved = input.kind === "ad_creative" ? null : await brokerageRequirement(svc, input.brokerageId, policyKind)
+    const free = !!reserved && reserved.readable && !reserved.entry
+    if (!free) {
+      const pub = await requirePublishApprover({ brokerageId: input.brokerageId, assetKind: policyKind, assetTable: spec.table, assetId: input.id, approverUserId: input.viewer.userId, client: svc })
+      policyReserved = input.kind !== "ad_creative" || !!(pub.decision && pub.decision.ok && pub.decision.brokerageApprovalRequired)
+      if (!pub.ok) return policyReserved ? { ok: false, reason: pub.reason, policyReserved: true } : { ok: false, reason: pub.reason }
+    }
+  }
+  return { ok: true, kind: input.kind, owner, via: reach.complianceReview ? "compliance_write" : "reach", basis: reach.basis, policyReserved }
+}
+
+/** Seats in words — "a broker, a broker admin, an owner or an admin" — every seat of the set and no other, in the decision
+ *  vocabulary (aSeat: one spelling per seat, §6). */
+function seatListWords(seats: Iterable<string>): string {
+  const w = [...seats].map((r) => aSeat(r))
+  return w.length > 1 ? `${w.slice(0, -1).join(", ")} or ${w[w.length - 1]}` : (w[0] ?? "nobody")
+}
+
+/**
+ * OI-P7-10 (owner, 2026-12-26: "When the Approvals page shows a seat the queue without decision buttons, one plain sentence says
+ * why … Write it from the code"). Why THIS seat is shown a piece it may not approve, in the words of the rule above: the
+ * reach rule's seats (assertOverseesAgentWork — own work, the team's lead, an office admin by office, the compliance officer), and,
+ * where the brokerage's publishing policy reserves the kind, the roster (ORG_STAFF_ROLES) inside its reach. `canReject` = the reach
+ * rule still admits the seat to reject it.
+ */
+export async function contentPieceDeciderSentence(input: { policyReserved: boolean; canReject: boolean }): Promise<string> {
+  if (input.policyReserved) {
+    return `You can read ${input.canReject ? "and reject " : ""}this; approving it is for ${seatListWords(ORG_STAFF_ROLES)} of the brokerage whose office covers its agent — the brokerage's publication policy reserves this kind of piece.`
+  }
+  const { OFFICE_ADMIN_USER_TYPES } = await import("@/lib/auth/agent-work-oversight")
+  return `You can read this queue; approving is for the piece's own agent, ${aSeat("team_lead")} over that agent, ${seatListWords(OFFICE_ADMIN_USER_TYPES)} whose office covers the agent, or ${aSeat("compliance_officer")}.`
+}
+
+/**
+ * WHEN A VIDEO SCRIPT'S WRITER MAY APPROVE IT — ONE rule at both doors (wave 159 round QZ pass 11, lane YF).
+ *   · OWNER, 2026-12-26, in the session that ran this lane: "an agent can approve their video script". The script's own AGENT (an
+ *     `agent` seat whose script it is — its created_by, or the agent it is filed under) approves it, as every other piece's own
+ *     agent does (APPROVAL_RULE_LINE). One exception kept from the standing §5 ruling ("only a hard fair-housing flag escalates to
+ *     a human"): a script whose text carries a HARD fair-housing finding is decided by someone over its agent — the door passes
+ *     the finding in (lib/video/script-compliance.ts detectFairHousingRedFlags, read at the door, never stored as a waypoint).
+ *   · Owner ruling OI-P7-8 (2026-12-26): any OTHER writer (a broker, admin or other staff seat — lane 159F5's R2D-P2g) is refused
+ *     at the video library AND at the admin marketing-approvals console, with the same refusal (SCRIPT_WRITER_REFUSAL). Exception:
+ *     when the writer is the only seat in the tenant who could ever approve (a solo-agent plan) the self-approval is allowed, and
+ *     the door records it on the action ledger as a sole-seat self-approval (SCRIPT_SOLE_SEAT_SELF_APPROVAL_ACTION).
+ * Asked by both doors before their approval write: app/actions/video-generation.ts updateScriptApprovalStatus (the video library)
+ * and app/actions/marketing-ai-approvals.ts approveMarketingAssetAction (the console).
+ *   · The SOLE SEAT: nobody else in the tenant could ever approve it — no other person (machine seats and the tenant's AI ISA never
+ *     approve) holds a roster seat or a roster role grant (TENANT_ADMIN_USER_TYPES — both doors' gates admit the roster), and, in a
+ *     solo-agent plan (where the console's own gate, requireTenantAdminOrSoloOwner, admits every seat), no other person at all.
+ * FAIL CLOSED: a read that cannot be made refuses, in words.
+ */
+const SCRIPT_WRITER_REFUSAL = "You wrote this script, so someone else must approve it — another broker or admin who oversees your work, or the compliance officer."
+
+/** The refusal an agent reads for their own script when its text carries a hard fair-housing finding (CLAUDE.md §5). */
+const SCRIPT_FAIR_HOUSING_HOLD = "This script has a hard fair-housing finding, so someone over you must approve it — a team lead or broker who oversees your work, or the compliance officer."
+
+/** The action-ledger name a sole-seat self-approval of a video script is recorded under (three segments — ACTION_NAME_PATTERN). */
+export const SCRIPT_SOLE_SEAT_SELF_APPROVAL_ACTION = "authority.video_script.sole_seat_self_approval"
+
+export async function scriptSelfApprovalVerdict(client: Db | undefined, input: {
+  brokerageId: string
+  userId: string
+  /** The SESSION seat's users.user_type. */
+  userType: string | null | undefined
+  script: { agentId: string | null; createdBy: string | null }
+  /** Hard fair-housing findings in the script's text, read by the door (detectFairHousingRedFlags). */
+  hardFairHousingFlags: readonly string[]
+}): Promise<
+  | { self: false }
+  | { self: true; allowed: true; soleSeat: false; basis: string }
+  | { self: true; allowed: true; soleSeat: true; basis: string }
+  | { self: true; allowed: false; soleSeat: false; reason: string }
+> {
+  const svc = await db(client)
+  let self = !!input.userId && input.script.createdBy === input.userId
+  if (!self && input.script.agentId) {
+    const { data, error } = await svc.from("agents").select("user_id").eq("id", input.script.agentId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (error) return { self: true, allowed: false, soleSeat: false, reason: "Whether you wrote this script could not be read — approval refused." }
+    self = ((data as { user_id: string | null } | null)?.user_id ?? null) === input.userId
+  }
+  if (!self) return { self: false }
+  const agentSeat = String(input.userType ?? "") === "agent"
+  const flagged = (input.hardFairHousingFlags ?? []).length > 0
+  // The owner's 2026-12-26 message: the agent approves their own script — unless its text carries a hard fair-housing finding.
+  if (agentSeat && !flagged) return { self: true, allowed: true, soleSeat: false, basis: "the agent's own script" }
+  const base = agentSeat ? SCRIPT_FAIR_HOUSING_HOLD : SCRIPT_WRITER_REFUSAL
+  const refuse = (why?: string) => ({ self: true as const, allowed: false as const, soleSeat: false as const, reason: why ? `${base} (${why})` : base })
+  const [{ data: plan, error: planErr }, { data: people, error: peopleErr }, { data: grants, error: grantErr }] = await Promise.all([
+    svc.from("brokerages").select("plan_tier, ai_isa_system_user_id").eq("id", input.brokerageId).maybeSingle(),
+    svc.from("users").select("id, user_type, platform_role").eq("brokerage_id", input.brokerageId).is("deleted_at", null).neq("id", input.userId).limit(500),
+    svc.from("user_role_assignments").select("user_id, role").eq("brokerage_id", input.brokerageId).neq("user_id", input.userId).limit(500),
+  ])
+  if (planErr || peopleErr || grantErr) return refuse("whether anyone else in your workspace can approve it could not be read")
+  const isa = (plan as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id ?? null
+  const persons = ((people ?? []) as Array<{ id: string; user_type: string | null; platform_role: string | null }>).filter((p) => p.id !== isa && !isMachineActorSeat(p.user_type, p.platform_role))
+  const personIds = new Set(persons.map((p) => p.id))
+  const solo = (plan as { plan_tier?: string | null } | null)?.plan_tier === "solo_agent"
+  const otherApprover = solo
+    ? persons.length > 0
+    : persons.some((p) => TENANT_ADMIN_USER_TYPES.has(String(p.user_type ?? ""))) || ((grants ?? []) as Array<{ user_id: string | null; role: string | null }>).some((g) => !!g.user_id && personIds.has(g.user_id) && TENANT_ADMIN_USER_TYPES.has(String(g.role ?? "")))
+  if (otherApprover) return refuse()
+  return { self: true, allowed: true, soleSeat: true, basis: solo ? "solo-agent plan: no other person in the workspace" : "no other person in the workspace holds an approver seat" }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1169,18 +1378,39 @@ export function parseStandingAutomationPolicies(settings: unknown): StandingAuto
   })
 }
 
-/** May this person SIGN (and keep signing) a standing policy for this tenant? A brokerage-level approver: a roster seat or a
- *  role grant pinned to this tenant (the same list brokerage approval uses). Fail closed: an unreadable roster says no. */
-export async function standingPolicySignerPermitted(client: Db | undefined, brokerageId: string, userId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+/**
+ * WHO SIGNS A STANDING AUTOMATION POLICY (wave 159 round QZ pass 11, lane YF — owner ruling OI-P9-7, 2026-12-26: "a standing
+ * automation policy is signed by a broker, broker owner or admin seat only. A compliance officer reviews pieces; they do not commit
+ * the brokerage to automated sending"). The brokerage roster (ORG_STAFF_ROLES — itself TENANT_ADMIN_USER_TYPES minus team_lead) by
+ * NAMED SUBTRACTION of the compliance officer (CLAUDE.md §4: the roster is spread, never copied). A broker admin stays: it is an
+ * admin seat of the brokerage. A role GRANT counts only for these roles too (brokerageApprovers reads both halves by the same set).
+ * Checked first: no earlier owner ruling lets a compliance officer sign one — OC-4 lets that seat approve and send ONE campaign
+ * through a recorded, version-checked compliance write (withComplianceWrite), which is not a standing class authorization.
+ */
+const STANDING_POLICY_SIGNER_ROLES: ReadonlySet<string> = new Set([...ORG_STAFF_ROLES].filter((r) => r !== "compliance_officer"))
+
+/** The signer seats in words, for the refusal and the decision text — every seat of STANDING_POLICY_SIGNER_ROLES and no other,
+ *  in the decision vocabulary (aSeat — one spelling per seat, §6). */
+const signerSeatsInWords = (): string => seatListWords(STANDING_POLICY_SIGNER_ROLES)
+
+/** May this person SIGN (and keep signing) a standing policy for this tenant? A seat of STANDING_POLICY_SIGNER_ROLES, or a role
+ *  grant of one pinned to this tenant. Fail closed: an unreadable roster says no. Every send re-asks it of the policy's signer
+ *  (signerStillPermitted), so a policy or a grant a compliance officer signed before OI-P9-7 stops covering at its next send.
+ *  `act: "revoke"` — taking a policy or a grant AWAY commits the brokerage to nothing, so it keeps the whole brokerage roster (the
+ *  compliance officer included, as before the ruling); the two revoke doors pass it. */
+export async function standingPolicySignerPermitted(client: Db | undefined, brokerageId: string, userId: string, act: "sign" | "revoke" = "sign"): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (!brokerageId || !userId) return { ok: false, reason: "no tenant or no person" }
   const svc = await db(client)
   // N25 (lane AU): a machine never signs a standing policy or a standing grant — and a grant a machine signed stops covering
   // (readMachineGrantFacts re-asks this as signerStillPermitted at every send).
   const machine = await machineDeciderRefusal(svc, userId)
   if (machine) return { ok: false, reason: machine }
-  const roster = await brokerageApprovers(svc, brokerageId)
+  const roster = await brokerageApprovers(svc, brokerageId, act === "revoke" ? ORG_STAFF_ROLES : STANDING_POLICY_SIGNER_ROLES)
   if (!roster.ok) return { ok: false, reason: roster.reason }
-  return roster.ids.includes(userId) ? { ok: true } : { ok: false, reason: "only a broker, an admin or a compliance officer of the brokerage records a standing automation policy" }
+  if (roster.ids.includes(userId)) return { ok: true }
+  return act === "revoke"
+    ? { ok: false, reason: "only a broker, an admin or a compliance officer of the brokerage revokes a standing automation policy" }
+    : { ok: false, reason: `only ${signerSeatsInWords()} of the brokerage signs a standing automation policy — a compliance officer reviews pieces and does not commit the brokerage to automated sending` }
 }
 
 /** The facts the send door gathered (each READ, permission RE-CHECKED at send time). */
@@ -1225,7 +1455,7 @@ export function decideScheduledSendAuthority(f: ScheduledSendFacts): ScheduledSe
     if (p.revoked_at || revokedOnLedger) why.push("it was revoked")
     if (!digestMatches) why.push("its stored terms no longer match what was signed")
     if (!receiptMatches) why.push("no signing record matches it")
-    if (!signerStillPermitted) why.push("the person who signed it no longer holds a brokerage approver seat")
+    if (!signerStillPermitted) why.push(`the person who signed it no longer holds a seat that signs one (${signerSeatsInWords()})`)
     const from = Date.parse(p.effective_from), until = Date.parse(p.expires_at)
     if (!(Number.isFinite(from) && from <= t)) why.push("it is not in force yet")
     if (!(Number.isFinite(until) && until > t)) why.push("it has expired")
@@ -1306,7 +1536,7 @@ export const DECISION_DOMAINS: Record<DecisionDomain, DecisionDomainRule> = {
     protectedActs: [], protectedSeats: new Set<string>(),
     who: "The client's assigned agent; a coordinator or inside sales associate assigned to that client; an admin, team lead or compliance officer whose office or team covers the client. Never an unrelated agent.",
     protectedRule: null,
-    machine: "The AI ISA may release a low-risk routine message only under a standing grant a broker or admin recorded for that kind of message, channel and audience — and only when consent, quiet hours, the daily cap and the message format all pass. It never records a person's approval.",
+    machine: "The AI ISA may release a low-risk routine message only under a standing grant a broker, the brokerage owner or an admin recorded for that kind of message, channel and audience — and only when consent, quiet hours, the daily cap and the message format all pass. It never records a person's approval.",
     door: "Command Center decision cards and mobile approvals",
   },
   campaign: {
@@ -1316,7 +1546,7 @@ export const DECISION_DOMAINS: Record<DecisionDomain, DecisionDomainRule> = {
     protectedActs: ["paid_spend"], protectedSeats: TENANT_COMMERCE_ADMIN_USER_TYPES,
     who: "An admin, compliance officer or team lead within their scope, or the owner; an agent within their own work.",
     protectedRule: "Paid spend obligates the brokerage, so only a seat that may commit the brokerage's money approves it.",
-    machine: "A standing automation policy a broker or admin signed may send an exact template to an exact audience; it never covers free-written copy.",
+    machine: "A standing automation policy a broker, the brokerage owner or an admin signed may send an exact template to an exact audience; it never covers free-written copy.",
     door: "Marketing approval (requireMarketingApprover) and standing automation policies",
   },
   transaction_evidence: {
@@ -2492,7 +2722,7 @@ export function decideMachineRelease(f: MachineReleaseFacts): MachineReleaseDeci
     if (g.revoked_at || revokedOnLedger) why.push("it was revoked")
     if (!digestMatches) why.push("its stored terms no longer match what was signed")
     if (!receiptMatches) why.push("no signing record matches it")
-    if (!signerStillPermitted) why.push("the person who signed it no longer holds a brokerage approver seat")
+    if (!signerStillPermitted) why.push(`the person who signed it no longer holds a seat that signs one (${signerSeatsInWords()})`)
     if (g.signed_by === f.machineUserId) why.push("the AI ISA cannot grant itself anything")
     if (g.machine_user_id !== f.machineUserId) why.push("it names a different AI ISA identity")
     if (!(Date.parse(g.effective_from) <= t)) why.push("it is not in force yet")
@@ -2725,11 +2955,12 @@ export const ROUTINE_AI_ISA_GRANT = { purposes: ["ai_isa"], channels: ["email", 
  * MAY THIS PERSON SIGN A STANDING GRANT FOR THE AI ISA? (wave 159 round QZ, fix lane FQ1 — the reviewer: the office broker was
  * refused a routine decision for the whole brokerage, then offered "Grant a standing policy for routine AI ISA messages" for every
  * buyer and seller client — a wider power than the one just refused.) A grant names no office or team: it covers every client of
- * the tenant. So its signer must (1) hold a brokerage approver seat (standingPolicySignerPermitted), AND (2) be admitted by THE ONE
+ * the tenant. So its signer must (1) hold a signer seat (standingPolicySignerPermitted — a broker, the brokerage owner or an admin;
+ * never a compliance officer, owner ruling OI-P9-7), AND (2) be admitted by THE ONE
  * JUDGE to decide routine client messages for the WHOLE brokerage (authorizeDecisionActor on the general question). An office
  * broker or a team lead decides inside their own office or team, so they never sign a grant wider than that. Fail closed: a read
  * that fails says no. The offer (loadAuthorityControls) and the record door (recordMachineGrantAction) ask this; revoking a grant
- * only narrows what the machine may do, so it keeps the approver-seat rule.
+ * only narrows what the machine may do, so it keeps the whole roster (standingPolicySignerPermitted with act "revoke").
  */
 export async function machineGrantSignerPermitted(client: Db | undefined, brokerageId: string, userId: string, now?: Date): Promise<{ ok: true } | { ok: false; reason: string }> {
   const svc = await db(client)

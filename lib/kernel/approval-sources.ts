@@ -26,12 +26,13 @@ import {
   PODCAST_PENDING_STATUS,
   PODCAST_PENDING_APPROVAL_STATUS,
 } from "./approval-pending"
-import { newsletterReadingText } from "./newsletter/section-types"
+import { newsletterReadableBody, newsletterReadingText } from "./newsletter/section-types"
 
 type Svc = ReturnType<typeof createServiceClient>
 
-/** The most of a newsletter's readable text a Command Center card carries (≈8,000 words). Past it the card holds Approve. */
-const NEWSLETTER_READING_CAP = 50_000
+// TOMBSTONE (wave 159 round QZ pass 11, lane YF — OI-P7-9): NEWSLETTER_READING_CAP moved, with the one hold rule it feeds, to
+// lib/kernel/newsletter/section-types.ts (NEWSLETTER_READING_CAP · newsletterReadableBody · newsletterUnreadHold), so the card and
+// the approve transition read one cap.
 
 export type ContentQueue = "social" | "newsletter" | "direct_mail" | "ad_creative" | "predictive_listing" | "transaction_task" | "transaction_smart_task" | "agent_followup" | "blog" | "podcast"
 
@@ -104,18 +105,18 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const body = String(n.content ?? "")
       // THE WHOLE ISSUE, READABLE (wave 159 round QZ pass 8, lane VE — the review: the card asked the approver to review the body
       // and showed only the subject; a stored issue is a JSON section list, which the 1,200-character `content_preview` cut
-      // mid-JSON). `body_text` is the issue as a person reads it (newsletterReadingText), from the content this read already
-      // loads; the card shows an excerpt and the whole of it on request. Past NEWSLETTER_READING_CAP it is cut and flagged, and
+      // mid-JSON). `body_text` is the issue as a person reads it (newsletterReadingText, capped by newsletterReadableBody), from the content
+      // this read already loads; the card shows an excerpt and the whole of it on request. Past NEWSLETTER_READING_CAP it is cut and flagged, and
       // the card holds Approve — nothing is approved unread. `content_preview` is unchanged: it is what the Fair Housing
       // pre-flight reads (lib/kernel/command-center.ts COPY_KEYS) and what the registry simulator pins.
-      const reading = newsletterReadingText(n.content)
+      const reading = newsletterReadableBody(newsletterReadingText(n.content))
       return {
         id: n.id, queue: "newsletter", brokerageId: n.brokerage_id, actionType: "approve_newsletter",
         rationale: `${n.is_ai_generated ? "AI-drafted" : "Drafted"} newsletter "${n.campaign_name ?? n.subject_line ?? "Untitled"}" — review its subject line and text before it emails your subscribers.`,
         actionInput: {
           campaign_name: n.campaign_name ?? null, subject_line: n.subject_line ?? null,
           content_preview: body.length > 1200 ? body.slice(0, 1200) + "…" : body,
-          body_text: reading.slice(0, NEWSLETTER_READING_CAP), body_truncated: reading.length > NEWSLETTER_READING_CAP,
+          body_text: reading.text, body_truncated: !reading.whole,
           send_date: n.send_date ?? null, is_ai_generated: !!n.is_ai_generated,
         },
         status: "proposed", proposedAt: n.created_at ?? null, ageHours: sla.ageHours, slaLevel: sla.level,
@@ -461,6 +462,34 @@ async function gateContentRow(
   return reach.ok ? { ok: true, row: r } : { ok: false, error: reach.error }
 }
 
+/**
+ * THE MARKETING PIECES THIS DOOR DECIDES BY THE ONE RULE (wave 159 round QZ pass 11, lane YF — owner ruling OI-P7-3: "The Command
+ * Center card, /approvals, and the Studio story's Approve button decide through ONE function in the existing approval-authority
+ * kernel … No door keeps its own role list"). For these queues the SESSION seat (ctx.userType — the Command Center passes it) is
+ * put to lib/kernel/approval-authority.ts decideContentPieceApproval, the same function the Approvals page asks: the piece's
+ * owner read inside the tenant and crossed to the ONE reach rule, and to approve, the piece's publishing approval (an ad's C5
+ * check; a newsletter's, blog post's or podcast episode's publication policy — OI-P7-4). The ad creative's own
+ * requirePublishApprover call that stood here moved INTO that function (TOMBSTONE — survivor: decideContentPieceApproval).
+ * A compliance officer's decision of a piece is the recorded, version-checked compliance write, which carries the version the
+ * officer saw — the Approvals page runs it; this card has no version to hand in, so it sends the officer there, in words.
+ */
+export const CONTENT_PIECE_QUEUES: ReadonlySet<ContentQueue> = new Set<ContentQueue>(["newsletter", "blog", "podcast", "direct_mail", "ad_creative"])
+
+const COMPLIANCE_WRITE_ELSEWHERE = "A compliance officer decides a piece on the Approvals page, where the decision is recorded against the version you saw — nothing was decided here."
+
+async function decidePieceAtCard(
+  svc: ReturnType<typeof createServiceClient>, queue: ContentQueue, id: string, decision: "approve" | "reject",
+  ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean; userType?: string | null },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (ctx.userType === undefined) return { ok: true } // a system caller (no session seat) — gateContentRow's tenant check stands alone
+  if (!ctx.brokerageId) return { ok: false, error: "no brokerage on your account — nothing to decide" }
+  const { decideContentPieceApproval } = await import("@/lib/kernel/approval-authority")
+  const d = await decideContentPieceApproval({ brokerageId: ctx.brokerageId, viewer: { userId: ctx.userId, userType: ctx.userType }, kind: queue as "newsletter", id, decision, client: svc })
+  if (!d.ok) return { ok: false, error: d.reason }
+  if (d.via === "compliance_write") return { ok: false, error: COMPLIANCE_WRITE_ELSEWHERE }
+  return { ok: true }
+}
+
 export async function approveContentSource(
   queue: ContentQueue, id: string, ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean; userType?: string | null },
 ): Promise<ContentApprovalResult> {
@@ -468,18 +497,16 @@ export async function approveContentSource(
   if (!src) return { ok: false, error: "unknown queue" }
   const svc = createServiceClient()
 
-  const gate = await gateContentRow(svc, queue, src, id, ctx)
+  const piece = CONTENT_PIECE_QUEUES.has(queue)
+  const gate = await gateContentRow(svc, queue, src, id, piece ? { ...ctx, userType: undefined } : ctx)
   if (!gate.ok) return { ok: false, error: gate.error }
   const row = gate.row
 
-  // CONTRACT C5 (wave 146, lane 146E — owner ruling 9: "the tenants approve their own ads/posts, etc. assets"): an ad
-  // creative's RELEASE is decided by the real authority hierarchy (lib/kernel/approval-authority.ts) on the ROW's own
-  // tenant — the campaign owner, their team lead / the brokerage as oversight, the brokerage only where policy or a
-  // recorded legal requirement requires it. Platform staff are not a tenant's approver.
-  if (queue === "ad_creative") {
-    const { requirePublishApprover } = await import("@/lib/kernel/approval-authority")
-    const authority = await requirePublishApprover({ brokerageId: (row as { brokerage_id: string }).brokerage_id, assetKind: "ad_creative", assetTable: "ad_creative_variations", assetId: id, approverUserId: ctx.userId, client: svc })
-    if (!authority.ok) return { ok: false, error: authority.reason }
+  // OI-P7-3 (lane YF): a marketing piece — newsletter, blog post, podcast episode, mailer, ad creative — is decided by THE ONE
+  // function (decidePieceAtCard → decideContentPieceApproval), BEFORE any write below.
+  if (piece) {
+    const decided = await decidePieceAtCard(svc, queue, id, "approve", ctx)
+    if (!decided.ok) return decided
   }
 
   // Marketing-asset releases (newsletter/blog/podcast/direct_mail) ride the ONE
@@ -511,8 +538,14 @@ export async function rejectContentSource(
   if (!src) return { ok: false, error: "unknown queue" }
   const svc = createServiceClient()
 
-  const gate = await gateContentRow(svc, queue, src, id, ctx)
+  const piece = CONTENT_PIECE_QUEUES.has(queue)
+  const gate = await gateContentRow(svc, queue, src, id, piece ? { ...ctx, userType: undefined } : ctx)
   if (!gate.ok) return { ok: false, error: gate.error }
+  // OI-P7-3 (lane YF): the same ONE function decides a rejection (the reach rule alone — a rejection publishes nothing).
+  if (piece) {
+    const decided = await decidePieceAtCard(svc, queue, id, "reject", ctx)
+    if (!decided.ok) return decided
+  }
 
   // Marketing-asset rejections ride the same canonical transition, so the two
   // surfaces can't write different columns.

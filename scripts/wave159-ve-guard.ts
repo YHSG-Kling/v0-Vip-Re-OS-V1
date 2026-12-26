@@ -343,12 +343,19 @@ async function main() {
     // The answer is the Approvals page's OWN checks, asked and never run — read from stripped source (it reads the database).
     const agg = code(P.AGG)
     const body = (src: string) => /export async function approvalsPageDecidableIds\([\s\S]*?\n\}\n/.exec(src)?.[0] ?? ""
-    const readOnly = (b: string) => b.length > 0 && /await viewerMayDecide\(svc, prefix, it\.id, ctx\)/.test(b) && /if \(!may\.ok\) continue/.test(b)
-      && /if \(prefix === "acv"\) \{[\s\S]*?requirePublishApprover\([\s\S]*?if \(!authority\.ok\) continue/.test(b) && /isComplianceViewer\(seat\.userType\)/.test(b)
+    // PIN MOVED (round QZ pass 11, lane YF — owner ruling OI-P7-3): the door's own checks for these four kinds are now THE ONE
+    // function (viewerMayDecide → lib/kernel/approval-authority.ts decideContentPieceApproval: the reach rule, and for an approval
+    // the ad's requirePublishApprover / a publication's policy), asked for the APPROVE outcome. The rule held is unchanged: the
+    // answer runs the approve path's own check, writes nothing, and never answers for a compliance officer.
+    const kernel = code("lib/kernel/approval-authority.ts")
+    const oneFn = (src: string) => /export async function decideContentPieceApproval\([\s\S]*?\n\}\n/.exec(src)?.[0] ?? ""
+    const mayFn = (src: string) => /async function viewerMayDecide\([\s\S]*?\n\}\n/.exec(src)?.[0] ?? ""
+    const readOnly = (b: string, one = oneFn(kernel), may = mayFn(agg)) => b.length > 0 && /await viewerMayDecide\(svc, prefix, it\.id, ctx, "approved"\)/.test(b) && /if \(!may\.ok\) continue/.test(b)
+      && /decideContentPieceApproval\(/.test(may) && /assertOverseesAgentWork\(/.test(one) && /requirePublishApprover\(/.test(one) && /isComplianceViewer\(seat\.userType\)/.test(b)
       && !/\.(update|insert|upsert|delete)\(|cascade\(|dispatch\(|marketingCascade\(|applyMarketingAsset|complianceQueueDecision\(|withActionLedger|emit/.test(b)
     check("VE6 POSITIVE CONTROL the read-only scan fails a copy that writes (an .update) and one that skips the ad's publish authority",
-      readOnly(body(agg)) && !readOnly(body(agg).replace("continue\n", "continue\n      await svc.from(\"x\").update({})\n")) && !readOnly(body(agg).replace(/requirePublishApprover\(/, "noop(")))
-    check("VE6 FACT the Approvals-page answer runs the door's own checks (viewerMayDecide → the one reach rule; an ad's requirePublishApprover), writes nothing, and never answers for a compliance officer (whose decision there is a recorded compliance write)", readOnly(body(agg)))
+      readOnly(body(agg)) && !readOnly(body(agg).replace("continue\n", "continue\n      await svc.from(\"x\").update({})\n")) && !readOnly(body(agg), oneFn(kernel).replace(/requirePublishApprover\(/g, "noop(")))
+    check("VE6 FACT the Approvals-page answer runs the door's own check (viewerMayDecide → THE ONE function: the reach rule; an ad's requirePublishApprover), writes nothing, and never answers for a compliance officer (whose decision there is a recorded compliance write)", readOnly(body(agg)))
     const page = tokens(P.PAGE), pageCode = code(P.PAGE)
     const wired = (src: string) => /!AGENT_ACTION_APPROVER_USER_TYPES\.has\(userType\)/.test(src) && /approvalsPageDecidableIds\(\{ userId: user\.id, brokerageId, userType \}/.test(src)
       && /decisionRailFor\(\{ actions: data\.pendingActions, userType, isPlatform: isSuperadmin, delegated, approvalsPage \}\)/.test(src)
@@ -356,8 +363,12 @@ async function main() {
     check("VE6 POSITIVE CONTROL the wiring scan fails a page that asks for every seat (the roster test dropped)", wired(pageCode) && !wired(pageCode.replace("!AGENT_ACTION_APPROVER_USER_TYPES.has(userType)", "true")))
     check("VE6 FACT the page asks only for seats outside the Command Center door's roster, with the SESSION's user, and hands the answer to the rail, the verdict and the rows", wired(pageCode) && /\bapprovalsPage\b/.test(page))
     const door = tokens("app/actions/command-center.ts")
-    check("VE6 FACT no authority moved: the Command Center door still admits only AGENT_ACTION_APPROVER_USER_TYPES and never reads the Approvals-page answer",
-      /AGENT_ACTION_APPROVER_USER_TYPES/.test(door) && !/approvalsPageDecidableIds|approvalsPage/.test(door))
+    // PIN MOVED (round QZ pass 11, lane YF — owner ruling OI-P7-3): authority DID move, by ruling — the Command Center door decides a
+    // marketing piece by THE ONE function (contentPieceDecision → approveContentSource → decideContentPieceApproval) and keeps its
+    // roster for every other queue. The rule held is unchanged: the door never reads the Approvals-page ANSWER (it asks the rule).
+    const sources = code("lib/kernel/approval-sources.ts")
+    check("VE6 FACT the Command Center door keeps AGENT_ACTION_APPROVER_USER_TYPES for every queue but a marketing piece, decides a piece by the one function, and never reads the Approvals-page answer",
+      /AGENT_ACTION_APPROVER_USER_TYPES/.test(door) && !/approvalsPageDecidableIds|approvalsPage/.test(door) && /CONTENT_PIECE_QUEUES\.has\(/.test(door) && /decideContentPieceApproval\(/.test(sources))
   }
 
   // ═══ VE7 — "Who may decide": one reason ═══════════════════════════════════════════════════════════════════════════════

@@ -138,7 +138,9 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/agents/marketing-agent-actions": "export async function executeAction(){ return { status: 'skipped' } }",
   "@/lib/agents/asset-manager-actions": "export async function executeAssetManagerAction(){ return { status: 'skipped' } }",
   "@/lib/ads/ad-manager": "export async function executeAdManagerAction(){ return { status: 'skipped' } }",
-  "@/lib/kernel/approval-sources": "export async function approveContentSource(){ return { ok: false } }; export async function rejectContentSource(){ return { ok: false } }",
+  // (+ CONTENT_PIECE_QUEUES — wave 159 round QZ pass 11, lane YF: the door now imports the set of marketing-piece queues it decides
+  // by the one approver rule; an empty set here keeps every queue off that branch, as nothing under test reaches it.)
+  "@/lib/kernel/approval-sources": "export async function approveContentSource(){ return { ok: false } }; export async function rejectContentSource(){ return { ok: false } }; export const CONTENT_PIECE_QUEUES = new Set()",
   // The CMA reel's enqueue, CAPTURED: which comparables would be burned into the seller's reel.
   "@/lib/video/cma-reel-orchestrator": "export const CMA_REEL_COMPOSITION_ID = 'CMAReel'; export async function enqueueCmaReelRender(i){ globalThis.__M3.reelComps.push(...(i.comparables || [])); return { ok: false, error: 'stub' } }",
 }

@@ -21,7 +21,8 @@ import { resolveEgressScopeForViewer, describeScope, type EgressScope } from "@/
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import {
   loadMarketingApproverFacts, decideMarketingApproval, marketingApprovalReopened, MARKETING_AUTHORITY_KEYS, MARKETING_APPROVAL_AUTHORITIES,
-  type MarketingApproverFacts, type MarketingArtifactScope, type MarketingAuthority,
+  decideContentPieceApproval,
+  type MarketingApproverFacts, type MarketingArtifactScope, type MarketingAuthority, type ContentPieceKind, type ContentPieceDecision,
 } from "@/lib/kernel/approval-authority"
 import { documentOpenHref } from "@/lib/storage/signed-doc-url"
 import { MANAGERS, PLATFORM_MANAGERS } from "@/lib/kernel/manager-registry"
@@ -1479,6 +1480,24 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
     return `${LEDGER_ACTION_WORDS[d.what] ?? humanizeKey(d.what)}${d.outcome ? ` — ${humanizeKey(d.outcome).toLowerCase()}` : ""}${who ? `, by ${who}` : ""}${day ? `, ${day}` : ""}`
   }
 
+  // OI-P7-3 (wave 159 round QZ pass 11, lane YF): WHO MAY DECIDE each waiting marketing piece is THE ONE function the Command
+  // Center card and the Approvals page ask (decideContentPieceApproval), asked here per piece, approve and reject apart, so the
+  // story offers Approve exactly when the door it writes to would admit this seat — no role list of the Studio's own. READ ONLY.
+  // At most CATALOG_PIECE_DECISION_CAP pieces are asked (five at a time); a piece past it, or a check that throws, offers nothing
+  // and says why (fail closed).
+  const pieceDecisions = new Map<string, { approve: ContentPieceDecision; reject: ContentPieceDecision }>()
+  const askable = base.filter(({ src, m }) => !!CATALOG_PIECE_KIND[src.table] && (m.status === "awaiting_approval" || (src.table === "direct_mail_campaigns" && m.status === "draft"))).slice(0, CATALOG_PIECE_DECISION_CAP)
+  for (let i = 0; i < askable.length; i += 5) {
+    await Promise.all(askable.slice(i, i + 5).map(async ({ src, r }) => {
+      const kind = CATALOG_PIECE_KIND[src.table] as ContentPieceKind
+      const ask = (decision: "approve" | "reject"): Promise<ContentPieceDecision> =>
+        decideContentPieceApproval({ brokerageId: B, viewer: { userId: viewer.userId, userType: viewer.userType }, kind, id: String(r.id), decision, client: db as never })
+          .catch(() => ({ ok: false as const, reason: "who may decide this could not be checked — nothing is offered until it can" }))
+      const [approve, reject] = await Promise.all([ask("approve"), ask("reject")])
+      pieceDecisions.set(`${src.table}:${String(r.id)}`, { approve, reject })
+    }))
+  }
+
   const rows: CatalogRow[] = []
   const searchAlso = new Map<string, string>()
   for (const { src, r, m } of base) {
@@ -1620,7 +1639,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
     row.lifecycle = catalogLifecycle(row, readAt)
     // the raw stored media link never leaves the reader for a private object (docref) — only the door's href does
     if (m.playableUrl && documentOpenHref(m.playableUrl) !== m.playableUrl) row.destinationUrls = row.destinationUrls.filter((u) => u !== m.playableUrl)
-    const offer = offerActions(row, viewer, r)
+    const offer = offerActions(row, viewer, r, pieceDecisions.get(key))
     row.actions = offer.actions
     row.blocked = offer.blocked
     rows.push(row)
@@ -1643,7 +1662,33 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
 
 // ─── THE ACTION SURFACE — every offer names its existing writer; a blocked one says why ──────────────────────
 
-function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row): { actions: OfferedAction[]; blocked: Array<{ kind: CatalogActionKind; reason: string }> } {
+/** The catalog tables whose waiting piece is decided by THE ONE function (lib/kernel/approval-authority.ts decideContentPieceApproval
+ *  — owner ruling OI-P7-3), by that function's kind (the Command Center's queue keys). */
+const CATALOG_PIECE_KIND: Readonly<Record<string, ContentPieceKind>> = {
+  newsletter_campaigns: "newsletter", direct_mail_campaigns: "direct_mail", blog_posts: "blog", podcast_episodes: "podcast", ad_creative_variations: "ad_creative",
+}
+/** The most waiting pieces one catalog read asks the rule about (each asks it twice: approve, reject). */
+const CATALOG_PIECE_DECISION_CAP = 50
+/** A compliance officer's decision of a piece is the recorded, version-checked compliance write — the Approvals page's. */
+const DECIDED_IN_APPROVALS_BY_COMPLIANCE = "a compliance officer decides this piece in Approvals, where the decision is recorded against the version you saw"
+
+/** OI-P7-3 (lane YF): offer Approve / Reject on a marketing piece exactly as THE ONE function answered for this seat — every
+ *  refusal said in its own words (fail closed: no answer offers nothing). */
+function offerPieceDecision(
+  d: { approve: ContentPieceDecision; reject: ContentPieceDecision } | undefined,
+  add: (kind: CatalogActionKind, label: string, writer: CatalogWriterId) => void,
+  blocked: Array<{ kind: CatalogActionKind; reason: string }>,
+  labels: { approve: string; approveWriter: CatalogWriterId; rejectWriter: CatalogWriterId },
+): void {
+  if (!d) { blocked.push({ kind: "approve", reason: "who may decide this was not checked on this screen — decide it in Approvals" }); return }
+  if (d.approve.ok) {
+    if (d.approve.via === "reach") add("approve", labels.approve, labels.approveWriter)
+    else blocked.push({ kind: "approve", reason: DECIDED_IN_APPROVALS_BY_COMPLIANCE })
+  } else blocked.push({ kind: "approve", reason: d.approve.reason })
+  if (d.reject.ok && d.reject.via === "reach") add("reject", "Reject", labels.rejectWriter)
+}
+
+function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row, piece?: { approve: ContentPieceDecision; reject: ContentPieceDecision }): { actions: OfferedAction[]; blocked: Array<{ kind: CatalogActionKind; reason: string }> } {
   const actions: OfferedAction[] = []
   const blocked: Array<{ kind: CatalogActionKind; reason: string }> = []
   const add = (kind: CatalogActionKind, label: string, writer: CatalogWriterId) => actions.push({ kind, label, writer })
@@ -1672,8 +1717,9 @@ function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row): { actions
       }
       break
     case "ad_creative_variations":
-      // the Ad OS writers decide who (requirePublishApprover, C5 + the multi-location office reach) and run the compliance gate
-      if (row.status === "awaiting_approval") { add("approve", "Approve creative", "approve_ad_creative"); add("reject", "Reject", "reject_ad_creative") }
+      // OI-P7-3 (lane YF): offered as THE ONE function answers (the reach rule, and C5 for an approval) — the same function the Ad OS
+      // writers (approveCreativeVariation / rejectCreativeVariation) ask before they write; they also run the compliance gate.
+      if (row.status === "awaiting_approval") offerPieceDecision(piece, add, blocked, { approve: "Approve creative", approveWriter: "approve_ad_creative", rejectWriter: "reject_ad_creative" })
       break
     case "campaign_bundles":
       if (row.status === "ready") add("archive", "Archive (deactivate the bundle)", "archive_bundle")
@@ -1691,12 +1737,13 @@ function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row): { actions
       break
     case "newsletter_campaigns": case "direct_mail_campaigns": case "blog_posts": case "podcast_episodes":
       if (row.status === "awaiting_approval" || (row.sourceType === "direct_mail_campaigns" && row.status === "draft")) {
-        if (approver) { add("approve", "Approve", "approve_queue"); add("reject", "Reject", "reject_queue") }
-        // round QZ pass 7 (lane UC): it said "approval sits with a broker or admin", beside the studio's "waiting for your approval" —
-        // but the approval door (app/api/approvals/approve/route.ts → cascadeApprove → assertOverseesAgentWork) admits the piece's own
-        // agent and a team lead or admin over them. Only THIS panel's door (approveAgentAction, AGENT_ACTION_APPROVER_USER_TYPES) is
-        // a broker's or admin's, so that is what the line says.
-        else blocked.push({ kind: "approve", reason: "approving from this panel is for a broker or admin — the piece's own agent, or a team lead or admin over that agent, decides it in Approvals" })
+        // OI-P7-3 (wave 159 round QZ pass 11, lane YF): THIS panel's door (approveAgentAction → approveContentSource) now decides a
+        // piece by THE ONE function the Approvals page asks, so the panel offers Approve to exactly the seats it admits — the
+        // piece's own agent, the team lead over that agent, an admin whose office reaches it — and says the rule's own reason to
+        // anyone else. TOMBSTONE: the line "approving from this panel is for a broker or admin — the piece's own agent, or a team
+        // lead or admin over that agent, decides it in Approvals" (lane UC) said the panel's old roster (AGENT_ACTION_APPROVER_USER_TYPES);
+        // survivor: offerPieceDecision above.
+        offerPieceDecision(piece, add, blocked, { approve: "Approve", approveWriter: "approve_queue", rejectWriter: "reject_queue" })
       }
       if (row.sourceType === "blog_posts" && row.status === "ready") add("publish", "Publish", "publish_blog")
       if (row.sourceType === "podcast_episodes" && row.status === "ready") add("publish", "Publish", "publish_podcast")

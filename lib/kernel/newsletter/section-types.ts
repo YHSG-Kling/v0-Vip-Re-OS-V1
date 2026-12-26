@@ -544,6 +544,31 @@ function readingProse(text: string): string {
     .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
 }
 
+/** The most of a newsletter's readable text an approver is shown (≈8,000 words). Past it the issue is not approved unread. */
+export const NEWSLETTER_READING_CAP = 50_000
+
+/**
+ * NOTHING IS APPROVED UNREAD — ONE rule (wave 159 round QZ pass 11, lane YF — owner ruling OI-P7-9: "The approve action itself
+ * refuses a newsletter whose readable body is empty or past the reading cap, through the same rule the card uses (one rule, not a
+ * copy)"). PURE and client-safe. `text` is the body the reader is shown and `whole` whether all of it was: no readable body →
+ * "no_body"; not all of it → "past_reading_cap"; else null. Asked by the Command Center card (command-center-client.tsx
+ * newsletterUnseenReason — its words) and by the approve transition every door shares (lib/kernel/approval-queue-aggregator.ts
+ * applyMarketingAssetApproval — the console, the Approvals page and the Command Center), over newsletterReadableBody below.
+ */
+export function newsletterUnreadHold(body: { text: string; whole: boolean }): "no_body" | "past_reading_cap" | null {
+  if (!String(body.text ?? "").trim()) return "no_body"
+  if (!body.whole) return "past_reading_cap"
+  return null
+}
+
+/** The body an approver is shown of an issue's reading text (newsletterReadingText above): up to the cap, and whether that is all
+ *  of it. The ONE place the reading cap is applied — the card's body (approval-sources.ts) and the approve transition's hold
+ *  (approval-queue-aggregator.ts) both pass the reading text through it. */
+export function newsletterReadableBody(reading: string): { text: string; whole: boolean } {
+  const all = String(reading ?? "")
+  return { text: all.slice(0, NEWSLETTER_READING_CAP), whole: all.length <= NEWSLETTER_READING_CAP }
+}
+
 /**
  * THE ISSUE AS A PERSON READS IT — the words an approver must read before releasing it to subscribers (wave 159 round QZ pass
  * 8, lane VE — the review: the Command Center's newsletter card asked the approver to "review the subject + body" beside a live

@@ -19,6 +19,7 @@ import { TwinScenarioPanel } from "./twin-scenario-panel"
 import { NetworkBenchmarksCard } from "./network-benchmarks-card"
 import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
+import { newsletterUnreadHold } from "@/lib/kernel/newsletter/section-types" // OI-P7-9: the one "nothing is approved unread" rule
 
 const SESSION_BADGE: Record<string, string> = {
   running:    "bg-green-100 text-green-800",
@@ -1183,11 +1184,13 @@ function newsletterBodyOf(input: Record<string, unknown>): { text: string; whole
   return { text: preview, whole: !!preview && !preview.endsWith("…") }
 }
 
-/** Why Approve is held on a newsletter card: its body is not on the card, or not all of it. Null when the whole body is shown. */
+/** Why Approve is held on a newsletter card: its body is not on the card, or not all of it. Null when the whole body is shown.
+ *  The hold is THE ONE rule the approve transition also asks (lib/kernel/newsletter/section-types.ts newsletterUnreadHold —
+ *  owner ruling OI-P7-9, lane YF); these are its words on the card. */
 function newsletterUnseenReason(input: Record<string, unknown>): string | null {
-  const body = newsletterBodyOf(input)
-  if (!body.text) return "Approve is held: no body is stored for this issue, so there is nothing to read before it emails your subscribers. You can still reject it."
-  if (!body.whole) return "Approve is held: this issue is longer than this card can show in full, and nothing is approved unread. You can still reject it."
+  const hold = newsletterUnreadHold(newsletterBodyOf(input))
+  if (hold === "no_body") return "Approve is held: no body is stored for this issue, so there is nothing to read before it emails your subscribers. You can still reject it."
+  if (hold === "past_reading_cap") return "Approve is held: this issue is longer than this card can show in full, and nothing is approved unread. You can still reject it."
   return null
 }
 
@@ -1459,9 +1462,14 @@ const RAIL_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visibl
  * "Unresolved" note: the agent's Studio said "2 pieces are waiting for your approval" for the same ad creative and newsletter the
  * owner's Command Center showed as waiting on the owner, and nothing said whether the agent approves before the broker).
  *
- *   · THIS door — app/actions/command-center.ts approveAgentAction / rejectAgentAction → requireApprover — admits exactly
- *     AGENT_ACTION_APPROVER_USER_TYPES (lib/auth/resolve-user-role.ts): admin, broker, broker_owner (a client message alone
- *     goes to the delegated-authority rule, and reaches its decider as a card). The sentence names those three and no other.
+ *   · THIS rail sends its decision cards to AGENT_ACTION_APPROVER_USER_TYPES (lib/auth/resolve-user-role.ts): admin, broker,
+ *     broker_owner (a client message alone goes to the delegated-authority rule, and reaches its decider as a card); the door
+ *     behind them, app/actions/command-center.ts approveAgentAction / rejectAgentAction, admits that roster (requireApprover) for
+ *     every queue but a marketing piece. The sentence names those three and no other.
+ *   · A MARKETING PIECE (newsletter, blog post, podcast episode, mailer, ad creative) is decided at that door — since round QZ
+ *     pass 11, lane YF (owner ruling OI-P7-3) — by THE ONE function the Approvals page asks (lib/kernel/approval-authority.ts
+ *     decideContentPieceApproval): the agent's own work, the lead of their team, an admin whose office reaches them, and to
+ *     approve, the piece's publishing approval. The rail still sends a seat outside the roster to the Approvals page for them.
  *   · THE APPROVALS PAGE (/approvals → app/api/approvals/approve|reject → lib/kernel/approval-queue-aggregator.ts cascadeApprove /
  *     cascadeReject) lists and decides the same newsletter (nl:), blog post (bp:), podcast episode (pc:) and ad creative (acv:)
  *     rows by the ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork): the agent's own work, the lead of
@@ -1565,8 +1573,9 @@ export function DecisionsJump({ canDecide, approvalsPage = 0 }: { canDecide: boo
 }
 
 // FOLDED, NOT DROPPED (wave 159 round QZ pass 8, lane VE — the review, owner at every width: a nine-line paragraph sat above the
-// first decision card). The sentence is unchanged and still in the page: it opens under "Who else can decide these" — the
-// approver list it states is owner question OI-P7-3, still open, so its words stay exactly as the code enforces them.
+// first decision card). The sentence is unchanged and still in the page: it opens under "Who else can decide these". Owner ruling
+// OI-P7-3 (2026-12-26, lane YF) made the Approvals page's list THE list at every door (decideContentPieceApproval); the seats this
+// line names are that list, so its words stand as the code enforces them.
 function ApprovalOrderLine({ className }: { className: string }) {
   return (
     <details className={className} data-approval-order-disclosure="">
@@ -2472,7 +2481,7 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
       {coverageMsg ? <p role="status" className="mt-2 text-sm text-foreground">{coverageMsg}</p> : null}
 
       {!maySignGrants && voiceDropGap ? (
-        <p className="mt-6 border-t border-border pt-5 text-sm text-muted-foreground" data-voice-drop-gap="read-only">The AI ISA&apos;s standing policy covers {acWords(AC_CHANNELS, voiceDropGap.channels)}, up to {voiceDropGap.maxPerDay} a day until {acDay(voiceDropGap.expiresAt)}. It does not cover voice drops, so those are held for a person. A broker, admin or compliance officer whose reach covers the whole brokerage can add them.</p>
+        <p className="mt-6 border-t border-border pt-5 text-sm text-muted-foreground" data-voice-drop-gap="read-only">The AI ISA&apos;s standing policy covers {acWords(AC_CHANNELS, voiceDropGap.channels)}, up to {voiceDropGap.maxPerDay} a day until {acDay(voiceDropGap.expiresAt)}. It does not cover voice drops, so those are held for a person. A broker, the brokerage owner or an admin whose reach covers the whole brokerage can add them.</p>
       ) : null}
 
       {maySignGrants ? (
