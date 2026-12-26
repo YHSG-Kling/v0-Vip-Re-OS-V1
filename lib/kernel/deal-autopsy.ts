@@ -26,6 +26,7 @@
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
+import { titleIssuesForModel } from "@/lib/title-portal/constants"
 import { publishManagerSignal } from "@/lib/kernel/manager-signals"
 
 type Svc = ReturnType<typeof createServiceClient>
@@ -189,8 +190,10 @@ export function classifyFailureReason(facts: TxnFacts): AutopsyClassification {
   }
 
   // ── 6. title — title issues present ──
-  if (facts.titleIssues && facts.titleIssues.trim().length > 0) {
-    evidence.push(`title_escrow.title_issues="${facts.titleIssues.slice(0, 120)}"`)
+  // THE one parser: a stored "[]" or an all-resolved list is no title issue (wave 159 round QZ, lane YH).
+  const openIssues = titleIssuesForModel(facts.titleIssues)
+  if (openIssues.length > 0) {
+    evidence.push(`title_escrow.title_issues: ${openIssues.length} open (${openIssues.map((i) => i.kind).join(", ")})`)
     return { reason: "title", confidence: CONFIDENCE_MEDIUM, evidence }
   }
 
