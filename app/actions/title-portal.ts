@@ -6,7 +6,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { KernelEvent } from "@/lib/kernel/events"
 import { requireTitleVendorActor, PortalAuthError } from "@/lib/kernel/portal-auth"
 import { readDealAgentCard } from "@/lib/portal/deal-agent-card"
-import { TITLE_VISIBLE_MILESTONES, type TitleStatus } from "@/lib/title-portal/constants"
+import { TITLE_VISIBLE_MILESTONES, openTitleIssues, parseTitleIssues, type TitleStatus } from "@/lib/title-portal/constants"
 import { TRANSACTION_STATUSES_TERMINAL } from "@/lib/transactions/transaction-status"
 
 // ─── GET TITLE USER DASHBOARD ────────────────────────────────────────────────
@@ -83,13 +83,18 @@ export async function getTitleDashboard() {
 
   // Flattened to the same agent shape the title detail page renders, so a row
   // carries agent identity in one predictable form across both surfaces.
+  // title_issues through THE one title-issue parser (lib/title-portal/constants.ts — wave 159 round QZ, lane YA, OI-P10-2): the
+  // column is TEXT (the deal page's editor writes free text, app/actions/transactions.ts), and this list counted it as an array
+  // — "Payoff letter outstanding" read as 25 issues and an empty "[]" as 2. Each row now carries its OPEN issues as items.
   const records = (titleEscrowRecords ?? []).map((r: any) => {
+    const issues = { title_issues: openTitleIssues(parseTitleIssues(r.title_issues)) }
     const tx = Array.isArray(r.transactions) ? r.transactions[0] : r.transactions
-    if (!tx) return r
+    if (!tx) return { ...r, ...issues }
     const a = tx.agents as Record<string, any> | null
     const u = (a?.users ?? null) as Record<string, any> | null
     return {
       ...r,
+      ...issues,
       transactions: {
         ...tx,
         agents: a

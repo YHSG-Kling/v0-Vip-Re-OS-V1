@@ -277,10 +277,12 @@ const LEAD_QUALITY_QUALIFIED_SHARE_FLOOR = 0.2
  * seats grounded in their own tables) argues shift-vs-scale. Deduped weekly per tenant
  * over the bus ledger itself.
  */
-async function publishLeadQualityReferrals(client?: Svc): Promise<SlaReferralSweepResult> {
+async function publishLeadQualityReferrals(client?: Svc, now: Date = new Date()): Promise<SlaReferralSweepResult> {
   const svc = client ?? createServiceClient()
   const result: SlaReferralSweepResult = { candidates: 0, published: 0, skippedRecent: 0, errors: [] }
-  const sinceIso = new Date(Date.now() - 30 * 86_400_000).toISOString()
+  // ONE clock for the window and for currency (wave 159 round QZ, lane YE, OI-P10-7): the dispute argues LIVE budget, so a
+  // campaign whose newest reading is older than AD_READING_STALE_AFTER_MS is left out of its spend and leads — and counted.
+  const sinceIso = new Date(now.getTime() - 30 * 86_400_000).toISOString()
   // TOMBSTONE (§1.1, 2026-09-08): local `usd` lived here; survivor lib/format/money.ts:usd
   try {
     const { data: camps } = await svc.from("ad_campaigns")
@@ -298,7 +300,7 @@ async function publishLeadQualityReferrals(client?: Svc): Promise<SlaReferralSwe
     // EACH CAMPAIGN'S NEWEST READING, added across the tenant's campaigns (wave 159 round QZ, lane XG). A row is the platform's
     // last-30-days total as of its sync (lib/kernel/ads.ts totalNewestAdReadings); adding every row in the window put up to
     // 120× the real spend and leads in front of the ISA. A refused read skips the tenant — never a dispute built on a part.
-    const { totalNewestAdReadings, AD_READING_TIE_WINDOW } = await import("@/lib/kernel/ads")
+    const { totalNewestAdReadings, AD_READING_TIE_WINDOW, AD_READING_STALE_AFTER_MS } = await import("@/lib/kernel/ads")
     for (const brokerageId of candidates) {
       try {
         const readings: Array<{ id?: string | null; ad_campaign_id?: string | null; captured_at?: string | null; spend: number | null; leads: number | null }> = []
@@ -311,8 +313,11 @@ async function publishLeadQualityReferrals(client?: Svc): Promise<SlaReferralSwe
           readings.push(...((perf ?? []) as typeof readings))
         }
         if (refused) { result.errors.push(`${brokerageId}: ad_performance read refused: ${refused}`); continue }
-        const totals = totalNewestAdReadings(readings)
+        const totals = totalNewestAdReadings(readings, undefined, { now, staleAfterMs: AD_READING_STALE_AFTER_MS })
         const spend = totals.spend, adLeads = totals.leads
+        const leftOut = totals.stale > 0
+          ? ` It leaves out ${totals.stale === 1 ? "1 campaign" : `${totals.stale} campaigns`} not updated in the last ${AD_READING_STALE_AFTER_MS / 3_600_000} hours.`
+          : ""
         if (spend <= 0 || adLeads < LEAD_QUALITY_MIN_PAID_LEADS) continue
         const { data: quals } = await svc.from("ai_isa_qualifications")
           .select("qualification_result").eq("brokerage_id", brokerageId).gte("qualified_at", sinceIso).limit(1000)
@@ -333,10 +338,12 @@ async function publishLeadQualityReferrals(client?: Svc): Promise<SlaReferralSwe
             (qualRows.length === 0
               ? `NO ISA qualification passes in the window — the CPL math has no conversion evidence behind it.`
               : `only ${qualified} of ${qualRows.length} qualification passes qualifying (${Math.round(qualifiedShare * 100)}% of the reported paid leads).`) +
+            leftOut +
             ` Argue the budget: shift spend toward what converts, or defend the CPL with the campaign evidence.`,
           payload: {
             spend_30d: Math.round(spend), ad_leads_30d: adLeads,
             cpl_30d: Math.round(cpl), qualified_30d: qualified, qual_passes_30d: qualRows.length,
+            stale_campaigns_left_out: totals.stale,
           },
           dedupe: { sweep: "lead_quality" },
         }, svc)

@@ -37,10 +37,13 @@ export async function GET(request: Request) {
     const optimizeIds = Array.from(new Set((live ?? []).map((r: { brokerage_id: string }) => r.brokerage_id)))
     const createIds = Array.from(new Set((competitors ?? []).map((r: { brokerage_id: string }) => r.brokerage_id)))
 
-    let scanned = 0, proposed = 0, creativesProposed = 0, published = 0, launchesProposed = 0
+    // ONE clock for the sweep (wave 159 round QZ, lane YE, OI-P10-7): the proposer and the rebalance loop both refuse to act on
+    // a reading older than 48 hours at this instant, and say how many campaigns they skipped for it.
+    const now = new Date()
+    let scanned = 0, proposed = 0, creativesProposed = 0, published = 0, launchesProposed = 0, staleSkipped = 0
     for (const bid of optimizeIds) {
-      const res = await proposeAdOptimizations(bid, svc)
-      scanned += res.scanned; proposed += res.proposed
+      const res = await proposeAdOptimizations(bid, svc, now)
+      scanned += res.scanned; proposed += res.proposed; staleSkipped += res.staleSkipped
       // Publish approved+validated 'launching' campaigns to the platform (real create).
       const pub = await publishLaunchingCampaigns(bid, svc)
       published += pub.published
@@ -66,14 +69,15 @@ export async function GET(request: Request) {
     // GATED rebalance proposals on the manager bus (a human approves before
     // money moves). Feedback-conditioned generation runs inside the
     // listing-ad producer at creative time.
-    let rebalancesProposed = 0
+    let rebalancesProposed = 0, staleLeftOutOfRebalance = 0
     try {
       const { runAdOutcomeLoop } = await import("@/lib/ads/ad-outcome-loop")
-      const loop = await runAdOutcomeLoop(svc)
+      const loop = await runAdOutcomeLoop(svc, now)
       rebalancesProposed = loop.rebalancesProposed
+      staleLeftOutOfRebalance = loop.staleCampaignsLeftOut
     } catch { /* loop retries next sweep */ }
 
-    return NextResponse.json({ ok: true, optimize_brokerages: optimizeIds.length, create_brokerages: createIds.length, scanned, proposed, creativesProposed, published, launchesProposed, rebalancesProposed })
+    return NextResponse.json({ ok: true, optimize_brokerages: optimizeIds.length, create_brokerages: createIds.length, scanned, proposed, staleSkipped, creativesProposed, published, launchesProposed, rebalancesProposed, staleLeftOutOfRebalance })
   } catch (e) {
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status: 500 })
   }

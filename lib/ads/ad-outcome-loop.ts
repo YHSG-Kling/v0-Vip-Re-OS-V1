@@ -196,21 +196,25 @@ export function decideBudgetRebalance(rows: CampaignCplRow[]): { fromCampaignId:
  *  inter-manager bus — a human approves before any money moves. One open
  *  proposal per (from,to) pair (dedup via the signal payload). */
 // Module-private since 2026-09-08 — no importer outside this file (category B tranche).
-async function proposeBudgetRebalance(svc: any, brokerageId: string): Promise<{ proposed: boolean; shifted?: boolean }> {
-  const since = new Date(Date.now() - 30 * 86_400_000).toISOString()
+async function proposeBudgetRebalance(svc: any, brokerageId: string, now: Date): Promise<{ proposed: boolean; shifted?: boolean; staleLeftOut: number }> {
+  const since = new Date(now.getTime() - 30 * 86_400_000).toISOString()
   // WAVE 159 round QZ (lane QV, RA07) — a refused campaign read is SAID (it used to read as "no live campaigns"), and money
   // follows only readings the ad platform reported: a campaign with a person's imported report inside the 30-day window is
   // left out of the comparison (lib/ads/ad-engagement-decay.ts readingProvenanceOf) — never a budget shift on a CSV.
   const { data: campaigns, error: campaignsErr } = await svc.from("ad_campaigns")
     .select("id, campaign_name, daily_budget, targeting_config")
     .eq("brokerage_id", brokerageId).eq("status", "live").limit(50)
-  if (campaignsErr) { console.error("[ad-outcome-loop] live campaigns unreadable:", campaignsErr.message); return { proposed: false } }
+  if (campaignsErr) { console.error("[ad-outcome-loop] live campaigns unreadable:", campaignsErr.message); return { proposed: false, staleLeftOut: 0 } }
   const rows: CampaignCplRow[] = []
+  let staleLeftOut = 0
   // EACH CAMPAIGN'S NEWEST READING (wave 159 round QZ, lane XG). An ad_performance row is the platform's last-30-days total as of
   // its sync (lib/kernel/ads.ts newestAdReadingPerCampaign); adding the window's rows weighted each campaign by how often it
   // synced, so the $50 floor and the CPL ratio judged up to 120× the real spend. A campaign with no reading in the window still
   // enters at $0, exactly as before (the floor drops it; its daily budget stays in the envelope's basis).
-  const { newestAdReadingPerCampaign, AD_READING_TIE_WINDOW } = await import("@/lib/kernel/ads")
+  // A STALE reading is not a current one (wave 159 round QZ, lane YE, OI-P10-7): a campaign whose newest reading is older than
+  // AD_READING_STALE_AFTER_MS at the loop's `now` enters at $0 like a campaign with no reading — money never moves on it — and
+  // is counted in staleLeftOut.
+  const { newestAdReadingPerCampaign, AD_READING_TIE_WINDOW, AD_READING_STALE_AFTER_MS } = await import("@/lib/kernel/ads")
   for (const c of ((campaigns ?? []) as Array<{ id: string; campaign_name: string | null; daily_budget: number | null; targeting_config?: unknown }>)) {
     if (!readingProvenanceOf(c.targeting_config).verifiedSince(since)) continue
     const { data: perf, error: perfErr } = await svc.from("ad_performance")
@@ -218,27 +222,30 @@ async function proposeBudgetRebalance(svc: any, brokerageId: string): Promise<{ 
       .eq("ad_campaign_id", c.id).eq("brokerage_id", brokerageId).gte("captured_at", since)
       .order("captured_at", { ascending: false }).limit(AD_READING_TIE_WINDOW)
     // A refused reading is not a campaign with no spend — no comparison is made on a partial set.
-    if (perfErr) { console.error("[ad-outcome-loop] readings unreadable:", perfErr.message); return { proposed: false } }
-    const reading = (newestAdReadingPerCampaign((perf ?? []) as any[]).byCampaign.get(String(c.id)) ?? null) as any
+    if (perfErr) { console.error("[ad-outcome-loop] readings unreadable:", perfErr.message); return { proposed: false, staleLeftOut } }
+    const newest = newestAdReadingPerCampaign((perf ?? []) as any[], { now, staleAfterMs: AD_READING_STALE_AFTER_MS })
+    const stale = newest.stale.has(String(c.id))
+    if (stale) staleLeftOut++
+    const reading = (stale ? null : newest.byCampaign.get(String(c.id)) ?? null) as any
     rows.push({ campaignId: c.id, campaignName: c.campaign_name, spend: Number(reading?.spend) || 0, leads: Number(reading?.leads) || 0, clicks: Number(reading?.clicks) || 0, dailyBudget: Number(c.daily_budget ?? 0) })
   }
   const decision = decideBudgetRebalance(rows)
-  if (!decision) return { proposed: false }
+  if (!decision) return { proposed: false, staleLeftOut }
 
   // Wave 108F — CONTROLLED AUTONOMOUS BUDGETING: a PROVEN rebalance inside the tenant's ads_budget_shift envelope
   // (≤ pct of the live monthly budget, consumed atomically through the ONE enforcement function) moves without a
   // human; anything unproven, over the envelope, or refused falls through to the gated proposal below — unchanged.
   const shifted = await autonomousShift(svc, brokerageId, rows, decision)
-  if (shifted) return { proposed: false, shifted: true }
+  if (shifted) return { proposed: false, shifted: true, staleLeftOut }
 
   // Dedup: an unactioned rebalance for the same pair inside 14 days stands.
-  const dedupSince = new Date(Date.now() - 14 * 86_400_000).toISOString()
+  const dedupSince = new Date(now.getTime() - 14 * 86_400_000).toISOString()
   const { data: dup } = await svc.from("manager_signals")
     .select("id")
     .eq("brokerage_id", brokerageId).eq("signal_type", "budget_rebalance")
     .contains("payload", { from_campaign_id: decision.fromCampaignId, to_campaign_id: decision.toCampaignId })
     .gte("created_at", dedupSince).limit(1).maybeSingle()
-  if (dup) return { proposed: false }
+  if (dup) return { proposed: false, staleLeftOut }
 
   await publishManagerSignal({
     brokerageId, fromManager: "ads_manager", toManager: "campaign_orchestrator",
@@ -247,7 +254,7 @@ async function proposeBudgetRebalance(svc: any, brokerageId: string): Promise<{ 
     entityType: "ad_campaign", entityId: decision.toCampaignId,
     payload: { from_campaign_id: decision.fromCampaignId, to_campaign_id: decision.toCampaignId, reason: decision.reason },
   }, svc)
-  return { proposed: true }
+  return { proposed: true, staleLeftOut }
 }
 
 /** Wave 108F — try the envelope-bound shift; true only when money moved. Never throws. */
@@ -281,16 +288,18 @@ async function autonomousShift(svc: any, brokerageId: string, rows: CampaignCplR
   }
 }
 
-/** The weekly loop pass per brokerage with live campaigns. */
-export async function runAdOutcomeLoop(svc: any): Promise<{ rebalancesProposed: number; loopErrors: number }> {
-  const out = { rebalancesProposed: 0, loopErrors: 0 }
+/** The weekly loop pass per brokerage with live campaigns. `now` is the caller's clock (the sweep's one read, or a guard's
+ *  fixed instant): the 30-day window, the stale-reading rule (lane YE) and the dedup window all measure from it. */
+export async function runAdOutcomeLoop(svc: any, now: Date = new Date()): Promise<{ rebalancesProposed: number; loopErrors: number; staleCampaignsLeftOut: number }> {
+  const out = { rebalancesProposed: 0, loopErrors: 0, staleCampaignsLeftOut: 0 }
   const { data: rows } = await svc.from("ad_campaigns")
     .select("brokerage_id").eq("status", "live").limit(1000)
   const brokerages = Array.from(new Set(((rows ?? []) as Array<{ brokerage_id: string }>).map((r) => r.brokerage_id)))
   for (const brokerageId of brokerages) {
     try {
-      const r = await proposeBudgetRebalance(svc, brokerageId)
+      const r = await proposeBudgetRebalance(svc, brokerageId, now)
       if (r.proposed) out.rebalancesProposed++
+      out.staleCampaignsLeftOut += r.staleLeftOut
     } catch { out.loopErrors++ }
   }
   return out

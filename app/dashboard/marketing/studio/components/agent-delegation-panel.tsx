@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ChevronDown } from "lucide-react"
 
 const KINDS: Array<{ value: string; label: string }> = [
   { value: "graphic", label: "Flyer / graphic" }, { value: "mailer", label: "Postcard / mailer" }, { value: "social_post", label: "Social post" },
@@ -79,54 +80,67 @@ function GrantCard() {
   // round QZ pass 8 (lane VA): the board says whether it lists the viewer alone (it read one principal as "you" before)
   const isSelf = board.selfOnly === true
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Delegated authoring for an agent</CardTitle>
-        {/* round QZ pass 8 (lane VA — reviewer T2): addressed to the agent themself (the board lists only them — `selfOnly`, the same
-            test as the "You" placeholder below), it said "only the agent can add these three" to the agent. */}
-        <CardDescription>Let a staff seat prepare, edit and submit marketing for one agent, in that agent&apos;s voice. Publishing, sending and spending are separate — {isSelf ? "only you can add them, and you always approve the piece." : "only the agent can add them. The agent always approves the piece."}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
+    <Card className="gap-0 py-0">
+      {/* round QZ pass 11 (lane YA — reviewer: a whole form under a third-person heading, "Delegated authoring for an agent", shown
+          open to the agent it is for, with "You" preselected): ONE line that opens to the form, addressed to the agent themself in
+          the second person (selfOnly — the same test as the "You" placeholder below). It stays open while a grant exists, so what
+          was granted is in view. Plain words: a "staff member", not a "staff seat". */}
+      <details className="group" data-delegation-card="" open={board.grants.length > 0 || undefined}>
+        <summary className="flex min-h-touch cursor-pointer list-none items-center justify-between gap-3 px-6 py-3 text-base font-semibold leading-tight [&::-webkit-details-marker]:hidden">
+          <span>{isSelf ? "Let a staff member prepare marketing for you" : "Let a staff member prepare marketing for an agent"}</span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
+        </summary>
+        <CardContent className="space-y-3 pb-5 text-sm">
+        {/* round QZ pass 8 (lane VA — reviewer T2): addressed to the agent themself, it said "only the agent can add these three" to the agent. */}
+        <CardDescription>{isSelf ? "A staff member you choose prepares, edits and submits pieces in your voice." : "A staff member prepares, edits and submits marketing for one agent, in that agent's voice."} Publishing, sending and spending are separate — {isSelf ? "only you can add them, and you always approve the piece." : "only the agent can add them. The agent always approves the piece."}</CardDescription>
         {board.staff.length === 0 && board.seatConstraint ? (
           <div className="rounded border p-2 text-xs space-y-1">
-            <p>No staff seat in your workspace can be granted yet.</p>
+            <p>No staff member in your workspace can be given access yet.</p>
             <p>{board.seatConstraint.staffSeat.message}</p>
             {!board.seatConstraint.producerSeat.allowed && <p>{board.seatConstraint.producerSeat.message}</p>}
           </div>
         ) : (
-          <div className="flex flex-wrap gap-2 items-center">
+          // round QZ pass 11 (lane YA — reviewer, 1440: the third checkbox, the date and Grant dropped to a second row that lined
+          // up with nothing): a grid — who and for whom side by side, the three extra rights as one fieldset in even columns, then
+          // the end date and Grant on one line.
+          <div className="grid gap-3 md:grid-cols-2" data-delegation-form="">
             <Select value={principal} onValueChange={setPrincipal}>
-              <SelectTrigger className="w-[200px]"><SelectValue placeholder={isSelf ? "You" : "Agent"} /></SelectTrigger>
+              <SelectTrigger className="w-full" aria-label={isSelf ? "Prepare for" : "Agent"}><SelectValue placeholder={isSelf ? "You" : "Agent"} /></SelectTrigger>
               <SelectContent>{board.principals.map((p) => <SelectItem key={p.userId} value={p.userId}>{p.name}</SelectItem>)}</SelectContent>
             </Select>
             <Select value={staff} onValueChange={setStaff}>
-              <SelectTrigger className="w-[220px]"><SelectValue placeholder="Staff member" /></SelectTrigger>
+              <SelectTrigger className="w-full" aria-label="Staff member"><SelectValue placeholder="Staff member" /></SelectTrigger>
               <SelectContent>{board.staff.map((s) => <SelectItem key={s.userId} value={s.userId}>{s.name} · {s.userType.replace(/_/g, " ")}</SelectItem>)}</SelectContent>
             </Select>
-            <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={publish} onChange={(e) => { setPublish(e.target.checked); if (!e.target.checked) setAccounts([]) }} /> may queue posts</label>
-            {publish && (
-              <span className="flex flex-wrap items-center gap-2 text-xs rounded border px-2 py-1">
-                <span>to your accounts:</span>
-                {board.myPublishAccounts.length === 0
-                  ? <span className="text-muted-foreground">you have no connected social account yet</span>
-                  : board.myPublishAccounts.map((a) => (
-                    <label key={a.id} className="flex min-h-touch items-center gap-2">
-                      <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={accounts.includes(a.id)} onChange={(e) => setAccounts((cur) => e.target.checked ? [...new Set([...cur, a.id])] : cur.filter((x) => x !== a.id))} /> {a.name} ({a.platform.replace(/_/g, " ")})
-                    </label>
-                  ))}
-              </span>
-            )}
-            <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={send} onChange={(e) => setSend(e.target.checked)} /> may queue newsletter sends</label>
-            <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={spend} onChange={(e) => setSpend(e.target.checked)} /> may start paid video renders you approved</label>
-            <span className="text-xs text-muted-foreground">{isSelf ? "(only you can add these three)" : "(only the agent can add these three)"}</span>
-            {/* round QZ (lane FD): a VISIBLE label — reviewer B could not tell what this date was */}
-            <label className="grid gap-1 text-xs font-medium text-foreground">Access ends on
-              <Input type="date" className="w-[160px]" value={expires} onChange={(e) => setExpires(e.target.value)} />
-            </label>
-            {/* round QZ pass 2 (lane FQ2): a full touch target, its foot on the date field's line (it was a ~32 px button sitting
-                ~10 px above the field it belongs to — reviewers S1, S2), and an OUTLINE button: delegation is a side tool on the
-                Command tab, and its filled button competed with the page's own primaries (reviewer S2, studio-create-choice) */}
-            <Button variant="outline" onClick={() => void grant()} className="min-h-touch self-end">Grant</Button>
+            <fieldset className="md:col-span-2">
+              <legend className="text-xs font-medium text-foreground">Also allow <span className="font-normal text-muted-foreground">{isSelf ? "(only you can add these three)" : "(only the agent can add these three)"}</span></legend>
+              <div className="grid gap-x-4 sm:grid-cols-3">
+                <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={publish} onChange={(e) => { setPublish(e.target.checked); if (!e.target.checked) setAccounts([]) }} /> may queue posts</label>
+                <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={send} onChange={(e) => setSend(e.target.checked)} /> may queue newsletter sends</label>
+                <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={spend} onChange={(e) => setSpend(e.target.checked)} /> may start paid video renders you approved</label>
+              </div>
+              {publish && (
+                <span className="mt-1 flex flex-wrap items-center gap-2 text-xs rounded border px-2 py-1">
+                  <span>to your accounts:</span>
+                  {board.myPublishAccounts.length === 0
+                    ? <span className="text-muted-foreground">you have no connected social account yet</span>
+                    : board.myPublishAccounts.map((a) => (
+                      <label key={a.id} className="flex min-h-touch items-center gap-2">
+                        <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={accounts.includes(a.id)} onChange={(e) => setAccounts((cur) => e.target.checked ? [...new Set([...cur, a.id])] : cur.filter((x) => x !== a.id))} /> {a.name} ({a.platform.replace(/_/g, " ")})
+                      </label>
+                    ))}
+                </span>
+              )}
+            </fieldset>
+            <div className="flex flex-wrap items-end gap-3 md:col-span-2">
+              {/* round QZ (lane FD): a VISIBLE label — reviewer B could not tell what this date was */}
+              <label className="grid gap-1 text-xs font-medium text-foreground">Access ends on
+                <Input type="date" className="w-[160px]" value={expires} onChange={(e) => setExpires(e.target.value)} />
+              </label>
+              {/* round QZ pass 2 (lane FQ2): a full touch target on the date field's line, and an OUTLINE button: delegation is a side
+                  tool on the Command tab, and its filled button competed with the page's own primaries (reviewer S2) */}
+              <Button variant="outline" onClick={() => void grant()} className="min-h-touch">Grant</Button>
+            </div>
           </div>
         )}
         {board.canSetReview && (
@@ -145,7 +159,8 @@ function GrantCard() {
             {!g.revokedAt && !g.confirmedByAgent && <Button size="sm" variant="outline" onClick={async () => { const r = await confirmAgentMarketingDelegation({ staffUserId: g.staffUserId, grantId: g.grantId }); setMsg(r.success ? "Confirmed — the grant no longer depends on the person who issued it." : r.error ?? "Not confirmed."); if (r.success) await refresh() }}>Confirm (agent)</Button>}
           </li>
         ))}</ul>
-      </CardContent>
+        </CardContent>
+      </details>
     </Card>
   )
 }

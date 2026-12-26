@@ -104,13 +104,17 @@ export function detectBudgetOverrun(c: { campaignId: string; name: string | null
 }
 
 /** Live campaigns (optionally one team's) whose latest reported spend overruns the budget pace.
- *  A refused read returns ok:false — never "no overspend". */
+ *  A refused read returns ok:false — never "no overspend".
+ *  `opts.now` is the caller's clock (exceptions-first passes its own): a campaign whose newest reading is older than
+ *  AD_READING_STALE_AFTER_MS at that instant is NOT judged — a live budget call never acts on a stale reading (wave 159 round
+ *  QZ, lane YE, OI-P10-7) — and the blind spot names how many were left unjudged. */
 export async function loadCampaignOverruns(
   brokerageId: string,
-  opts: { teamId?: string | null } = {},
+  opts: { teamId?: string | null; now?: Date } = {},
   client?: ReturnType<typeof createServiceClient>,
 ): Promise<{ ok: true; overruns: BudgetOverrun[]; blindSpot: string | null } | { ok: false; error: string }> {
   const supabase = client ?? createServiceClient()
+  const now = opts.now ?? new Date()
   let q = supabase.from("ad_campaigns").select("id, campaign_name, daily_budget")
     .eq("brokerage_id", brokerageId).in("status", ["live", "launching"]).gt("daily_budget", 0).limit(200)
   if (opts.teamId) q = q.eq("team_id", opts.teamId)
@@ -127,23 +131,30 @@ export async function loadCampaignOverruns(
   // of the one ad_performance reduction. Survivor: lib/kernel/ads.ts newestAdReadingPerCampaign (same rule, plus a deterministic
   // tie-break at an equal captured_at).
   const rows = (perf ?? []) as Array<{ id: string; ad_campaign_id: string; spend: number | null; captured_at: string | null }>
-  const { newestAdReadingPerCampaign } = await import("@/lib/kernel/ads")
-  const latest = newestAdReadingPerCampaign(rows).byCampaign
+  const { newestAdReadingPerCampaign, AD_READING_STALE_AFTER_MS } = await import("@/lib/kernel/ads")
+  const newest = newestAdReadingPerCampaign(rows, { now, staleAfterMs: AD_READING_STALE_AFTER_MS })
+  const latest = newest.byCampaign
   const overruns = live.flatMap((c) => {
     const reading = latest.get(String(c.id))
-    if (!reading) return []
+    if (!reading || newest.stale.has(String(c.id))) return []
     const o = detectBudgetOverrun({ campaignId: c.id, name: c.campaign_name, dailyBudget: Number(c.daily_budget ?? 0), spend: Number(reading.spend ?? 0) })
     return o ? [o] : []
   })
   const unread = live.filter((c) => !latest.has(String(c.id))).length
   // The bound is SAID: a live campaign whose newest reading fell past it is not one with "no reading yet".
   const cut = rows.length >= READ_LIMIT
-  return { ok: true, overruns, blindSpot: `spend window as each connector reports it (Meta last_${SPEND_WINDOW_DAYS}d)${unread ? ` · ${unread} live campaign${unread === 1 ? "" : "s"} ${cut ? `with no reading among the newest ${READ_LIMIT.toLocaleString("en-US")} read` : "with no performance reading yet"}` : ""}` }
+  const stale = live.filter((c) => newest.stale.has(String(c.id))).length
+  return { ok: true, overruns, blindSpot: `spend window as each connector reports it (Meta last_${SPEND_WINDOW_DAYS}d)${unread ? ` · ${unread} live campaign${unread === 1 ? "" : "s"} ${cut ? `with no reading among the newest ${READ_LIMIT.toLocaleString("en-US")} read` : "with no performance reading yet"}` : ""}${stale ? ` · ${stale} live campaign${stale === 1 ? "" : "s"} not judged: not updated in the last ${AD_READING_STALE_AFTER_MS / 3_600_000} hours` : ""}` }
 }
 
 // ── Proposer — reads performance, proposes into the Command Center ──────────
 
-export interface ProposeAdsResult { scanned: number; proposed: number }
+export interface ProposeAdsResult {
+  scanned: number
+  proposed: number
+  /** Live campaigns whose newest reading is stale (older than AD_READING_STALE_AFTER_MS at `now`) — skipped, never judged. */
+  staleSkipped: number
+}
 
 /**
  * For a brokerage's LIVE campaigns, roll up the latest performance and propose
@@ -153,6 +164,7 @@ export interface ProposeAdsResult { scanned: number; proposed: number }
 export async function proposeAdOptimizations(
   brokerageId: string,
   client?: ReturnType<typeof createServiceClient>,
+  now: Date = new Date(),
 ): Promise<ProposeAdsResult> {
   const supabase = client ?? createServiceClient()
 
@@ -162,13 +174,16 @@ export async function proposeAdOptimizations(
     .eq("brokerage_id", brokerageId)
     .in("status", ["live", "launching"])
   const live = (campaigns ?? []) as Array<{ id: string; campaign_name: string | null; daily_budget: number | null; status: string }>
-  if (live.length === 0) return { scanned: 0, proposed: 0 }
+  if (live.length === 0) return { scanned: 0, proposed: 0, staleSkipped: 0 }
 
   const perfs: CampaignPerf[] = []
+  let staleSkipped = 0
   // TOMBSTONE (wave 159 round QZ, lane XG, §1.1): `.limit(1).maybeSingle()` picked the latest snapshot here — a second spelling of
   // the one ad_performance reduction, which left a tie at the newest captured_at to the database and read no tenant and no error.
   // Survivor: lib/kernel/ads.ts newestAdReadingPerCampaign; the read is pinned to the tenant and a refused one skips the campaign.
-  const { newestAdReadingPerCampaign, AD_READING_TIE_WINDOW } = await import("@/lib/kernel/ads")
+  // A STALE reading (wave 159 round QZ, lane YE, OI-P10-7) — older than AD_READING_STALE_AFTER_MS at the caller's `now` — is
+  // never scaled or paused on: the campaign is skipped and counted.
+  const { newestAdReadingPerCampaign, AD_READING_TIE_WINDOW, AD_READING_STALE_AFTER_MS } = await import("@/lib/kernel/ads")
   for (const c of live) {
     // Latest performance snapshot for the campaign.
     const { data: perf, error: perfErr } = await supabase
@@ -179,8 +194,10 @@ export async function proposeAdOptimizations(
       .order("captured_at", { ascending: false })
       .limit(AD_READING_TIE_WINDOW)
     if (perfErr) { console.error("[ad-manager] ad_performance read refused:", perfErr.message); continue }
-    const p = (newestAdReadingPerCampaign((perf ?? []) as Array<{ id: string; ad_campaign_id: string; captured_at: string | null; spend?: number; impressions?: number; leads?: number; cost_per_lead?: number | null }>).byCampaign.get(String(c.id)) ?? null)
+    const newest = newestAdReadingPerCampaign((perf ?? []) as Array<{ id: string; ad_campaign_id: string; captured_at: string | null; spend?: number; impressions?: number; leads?: number; cost_per_lead?: number | null }>, { now, staleAfterMs: AD_READING_STALE_AFTER_MS })
+    const p = newest.byCampaign.get(String(c.id)) ?? null
     if (!p) continue
+    if (newest.stale.has(String(c.id))) { staleSkipped++; continue }
     perfs.push({
       campaignId: c.id, dailyBudget: Number(c.daily_budget ?? 0), spend: Number(p.spend ?? 0),
       leads: Number(p.leads ?? 0), costPerLead: p.cost_per_lead == null ? null : Number(p.cost_per_lead),
@@ -211,7 +228,7 @@ export async function proposeAdOptimizations(
     })
     if (!error) proposed++
   }
-  return { scanned: perfs.length, proposed }
+  return { scanned: perfs.length, proposed, staleSkipped }
 }
 
 // ── Launch proposer — approved-but-unlaunched campaigns get a launch proposal ─

@@ -383,9 +383,17 @@ const TRANSACTION_CATEGORIES: ReadonlySet<string> = new Set(VENDOR_CATEGORY_GROU
 const PRE_MARKET_STATUSES: ReadonlySet<string> = new Set(["pre_listing", "draft", "coming_soon", "preparing", "prep"])
 
 /**
+ * The stages with an accepted offer: the listing status the lifecycle writes at UNDER_CONTRACT — "pending", "accepted offer, off
+ * the active market" (lib/listings/listing-status-sync.ts STATUS_FOR_STAGE) — and the seller portal's own stage for a deal of
+ * the seller's in escrow, "under_contract" (lib/portal/seller-context-presentation.ts sellerListingStage).
+ */
+export const SELLER_ACCEPTED_OFFER_STAGES: ReadonlySet<string> = new Set(["pending", "under_contract"])
+
+/**
  * PURE. The seller vendor card's title, description and vendors for the listing's stage. Before the home is on the market
  * it is the PREP team and transaction-side pros (lender, title…) are left out of it; once it is listed it is the team for the
- * sale, and every recommended pro stays.
+ * sale, and every recommended pro stays. With an accepted offer the home is off the active market, so the card no longer says
+ * "while your home is on the market" (wave 159 round QZ, lane YA): it is the team through inspections, appraisal and closing.
  */
 export function sellerVendorTeam<V extends { category?: string | null }>(listingStatus: string | null | undefined, vendors: V[]): { title: string; description: string; stage: "prep" | "sale"; vendors: V[] } {
   const s = (listingStatus ?? "").trim().toLowerCase()
@@ -400,9 +408,37 @@ export function sellerVendorTeam<V extends { category?: string | null }>(listing
   }
   return {
     title: "Your Listing Team",
-    description: "Pros your agent recommends while your home is on the market and through closing.",
+    description: SELLER_ACCEPTED_OFFER_STAGES.has(s)
+      ? "Pros your agent recommends now that you have an accepted offer — through inspections, the appraisal and closing."
+      : "Pros your agent recommends while your home is on the market and through closing.",
     stage: "sale",
     vendors,
+  }
+}
+
+// ─── the seller's title items ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * PURE. The seller home's ONE title line (owner ruling 2026-12-26 on OI-P10-2, "Title issues and the seller should see" — wave
+ * 159 round QZ, lane YA). It takes getSellerDashboardData's `titleItems`, whose labels lib/title-portal/constants.ts
+ * sellerTitleIssueLabels already chose: open items about the property or the seller only.
+ *   items    → "Title: 1 item needs attention — the survey." and who will say what is needed. Plain labels only: no amount,
+ *              note, code or alarm.
+ *   none     → null. The card is not drawn: the seller home omits a section with nothing in it (the owner's ruling there).
+ *   refused  → "unread". The page names it in its "couldn't load" sentence, never as "no open items".
+ *   not read → null (no titleItems at all: nothing was asked, so nothing is said).
+ */
+export function sellerTitleLine(t: { labels: readonly string[]; unavailable: boolean } | null | undefined):
+  | { kind: "items"; text: string; next: string }
+  | { kind: "unread" }
+  | null {
+  if (!t) return null
+  if (t.unavailable) return { kind: "unread" }
+  if (!t.labels.length) return null
+  return {
+    kind: "items",
+    text: `Title: ${plural(t.labels.length, "item needs", "items need")} attention — ${andList([...new Set(t.labels)])}.`,
+    next: "Your agent and the title company will tell you what is needed from you.",
   }
 }
 
