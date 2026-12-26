@@ -243,8 +243,12 @@ export function buildFixtures(): Db {
 
   // ── leads (brokerage-owned; the Lead Desk) ─────────────────────────────────────────────────────────────────────
   // Wave 159 round QZ (lane FR-C): a lead's email matches its name ("lucia.haddad@…", not "lead24@…"), at its own example
-  // domain so no lead collides with a contact's address; and the four newest leads came in this week, so the Readiness column
-  // varies (three "Ready to assign", one "AI qualifying" with enrichment still pending) instead of one state on every row.
+  // domain so no lead collides with a contact's address; and the four newest leads came in this week.
+  // Wave 159 round QZ pass 11 (lane YC, OI-P10-3): every lead here is unassigned, so its Readiness is what a desk seat can do
+  // with it now (lib/lead-readiness/readiness-labels.ts unassignedReadinessState) — a consented lead reads "Ready to assign"
+  // and is on the Assign button's count, an isa_qualifying one "AI qualifying", the rest "Not qualified yet"; age and the
+  // last lead's pending enrichment are warnings, not states. (This comment used to promise three "Ready to assign" and one
+  // "AI qualifying" among the newest four, which this data does not hold.) test:wave159-yc derives the counts from this data.
   for (let i = 0; i < 24; i++) {
     const [city, zip] = pick(CITIES)
     const first = FIRST[(i * 3 + 5) % FIRST.length], last = LAST[(i * 5 + 3) % LAST.length]

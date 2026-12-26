@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import {
   Table,
@@ -58,7 +59,7 @@ import {
 } from "lucide-react"
 import { AdminAssignmentPanel } from "@/app/components/leads/AdminAssignmentPanel"
 import { LeadStatusBadge } from "@/app/components/leads/LeadStatusBadge"
-import { readinessLabel } from "@/lib/lead-readiness/readiness-labels"
+import { readinessLabel, readinessPhrase } from "@/lib/lead-readiness/readiness-labels"
 import {
   getLeadsAdmin,
   enrichLead,
@@ -102,7 +103,9 @@ import { aiBatchReengagement } from "@/app/actions/ai-lead-nurturing"
 import { HotLeadCard } from "@/app/components/shared/HotLeadCard"
 import { StaleLeadQueue } from "@/app/leads/components/StaleLeadQueue"
 import { GhostRecoveryQueue } from "@/app/leads/components/GhostRecoveryQueue"
-import type { Lead, LeadScore, LeadIntent, LeadStatus, LeadSource } from "@/app/types/lead-management"
+import type { Lead, LeadScore, LeadIntent, LeadStatus, LeadSource, LeadRejectionReasonCode } from "@/app/types/lead-management"
+// The ONE rejection-reason list and its rule — the same ones rejectLead refuses on (owner ruling 2026-12-26, OI-P10-4).
+import { LEAD_REJECTION_REASONS, LEAD_REJECTION_NOTE_MAX, decideLeadRejectionReason } from "@/app/types/lead-management"
 import { cn } from "@/lib/utils"
 import { createClient } from "@/lib/supabase/client"
 import { toast } from "sonner"
@@ -272,9 +275,10 @@ export default function LeadsPage() {
   // brokerage until the tier's policy assigns it (automatically on positive
   // feedback) or a tenant admin assigns it by hand in AdminAssignmentPanel below.
 
-  // Admin pipeline stats bar — and THE ONE unassigned number. The Assign button's count, the scope strip's "awaiting
-  // assignment" line and the Unassigned card all read `pipelineStats.unassigned` (tenant-wide, from the session's
-  // brokerage); none of them counts the rows on this page. Null = not read or refused: no number is shown.
+  // Admin pipeline stats bar — and THE ONE unassigned number. The scope strip's line and the Unassigned card read
+  // `pipelineStats.unassigned` (tenant-wide, from the session's brokerage); none of them counts the rows on this page. The
+  // Assign button counts `pipelineStats.ready_to_assign` — the unassigned leads the assignment gate takes now, the rows that
+  // read "Ready to assign" (OI-P10-3, wave 159 round QZ pass 11, lane YC). Null = not read or refused: no number is shown.
   const [pipelineStats, setPipelineStats] = useState<LeadDeskStats | null>(null)
 
   // Admin assignment panel
@@ -331,6 +335,13 @@ export default function LeadsPage() {
   const [deliveringId, setDeliveringId] = useState<string | null>(null)
   const [brokerageId, setBrokerageId] = useState('')
   const [callingId, setCallingId] = useState<string | null>(null)
+
+  // Reject confirmation — asks WHY before anything is written (owner ruling 2026-12-26, OI-P10-4). Cancel writes nothing.
+  const [rejectLeadTarget, setRejectLeadTarget] = useState<Lead | null>(null)
+  const [rejectReason, setRejectReason] = useState<LeadRejectionReasonCode | "">("")
+  const [rejectNote, setRejectNote] = useState("")
+  const [rejectError, setRejectError] = useState<string | null>(null)
+  const [rejecting, setRejecting] = useState(false)
 
   // Lead-to-contact conversion confirmation
   const [convertConfirmLead, setConvertConfirmLead] = useState<Lead | null>(null)
@@ -798,13 +809,49 @@ export default function LeadsPage() {
     setConvertConfirmLead(null)
   }
 
-  const handleReject = async (leadId: string) => {
-    setActionLoading(leadId)
-    const result = await rejectLead(leadId)
-    if (result.success) {
-      fetchLeads()
+  /** Opens the reject dialog for one lead. Nothing is written until a reason is chosen and confirmed. */
+  const openRejectDialog = (lead: Lead) => {
+    setRejectLeadTarget(lead)
+    setRejectReason("")
+    setRejectNote("")
+    setRejectError(null)
+  }
+
+  const closeRejectDialog = () => {
+    if (rejecting) return
+    setRejectLeadTarget(null)
+    setRejectError(null)
+  }
+
+  const handleReject = async () => {
+    const lead = rejectLeadTarget
+    if (!lead) return
+    // The dialog checks with the server action's own rule first, so a missing reason is said here without a round trip —
+    // and the action refuses it again whatever this screen sends.
+    const decided = decideLeadRejectionReason({ code: rejectReason, note: rejectNote })
+    if (!decided.ok) {
+      setRejectError(decided.error)
+      return
     }
-    setActionLoading(null)
+    setRejecting(true)
+    setRejectError(null)
+    setActionLoading(lead.id)
+    try {
+      const result = await rejectLead(lead.id, { code: decided.code, note: decided.note })
+      if (result.success) {
+        toast.success(`Lead rejected: ${decided.label}`)
+        setRejectLeadTarget(null)
+        fetchLeads()
+        if (brokerageId) void refreshPipelineStats(brokerageId, leadRowScope)
+      } else {
+        setRejectError(result.error ?? "The lead was not rejected. Nothing was changed.")
+      }
+    } catch (err) {
+      setRejectError(err instanceof Error ? err.message : "The lead was not rejected. Nothing was changed.")
+    } finally {
+      setRejecting(false)
+      setActionLoading(null)
+    }
   }
 
   const handleWhisperBridge = async (contactId: string, context: string) => {
@@ -941,9 +988,10 @@ export default function LeadsPage() {
       <Button
         variant="ghost"
         size="sm"
-        onClick={() => handleReject(lead.id)}
+        onClick={() => openRejectDialog(lead)}
         disabled={actionLoading === lead.id || lead.status === "rejected"}
         aria-label="Reject this lead"
+        aria-haspopup="dialog"
         title="Reject this lead"
       >
         <X className="h-4 w-4" />
@@ -1073,6 +1121,7 @@ export default function LeadsPage() {
             page={page}
             totalPages={totalPages}
             unassigned={pipelineStats ? pipelineStats.unassigned : null}
+            assignable={pipelineStats ? pipelineStats.ready_to_assign : null}
             onAssign={() => setAdminPanelOpen(true)}
             renderImport={renderImportDialog}
           />
@@ -1091,11 +1140,11 @@ export default function LeadsPage() {
                 <Badge className="bg-blue-100 text-blue-800 border-blue-200 hover:bg-blue-100">
                   Brokerage View — All Leads
                 </Badge>
-                {/* The tenant-wide stat — the same number as the Assign button and the Unassigned card, never this
-                    page's ten rows. */}
-                {awaitingAssignmentLine(pipelineStats ? pipelineStats.unassigned : null) && (
+                {/* The tenant-wide stat — the same number as the Unassigned card, split in the row badges' own words
+                    (its "ready to assign" part is the Assign button's count), never this page's ten rows. */}
+                {awaitingAssignmentLine(pipelineStats) && (
                   <span className="text-sm text-muted-foreground" data-awaiting-assignment>
-                    {awaitingAssignmentLine(pipelineStats ? pipelineStats.unassigned : null)}
+                    {awaitingAssignmentLine(pipelineStats)}
                   </span>
                 )}
               </>
@@ -2021,7 +2070,13 @@ export default function LeadsPage() {
             >
               <span className="text-xs text-amber-700 font-medium">Unassigned</span>
               <span className="text-2xl font-bold text-amber-900">{pipelineStats.unassigned}</span>
-              <span className="text-xs text-amber-700">{pipelineStats.unassigned > 0 ? "Assign now" : "Nothing waiting"}</span>
+              <span className="text-xs text-amber-700">
+                {pipelineStats.unassigned === 0
+                  ? "Nothing waiting"
+                  : pipelineStats.ready_to_assign > 0
+                    ? `${pipelineStats.ready_to_assign} ${readinessPhrase("ready_for_assignment")}`
+                    : "None ready yet"}
+              </span>
             </button>
             {/* Assigned */}
             <div className="flex flex-col items-start gap-1 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
@@ -2399,6 +2454,88 @@ export default function LeadsPage() {
                 "Confirm Conversion"
               )}
             </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* REJECT — ASK WHY FIRST (owner ruling 2026-12-26, OI-P10-4: "Rejecting a lead should prompt a reason"). Nothing is
+          written until a reason is chosen and "Reject lead" is pressed; Cancel, Escape or the overlay close it and write
+          nothing. The reasons are THE list (app/types/lead-management.ts LEAD_REJECTION_REASONS), and the server action
+          refuses the same things this dialog does. Named by its title; focus lands on the first reason; every target is
+          at least 44px tall. */}
+      <AlertDialog open={!!rejectLeadTarget} onOpenChange={(open) => { if (!open) closeRejectDialog() }}>
+        <AlertDialogContent
+          className="max-h-[90vh] overflow-y-auto"
+          data-reject-lead-dialog
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            document.getElementById(`reject-reason-${LEAD_REJECTION_REASONS[0].code}`)?.focus()
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reject this lead?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {rejectLeadTarget
+                ? `${[rejectLeadTarget.first_name, rejectLeadTarget.last_name].filter(Boolean).join(" ") || rejectLeadTarget.email || "This lead"} will be marked rejected. Choose why. The lead's notes are kept, and the reason is added to them.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <fieldset className="space-y-1" disabled={rejecting}>
+            <legend className="mb-1 text-sm font-medium text-foreground">Reason (required)</legend>
+            {LEAD_REJECTION_REASONS.map((r) => (
+              <label
+                key={r.code}
+                htmlFor={`reject-reason-${r.code}`}
+                className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-transparent px-2 text-sm hover:bg-muted has-[:checked]:border-border has-[:checked]:bg-muted"
+              >
+                <input
+                  type="radio"
+                  id={`reject-reason-${r.code}`}
+                  name="reject-reason"
+                  value={r.code}
+                  checked={rejectReason === r.code}
+                  onChange={() => { setRejectReason(r.code); setRejectError(null) }}
+                  className="h-4 w-4 shrink-0 accent-foreground"
+                />
+                <span>{r.label}{r.noteRequired ? " (add a note)" : ""}</span>
+              </label>
+            ))}
+          </fieldset>
+          <div className="space-y-1">
+            <label htmlFor="reject-note" className="text-sm font-medium text-foreground">
+              {LEAD_REJECTION_REASONS.find((r) => r.code === rejectReason)?.noteRequired ? "Note (required for Other)" : "Note (optional)"}
+            </label>
+            <Textarea
+              id="reject-note"
+              value={rejectNote}
+              maxLength={LEAD_REJECTION_NOTE_MAX}
+              onChange={(e) => { setRejectNote(e.target.value); setRejectError(null) }}
+              disabled={rejecting}
+              rows={2}
+              className="min-h-11"
+            />
+          </div>
+          {rejectError && (
+            <p role="alert" className="text-sm text-destructive" data-reject-error>
+              {rejectError}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={rejecting} className="min-h-11">Cancel</AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              className="min-h-11"
+              disabled={rejecting}
+              onClick={handleReject}
+              data-reject-confirm
+            >
+              {rejecting ? (
+                <><Loader2 className="h-4 w-4 animate-spin mr-2" />Rejecting…</>
+              ) : (
+                "Reject lead"
+              )}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

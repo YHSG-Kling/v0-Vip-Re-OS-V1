@@ -13,7 +13,8 @@ import {
   serviceRejectLead,
   serviceImportLeads,
 } from "@/lib/application/lead-application-service"
-import type { LeadScore, LeadIntent, LeadStatus, LeadSource, Lead } from "@/app/types/lead-management"
+import type { LeadScore, LeadIntent, LeadStatus, LeadSource, Lead, LeadRejectionInput } from "@/app/types/lead-management"
+import { decideLeadRejectionReason } from "@/app/types/lead-management"
 
 // Types are now exported from @/app/types/lead-management
 
@@ -208,9 +209,18 @@ export async function enrichLead(leadId: string) {
   }
 }
 
-export async function rejectLead(leadId: string, reason?: string) {
+/**
+ * Reject one lead FOR A REASON — owner ruling 2026-12-26 (OI-P10-4): "Rejecting a lead should prompt a reason". The Lead
+ * Desk's dialog asks for one, and THIS door refuses without one: an empty reason, a code not on the one list, or "other" with
+ * no note is refused in words before anything is read or written (app/types/lead-management.ts decideLeadRejectionReason).
+ * The ledger row records the reason CODE (and whether a note was given — never the note's text: the ledger is readable
+ * tenant-wide and a note can name a person). Scope: requireLeadDesk + leadIsInScope decide; the service pins id + brokerage.
+ */
+export async function rejectLead(leadId: string, reason: LeadRejectionInput) {
   try {
     if (!leadId) return { success: false, error: "Lead ID is required" }
+    const decided = decideLeadRejectionReason(reason)
+    if (!decided.ok) return { success: false, error: decided.error }
     const gate = await requireLeadDesk()
     if (!gate.ok) return { success: false, error: gate.error }
     const inScope = await leadIsInScope(gate.scope, leadId)
@@ -218,9 +228,10 @@ export async function rejectLead(leadId: string, reason?: string) {
     const { agentId, brokerageId, userId } = await getAgentContext()
     if (!brokerageId) return { success: false, error: "Missing brokerage context" }
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-    return await ledgerSessionAction({ brokerageId, action: "lead.lifecycle.reject", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { reason_given: !!reason } }, async () => {
-    const lead = await serviceRejectLead((agentId ?? null) as any, brokerageId, leadId, reason)
-    return { success: true, lead }
+    return await ledgerSessionAction({ brokerageId, action: "lead.lifecycle.reject", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { reason_code: decided.code, note_given: decided.note !== null } }, async (): Promise<{ success: boolean; lead?: { id: string; status: string }; error?: string }> => {
+    const outcome = await serviceRejectLead(agentId ?? null, brokerageId, leadId, { code: decided.code, note: decided.note })
+    if (!outcome.ok) return { success: false, error: outcome.error }
+    return { success: true, lead: outcome.lead }
     })
   } catch (error) {
     return { success: false, error: String(error) }

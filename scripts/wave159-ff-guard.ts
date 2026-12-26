@@ -144,6 +144,27 @@ function fakeLeadsClient(rows: LeadRow[], opts: { refuseColumn?: string } = {}) 
         is(c: string, v: unknown) { columns.push(c); filters.push((r) => (r[c] ?? null) === v); return q },
         not(c: string, op: string, v: unknown) { columns.push(c); filters.push((r) => (op === "is" ? (r[c] ?? null) !== v : r[c] !== v)); return q },
         in(c: string, vs: unknown[]) { columns.push(c); filters.push((r) => vs.includes(r[c])); return q },
+        // PIN MOVED (wave 159 round QZ pass 11, lane YC): readLeadDeskStats splits the unassigned count with PostgREST `or`
+        // filters (READY_TO_ASSIGN_FILTER, NOT_QUALIFIED_STAGE_FILTER), so the fake answers `or` too — SQL's NULL rules:
+        // eq / neq / in never match a NULL, `is.null` does.
+        or(expr: string) {
+          const terms: string[] = []
+          let depth = 0, cur = ""
+          for (const ch of expr) { if (ch === "(") depth++; if (ch === ")") depth--; if (ch === "," && depth === 0) { terms.push(cur); cur = "" } else cur += ch }
+          if (cur) terms.push(cur)
+          const leaf = (r: any, t: string) => {
+            const [c, op, ...rest] = t.split("."); const v = rest.join("."); const x = r[c] ?? null
+            if (op === "is") return v === "null" ? x === null : String(x) === v
+            if (x === null) return false
+            if (op === "eq") return String(x) === v
+            if (op === "neq") return String(x) !== v
+            if (op === "in") return v.replace(/^\(|\)$/g, "").split(",").includes(String(x))
+            throw new Error(`fake or(): operator ${op} not modelled`)
+          }
+          for (const t of terms) columns.push(t.split(".")[0])
+          filters.push((r) => terms.some((t) => leaf(r, t)))
+          return q
+        },
         then(res: (v: any) => any, rej?: (e: any) => any) {
           asked.push({ table, head, count, columns: [...columns] })
           const refused = opts.refuseColumn && columns.includes(opts.refuseColumn)
@@ -183,7 +204,9 @@ async function main() {
   check("L1 the tenant-wide stat counts EVERY unassigned active lead of the session's tenant (24 — not the 10 rows a page shows, not the other tenant's 7, not the 2 retired)",
     got?.ok === true && got.stats.unassigned === 24 && got.stats.assigned === 6 && got.stats.isa_working === 3 && got.stats.stale === 2 && got.stats.ghost_recovery === 1, got ?? absent("readLeadDeskStats"))
   check("L1 …as exact HEAD counts, every one pinned to the tenant and to active leads (no row download capped at 1000)",
-    db.asked.length === 5 && db.asked.every((a) => a.table === "leads" && a.head && a.count === "exact" && a.columns.includes("brokerage_id") && a.columns.includes("is_active")), db.asked)
+    // PIN MOVED (wave 159 round QZ pass 11, lane YC): the number of reads is not the rule (lane YC added the ready / AI-qualifying
+    // split); that EVERY read is an exact head count pinned to the tenant and to active leads is.
+    db.asked.length > 0 && db.asked.every((a) => a.table === "leads" && a.head && a.count === "exact" && a.columns.includes("brokerage_id") && a.columns.includes("is_active")), db.asked)
   const team = readStats ? await readStats(fakeLeadsClient(rows), { brokerageId: T1, scope: { kind: "team", agentIds: [AG1] } }) : null
   check("L1 a TEAM scope counts only its agents' rows (the unassigned pool is the brokerage's, so a team sees 0 of it — the rule the page always had)",
     team?.ok === true && team.stats.assigned === 6 && team.stats.unassigned === 0, team ?? absent("readLeadDeskStats"))
@@ -205,8 +228,11 @@ async function main() {
   check("CONTROL — the finders still find the defect: the limit:1 badge probe and the page-row awaiting count (the base page's own shape)", PROBE.test(BASE_SHAPE) && PAGE_ROW_AWAITING.test(BASE_SHAPE))
   check("L1 the Lead Desk page has NO limit:1 badge probe and NO awaiting count computed from the current page's rows (stripped, strings blanked)",
     !!leadsPage && !PROBE.test(leadsPage) && !PAGE_ROW_AWAITING.test(leadsPage), leadsPage ? "a page-scoped count is still there" : absent("app/leads/page.tsx"))
-  check("L1 …the badge, the awaiting line and the queues all read the one stat (readLeadDeskStats → LeadDeskHeader unassigned= · awaitingAssignmentLine)",
-    /readLeadDeskStats\(/.test(leadsPage) && /<LeadDeskHeader\b[\s\S]{0,400}?unassigned=\{pipelineStats\s*\?\s*pipelineStats\.unassigned\s*:\s*null\}/.test(leadsPageCode) && /awaitingAssignmentLine\(pipelineStats\s*\?\s*pipelineStats\.unassigned\s*:\s*null\)/.test(leadsPageCode))
+  // PIN MOVED (wave 159 round QZ pass 11, lane YC — OI-P10-3): the header also takes the stat's ready-to-assign split
+  // (assignable=), and the awaiting line takes the whole stat to print its split. Still the one stat, never the page's rows.
+  check("L1 …the badge, the awaiting line and the queues all read the one stat (readLeadDeskStats → LeadDeskHeader unassigned= / assignable= · awaitingAssignmentLine)",
+    /readLeadDeskStats\(/.test(leadsPage) && /<LeadDeskHeader\b[\s\S]{0,400}?unassigned=\{pipelineStats\s*\?\s*pipelineStats\.unassigned\s*:\s*null\}/.test(leadsPageCode) &&
+    /<LeadDeskHeader\b[\s\S]{0,500}?assignable=\{pipelineStats\s*\?\s*pipelineStats\.ready_to_assign\s*:\s*null\}/.test(leadsPageCode) && /awaitingAssignmentLine\(pipelineStats\)/.test(leadsPageCode))
 
   section("L2–L4 · the score, the empty tenant, the one action, the one name")
   const fmt = fn(LD, "formatAiScore")
@@ -227,11 +253,14 @@ async function main() {
   check("CONTROL — with leads the clause still reads \"Page 2 of 3\"", !clause || clause({ total: 25, page: 2, totalPages: 3 }) === "Page 2 of 3")
 
   const Header = LD.LeadDeskHeader
-  const hdr = (unassigned: number | null, total = 24) => Header ? render(h(Header, { total, page: 1, totalPages: Math.ceil(total / 10), unassigned, onAssign: () => {}, renderImport: (p: boolean) => h("button", { "data-import": p ? "primary" : "secondary" }, "Import CSV") })) : ""
-  const waiting = hdr(24), none = hdr(0), empty = hdr(0, 0)
+  // PIN MOVED (wave 159 round QZ pass 11, lane YC — OI-P10-3, "the Lead Desk counts what a desk seat can act on now"): the
+  // Assign button counts the unassigned leads the assignment gate takes now (`assignable`), not every unassigned lead. Still
+  // the tenant-wide stat; test:wave159-yc holds the count rule against the row labels.
+  const hdr = (unassigned: number | null, total = 24, assignable: number | null = unassigned) => Header ? render(h(Header, { total, page: 1, totalPages: Math.ceil(total / 10), unassigned, assignable, onAssign: () => {}, renderImport: (p: boolean) => h("button", { "data-import": p ? "primary" : "secondary" }, "Import CSV") })) : ""
+  const waiting = hdr(24, 24, 6), none = hdr(0), empty = hdr(0, 0)
   const assignBtn = (html: string) => /<button[^>]*data-assign-leads[^>]*>[\s\S]*?<\/button>/.exec(html)?.[0] ?? ""
-  check("L4 ONE primary action while leads wait: \"Assign leads (24)\" (the tenant-wide number), Import secondary",
-    /Assign leads \(24\)/.test(visible(assignBtn(waiting))) && /data-import="secondary"/.test(waiting), visible(waiting).slice(0, 200) || absent("LeadDeskHeader"))
+  check("L4 ONE primary action while leads are ready: \"Assign leads (6)\" (the tenant-wide ready count), Import secondary",
+    /Assign leads \(6\)/.test(visible(assignBtn(waiting))) && /data-import="secondary"/.test(waiting), visible(waiting).slice(0, 200) || absent("LeadDeskHeader"))
   check("L4 with nothing to assign, Assign is DISABLED (no count) and Import is the primary",
     /\bdisabled\b/.test(assignBtn(none)) && !/\(\d+\)/.test(visible(assignBtn(none))) && /data-import="primary"/.test(none), assignBtn(none) || absent("LeadDeskHeader"))
   check("L4 the H1 is \"Lead Desk\"; at total 0 the header reads \"0 total leads\" with no page clause", /<h1[^>]*>Lead Desk<\/h1>/.test(waiting) && /0 total leads/.test(visible(empty)) && !/Page \d/.test(visible(empty)), visible(empty).slice(0, 160) || absent("LeadDeskHeader"))
@@ -244,7 +273,13 @@ async function main() {
   check("L4 \"Total Profiles\" is on its own (Intelligence) tab only — the Leads tab does not repeat it (stripped: the tombstone naming the survivor is not UI)",
     !!leadsTab && !/Total Profiles/.test(leadsTab) && /Total Profiles/.test(leadsPageCode.slice(nextTabAt)), leadsTab ? "the Leads tab still renders Total Profiles" : "the Leads tab was not found")
   const awaitLine = fn(LD, "awaitingAssignmentLine")
-  check("L1 the awaiting line is the stat's number (24 → \"24 awaiting assignment\"), and nothing at 0 or unread", awaitLine?.(24) === "24 awaiting assignment" && awaitLine?.(0) === null && awaitLine?.(null) === null, absent("awaitingAssignmentLine"))
+  // PIN MOVED (wave 159 round QZ pass 11, lane YC — OI-P10-3): the line takes the stat and splits it; the rule held here is
+  // still "the stat's own number, and nothing at 0 or unread". test:wave159-yc holds the split's words against the row labels.
+  const split = { unassigned: 24, ready_to_assign: 6, ai_qualifying: 13, not_qualified: 5 }
+  const awaited = String(awaitLine?.(split) ?? "")
+  check("L1 the awaiting line is the stat's number (24 unassigned, split 6 / 13 / 5), and nothing at 0 or unread",
+    /^24 unassigned\b/.test(awaited) && /\b6 ready to assign\b/.test(awaited) && /\b13 AI qualifying\b/.test(awaited) && /\b5 not qualified yet\b/.test(awaited) &&
+    awaitLine?.({ unassigned: 0, ready_to_assign: 0, ai_qualifying: 0, not_qualified: 0 }) === null && awaitLine?.(null) === null, awaited || absent("awaitingAssignmentLine"))
 
   // nav: one name per screen
   const NAV = await load("app/config/navigation-config.ts")
