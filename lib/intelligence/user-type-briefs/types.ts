@@ -35,6 +35,10 @@ export interface BriefPriority {
   /** Claude manager (manager-registry ManagerKey) that produced/owns this item —
    *  every egress activity is owned by a named manager (zero orphans). */
   manager?: string
+  /** The deal this item is about, when it is about one (wave 159 round QZ pass 9, lane XA): a deal item's own id, or a task's
+   *  `transaction_id`. Agent home folds the Action Queue's items on the SAME deal as the next best action under it, so one finding
+   *  is not asked for twice (app/dashboard/agent/components/agent-action-queue-card.tsx). Absent = not about a deal, or not read. */
+  transactionId?: string | null
   /** Optional CTAs surfaced inline on the priority card */
   ctas?: Array<{
     label: string

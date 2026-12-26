@@ -307,7 +307,9 @@ export function AgentSuperpowersPanel({ agentId, brokerageId, hotLeadName }: Age
       icon: Radio,
       iconColor: "text-teal-700",
       title: "Podcast Engine",
-      description: "Turn this market insight into content your sphere will share",
+      // Says what the dialog does (wave 159 round QZ pass 9, lane XA — the review: "this market insight" pointed at no insight on the
+      // card): the agent writes the topic or script and createPodcastEpisode files it as a market_update episode.
+      description: "Turn a market update you write into a podcast episode for your sphere",
       href: "/dashboard/marketing/podcast",
       linkText: "Open Podcast Studio →",
       onGenerate: handlePodcastGenerate,
@@ -336,7 +338,8 @@ export function AgentSuperpowersPanel({ agentId, brokerageId, hotLeadName }: Age
         <CardDescription>One action. Maximum impact.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
+        {/* An odd last tile takes the whole row (lane XA — the review: an empty cell beside "Podcast Engine"). */}
+        <div className="grid grid-cols-2 gap-3 [&>*:last-child:nth-child(odd)]:col-span-2">
           {superpowers.map((power, idx) => (
             <Dialog key={idx} onOpenChange={() => { setOutput(""); setGenerating(false) }}>
               <DialogTrigger asChild>

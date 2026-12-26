@@ -59,6 +59,7 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
       // focus card said 0 above a deal the ring labelled "At Risk (67)". A read that fails says "Not checked", never 0.
       const atRisk = brokerageId ? await agentDealsAtRisk({ userId, brokerageId }) : null
       const hotContacts = agent.hot_leads?.length ?? 0
+      const dealOf = brokerageId ? await agentPriorityDeals(brokerageId, agent.top_priority_actions ?? []) : []
       return {
         userId: agent.user_id ?? agent.agent_id ?? userId,
         userType: "agent",
@@ -73,6 +74,7 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
             severity:
               p.priority === "high" ? "high" : p.priority === "medium" ? "medium" : "low",
             manager: p.manager,
+            transactionId: dealOf[i] ?? null,
             ctas: buildAgentPriorityCtas(p),
           })),
           ...(approvals ? [approvals] : []),
@@ -167,6 +169,25 @@ async function agentDealsAtRisk(seat: { userId: string; brokerageId: string }): 
   } catch {
     return null // the brief still renders; the count reads "Not checked"
   }
+}
+
+/** The deal behind each of the agent's brief priorities, in order (wave 159 round QZ pass 9, lane XA): a deal item names its own
+ *  id; a task item's deal is the task's `transaction_id`, read for the caller's session tenant. A task read that is refused or
+ *  throws leaves those items with no deal (null) — agent home then folds nothing, and every queue item stays in view. */
+async function agentPriorityDeals(brokerageId: string, actions: ReadonlyArray<{ entity_type?: string | null; entity_id?: string | null }>): Promise<Array<string | null>> {
+  const taskIds = actions.filter((a) => a.entity_type === "task" && a.entity_id).map((a) => a.entity_id as string)
+  const dealOfTask = new Map<string, string | null>()
+  if (taskIds.length > 0) {
+    try {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { data, error } = await createServiceClient().from("tasks").select("id, transaction_id").eq("brokerage_id", brokerageId).in("id", taskIds)
+      if (error) console.warn("[user-type-brief] the priorities' task deals were not read:", error.message)
+      else for (const t of (data ?? []) as Array<{ id: string; transaction_id: string | null }>) dealOfTask.set(t.id, t.transaction_id ?? null)
+    } catch (e) {
+      console.warn("[user-type-brief] the priorities' task deals were not read:", (e as Error)?.message ?? e)
+    }
+  }
+  return actions.map((a) => (!a.entity_id ? null : a.entity_type === "transaction" ? a.entity_id : a.entity_type === "task" ? dealOfTask.get(a.entity_id) ?? null : null))
 }
 
 /**

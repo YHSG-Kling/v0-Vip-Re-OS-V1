@@ -82,6 +82,7 @@ export function AgentFinancialIntelligence({
   // A close date is a CALENDAR date (transactions.estimated_close_date): it is printed and counted as the date it is, never as
   // UTC midnight in the browser's zone ("Jan 6" here beside the brief's "set to close Jan 7" — wave 159 round QZ pass 6, lane TA).
   const soonestDays = soonestClose?.closeDate ? calendarDaysUntil(soonestClose.closeDate) : null
+  const closingIn = (d: number) => (d === 0 ? "closes today" : d < 0 ? `${-d} ${d === -1 ? "day" : "days"} past that date` : `in ${d} ${d === 1 ? "day" : "days"}`)
 
   if (loading) {
     return (
@@ -110,40 +111,30 @@ export function AgentFinancialIntelligence({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <div className="p-3 bg-muted/50 rounded-lg min-w-0">
-            <p className="text-xs text-muted-foreground">Pending Commission</p>
-            <p className={`text-lg font-bold ${pendingGCI != null && pendingGCI > 0 ? "text-green-700" : ""}`}>
-              {pendingGCI == null ? "—" : usd(pendingGCI)}
-            </p>
-            {pendingGCI == null && pendingNote && <p className="text-[11px] text-muted-foreground">{pendingNote}</p>}
-          </div>
-          <div className="p-3 bg-muted/50 rounded-lg min-w-0">
-            <p className="text-xs text-muted-foreground">YTD Gross Income</p>
-            <p className="text-lg font-bold">{ytdGCI == null ? "—" : usd(ytdGCI)}</p>
-            {ytdGCI == null && ytdNote && <p className="text-[11px] text-muted-foreground">{ytdNote}</p>}
-          </div>
+        {/* ONE place for each figure (wave 159 round QZ pass 9, lane XA — the review, agent home: $13,380 was printed six times).
+            TOMBSTONE: the "Pending Commission" and "YTD Gross Income" tiles that opened this card are gone — the operating radar
+            above prints the same two figures from the same fold, with the same "—" and reason when nothing is recorded
+            (app/dashboard/agent/components/agent-operating-radar.tsx, "Pending Commission" and "YTD Gross"). "Net Pipeline Value"
+            is pending commission less this month's expenses, so with no expense it was the pending figure a third time; it is drawn
+            only when an expense makes it a different number. The partial-count caveats stay here, on the line below. */}
+        <div className={`grid gap-3 ${monthExpenseTotal > 0 && netPipelineValue != null ? "grid-cols-2" : "grid-cols-1"}`} data-bi-tiles="">
           <div className="p-3 bg-muted/50 rounded-lg min-w-0">
             <p className="text-xs text-muted-foreground">Month Expenses</p>
             <p className={`text-lg font-bold ${monthExpenseTotal > 500 ? "text-amber-700" : ""}`}>{usd(monthExpenseTotal)}</p>
           </div>
-          <div className="p-3 bg-muted/50 rounded-lg min-w-0">
-            <p className="text-xs text-muted-foreground">Net Pipeline Value</p>
-            {netPipelineValue == null ? (
-              <>
-                <p className="text-lg font-bold">—</p>
-                <p className="text-[11px] text-muted-foreground">No commission is estimated on a deal in escrow yet.</p>
-              </>
-            ) : (
+          {monthExpenseTotal > 0 && netPipelineValue != null && (
+            <div className="p-3 bg-muted/50 rounded-lg min-w-0">
+              <p className="text-xs text-muted-foreground">Net Pipeline Value</p>
               <p className={`text-lg font-bold flex items-center gap-1 ${netPipelineValue >= 0 ? "text-green-700" : "text-red-600"}`}>
                 {netPipelineValue >= 0 ? <TrendingUp className="h-4 w-4" /> : <TrendingDown className="h-4 w-4" />}
                 {usd(netPipelineValue)}
               </p>
-            )}
-          </div>
+              <p className="text-xs text-muted-foreground">Pending commission less this month&apos;s expenses</p>
+            </div>
+          )}
         </div>
         {(ytdGCI != null && ytdNote && ytdGCI > 0) || (pendingGCI != null && pendingNote && pendingGCI > 0) ? (
-          <p className="text-[11px] text-muted-foreground">{[ytdGCI != null && ytdGCI > 0 ? ytdNote : null, pendingGCI != null && pendingGCI > 0 ? pendingNote : null].filter(Boolean).join(" ")}</p>
+          <p className="text-xs text-muted-foreground">{[ytdGCI != null && ytdGCI > 0 ? ytdNote : null, pendingGCI != null && pendingGCI > 0 ? pendingNote : null].filter(Boolean).join(" ")}</p>
         ) : null}
 
         {pipelineHealth != null && (
@@ -165,6 +156,7 @@ export function AgentFinancialIntelligence({
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="text-xs text-muted-foreground">
                     {formatCalendarMonthDay(deal.closeDate) ?? "—"}
+                    {deal === soonestClose && soonestDays !== null ? ` · ${closingIn(soonestDays)}` : ""}
                   </span>
                   <span className="font-medium">{deal.figure ? usd(deal.figure.amount) : "—"}</span>
                   {deal.id && (
@@ -198,15 +190,8 @@ export function AgentFinancialIntelligence({
           </div>
         )}
 
-        {soonestClose && soonestDays !== null && (
-          <div className="p-3 bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900 rounded-lg">
-            <p className="text-sm text-blue-800 dark:text-blue-200">
-              Soonest expected closing: {soonestClose.address ?? "a deal in escrow"} · {formatCalendarMonthDay(soonestClose.closeDate)} · {soonestDays === 0 ? "today" : soonestDays < 0 ? `${-soonestDays} ${soonestDays === -1 ? "day" : "days"} past that date` : `${soonestDays} ${soonestDays === 1 ? "day" : "days"}`}
-              {soonestClose.figure ? ` · est. ${usd(soonestClose.figure.amount)}` : ""}
-            </p>
-          </div>
-        )}
-
+        {/* TOMBSTONE (lane XA): the blue "Soonest expected closing: <address> · <date> · <n> days · est. <figure>" box repeated the
+            first escrow row above word for word but the day count; that count now sits on the row itself (closingIn). */}
         <div className="flex flex-wrap gap-2 pt-2">
           <Link href="/dashboard/financials/agent">
             <Button variant="outline" size="sm">Open Full Financials</Button>

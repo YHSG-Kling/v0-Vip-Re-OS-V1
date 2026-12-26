@@ -251,8 +251,11 @@ async function main() {
       check("E5 POSITIVE an unknown stage keeps the general playbook, its headline naming the stage", /Coaching for some stage/.test(CE.staticBuyerCoaching("SOME_STAGE", null).coaching_headline))
     } else check("E4 staticBuyerCoaching is callable", false, CE.__err ?? absent("staticBuyerCoaching (module-private at base)"))
     const cl = code("app/dashboard/coaching/coaching-dashboard-client.tsx")
-    check("E6 NEGATIVE (red at base) — the card titles the focus \"Fix first\" and the rest \"Also to fix\" when the focus is a fix, and renders the focus door",
-      /focus_is_fix \? "Also to fix"/.test(cl) && /focus_is_fix \? "Fix first"/.test(cl) && /weeklyReport\.focus_door\.href/.test(cl))
+    // PIN MOVED (wave 159 round QZ pass 9, lane XA — the review: "Fix first" claimed first place over a deal at risk): the focus is
+    // titled "Coaching focus this week". Same rule — when the focus is a fix it has its own title and the rest is "Also to fix", so
+    // the two still add up to the headline's count (E1), and the focus door renders.
+    check("E6 NEGATIVE (red at base) — the card titles the focus \"Coaching focus this week\" and the rest \"Also to fix\" when the focus is a fix, and renders the focus door",
+      /focus_is_fix \? "Also to fix"/.test(cl) && /focus_is_fix \? "Coaching focus this week"/.test(cl) && /weeklyReport\.focus_door\.href/.test(cl))
   }
 
   // ═══ F. THE ACADEMY ════════════════════════════════════════════════════════════════════════════════════════════════════

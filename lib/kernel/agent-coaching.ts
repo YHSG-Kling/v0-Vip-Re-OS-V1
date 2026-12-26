@@ -516,8 +516,8 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
     candidates.push({ key: "competency_gap", value: g.score, line: COMPETENCY_GAP_SCORE, sample: null,
       text: `Competency gap: ${g.label} scores ${g.score}/100 — ${g.evidence}.${others.length ? ` Also below the line: ${others.join(", ")}.` : ""} A module for this gap is queued in the Academy.`,
       // Plain words, not scoring language ("the week's one rep" — wave 159 round QZ pass 6, lane TA, the review): the score, the
-      // line it is flagged at, and the one thing to do.
-      focus: `Do this first: your ${g.label.toLowerCase()} score is ${g.score}/100, and we flag anything at ${COMPETENCY_GAP_SCORE}/100 or below. Take the Academy module assigned for it this week.`,
+      // line it is flagged at, and the one thing to do. No "Do this first:" — the card titles it "Coaching focus this week" (lane XA).
+      focus: `Your ${g.label.toLowerCase()} score is ${g.score}/100, and we flag anything at ${COMPETENCY_GAP_SCORE}/100 or below. Take the Academy module assigned for it this week.`,
       evidence: [`Measured from: ${g.evidence}.`] }) // the basis only — the label and score are already in the focus line (wave 159 FB)
   }
 

@@ -239,6 +239,35 @@ export default async function CoachingPage() {
     }
   }
 
+  // THE OPEN TASK ON EACH FINDING'S DEAL, ITS TENSE WORKED OUT NOW (wave 159 round QZ pass 9, lane XA — the review: the card said
+  // "Your open task … covers this — due Dec 24" on Dec 25, and never that the task was overdue). A finding is written once
+  // (app/api/cron/deal-health-scan/route.ts: the scorer's issues and a model narrative, never a task or its due date), so the step
+  // is read here, from the agent's own open task on that deal, and its words come from the briefing's ONE rule
+  // (lib/intelligence/daily-briefing-generator.ts taskDueWords / isTaskOverdue) on the brokerage's own day (tenantLocalDay, from
+  // brokerages.state). Deals are the agent's own (`interventions` is already narrowed above); the tenant is the session's. A refused
+  // read leaves the card without the task line — it never invents one.
+  const interventionsWithTasks = await (async () => {
+    const dealIds = [...new Set(interventions.map((i: { transaction_id?: string | null }) => i.transaction_id).filter((v): v is string => !!v))]
+    if (!agentId || !brokerageId || dealIds.length === 0) return interventions
+    const [{ taskDueWords, tenantLocalDay, isTaskOverdue }, tasksRes, firmRes] = await Promise.all([
+      import("@/lib/intelligence/daily-briefing-generator"),
+      supabase.from("tasks").select("id, title, due_date, transaction_id").eq("brokerage_id", brokerageId).eq("assigned_to_agent_id", agentId)
+        .in("transaction_id", dealIds).neq("status", "completed").order("due_date", { ascending: true }),
+      supabase.from("brokerages").select("state").eq("id", brokerageId).maybeSingle(),
+    ])
+    if (tasksRes.error) { console.error("[coaching] intervention tasks not read:", tasksRes.error.message); return interventions }
+    if (firmRes.error) console.warn("[coaching] brokerage state unreadable — judging due dates on the UTC day:", firmRes.error.message)
+    const today = tenantLocalDay(firmRes.error ? null : ((firmRes.data as { state?: string | null } | null)?.state ?? null))
+    const firstByDeal = new Map<string, { id: string; title: string; due_date: string | null }>()
+    for (const t of (tasksRes.data ?? []) as Array<{ id: string; title: string | null; due_date: string | null; transaction_id: string | null }>) {
+      if (t.transaction_id && !firstByDeal.has(t.transaction_id)) firstByDeal.set(t.transaction_id, { id: t.id, title: t.title ?? "Open task", due_date: t.due_date })
+    }
+    return interventions.map((i) => {
+      const t = i.transaction_id ? firstByDeal.get(String(i.transaction_id)) : undefined
+      return t ? { ...i, open_task: { id: t.id, title: t.title, due_words: taskDueWords(t.due_date, today), overdue: isTaskOverdue(t.due_date, today) } } : i
+    })
+  })()
+
   return (
     <>
     <CoachingDashboardClient
@@ -253,7 +282,7 @@ export default async function CoachingPage() {
       sellerCoaching={sellerCoachingResults}
       sellerCoachingUnread={sellerCoachingUnread}
       aiOff={aiOff}
-      interventions={interventions}
+      interventions={interventionsWithTasks}
       interventionsUnread={interventionsUnread}
       suggestions={suggestions}
       callCoachingTips={coachingTipsResult?.tips ?? []}

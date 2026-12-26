@@ -84,8 +84,12 @@ export function computeTimeToValue(counts: TimeSavedCounts, windowDays = RADAR_W
 export function composeTimeToValueLine(r: TimeToValueRead, opts: { draftsWaiting?: number | null; approvalsWaiting?: number | null } = {}): string {
   if (r.hoursSaved <= 0) {
     const queued = opts.approvalsWaiting
+    // The count is NOT restated (wave 159 round QZ pass 9, lane XA — the review, agent home: this card repeated Today's focus'
+    // "3 items waiting for your approval" in a second, yellow card). The count is said ONCE, above this card on the only page that
+    // shows it: Today's focus' "What needs your judgment" item, or the approvals banner while the brief is not there
+    // (app/dashboard/agent/page.tsx; both read pendingApprovalsForViewer). This line points at it and says why it matters.
     if (typeof queued === "number" && queued > 0) {
-      return `Your AI team hasn't saved you measurable time yet this month. ${queued === 1 ? "1 item is" : `${queued.toLocaleString("en-US")} items are`} waiting for your approval — approving ${queued === 1 ? "it" : "them"} is the fastest win; each one it sends is time back in your day.`
+      return `Your AI team hasn't saved you measurable time yet this month. Approving what is waiting for your approval above is the fastest win; each one it sends is time back in your day.`
     }
     const waiting = opts.draftsWaiting
     if (typeof waiting === "number" && waiting > 0) {

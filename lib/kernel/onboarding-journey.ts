@@ -117,7 +117,10 @@ export function buildDailyActionPlan(input: {
     tasks.push({ title: s.name, detail: (s.instructions?.trim() || `Complete this onboarding step — it's on your plan for day ${s.dayNumber}.`), estimatedMinutes: s.estimatedMinutes ?? null, stepId: s.id })
   }
   if (tasks.length < 3 && input.contactsToFollow > 0) tasks.push({ title: `Follow up with your ${input.contactsToFollow} contact${input.contactsToFollow === 1 ? "" : "s"}`, detail: "Go to CRM → Contacts and send the next touch to a contact who's due before 10 AM.", estimatedMinutes: 10 })
-  if (tasks.length < 3 && input.activePipeline === 0) tasks.push({ title: "Start your pipeline", detail: "Reach out to contacts in your CRM and log your first buyer or seller consultation.", estimatedMinutes: 15 })
+  // With NO contact yet the first step is to add one (wave 159 round QZ pass 9, lane XA — the review, empty tenant: "Reach out to
+  // contacts in your CRM" sat over a card saying "No contacts yet"). `contactsToFollow` is the agent's whole contact count
+  // (app/actions/onboarding/daily-plan.ts counts contacts.agent_id = the agent), so 0 means the CRM is empty.
+  if (tasks.length < 3 && input.activePipeline === 0) tasks.push({ title: "Start your pipeline", detail: input.contactsToFollow > 0 ? "Reach out to contacts in your CRM and log your first buyer or seller consultation." : "Add your first contact, then log your first buyer or seller consultation.", estimatedMinutes: 15 })
   if (tasks.length < 3) tasks.push({ title: "Sharpen one skill", detail: "Spend 10 minutes on a lesson relevant to your current stage in the learning center.", estimatedMinutes: 10 })
 
   return {

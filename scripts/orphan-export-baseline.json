@@ -27,6 +27,7 @@
     "app/constants/auth.ts": 1,
     "app/dashboard/admin/command-center/command-center-client.tsx": 1,
     "app/dashboard/admin/phone-settings/phone-test-card.tsx": 1,
+    "app/dashboard/agent/components/agent-action-queue-card.tsx": 1,
     "app/dashboard/agent/components/license-compliance-widget.tsx": 1,
     "app/dashboard/financials/brokerage/pl-expense-chart.tsx": 1,
     "app/dashboard/help/help-client.tsx": 2,
@@ -245,7 +246,6 @@
     "lib/intelligence/career-architect.ts": 2,
     "lib/intelligence/coaching-engine.ts": 1,
     "lib/intelligence/curriculum-board.ts": 1,
-    "lib/intelligence/daily-briefing-generator.ts": 2,
     "lib/intelligence/decision-velocity.ts": 1,
     "lib/intelligence/deliverables-summary.ts": 2,
     "lib/intelligence/dry-run-cockpit.ts": 1,
@@ -678,7 +678,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14981,
+  "census": 14985,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -2252,7 +2252,7 @@
     "app/dashboard/admin/vendor-approvals/approval-client.tsx": 1,
     "app/dashboard/admin/vendor-approvals/review-moderation-client.tsx": 1,
     "app/dashboard/admin/voice-dial-batches/dial-batch-client.tsx": 1,
-    "app/dashboard/agent/components/agent-action-queue-card.tsx": 1,
+    "app/dashboard/agent/components/agent-action-queue-card.tsx": 2,
     "app/dashboard/agent/components/agent-command-strip.tsx": 1,
     "app/dashboard/agent/components/agent-deal-intelligence.tsx": 1,
     "app/dashboard/agent/components/agent-financial-intelligence.tsx": 1,
@@ -4223,7 +4223,7 @@
     "lib/kernel/portal-contracts.ts": 2,
     "lib/kernel/portal-template-render.ts": 1,
     "lib/kernel/portal-value.ts": 2,
-    "lib/kernel/portal.ts": 21,
+    "lib/kernel/portal.ts": 22,
     "lib/kernel/postclose-concierge.ts": 4,
     "lib/kernel/preview.ts": 2,
     "lib/kernel/priority-rank.ts": 2,
@@ -4773,8 +4773,8 @@
     "lib/portal/require-contact-access.ts": 2,
     "lib/portal/resolve-education-context.ts": 1,
     "lib/portal/resolve-seller-context.ts": 5,
-    "lib/portal/saved-homes.ts": 9,
-    "lib/portal/seller-context-presentation.ts": 1,
+    "lib/portal/saved-homes.ts": 10,
+    "lib/portal/seller-context-presentation.ts": 2,
     "lib/portal/seller-journey-copy.ts": 2,
     "lib/portal/static-lesson-bridge.ts": 3,
     "lib/portal/upload-feedback.ts": 1,
@@ -12689,6 +12689,7 @@
       "DialBatchClient"
     ],
     "app/dashboard/agent/components/agent-action-queue-card.tsx": [
+      "splitCoveredItems",
       "AgentActionQueueCard"
     ],
     "app/dashboard/agent/components/agent-command-strip.tsx": [
@@ -22711,6 +22712,7 @@
       "portalLayoutsFor",
       "portalDealClient",
       "scopeToDealTenant",
+      "portalListingsInEscrow",
       "readClientDocumentVisibilityFlags",
       "resolvePortalLayouts",
       "portalShowsLayout",
@@ -26428,6 +26430,7 @@
     "lib/portal/saved-homes.ts": [
       "savedHomeSourceLine",
       "savedHomeVerificationLine",
+      "savedHomeMarketState",
       "requestExternalShowing",
       "ownerUploadMediaIds",
       "licensedPhotoFor",
@@ -26437,6 +26440,7 @@
       "stampRentcastListingSave"
     ],
     "lib/portal/seller-context-presentation.ts": [
+      "sellerListingStage",
       "deriveOverallSentiment"
     ],
     "lib/portal/seller-journey-copy.ts": [
