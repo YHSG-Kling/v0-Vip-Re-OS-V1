@@ -13,6 +13,9 @@
  */
 
 import { documentOpenHref } from "@/lib/storage/signed-doc-url"
+import { requireVendorActor } from "@/lib/kernel/portal-auth"
+import { checkUpload } from "@/lib/storage/file-limits"
+import { readVendorInsurance, VENDOR_COI_DOCUMENT_TYPE, type InsuranceStatus, type VendorCoiUpload } from "@/lib/vendors/insurance-posture"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 
@@ -95,6 +98,123 @@ export async function getVendorDocuments(): Promise<VendorDocumentSummary> {
   )
 
   return { documents, byCategory, totalCount: documents.length }
+}
+
+// ---------------------------------------------------------------------------
+// THE VENDOR'S OWN CERTIFICATE OF INSURANCE (wave 159 round QZ, lane YG — owner
+// register OI-P7-2). Gate first (requireVendorActor: the session's user must hold
+// a role on the claimed vendor), then the service client, every read and write
+// pinned to that vendor AND that brokerage.
+// ---------------------------------------------------------------------------
+
+const COI_BUCKET = "client-documents"
+const COI_MIME = new Set(["application/pdf", "image/jpeg", "image/png", "image/jpg"])
+
+export type MyVendorCoi =
+  | { ok: true; insurance: InsuranceStatus; latestUpload: VendorCoiUpload | null }
+  | { ok: false; error: string }
+
+/** The vendor's own insurance record and its latest upload. */
+export async function getMyVendorCoiAction(vendorId: string): Promise<MyVendorCoi> {
+  let actor: Awaited<ReturnType<typeof requireVendorActor>>
+  try {
+    actor = await requireVendorActor(vendorId)
+  } catch {
+    return { ok: false, error: "Unauthorized" }
+  }
+  const svc = createServiceClient()
+  const { data: vendor, error: vendorErr } = await svc
+    .from("vendors").select("compliance_credentials")
+    .eq("id", actor.vendorId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (vendorErr) return { ok: false, error: "Your insurance record could not be read just now." }
+  if (!vendor) return { ok: false, error: "Your company is not on this brokerage's vendor list." }
+  const { data: rows, error: rowsErr } = await svc
+    .from("client_documents")
+    .select("document_url, expiration_date, created_at, verified_at")
+    .eq("brokerage_id", actor.brokerageId)
+    .eq("document_type", VENDOR_COI_DOCUMENT_TYPE)
+    .eq("metadata->>vendor_id", actor.vendorId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+  if (rowsErr) return { ok: false, error: "Your uploaded certificates could not be read just now." }
+  const r = (rows ?? [])[0] as { document_url: string; expiration_date: string | null; created_at: string; verified_at: string | null } | undefined
+  return {
+    ok: true,
+    insurance: readVendorInsurance((vendor as any).compliance_credentials, new Date()),
+    latestUpload: r
+      ? { href: documentOpenHref(r.document_url), ref: r.document_url, statedExpiry: r.expiration_date, uploadedAt: r.created_at, reviewedAt: r.verified_at }
+      : null,
+  }
+}
+
+/**
+ * The vendor uploads a new certificate. It lands as a document waiting for review:
+ * the vendor row's compliance_credentials is NOT written here (tenant staff record
+ * it through recordVendorInsuranceAction, the existing verification door).
+ */
+export async function uploadMyVendorCoiAction(input: {
+  vendorId: string
+  file: { name: string; type: string; base64: string }
+  expiry: string // yyyy-mm-dd, as printed on the certificate
+}): Promise<{ success: true } | { success: false; error: string }> {
+  let actor: Awaited<ReturnType<typeof requireVendorActor>>
+  try {
+    actor = await requireVendorActor(input.vendorId)
+  } catch {
+    return { success: false, error: "Unauthorized" }
+  }
+  const expiry = String(input.expiry ?? "").trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiry)) return { success: false, error: "Enter the expiry date printed on the certificate." }
+  if (expiry < new Date().toISOString().slice(0, 10)) return { success: false, error: "That certificate has already expired. Upload the current one." }
+  if (!input.file?.base64) return { success: false, error: "Attach the certificate file." }
+  if (!COI_MIME.has(input.file.type)) return { success: false, error: "Upload the certificate as a PDF (or a photo/scan image)." }
+  const body = Buffer.from(input.file.base64, "base64")
+  if (body.length === 0) return { success: false, error: "The uploaded file is empty." }
+  const sizeGate = checkUpload({ bucket: COI_BUCKET, transport: "server_action_base64", bytes: body.length, contentType: input.file.type })
+  if (!sizeGate.ok) return { success: false, error: sizeGate.reason }
+
+  const supabase = await createClient()
+  const svc = createServiceClient()
+  // A shared (platform-wide) vendor row carries no brokerage, and no tenant's staff can record insurance on it.
+  const { data: vendor, error: vendorErr } = await svc
+    .from("vendors").select("id").eq("id", actor.vendorId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (vendorErr) return { success: false, error: "Your vendor record could not be read, so nothing was uploaded." }
+  if (!vendor) return { success: false, error: "Your company is not on this brokerage's vendor list, so there is nobody to review an upload. Nothing was uploaded." }
+
+  const safeName = (input.file.name || "certificate.pdf").replace(/[^\w.\-]+/g, "_")
+  const { putAndSign, removeOrRecordOrphan } = await import("@/lib/storage/put-and-sign")
+  const stored = await putAndSign(supabase, {
+    bucket: COI_BUCKET,
+    path: `vendors/${actor.vendorId}/coi/${Date.now()}_${safeName}`,
+    body,
+    contentType: input.file.type,
+    brokerageId: actor.brokerageId,
+    reason: "vendor_coi_upload",
+  })
+  if (!stored.ok) return { success: false, error: `Upload failed: ${stored.error}` }
+
+  const { data: row, error: insertErr } = await svc
+    .from("client_documents")
+    .insert({
+      brokerage_id: actor.brokerageId,
+      document_name: "Certificate of insurance",
+      document_url: stored.ref,
+      document_type: VENDOR_COI_DOCUMENT_TYPE,
+      doc_category: "insurance",
+      expiration_date: expiry,
+      uploaded_by: actor.userId,
+      metadata: { vendor_id: actor.vendorId },
+    })
+    .select("id")
+    .maybeSingle()
+  if (insertErr || !row) {
+    await removeOrRecordOrphan(svc, {
+      bucket: COI_BUCKET, objectPath: stored.path, reason: "vendor_coi_document_row_refused",
+      detail: insertErr?.message ?? "no row returned", brokerageId: actor.brokerageId,
+    })
+    return { success: false, error: "The certificate could not be recorded, so it was not kept. Try again." }
+  }
+  return { success: true }
 }
 
 // ---------------------------------------------------------------------------
@@ -229,7 +349,7 @@ async function fetchVendorAgreements(
     id: `agreement-${d.id}`,
     category: "agreement" as const,
     title: d.document_name,
-    description: d.document_type ? humanize(d.document_type) : "Document",
+    description: d.document_type === VENDOR_COI_DOCUMENT_TYPE ? "Insurance" : d.document_type ? humanize(d.document_type) : "Document",
     url: documentOpenHref(d.document_url),
     uploadedAt: d.created_at,
     status: null,

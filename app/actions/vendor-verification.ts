@@ -5,6 +5,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { mergeBrokerageSettings } from "@/lib/settings/brokerage-settings-merge"
 import { scoreVendorApplication, canTransition, type VendorStatus } from "@/lib/kernel/vendor-verification"
 import { readVendorInsurance, type InsuranceStatus } from "@/lib/kernel/vendor-doc-compliance"
+import { VENDOR_COI_DOCUMENT_TYPE } from "@/lib/vendors/insurance-posture"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
 async function requireAdmin(): Promise<{ userId: string; brokerageId: string }> {
@@ -133,7 +134,7 @@ export interface RecordVendorInsuranceInput {
 }
 
 export type RecordVendorInsuranceResult =
-  | { success: true; status: InsuranceStatus }
+  | { success: true; status: InsuranceStatus; note?: string }
   | { success: false; error: string }
 
 /**
@@ -235,7 +236,22 @@ export async function recordVendorInsuranceAction(input: RecordVendorInsuranceIn
 
     // THE VERDICT COMES FROM THE ROW, not from the input above.
     const status = readVendorInsurance((saved as any).compliance_credentials, new Date())
-    return { success: true, status }
+    // THE VENDOR'S OWN UPLOAD (lane YG, OI-P7-2): recording that very file is its review. Only a row of this tenant and
+    // this vendor, only the file named here; recording some other certificate leaves the upload waiting.
+    let note: string | undefined
+    if (certificateUrl) {
+      const { error: reviewErr } = await svc
+        .from("client_documents")
+        .update({ verified_at: new Date().toISOString(), verified_by: userId })
+        .eq("brokerage_id", brokerageId)
+        .eq("document_type", VENDOR_COI_DOCUMENT_TYPE)
+        .eq("metadata->>vendor_id", vendorId)
+        .eq("document_url", certificateUrl)
+        .is("verified_at", null)
+        .select("id")
+      if (reviewErr) note = "The insurance was saved, but the vendor's upload still reads as waiting for review. Record it again."
+    }
+    return { success: true, status, note }
     }).then((r) => ("status" in r ? r : { success: false as const, error: r.error ?? "Not run" }))
   } catch (e) {
     return { success: false, error: e instanceof Error ? e.message : "Failed to record insurance." }

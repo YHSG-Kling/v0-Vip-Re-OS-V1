@@ -80,6 +80,8 @@ import {
 import { recordVendorInsuranceAction, submitVendorForVerification } from "@/app/actions/vendor-verification"
 import {
   readVendorInsurance,
+  VENDOR_COI_WAITING_LABEL,
+  type VendorCoiUpload,
   type InsurancePosture,
   type InsuranceRecord,
 } from "@/lib/vendors/insurance-posture"
@@ -196,6 +198,8 @@ interface Deliverable {
 }
 
 interface VendorDirectoryClientProps { /** wave 156Q: the session tenant's noun (the directory is tenant-wide), resolved once by the server page. */ words?: { payer: string; payerPossessive: string }
+  /** Lane YG (OI-P7-2): each vendor's newest certificate upload that staff have not recorded yet. */
+  pendingCoiByVendor?: Record<string, VendorCoiUpload>
   initialVendors: Vendor[]
   recentBookings: Booking[]
   pendingRatings: Booking[]
@@ -212,6 +216,7 @@ interface VendorDirectoryClientProps { /** wave 156Q: the session tenant's noun 
 
 export function VendorDirectoryClient({
   initialVendors,
+  pendingCoiByVendor = {},
   recentBookings,
   pendingRatings,
   transactions,
@@ -550,7 +555,8 @@ export function VendorDirectoryClient({
     setInsCoverage(current.coverageAmount != null ? String(current.coverageAmount) : "")
     setInsEffective(current.effectiveDate ?? "")
     setInsExpiry(current.expiry ?? "")
-    setInsUrl(current.certificateUrl ?? "")
+    // An upload waiting for review is the file being recorded: saving with its link is what marks it reviewed.
+    setInsUrl(pendingCoiByVendor[vendor.id]?.ref ?? current.certificateUrl ?? "")
     setInsuranceError("")
     setInsuranceNotice("")
     setInsuranceDialogOpen(true)
@@ -605,7 +611,8 @@ export function VendorDirectoryClient({
         return
       }
       // The verdict below is the server's, computed from the row it read back.
-      setInsuranceNotice(result.status.detail)
+      setInsuranceNotice(result.note ?? result.status.detail)
+      if (!result.note) router.refresh()
       setVendors((prev) =>
         prev.map((v) =>
           v.id === insuranceVendor.id
@@ -1196,6 +1203,12 @@ export function VendorDirectoryClient({
                 </CardHeader>
                 <CardContent className="space-y-3">
                   {renderStars(vendor.rating)}
+
+                  {pendingCoiByVendor[vendor.id] && (
+                    <p className="text-xs text-amber-800" data-testid="coi-waiting">
+                      New certificate uploaded by the vendor: {VENDOR_COI_WAITING_LABEL.toLowerCase()}.
+                    </p>
+                  )}
 
                   {/* INSURANCE POSTURE — four distinguishable states, never a
                       claim: green only when a stored expiry is still more than
@@ -2129,6 +2142,20 @@ export function VendorDirectoryClient({
                     </Badge>
                   </div>
                   <p className="text-muted-foreground leading-snug">{current.detail}</p>
+                </div>
+              )
+            })()}
+
+            {insuranceVendor && pendingCoiByVendor[insuranceVendor.id] && (() => {
+              const up = pendingCoiByVendor[insuranceVendor.id]
+              return (
+                <div className="rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 space-y-1">
+                  <p className="font-medium">The vendor uploaded a certificate on {new Date(up.uploadedAt).toLocaleDateString()}.</p>
+                  <p>
+                    {up.statedExpiry ? `The vendor entered expiry ${up.statedExpiry}. ` : ""}
+                    Check it against the file, enter the details below and record it.
+                  </p>
+                  {up.href && <a href={up.href} target="_blank" rel="noopener noreferrer" className="underline">Open the uploaded certificate</a>}
                 </div>
               )
             })()}

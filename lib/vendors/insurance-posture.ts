@@ -159,3 +159,27 @@ export function readVendorInsurance(
     detail: `Coverage runs to ${rec.expiry} (${daysOut} days out). ${confirmed}`,
   }
 }
+// ─── A VENDOR'S OWN UPLOAD (wave 159 round QZ, lane YG — OI-P7-2) ────────────
+// A vendor may upload a new certificate from its portal. The upload is a
+// client_documents row (the vendor-document store the W-9 already uses); it is
+// NOT the insurance record. compliance_credentials.insurance — the expiry the
+// nightly suspender reads — is written only by tenant staff through
+// recordVendorInsuranceAction, so an upload can never vouch for itself or push a
+// lapsed vendor's expiry forward. Until staff record it, it is waiting.
+
+/** client_documents.document_type of a vendor's own certificate upload. */
+export const VENDOR_COI_DOCUMENT_TYPE = "vendor_coi"
+export const VENDOR_COI_WAITING_LABEL = "Waiting for brokerage review"
+export const VENDOR_COI_REVIEWED_LABEL = "Reviewed by your brokerage"
+
+export interface VendorCoiUpload {
+  /** The one open door for the stored file (lib/storage/signed-doc-url.ts documentOpenHref). */
+  href: string | null
+  /** The stored reference — what a staff member records as the certificate link. */
+  ref: string
+  /** The expiry the VENDOR typed (yyyy-mm-dd). Unverified until staff record it. */
+  statedExpiry: string | null
+  uploadedAt: string
+  /** When staff recorded this very file. NULL = waiting for review. */
+  reviewedAt: string | null
+}

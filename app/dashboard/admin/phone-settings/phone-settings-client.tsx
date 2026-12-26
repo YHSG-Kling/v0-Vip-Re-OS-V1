@@ -270,6 +270,13 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
   // Cloned voices may be recorded only once the spoken-consent step they need is switched on; until then (or while it
   // cannot be checked) every call uses a stock voice and the recorder is not offered.
   const clonesAllowed = !!consentStatus && consentStatus.provider.usable
+  // WHEN THE CONSENT BOX SHOWS (wave 159 round QZ, lane YG — OI-P9-5): a cloned voice is selected, or this seat can record
+  // one here, or the consent could not be checked (unknown is never "not needed"). A stock or standard voice with recording
+  // shut needs no consent for anything this seat can do, and the box was only saying so.
+  const consentNeeded = !consentStatus || consentStatus.voiceKind === "clone" || (clonesAllowed && settings.canChangeSettings)
+  // WHO TURNS RECORDING ON (said at the recording row, only when the check ran): lib/did/contract.ts IVC_OWNER_DECISION — the
+  // platform owner's code change after counsel's decision; "nothing in a tenant's settings can lift it".
+  const recordingTurnedOnBy = consentStatus ? " The platform's owner turns it on, after counsel's decision, in a platform update. No setting here or in your brokerage does." : ""
 
   // The number search — Add a Number's body, unchanged, now the Pick path of the one step-1 card (lane SD). It keeps its anchor.
   const numberSearch = (
@@ -476,34 +483,36 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
           {/* Wave 158 (158G, Wave 157 §9 #3): the REAL consent state of the selected ISA voice — the same gate the call
               routes run. A cloned voice speaks on a call only under its owner's live consent for phone calls; otherwise
               calls use a standard AI voice, and this card says so. "Couldn't be checked" is never shown as consented. */}
-          <div className="mb-3 space-y-1 rounded-md border p-3 text-sm" data-testid="isa-voice-consent">
-            <p className="font-medium">Voice consent</p>
-            {!consentStatus ? (
-              <p className="text-amber-700">The consent for this voice couldn't be checked right now, so calls use a standard AI voice. Reload to try again.</p>
-            ) : consentStatus.voiceKind !== "clone" ? (
-              <p className="text-slate-600">{consentStatus.voiceKind === "stock" ? "A standard AI voice is selected — it is nobody's cloned voice and needs no consent." : "The platform standard voice is selected — no voice of the brokerage's own is chosen, and it needs no consent."}</p>
-            ) : consentStatus.speaksOnCalls ? (
-              <p className="text-green-700">Consent on record: this cloned voice may speak on calls. Uses granted: {consentStatus.allowedUses.map((u) => consentStatus.useLabels[u] ?? u).join(", ") || "—"}.</p>
-            ) : (
-              <p className="text-amber-700">
-                {CONSENT_STATE_WORDS[consentStatus.consentState]}{" "}
-                {consentStatus.refusalMessage} Calls use {consentStatus.neutralVoiceLabel ?? "a standard AI voice"} until this is resolved.
-              </p>
-            )}
-            {/* SAID ONCE (lane WG). TOMBSTONE: the else branch here, "Recording a cloned voice is paused: the spoken-consent step it
-                needs is not switched on yet. Stock voices work normally." — the third statement of one pause in this step, and the one
-                that named the build's state. Owner-held consent wording, so the two copies that remain are byte-identical where they
-                stand. SURVIVORS: what calls use, in this card's description ("Agent clones are off until consent is recorded — every
-                call uses a stock AI voice."), and what the person can do, at the recording row below ("Recording a custom voice opens
-                once spoken consent can be recorded."). */}
-            {consentStatus && clonesAllowed && (
-              <p className="text-slate-600">
-                {consentStatus.provider.statement
-                  ? <>To record a cloned voice, its owner says: &ldquo;{consentStatus.provider.statement}&rdquo;</>
-                  : "The spoken consent statement for cloned voices is not on record yet."}
-              </p>
-            )}
-          </div>
+          {consentNeeded && (
+            <div className="mb-3 space-y-1 rounded-md border p-3 text-sm" data-testid="isa-voice-consent">
+              <p className="font-medium">Voice consent</p>
+              {!consentStatus ? (
+                <p className="text-amber-700">The consent for this voice couldn't be checked right now, so calls use a standard AI voice. Reload to try again.</p>
+              ) : consentStatus.voiceKind !== "clone" ? (
+                <p className="text-slate-600">{consentStatus.voiceKind === "stock" ? "A standard AI voice is selected — it is nobody's cloned voice and needs no consent." : "The platform standard voice is selected — no voice of the brokerage's own is chosen, and it needs no consent."}</p>
+              ) : consentStatus.speaksOnCalls ? (
+                <p className="text-green-700">Consent on record: this cloned voice may speak on calls. Uses granted: {consentStatus.allowedUses.map((u) => consentStatus.useLabels[u] ?? u).join(", ") || "—"}.</p>
+              ) : (
+                <p className="text-amber-700">
+                  {CONSENT_STATE_WORDS[consentStatus.consentState]}{" "}
+                  {consentStatus.refusalMessage} Calls use {consentStatus.neutralVoiceLabel ?? "a standard AI voice"} until this is resolved.
+                </p>
+              )}
+              {/* SAID ONCE (lane WG). TOMBSTONE: the else branch here, "Recording a cloned voice is paused: the spoken-consent step it
+                  needs is not switched on yet. Stock voices work normally." — the third statement of one pause in this step, and the one
+                  that named the build's state. Owner-held consent wording, so the two copies that remain are byte-identical where they
+                  stand. SURVIVORS: what calls use, in this card's description ("Agent clones are off until consent is recorded — every
+                  call uses a stock AI voice."), and what the person can do, at the recording row below ("Recording a custom voice opens
+                  once spoken consent can be recorded."). */}
+              {consentStatus && clonesAllowed && (
+                <p className="text-slate-600">
+                  {consentStatus.provider.statement
+                    ? <>To record a cloned voice, its owner says: &ldquo;{consentStatus.provider.statement}&rdquo;</>
+                    : "The spoken consent statement for cloned voices is not on record yet."}
+                </p>
+              )}
+            </div>
+          )}
           {/* THE VOICE LIST (wave 159 round QZ, lane VB). The nine cards showed only "Preview": choosing one meant pressing the card's
               text, with no visible control and no selected state, while the panel above said no voice was selected. Each voice is now
               one compact row — its name, Preview, and "Use this voice", or a "Selected" mark on the one calls use — and the first row
@@ -587,7 +596,7 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
           {/* Record a custom voice → clone → set as ISA voice. Offered only while the consent step it needs is switched on. */}
           <div className="mt-4 border-t pt-4">
             {!clonesAllowed && !recording ? (
-              <p className="text-sm text-slate-600">Recording a custom voice opens once spoken consent can be recorded.</p>
+              <p className="text-sm text-slate-600">Recording a custom voice opens once spoken consent can be recorded.{recordingTurnedOnBy}</p>
             ) : !recording ? (
               <Button size="sm" variant="outline" className="gap-1.5" onClick={() => { setRecording(true); setVoiceError(null); setVoiceNote(null) }}>
                 <Mic className="h-4 w-4" />

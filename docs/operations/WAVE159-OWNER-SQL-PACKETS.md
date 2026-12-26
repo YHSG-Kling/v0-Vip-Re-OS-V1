@@ -3866,3 +3866,25 @@ File: `supabase/migrations/m1598-a-deal-health-intervention-is-changed-only-by-i
 **Owner one-liner.** Once this runs, only the deal's own agent or a tenant admin can mark a deal-health problem resolved or delete it from the API; everyone else goes through the app's deal-work gate.
 
 **Not closed here.** Reads stay brokerage-wide (vendor and client seats included); the roster arm is brokerage-wide for team_lead and compliance_officer; `detectTransactionIssues` sends no brokerage_id (refused on a session, a tenantless row under a FULL support grant); the deal's agent and the roster can still rewrite a row's other columns or delete it directly through the API (no worse than live — with no session writer left, a follow-up packet can revoke signed-in UPDATE / DELETE).
+
+## Packet — m1599: a vendor states its own availability (Dec 26, round QZ lane YG — owner register OI-P6-3)
+
+File: `supabase/migrations/m1599-a-vendor-states-its-own-availability.sql`. Independent of every other packet; no code reads or writes the column yet, so it may run at any time.
+
+**Status: NOT APPLIED.** Written by lane YG; only the integrator or the owner applies it.
+
+**Who runs it:** the integrator through the Supabase MCP (project hrvaqgvukzxfskkcrwbt), or the owner in the SQL editor as postgres. One transaction; Step 0 refuses on drift.
+
+**Why.** A vendor may set its weekdays, hours and blackout dates from its portal, and no column holds them.
+
+**BEFORE readback:** not taken on the live database (lane YG did not query it; `scripts/schema-snapshot.ts` lists no `vendors.availability`). Before running: `select column_name from information_schema.columns where table_schema='public' and table_name='vendors' and column_name='availability';` must return 0 rows.
+
+**The change:** `public.vendors.availability jsonb` (NULL = not stated) with `vendor_availability_ok()` and the CHECK `vendors_availability_shape`. No trigger; no booking is moved or cancelled.
+
+**AFTER readback.** Run so far only on a local throwaway PostgreSQL 16 with a stand-in `vendors` table. After applying, the query above returns 1 row.
+- **Positive:** a row with weekdays [1,5], 09:00 to 17:00 and one blackout date is accepted.
+- **Negative:** weekday 8, an end before the start, a non-date blackout and a missing key are refused by `vendors_availability_shape`; a second run is refused by Step 0.
+
+**After it runs:** regenerate the schema cache, then build the portal form (own row, through requireVendorActor) and the staff display.
+
+**Rollback:** drop the constraint, the column and the function (exact statements in the file header).
