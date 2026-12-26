@@ -19,6 +19,7 @@ import {
 } from "@/lib/ai-isa/user-type-tool-policy"
 import { buildUserTypeSeatTools } from "@/lib/ai-isa/user-type-tools"
 import { z } from "zod"
+import { titleIssuesForModel } from "@/lib/title-portal/constants"
 import { LISTING_DESCRIPTION_STYLES } from "@/lib/listings/listing-description-styles"
 import { NextRequest, NextResponse } from "next/server"
 
@@ -208,7 +209,9 @@ async function loadTitleContext(service: ReturnType<typeof createServiceClient>,
     .eq("brokerage_id", brokerageId)
   if (error) console.error("[ai-chat] title context read refused:", error.message)
 
-  return { titleTxns: titleTxns ?? [] }
+  // The model is told each OPEN title issue's kind and status only — never the stored notes (lib/title-portal/constants.ts).
+  const forModel = (e: any) => (e ? { ...e, title_issues: titleIssuesForModel(e.title_issues) } : e)
+  return { titleTxns: (titleTxns ?? []).map((t: any) => ({ ...t, transaction_title_escrow: Array.isArray(t.transaction_title_escrow) ? t.transaction_title_escrow.map(forModel) : forModel(t.transaction_title_escrow) })) }
 }
 
 async function loadComplianceContext(service: ReturnType<typeof createServiceClient>, brokerageId: string) {

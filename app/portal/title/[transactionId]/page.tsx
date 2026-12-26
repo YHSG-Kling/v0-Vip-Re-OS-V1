@@ -2,7 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import Link from "next/link"
 import { getTitleTransactionDetail } from "@/app/actions/title-portal"
-import { openTitleIssues, parseTitleIssues } from "@/lib/title-portal/constants"
+import { TITLE_ISSUE_KINDS, openTitleIssues, parseTitleIssues, titleIssueKind, titleIssueNote } from "@/lib/title-portal/constants"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -147,7 +147,7 @@ export default async function TitleTransactionDetailPage({
                       >
                         {issue.severity || "warning"}
                       </Badge>
-                      {issue.description || issue.text || issue.type || "Unspecified issue"}
+                      {[TITLE_ISSUE_KINDS[titleIssueKind(issue) ?? ""]?.label, titleIssueNote(issue)].filter(Boolean).join(" — ") || "Unspecified issue"}
                     </li>
                   ))}
                 </ul>

@@ -5,6 +5,12 @@
 // autonomously: a seller action becomes a PROPOSAL in the agent's queue; a showing that lacks a
 // signed BBA becomes a PROPOSED signing-link nudge to the agent (the request is never silently
 // dropped). Search stays open. Honest conservatism: ambiguous → ask, never half-execute.
+//
+// A CLIENT'S MESSAGE ALWAYS REACHES THEIR AGENT (wave 159 round QZ, lane YH; the integrator's business rule under the owner's
+// 2026-12-26 delegation). Where a route files nothing for the agent (a question or other advisory message, a search refine, a
+// request for more detail, a showing or proposal that could not be filed) the client's own words go to the agent through THE
+// portal message door (app/actions/portal-messages.ts sendPortalMessage: the thread row and the agent's bell). Nothing is ever
+// answered to the client on the agent's behalf.
 
 import "server-only"
 import { classifyClientIntent, routeClientIntent } from "./client-action-router"
@@ -22,6 +28,9 @@ export interface ClientActionInput {
   propertyAddress?: string
   preferredDates?: { date: string; time: string }[]
   newPrice?: number
+  /** False when the signed-in caller is NOT the contact (staff viewing the portal): their words are not the client's, so no
+   *  message is written to the thread in the client's name. Absent = the contact themselves. */
+  clientIsSender?: boolean
   /** Injectable copy generator (tests pass a deterministic one; prod uses the AI gateway). */
   copyGenerator?: CopyGenerator
 }
@@ -31,6 +40,8 @@ export interface ClientActionResult {
   outcome: "showing_requested" | "bba_required_proposed" | "proposed_to_agent" | "search" | "advisory" | "needs_detail"
   /** What the concierge says back to the client. */
   spoken: string
+  /** The client's own words were put in their agent's Messages thread. */
+  delivered?: boolean
   proposalId?: string
   showingId?: string
 }
@@ -45,10 +56,33 @@ export async function dispatchClientAction(input: ClientActionInput, client?: Sv
   const gen = (goal: string, facts: string[], fallback: string, words = 40) =>
     generatePersonaCopy({ goal, facts, channel: "portal", persona, words }, { body: fallback }, { generator: input.copyGenerator })
 
+  // The client's words into their agent's thread, with the agent's bell. A refusal (no agent assigned, a refused write) is
+  // returned and SAID — never a "sent" over nothing.
+  const toAgent = async (): Promise<boolean> => {
+    if (input.clientIsSender === false) return false
+    const body = `${input.message}${input.newPrice ? ` (suggested new price: $${input.newPrice.toLocaleString()})` : ""}`
+    try {
+      const { sendPortalMessage } = await import("@/app/actions/portal-messages")
+      const sent = await sendPortalMessage({ contactId: input.contactId, messageBody: body, direction: "client_to_agent" })
+      if (!sent.success) console.error(`[client-action] the client's message did not reach the agent: ${sent.error}`)
+      return sent.success
+    } catch (err) {
+      console.error("[client-action] the client's message did not reach the agent:", err instanceof Error ? err.message : err)
+      return false
+    }
+  }
+  const NOT_SENT = input.clientIsSender === false
+    ? "Nothing was sent: only the client's own sign-in sends a message to their agent."
+    : "Your message didn't reach your agent — please call or text them."
+  const handToAgent = async (outcome: ClientActionResult["outcome"], said: string): Promise<ClientActionResult> => {
+    const delivered = await toAgent()
+    return { ok: delivered, outcome, delivered, spoken: delivered ? said : NOT_SENT }
+  }
+
   switch (route.kind) {
     case "create_showing": {
       if (!input.propertyAddress) {
-        return { ok: true, outcome: "needs_detail", spoken: "Which property would you like to see? Tell me the address and a couple of times that work." }
+        return handToAgent("needs_detail", "I've sent your message to your agent. To book a showing here, choose “Request a showing” and give the address and a time that works.")
       }
       const { requestShowing } = await import("@/app/actions/showings")
       const r = await requestShowing({
@@ -80,11 +114,12 @@ export async function dispatchClientAction(input: ClientActionInput, client?: Sv
           rationale:          `Client portal request: "${input.message}" — showing blocked, BBA not on file (NAR 2024)`,
           channel:            "portal",
         }, client)
+        if (!p.ok) return handToAgent("needs_detail", "I've sent your message to your agent. A representation agreement is needed before a tour, so they will follow up about it.")
         const say = await gen("a warm one-sentence reply telling the client a quick representation agreement is needed before touring and their agent has been notified",
           [], "Before we tour, there's a quick representation agreement to sign — I've flagged it for your agent to send over.")
         return { ok: true, outcome: "bba_required_proposed", spoken: say.body, proposalId: p.id }
       }
-      return { ok: false, outcome: "needs_detail", spoken: "I couldn't put that showing in just yet — your agent will follow up." }
+      return handToAgent("needs_detail", "I couldn't book that showing just yet, so I've sent your message to your agent.")
     }
 
     case "propose_to_agent": {
@@ -104,17 +139,18 @@ export async function dispatchClientAction(input: ClientActionInput, client?: Sv
         rationale:          `Client portal request: "${input.message}" — seller action, awaiting agent approval`,
         channel:            "portal",
       }, client)
+      if (!p.ok) return handToAgent("proposed_to_agent", "I've sent your message to your agent in Messages.")
       const say = await gen("a warm one-sentence reply telling the seller their request was passed to their agent to review and confirm",
         [], "I've passed that to your agent to review — they'll confirm with you shortly.")
-      return { ok: p.ok, outcome: "proposed_to_agent", spoken: say.body, proposalId: p.id }
+      return { ok: true, outcome: "proposed_to_agent", spoken: say.body, proposalId: p.id }
     }
 
     case "open_search":
       // Search is open (no BBA, no gate). The portal surface runs smartSearch; the concierge acks.
-      return { ok: true, outcome: "search", spoken: "On it — pulling up homes that match what you described." }
+      return handToAgent("search", "I've sent what you're looking for to your agent.")
 
     case "advisory":
     default:
-      return { ok: true, outcome: "advisory", spoken: "" }
+      return handToAgent("advisory", "I've sent your message to your agent — their reply will show in Messages.")
   }
 }
