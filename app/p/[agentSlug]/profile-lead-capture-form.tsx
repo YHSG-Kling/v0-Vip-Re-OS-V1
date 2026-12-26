@@ -145,7 +145,7 @@ export function ProfileLeadCaptureForm({
       {/* The words at 14 px from sm (lane XF), as the listing page's forms set them: 12 px is the widget floor (Y9) and this page
           has the room. The two legal links wear the listing page's outlined 44 px style (./public-showing-form.tsx), so the
           brokerage's two public pages draw them one way. The words, label and boxes are the component's, unchanged. */}
-      <ConsentBoxes {...consent.boxProps} idPrefix="profile-consent" compact className="pt-1 sm:text-sm [&_[data-privacy-notice-link]]:rounded-md [&_[data-privacy-notice-link]]:border [&_[data-privacy-notice-link]]:border-border [&_[data-privacy-notice-link]]:px-3 [&_[data-terms-link]]:min-w-11 [&_[data-terms-link]]:justify-center [&_[data-terms-link]]:rounded-md [&_[data-terms-link]]:border [&_[data-terms-link]]:border-border [&_[data-terms-link]]:px-3" />
+      <ConsentBoxes {...consent.boxProps} idPrefix="profile-consent" className="pt-1 [&_[data-privacy-notice-link]]:rounded-md [&_[data-privacy-notice-link]]:border [&_[data-privacy-notice-link]]:border-border [&_[data-privacy-notice-link]]:px-3 [&_[data-terms-link]]:min-w-11 [&_[data-terms-link]]:justify-center [&_[data-terms-link]]:rounded-md [&_[data-terms-link]]:border [&_[data-terms-link]]:border-border [&_[data-terms-link]]:px-3" />
 
       {error && (
         <p className="text-xs text-red-600 flex items-center gap-1">

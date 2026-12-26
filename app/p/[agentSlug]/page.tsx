@@ -282,7 +282,7 @@ export default async function AgentPublicProfilePage({
             </div>
           )}
 
-          <div className="flex-1 min-w-0">
+          <div className="w-full min-w-0 flex-1 sm:w-auto">
             <h1 className="text-3xl font-bold">{profile.fullName}</h1>
             {aboutLine ? (
               <p className="mt-1 max-w-prose text-sm leading-relaxed text-gray-700" data-agent-about-line="">{aboutLine}</p>
@@ -323,41 +323,52 @@ export default async function AgentPublicProfilePage({
 
             {/* Each action IS its link (Button asChild): a <button> inside an <a> was a dead control to a keyboard and a screen
                 reader — the capture's dead-control scan named "Email" (wave 159 round QZ, lane SE). The address is the one this
-                page publishes for the agent (users.email); with none on file there is no Email action. */}
-            <div className="flex flex-wrap gap-2 mt-4">
-              {phoneDisplay && (
-                <Button asChild size="sm" variant={primaryContact === "call" ? "default" : "outline"} className="gap-1.5" style={primaryContact === "call" ? filledStyle : undefined}>
-                  <a href={`tel:${phoneDisplay}`} data-agent-primary-action={primaryContact === "call" ? "" : undefined}>
-                    <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                    Call {firstName}
+                page publishes for the agent (users.email); with none on file there is no Email action.
+                TWO BUTTONS, THE REST AS LINKS (wave 159 round QZ, lane YB): four equal buttons wrapped into a ragged stack at
+                390, and "Email" and "Send a message" were two near-duplicate ways to write at the same weight. The buttons are
+                the first direct contact (filled) and the way to the form; the other contacts and the home-value page are text
+                links under them. Every control is 44 px; on a phone the buttons are full width. */}
+            <div className="mt-4" data-agent-actions="">
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                {phoneDisplay && (
+                  <Button asChild size="sm" variant="default" className="min-h-11 gap-1.5 px-4" style={filledStyle}>
+                    <a href={`tel:${phoneDisplay}`} data-agent-primary-action="">
+                      <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                      Call {firstName}
+                    </a>
+                  </Button>
+                )}
+                {primaryContact === "email" && (
+                  <Button asChild size="sm" variant="default" className="min-h-11 gap-1.5 px-4" style={filledStyle}>
+                    <a href={`mailto:${profile.email}`} data-agent-email="" data-agent-primary-action="">
+                      <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                      Email {firstName}
+                    </a>
+                  </Button>
+                )}
+                {/* THE WAY TO THE FORM (wave 159 round QZ, lane XF): at 390 the form is the page's last block, below every listing,
+                    and the header offered no way to it. An OUTLINE link to it (#contact), so the header keeps its one filled action. */}
+                <Button asChild size="sm" variant="outline" className="min-h-11 gap-1.5 px-4">
+                  <a href="#contact" data-agent-message-link="">
+                    <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                    Send {firstName} a message
                   </a>
                 </Button>
-              )}
-              {profile.email && (
-                <Button asChild size="sm" variant={primaryContact === "email" ? "default" : "outline"} className="gap-1.5" style={primaryContact === "email" ? filledStyle : undefined}>
-                  <a href={`mailto:${profile.email}`} data-agent-email="" data-agent-primary-action={primaryContact === "email" ? "" : undefined}>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-6" data-agent-more-actions="">
+                {primaryContact === "call" && profile.email && (
+                  <a href={`mailto:${profile.email}`} data-agent-email="" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-gray-800 underline underline-offset-4">
                     <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                     Email {firstName}
                   </a>
-                </Button>
-              )}
-              {/* THE WAY TO THE FORM (wave 159 round QZ, lane XF): at 390 the form is the page's last block, below every listing,
-                  and the header offered no way to it. An OUTLINE link to it (#contact), so the header keeps its one filled action. */}
-              <Button asChild size="sm" variant="outline" className="gap-1.5">
-                <a href="#contact" data-agent-message-link="">
-                  <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                  Send {firstName} a message
-                </a>
-              </Button>
-              {/* ONE PRIMARY PER VIEW (wave 159 round QZ, lane UG): this was a filled button in the brand color while the page's
-                  main block, the contact form, ends in its own filled "Send Message" — two primaries competing. It is an outline
-                  action now, like Call and Email beside it; "Send Message" is the page's one filled button. */}
-              <Button asChild size="sm" variant="outline" className="gap-1.5" data-agent-home-value="">
-                <Link href={`/home-value/${agentSlug}`}>
+                )}
+                {/* ONE PRIMARY PER VIEW (wave 159 round QZ, lane UG): never filled — the page's main block, the contact form,
+                    ends in its own filled "Send Message". */}
+                <Link href={`/home-value/${agentSlug}`} data-agent-home-value="" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-gray-800 underline underline-offset-4">
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   What&apos;s My Home Worth?
                 </Link>
-              </Button>
+              </div>
             </div>
           </div>
         </div>
@@ -373,12 +384,14 @@ export default async function AgentPublicProfilePage({
           bio, stats or reviews stored the form was the wide column's ONLY block, so no rebalancing could fill it. The listings and
           the brokerage card are now one band across the page (the listings two across, the brokerage card beside them from lg),
           and the form below it takes the page's whole width, its fields two across from md (./profile-lead-capture-form.tsx).
+          ONE COLUMN (wave 159 round QZ, lane YB): beside the listings the brokerage card held two lines and left the rest of its
+          column blank at 1440. The listings take the page's width and the brokerage is one row under them.
           Source order is unchanged: the listings first, the form last. */}
       <main className="max-w-5xl mx-auto px-6 py-8 space-y-6" data-agent-page-body="">
-        <aside className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-6" aria-label={`${firstName}'s listings and brokerage`} data-agent-listings-band="">
+        <aside className="space-y-4" aria-label={`${firstName}'s listings and brokerage`} data-agent-listings-band="">
           {/* Active Listings — a listing with no photo yet shows the titled cover, never a blank box */}
           {listings.length > 0 && (
-            <Card className="gap-0 py-0 lg:col-span-2">
+            <Card className="gap-0 py-0">
               <CardContent className="p-5">
                 <h2 className="text-base font-semibold mb-3 flex items-center gap-2">
                   <HomeIcon className="h-4 w-4" aria-hidden="true" />
@@ -386,7 +399,7 @@ export default async function AgentPublicProfilePage({
                       list shows six of them); a refused read prints no number. */}
                   {profile.listingsActive != null ? `Active Listings (${profile.listingsActive})` : "Active Listings"}
                 </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:[&>*:only-child]:col-span-2">
                   {listings.map((l) => {
                     // The address once per card (lane TE). With no photo the card is TYPOGRAPHIC (lane UG): a thin band in the
                     // brokerage's color with its mark, the street and "Photos coming soon", then the price large, the city and
@@ -425,13 +438,13 @@ export default async function AgentPublicProfilePage({
             </Card>
           )}
 
-          <Card className={`gap-0 py-0 ${listings.length > 0 ? "lg:self-start" : "lg:col-span-3"}`} data-agent-brokerage-card="">
-            <CardContent className="p-4 text-xs text-gray-600 space-y-2">
+          <Card className="gap-0 py-0" data-agent-brokerage-card="">
+            <CardContent className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-2 text-xs text-gray-600">
               <p className="font-semibold uppercase tracking-wide text-gray-700">Brokerage</p>
               <p>{profile.brokerageName ?? "—"}</p>
               {profile.brokeragePhone && (
                 <p>
-                  <a href={`tel:${profile.brokeragePhone}`} className="inline-flex items-center gap-1 hover:underline">
+                  <a href={`tel:${profile.brokeragePhone}`} className="inline-flex min-h-11 items-center gap-1 hover:underline">
                     <Phone className="h-3 w-3" aria-hidden="true" /> {profile.brokeragePhone}
                   </a>
                 </p>

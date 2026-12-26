@@ -1224,10 +1224,10 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
    *  lead path, app/listings/[listingId]/public-showing-form.tsx) — only while that listing is publicly visible, so this names
    *  no listing the public site would not already show. Null otherwise. */
   privateShowingHref: string | null
-  listing: { address: string; city: string | null; state: string | null } | null
+  listing: { address: string; city: string | null; state: string | null; facts?: { price: number | null; beds: number | null; baths: number | null; sqft: number | null } | null } | null
   brokerageName: string | null
   branding: { appName: string | null; logoUrl: string | null; primaryColor: string | null } | null
-  agent: { displayName: string | null; photoUrl: string | null } | null
+  agent: { displayName: string | null; photoUrl: string | null; phone?: string | null; phoneIsOffice?: boolean } | null
   /** wave 147 (lane 147Z): a broker open's sign-ins are cooperating agents — the kiosk asks no consumer consent of them
    *  (app/api/open-house/attend/route.ts records the visit and creates no consumer contact). */
   brokerOpen: boolean
@@ -1243,7 +1243,7 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
   const { data: event, error: eventErr } = await serviceClient
     .from("open_house_events")
     .select(
-      "id, event_date, start_time, end_time, timezone, status, brokerage_id, agent_id, event_type, listings:listing_id (id, address, city, state, status, deleted_at, brokerages:brokerage_id (name, primary_color))"
+      "id, event_date, start_time, end_time, timezone, status, brokerage_id, agent_id, event_type, listings:listing_id (id, address, city, state, status, deleted_at, list_price, bedrooms, bathrooms, sqft, brokerages:brokerage_id (name, primary_color, phone))"
     )
     .eq("id", eventId)
     .in("status", ["scheduled", "marketing", "active"])
@@ -1252,32 +1252,35 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
   if (eventErr || !event) return null
 
   const listingRow = (event.listings ?? null) as unknown as
-    | { id?: string | null; address: string | null; city: string | null; state: string | null; status?: string | null; deleted_at?: string | null; brokerages?: { name: string | null; primary_color?: string | null } | null }
+    | { id?: string | null; address: string | null; city: string | null; state: string | null; status?: string | null; deleted_at?: string | null; list_price?: number | null; bedrooms?: number | null; bathrooms?: number | null; sqft?: number | null; brokerages?: { name: string | null; primary_color?: string | null; phone?: string | null } | null }
     | null
   const eventRow = event as unknown as { event_date: string; start_time: string | null; end_time: string | null; timezone?: string | null }
   // The one row predicate (lib/listings/listing-status-sync.ts isListingPubliclyVisible): a public status AND not archived.
   const showingHref = listingRow?.id && isListingPubliclyVisible(listingRow) ? `/listings/${encodeURIComponent(String(listingRow.id))}#schedule` : null
 
-  // Agent display identity: agents.id -> agents.user_id -> users. Name and photo
-  // only; the ids and the email stay on the server.
-  let agent: { displayName: string | null; photoUrl: string | null } | null = null
+  // Agent display identity: agents.id -> agents.user_id -> users. Name, photo and the
+  // phone the public listing and agent pages already print; the ids and the email stay on the server.
+  let agent: { displayName: string | null; photoUrl: string | null; phone: string | null; phoneIsOffice: boolean } | null = null
   if (event.agent_id) {
     const { data: agentRow } = await serviceClient
       .from("agents")
-      .select("user_id, photo_url")
+      .select("user_id, photo_url, phone_office, phone_mobile")
       .eq("id", event.agent_id)
       .maybeSingle()
 
     if (agentRow?.user_id) {
       const { data: userRow } = await serviceClient
         .from("users")
-        .select("first_name, last_name")
+        .select("first_name, last_name, phone")
         .eq("id", agentRow.user_id)
         .maybeSingle()
 
       const displayName =
         [userRow?.first_name, userRow?.last_name].filter(Boolean).join(" ") || null
-      agent = { displayName, photoUrl: agentRow.photo_url ?? null }
+      // The one order (brand cascade, the listing page): the agent's office line, mobile, seat phone; else the brokerage's, said as such.
+      const own = [agentRow.phone_office, agentRow.phone_mobile, userRow?.phone].map((p) => String(p ?? "").trim()).find(Boolean) ?? null
+      const office = own ? null : String(listingRow?.brokerages?.phone ?? "").trim() || null
+      agent = { displayName, photoUrl: agentRow.photo_url ?? null, phone: own ?? office, phoneIsOffice: !!office }
     }
   }
 
@@ -1315,7 +1318,11 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
     ended: eventHasEnded({ date: eventRow.event_date, endTime: eventRow.end_time, timeZone: eventRow.timezone ?? null }),
     privateShowingHref: showingHref,
     listing: listingRow?.address
-      ? { address: listingRow.address, city: listingRow.city ?? null, state: listingRow.state ?? null }
+      ? {
+          address: listingRow.address, city: listingRow.city ?? null, state: listingRow.state ?? null,
+          // The home's facts, only for a home the public site already shows (the showing link's own rule).
+          facts: showingHref ? { price: listingRow.list_price ?? null, beds: listingRow.bedrooms ?? null, baths: listingRow.bathrooms ?? null, sqft: listingRow.sqft ?? null } : null,
+        }
       : null,
     brokerageName: listingRow?.brokerages?.name ?? null,
     branding,

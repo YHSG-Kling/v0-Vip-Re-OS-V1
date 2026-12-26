@@ -119,9 +119,9 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
     const boxB = phoneBox && (!offered.includes("sms") || value.marketing.sms === true) && (!offered.includes("voice") || value.marketing.voice === true)
     return (
       // READABLE, AND TAPPABLE (wave 159 round QZ, lane WB): the words and notes were the muted grey at 12 px over a long block,
-      // and the two legal links were ~18 px tall tap targets. The block's text is now the foreground at 80% (the words, boxes and
-      // attributes are unchanged — the owner's), and each legal link is a 44 px target.
-      <div className={`space-y-2 ${text} text-foreground/80 ${className ?? ""}`} data-consent-component={wording.version} data-consent-sender={wording.brandName}>
+      // and the two legal links were ~18 px tall tap targets. The block's text is the full foreground (lane YB: 80% still read as
+      // small grey type; the words, boxes and attributes are unchanged — the owner's), and each legal link is a 44 px target.
+      <div className={`space-y-2 ${text} text-foreground ${className ?? ""}`} data-consent-component={wording.version} data-consent-sender={wording.brandName}>
         {/* THE LABEL LEADS THE WORDS IT QUALIFIES (wave 159 round QZ, lane UG). The owner's label is a statement about the
             WORDING — "the label every C15 two-box form shows beside its words until licensed counsel approves this exact version"
             (consent-component.ts CONSENT_COUNSEL_REVIEW_LABEL, addendum §4). It was the block's LAST line, so it sat between the
@@ -135,8 +135,10 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
             kiosk), this outline was the third box deep at 390 and left the words a ~195 px column, its legend astride the line.
             Below sm the boxes stand under their legend with no outline; from sm the outline is as it was. The words, the legend,
             the boxes and every attribute are unchanged. */}
-        <fieldset className="space-y-1 sm:rounded-md sm:border sm:border-border sm:p-2" data-consent-two-box={wording.version}>
-          <legend className="font-medium text-foreground sm:px-1">{wording.marketingLead}</legend>
+        {/* A LEGEND THAT WRAPS SAT ON THE BORDER (wave 159 round QZ, lane YB): at 1440 the lead form's and the kiosk's two-line
+            legend straddled the outline. Floated, it is an ordinary first line inside the box, and the boxes clear it. */}
+        <fieldset className="space-y-1 sm:rounded-md sm:border sm:border-border sm:p-2 [&>label]:clear-left" data-consent-two-box={wording.version}>
+          <legend className="float-left w-full font-medium text-foreground sm:px-1">{wording.marketingLead}</legend>
           <ConsentCheck id={`${idPrefix}-box-a`} box="box_a" title="Service and appointment messages." text={wording.boxA}
             checked={value.serviceUpdates === true}
             onToggle={(next, via) => { tick("box_a", next, via); onChange({ ...value, serviceUpdates: next }) }} />
