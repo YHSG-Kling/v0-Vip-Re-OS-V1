@@ -278,6 +278,9 @@ interface ReferralContext {
   ask: string
   entityType: string | null
   entityId: string | null
+  /** The caller's clock, when it has one (a guard's fixed instant). A loader that needs "now" reads it ONCE — this, or a single
+   *  `new Date()` — and uses that one instant for its window and for which readings are current (lane YE). */
+  now?: Date
 }
 
 type FactLoader = (svc: Svc, ctx: ReferralContext) => Promise<{ facts: string[]; citations: string[] }>
@@ -465,7 +468,10 @@ async function loadOrganicContentFactsInto(
 
 /** Paid side: live campaign spend / leads / CPL — the ad-outcome-loop's own shape. */
 const loadAdsManagerFacts: FactLoader = async (svc, ctx) => {
-  const since = new Date(Date.now() - 30 * 86_400_000).toISOString()
+  // ONE clock for the window and for currency (wave 159 round QZ, lane YE, OI-P10-7): the Ads Manager argues live budget, so a
+  // campaign whose newest reading is older than AD_READING_STALE_AFTER_MS is said to be stale and never argued as current.
+  const now = ctx.now ?? new Date()
+  const since = new Date(now.getTime() - 30 * 86_400_000).toISOString()
   const { data: campaigns } = await svc.from("ad_campaigns")
     .select("id, campaign_name, status, daily_budget")
     .eq("brokerage_id", ctx.brokerageId).in("status", [...AD_CAMPAIGN_RUNNING_STATUSES]).limit(10)
@@ -473,14 +479,20 @@ const loadAdsManagerFacts: FactLoader = async (svc, ctx) => {
   // EACH CAMPAIGN'S NEWEST READING (wave 159 round QZ, lane XG): an ad_performance row is the platform's own last-30-days total
   // as of its sync (lib/kernel/ads.ts newestAdReadingPerCampaign), so adding the window's rows argued from up to 120× the real
   // spend. A refused read is said, never argued as a campaign with no spend.
-  const { newestAdReadingPerCampaign, AD_READING_TIE_WINDOW } = await import("@/lib/kernel/ads")
+  const { newestAdReadingPerCampaign, AD_READING_TIE_WINDOW, AD_READING_STALE_AFTER_MS } = await import("@/lib/kernel/ads")
   for (const c of (campaigns ?? []) as any[]) {
     const { data: perf, error: perfErr } = await svc.from("ad_performance")
       .select("id, ad_campaign_id, captured_at, spend, leads").eq("ad_campaign_id", c.id).eq("brokerage_id", ctx.brokerageId)
       .gte("captured_at", since).order("captured_at", { ascending: false }).limit(AD_READING_TIE_WINDOW)
     if (perfErr) { facts.push(`"${c.campaign_name ?? "campaign"}" (${c.status}) — its ad results could not be read`); continue }
-    const reading = newestAdReadingPerCampaign((perf ?? []) as any[]).byCampaign.get(String(c.id)) as any
+    const newest = newestAdReadingPerCampaign((perf ?? []) as any[], { now, staleAfterMs: AD_READING_STALE_AFTER_MS })
+    const reading = newest.byCampaign.get(String(c.id)) as any
     if (!reading) { facts.push(`"${c.campaign_name ?? "campaign"}" (${c.status}) — no ad results synced in 30d`); continue }
+    if (newest.stale.has(String(c.id))) {
+      facts.push(`"${c.campaign_name ?? "campaign"}" (${c.status}) — not updated since ${String(reading.captured_at ?? "").slice(0, 10) || "an undated reading"} (older than ${AD_READING_STALE_AFTER_MS / 3_600_000} hours), so its figures are not current and no budget is argued on them`)
+      citations.push(`ad_performance.stale_since=${String(reading.captured_at ?? "undated")} (ad_performance.id=${reading.id ?? "?"}, the newest reading of ad_campaigns.id=${c.id})`)
+      continue
+    }
     const spend = Number(reading.spend) || 0
     const leads = Number(reading.leads) || 0
     const cpl = leads > 0 ? spend / leads : null

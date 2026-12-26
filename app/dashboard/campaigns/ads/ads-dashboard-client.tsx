@@ -75,7 +75,7 @@ import {
   launchAdCampaign,
   updateCampaignStatus,
 } from "@/lib/ads/ad-creator"
-import { adCallToActionLabel, adCampaignAccountNotice, adCampaignFilterKey, adCampaignStatusTabs, adObjectiveLabel, adPlatformLabel, adReadingWindowLabel, adResultsScopeLine, adSpendLabel, adStatusLabel, type TargetingConfig } from "@/lib/ads/ad-creator-types"
+import { adCallToActionLabel, adCampaignAccountNotice, adCampaignFilterKey, adCampaignStatusTabs, adObjectiveLabel, adPlatformLabel, adReadingStaleNotice, adReadingWindowLabel, adResultsScopeLine, adSpendLabel, adStatusLabel, type TargetingConfig } from "@/lib/ads/ad-creator-types"
 import {
   createAudience,
   approveAudience,
@@ -177,6 +177,12 @@ interface AdsDashboardClientProps {
   performanceData: AdPerformance[]
   /** Set when loadAdsWorkspace's bounded read was cut (lib/kernel/ads.ts performanceReadCut); its note is printed as-is. */
   performanceReadCut?: { note: string } | null
+  /**
+   * Which readings are CURRENT (lib/kernel/ads.ts loadAdsWorkspace readingCurrency — wave 159 round QZ, lane YE, OI-P10-7): the
+   * campaigns whose newest reading is older than 48 hours at the page's clock. They keep their figures here, say "Not updated
+   * since …", and are left out of the KPI totals. The client reads no clock of its own; absent, nothing is marked stale.
+   */
+  readingCurrency?: { asOf: string; staleAfterHours: number; staleCampaigns: Array<{ campaignId: string; capturedAt: string | null }> } | null
   /** The KPI tiles, worded on the server from the kernel's ONE summary (lib/kernel/ads.ts presentAdsKpis) — printed, never recomputed. */
   kpis?: { tiles: AdsKpiTile[]; note: string | null } | null
   /** The "tell me the ad you want" prompt, rendered under the page title (the title comes first). */
@@ -364,6 +370,7 @@ export function AdsDashboardClient({
   campaigns: initialCampaigns,
   performanceData,
   performanceReadCut = null,
+  readingCurrency = null,
   audiences: initialAudiences,
   adConnections = [],
   campaignAccountTruth = {},
@@ -530,6 +537,12 @@ export function AdsDashboardClient({
   const campaignById = new Map(campaigns.map((c) => [c.id, c]))
   const readingWindowOf = (r: AdPerformance | null): string | null =>
     r ? adReadingWindowLabel({ capturedAt: r.captured_at, targetingConfig: campaignById.get(r.ad_campaign_id)?.targeting_config }) : null
+  // A STALE campaign (lane YE, OI-P10-7): the server listed it in readingCurrency; its figures still show, with this line.
+  const staleReadingAt = new Map((readingCurrency?.staleCampaigns ?? []).map((x) => [x.campaignId, x.capturedAt] as const))
+  const staleNoticeOf = (campaign: AdCampaign): string | null =>
+    staleReadingAt.has(campaign.id)
+      ? adReadingStaleNotice({ status: campaign.status, capturedAt: staleReadingAt.get(campaign.id), targetingConfig: campaign.targeting_config })
+      : null
 
   // ── MAY THIS AUDIENCE BE USED AS AN EXCLUSION? ────────────────────────────
   // THE SAME PURE GATE THE SERVER RUNS (lib/ads/audience-exclusion.ts), asked
@@ -899,7 +912,7 @@ export function AdsDashboardClient({
 
   // Status tabs — one per badge a card can show, each campaign counted once, so they always sum to All (an Ended campaign had
   // no tab, and "Live" counted campaigns whose cards said "Account disconnected"). Empty tabs are left out. Wave 159 QZ, lane TF.
-  const resultsScope = adResultsScopeLine({ campaigns, rows: performanceData, accountTruth: campaignAccountTruth })
+  const resultsScope = adResultsScopeLine({ campaigns, rows: performanceData, accountTruth: campaignAccountTruth, staleness: readingCurrency })
 
   const statusTabs = adCampaignStatusTabs(
     campaigns.map((c) => ({ status: c.status, platform: c.platform, accountTruth: campaignAccountTruth[c.id] })),
@@ -932,7 +945,8 @@ export function AdsDashboardClient({
               notice below. When the server's bounded read was cut, its note says so (lib/kernel/ads.ts performanceReadCut). */}
           {(resultsScope || performanceReadCut) && (
             <div className="mb-3 space-y-1 text-sm text-muted-foreground" data-ads-results-scope>
-              {resultsScope && <p>{resultsScope.totals}</p>}
+              {/* The totals say how many campaigns they leave out (lane YE, OI-P10-7): a stale campaign is not in them. */}
+              {resultsScope && <p>{resultsScope.totals}{resultsScope.leftOut && <> <span data-ads-left-out>{resultsScope.leftOut}</span></>}</p>}
               {resultsScope?.stale && <p className="text-amber-800">{resultsScope.stale}</p>}
               {performanceReadCut && <p data-ads-read-cut>{performanceReadCut.note}</p>}
             </div>
@@ -1069,6 +1083,7 @@ export function AdsDashboardClient({
                       accountTruth: campaignAccountTruth[campaign.id], lastResultAt,
                     })
                     const objectiveLabel = adObjectiveLabel(campaign.objective)
+                    const staleNotice = staleNoticeOf(campaign)
 
                     return (
                       <Card
@@ -1205,6 +1220,7 @@ export function AdsDashboardClient({
                               <span>{campaignCtr.toFixed(2)}% CTR</span>
                             </div>
                           )}
+                          {staleNotice && <p className="-mt-2 mb-4 text-xs text-amber-800" data-ad-reading-stale>{staleNotice}</p>}
 
                           {/* Creative Variations */}
                           {campaign.ad_creative_variations && campaign.ad_creative_variations.length > 0 ? (
@@ -1802,6 +1818,7 @@ export function AdsDashboardClient({
                                 </Badge>
                               </div>
                               {readingWindow && <div className="text-xs text-muted-foreground" data-ad-reading-window>{readingWindow}</div>}
+                              {staleNoticeOf(campaign) && <div className="text-xs text-amber-800" data-ad-reading-stale>{staleNoticeOf(campaign)}</div>}
                             </TableCell>
                             <TableCell className="text-right">{adSpendLabel(spend)}</TableCell>
                             <TableCell className="text-right">{impressions.toLocaleString()}</TableCell>

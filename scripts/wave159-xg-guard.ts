@@ -22,6 +22,13 @@
  *   S  the screen words and the rendered card / table; the window constant against the ingest's own literal
  *   F  the preview fixture writes snapshot rows (cumulative within the window; no creative id the writer never sets)
  *   A  census: every file that READS ad_performance goes through the reducer (stripped source; positive control)
+ *   AS the writer side: an asset's performance keeps each campaign's newest reading (integrator)
+ *   ST STALE READINGS (lane YE, OI-P10-7 — the integrator's ruling under the owner's delegation): a campaign whose newest reading
+ *      is older than 48 hours (AD_READING_STALE_AFTER_MS, eight missed 6-hour syncs) leaves every CURRENT total — the workspace
+ *      headline figures, the Ads Manager's rebalance, proposer, overrun detector and budget arguments — and still shows with
+ *      "Not updated since <date>: …" while the totals say how many campaigns they leave out. HISTORICAL windows (the monthly ROI
+ *      recalculation, a closed period's roll-up, the twin, the ROI ledger) read their own window and do not move. Staleness is an
+ *      option only a current reader passes, with `now` from the caller; the census classifies every reader as one or the other.
  *   P  registration: package.json runs this guard exactly once in the chain
  *
  * SIMULATED: an in-memory database (scripts/in-memory-supabase.ts) with the live column names; no live row read or written, no
@@ -30,6 +37,7 @@
  * door, the autonomy envelope (always refuses, so no money moves). Relative dates from NOW only.
  *
  * Red at base:  W159XG_ROOT=<export of 9ea5a9065> npx tsx scripts/wave159-xg-guard.ts
+ *               (section ST: W159XG_ROOT=<export of 5cb32e82c>; every ST "NEGATIVE" is red there)
  * Run:          npx tsx scripts/wave159-xg-guard.ts
  * Labels:       "<ID> NEGATIVE" must be red at base; "POSITIVE" and "CONTROL" may hold at base too.
  * Last lines:   N passed, M failed · WAVE159_XG_PASS | WAVE159_XG_FAIL · BLIND SPOTS
@@ -237,9 +245,11 @@ async function main() {
   {
     const loadWs = fn(ADS, "loadAdsWorkspace")
     const camp = (cid: string, name: string, status = "live"): Row => ({ id: cid, brokerage_id: B, campaign_name: name, platform: "facebook", objective: "leads", status, daily_budget: 25, created_at: ago(40 * DAY), targeting_config: {} })
+    // PIN MOVED (wave 159 round QZ, lane YE): loadAdsWorkspace takes the CALLER's clock (`now`, required — OI-P10-7 decides which
+    // readings are current from it). The guard's clock is NOW; without it the load refuses (section ST, ST2d).
     const run = async (seed: Record<string, Row[]>, refuse: Rule | null = null) => {
       use(seed, refuse)
-      return (await quiet(() => loadWs!({ ctx: { brokerageId: B, userId: USER, agentId: null } }))).r as any
+      return (await quiet(() => loadWs!({ ctx: { brokerageId: B, userId: USER, agentId: null }, now: NOW }))).r as any
     }
     if (!loadWs) check("W1 NEGATIVE loadAdsWorkspace loads", false, absent(`loadAdsWorkspace ${ADS.__err ?? ""}`))
     else {
@@ -252,7 +262,10 @@ async function main() {
       // 1,000 fresher readings of one live campaign, and ONE older reading of a campaign whose account stopped syncing.
       const flood: Row[] = []
       for (let n = 0; n < 1000; n++) flood.push(reading(`flood-${String(n).padStart(4, "0")}`, C1, ago(n * 60_000), NEW))
-      flood.push(reading(id("f", 9), C2, ago(5 * DAY), OLD))
+      // PIN MOVED (wave 159 round QZ, lane YE): C2's reading was 5 days old. A reading older than 48 hours now leaves the CURRENT
+      // totals (OI-P10-7; section ST holds that), so W3 — which proves the bounded read, not staleness — puts it 20 hours back:
+      // still past every one of the 1,000 flood readings (they span 16.65 hours), still current, so both campaigns count ($800).
+      flood.push(reading(id("f", 9), C2, ago(20 * 3_600_000), OLD))
       const w3 = await run({ ad_campaigns: [camp(C1, "Open house weekend"), camp(C2, "Market report", "paused")], ad_performance: flood })
       const ws3 = w3?.workspace
       check("W3 NEGATIVE — past the 1,000-reading bound, a campaign whose newest reading fell beyond it is read on its own: both campaigns show their reading, and the cut is SAID",
@@ -573,21 +586,17 @@ async function main() {
     check("F3 POSITIVE — each campaign's newest reading agrees with itself (ctr = clicks ÷ impressions, cost per lead = spend ÷ leads), the figures a card prints", byCampaign.size >= 3 && sane)
   }
 
-  // ═══ A. THE CENSUS ══════════════════════════════════════════════════════════════════════════════════════════════════
-  section("A · census: every file that READS ad_performance goes through the one reducer")
-  {
-    /** A READ of the table in stripped source: `.from("ad_performance")` not followed by an insert, or a helper handed the name. */
-    const readSites = (src: string): number => {
-      const s = stripComments(src)
-      let n = 0
-      for (const m of s.matchAll(/\.from\(\s*["'`]ad_performance["'`]\s*\)([\s\S]{0,40})/g)) if (!/^\s*\.\s*(insert|upsert|update|delete)\b/.test(m[1])) n++
-      n += (s.match(/readByIds\([^)]*?["'`]ad_performance["'`]/g) ?? []).length
-      return n
-    }
-    const usesReducer = (src: string) => /\b(newestAdReadingPerCampaign|totalNewestAdReadings)\s*\(/.test(tokens(src))
-    check("A1 POSITIVE CONTROL — the finder sees a planted summing read (and not a write, nor a tombstone naming the table)",
-      readSites(`const { data } = await svc.from("ad_performance").select("spend").eq("ad_campaign_id", id)`) === 1 && !usesReducer(`const { data } = await svc.from("ad_performance").select("spend")`)
-        && readSites(`await svc.from("ad_performance").insert(row)`) === 0 && readSites(`// TOMBSTONE: svc.from("ad_performance").select("spend") lived here`) === 0)
+  /** A READ of the table in stripped source: `.from("ad_performance")` not followed by an insert, or a helper handed the name.
+   *  (Hoisted out of section A by lane YE so section ST classifies the same reader set; the finder is unchanged.) */
+  const readSites = (src: string): number => {
+    const s = stripComments(src)
+    let n = 0
+    for (const m of s.matchAll(/\.from\(\s*["'`]ad_performance["'`]\s*\)([\s\S]{0,40})/g)) if (!/^\s*\.\s*(insert|upsert|update|delete)\b/.test(m[1])) n++
+    n += (s.match(/readByIds\([^)]*?["'`]ad_performance["'`]/g) ?? []).length
+    return n
+  }
+  /** Every .ts/.tsx under app/, lib/, components/ (the census corpus of section A, reused by section ST). */
+  const censusFiles = (): string[] => {
     const files: string[] = []
     const walk = (dir: string) => {
       const abs = join(ROOT, dir)
@@ -600,6 +609,17 @@ async function main() {
       }
     }
     for (const d of ["app", "lib", "components"]) walk(d)
+    return files
+  }
+
+  // ═══ A. THE CENSUS ══════════════════════════════════════════════════════════════════════════════════════════════════
+  section("A · census: every file that READS ad_performance goes through the one reducer")
+  {
+    const usesReducer = (src: string) => /\b(newestAdReadingPerCampaign|totalNewestAdReadings)\s*\(/.test(tokens(src))
+    check("A1 POSITIVE CONTROL — the finder sees a planted summing read (and not a write, nor a tombstone naming the table)",
+      readSites(`const { data } = await svc.from("ad_performance").select("spend").eq("ad_campaign_id", id)`) === 1 && !usesReducer(`const { data } = await svc.from("ad_performance").select("spend")`)
+        && readSites(`await svc.from("ad_performance").insert(row)`) === 0 && readSites(`// TOMBSTONE: svc.from("ad_performance").select("spend") lived here`) === 0)
+    const files = censusFiles()
     const readers = files.map((f) => ({ f, src: raw(f) })).filter((x) => x.src.includes("ad_performance") && readSites(x.src) > 0)
     const missing = readers.filter((x) => !usesReducer(x.src)).map((x) => relative(ROOT, join(ROOT, x.f)))
     check("A2 CONTROL — the census finds the readers (≥ 10 files read ad_performance)", readers.length >= 10, readers.map((x) => x.f))
@@ -634,6 +654,225 @@ async function main() {
       /learnFromPerformance\([\s\S]{0,400}?snapshotKey:\s*`ad_campaign:\$\{c\.id\}`/.test(ingest))
   }
 
+  // ═══ ST. STALE READINGS LEAVE CURRENT TOTALS; HISTORICAL WINDOWS DO NOT MOVE (lane YE · OI-P10-7) ═══════════════════════
+  section("ST · a campaign whose newest reading is older than 48 hours leaves the CURRENT totals — and no historical window moves")
+  {
+    const H48 = 48 * 3_600_000
+    const STALE_MS: number | undefined = ADS?.AD_READING_STALE_AFTER_MS
+    const cur = { now: NOW, staleAfterMs: STALE_MS ?? H48 }
+    const stCamp = (cid: string, name: string, status = "live"): Row => ({ id: cid, brokerage_id: B, campaign_name: name, platform: "facebook", objective: "leads", status, daily_budget: 25, created_at: ago(40 * DAY), targeting_config: {} })
+    const STALE_ID = id("f", 52), FRESH_ID = id("f", 51)
+    const staleAt = ago(3 * DAY), freshAt = ago(1 * DAY)
+    const loadWs = fn(ADS, "loadAdsWorkspace"), total = fn(ADS, "totalNewestAdReadings"), newest = fn(ADS, "newestAdReadingPerCampaign")
+    check("ST0 NEGATIVE — ONE threshold constant in the ads kernel: AD_READING_STALE_AFTER_MS is 48 hours (eight missed 6-hour syncs)",
+      STALE_MS === H48, STALE_MS ?? absent("AD_READING_STALE_AFTER_MS"))
+
+    // ST1 / ST2 — the workspace headline totals, driven through loadAdsWorkspace with the caller's clock.
+    const wsRun = async (c2At: string) => {
+      use({ ad_campaigns: [stCamp(C1, "Open house weekend"), stCamp(C2, "Market report")], ad_performance: [reading(FRESH_ID, C1, freshAt, NEW), reading(STALE_ID, C2, c2At, OLD)] })
+      return loadWs ? ((await quiet(() => loadWs({ ctx: { brokerageId: B, userId: USER, agentId: null }, now: NOW }))).r as any) : null
+    }
+    const w3d = await wsRun(staleAt), w1d = await wsRun(ago(1 * DAY - 60_000))
+    const s3 = w3d?.workspace, s1 = w1d?.workspace
+    check("ST1 NEGATIVE — a 3-day-old reading is OUT of the current totals ($500 from the 1-day-old campaign only, 1 counted, 1 left out) and still LISTED as stale with its own date; the campaign keeps its reading on screen",
+      w3d?.success === true && s3.performanceSummary.totalSpend === 500 && s3.performanceSummary.totalLeads === 10 && s3.performanceSummary.campaignsCounted === 1 && s3.performanceSummary.campaignsLeftOut === 1
+        && s3.readingCurrency?.staleAfterHours === 48 && s3.readingCurrency.staleCampaigns.length === 1 && s3.readingCurrency.staleCampaigns[0].campaignId === C2 && s3.readingCurrency.staleCampaigns[0].capturedAt === staleAt
+        && s3.performance.some((r: any) => r.id === STALE_ID),
+      s3 ? { summary: s3.performanceSummary, currency: s3.readingCurrency, shown: s3.performance.map((r: any) => r.id) } : (w3d ?? absent("loadAdsWorkspace")))
+    check("ST2 NEGATIVE — POSITIVE CONTROL for ST1: the same two campaigns with BOTH readings a day old → both count ($800, 2 counted, 0 left out, nothing listed stale)",
+      w1d?.success === true && s1.performanceSummary.totalSpend === 800 && s1.performanceSummary.campaignsCounted === 2 && s1.performanceSummary.campaignsLeftOut === 0 && s1.readingCurrency?.staleCampaigns?.length === 0,
+      s1 ? { summary: s1.performanceSummary, currency: s1.readingCurrency } : w1d)
+    // The pure reducer the workspace goes through, and its edges.
+    const rows3 = [reading(FRESH_ID, C1, freshAt, NEW), reading(STALE_ID, C2, staleAt, OLD)]
+    const t3 = total ? total(rows3, undefined, cur) : null, t1 = total ? total([reading(FRESH_ID, C1, freshAt, NEW)], undefined, cur) : null
+    check("ST2b NEGATIVE — totalNewestAdReadings with the currency option: the 3-day reading is left out and counted (stale 1), the 1-day reading counts (stale 0)",
+      t3?.spend === 500 && t3?.campaigns === 1 && t3?.stale === 1 && (t3?.staleReadings ?? []).length === 1 && t1?.spend === 500 && t1?.campaigns === 1 && t1?.stale === 0,
+      { t3: t3 && { spend: t3.spend, campaigns: t3.campaigns, stale: t3.stale }, t1: t1 && { spend: t1.spend, stale: t1.stale } })
+    const edge = (at: string | null) => newest ? newest([{ id: "e", ad_campaign_id: "x", captured_at: at }], cur).stale?.has("x") : null
+    const at48 = new Date(NOW.getTime() - H48).toISOString(), past48 = new Date(NOW.getTime() - H48 - 60_000).toISOString(), ahead = new Date(NOW.getTime() + DAY).toISOString()
+    check("ST2c NEGATIVE — the edges: exactly 48 hours is current, 48 hours and a minute is stale, an UNDATED reading is stale (nobody can say it is current), a reading dated ahead of now is current",
+      edge(at48) === false && edge(past48) === true && edge(null) === true && edge(ahead) === false, { at48: edge(at48), past48: edge(past48), undated: edge(null), ahead: edge(ahead) })
+    let threw = false
+    try { newest?.([{ id: "e", ad_campaign_id: "x", captured_at: freshAt }], { now: "not a date", staleAfterMs: H48 }) } catch { threw = true }
+    const noClock = loadWs ? ((await (async () => { use({ ad_campaigns: [stCamp(C1, "Open house weekend")], ad_performance: [reading(FRESH_ID, C1, freshAt, NEW)] }); return (await quiet(() => loadWs({ ctx: { brokerageId: B, userId: USER, agentId: null } }))).r })()) as any) : null
+    check("ST2d NEGATIVE — FAIL CLOSED, one clock: the workspace without the caller's `now` refuses (errorKind input) rather than reading a clock of its own; a current total asked for with an unreadable `now` throws",
+      noClock?.success === false && noClock?.errorKind === "input" && threw, { noClock: noClock && { success: noClock.success, errorKind: noClock.errorKind }, threw })
+    const histTotal = total ? total(rows3) : null
+    check("ST2e CONTROL — the same reducer WITHOUT the option is a window: both readings count however old ($800, stale 0)", histTotal?.spend === 800 && (histTotal?.stale ?? 0) === 0, histTotal && { spend: histTotal.spend, stale: histTotal.stale })
+
+    // ST3 — historical windows: the same stale reading, unchanged, while the current total leaves it out.
+    const ROI = await load("lib/campaigns/roi-calculator.ts"), TW = await load("lib/kernel/brokerage-twin.ts"), RL = await load("lib/intelligence/roi-ledger.ts")
+    const campRoi = fn(ROI, "recalculateCampaignROI"), chanRoi = fn(ROI, "recalculateChannelPerformance"), build = fn(TW, "buildBrokerageTwin"), ledgerFn = fn(RL, "loadRoiOutcomeLedger")
+    const staleTwo = (o = 3 * DAY) => [reading(OLD_ID, C1, ago(o + DAY), OLD), reading(NEW_ID, C1, ago(o), NEW)]
+    const roiSeed = (perf: Row[]) => ({
+      marketing_campaigns: [{ id: MC, brokerage_id: B, campaign_name: "Spring sellers", campaign_type: "ad", budget_spent: 0, budget_total: 2000, status: "active" }],
+      ad_campaigns: [{ id: C1, brokerage_id: B, marketing_campaign_id: MC, status: "live" }], ad_performance: perf, campaign_roi: [], channel_performance: [],
+    })
+    use(roiSeed(staleTwo()))
+    const roi = campRoi ? ((await quiet(() => campRoi(MC, B, true))).r as any) : null
+    const dayOf = (ms: number) => new Date(NOW.getTime() + ms).toISOString().slice(0, 10)
+    const closed = chanRoi ? ((await quiet(() => chanRoi(B, dayOf(-40 * DAY), dayOf(-31 * DAY), true, use(roiSeed(staleTwo(33 * DAY)))))).r as any) : null
+    const closedAd = (closed?.channels ?? []).find((c: any) => c.channel_type === "ad")
+    const capacityFor = async () => ({ band: "available", load: 5, headroom: 20, reasons: [] as string[], index: { followUpDebt: 0 } })
+    const twin = build ? ((await quiet(() => build(B, NOW, { svc: use({ ad_campaigns: [{ id: C1, brokerage_id: B, status: "live" }], ad_performance: staleTwo() }), capacityFor, competencyFor: async () => ({ gaps: [], refusedRails: [] }), persist: false }))).r as any) : null
+    const twinAds = twin?.twin?.slices?.ads_manager?.measures
+    const ledger = ledgerFn ? ((await quiet(() => ledgerFn(use({
+      brokerages: [{ id: B, plan_tier: "brokerage" }], users: [{ id: USER, brokerage_id: B, user_type: "broker", location_id: null, team_id: null }],
+      marketing_campaigns: [{ id: MC, brokerage_id: B, campaign_name: "Spring sellers", campaign_type: "ad", agent_user_id: USER, team_id: null, budget_spent: 0 }],
+      ad_campaigns: [{ id: C1, brokerage_id: B, marketing_campaign_id: MC }], ad_performance: staleTwo(),
+    }), { userId: USER, brokerageId: B }, { sinceDay: dayOf(-10 * DAY), untilDay: dayOf(DAY) }))).r as any) : null
+    const ledgerRow = ledger?.ok ? ledger.ledger.campaigns.find((c: any) => c.campaignId === MC) : null
+    const curOfSame = total ? total(staleTwo(), undefined, cur) : null
+    check("ST3 NEGATIVE — HISTORICAL WINDOWS ARE NOT CURRENT TOTALS: with the campaign's newest reading 3 days old, the monthly ROI recalculation ($500), a CLOSED period's channel roll-up (40–31 days ago: $500), the brokerage twin (50,000 cents) and the ROI ledger window (50,000 cents) all still read it — while the CURRENT total of the very same rows leaves it out (0 counted, 1 stale)",
+      roi?.success === true && roi.roi.derived_channel_spend === 500 && closed?.success === true && closedAd?.spend === 500 && twinAds?.spendCents30d === 50000 && ledgerRow?.cost?.cents === 50000
+        && curOfSame?.campaigns === 0 && curOfSame?.stale === 1 && curOfSame?.spend === 0,
+      { roi: roi?.roi?.derived_channel_spend ?? roi, closed: closedAd ?? closed, twin: twinAds?.spendCents30d, ledger: ledgerRow?.cost?.cents ?? ledger?.error, current: curOfSame && { campaigns: curOfSame.campaigns, stale: curOfSame.stale } })
+
+    // ST4 — the Ads Manager never rebalances on a stale campaign.
+    const LOOP = await load("lib/ads/ad-outcome-loop.ts")
+    const runLoop = fn(LOOP, "runAdOutcomeLoop")
+    const loopSeed = (producerAt: string) => ({
+      ad_campaigns: [
+        { id: C1, brokerage_id: B, campaign_name: "Producer", status: "live", daily_budget: 40, targeting_config: {} },
+        { id: C2, brokerage_id: B, campaign_name: "Lagging", status: "live", daily_budget: 40, targeting_config: {} },
+      ],
+      ad_performance: [reading(id("f", 61), C1, producerAt, { ...OLD, spend: 400, leads: 20, clicks: 300 }), reading(id("f", 62), C2, ago(1 * DAY), { ...OLD, spend: 500, leads: 5, clicks: 300 })],
+      manager_signals: [],
+    })
+    use(loopSeed(staleAt))
+    const neg = runLoop ? ((await quiet(() => runLoop(X.client(), NOW))).r as any) : null
+    const negSig = X.signals.filter((s: any) => s.signalType === "budget_rebalance").length
+    use(loopSeed(freshAt))
+    const pos = runLoop ? ((await quiet(() => runLoop(X.client(), NOW))).r as any) : null
+    const posSig = X.signals.filter((s: any) => s.signalType === "budget_rebalance").length
+    check("ST4 NEGATIVE — the Ads Manager REFUSES to rebalance on a stale campaign: the producer's newest reading ($20 a lead against $100) is 3 days old, so no money is proposed to move, and the loop counts the campaign it left out",
+      neg?.rebalancesProposed === 0 && negSig === 0 && neg?.staleCampaignsLeftOut === 1, { neg, negSig })
+    check("ST4 POSITIVE CONTROL — the same two campaigns with the producer's reading a day old → one gated proposal (the finder still proposes), nothing left out",
+      pos?.rebalancesProposed === 1 && posSig === 1 && pos?.staleCampaignsLeftOut === 0, { pos, posSig })
+
+    // ST5 / ST6 — the proposer and the overrun detector judge no stale reading.
+    const AM = await load("lib/ads/ad-manager.ts")
+    const propose = fn(AM, "proposeAdOptimizations"), overruns = fn(AM, "loadCampaignOverruns")
+    const winner = { spend: 150, impressions: 5000, clicks: 200, leads: 6, conversions: 2 }
+    const amSeed = (at: string) => ({ ad_campaigns: [{ id: C1, brokerage_id: B, campaign_name: "Open house", status: "live", daily_budget: 100 }], ad_performance: [reading(id("f", 71), C1, at, winner)], ad_manager_actions: [] })
+    const actions = () => (X.mem.tables.ad_manager_actions ?? []).filter((a: Row) => a.action_input?.campaign_id === C1).map((a: Row) => a.action_type)
+    use(amSeed(staleAt))
+    const pStale = propose ? ((await quiet(() => propose(B, X.client(), NOW))).r as any) : null
+    const aStale = actions()
+    use(amSeed(freshAt))
+    const pFresh = propose ? ((await quiet(() => propose(B, X.client(), NOW))).r as any) : null
+    const aFresh = actions()
+    check("ST5 NEGATIVE — the Ads Manager proposer scales or pauses nothing on a 3-day-old reading: the campaign is skipped and counted (staleSkipped 1)",
+      aStale.length === 0 && pStale?.staleSkipped === 1 && pStale?.scanned === 0, { actions: aStale, result: pStale })
+    check("ST5 POSITIVE CONTROL — the same producer read a day ago → a scale proposal", aFresh.length === 1 && aFresh[0] === "scale_ad_creative" && pFresh?.staleSkipped === 0, { actions: aFresh, result: pFresh })
+    const ovSeed = (at: string) => ({ ad_campaigns: [{ id: C1, brokerage_id: B, campaign_name: "Open house", status: "live", daily_budget: 10 }], ad_performance: [reading(id("f", 72), C1, at, { ...NEW, spend: 900 })] })
+    const ovStale = overruns ? ((await quiet(() => overruns(B, { now: NOW }, use(ovSeed(staleAt))))).r as any) : null
+    const ovFresh = overruns ? ((await quiet(() => overruns(B, { now: NOW }, use(ovSeed(freshAt))))).r as any) : null
+    check("ST6 NEGATIVE — the overrun detector does not judge a stale reading ($900 against a $300 month, 3 days old: no overrun) and its blind spot says the campaign was not judged",
+      ovStale?.ok === true && ovStale.overruns.length === 0 && /not judged/.test(String(ovStale.blindSpot ?? "")), ovStale)
+    check("ST6 POSITIVE CONTROL — the same $900 read a day ago IS an overrun", ovFresh?.ok === true && ovFresh.overruns.length === 1 && ovFresh.overruns[0].spend === 900, ovFresh)
+
+    // ST7 / ST8 — the Ads Manager's arguments: deliberation facts and the lead-quality budget dispute.
+    const DL = await load("lib/managers/deliberation.ts")
+    const adsFacts = DL?.MANAGER_FACT_LOADERS?.ads_manager
+    const factsFor = async (at: string) => typeof adsFacts === "function"
+      ? ((await quiet(() => adsFacts(use({ ad_campaigns: [{ id: C1, brokerage_id: B, campaign_name: "Open house weekend", status: "live", daily_budget: 25 }], ad_performance: [reading(id("f", 81), C1, at, NEW)] }), { brokerageId: B, ask: "x", entityType: null, entityId: null, now: NOW }))).r as any)
+      : null
+    const fStale = await factsFor(staleAt), fFresh = await factsFor(freshAt)
+    const fsText = [...(fStale?.facts ?? []), ...(fStale?.citations ?? [])].join(" | "), ffText = [...(fFresh?.facts ?? []), ...(fFresh?.citations ?? [])].join(" | ")
+    check("ST7 NEGATIVE — the Ads Manager never argues a stale reading as current: the fact says \"not updated since\" and no spend_30d is cited",
+      /not updated since/.test(fsText) && !/spend_30d=/.test(fsText), fsText || (typeof adsFacts === "function" ? fStale : absent("ads_manager fact loader")))
+    check("ST7 POSITIVE CONTROL — the same reading a day old is argued with its spend_30d", /ad_performance\.spend_30d=500 leads=10\b/.test(ffText) && !/not updated since/.test(ffText), ffText)
+    const XR = await load("lib/managers/cross-referral.ts")
+    const sweep = XR?.REFERRAL_EMITTERS?.lead_quality_sweep?.run
+    if (typeof sweep === "function") {
+      const svc = use({ ad_campaigns: [{ id: C1, brokerage_id: B, campaign_name: "Open house weekend", status: "live" }, { id: C2, brokerage_id: B, campaign_name: "Market report", status: "live" }],
+        ad_performance: [reading(FRESH_ID, C1, freshAt, NEW), reading(STALE_ID, C2, staleAt, OLD)], ai_isa_qualifications: [], manager_signals: [] })
+      await quiet(() => sweep(svc, NOW))
+      const sig = X.signals.find((s: any) => s.payload?.collab_domain === "lead_quality_spend")
+      check("ST8 NEGATIVE — the lead-quality budget dispute leaves the stale campaign out: spend_30d 500 and 10 leads from the current campaign (never 800 / 16), and it says it left 1 out",
+        sig?.payload?.spend_30d === 500 && sig?.payload?.ad_leads_30d === 10 && sig?.payload?.stale_campaigns_left_out === 1, sig?.payload ?? X.signals.length)
+    } else check("ST8 NEGATIVE the lead-quality sweep loads", false, absent(`cross-referral ${XR.__err ?? ""}`))
+
+    // ST9 — the screen: the stale campaign still shows its figures with its line, and the totals say how many they leave out.
+    const AT = await load("lib/ads/ad-creator-types.ts")
+    const notice = fn(AT, "adReadingStaleNotice")
+    const liveLine = notice ? notice({ status: "live", capturedAt: "2026-12-22T23:00:00Z" }) : null
+    const pausedLine = notice ? notice({ status: "paused", capturedAt: "2026-12-18T23:00:00Z" }) : null
+    check("ST9 NEGATIVE — the stale line: \"Not updated since Dec 22, 2026: reconnect the ad account\" for a campaign the ingest syncs; a paused campaign is told what would update it (results sync only while live — lib/ads/ad-performance-ingest.ts reads live/launching only), never a reconnect that changes nothing",
+      /^Not updated since Dec 22, 2026: reconnect the ad account\./.test(liveLine ?? "") && /^Not updated since Dec 18, 2026: results sync only while a campaign is live\./.test(pausedLine ?? "") && !/reconnect/.test(pausedLine ?? ""),
+      { liveLine, pausedLine } )
+    const ingestSrc = stripComments(raw("lib/ads/ad-performance-ingest.ts"))
+    check("ST9 CONTROL — the statuses the stale line calls synced are the ingest's own: `.in(\"status\", [\"live\", \"launching\"])` in lib/ads/ad-performance-ingest.ts (stripped source)",
+      /\.in\(\s*"status"\s*,\s*\[\s*"live"\s*,\s*"launching"\s*\]\s*\)/.test(ingestSrc) && /AD_STATUSES_SYNCED[^\n]*new Set\(\["live", "launching"\]\)/.test(stripComments(raw("lib/ads/ad-creator-types.ts"))))
+    const kpis = fn(ADS, "presentAdsKpis")
+    const allStale = kpis ? kpis({ totalSpend: 0, totalImpressions: 0, totalClicks: 0, totalLeads: 0, avgCtr: 0, avgCpl: 0, campaignsCounted: 0, campaignsLeftOut: 2 }, 2) : null
+    const someFresh = kpis ? kpis({ totalSpend: 500, totalImpressions: 15000, totalClicks: 250, totalLeads: 10, avgCtr: 1.67, avgCpl: 50, campaignsCounted: 1, campaignsLeftOut: 1 }, 2) : null
+    check("ST9b NEGATIVE — when EVERY reading is stale the tiles count nothing current: all \"—\", and the note says no campaign updated in the last 48 hours (not \"No ad results yet\")",
+      !!allStale && allStale.tiles.every((t: any) => t.measured === false) && /No campaign has updated in the last 48 hours/.test(String(allStale.note ?? "")) && !/No ad results yet/.test(String(allStale.note ?? "")), allStale)
+    check("ST9b POSITIVE CONTROL — one current campaign → the tiles are measured ($500.00)", !!someFresh && someFresh.tiles.every((t: any) => t.measured) && someFresh.tiles[0].value === "$500.00", someFresh)
+    const React = await import("react")
+    const { renderToStaticMarkup } = await import("react-dom/server")
+    X.React = React
+    ;(globalThis as any).React ??= React
+    const AD = await load("app/dashboard/campaigns/ads/ads-dashboard-client.tsx")
+    const Client = AD?.AdsDashboardClient
+    const C3 = id("d", 3)
+    const cv = (cid: string, name: string, status: string) => ({ id: cid, campaign_name: name, platform: "facebook", objective: "leads", status, daily_budget: 25, lifetime_budget: null, start_date: null, end_date: null, targeting_config: null, created_at: "2026-11-01T00:00:00Z",
+      ad_creative_variations: [{ id: `v-${cid}`, variation_name: "A", headline: "Open Saturday", primary_text: "Four bedrooms", description: null, call_to_action: "SIGN_UP", media_asset_url: null, destination_url: null, approval_status: "approved" }] })
+    const props = { userId: "u1", brokerageId: B, userRole: "broker_owner", agentName: "Dana",
+      campaigns: [cv(C3, "Seminar sign-ups", "live"), cv(C1, "Open house weekend", "live"), cv(C2, "Cedar Hills listings", "paused")],
+      performanceData: [reading(id("f", 93), C3, "2026-12-25T23:00:00Z", NEW), reading(id("f", 91), C1, "2026-12-22T23:00:00Z", { ...OLD, spend: 321 }), reading(id("f", 92), C2, "2026-12-18T23:00:00Z", OLD)],
+      audiences: [], adConnections: [{ platform: "facebook", connected: true, truth: "confirmed", accountId: "a1" }], campaignAccountTruth: { [C1]: "confirmed", [C2]: "confirmed", [C3]: "confirmed" },
+      kpis: { tiles: [{ key: "spend", label: "Total spend", value: "$500.00", measured: true }], note: null } }
+    const currency = { asOf: "2026-12-26T12:00:00Z", staleAfterHours: 48, staleCampaigns: [{ campaignId: C1, capturedAt: "2026-12-22T23:00:00Z" }, { campaignId: C2, capturedAt: "2026-12-18T23:00:00Z" }] }
+    const render = (p: any) => { try { return Client ? renderToStaticMarkup(React.createElement(Client, p)) : "" } catch (e) { return `THREW ${String((e as Error)?.message ?? e).slice(0, 300)}` } }
+    const withCur = render({ ...props, readingCurrency: currency }), without = render(props)
+    const staleLines = [...withCur.matchAll(/data-ad-reading-stale[^>]*>([^<]*)</g)].map((m) => m[1])
+    const scopeText = visible(/data-ads-results-scope[^>]*>([\s\S]*?)<\/div>/.exec(withCur)?.[1] ?? "")
+    check("ST9c NEGATIVE (rendered) — each stale campaign still prints its own figures ($321.00 spent) beside \"Not updated since …\", and the line above the tiles says the totals cover 1 of the 3 campaigns and leave out 2",
+      /\$321\.00 spent/.test(visible(withCur)) && staleLines.some((l) => /^Not updated since Dec 22, 2026: reconnect the ad account\./.test(l)) && staleLines.some((l) => /^Not updated since Dec 18, 2026: results sync only while a campaign is live\./.test(l))
+        && /1 of your 3 campaigns/.test(scopeText) && /They leave out 2 campaigns not updated in the last 48 hours/.test(scopeText) && /data-ads-left-out/.test(withCur),
+      Client ? (/^THREW/.test(withCur) ? withCur : { staleLines, scope: scopeText.slice(0, 400) }) : absent(`AdsDashboardClient ${AD?.__err ?? ""}`))
+    check("ST9c POSITIVE CONTROL (rendered) — without the server's currency verdict nothing is called stale and nothing is said to be left out (the client reads no clock of its own)",
+      without.length > 0 && !/^THREW/.test(without) && !/Not updated since/.test(without) && !/data-ads-left-out/.test(without) && /all 3 campaigns/.test(visible(without)), visible(without).slice(0, 300))
+
+    // ST10 — the census: every reader of ad_performance is CURRENT (passes the option) or HISTORICAL (never names it).
+    const CURRENT_READERS: Record<string, string> = {
+      "lib/kernel/ads.ts": "loadAdsWorkspace — the ads workspace headline totals",
+      "lib/ads/ad-manager.ts": "proposeAdOptimizations (scale / pause) and loadCampaignOverruns (live budget)",
+      "lib/ads/ad-outcome-loop.ts": "proposeBudgetRebalance via runAdOutcomeLoop (rebalance)",
+      "lib/managers/deliberation.ts": "the Ads Manager's deliberation facts (live budget argument)",
+      "lib/managers/cross-referral.ts": "the lead-quality budget dispute raised into the Ads Manager",
+    }
+    const HISTORICAL_READERS: Record<string, string> = {
+      "lib/campaigns/roi-calculator.ts": "the monthly ROI recalculation and the channel roll-up for a period",
+      "app/api/cron/bundle-attribution-rollup/route.ts": "a dispatch's attribution roll-up",
+      "lib/video/format-learning.ts": "the video-ad format learner's outcomes",
+      "lib/kernel/broker-objectives.ts": "the objective's two windows as of `at`",
+      "lib/kernel/brokerage-twin.ts": "the brokerage twin's history slice (its own SLICE_STALE_DAYS)",
+      "lib/intelligence/roi-ledger.ts": "the ROI ledger's window",
+    }
+    const passesCurrency = (src: string) => /staleAfterMs\s*:\s*AD_READING_STALE_AFTER_MS\b/.test(tokens(src))
+    const namesThreshold = (src: string) => /\bAD_READING_STALE_AFTER_MS\b|\bstaleAfterMs\b/.test(tokens(src))
+    check("ST10 POSITIVE CONTROL — the finder sees a planted currency option, and not one inside a comment or a string",
+      passesCurrency("newestAdReadingPerCampaign(rows, { now, staleAfterMs: AD_READING_STALE_AFTER_MS })") && !passesCurrency("// newestAdReadingPerCampaign(rows, { now, staleAfterMs: AD_READING_STALE_AFTER_MS })")
+        && !passesCurrency('const s = "{ now, staleAfterMs: AD_READING_STALE_AFTER_MS }"') && namesThreshold("const x = AD_READING_STALE_AFTER_MS") && !namesThreshold("/** AD_READING_STALE_AFTER_MS */ const y = 1"))
+    const census = censusFiles().filter((f) => { const s0 = raw(f); return s0.includes("ad_performance") && readSites(s0) > 0 })
+    const unclassified = census.filter((f) => !(f in CURRENT_READERS) && !(f in HISTORICAL_READERS))
+    const currentMissing = Object.keys(CURRENT_READERS).filter((f) => !passesCurrency(raw(f)))
+    const historicalNaming = Object.keys(HISTORICAL_READERS).filter((f) => namesThreshold(raw(f)))
+    check(`ST10 NEGATIVE — every reader of ad_performance (${census.length}) is classified: each CURRENT one passes the currency option with AD_READING_STALE_AFTER_MS, and no HISTORICAL window names it (so none can pick it up by accident)`,
+      census.length >= 10 && unclassified.length === 0 && currentMissing.length === 0 && historicalNaming.length === 0 && Object.keys(HISTORICAL_READERS).every((f) => census.includes(f)),
+      { readers: census.length, unclassified, currentMissing, historicalNaming })
+    const page = tokens(raw("app/dashboard/campaigns/ads/page.tsx")), route = tokens(raw("app/api/cron/ads-manager-sweep/route.ts")), ef = tokens(raw("lib/kernel/exceptions-first.ts"))
+    check("ST10b NEGATIVE — 'now' comes from the caller, one read each: the page passes its one `new Date()` to loadAdsWorkspace, the sweep passes one clock to the proposer and the rebalance loop, the exceptions-first load passes its own `now` to the overrun detector",
+      /const now = new Date\(\)/.test(page) && /loadAdsWorkspace\(\{[\s\S]{0,400}?\bnow,?\s*\}\)/.test(page)
+        && /const now = new Date\(\)/.test(route) && /proposeAdOptimizations\(bid, svc, now\)/.test(route) && /runAdOutcomeLoop\(svc, now\)/.test(route)
+        && /loadCampaignOverruns\(brokerageId, \{[^}]*\bnow\b[^}]*\}, svc\)/.test(ef),
+      { page: /loadAdsWorkspace\(\{[\s\S]{0,400}?\bnow,?\s*\}\)/.test(page), route: /runAdOutcomeLoop\(svc, now\)/.test(route), ef: /loadCampaignOverruns\(brokerageId, \{[^}]*\bnow\b/.test(ef) })
+  }
+
   // ═══ P. REGISTRATION ════════════════════════════════════════════════════════════════════════════════════════════════
   section("P · registration")
   {
@@ -658,7 +897,11 @@ async function main() {
     bound without a word, and this guard cannot see that.
   · A ChatGPT report a person imported covers whatever dates the CSV covered — the import does not record them; it is labelled as
     an imported report, never as "last 30 days".
-  · The rendered checks use react-dom/server; no browser ran.`)
+  · The rendered checks use react-dom/server; no browser ran.
+  · ST (staleness) measures from the CALLER's clock. The ads page reads the real clock; a preview capture whose fixture "today"
+    (PREVIEW_NOW) is more than ~2 days behind the capture's real date shows every fixture campaign as stale — that is the
+    fixture's clock, not the rule. The census classifies the 11 reader files of today by hand-kept lists; a NEW reader fails
+    ST10 until someone decides whether it is a current total or a historical window. Undated readings count as stale.`)
   process.exit(failed === 0 ? 0 : 1)
 }
 main().catch((e) => { console.error(e); console.log("WAVE159_XG_FAIL"); process.exit(1) })
