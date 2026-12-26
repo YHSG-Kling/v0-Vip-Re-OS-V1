@@ -461,9 +461,9 @@ const CLIENT_ROUTES: IntentRoute[] = [
   },
   {
     key: "client_question", family: "client_portal", label: "Ask a question", manager: "shopping_agent", governedBy: null,
-    service: "lib/portal/client-action-dispatch.ts (advisory — answered, no action)",
+    service: "lib/portal/client-action-dispatch.ts (advisory — the client's message goes to the agent's Messages)",
     feature: "buyer_portal", risk: "READ", mutates: false, publishes: false, phrases: [], params: [],
-    describe: "A client in their portal asks a question — answered advisory-only.", executors: { client_portal: "question" },
+    describe: "A client in their portal asks a question — it is delivered to their agent; nothing else is changed.", executors: { client_portal: "question" },
   },
 ]
 

@@ -46,10 +46,9 @@ interface ClientActionCardProps {
   /** The seller's home has an accepted offer (wave 159 round QZ, lane YA — seller-home.tsx: the deal in escrow, or the listing
    *  status the lifecycle writes at UNDER_CONTRACT, "pending" — "accepted offer, off the active market",
    *  lib/listings/listing-status-sync.ts). The card then offers no price review and no free-text request: the dispatcher sends a
-   *  price ask to the agent's queue in any status (lib/portal/client-action-dispatch.ts — no status test), and a question about
-   *  the contract or closing classifies as advisory, which reaches no one (lib/voice-admin/intent-interface.ts
-   *  classifyClientIntent). The door that carries such a question to the agent is Messages, so that is what it offers. Sellers
-   *  only; absent, the card is as before. */
+   *  price ask to the agent's queue in any status (lib/portal/client-action-dispatch.ts — no status test). A question about the
+   *  contract or closing belongs in Messages, so that is what it offers (since lane YH an advisory message sent from this card
+   *  is delivered there too). Sellers only; absent, the card is as before. */
   underContract?: boolean
 }
 
@@ -57,6 +56,7 @@ interface ActionOutcome {
   ok: boolean
   outcome?: string
   spoken?: string
+  delivered?: boolean
   error?: string
 }
 
@@ -241,6 +241,7 @@ export function ClientActionCard({ contactId, audience, folded = false, underCon
               />
             </div>
             <Textarea
+              maxLength={1700}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               rows={2}
@@ -252,6 +253,7 @@ export function ClientActionCard({ contactId, audience, folded = false, underCon
         {mode === "seller_ask" && (
           <>
             <Textarea
+              maxLength={1700}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               rows={3}
@@ -268,6 +270,7 @@ export function ClientActionCard({ contactId, audience, folded = false, underCon
 
         {mode === "free" && (
           <Textarea
+            maxLength={1700}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             rows={3}
@@ -300,30 +303,35 @@ export function ClientActionCard({ contactId, audience, folded = false, underCon
         >
           {result.error ? (
             result.error
-          ) : result.spoken ? (
-            result.spoken
-          ) : result.outcome === "advisory" ? (
-            <span>
-              That reads like a question — your{" "}
-              <Link href={`/portal/${contactId}/assistant`} className="underline font-medium">
-                assistant
-              </Link>{" "}
-              or{" "}
-              <Link href={`/portal/${contactId}/messages`} className="underline font-medium">
-                agent
-              </Link>{" "}
-              can answer it directly.
-            </span>
-          ) : result.outcome === "search" ? (
-            <span>
-              On it —{" "}
-              <Link href={`/portal/${contactId}/search`} className="underline font-medium">
-                open your search
-              </Link>{" "}
-              to see matching homes.
-            </span>
           ) : (
-            "Request sent — your agent will follow up."
+            <span>
+              {result.spoken || "Request sent — your agent will follow up."}
+              {result.delivered && (
+                <>
+                  {" "}
+                  <Link href={`/portal/${contactId}/messages`} className="underline font-medium">
+                    Open Messages
+                  </Link>
+                </>
+              )}
+              {result.outcome === "advisory" && (
+                <>
+                  {" · For a quick answer, ask your "}
+                  <Link href={`/portal/${contactId}/assistant`} className="underline font-medium">
+                    assistant
+                  </Link>
+                  .
+                </>
+              )}
+              {result.outcome === "search" && (
+                <>
+                  {" · "}
+                  <Link href={`/portal/${contactId}/search`} className="underline font-medium">
+                    Open your search
+                  </Link>
+                </>
+              )}
+            </span>
           )}
           {result.ok && result.outcome && result.outcome !== "advisory" && result.outcome !== "search" && (
             <Badge variant="outline" className="ml-2 text-[10px] align-middle">

@@ -24,6 +24,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "contactId and message are required" }, { status: 400 })
     }
 
+    // The message door caps a message at 2,000 characters; refused here, in words, so nothing is cut or lost.
+    if (message.trim().length > 1900) {
+      return NextResponse.json({ error: "Please keep your message under 1,900 characters." }, { status: 400 })
+    }
+
     // ── Authorization ─────────────────────────────────────────────────────────
     // The comment above this block claimed the route was "auth-gated to the
     // authenticated contact". It was not: it checked only that SOMEBODY was
@@ -70,6 +75,7 @@ export async function POST(request: Request) {
         propertyAddress,
         preferredDates,
         newPrice,
+        clientIsSender: access.isContactSelf,
       },
       service,
     ); return { success: out.ok, error: out.ok ? undefined : out.outcome, out } })

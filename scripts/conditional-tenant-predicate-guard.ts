@@ -119,6 +119,10 @@ const SCAN_DIRS = ["app", "lib", "services", "components", "hooks", "contexts", 
 type Verdict = "platform" | "anchored" | "unresolved"
 export const CLASSIFICATION: Record<string, { verdict: Verdict; why: string }> = {
   // ── platform: only a platform-authorised caller can produce the null ────────
+  "lib/title-portal/constants.ts :: brokerageId": {
+    verdict: "anchored",
+    why: "readTitleIssues (wave 159 lane YA) is always pinned to ONE deal by `.eq(transaction_id)` first. Two callers: the seller home passes the deal gate's tenant with the service client; trackTitleIssues (multi-persona) passes null WITH THE SESSION client, so RLS scopes that read. The null never reaches a service-client read.",
+  },
   "lib/kernel/portal.ts :: brokerageId": {
     verdict: "anchored",
     why: "scopeToDealTenant (wave 96A): brokerageId is non-null ONLY when portalDealClient's gate (requireContactAccess) admitted the caller and elevated to the service client — then the read is pinned to that tenant. A null means the gate did NOT elevate: the client is the caller's own SESSION client, so RLS anchors the read and it can only show less. The null never reaches a service-client read.",

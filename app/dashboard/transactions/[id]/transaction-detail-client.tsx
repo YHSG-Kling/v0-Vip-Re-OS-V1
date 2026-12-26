@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
+import { TITLE_ISSUE_KINDS, TITLE_ISSUE_NOTE_MAX, TITLE_ISSUE_PARTIES, TITLE_ISSUE_STATUSES, openTitleIssues, parseTitleIssues, titleIssueKind, titleIssueNote } from "@/lib/title-portal/constants"
 import { TransactionStage, STAGE_TRANSITIONS } from "@/lib/transactions/transaction-stages"
 import {
   checkStageAdvancement,
@@ -484,7 +485,7 @@ type LoanStage = typeof LOAN_STAGES[number]
 // gated and receipted by lane 155R28 with nothing in the product calling them. These are the fields the dialogs below send —
 // each one a key the door's own whitelist admits (TITLE_ESCROW_FIELDS / PARTICIPANT_FIELDS / updateDeadline's list there).
 // The earnest-money fields are NOT here: they have their own editor (updateEarnestMoneyAction). title_issues is NOT here: it
-// is the JSON triage trackTitleIssues writes. The door is the gate; the page shows its refusal text and never says "saved"
+// is a checked list with its own editor (TitleIssuesEditor, end of this file — wave 159 round QZ, lane YH). The door is the gate; the page shows its refusal text and never says "saved"
 // unless the door returned success.
 const TITLE_ESCROW_EDIT_FIELDS = [
   { key: "title_company_name", label: "Title company", type: "text" },
@@ -3413,6 +3414,9 @@ export function TransactionDetailClient({
                     </div>
                   )}
 
+                  {/* Title issues — the structured list, written through the same update door. */}
+                  <TitleIssuesEditor titleEscrow={titleEscrow} />
+
                   {/* Earnest Money Section - Editable */}
                   <div className="space-y-4">
                     <h4 className="text-sm font-medium">Earnest Money</h4>
@@ -5219,32 +5223,19 @@ export function TransactionDetailClient({
                             </span>
                           </>
                         )}
-                        {titleEscrow.title_issues && (
+                        {openTitleIssues(parseTitleIssues(titleEscrow.title_issues)).length > 0 && (
                           <>
                             <span className="text-muted-foreground">Issues</span>
-                            {titleIssueSummary ? (
-                              <span className="flex flex-wrap items-center gap-1">
-                                {titleIssueSummary.critical.length > 0 && (
-                                  <Badge variant="destructive" className="w-fit text-[10px] px-1.5 py-0">
-                                    {titleIssueSummary.critical.length} critical
-                                  </Badge>
-                                )}
-                                {titleIssueSummary.moderate.length > 0 && (
-                                  <Badge variant="secondary" className="w-fit text-[10px] px-1.5 py-0">
-                                    {titleIssueSummary.moderate.length} moderate
-                                  </Badge>
-                                )}
-                                {titleIssueSummary.totalUnresolved === 0 && (
-                                  <Badge variant="outline" className="w-fit text-[10px] px-1.5 py-0">
-                                    all resolved
-                                  </Badge>
-                                )}
-                              </span>
-                            ) : (
-                              <Badge variant="destructive" className="w-fit text-[10px] px-1.5 py-0">
-                                {titleEscrow.title_issues}
+                            <span className="flex flex-wrap items-center gap-1">
+                              <Badge variant="secondary" className="w-fit text-[10px] px-1.5 py-0">
+                                {openTitleIssues(parseTitleIssues(titleEscrow.title_issues)).length} open
                               </Badge>
-                            )}
+                              {!!titleIssueSummary?.critical.length && (
+                                <Badge variant="destructive" className="w-fit text-[10px] px-1.5 py-0">
+                                  {titleIssueSummary.critical.length} critical
+                                </Badge>
+                              )}
+                            </span>
                           </>
                         )}
                         {titleEscrow.earnest_money_amount && (
@@ -6414,6 +6405,139 @@ function ClosingCostEstimateForm({ transactionId, defaultSide, recordedPrice }: 
       </div>
       {message ? <p className="text-green-700">{message}</p> : null}
       {error ? <p className="text-destructive">{error}</p> : null}
+    </div>
+  )
+}
+
+// ── TITLE ISSUES (wave 159 round QZ, lane YH — owner ruling 2026-12-26 "Title issues and the seller should see") ──────────────
+// The writer the seller's view reads: each item is a kind and a party from lib/title-portal/constants.ts, a short note and
+// open/resolved, stored as the JSON array the one parser reads, through updateTitleEscrow (which checks it — checkTitleIssues).
+// A legacy plain-text value shows as one unclassified item to classify. A recorded item is resolved, never removed.
+type TitleIssueRow = { type: string; party: string; text: string; status: string; severity?: string; isNew?: boolean }
+
+const TITLE_PARTY_LABELS: Record<string, string> = { seller: "Seller", property: "The property", buyer: "Buyer", lender: "Lender" }
+
+function titleIssueRows(raw: string | null): TitleIssueRow[] {
+  return parseTitleIssues(raw).map((i) => ({
+    type: titleIssueKind(i) ?? "",
+    party: typeof i.party === "string" ? i.party : "",
+    text: titleIssueNote(i),
+    status: i.status === "resolved" ? "resolved" : "open",
+    ...(typeof i.severity === "string" ? { severity: i.severity } : {}),
+  }))
+}
+
+function TitleIssuesEditor({ titleEscrow }: { titleEscrow: TransactionDetailClientProps["titleEscrow"] }) {
+  const router = useRouter()
+  const raw = titleEscrow?.title_issues ?? null
+  const [open, setOpen] = useState(false)
+  const [rows, setRows] = useState<TitleIssueRow[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const recorded = titleIssueRows(raw)
+  const change = (n: number, patch: Partial<TitleIssueRow>) => setRows((prev) => prev.map((r, i) => (i === n ? { ...r, ...patch } : r)))
+
+  async function save() {
+    if (!titleEscrow?.id) return
+    setSaving(true)
+    setError(null)
+    try {
+      const { updateTitleEscrow } = await import("@/app/actions/transactions")
+      const items = rows.map(({ isNew: _isNew, ...r }) => r)
+      const result: DealDoorResult = await updateTitleEscrow(titleEscrow.id, { title_issues: JSON.stringify(items) })
+      if (!result?.success) { setError(result?.error || "The title issues were not saved."); return }
+      toast.success("Title issues saved")
+      setOpen(false)
+      router.refresh()
+    } catch {
+      setError("The title issues were not saved.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="space-y-2 py-4 border-t" data-title-issues="">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-sm font-medium">Title issues</h4>
+        {titleEscrow?.id && (
+          <Button size="sm" variant="outline" className="text-xs h-9" onClick={() => { setRows(titleIssueRows(raw)); setError(null); setOpen(true) }}>
+            <PenLine className="h-3 w-3 mr-1" />
+            {recorded.length ? "Edit title issues" : "Add title issues"}
+          </Button>
+        )}
+      </div>
+      {recorded.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {titleEscrow?.id ? "No title issues recorded." : "Add title & escrow first, then record any title issues."}
+        </p>
+      ) : (
+        <ul className="space-y-1">
+          {recorded.map((r, n) => (
+            <li key={n} className="text-sm break-words">
+              <span className="font-medium">{TITLE_ISSUE_KINDS[r.type]?.label ?? "Not classified — choose a kind"}</span>
+              <span className="text-muted-foreground">
+                {r.party ? ` · ${TITLE_PARTY_LABELS[r.party] ?? r.party}` : ""} · {r.status}
+                {r.text ? ` — ${r.text}` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Title issues</DialogTitle>
+            <DialogDescription>
+              The seller sees the kind of each open issue that is about them or the property — never your note. A recorded issue
+              is marked resolved rather than removed.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 max-h-[60vh] overflow-y-auto">
+            {error && <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
+            {rows.map((r, n) => (
+              <div key={n} className="space-y-2 rounded-lg border p-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <Select value={r.type} onValueChange={(v) => change(n, { type: v })}>
+                    <SelectTrigger aria-label="Kind of issue"><SelectValue placeholder="Kind" /></SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(TITLE_ISSUE_KINDS).map(([value, k]) => <SelectItem key={value} value={value}>{k.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Select value={r.party} onValueChange={(v) => change(n, { party: v })}>
+                    <SelectTrigger aria-label="Whose issue it is"><SelectValue placeholder="Whose" /></SelectTrigger>
+                    <SelectContent>
+                      {TITLE_ISSUE_PARTIES.map((p) => <SelectItem key={p} value={p}>{TITLE_PARTY_LABELS[p]}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Select value={r.status} onValueChange={(v) => change(n, { status: v })}>
+                    <SelectTrigger aria-label="Status"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {TITLE_ISSUE_STATUSES.map((v) => <SelectItem key={v} value={v}>{v === "open" ? "Open" : "Resolved"}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Textarea aria-label="Short note" rows={2} maxLength={Math.max(TITLE_ISSUE_NOTE_MAX, r.text.length)} placeholder="Short note" value={r.text} onChange={(e) => change(n, { text: e.target.value })} />
+                {r.isNew && (
+                  <Button size="sm" variant="ghost" className="text-xs h-9" onClick={() => setRows((prev) => prev.filter((_, i) => i !== n))}>Remove</Button>
+                )}
+              </div>
+            ))}
+            <Button size="sm" variant="outline" className="text-xs h-9" onClick={() => setRows((prev) => [...prev, { type: "", party: "", text: "", status: "open", isNew: true }])}>
+              <Plus className="h-3 w-3 mr-1" />
+              Add an issue
+            </Button>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={save} disabled={saving || rows.length === 0}>
+              {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Save title issues
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

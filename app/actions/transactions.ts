@@ -3,6 +3,7 @@
 import { isValidUUID } from "@/lib/validations"
 import { DEADLINE_STATUSES, isDeadlineStatus } from "@/lib/transactions/coordination-status"
 import * as TransactionService from "@/lib/application/transactions"
+import { checkTitleIssues } from "@/lib/title-portal/constants"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 import { toCanonicalRole } from "@/lib/security/types"
@@ -885,6 +886,12 @@ export async function addTitleEscrow(data: {
   if (refusedFields.length > 0) return { success: false, error: `The title / escrow record's ${refusedFields.join(", ")} cannot be set here.` }
   const gate = await requireTransactionActor(data.transaction_id)
   if (!gate.ok) return { success: false, error: gate.error }
+  // Title issues are a checked list (lib/title-portal/constants.ts checkTitleIssues — wave 159 round QZ, lane YH); a new record holds none yet.
+  if (data.title_issues !== undefined && data.title_issues !== null) {
+    const issues = checkTitleIssues(data.title_issues, null)
+    if (!issues.ok) return { success: false, error: issues.error }
+    data = { ...data, title_issues: issues.value }
+  }
   // ONE record per deal: every reader resolves it with maybeSingle on transaction_id (the title portal, the closing-date door
   // above), and there is no unique index to refuse a second one — so the door refuses it. Tenant-pinned; a refused read refuses.
   const { createServiceClient } = await import("@/lib/supabase/service")
@@ -914,6 +921,17 @@ export async function updateTitleEscrow(titleEscrowId: string, updates: Record<s
   if (refusedFields.length > 0) return { success: false, error: `The title / escrow record's ${refusedFields.join(", ")} cannot be changed here.` }
   const gate = await requireDealRowActor("transaction_title_escrow", titleEscrowId)
   if (!gate.ok) return { success: false, error: gate.error }
+  // Title issues are a checked list against what the record holds now (lib/title-portal/constants.ts checkTitleIssues — wave 159
+  // round QZ, lane YH). Read pinned to the gate's deal and tenant AFTER the gate; a refused or empty read refuses the write.
+  if ("title_issues" in (updates ?? {})) {
+    if (!gate.brokerageId) return { success: false, error: "Title issues could not be checked: this session has no brokerage." }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { data: held, error: heldError } = await createServiceClient().from("transaction_title_escrow").select("title_issues").eq("id", titleEscrowId).eq("transaction_id", gate.transactionId).eq("brokerage_id", gate.brokerageId).maybeSingle()
+    if (heldError || !held) return { success: false, error: "Title issues could not be checked against the record, so nothing was changed." }
+    const issues = checkTitleIssues(updates.title_issues ?? [], (held as { title_issues?: unknown }).title_issues ?? null)
+    if (!issues.ok) return { success: false, error: issues.error }
+    updates = { ...updates, title_issues: issues.value }
+  }
   const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
   return resultFamily(await ledgerSessionAction({ brokerageId: gate.brokerageId, action: "transaction.title_escrow.update", actor: { type: "user", userId: gate.userId }, subject: { type: "transaction_title_escrow", id: titleEscrowId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { transaction_id: gate.transactionId, fields: Object.keys(updates ?? {}) } }, async () => {
   return TransactionService.updateTitleEscrow(titleEscrowId, updates)

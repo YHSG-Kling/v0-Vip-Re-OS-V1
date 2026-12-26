@@ -37,6 +37,7 @@
 
 import { tool } from "ai"
 import { z } from "zod"
+import { titleIssuesForModel } from "@/lib/title-portal/constants"
 import { createServiceClient } from "@/lib/supabase/service"
 import { buildLookupPropertyFactsTool } from "@/lib/ai-isa/property-lookup-tools"
 import { USER_TYPE_TOOL_POLICY, type UserTypeSeat } from "@/lib/ai-isa/user-type-tool-policy"
@@ -403,7 +404,8 @@ function buildGetMyTitleTransactionsTool(ctx: UserTypeSeatContext) {
       ])
       if (t.error) return { success: false, error: t.error.message }
       if (e.error) return { success: false, error: e.error.message }
-      const byTx = new Map((e.data ?? []).map((r: { transaction_id: string }) => [r.transaction_id, r]))
+      // Title issues reach the model as open kinds and statuses only (lib/title-portal/constants.ts), as in ai-chat.
+      const byTx = new Map((e.data ?? []).map((r: { transaction_id: string; title_issues?: unknown }) => [r.transaction_id, { ...r, title_issues: titleIssuesForModel(r.title_issues) }]))
       return { success: true, deals: (t.data ?? []).map((tx: Record<string, unknown>) => ({ ...tx, title: byTx.get(tx.id as string) ?? null })) }
     },
   })
