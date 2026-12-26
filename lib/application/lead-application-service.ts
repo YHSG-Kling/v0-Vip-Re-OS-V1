@@ -4,6 +4,9 @@ import { revalidatePath } from "next/cache"
 import { captureContact, CAPTURE_MERGE_WITHHELD } from "@/lib/contact-pipeline/contact-capture"
 import { normalizeContactIntent, type ContactIntent } from "@/lib/contact-types"
 import { statusForNewContact } from "@/lib/contact-promotion/qualification"
+// The ONE rejection-reason list lives beside LeadStatus in the lead vocabulary the Lead Desk's client screen also reads (a
+// pure module: no client, no env). lib/video reads app/types/video-generation the same way.
+import { decideLeadRejectionReason, leadNotesAfterRejection } from "@/app/types/lead-management"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LEAD APPLICATION SERVICE — business model
@@ -58,8 +61,8 @@ import { statusForNewContact } from "@/lib/contact-promotion/qualification"
 //   (lead → contact promotion is the kernel command convertLeadToContact, used
 //    by the lead-lifecycle action — consolidated; the former service variants
 //    were removed.)
-//   • serviceRejectLead               — mark a `leads` row rejected with reason
-//                                       in notes (no dedicated columns).
+//   • serviceRejectLead               — mark a `leads` row rejected for a REQUIRED reason from the one list;
+//                                       the notes are kept and one dated line added (no dedicated columns).
 //   • serviceImportLeads              — Lane B entry point. Writes directly to
 //                                       `contacts` with consent stamped, dedup,
 //                                       and resolveAgentForContact. NEVER
@@ -289,33 +292,67 @@ export async function serviceEnrichLead(_agentId: string | null, brokerageId: st
   return { status: "refused", reason: outcome.reason ?? "error", error: outcome.error }
 }
 
+/**
+ * REJECT ONE LEAD, FOR A REASON (owner ruling 2026-12-26, OI-P10-4: "Rejecting a lead should prompt a reason"). The reason is
+ * decided by the one list (app/types/lead-management.ts decideLeadRejectionReason): a lead is never rejected without one.
+ * The caller (app/actions/lead-management.ts rejectLead) has already gated the lead desk and the lead's row scope
+ * (requireLeadDesk + leadIsInScope); the tenant is the session's.
+ *
+ * TWO FAULTS FIXED HERE (wave 159 round QZ pass 11, lane YC; found by the integrator):
+ *   · it REPLACED `leads.notes` with "Rejected: …", destroying whatever a person had written there. The notes are read first
+ *     and kept byte for byte; the rejection is one dated line after them (leadNotesAfterRejection). leads has no
+ *     rejection_reason / rejected_at column; the reason CODE is on the action ledger row the caller writes.
+ *   · it filtered `.eq("agent_id", agentId)`. A Lead Desk lead belongs to the BROKERAGE and usually has no agent, and a desk
+ *     seat often has no agents row (agentId null — and `agent_id = NULL` is never true), so an unassigned lead could not
+ *     be rejected at all, nor a lead worked by any agent but the seat's own. The scope check already made is the one that decides: this pins id + brokerage only, as
+ *     the live leads_update policy does (is_lead_visible_role() AND has_brokerage_access(brokerage_id), read 2026-12-26).
+ *     `_agentId` is kept for the signature only, as serviceEnrichLead keeps it.
+ *
+ * The update is `.select()`ed and its rows COUNTED (CLAUDE.md §3: an update that matches nothing resolves as success). Zero
+ * rows is a failure that says so. A refusal is returned in words, never thrown, and nothing is written for it.
+ * `leads.status` has no CHECK in the live database (read 2026-12-26; scripts/check-vocabularies.ts lists none), so
+ * "rejected" is accepted.
+ */
 export async function serviceRejectLead(
-  agentId: string,
+  _agentId: string | null,
   brokerageId: string,
   leadId: string,
-  reason?: string
-) {
+  reason: unknown,
+  now: Date = new Date(),
+): Promise<{ ok: true; lead: { id: string; status: string } } | { ok: false; error: string }> {
+  const decided = decideLeadRejectionReason(reason)
+  if (!decided.ok) return { ok: false, error: decided.error }
+  if (!brokerageId || !leadId) return { ok: false, error: "No lead or brokerage was given, so nothing was changed." }
+
   const supabase = await createClient()
 
-  const { data, error } = await supabase
+  const { data: current, error: readError } = await supabase
+    .from("leads")
+    .select("id, notes")
+    .eq("id", leadId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (readError) return { ok: false, error: "The lead could not be read, so it was not rejected. Nothing was changed." }
+  if (!current) return { ok: false, error: "That lead is not on this desk, so it was not rejected. Nothing was changed." }
+
+  const { data: rows, error } = await supabase
     .from("leads")
     .update({
       status: "rejected",
-      // leads has no dedicated rejection_reason / rejected_at columns; record
-      // the reason in notes and rely on updated_at for the timestamp.
-      notes: reason ? `Rejected: ${reason}` : "Rejected",
-      updated_at: new Date().toISOString(),
+      notes: leadNotesAfterRejection((current as { notes?: string | null }).notes, decided, now),
+      updated_at: now.toISOString(),
     })
     .eq("id", leadId)
-    .eq("agent_id", agentId)
     .eq("brokerage_id", brokerageId)
-    .select()
-    .single()
-
-  if (error) throw error
+    .select("id, status")
+  if (error) return { ok: false, error: "The rejection was refused by the database. Nothing was changed." }
+  const changed = Array.isArray(rows) ? rows : []
+  if (changed.length === 0) {
+    return { ok: false, error: "Nothing was changed: the lead could not be updated from this desk. Reload the Lead Desk and try again." }
+  }
 
   revalidatePath("/leads")
-  return data
+  return { ok: true, lead: changed[0] as { id: string; status: string } }
 }
 
 // Lane B import: forms / Facebook ads / real-estate-site exports land here.

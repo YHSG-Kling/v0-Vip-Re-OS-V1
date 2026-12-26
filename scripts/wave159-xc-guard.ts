@@ -69,10 +69,14 @@ async function main() {
   check("a positive reply is \"Ready to assign\" even while enrichment is still pending (the gate takes it, so nothing says wait)", pendingYes?.state === "ready_for_assignment", pendingYes?.state)
   const pendingIsa = await run(lead({ lifecycle_state: "isa_qualifying", enrichment_status: "pending", lead_score: 20 }))
   check("POSITIVE CONTROL — an ISA-qualifying lead with enrichment pending still reads AI qualifying", pendingIsa?.state === "ai_qualifying", pendingIsa?.state)
-  const old = lead({ created_at: daysAgo(30) })
+  // PIN MOVED (wave 159 round QZ pass 11, lane YC — OI-P10-3): a lead with NO agent is never "No activity 7+ days" now (its
+  // readiness is what a desk seat can do with it: lib/lead-readiness/readiness-labels.ts unassignedReadinessState; its age is
+  // a warning). The activity-read rule these two checks prove is unchanged, so they now read it on an ASSIGNED lead, where
+  // quiet is still a state. test:wave159-yc holds the no-agent rule.
+  const old = lead({ created_at: daysAgo(30), agent_id: "A1" })
   const act = (extra: Row): Row => ({ entity_type: "lead", entity_id: "L1", contact_id: null, activity_type: "call", created_at: daysAgo(1), ...extra })
   const touched = await run(old, [act({})])
-  check("activity filed on the lead yesterday (entity_type 'lead') is not \"No activity 7+ days\"", !!touched && touched.state !== "stalled_no_response", touched?.state)
+  check("activity filed on the lead yesterday (entity_type 'lead') is not \"No activity 7+ days\"", !!touched && touched.state === "assigned_active", touched?.state)
   const audit = await run(old, [act({ activity_type: "readiness_evaluation" })])
   check("this evaluator's own audit row is not activity on the lead", audit?.state === "stalled_no_response", audit?.state)
   check("a refused activity read gives no verdict (never \"nothing logged\")", (await run(old, [], "activities")) === null)
