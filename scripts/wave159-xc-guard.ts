@@ -63,6 +63,12 @@ async function main() {
   check("POSITIVE CONTROL — a lead with a positive reply is \"Ready to assign\"", yes?.state === "ready_for_assignment", yes?.state)
   const qualified = await run(lead({ lifecycle_state: "isa_qualifying", lead_stage: "qualified" }))
   check("POSITIVE CONTROL — a qualified lead is \"Ready to assign\" whatever its lifecycle (the gate's OR)", qualified?.state === "ready_for_assignment", qualified?.state)
+  // INTEGRATOR (pass 10): RULE 1 ("AI ISA is still qualifying — wait") ran BEFORE the gate, so a lead that had replied
+  // positively but whose enrichment was still pending read "wait" while the assign button (the same gate) took it.
+  const pendingYes = await run(lead({ lifecycle_state: "consented", enrichment_status: "pending", lead_score: 20 }))
+  check("a positive reply is \"Ready to assign\" even while enrichment is still pending (the gate takes it, so nothing says wait)", pendingYes?.state === "ready_for_assignment", pendingYes?.state)
+  const pendingIsa = await run(lead({ lifecycle_state: "isa_qualifying", enrichment_status: "pending", lead_score: 20 }))
+  check("POSITIVE CONTROL — an ISA-qualifying lead with enrichment pending still reads AI qualifying", pendingIsa?.state === "ai_qualifying", pendingIsa?.state)
   const old = lead({ created_at: daysAgo(30) })
   const act = (extra: Row): Row => ({ entity_type: "lead", entity_id: "L1", contact_id: null, activity_type: "call", created_at: daysAgo(1), ...extra })
   const touched = await run(old, [act({})])
