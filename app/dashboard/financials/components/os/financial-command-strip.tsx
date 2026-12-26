@@ -11,6 +11,7 @@ import {
   CheckCircle2,
 } from "lucide-react"
 import Link from "next/link"
+import { priorityLabel } from "@/lib/kernel/priority-rank"
 
 export type FinancialPriority = {
   id: string
@@ -89,18 +90,17 @@ export function FinancialCommandStrip({
                   <h3 className="font-semibold text-foreground break-words">
                     {priority.title}
                   </h3>
-                  <Badge
-                    variant="outline"
-                    className={`text-xs ${
-                      priority.urgency === "critical"
-                        ? "border-red-300 text-red-700"
-                        : priority.urgency === "high"
-                          ? "border-amber-300 text-amber-700"
-                          : "border-blue-300 text-blue-700"
-                    }`}
-                  >
-                    {priority.urgency}
-                  </Badge>
+                  {/* The rung in words, and only when it asks for more than a look (wave 159 round QZ, lane XD): a bare
+                      "medium" chip beside "1 item to review" said nothing the title had not. */}
+                  {(priority.urgency === "critical" || priority.urgency === "high") && (
+                    <Badge
+                      variant="outline"
+                      className={`text-xs ${priority.urgency === "critical" ? "border-red-300 text-red-700" : "border-amber-300 text-amber-700"}`}
+                      data-urgency={priority.urgency}
+                    >
+                      {priorityLabel(priority.urgency)}
+                    </Badge>
+                  )}
                 </div>
                 <p className="text-sm text-muted-foreground">
                   {priority.description}

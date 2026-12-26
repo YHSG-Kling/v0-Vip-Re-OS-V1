@@ -17,7 +17,7 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import { useState } from "react"
-import { byPriorityDesc } from "@/lib/kernel/priority-rank"
+import { byPriorityDesc, priorityLabel } from "@/lib/kernel/priority-rank"
 
 export interface FinancialAction {
   id: string
@@ -26,6 +26,9 @@ export interface FinancialAction {
   priority: "urgent" | "high" | "medium" | "low"
   type: "commission" | "expense" | "payout" | "report" | "budget" | "review"
   href?: string
+  /** What following `href` DOES, in a verb ("Log expenses"). Optional: the banner that carries a lone action uses it in
+   *  place of "See it", and the list names its arrow with it (wave 159 round QZ, lane XD). */
+  ctaLabel?: string
   onClick?: () => void
   value?: number
   dueDate?: string
@@ -156,7 +159,7 @@ export function FinancialActionStack({
                           variant="outline"
                           className={`text-xs ${priorityBadgeColors[action.priority]}`}
                         >
-                          {action.priority}
+                          {priorityLabel(action.priority) ?? action.priority}
                         </Badge>
                       </div>
                       {/* No clamp: at 390 a one-line clamp cut "7 active agents with pending payouts" mid-phrase (wave 159 QZ, lane FQ5),
@@ -181,18 +184,20 @@ export function FinancialActionStack({
                       )}
                     </div>
                   </div>
+                  {/* The arrow is the action's only control: it carries a name (its verb, else the action's title). */}
                   {action.href ? (
-                    <Link href={action.href}>
-                      <Button variant="ghost" size="sm" className="shrink-0">
-                        <ChevronRight className="h-4 w-4" />
-                      </Button>
-                    </Link>
+                    <Button asChild variant="ghost" size="sm" className="shrink-0">
+                      <Link href={action.href} aria-label={action.ctaLabel ?? action.title}>
+                        <ChevronRight className="h-4 w-4" aria-hidden />
+                      </Link>
+                    </Button>
                   ) : action.onClick ? (
                     <Button
                       variant="ghost"
                       size="sm"
                       onClick={action.onClick}
                       className="shrink-0"
+                      aria-label={action.ctaLabel ?? action.title}
                     >
                       <ChevronRight className="h-4 w-4" />
                     </Button>

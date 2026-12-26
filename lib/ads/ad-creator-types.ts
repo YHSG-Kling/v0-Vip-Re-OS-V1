@@ -200,3 +200,93 @@ export function adSpendLabel(dollars: number | null | undefined): string {
   // The same format as the KPI row's "Total spend" tile (lib/kernel/ads.ts presentAdsKpis), so the two agree to the cent.
   return n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
+
+/**
+ * THE ONE ad platform label (wave 159 round QZ, lane XD). The campaign cards and the performance table printed
+ * `ad_campaigns.platform` bare — "facebook", "instagram", "google" (scripts/check-vocabularies.ts ad_campaigns.platform).
+ * A stored value outside the map reads as its own words, capitalized, never as a blank chip.
+ */
+const AD_PLATFORM_LABEL: Readonly<Record<string, string>> = {
+  facebook: "Facebook", instagram: "Instagram", google: "Google", linkedin: "LinkedIn", tiktok: "TikTok",
+  vibe_ctv: "Streaming TV (Vibe)", chatgpt: "ChatGPT", groundtruth: "GroundTruth", stackadapt: "StackAdapt",
+}
+export function adPlatformLabel(platform: string | null | undefined): string {
+  const raw = (platform ?? "").trim()
+  if (!raw) return "Unknown platform"
+  const known = AD_PLATFORM_LABEL[raw.toLowerCase()]
+  if (known) return known
+  const words = raw.replace(/[_\s]+/g, " ").trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/**
+ * THE ONE ad status label (wave 159 round QZ, lane XD), for a campaign's status (the same words as its filter tab,
+ * AD_FILTER_LABEL above) and a creative variation's approval_status ("draft", "pending_review", "approved", "rejected" —
+ * scripts/check-vocabularies.ts ad_creative_variations.approval_status). The variation chip printed "draft"/"approved" raw.
+ */
+export function adStatusLabel(status: string | null | undefined): string {
+  const raw = (status ?? "").trim().toLowerCase()
+  if (raw === "active") return AD_FILTER_LABEL.live
+  if (raw === "rejected") return "Rejected"
+  if (AD_STORED_STATUS_KEYS.has(raw)) return AD_FILTER_LABEL[raw as AdCampaignFilterKey]
+  const words = raw.replace(/_+/g, " ").trim()
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Unknown"
+}
+
+/** "Dec 23, 2026" — the date format of adCampaignAccountNotice's "Results as of …", in UTC. */
+function adResultDate(iso: string): string | null {
+  const at = new Date(iso)
+  return Number.isNaN(at.getTime()) ? null : at.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+}
+
+/**
+ * WHAT THE RESULT TILES TOTAL, AND AS OF WHEN (wave 159 round QZ, lane XD). The six tiles ("Total spend $1,221.15") carried no
+ * period, while three campaign cards below said "stopped updating… Results as of Dec 23". The tiles are lib/kernel/ads.ts
+ * loadAdsWorkspace's performanceSummary: the sum of EVERY ad_performance row read for the brokerage's campaigns, with no
+ * date window. So the line says exactly that — every result synced, for how many of the campaigns, through the latest
+ * row's captured_at — and which campaigns have stopped syncing (the same rule and date as each card's notice,
+ * adCampaignAccountNotice above), so the owner knows spend since then is not in the totals. Null with no result rows (the
+ * kpis note "No ad results yet" covers that). PURE.
+ */
+export function adResultsScopeLine(input: {
+  campaigns: ReadonlyArray<{ id: string; status: string; platform: string }>
+  rows: ReadonlyArray<{ ad_campaign_id: string | null; captured_at: string | null }>
+  accountTruth: Readonly<Record<string, "confirmed" | "saved_unconfirmed" | "not_configured" | null | undefined>>
+}): { totals: string; stale: string | null } | null {
+  const ids = new Set(input.campaigns.map((c) => c.id))
+  const lastBy = new Map<string, string>()
+  for (const r of input.rows) {
+    if (!r.ad_campaign_id || !ids.has(r.ad_campaign_id) || !r.captured_at) continue
+    const prev = lastBy.get(r.ad_campaign_id)
+    if (!prev || r.captured_at > prev) lastBy.set(r.ad_campaign_id, r.captured_at)
+  }
+  if (lastBy.size === 0) return null
+  const latest = [...lastBy.values()].reduce((m, v) => (v > m ? v : m))
+  const n = input.campaigns.length
+  const who = lastBy.size === n ? (n === 1 ? "your campaign" : `all ${n} campaigns`) : `${lastBy.size} of your ${n} campaigns`
+  const latestDay = adResultDate(latest)
+  const totals = `Totals of every result synced for ${who}. Last result synced: ${latestDay ?? "date unknown"}.`
+  const stale: Array<{ at: string | null; truth: string }> = []
+  for (const c of input.campaigns) {
+    const truth = input.accountTruth[c.id]
+    if (!adCampaignAccountNotice({ status: c.status, platform: c.platform, accountTruth: truth, lastResultAt: null })) continue
+    stale.push({ at: lastBy.get(c.id) ?? null, truth: String(truth) })
+  }
+  if (stale.length === 0) return { totals, stale: null }
+  // Newest first, grouped by day; the year is dropped only where it is the latest result's year.
+  const year = latestDay?.slice(-4)
+  const byDay = new Map<string, number>()
+  for (const x of [...stale].filter((x) => x.at).sort((a, b) => (a.at! < b.at! ? 1 : -1))) {
+    const d = adResultDate(x.at!) ?? "an unknown date"
+    const shown = year && d.endsWith(`, ${year}`) ? d.slice(0, -`, ${year}`.length) : d
+    byDay.set(shown, (byDay.get(shown) ?? 0) + 1)
+  }
+  const parts = [...byDay.entries()].map(([d, k]) => `${k} on ${d}`)
+  const never = stale.filter((x) => !x.at).length
+  if (never > 0) parts.push(`${never} never synced`)
+  const k = stale.length
+  const unconfirmed = stale.every((x) => x.truth === "saved_unconfirmed"), mixed = !unconfirmed && stale.some((x) => x.truth === "saved_unconfirmed")
+  const state = unconfirmed ? "is not confirmed" : mixed ? "is not connected or not confirmed" : "is not connected"
+  const staleLine = `${k} ${k === 1 ? "campaign has" : "campaigns have"} stopped syncing because ${k === 1 ? "its" : "their"} ad account ${state} (last results: ${parts.join(", ")}), so anything spent since then is not in these totals.`
+  return { totals, stale: staleLine }
+}
