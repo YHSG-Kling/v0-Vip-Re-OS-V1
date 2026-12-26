@@ -726,6 +726,12 @@ and none of them is MET.
   - BEFORE: the file's LIVE BEFORE readback (one policy `brok_proactive_interventions` ALL {public}, md5 `5ce777b4…`; ACL `{postgres=arwdDxtm/postgres,anon=arwdxtm/postgres,authenticated=arwdxtm/postgres,service_role=arwdDxtm/postgres}`; 0 rows) and Packet — m1598.
   - AFTER: Positive: the deal's agent, the seller-side agent on its deal, two tenant admins, the broker and the compliance officer each resolve 1 row; the deal's agent and the admin delete 1 row; another agent and the deal's agent still read it; the service role inserts and updates. Negative: another agent of the same brokerage updates and deletes 0 rows; a team-leading agent whose team the deal's agent is not on, the coordinator (directly), a vendor and a client seat update 0 rows; the vendor deletes 0; another tenant's admin 0 rows both ways; a signed-in insert, an anon write, a forged resolver, or moving a row to another deal or tenant is refused 42501. Rolled-back live proof 2026-12-25: pass=48 fail=0, 0 fixture rows left. The app door (coordinator keeps "Mark resolved"; every other seat refused) is driven by `test:wave159-sqpi`.
   - ROLLBACK: the file's own ROLLBACK (drop the three policies; recreate `brok_proactive_interventions` FOR ALL TO public; re-grant INSERT, REFERENCES, TRIGGER to anon and authenticated, UPDATE and DELETE to anon), proven to restore the exact policy md5 and ACL. The code half keeps working after a rollback.
+- m1599 status: NOT APPLIED — `m1599-a-vendor-states-its-own-availability.sql` (round QZ lane YG, OI-P6-3); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: adds `vendors.availability` (weekdays, hours, blackout dates; NULL = not stated) with a shape CHECK. No trigger; no booking moves. No code reads or writes it yet.
+  - Needs first: nothing.
+  - BEFORE: not read live; `vendors.availability` must not exist (Step 0 refuses if it does). Packet — m1599.
+  - AFTER: Positive: a well-formed value is accepted. Negative: weekday 8, end before start, a non-date blackout or a missing key is refused. Run only on a local PostgreSQL so far.
+  - ROLLBACK: drop `vendors_availability_shape`, the column and `vendor_availability_ok(jsonb)` (exact statements in the file header).
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 
