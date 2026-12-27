@@ -9,6 +9,7 @@
 // enrollContact's duplicate-active guard means a contact is never enrolled twice. Never throws.
 
 import "server-only"
+import { LEAD_REJECTED_STATUS } from "@/app/types/lead-management"
 import { createServiceClient } from "@/lib/supabase/service"
 import { ensureReactivationSequence } from "./reactivation-sequence-installer"
 import { enrollContact } from "@/lib/campaign-sequences/enrollment-engine"
@@ -78,7 +79,7 @@ export async function runReactivationEnrollment(input: ReactivationEnrollInput, 
     .eq("ai_isa_owner", true)
     .or(NOT_CONVERTED_FILTER)
     .not("dnc_status", "is", true) // m233: leads now carry DNC — never reactivate a suppressed lead
-    .not("status", "in", '("archived","inactive","dead")')
+    .not("status", "in", `("archived","inactive","dead","${LEAD_REJECTED_STATUS}")`) // a rejected lead is closed
     .limit(limit)
 
   for (const l of (leads ?? []) as any[]) {

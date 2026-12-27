@@ -92,6 +92,7 @@
 // NOT server-only: the PURE half is driven directly by the simulator. The async
 // half takes an injected client and imports the service client lazily.
 
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import type { AIISASettings, DeadEndOutcome, DeadEndEvidence } from "./settings-types"
 import { DEFAULT_AISA_SETTINGS, ALWAYS_TERMINAL_DEAD_ENDS, canonicalDeadEnd, deadEndsFromLeadSources } from "./settings-types"
 import { pickLeadOutreachChannel } from "./lead-channel-policy"
@@ -1095,7 +1096,7 @@ async function leadStillSendable(args: {
   const { data: lead, error: leadError } = await supabase
     .from("leads")
     .select(
-      "id, brokerage_id, agent_id, contact_id, is_active, lifecycle_state, ai_outreach_paused, dnc_status, " +
+      "id, brokerage_id, agent_id, contact_id, status, is_active, lifecycle_state, ai_outreach_paused, dnc_status, " +
       "email, email_verified, email_opt_out, direct_mail_opt_out, " +
       "mailing_address, mailing_address_verified, mailing_city, mailing_state, mailing_zip, " +
       "first_name, last_name, city, property_interest, timeline, motivation_type, preferred_channel",
@@ -1703,6 +1704,7 @@ export async function advanceLeadActionPlans(input: {
     .eq("is_active", true)
     .not("first_touched_at", "is", null)
     .is("agent_id", null)
+    .or(LEAD_NOT_REJECTED_FILTER) // a rejected lead is closed: no next touch
     .limit(limit)
   if (input.leadId) q = q.eq("id", input.leadId)
 

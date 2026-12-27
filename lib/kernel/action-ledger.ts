@@ -798,10 +798,11 @@ export function ledgerToolCall<T>(ctx: ActionContext, run: () => Promise<T>, opt
  * ledgerToolExecutions, where a model proposes.
  * @proofSeam scripts/arbiter-decision-contract-guard.ts §G drives it; the batch-2 repair lanes are its callers.
  */
-export function ledgerSessionAction<T>(ctx: ActionContext, run: () => Promise<T>, opts?: { client?: LedgerClient }): Promise<T | { success: boolean; error?: string }> {
+export function ledgerSessionAction<T>(ctx: ActionContext, run: () => Promise<T>, opts?: { client?: LedgerClient; /** What the run turned out to do, kept under detail.governance (e.g. the queued work a lead rejection stopped). */ governance?: (result: unknown) => Record<string, unknown> | null }): Promise<T | { success: boolean; error?: string }> {
   const sessionUser = ctx.actor.type === "user" && !!ctx.actor.userId
   const call: ActionContext = ctx.trustClass || !sessionUser ? ctx : { ...ctx, trustClass: "authorized_human" }
-  return withActionLedger<T | { success: boolean; error?: string }>(call, run, { settle: settleToolResult, replay: toolReplay }, opts)
+  const settle = (r: unknown): Settlement => { const g = opts?.governance?.(r); return g ? { ...settleToolResult(r), governancePatch: g } : settleToolResult(r) }
+  return withActionLedger<T | { success: boolean; error?: string }>(call, run, { settle, replay: toolReplay }, opts)
 }
 
 /**

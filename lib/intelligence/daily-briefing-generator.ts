@@ -13,6 +13,7 @@
  * Uses Claude to generate an action-oriented summary with priorities.
  */
 
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { generateTextRouted } from "@/lib/ai/models"
@@ -188,6 +189,7 @@ export async function generateDailyBriefing(
       .select("id, first_name, last_name, lead_score, lead_stage, source, last_contacted_at")
       .eq("agent_id", agentsId)
       .eq("lead_stage", "new")
+      .or(LEAD_NOT_REJECTED_FILTER)
       .order("lead_score", { ascending: false })
       .limit(5),
 

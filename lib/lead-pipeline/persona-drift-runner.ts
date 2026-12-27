@@ -6,6 +6,7 @@
 // (never double-queues a record that already has a pending refresh). Read-mostly; never throws.
 
 import "server-only"
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { createServiceClient } from "@/lib/supabase/service"
 // THE VERDICT IS NOT RESTATED HERE. `enrichmentNeedsRefresh` owns "is this
 // enrichment stale", including the ACTIVITY-ACCELERATED arm; this file used to
@@ -148,6 +149,7 @@ export async function runPersonaDriftRefresh(input: PersonaDriftRunInput, client
     .not("last_enriched_at", "is", null)
     .lt("last_enriched_at", cutoff)
     .or(NOT_CONVERTED_FILTER)
+    .or(LEAD_NOT_REJECTED_FILTER) // a rejected lead is closed: no spend re-enriching it
     .limit(limit)
   if (leadsError) out.errors.push(`leads read refused: ${leadsError.message}`)
   for (const l of (leads ?? []) as any[]) {

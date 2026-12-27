@@ -1,5 +1,7 @@
 'use server'
 
+import { readLeadDeskStats, READY_TO_ASSIGN_FILTER } from "@/app/leads/lead-desk-view"
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { createClient } from '@/lib/supabase/server'
 import {
   resolveLeadVisibilityForSession,
@@ -74,8 +76,13 @@ export async function listUnassignedLeads(params: {
   // Where the actor's team IS the whole tenant the resolver already collapsed the
   // scope to 'brokerage' and this list is fully visible, which is the owner's case.
   if (scope.kind === 'team') {
-    return { success: true, leads: [], total: 0, count: 0 }
+    return { success: true, leads: [], total: 0, count: 0, waiting: { ai_qualifying: 0, not_qualified: 0 } }
   }
+
+  // THE ONE READINESS RULE (wave 159 QZ pass 11, lane YK): the panel lists the leads the assignment gate takes now — the
+  // Assign button's own filter — and counts the rest in the row labels' words. The counts come from the desk's one stat.
+  const desk = await readLeadDeskStats(supabase, { brokerageId, scope })
+  if (!desk.ok) throw new Error(`Failed to count leads: ${desk.error}`)
 
   let query = supabase
     .from('leads')
@@ -98,6 +105,8 @@ export async function listUnassignedLeads(params: {
     .eq('brokerage_id', brokerageId)
     .is('agent_id', null)
     .eq('is_active', true)
+    .or(LEAD_NOT_REJECTED_FILTER)
+    .or(READY_TO_ASSIGN_FILTER)
     .order('created_at', { ascending: false })
     .limit(limit)
 
@@ -118,8 +127,9 @@ export async function listUnassignedLeads(params: {
   return {
     success: true,
     leads: leads || [],
-    total: leads?.length || 0,
-    count: leads?.length || 0
+    total: desk.stats.ready_to_assign,
+    count: leads?.length || 0,
+    waiting: { ai_qualifying: desk.stats.ai_qualifying, not_qualified: desk.stats.not_qualified }
   }
 }
 

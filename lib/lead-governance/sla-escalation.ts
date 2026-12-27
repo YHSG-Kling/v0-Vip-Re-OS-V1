@@ -43,7 +43,7 @@ export function evaluateSLABreach(
   // person who is already a client. Pure, and keyed on the one marker every
   // converter writes (lib/contact-promotion/conversion-finality.ts).
   const finality = conversionVerdictForRow(lead as { id?: string; contact_id?: string | null })
-  if (!finality.allowed && finality.converted === true) {
+  if (!finality.allowed && (finality.converted === true || finality.code === "lead_rejected")) {
     return {
       breached: false,
       daysInStage: 0,

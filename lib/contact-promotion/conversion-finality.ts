@@ -46,13 +46,20 @@
  *       (reads it, fails closed).
  */
 
+import { isLeadRejected } from "@/app/types/lead-management"
+
 /** The ONE conversion marker column on `leads`. Never spell it inline. */
 export const CONVERSION_MARKER_COLUMN = "contact_id" as const
+
+// A REJECTED lead is closed too (wave 159 QZ pass 11, lane YK): no lead-keyed send, booking or update runs on it. The same
+// guard answers both, so every door that asks "may this lead still be worked?" gets one answer. A converted lead is judged
+// converted first (its contact owns the action).
 
 /** Machine-readable outcomes. `open` is the only one that permits the action. */
 export type ConversionVerdictCode =
   | "open"                   // not converted — the lead-keyed action may proceed
   | "lead_converted"         // converted — the CONTACT owns every action now
+  | "lead_rejected"          // rejected — closed until a desk seat reopens it
   | "lead_missing"           // no such lead (or not in this tenant) — fail closed
   | "conversion_unreadable"  // the read was refused/threw — fail closed
 
@@ -72,6 +79,8 @@ export interface ConversionVerdict {
 export interface LeadConversionRow {
   id?: string | null
   contact_id?: string | null
+  /** leads.status — select it wherever the verdict gates WORK; a rejected lead is refused. */
+  status?: string | null
 }
 
 const OPEN: ConversionVerdict = {
@@ -116,6 +125,15 @@ export function conversionVerdictForRow(
         `cease on the lead; the contact gets the action.`,
     }
   }
+  if (isLeadRejected(row.status)) {
+    return {
+      allowed: false,
+      converted: false,
+      contactId: null,
+      code: "lead_rejected",
+      reason: `Lead ${label} was rejected — it is closed, and nothing is sent, booked or changed on it until it is reopened.`,
+    }
+  }
   return OPEN
 }
 
@@ -140,7 +158,7 @@ export async function assertLeadNotConverted(
   try {
     let q = supabase
       .from("leads")
-      .select(`id, ${CONVERSION_MARKER_COLUMN}`)
+      .select(`id, ${CONVERSION_MARKER_COLUMN}, status`)
       .eq("id", leadId)
     if (opts?.brokerageId) q = q.eq("brokerage_id", opts.brokerageId)
     // supabase-js RESOLVES refusals — the error is READ, never dropped.
@@ -182,6 +200,8 @@ export function excludeConvertedLeads<Q>(query: Q): Q {
 export interface ConvertedPartition {
   /** Leads that are still open — safe for lead-keyed actions. */
   open: string[]
+  /** Rejected leads: closed, so not in `open`. */
+  rejected: string[]
   /** leadId → contactId for the converted ones. Re-route here; never drop. */
   converted: Map<string, string>
   /** Leads whose state could not be determined. FAIL CLOSED: not in `open`. */
@@ -202,23 +222,26 @@ export async function partitionConvertedLeads(
   leadIds: readonly string[],
 ): Promise<ConvertedPartition> {
   const ids = [...new Set(leadIds.filter(Boolean))] as string[]
-  if (ids.length === 0) return { open: [], converted: new Map(), unreadable: [] }
+  if (ids.length === 0) return { open: [], rejected: [], converted: new Map(), unreadable: [] }
   try {
     const { data, error } = await supabase
       .from("leads")
-      .select(`id, ${CONVERSION_MARKER_COLUMN}`)
+      .select(`id, ${CONVERSION_MARKER_COLUMN}, status`)
       .in("id", ids)
     if (error) {
       return {
         open: [],
+        rejected: [],
         converted: new Map(),
         unreadable: ids,
         error: `Conversion partition refused (${error.message}) — failing closed on all ${ids.length} lead(s).`,
       }
     }
+    const closed = new Set<string>()
     const seen = new Map<string, string | null>()
     for (const r of (data ?? []) as LeadConversionRow[]) {
       if (r.id) seen.set(r.id, (r.contact_id ?? null) as string | null)
+      if (r.id && isLeadRejected(r.status)) closed.add(r.id)
     }
     const open: string[] = []
     const converted = new Map<string, string>()
@@ -227,12 +250,13 @@ export async function partitionConvertedLeads(
       if (!seen.has(id)) { unreadable.push(id); continue }
       const contactId = seen.get(id) ?? null
       if (contactId) converted.set(id, contactId)
-      else open.push(id)
+      else if (!closed.has(id)) open.push(id)
     }
-    return { open, converted, unreadable }
+    return { open, rejected: ids.filter((id) => closed.has(id) && !converted.has(id)), converted, unreadable }
   } catch (e: any) {
     return {
       open: [],
+      rejected: [],
       converted: new Map(),
       unreadable: ids,
       error: `Conversion partition threw (${e?.message ?? "unknown error"}) — failing closed on all ${ids.length} lead(s).`,

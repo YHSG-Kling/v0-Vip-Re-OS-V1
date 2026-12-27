@@ -69,7 +69,7 @@ export function evaluateSLA(lead: any): SLAStatus {
   // a person who is already a client being served on the contact side. A
   // converted lead owes the brokerage no LEAD SLA: the clock stops.
   const finality = conversionVerdictForRow(lead as { id?: string; contact_id?: string | null })
-  if (!finality.allowed && finality.converted === true) {
+  if (!finality.allowed && (finality.converted === true || finality.code === "lead_rejected")) {
     return {
       isBreached: false,
       daysInState: 0,

@@ -1,14 +1,16 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3107,
+  "working": 3108,
   "owner-held": 68,
-  "missing": 58
+  "missing": 58,
+  "partial": 1
  },
  "classification": {
   "OWNER_HELD": 68,
   "DECLARATIVE_READ_ONLY": 54,
-  "SIMULATED_ONLY": 4
+  "SIMULATED_ONLY": 4,
+  "EXECUTABLE_GAP": 1
  },
  "classificationByDomain": {
   "platform": {
@@ -35,7 +37,8 @@
    "OWNER_HELD": 7
   },
   "transaction": {
-   "OWNER_HELD": 8
+   "OWNER_HELD": 8,
+   "EXECUTABLE_GAP": 1
   },
   "acquisition": {
    "OWNER_HELD": 3,
@@ -45,8 +48,37 @@
    "OWNER_HELD": 3
   }
  },
- "executableGapRisk": {},
- "groups": [],
+ "executableGapRisk": {
+  "P1": 1
+ },
+ "groups": [
+  {
+   "id": "G12-session-write-unledgered-P1",
+   "rows": 1,
+   "title": "P1 user-initiated writes decided by the signed-in session that leave no action-ledger receipt",
+   "risk": {
+    "P1": 1
+   },
+   "domains": {
+    "transaction": 1
+   },
+   "missing": {
+    "evidence": 1
+   },
+   "leverage": [
+    "lib/kernel/action-ledger.ts:686 withActionLedger"
+   ],
+   "fix": "per MODULE (not per export): resolve the ActionContext once where the module already resolves its session, and wrap each mutating export's write in withActionLedger (three-segment action name) — the module list with rows closed per change is in os-arbitration-gap-groups.json",
+   "proof": "per module: a canary invokes one export against memSupabase and asserts an agent_action_ledger row naming actor, tenant and policy; red at the base",
+   "split": "split by domain; P0 modules first",
+   "sample": [
+    "server_action:app/actions/vendor-documents.ts#uploadMyVendorCoiAction"
+   ],
+   "modules": {
+    "app/actions/vendor-documents.ts": 1
+   }
+  }
+ ],
  "residue": {
   "DECLARATIVE_READ_ONLY": {
    "rows": 54,

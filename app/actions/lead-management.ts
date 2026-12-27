@@ -10,11 +10,11 @@ import { getAgentContext } from "@/lib/identity"
 import {
   serviceGetLeads,
   serviceEnrichLead,
-  serviceRejectLead,
+  serviceRejectLead, serviceReopenLead,
   serviceImportLeads,
 } from "@/lib/application/lead-application-service"
 import type { LeadScore, LeadIntent, LeadStatus, LeadSource, Lead, LeadRejectionInput } from "@/app/types/lead-management"
-import { decideLeadRejectionReason } from "@/app/types/lead-management"
+import { decideLeadRejectionReason, decideLeadReopenReason } from "@/app/types/lead-management"
 
 // Types are now exported from @/app/types/lead-management
 
@@ -228,10 +228,36 @@ export async function rejectLead(leadId: string, reason: LeadRejectionInput) {
     const { agentId, brokerageId, userId } = await getAgentContext()
     if (!brokerageId) return { success: false, error: "Missing brokerage context" }
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-    return await ledgerSessionAction({ brokerageId, action: "lead.lifecycle.reject", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { reason_code: decided.code, note_given: decided.note !== null } }, async (): Promise<{ success: boolean; lead?: { id: string; status: string }; error?: string }> => {
+    return await ledgerSessionAction({ brokerageId, action: "lead.lifecycle.reject", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { reason_code: decided.code, note_given: decided.note !== null } }, async (): Promise<{ success: boolean; lead?: { id: string; status: string }; error?: string; stoppedWork?: Record<string, unknown> }> => {
     const outcome = await serviceRejectLead(agentId ?? null, brokerageId, leadId, { code: decided.code, note: decided.note })
     if (!outcome.ok) return { success: false, error: outcome.error }
-    return { success: true, lead: outcome.lead }
+    return { success: true, lead: outcome.lead, stoppedWork: { ...outcome.stoppedWork } }
+    // The receipt says what was queued for the lead and stopped (counts per queue, and any queue that refused).
+    }, { governance: (r) => { const s = (r as { stoppedWork?: Record<string, unknown> } | null)?.stoppedWork; return s ? { stopped_work: s } : null } })
+  } catch (error) {
+    return { success: false, error: String(error) }
+  }
+}
+
+/**
+ * Reopen a REJECTED lead, for a reason (wave 159 QZ pass 11, lane YK). The same desk gate and row scope as rejectLead; an
+ * empty reason is refused before anything is read or written. The ledger row carries no free text.
+ */
+export async function reopenLead(leadId: string, reason: string) {
+  try {
+    if (!leadId) return { success: false, error: "Lead ID is required" }
+    const decided = decideLeadReopenReason(reason)
+    if (!decided.ok) return { success: false, error: decided.error }
+    const gate = await requireLeadDesk()
+    if (!gate.ok) return { success: false, error: gate.error }
+    const inScope = await leadIsInScope(gate.scope, leadId)
+    if (!inScope.ok) return { success: false, error: inScope.error }
+    const { brokerageId, userId } = await getAgentContext()
+    if (!brokerageId) return { success: false, error: "Missing brokerage context" }
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    return await ledgerSessionAction({ brokerageId, action: "lead.lifecycle.reopen", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { reason_given: true } }, async (): Promise<{ success: boolean; lead?: { id: string; status: string }; error?: string }> => {
+      const outcome = await serviceReopenLead(brokerageId, leadId, decided.reason)
+      return outcome.ok ? { success: true, lead: outcome.lead } : { success: false, error: outcome.error }
     })
   } catch (error) {
     return { success: false, error: String(error) }

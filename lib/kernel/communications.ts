@@ -29,6 +29,7 @@ import { contactIntentOf } from "@/lib/contact-types"
 import { createClient as createServerClient } from "@/lib/supabase/server"
 import { resolveLeadVisibility, applyLeadRowScope, type LeadRowScope } from "@/lib/auth/lead-visibility"
 import { evaluateAssignmentEligibility } from "@/lib/lead-assignment/rule-matcher"
+import { isLeadRejected } from "@/app/types/lead-management"
 import type { InboxThreadOutcome } from "./completion-tracking"
 import type {
   EvaluateOutboundParams,
@@ -516,7 +517,7 @@ export async function loadUniversalInbox(
       else if (reach.kind !== "none") {
         let leadQ = supabase
           .from("leads")
-          .select("id, first_name, last_name, lifecycle_state, lead_stage, agent_id, email, email_opt_out, direct_mail_opt_out, dnc_status, ai_outreach_paused, mailing_address_verified")
+          .select("id, first_name, last_name, status, lifecycle_state, lead_stage, agent_id, email, email_opt_out, direct_mail_opt_out, dnc_status, ai_outreach_paused, mailing_address_verified")
           .eq("brokerage_id", actorContext.brokerageId)
           .is("contact_id", null)
         leadQ = reach.kind === "desk" ? applyLeadRowScope(leadQ, reach.scope) : leadQ.eq("agent_id", reach.agentId)
@@ -524,6 +525,8 @@ export async function loadUniversalInbox(
         const { data: leadRows, error: leadErr } = await leadQ.limit(500)
         if (leadErr) leadLaneBlocked = `the lead list could not be read (${leadErr.message})`
         for (const l of (leadRows ?? []) as LeadLaneRow[]) {
+          // A rejected lead is closed: not offered to anyone to message (wave 159 QZ pass 11, lane YK).
+          if (isLeadRejected((l as { status?: string | null }).status)) continue
           if (reach.kind === "agent" && !evaluateAssignmentEligibility(l.lead_stage, l.lifecycle_state).ok) continue
           leadMap.set(l.id, {
             name: `${l.first_name ?? ""} ${l.last_name ?? ""}`.trim() || "New lead",
