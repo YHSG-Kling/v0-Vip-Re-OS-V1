@@ -267,8 +267,11 @@ async function main() {
     // PIN MOVED (round QZ pass 11, lane YF — owner ruling OI-P7-3): the arm's offer is now THE ONE function's answer
     // (offerPieceDecision, writing approve_queue), and its refusals are that function's own words — the old panel line is gone. The
     // rule held is unchanged: the mirror list IS the arm.
+    // PIN MOVED (round QZ pass 11, lane YL — the compliance officer's pointer is true per kind, complianceDecisionPointer): the
+    // offer now names the piece's kind first. The rule held is unchanged: the arm's offer is THE ONE function's answer, writing
+    // approve_queue.
     check("C8 POSITIVE CONTROL (absent at base) the Catalog's list of queue-decided sources IS the catalog's own arm (the one whose Approve writes approve_queue, decided by the one function)",
-      armSources.length > 0 && mirror === armSources && !catalog.includes(panelReason) && /offerPieceDecision\(piece, add, blocked, \{ approve: "Approve", approveWriter: "approve_queue"/.test(catalog), { armSources, mirror })
+      armSources.length > 0 && mirror === armSources && !catalog.includes(panelReason) && /offerPieceDecision\(CATALOG_PIECE_KIND\[row\.sourceType\], piece, add, blocked, \{ approve: "Approve", approveWriter: "approve_queue"/.test(catalog), { armSources, mirror })
     const story = ccc.slice(ccc.indexOf('aria-labelledby="ccc-detail"'), ccc.indexOf("{canLink ? ("))
     check("C9 NEGATIVE (red at base) — the story lists storyBlocked (not every refusal), says \"you decide it there\" for a queue piece, and names who decides a piece the queue does not hold",
       /storyBlocked\(selected, queueIds \?\? null\)\.map/.test(story) && !/selected\.blocked\.map/.test(story) && /It is in your approval queue — you decide it there\./.test(story)

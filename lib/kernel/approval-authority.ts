@@ -257,8 +257,9 @@ async function scopeOfAsset(svc: Db, brokerageId: string, assetTable: string, as
     return { ok: true, scope: p.agent_id ? { agentId: p.agent_id } : p.user_id ? { agentUserId: p.user_id } : {} }
   }
   // OI-P7-4 (lane YF): a newsletter, blog post or podcast episode is advertising too — its scope for the publishing-policy check,
-  // by the same owner columns decideContentPieceApproval reads (CONTENT_PIECE_OWNER).
-  if (assetTable === "newsletter_campaigns" || assetTable === "podcast_episodes") {
+  // by the same owner columns decideContentPieceApproval reads (CONTENT_PIECE_OWNER). Lane YL (integrator ruling, pass 11:
+  // "Direct mail is advertising"): a mailer's scope is its agent the same way (direct_mail_campaigns.agent_id).
+  if (assetTable === "newsletter_campaigns" || assetTable === "podcast_episodes" || assetTable === "direct_mail_campaigns") {
     const { data, error } = await svc.from(assetTable).select("id, agent_id").eq("id", assetId).eq("brokerage_id", brokerageId).maybeSingle()
     if (error) return { ok: false, reason: `piece read refused: ${error.message ?? "refused"}` }
     if (!data) return { ok: false, reason: "piece not in this brokerage" }
@@ -430,6 +431,8 @@ export async function requirePublishApprover(input: {
 //     episode, requirePublishApprover under the `publication` kind (the C5 vocabulary's word for a publication — the entry that
 //     already governs an email campaign). Where the tenant's policy reserves it (or the policy cannot be read — fail closed), only
 //     the brokerage roster inside its reach approves; where none is recorded, the reach rule above is the list.
+//   · Lane YL (integrator ruling, pass 11: "Direct mail is advertising. It joins the `publication` policy kind and its check,
+//     before approval. Same check, no copy."): a mailer takes that same `publication` entry and that same call.
 // A REJECTION publishes nothing, so it asks the reach rule alone (the Approvals page's rule for an ad's rejection, unchanged).
 // FAIL CLOSED: any refused read refuses, with its reason; a machine seat is refused first (N25).
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -449,8 +452,25 @@ const CONTENT_PIECE_OWNER: Readonly<Record<ContentPieceKind, { table: string; co
 }
 const CONTENT_PIECE_NOUN: Readonly<Record<ContentPieceKind, string>> = { newsletter: "newsletter", blog: "blog post", podcast: "podcast episode", direct_mail: "mailer", ad_creative: "ad" }
 
-/** The publishing-policy kind each piece's APPROVAL asks (requirePublishApprover). Direct mail is not named by OI-P7-4: none. */
-const CONTENT_PIECE_POLICY_KIND: Readonly<Record<ContentPieceKind, ApprovalAssetKind | null>> = { newsletter: "publication", blog: "publication", podcast: "publication", direct_mail: null, ad_creative: "ad_creative" }
+/** The publishing-policy kind each piece's APPROVAL asks (requirePublishApprover). A mailer is advertising (lane YL — the
+ *  integrator's pass-11 ruling): `publication`, the newsletter's, blog post's and podcast episode's entry. */
+const CONTENT_PIECE_POLICY_KIND: Readonly<Record<ContentPieceKind, ApprovalAssetKind | null>> = { newsletter: "publication", blog: "publication", podcast: "publication", direct_mail: "publication", ad_creative: "ad_creative" }
+
+/** The pieces the Approvals page lists and decides — the one page that runs a compliance officer's recorded, version-checked
+ *  decision of a piece (lib/kernel/approval-queue-aggregator.ts APPROVALS_PAGE_KIND holds the same four by their id prefixes). A
+ *  mailer is not listed there. */
+const APPROVALS_PAGE_PIECE_KINDS: ReadonlySet<ContentPieceKind> = new Set<ContentPieceKind>(["newsletter", "blog", "podcast", "ad_creative"])
+
+/**
+ * WHERE A COMPLIANCE OFFICER DECIDES A PIECE — the one sentence every door that is not the Approvals page shows when THE ONE function
+ * answers `via: "compliance_write"` (lane YL: the Command Center card, the admin marketing-approvals console and the Ad OS said it in
+ * two copies, and said "the Approvals page" for a mailer, which that page does not list). True per kind: the Approvals page for the
+ * kinds it lists (APPROVALS_PAGE_PIECE_KINDS); for a mailer, that no page records the officer's decision yet.
+ */
+export function complianceDecisionPointer(kind: ContentPieceKind): string {
+  if (APPROVALS_PAGE_PIECE_KINDS.has(kind)) return "A compliance officer decides a piece on the Approvals page, where the decision is recorded against the version you saw — nothing was decided here."
+  return `A compliance officer's decision is recorded against the version they saw, and no page records that for a ${CONTENT_PIECE_NOUN[kind] ?? "piece"} yet, so someone who oversees its agent decides it — nothing was decided here.`
+}
 
 export type ContentPieceDecision =
   | { ok: true; kind: ContentPieceKind; owner: string | { agentId: string | null } | null; via: "reach" | "compliance_write"; basis: string; policyReserved: boolean }
@@ -490,7 +510,7 @@ export async function decideContentPieceApproval(input: {
   let policyReserved = false
   const policyKind = CONTENT_PIECE_POLICY_KIND[input.kind]
   if (input.decision === "approve" && policyKind) {
-    // A newsletter, blog post or podcast episode: the brokerage's publishing policy for a publication (the same entry C5 reads,
+    // A newsletter, blog post, podcast episode or mailer: the brokerage's publishing policy for a publication (the same entry C5 reads,
     // brokerageRequirement). Recorded — or unreadable (fail closed) — it reserves the piece, and the ad's own check decides who
     // inside the roster approves it (requirePublishApprover). None recorded: the reach rule above is the list. An ad: always its
     // publishing approval (C5 — the Approvals page's rule since lane VE).
@@ -510,6 +530,36 @@ export async function decideContentPieceApproval(input: {
 function seatListWords(seats: Iterable<string>): string {
   const w = [...seats].map((r) => aSeat(r))
   return w.length > 1 ? `${w.slice(0, -1).join(", ")} or ${w[w.length - 1]}` : (w[0] ?? "nobody")
+}
+
+/**
+ * WHO DECIDES WHAT WAITS ON SOMEONE ELSE ON THE COMMAND CENTER RAIL — written from the code's role sets (wave 159 round QZ pass 11,
+ * lane YL — the integrator's ruling: the rail's sentence named the old roster for every item; it "must be written from the code's
+ * role sets, never typed"). One clause per kind of item that waits, each naming the seats ITS door admits:
+ *   · anything but a marketing piece or a client message: the Command Center door's roster (app/actions/command-center.ts
+ *     requireApprover — AGENT_ACTION_APPROVER_USER_TYPES);
+ *   · a client message: the delegated-authority rule (DECISION_DOMAINS.routine_message), which routes it to one person;
+ *   · a marketing piece (CONTENT_PIECE_KINDS): THE ONE function above, whose reach rule admits the piece's own agent, the team
+ *     lead over that agent and an office admin (OFFICE_ADMIN_USER_TYPES) whose office covers the agent — the card's door admits
+ *     each of them — and a compliance officer on the Approvals page, for the kinds that page lists (APPROVALS_PAGE_PIECE_KINDS).
+ * `queues`: the Command Center queue of each item that waits on someone else. Nothing waiting: "". Reads no row; async only
+ * because the office-admin seats are read the way contentPieceDeciderSentence reads them (a dynamic import — several guards
+ * stand in for lib/auth/agent-work-oversight.ts with a module that does not carry the set, and a static import would not link).
+ */
+export async function commandCenterDecidersSentence(queues: readonly string[]): Promise<string> {
+  const isPiece = (q: string) => (CONTENT_PIECE_KINDS as readonly string[]).includes(q)
+  const pieces = queues.some(isPiece), messages = queues.includes("client_message")
+  const others = queues.some((q) => !isPiece(q) && q !== "client_message")
+  const list = (w: readonly string[]) => (w.length > 1 ? `${w.slice(0, -1).join(", ")} or ${w[w.length - 1]}` : (w[0] ?? ""))
+  const parts: string[] = []
+  if (others) parts.push(`In the Command Center ${seatListWords(AGENT_ACTION_APPROVER_USER_TYPES)} decides ${pieces || messages ? "the other items" : "these"}, so their drafts are not sent to your screen.`)
+  if (messages) parts.push("A client message goes to the one person the brokerage's decision rule routes it to, as a card.")
+  if (pieces) {
+    const { OFFICE_ADMIN_USER_TYPES } = await import("@/lib/auth/agent-work-oversight")
+    const onPage = CONTENT_PIECE_KINDS.filter((k) => APPROVALS_PAGE_PIECE_KINDS.has(k)).map((k) => CONTENT_PIECE_NOUN[k])
+    parts.push(`A ${list(CONTENT_PIECE_KINDS.map((k) => CONTENT_PIECE_NOUN[k]))} is decided by its own agent, ${aSeat("team_lead")} over that agent or ${seatListWords(OFFICE_ADMIN_USER_TYPES)} whose office covers the agent — each of them finds it here as a card${onPage.length ? ` — and ${aSeat("compliance_officer")} decides a ${list(onPage)} on the Approvals page` : ""}.`)
+  }
+  return parts.join(" ")
 }
 
 /**
@@ -537,7 +587,9 @@ export async function contentPieceDeciderSentence(input: { policyReserved: boole
  *   · Owner ruling OI-P7-8 (2026-12-26): any OTHER writer (a broker, admin or other staff seat — lane 159F5's R2D-P2g) is refused
  *     at the video library AND at the admin marketing-approvals console, with the same refusal (SCRIPT_WRITER_REFUSAL). Exception:
  *     when the writer is the only seat in the tenant who could ever approve (a solo-agent plan) the self-approval is allowed, and
- *     the door records it on the action ledger as a sole-seat self-approval (SCRIPT_SOLE_SEAT_SELF_APPROVAL_ACTION).
+ *     the door records it on the action ledger as a sole-seat self-approval (SCRIPT_SOLE_SEAT_SELF_APPROVAL_ACTION) — for a script
+ *     WITHOUT a hard fair-housing finding only (lane YL: a hard finding is never self-approved, on any plan, by any writer —
+ *     scriptFairHousingHold below says who is over them, or that changing the flagged wording is their way through).
  * Asked by both doors before their approval write: app/actions/video-generation.ts updateScriptApprovalStatus (the video library)
  * and app/actions/marketing-ai-approvals.ts approveMarketingAssetAction (the console).
  *   · The SOLE SEAT: nobody else in the tenant could ever approve it — no other person (machine seats and the tenant's AI ISA never
@@ -547,8 +599,26 @@ export async function contentPieceDeciderSentence(input: { policyReserved: boole
  */
 const SCRIPT_WRITER_REFUSAL = "You wrote this script, so someone else must approve it — another broker or admin who oversees your work, or the compliance officer."
 
-/** The refusal an agent reads for their own script when its text carries a hard fair-housing finding (CLAUDE.md §5). */
-const SCRIPT_FAIR_HOUSING_HOLD = "This script has a hard fair-housing finding, so someone over you must approve it — a team lead or broker who oversees your work, or the compliance officer."
+/**
+ * A HARD FAIR-HOUSING FINDING IS NEVER SELF-APPROVED (lane YL — CLAUDE.md §5: "only a hard fair-housing flag escalates to a human";
+ * the integrator's pass-11 ruling: YF's sole-seat exception does not cover it). Its writer — the agent or any other seat, on any plan
+ * — is refused while the finding stands: someone over them approves it, or the writer changes the flagged wording and approves the new
+ * version, which the door scans again. Nobody is stuck: a writer with no one over them is told that the edit is their way through.
+ * The edit path the sentence names is the one the screen has (the user, 2026-12-27: "a message about the reason for the rejection,
+ * what needs changing, then an edit box to make the change, then … another pass through compliance … so that the agent doesn't have
+ * to wait for someone to approve"): the edit box on the video library's script sheet (app/dashboard/videos/library/page.tsx →
+ * app/actions/video-generation.ts reviseVideoScriptContent), which saves the change and runs the scan again; once it clears, the
+ * writer's own Approve is back.
+ */
+const SCRIPT_FAIR_HOUSING_REVISE = "To clear it yourself, change the flagged wording in the script's edit box in the video library and save it — the check runs again, and once it clears you approve the script yourself."
+/** `someoneOver`: another person in the workspace could approve it (true), nobody could (false), or that could not be read (null). */
+function scriptFairHousingHold(agentSeat: boolean, someoneOver: boolean | null): string {
+  const head = "This script has a hard fair-housing finding, so you cannot approve your own script while it stands"
+  const over = agentSeat ? "a team lead or broker who oversees your work, or the compliance officer" : "another broker or admin who oversees your work, or the compliance officer"
+  if (someoneOver === true) return `${head}; someone over you can approve it as it is — ${over}. ${SCRIPT_FAIR_HOUSING_REVISE}`
+  if (someoneOver === false) return `${head}, and nobody else in your workspace can approve it. You are not stuck: ${SCRIPT_FAIR_HOUSING_REVISE.charAt(0).toLowerCase()}${SCRIPT_FAIR_HOUSING_REVISE.slice(1)}`
+  return `${head}. ${SCRIPT_FAIR_HOUSING_REVISE}`
+}
 
 /** The action-ledger name a sole-seat self-approval of a video script is recorded under (three segments — ACTION_NAME_PATTERN). */
 export const SCRIPT_SOLE_SEAT_SELF_APPROVAL_ACTION = "authority.video_script.sole_seat_self_approval"
@@ -579,14 +649,15 @@ export async function scriptSelfApprovalVerdict(client: Db | undefined, input: {
   const flagged = (input.hardFairHousingFlags ?? []).length > 0
   // The owner's 2026-12-26 message: the agent approves their own script — unless its text carries a hard fair-housing finding.
   if (agentSeat && !flagged) return { self: true, allowed: true, soleSeat: false, basis: "the agent's own script" }
-  const base = agentSeat ? SCRIPT_FAIR_HOUSING_HOLD : SCRIPT_WRITER_REFUSAL
-  const refuse = (why?: string) => ({ self: true as const, allowed: false as const, soleSeat: false as const, reason: why ? `${base} (${why})` : base })
+  const refuse = (reason: string) => ({ self: true as const, allowed: false as const, soleSeat: false as const, reason })
   const [{ data: plan, error: planErr }, { data: people, error: peopleErr }, { data: grants, error: grantErr }] = await Promise.all([
     svc.from("brokerages").select("plan_tier, ai_isa_system_user_id").eq("id", input.brokerageId).maybeSingle(),
     svc.from("users").select("id, user_type, platform_role").eq("brokerage_id", input.brokerageId).is("deleted_at", null).neq("id", input.userId).limit(500),
     svc.from("user_role_assignments").select("user_id, role").eq("brokerage_id", input.brokerageId).neq("user_id", input.userId).limit(500),
   ])
-  if (planErr || peopleErr || grantErr) return refuse("whether anyone else in your workspace can approve it could not be read")
+  if (planErr || peopleErr || grantErr) {
+    return refuse(flagged ? scriptFairHousingHold(agentSeat, null) : `${SCRIPT_WRITER_REFUSAL} (whether anyone else in your workspace can approve it could not be read)`)
+  }
   const isa = (plan as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id ?? null
   const persons = ((people ?? []) as Array<{ id: string; user_type: string | null; platform_role: string | null }>).filter((p) => p.id !== isa && !isMachineActorSeat(p.user_type, p.platform_role))
   const personIds = new Set(persons.map((p) => p.id))
@@ -594,7 +665,10 @@ export async function scriptSelfApprovalVerdict(client: Db | undefined, input: {
   const otherApprover = solo
     ? persons.length > 0
     : persons.some((p) => TENANT_ADMIN_USER_TYPES.has(String(p.user_type ?? ""))) || ((grants ?? []) as Array<{ user_id: string | null; role: string | null }>).some((g) => !!g.user_id && personIds.has(g.user_id) && TENANT_ADMIN_USER_TYPES.has(String(g.role ?? "")))
-  if (otherApprover) return refuse()
+  // Lane YL: a hard fair-housing finding is refused for its writer even as the sole seat (CLAUDE.md §5) — the sentence says who is
+  // over them, or, when nobody is, that the edit and the re-scan are the way through.
+  if (flagged) return refuse(scriptFairHousingHold(agentSeat, otherApprover))
+  if (otherApprover) return refuse(SCRIPT_WRITER_REFUSAL)
   return { self: true, allowed: true, soleSeat: true, basis: solo ? "solo-agent plan: no other person in the workspace" : "no other person in the workspace holds an approver seat" }
 }
 

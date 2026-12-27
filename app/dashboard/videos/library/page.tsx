@@ -50,6 +50,7 @@ import {
   getScriptVariations,
   createScriptVariation,
   updateScriptApprovalStatus,
+  reviseVideoScriptContent,
   recordVideoEngagementEvent,
 } from "@/app/actions/video-generation"
 import { VideoGenerationButtons } from "@/app/components/video/VideoGenerationButtons"
@@ -148,6 +149,9 @@ function VideoLibraryContent() {
   // Approval decision state — the library showed approval badges with no way to
   // move a script through them.
   const [approvingScriptId, setApprovingScriptId] = useState<string | null>(null)
+  // Lane YL: the edit box for a script with a hard fair-housing finding — its draft text, and whether a save is running.
+  const [flaggedDraft, setFlaggedDraft] = useState<{ id: string; text: string } | null>(null)
+  const [savingFlaggedId, setSavingFlaggedId] = useState<string | null>(null)
 
   // Distribution performance for the video a script produced.
   const [performance, setPerformance] = useState<{
@@ -288,6 +292,33 @@ function VideoLibraryContent() {
       toast.error(error?.message ?? "Could not create variation")
     } finally {
       setCreatingVariation(false)
+    }
+  }
+
+  // ─── Change the flagged wording, then the check again (lane YL) ────────────
+  // The user, 2026-12-27: a hard fair-housing finding shows the reason, what needs changing and an edit box; the change gets
+  // another pass through compliance, so the agent approves it without waiting on anyone. The save is the server's
+  // (reviseVideoScriptContent): it re-runs the scan and re-asks the writer rule, and this sheet shows what it answered.
+  async function handleReviseFlagged(script: VideoScript, text: string) {
+    const { toast } = await import("sonner")
+    setSavingFlaggedId(script.id)
+    try {
+      const r = await reviseVideoScriptContent(script.id, text)
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      const patch = { script_content: r.scriptContent, approval_status: "pending_review" as const, writer_approval: r.writerApproval }
+      setScripts((prev) => prev.map((s) => (s.id === script.id ? { ...s, ...patch } : s)))
+      setSelectedScript((prev) => (prev && prev.id === script.id ? { ...prev, ...patch } : prev))
+      setFlaggedDraft(null)
+      if (r.writerApproval.hardFairHousingFindings.length > 0) toast.warning("Saved. The check still finds wording that needs changing — see the list.")
+      else if (!r.writerApproval.refused) toast.success("The check cleared — you can approve the script now.")
+      else toast.success(`The check cleared. ${r.writerApproval.reason ?? ""}`.trim())
+    } catch {
+      toast.error("The change could not be saved — nothing was changed.")
+    } finally {
+      setSavingFlaggedId(null)
     }
   }
 
@@ -1096,8 +1127,44 @@ function VideoLibraryContent() {
                     missing between the badge and the video. */}
                 <div className="space-y-2 pt-4 border-t">
                   <Label>Approval</Label>
+                  {/* THE WRITER RULE, SAID BEFORE THE BUTTON (lane YL — CLAUDE.md §5). The by-id read asked the approve door's own
+                      verdict (scriptSelfApprovalVerdict) for this viewer: when it refuses — a hard fair-housing finding in the
+                      viewer's own script, or a staff writer's own script — the sheet says why and what to do, and draws no Approve
+                      the door would refuse. Not asked (null): nothing is claimed, and the button stays (the door still asks). */}
+                  {selectedScript.writer_approval?.refused && selectedScript.writer_approval.reason ? (
+                    <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-writer-approval="refused">
+                      <p>{selectedScript.writer_approval.reason}</p>
+                      {selectedScript.writer_approval.hardFairHousingFindings.length > 0 && (
+                        <>
+                          <p className="mt-2 text-xs font-medium">What needs changing:</p>
+                          <ul className="mt-1 list-disc pl-5 text-xs">
+                            {selectedScript.writer_approval.hardFairHousingFindings.map((f) => (
+                              <li key={f}>{f.replace(/^FairHousing:\s*/, "")}</li>
+                            ))}
+                          </ul>
+                          {/* THE EDIT BOX (lane YL — the user, 2026-12-27): change the wording here and save; the check runs again. */}
+                          <div className="mt-3 space-y-2" data-flagged-edit="">
+                            <Label htmlFor={`flagged-edit-${selectedScript.id}`} className="text-xs text-amber-900">Change the flagged wording</Label>
+                            <Textarea
+                              id={`flagged-edit-${selectedScript.id}`}
+                              className="min-h-[10rem] bg-white text-sm text-foreground"
+                              value={flaggedDraft?.id === selectedScript.id ? flaggedDraft.text : (selectedScript.script_content ?? "")}
+                              onChange={(e) => setFlaggedDraft({ id: selectedScript.id, text: e.target.value })}
+                            />
+                            <Button
+                              size="sm"
+                              disabled={savingFlaggedId === selectedScript.id || !(flaggedDraft?.id === selectedScript.id && flaggedDraft.text.trim() && flaggedDraft.text !== selectedScript.script_content)}
+                              onClick={() => flaggedDraft && handleReviseFlagged(selectedScript, flaggedDraft.text)}
+                            >
+                              {savingFlaggedId === selectedScript.id ? "Checking…" : "Save and check again"}
+                            </Button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ) : null}
                   <div className="flex items-center gap-2 flex-wrap">
-                    {selectedScript.approval_status !== "approved" && (
+                    {selectedScript.approval_status !== "approved" && !selectedScript.writer_approval?.refused && (
                       <Button
                         size="sm"
                         disabled={approvingScriptId === selectedScript.id}

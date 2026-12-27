@@ -294,7 +294,10 @@ const CAPS: Cap[] = [
     src: SRC_146, keys: ["md:publication_approval_authority", "md:marketing_approver_authority", "acc:OC-C05", "acc:OC-C06"], covers: ["r146_creative_approval", "r155_qr_approvers"],
     chain: "artifact / ad / post → decideMarketingApproval / requirePublishApprover → approval queue → publish door → ledger",
     status: "COMPLETE WITH PROOF", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "—", owner: "none",
-    ev: [["lib/kernel/approval-authority.ts", 486, "decideMarketingApproval", "d"], ["lib/documents/artifact-producer.ts", 177, "decideMarketingApproval", "c"], ["lib/kernel/approval-authority.ts", 360, "requirePublishApprover", "d"], ["lib/ads/ctv-campaign.ts", 922, "requirePublishApprover", "c"]],
+  // PIN MOVED (round QZ pass 11, lane YL): approval-authority.ts's two definitions, followed to their lines — decideMarketingApproval
+  // :486 → :769 and requirePublishApprover :360 → :377 (already :695 and :376 at f20569253; lane YL's one-decision text and the
+  // who-decides sentence moved them further). Same tokens, file and roles. --write was not run (report 159YL, CROSS-LANE).
+    ev: [["lib/kernel/approval-authority.ts", 769, "decideMarketingApproval", "d"], ["lib/documents/artifact-producer.ts", 177, "decideMarketingApproval", "c"], ["lib/kernel/approval-authority.ts", 377, "requirePublishApprover", "d"], ["lib/ads/ctv-campaign.ts", 922, "requirePublishApprover", "c"]],
     note: "Authority is deterministic and complete at M2 (a privileged approval is not an intelligence deficit, §11.2)." },
   { id: "capability_audit", wave: 146, band: "146–149", req: "A capability audit: every capability has an owner, a door, a reader and recovery coverage (no ghost features).",
     src: SRC_146, keys: ["md:ui_capability_surface", "md:capability_closure", "md:reaper_net", "md:os_coverage_ledger"], covers: ["r146_capability_audit"],
@@ -464,7 +467,9 @@ const CAPS: Cap[] = [
     src: SRC_148_155(154), keys: ["md:content_command_center", "md:direct_mail_formats", "md:one_content_and_channel_command_center_with_real_receipts"], covers: ["r154_catalog_formats", "z_marketing_campaigns_studio_newsletter"],
     chain: "content command → readContentCatalog → planContentAction → routeMailFormat → producer",
     status: "COMPLETE WITH PROOF", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "—", owner: "Lob live key (owner)",
-    ev: [["lib/marketing/content-catalog.ts", 1196, "readContentCatalog", "d"], ["app/api/marketing/content-command/route.ts", 89, "readContentCatalog", "c"], ["lib/direct-mail/piece-type.ts", 284, "routeMailFormat", "d"], ["app/actions/reputation-kernel.ts", 376, "routeMailFormat", "c"]],
+  // PIN MOVED (round QZ pass 11, lane YL): readContentCatalog's definition lib/marketing/content-catalog.ts:1196 → :1197 (already
+  // :1197 at f20569253); same token, file and role. --write was not run (report 159YL, CROSS-LANE).
+    ev: [["lib/marketing/content-catalog.ts", 1197, "readContentCatalog", "d"], ["app/api/marketing/content-command/route.ts", 89, "readContentCatalog", "c"], ["lib/direct-mail/piece-type.ts", 284, "routeMailFormat", "d"], ["app/actions/reputation-kernel.ts", 376, "routeMailFormat", "c"]],
     note: "Catalog plumbing; deterministic." },
   { id: "courses_points", wave: 155, band: "154–155", req: "Courses and points: a meaningful course completion (a passing quiz) awards points once, replay-safe.",
     src: SRC_148_155(155), keys: ["md:course_completion_contract", "md:lifecycle_gamification", "md:academy_learning"], covers: ["r155_courses_points"],
@@ -500,7 +505,9 @@ const CAPS: Cap[] = [
     src: SRC_148_155(154), keys: ["md:campaign_command_center", "md:marketing_loops", "md:humanized_final"], covers: ["z_marketing_campaigns_studio_newsletter"],
     chain: "campaign center → loadCampaignCenter → approveCampaignItem → finalizeForDistribution → publish doors",
     status: "PARTIAL", before: "M2", intended: "M4", target: "M3", verify: "driven test", lane: "ZD2", owner: "Meta / LinkedIn / Google app reviews (owner)", priority: 15,
-    ev: [["lib/kernel/campaign-center.ts", 46, "loadCampaignCenter", "d"], ["app/dashboard/admin/campaign-center/page.tsx", 35, "loadCampaignCenter", "c"], ["lib/marketing/humanize-final.ts", 312, "finalizeForDistribution", "d"], ["lib/ads/ad-creator.ts", 446, "finalizeForDistribution", "c"]],
+  // PIN MOVED (round QZ pass 11, lane YL): finalizeForDistribution's call lib/ads/ad-creator.ts:446 → :461 (already :460 at
+  // f20569253; lane YL's compliance pointer moved it one more); same token, file and role. --write was not run (report 159YL).
+    ev: [["lib/kernel/campaign-center.ts", 46, "loadCampaignCenter", "d"], ["app/dashboard/admin/campaign-center/page.tsx", 35, "loadCampaignCenter", "c"], ["lib/marketing/humanize-final.ts", 312, "finalizeForDistribution", "d"], ["lib/ads/ad-creator.ts", 461, "finalizeForDistribution", "c"]],
     note: "Approvals and distribution are governed; the campaign PLAN is a template sequence. M4 needs the measured-winner loop to adjust strategy (see refurbish_measured_winner)." },
 
   // ── 156–157: provider economics, pre-listing, presell, trust provenance, continuity ─────────────────────────
@@ -659,7 +666,9 @@ const CAPS: Cap[] = [
     src: SRC_159 + " (K1) + DIRECTIVE §11.2", keys: ["md:one_shell_seven_journeys_command_center_by_role", "md:command_center_surface", "acc:OC-C58"], covers: ["r_platform_ops", "z_kernel_arbiter_router_managers"],
     chain: "sidebar → groupNavigationByJourney; Command Center → commandCenterRoleShape → exceptions-first panel",
     status: "OPEN ENGINEERING", before: "M2", intended: "M3", target: "M3", verify: "rendered", lane: "ZC", owner: "none", priority: 12,
-    ev: [["app/config/navigation-config.ts", 1570, "groupNavigationByJourney", "d"], ["app/components/layout/sidebar.tsx", 122, "groupNavigationByJourney", "c"], ["app/dashboard/admin/command-center/exceptions-first-panel.tsx", 57, "commandCenterRoleShape", "d"], ["app/dashboard/admin/command-center/page.tsx", 469, "commandCenterRoleShape", "c"]],
+  // PIN MOVED (round QZ pass 11, lane YL): commandCenterRoleShape's call page.tsx:469 → :470 — the card-door import added one line
+  // above it; same token, same file, same role. --write was not run (report 159YL, CROSS-LANE).
+    ev: [["app/config/navigation-config.ts", 1570, "groupNavigationByJourney", "d"], ["app/components/layout/sidebar.tsx", 122, "groupNavigationByJourney", "c"], ["app/dashboard/admin/command-center/exceptions-first-panel.tsx", 57, "commandCenterRoleShape", "d"], ["app/dashboard/admin/command-center/page.tsx", 470, "commandCenterRoleShape", "c"]],
     note: "Role shape and exceptions exist; the per-decision rationale (governance block) is not rendered as a decision rail." },
   { id: "bounded_learning", wave: 108, band: "137–145", req: "Bounded, measured self-optimization: proposals evaluated against a baseline, promoted or rolled back, never unbounded.",
     src: SRC_EARLY("104–108 (earlier dependency)"), keys: ["md:self_optimizing_teams", "md:improvement_proposals"], covers: ["z_earlier_kernel"],
@@ -805,7 +814,11 @@ const UPGRADES: Upgrade[] = [
   // :307 → :327, DecisionRail :1727 → :1763, the decisionOutcomeOf call :2002 → :2040); page.tsx:530 and :604 are unmoved. The
   // generated doc is again the integrator's to re-write (report 159WK, CROSS-LANE); --write was not run.
   { id: "command_center", lane: "ZC", gate: "Z01 · Z02 · P19", before: "M2", after: "M2", statusBefore: "OPEN ENGINEERING", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zc",
-    ev: [["app/dashboard/admin/command-center/exceptions-first-panel.tsx", 275, "decisionRailFor", "d"], ["app/dashboard/admin/command-center/page.tsx", 548, "decisionRailFor", "c"], ["app/dashboard/admin/command-center/command-center-client.tsx", 1761, "DecisionRail", "d"], ["app/dashboard/admin/command-center/page.tsx", 622, "DecisionRail", "c"], ["app/dashboard/admin/command-center/command-center-client.tsx", 2048, "decisionOutcomeOf", "c"]],
+  // PIN MOVED again (round QZ pass 11, lane YL): the same tokens, followed to the lines lane YL's edits moved them to (decisionRailFor
+  // :275 → :292, its call page.tsx:548 → :567, DecisionRail :1761 → :1777 and its call :622 → :655, the decisionOutcomeOf call
+  // :2048 → :2067 — the client's two were already off at f20569253, :1770 and :2057). Same tokens, files and d/c roles; the
+  // generated doc is again the integrator's to re-write (report 159YL, CROSS-LANE); --write was not run.
+    ev: [["app/dashboard/admin/command-center/exceptions-first-panel.tsx", 292, "decisionRailFor", "d"], ["app/dashboard/admin/command-center/page.tsx", 567, "decisionRailFor", "c"], ["app/dashboard/admin/command-center/command-center-client.tsx", 1777, "DecisionRail", "d"], ["app/dashboard/admin/command-center/page.tsx", 655, "DecisionRail", "c"], ["app/dashboard/admin/command-center/command-center-client.tsx", 2067, "decisionOutcomeOf", "c"]],
     note: "GRADE UNCHANGED (the surface shows decisions; it does not make them). Was: the per-decision rationale was not rendered, and the loader's draft list reached every browser whatever the seat. Now a decision rail: every proposal card shows why (the manager's reasoning), freshness, confidence, next step, owner, deadline and compliance state; only the buttons the door accepts are offered (eight seats agree with the door); review seats and platform staff no longer receive drafts they cannot act on; a refused approve/reject shows the door's own words (review repair C3). This makes the §11.2 M4 'explanation visible' requirement true for the queue; it does not raise any manager's own grade. Still short: Z02 stays FAIL in the ledger because of the OPEN P1 R2E-04 underneath every view (row security lets an agent read every listing's private terms and a TC read tenant-wide; packet m1388 is drafted, NOT APPLIED, and its Part B waits for 54 session-client sites in 29 files to move); the rail's own reach is proven only SIMULATED." },
   { id: "lead_contact_assignment", lane: "ZL", gate: "Z10 · Z11 · RA04", before: "M2", after: "M2", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zl",
     ev: [["lib/lead-assignment/rule-matcher.ts", 507, "rankAgentsForClient", "d"], ["lib/lead-assignment/capacity-pick.ts", 142, "rankAgentsForClient", "c"]],

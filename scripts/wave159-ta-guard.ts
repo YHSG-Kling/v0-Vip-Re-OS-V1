@@ -264,8 +264,15 @@ async function main() {
     // PIN MOVED (wave 159 round QZ pass 7, lane UH — the review's "Unresolved" note): the sentence now names the Command Center
     // door's whole roster (AGENT_ACTION_APPROVER_USER_TYPES admits the admin too, which the old sentence left out) and says
     // where. Still one plain sentence; the old "Each one opens from its own page" line is still gone.
+    // PIN MOVED (wave 159 round QZ pass 11, lane YL — the integrator's ruling: the deciders sentence "is written from the code's role
+    // sets, never typed"). The client no longer types the sentence: it draws the one page.tsx asks the kernel for
+    // (lib/kernel/approval-authority.ts commandCenterDecidersSentence — the Command Center door's roster, AGENT_ACTION_APPROVER_USER_TYPES,
+    // in the decision vocabulary, for the items that door decides; the reach rule's seats for a marketing piece). The rule is
+    // unchanged: one plain sentence says who decides, and "Each one opens from its own page" is still gone. Rendered and judged
+    // seat by seat in test:wave159-yl YL-2 and test:wave159-uh U11.
+    const KER = code("lib/kernel/approval-authority.ts")
     check("B3 NEGATIVE (red at base) — the review rail says who decides in one plain sentence; \"Each one opens from its own page, with its reason, for …\" is gone",
-      /In the Command Center a broker, the brokerage owner or an admin decides these, so their drafts are not sent to your screen\./.test(CL) && !/Each one opens from its own page/.test(CL))
+      /data-deciders="">\{authority\.deciders\}</.test(CL) && /export async function commandCenterDecidersSentence\([\s\S]*?`In the Command Center \$\{seatListWords\(AGENT_ACTION_APPROVER_USER_TYPES\)\} decides [^`]*so their drafts are not sent to your screen\.`/.test(KER) && !/Each one opens from its own page/.test(CL))
     // PIN MOVED (wave 159 round QZ pass 7, lane UH): the board's five-tile row was deleted (it restated the roster and the
     // approvals). The rule — no odd tile leaves a blank cell at two to a row — now rides on the screen's one surviving tile grid,
     // the panel's "At a glance" row (three or four tiles: the last odd one spans its row, back to one cell from @2xl).

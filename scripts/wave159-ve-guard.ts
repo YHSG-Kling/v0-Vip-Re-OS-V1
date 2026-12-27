@@ -357,8 +357,12 @@ async function main() {
       readOnly(body(agg)) && !readOnly(body(agg).replace("continue\n", "continue\n      await svc.from(\"x\").update({})\n")) && !readOnly(body(agg), oneFn(kernel).replace(/requirePublishApprover\(/g, "noop(")))
     check("VE6 FACT the Approvals-page answer runs the door's own check (viewerMayDecide → THE ONE function: the reach rule; an ad's requirePublishApprover), writes nothing, and never answers for a compliance officer (whose decision there is a recorded compliance write)", readOnly(body(agg)))
     const page = tokens(P.PAGE), pageCode = code(P.PAGE)
+    // PIN MOVED (round QZ pass 11, lane YL — the integrator's ruling "the Command Center rail agrees with its door"): the rail also
+    // takes `pieces`, the card door's own answer per marketing piece for the SESSION seat (lib/kernel/approval-sources.ts
+    // pieceDecisionsAtCard). The rule held is unchanged: the Approvals-page answer is asked for the seats outside the roster only,
+    // with the session's user, and handed to the rail.
     const wired = (src: string) => /!AGENT_ACTION_APPROVER_USER_TYPES\.has\(userType\)/.test(src) && /approvalsPageDecidableIds\(\{ userId: user\.id, brokerageId, userType \}/.test(src)
-      && /decisionRailFor\(\{ actions: data\.pendingActions, userType, isPlatform: isSuperadmin, delegated, approvalsPage \}\)/.test(src)
+      && /decisionRailFor\(\{ actions: data\.pendingActions, userType, isPlatform: isSuperadmin, delegated, approvalsPage(?:, pieces)? \}\)/.test(src)
       && /nextActionVerdictFor\(\{ item: topItem, rail, approvalsPage \}\)/.test(src) && /elsewhere=\{decidedElsewhere\}/.test(src)
     check("VE6 POSITIVE CONTROL the wiring scan fails a page that asks for every seat (the roster test dropped)", wired(pageCode) && !wired(pageCode.replace("!AGENT_ACTION_APPROVER_USER_TYPES.has(userType)", "true")))
     check("VE6 FACT the page asks only for seats outside the Command Center door's roster, with the SESSION's user, and hands the answer to the rail, the verdict and the rows", wired(pageCode) && /\bapprovalsPage\b/.test(page))
