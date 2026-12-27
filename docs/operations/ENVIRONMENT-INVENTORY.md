@@ -438,7 +438,7 @@ In-product (presence only, no value ever carried into the result): **Superadmin 
 
 | Name | Requirement | Scope | Tenancy (matrix) | Purpose | Repo reads | Documented |
 |---|---|---|---|---|---|---|
-| `NEXT_RUNTIME` | PROVIDED | provided | platform | Set by Next.js for every server bundle (nodejs \| edge) — never configured by hand. The server-only default doors run only when it is set (lib/enrichment/inline-drain.ts inlineDrainEnabledByDefault; lib/market-reports/research.ts defaultSoldRecords); a simulator injects the seam instead. | 6 @ lib/ai-isa/lead-action-plan.ts:1004 | .env.example |
+| `NEXT_RUNTIME` | PROVIDED | provided | platform | Set by Next.js for every server bundle (nodejs \| edge) — never configured by hand. The server-only default doors run only when it is set (lib/enrichment/inline-drain.ts inlineDrainEnabledByDefault; lib/market-reports/research.ts defaultSoldRecords); a simulator injects the seam instead. | 6 @ lib/ai-isa/lead-action-plan.ts:1005 | .env.example |
 | `VERCEL` | PROVIDED | provided | platform | Present on Vercel; selects the serverless chromium path. | 2 @ lib/kernel/completion-tracking.ts:416 | .env.example |
 | `VERCEL_DEPLOYMENT_ID` | PROVIDED | provided | platform | Deployment id; part of the Remotion code revision (lib/remotion/code-revision.ts:207). | 1 @ lib/remotion/code-revision.ts:207 | .env.example |
 | `VERCEL_ENV` | PROVIDED | provided | platform | production \| preview \| development; demo sign-in is off when 'production' (app/constants/auth.ts:284). | 3 @ app/api/seed/users/route.ts:13 | .env.example |
