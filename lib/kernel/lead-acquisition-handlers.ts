@@ -7,6 +7,7 @@
 // RULE: context_json in automation_errors is TEXT — always JSON.stringify().
 // RULE: Only this file writes leads.lifecycle_state. No other file may do so.
 
+import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-management"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { KernelEvent } from "@/lib/kernel/events"
@@ -426,6 +427,10 @@ export async function handleLeadAssigned(params: {
   // Cast — newer columns aren't in the generated Supabase types yet; the canonical
   // converter consumes the whole row.
   const lead = leadData as Record<string, any>
+
+  // A REJECTED LEAD IS NEVER HANDED TO ANYONE (wave 159 QZ pass 11, lane YK) — every assignment door (manual, auto, the
+  // stale console, an approved recommendation) commits through here, so this is the door that holds when one of them does not ask.
+  if (isLeadRejected(lead.status)) throw new Error(`handleLeadAssigned: ${LEAD_REJECTED_REFUSAL}`)
 
   // `handed_to_agent_at` — WHEN the brokerage's lead became an agent's. Until now
   // only the two MANUAL paths stamped it (app/actions/leads.ts:223 and :357), so

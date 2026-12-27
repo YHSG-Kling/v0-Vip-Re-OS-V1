@@ -21,6 +21,7 @@
  * - ONE FIELD DICTIONARY: LEAD_CONTACT_FIELD_DICTIONARY (at the foot of this file) says what happens to every column of both tables.
  */
 
+import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-management"
 import { peopleDataProfileToContactColumns, HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS } from '@/lib/lead-pipeline/enrichment-column-map'
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
 import { resolveLeadAcquisitionCost } from './acquisition-cost'
@@ -84,10 +85,12 @@ export interface ContactCreationResult {
  *  written before the link landed). A refused read REFUSES the conversion: "could not check" must never read as "not yet". */
 async function priorConversion(supabase: any, data: ContactCreationData): Promise<{ contactId: string | null; error?: string }> {
   const { data: row, error } = await supabase
-    .from("leads").select("contact_id").eq("id", data.leadId).eq("brokerage_id", data.brokerageId).maybeSingle()
+    .from("leads").select("contact_id, status").eq("id", data.leadId).eq("brokerage_id", data.brokerageId).maybeSingle()
   if (error) return { contactId: null, error: `Could not confirm this lead is not already a contact: ${error.message}` }
   const linked = (row as { contact_id?: string | null } | null)?.contact_id ?? null
   if (linked) return { contactId: linked }
+  // A rejected lead is closed: it is never turned into a contact (wave 159 QZ pass 11, lane YK).
+  if (isLeadRejected((row as { status?: string | null } | null)?.status)) return { contactId: null, error: LEAD_REJECTED_REFUSAL }
   const { data: marked, error: markErr } = await supabase
     .from("contacts").select("id").eq("brokerage_id", data.brokerageId)
     .like("notes", `${PROMOTION_MARKER}${data.leadId}%`).limit(1).maybeSingle()

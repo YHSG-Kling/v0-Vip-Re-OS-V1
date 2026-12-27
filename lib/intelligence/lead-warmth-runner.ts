@@ -4,6 +4,7 @@
 // the team works the lead about to go cold before it dies. Read-only; never throws.
 
 import "server-only"
+import { LEAD_REJECTED_STATUS } from "@/app/types/lead-management"
 import { createServiceClient } from "@/lib/supabase/service"
 import { scoreLeadWarmth, type LeadWarmth } from "./lead-warmth"
 import { NOT_CONVERTED_FILTER } from "@/lib/lead-pipeline/lead-lifecycle"
@@ -21,7 +22,7 @@ export async function getWarmthPrioritizedLeads(
     .select("id, last_contacted_at, last_enriched_at, lead_temperature")
     .eq("brokerage_id", brokerageId)
     .or(NOT_CONVERTED_FILTER)
-    .not("status", "in", '("archived","inactive","dead")')
+    .not("status", "in", `("archived","inactive","dead","${LEAD_REJECTED_STATUS}")`) // a rejected lead is closed
     .limit(opts?.limit ?? 300)
   if (opts?.agentId) q = q.eq("agent_id", opts.agentId)
   const { data: leads } = await q

@@ -1,3 +1,8 @@
+import { decideLeadReopenReason, isLeadRejected, leadNotesAfterReopen, LEAD_NOT_REJECTED_FILTER, LEAD_REJECTED_STATUS } from "@/app/types/lead-management"
+import { LEAD_LIFECYCLE_DEFAULT } from "@/lib/lead-pipeline/lead-lifecycle"
+import { evaluateAssignmentEligibility } from "@/lib/lead-assignment/rule-matcher"
+import { stopQueuedLeadWork, type StoppedLeadWork } from "@/lib/contact-promotion/lead-deactivator"
+import { createServiceClient } from "@/lib/supabase/service"
 import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
 // Wave 148 (lane 148B): the import rides THE one contact door (which runs resolveAgentForContact itself).
@@ -197,7 +202,9 @@ export async function serviceGetLeads(
     const intent = normalizeContactIntent(params.intent)
     if (intent) query = query.eq("lead_type", intent)
   }
+  // A REJECTED lead is closed: it is off every desk view and total, and found by asking for it (status "rejected").
   if (params?.status) query = query.eq("status", params.status)
+  else query = query.or(LEAD_NOT_REJECTED_FILTER)
   // The Lead Desk's "Marked stale" and "Ghost Recovery" views: the columns its tiles count, not `status`.
   if (params?.leadStage) query = query.eq("lead_stage", params.leadStage)
   if (params?.reengagementStatus) query = query.eq("reengagement_status", params.reengagementStatus)
@@ -312,6 +319,10 @@ export async function serviceEnrichLead(_agentId: string | null, brokerageId: st
  * rows is a failure that says so. A refusal is returned in words, never thrown, and nothing is written for it.
  * `leads.status` has no CHECK in the live database (read 2026-12-26; scripts/check-vocabularies.ts lists none), so
  * "rejected" is accepted.
+ *
+ * A REJECTED LEAD IS CLOSED (same round, lane YK): the same update retires it (is_active false, ai_isa_owner false — the flags
+ * every active queue and the AI ISA already read), then what is queued for it is stopped through the deactivation door
+ * (lib/contact-promotion/lead-deactivator.ts stopQueuedLeadWork). Consent records are not touched: a rejection is not an opt-out.
  */
 export async function serviceRejectLead(
   _agentId: string | null,
@@ -319,7 +330,7 @@ export async function serviceRejectLead(
   leadId: string,
   reason: unknown,
   now: Date = new Date(),
-): Promise<{ ok: true; lead: { id: string; status: string } } | { ok: false; error: string }> {
+): Promise<{ ok: true; lead: { id: string; status: string }; stoppedWork: StoppedLeadWork } | { ok: false; error: string }> {
   const decided = decideLeadRejectionReason(reason)
   if (!decided.ok) return { ok: false, error: decided.error }
   if (!brokerageId || !leadId) return { ok: false, error: "No lead or brokerage was given, so nothing was changed." }
@@ -338,7 +349,11 @@ export async function serviceRejectLead(
   const { data: rows, error } = await supabase
     .from("leads")
     .update({
-      status: "rejected",
+      status: LEAD_REJECTED_STATUS,
+      // CLOSED (wave 159 QZ pass 11, lane YK): the flags every active queue and the AI ISA already read. No consent column is
+      // written — a rejection is not an opt-out.
+      is_active: false,
+      ai_isa_owner: false,
       notes: leadNotesAfterRejection((current as { notes?: string | null }).notes, decided, now),
       updated_at: now.toISOString(),
     })
@@ -350,6 +365,62 @@ export async function serviceRejectLead(
   if (changed.length === 0) {
     return { ok: false, error: "Nothing was changed: the lead could not be updated from this desk. Reload the Lead Desk and try again." }
   }
+
+  // What is queued for it stops now, through the deactivation door. The seat is gated, and the counted update above proved
+  // this lead is this brokerage's, so the stop runs on the service client (RLS would silently skip another agent's rows).
+  const stoppedWork = await stopQueuedLeadWork(createServiceClient(), { leadId, brokerageId, now })
+
+  revalidatePath("/leads")
+  return { ok: true, lead: changed[0] as { id: string; status: string }, stoppedWork }
+}
+
+/**
+ * REOPEN A REJECTED LEAD, FOR A REASON (wave 159 QZ pass 11, lane YK). The mirror of serviceRejectLead: the caller
+ * (app/actions/lead-management.ts reopenLead) has gated the desk and the lead's row scope. It comes back NOT QUALIFIED YET —
+ * stage 'new', and a lifecycle state that would by itself open the assignment gate (or put it back with the ISA) returns to
+ * 'raw'; consent columns are not touched. The AI ISA is not re-armed and stopped work is not restarted. The notes keep the
+ * rejection line and gain a dated "Reopened" line. Counted; zero rows is a failure in words.
+ */
+export async function serviceReopenLead(
+  brokerageId: string,
+  leadId: string,
+  reasonInput: unknown,
+  now: Date = new Date(),
+): Promise<{ ok: true; lead: { id: string; status: string } } | { ok: false; error: string }> {
+  const decided = decideLeadReopenReason(reasonInput)
+  if (!decided.ok) return { ok: false, error: decided.error }
+  if (!brokerageId || !leadId) return { ok: false, error: "No lead or brokerage was given, so nothing was changed." }
+
+  const supabase = await createClient()
+  const { data: current, error: readError } = await supabase
+    .from("leads")
+    .select("id, status, notes, contact_id, lifecycle_state")
+    .eq("id", leadId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (readError) return { ok: false, error: "The lead could not be read, so it was not reopened. Nothing was changed." }
+  const lead = current as { status?: string | null; notes?: string | null; contact_id?: string | null; lifecycle_state?: string | null } | null
+  if (!lead) return { ok: false, error: "That lead is not on this desk, so it was not reopened. Nothing was changed." }
+  if (!isLeadRejected(lead.status)) return { ok: false, error: "That lead is not rejected, so there is nothing to reopen. Nothing was changed." }
+
+  const reset = lead.lifecycle_state === "isa_qualifying" || evaluateAssignmentEligibility(null, lead.lifecycle_state).ok
+  const { data: rows, error } = await supabase
+    .from("leads")
+    .update({
+      status: "new",
+      lead_stage: "new",
+      ...(reset ? { lifecycle_state: LEAD_LIFECYCLE_DEFAULT } : {}),
+      is_active: !lead.contact_id,
+      notes: leadNotesAfterReopen(lead.notes, decided.reason, now),
+      updated_at: now.toISOString(),
+    })
+    .eq("id", leadId)
+    .eq("brokerage_id", brokerageId)
+    .eq("status", LEAD_REJECTED_STATUS)
+    .select("id, status")
+  if (error) return { ok: false, error: "The reopen was refused by the database. Nothing was changed." }
+  const changed = Array.isArray(rows) ? rows : []
+  if (changed.length === 0) return { ok: false, error: "Nothing was changed: the lead could not be updated from this desk. Reload the Lead Desk and try again." }
 
   revalidatePath("/leads")
   return { ok: true, lead: changed[0] as { id: string; status: string } }

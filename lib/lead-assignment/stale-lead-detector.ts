@@ -1,3 +1,4 @@
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { createServiceClient } from "@/lib/supabase/service"
 import { excludeConvertedLeads } from "@/lib/contact-promotion/conversion-finality"
 
@@ -48,7 +49,8 @@ export async function detectStaleLeads(brokerageId: string): Promise<StaleLead[]
       .eq("brokerage_id", brokerageId)
       .is("agent_id", null)
       .lt("created_at", staleDateStr)
-      .eq("is_active", true),
+      .eq("is_active", true)
+      .or(LEAD_NOT_REJECTED_FILTER),
   )
 
   if (unassignedError) {
@@ -83,7 +85,8 @@ export async function detectStaleLeads(brokerageId: string): Promise<StaleLead[]
       .select("id, first_name, last_name, email, lead_stage, agent_id")
       .eq("brokerage_id", brokerageId)
       .not("agent_id", "is", null)
-      .eq("is_active", true),
+      .eq("is_active", true)
+      .or(LEAD_NOT_REJECTED_FILTER),
   )
 
   if (assignedError) {

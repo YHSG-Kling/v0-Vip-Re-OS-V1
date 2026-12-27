@@ -19,6 +19,7 @@
  * The page renders these; nothing here reads the session or the tenant. The tenant is the SESSION's, resolved by the page
  * (users.brokerage_id of the signed-in user) and handed to `readLeadDeskStats`, whose every count is pinned to it.
  */
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Users } from "lucide-react"
@@ -74,6 +75,8 @@ export async function readLeadDeskStats(
   if (!args.brokerageId) return { ok: false, error: "No brokerage on this session." }
   const base = () => {
     let q = supabase.from("leads").select("id", { count: "exact", head: true }).eq("brokerage_id", args.brokerageId).eq("is_active", true)
+      // A REJECTED lead is closed: in no desk count (wave 159 QZ pass 11, lane YK).
+      .or(LEAD_NOT_REJECTED_FILTER)
     if (args.scope?.kind === "team") {
       const ids = args.scope.agentIds
       q = q.in("agent_id", ids.length ? ids : [NO_AGENT])

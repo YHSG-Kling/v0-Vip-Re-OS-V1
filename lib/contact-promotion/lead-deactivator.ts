@@ -108,3 +108,72 @@ export async function deactivateLead(
     }
   }
 }
+
+/** What stopping a lead's queued work did: a count per queue, and the queues whose stop was refused (never silent). */
+export interface StoppedLeadWork {
+  sequences: number
+  drafts: number
+  mail: number
+  slaTimers: number
+  followUpTasks: number
+  autopilotPlans: number
+  notStopped: string[]
+}
+
+/**
+ * STOP WHAT IS QUEUED FOR A REJECTED LEAD (wave 159 QZ pass 11, lane YK) — the deactivation door's other half: the queues a
+ * converted lead's deactivation ends (sequence enrollments, lead-addressed drafts), plus the ones only a rejection has to end
+ * (queued direct mail, open SLA timers, pending system follow-up rows, autopilot plans). Every stop is pinned to the lead AND
+ * the tenant and COUNTED; rows are closed, never deleted. A rejection is NOT an opt-out: no consent column, suppression list
+ * or contact row is touched here. The caller has already gated the seat and proved the lead is in this brokerage.
+ */
+export async function stopQueuedLeadWork(supabase: any, args: { leadId: string; brokerageId: string; now: Date }): Promise<StoppedLeadWork> {
+  const { leadId, brokerageId } = args
+  const at = args.now.toISOString()
+  const out: StoppedLeadWork = { sequences: 0, drafts: 0, mail: 0, slaTimers: 0, followUpTasks: 0, autopilotPlans: 0, notStopped: [] }
+  /** A refused stop is named in the result (and so on the ledger receipt), never read as "nothing was queued". */
+  const counted = (queue: string, rows: unknown, error: { message: string } | null): number => {
+    if (error) {
+      console.error(`[stopQueuedLeadWork] ${queue} NOT stopped for lead ${leadId}: ${error.message}`)
+      out.notStopped.push(queue)
+      return 0
+    }
+    return Array.isArray(rows) ? rows.length : 0
+  }
+
+  const { data: sequences, error: sequencesError } = await supabase.from("sequence_enrollments")
+    .update({ status: "cancelled", completed_at: at })
+    .eq("lead_id", leadId).eq("brokerage_id", brokerageId).in("status", ["active", "paused"]).select("id")
+  out.sequences = counted("sequences", sequences, sequencesError)
+
+  const { data: drafts, error: draftsError } = await supabase.from("agent_client_messages")
+    .update({ status: "rejected", send_error: "the lead was rejected on the Lead Desk; kept as provenance" })
+    .eq("recipient_lead_id", leadId).eq("brokerage_id", brokerageId).is("recipient_contact_id", null).in("status", ["proposed", "approved"]).select("id")
+  out.drafts = counted("drafts", drafts, draftsError)
+  if (out.drafts) {
+    const { error: bellError } = await supabase.from("notifications").delete()
+      .eq("entity_type", "agent_client_message").in("entity_id", (drafts as Array<{ id: string }>).map((d) => d.id)).eq("type", "approval_needed")
+    counted("approval alerts", null, bellError)
+  }
+
+  const { data: mail, error: mailError } = await supabase.from("direct_mail_campaigns")
+    .update({ status: "cancelled" })
+    .eq("lead_id", leadId).eq("brokerage_id", brokerageId).is("contact_id", null).in("status", ["planning", "approved"]).select("id")
+  out.mail = counted("mail", mail, mailError)
+
+  const { data: timers, error: timersError } = await supabase.from("lead_sla_tracking")
+    .update({ completed_at: at })
+    .eq("lead_id", leadId).eq("brokerage_id", brokerageId).is("completed_at", null).select("id")
+  out.slaTimers = counted("sla timers", timers, timersError)
+
+  const { data: tasks, error: tasksError } = await supabase.from("activities")
+    .update({ status: "cancelled", updated_at: at })
+    .eq("entity_type", "lead").eq("entity_id", leadId).eq("brokerage_id", brokerageId).eq("status", "pending").select("id")
+  out.followUpTasks = counted("follow-up tasks", tasks, tasksError)
+
+  const { data: plans, error: plansError } = await supabase.from("ai_autopilot_plans")
+    .update({ is_active: false, paused_at: at, next_action_at: null, updated_at: at })
+    .eq("lead_id", leadId).eq("brokerage_id", brokerageId).eq("is_active", true).select("id")
+  out.autopilotPlans = counted("autopilot plans", plans, plansError)
+  return out
+}

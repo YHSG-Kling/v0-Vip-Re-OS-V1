@@ -1,5 +1,6 @@
 "use client"
 
+import { readinessPhrase } from "@/lib/lead-readiness/readiness-labels"
 import { useState, useEffect, useCallback } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { listUnassignedLeads } from "@/app/actions/lead-lifecycle"
@@ -51,6 +52,8 @@ export function AdminAssignmentPanel({ open, onOpenChange, brokerageId, userId, 
   const [assigningAll, setAssigningAll] = useState(false)
   const [assignAllProgress, setAssignAllProgress] = useState(0)
   const [assigned, setAssigned] = useState<AssignedMap>({})
+  // The unassigned leads the check will NOT take yet, counted (never listed: nothing here can assign them).
+  const [waiting, setWaiting] = useState({ ai_qualifying: 0, not_qualified: 0 })
 
   // Manual mode state
   const [selectedLead, setSelectedLead] = useState<UnassignedLead | null>(null)
@@ -62,7 +65,7 @@ export function AdminAssignmentPanel({ open, onOpenChange, brokerageId, userId, 
     try {
       const supabase = createClient()
       const [leadsResult, agentsResult] = await Promise.all([
-        listUnassignedLeads({ brokerageId, limit: 50 }),
+        listUnassignedLeads({ brokerageId, limit: 500 }),
         supabase
           .from("agents")
           .select("id, user_id, users(first_name, last_name), leads(count)")
@@ -70,6 +73,7 @@ export function AdminAssignmentPanel({ open, onOpenChange, brokerageId, userId, 
           .eq("is_active", true),
       ])
 
+      setWaiting(leadsResult.waiting)
       setLeads(
         [...(leadsResult.leads || [])].sort(
           (a, b) => (b.motivation_confidence ?? 0) - (a.motivation_confidence ?? 0),
@@ -178,7 +182,11 @@ export function AdminAssignmentPanel({ open, onOpenChange, brokerageId, userId, 
   }
 
   const pendingLeads = leads.filter((l) => !assigned[l.id])
-  const displayLeads = leads.slice(0, 10)
+  // The rest, in the row labels' words (lib/lead-readiness/readiness-labels.ts); a zero part is left out.
+  const waitingLine = [
+    waiting.ai_qualifying > 0 ? `${waiting.ai_qualifying} ${readinessPhrase("ai_qualifying")}` : "",
+    waiting.not_qualified > 0 ? `${waiting.not_qualified} ${readinessPhrase("not_yet_qualified")}` : "",
+  ].filter(Boolean).join(", ")
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -189,7 +197,8 @@ export function AdminAssignmentPanel({ open, onOpenChange, brokerageId, userId, 
             <SheetTitle>Assign Leads</SheetTitle>
           </div>
           <SheetDescription>
-            {loading ? "Loading…" : `${pendingLeads.length} lead${pendingLeads.length !== 1 ? "s" : ""} waiting for assignment`}
+            {loading ? "Loading…" : `${pendingLeads.length} ${readinessPhrase("ready_for_assignment")}`}
+            {!loading && waitingLine && <span className="block" data-waiting-line>Not ready yet: {waitingLine}.</span>}
           </SheetDescription>
         </SheetHeader>
 
@@ -227,11 +236,11 @@ export function AdminAssignmentPanel({ open, onOpenChange, brokerageId, userId, 
           ) : leads.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground">
               <CheckCircle2 className="h-10 w-10 mx-auto mb-3 text-green-600" />
-              <p className="text-sm font-medium">All leads are assigned</p>
+              <p className="text-sm font-medium">{waitingLine ? "No leads are ready to assign yet" : "All leads are assigned"}</p>
             </div>
           ) : assignMode === "auto" ? (
             <>
-              {displayLeads.map((lead) => {
+              {leads.map((lead) => {
                 const result = assigned[lead.id]
                 const isAssigning = assigningId === lead.id
                 const name = [lead.first_name, lead.last_name].filter(Boolean).join(" ") || "Unknown Lead"
@@ -376,7 +385,7 @@ export function AdminAssignmentPanel({ open, onOpenChange, brokerageId, userId, 
               ) : (
                 <>
                   <Zap className="h-4 w-4 mr-2" />
-                  Assign All Now ({pendingLeads.length})
+                  Assign all ready ({pendingLeads.length})
                 </>
               )}
             </Button>

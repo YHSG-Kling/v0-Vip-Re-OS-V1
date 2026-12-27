@@ -16,6 +16,7 @@
  *   contact_id, is_active, created_at, updated_at, tags, notes
  */
 
+import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-management"
 import { createClient } from "@/lib/supabase/server"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import { getAgentContext } from "@/lib/identity"
@@ -227,6 +228,13 @@ export async function getISAQueueLeads() {
 
 // ─── LIFECYCLE ACTIONS ───────────────────────────────────────────────────────
 
+/** NOT exported. A rejected lead is closed: the words to refuse with, or null (an unreadable lead refuses too). */
+async function refuseIfRejected(supabase: any, leadId: string, scope: any): Promise<string | null> {
+  const { data, error } = await applyLeadRowScope(supabase.from("leads").select("status").eq("id", leadId), scope).maybeSingle()
+  if (error) return "Could not read that lead"
+  return isLeadRejected((data as { status?: string | null } | null)?.status) ? LEAD_REJECTED_REFUSAL : null
+}
+
 export async function qualifyLead(leadId: string) {
   try {
     const { userId, brokerageId, userType } = await getAgentContext()
@@ -237,11 +245,12 @@ export async function qualifyLead(leadId: string) {
     const supabase = await createClient()
 
     const { data: lead, error: fetchError } = await applyLeadRowScope(
-      supabase.from("leads").select("id, lifecycle_state, brokerage_id").eq("id", leadId),
+      supabase.from("leads").select("id, status, lifecycle_state, brokerage_id").eq("id", leadId),
       scope,
     ).maybeSingle()
 
     if (fetchError || !lead) return { success: false, error: "Lead not found" }
+    if (isLeadRejected((lead as { status?: string | null }).status)) return { success: false, error: LEAD_REJECTED_REFUSAL }
 
     // The WRITE carries the scope too, not just the read. A gate that scopes the
     // read and then writes on `id` alone is a TOCTOU door: the row that was
@@ -447,6 +456,8 @@ export async function resumeAIISA(leadId: string) {
     return await withSessionReceipt({ userId, brokerageId }, "lead.ai_outreach.resume", { type: "lead", id: leadId }, "LOW_RISK_WRITE", { ai_outreach_paused: false }, async () => {
 
     const supabase = await createClient()
+    const closed = await refuseIfRejected(supabase, leadId, scope)
+    if (closed) return { success: false, error: closed }
     const { error } = await applyLeadRowScope(
       supabase
         .from("leads")
@@ -488,6 +499,9 @@ export async function handOffToHumanAgent(leadId: string, targetAgentId?: string
     return await withSessionReceipt({ userId, brokerageId }, "lead.handoff.human", { type: "lead", id: leadId }, "LOW_RISK_WRITE", { target_agent_id: targetAgentId ?? null }, async () => {
 
     const supabase = await createClient()
+
+    const closed = await refuseIfRejected(supabase, leadId, scope)
+    if (closed) return { success: false, error: closed }
 
     // If a specific agent is given, verify they belong to the brokerage — and,
     // under team scope, to the actor's own team. Handing a lead OUT of the team

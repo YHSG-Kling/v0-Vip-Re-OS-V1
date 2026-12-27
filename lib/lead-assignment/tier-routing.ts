@@ -84,6 +84,7 @@ import type { createServiceClient } from "@/lib/supabase/service"
 import { resolvePlanTier, FALLBACK_TIER, type PlanTier } from "@/lib/billing/plan-tier"
 import { resolveSoloAgentOwner } from "./solo-agent"
 import { assignByDefaultMethod } from "./default-assignment"
+import { isLeadRejected } from "@/app/types/lead-management"
 import { evaluateAssignmentEligibility, assignmentOptOut, LEAD_OPT_OUT_COLUMNS, type LeadRoutingHints, type LeadOptOutFacts } from "./rule-matcher"
 import { handleLeadAssigned } from "@/lib/kernel/lead-acquisition-handlers"
 import { decideMailboxOwnerPreference, loadMailboxOwnerFacts } from "./mailbox-owner-preference"
@@ -571,7 +572,7 @@ export async function autoAssignLead(params: {
   const { data: leadData, error: leadError } = await supabase
     .from("leads")
     .select(
-      "id, brokerage_id, lifecycle_state, lead_stage, lead_score, property_zip_code, " +
+      "id, brokerage_id, status, lifecycle_state, lead_stage, lead_score, property_zip_code, " +
         "source, urgency_level, agent_id, motivation_type, persona, timeline, property_type, lead_type, " +
         LEAD_OPT_OUT_COLUMNS,
     )
@@ -594,6 +595,7 @@ export async function autoAssignLead(params: {
   const lead = leadData as unknown as LeadRoutingHints & LeadOptOutFacts & {
     id: string
     agent_id: string | null
+    status?: string | null
     lead_stage: string | null
     lifecycle_state: string | null
     lead_score: number | null
@@ -624,12 +626,12 @@ export async function autoAssignLead(params: {
   // THE GATE — qualified OR positive intent (owner ruling), one pure predicate
   // shared with manualAssignLead so the automatic and the by-hand path can never
   // disagree about whether the same lead may reach an agent.
-  const eligibility = evaluateAssignmentEligibility(lead.lead_stage, lead.lifecycle_state)
+  const eligibility = evaluateAssignmentEligibility(lead.lead_stage, lead.lifecycle_state, lead.status)
   if (!eligibility.ok) {
     const tier = await resolvePlanTier(supabase, brokerageId)
     return {
       assigned: false, tier,
-      reason: `${eligibility.reason} Stamp the lead before calling — there is no bypass.`,
+      reason: isLeadRejected(lead.status) ? eligibility.reason : `${eligibility.reason} Stamp the lead before calling — there is no bypass.`,
     }
   }
 

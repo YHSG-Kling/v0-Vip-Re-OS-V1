@@ -80,7 +80,7 @@ export async function processStaleLeadsAndSLA(
   // became a client.
   {
     const convertedSlaRowIds = slaCandidates
-      .filter((r) => slaPartition.converted.has(r.lead_id))
+      .filter((r) => slaPartition.converted.has(r.lead_id) || slaPartition.rejected.includes(r.lead_id)) // a rejected lead owes no SLA either
       .map((r) => r.id)
     if (convertedSlaRowIds.length > 0) {
       const { error: closeError } = await supabase

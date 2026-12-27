@@ -176,6 +176,7 @@ export interface SourceLeadRow {
   lifecycle_state?: string | null
   handed_to_agent_at?: string | null
   converted_at?: string | null
+  status?: string | null
 }
 
 export type ConsentBasisVerdict =
@@ -206,7 +207,7 @@ export function resolveConsentBasis(sourceLead: SourceLeadRow | null | undefined
       reason: "No originating lead — this contact was captured directly and is itself the consented entity.",
     }
   }
-  const gate = evaluateAssignmentEligibility(sourceLead.lead_stage, sourceLead.lifecycle_state)
+  const gate = evaluateAssignmentEligibility(sourceLead.lead_stage, sourceLead.lifecycle_state, sourceLead.status)
   if (!gate.ok) {
     return {
       ok: false,
@@ -313,7 +314,7 @@ export async function generateAgentActionPlan(
   // says so rather than pretending a lead existed.
   const { data: sourceLead, error: sourceLeadError } = await supabase
     .from("leads")
-    .select("id, lead_stage, lifecycle_state, handed_to_agent_at, converted_at")
+    .select("id, status, lead_stage, lifecycle_state, handed_to_agent_at, converted_at")
     .eq("contact_id", contactId)
     .eq("brokerage_id", brokerageId)
     .order("converted_at", { ascending: false })

@@ -319,7 +319,7 @@ export async function approveClientMessage(
       // LEAD recipient (pre-conversion, no contact row) — email + direct mail ONLY. Leads carry
       // no phone-consent columns and have no portal surface, so other channels are rejected.
       const { data: ld, error: ldErr } = await supabase.from("leads")
-        .select("contact_id, email, first_name, last_name, email_opt_out, direct_mail_opt_out, mailing_address, mailing_address_verified, mailing_city, mailing_state, mailing_zip")
+        .select("contact_id, status, email, first_name, last_name, email_opt_out, direct_mail_opt_out, mailing_address, mailing_address_verified, mailing_city, mailing_state, mailing_zip")
         .eq("id", m.recipient_lead_id).maybeSingle()
       // A refused read is a refusal (fail closed) — never "no lead" and never a send on a row we could not see.
       if (ldErr) return await fail(supabase, messageId, `the recipient lead could not be read: ${ldErr.message}`)
@@ -329,6 +329,9 @@ export async function approveClientMessage(
       // lead domain — communication continues on the contact. Defence in depth beside the conversion deactivator
       // (lib/contact-promotion/lead-deactivator.ts), which supersedes these messages; an approval that races it still refuses.
       const { isInLeadDomain } = await import("@/lib/contact-promotion/lead-domain-boundary")
+      // A rejected lead is closed: an approval after the rejection still sends nothing (wave 159 QZ pass 11, lane YK).
+      const { isLeadRejected, LEAD_REJECTED_REFUSAL } = await import("@/app/types/lead-management")
+      if (isLeadRejected((ld as { status?: string | null }).status)) return await fail(supabase, messageId, LEAD_REJECTED_REFUSAL)
       if (!isInLeadDomain({ id: m.recipient_lead_id, contact_id: lead.contact_id ?? null })) {
         return await fail(supabase, messageId, "superseded: the lead converted to a contact — communication continues on the contact (ruling 15)")
       }

@@ -64,6 +64,7 @@ import {
   getLeadsAdmin,
   enrichLead,
   rejectLead,
+  reopenLead,
 } from "@/app/actions/lead-management"
 // TOMBSTONE (wave 159 round QZ, lane FF): `listUnassignedLeads` was imported here only to feed the Assign button's badge
 // with a `limit: 1` probe that fell back to the probe's own row count, so the badge read 1 beside a card reading 24. The
@@ -105,7 +106,7 @@ import { StaleLeadQueue } from "@/app/leads/components/StaleLeadQueue"
 import { GhostRecoveryQueue } from "@/app/leads/components/GhostRecoveryQueue"
 import type { Lead, LeadScore, LeadIntent, LeadStatus, LeadSource, LeadRejectionReasonCode } from "@/app/types/lead-management"
 // The ONE rejection-reason list and its rule — the same ones rejectLead refuses on (owner ruling 2026-12-26, OI-P10-4).
-import { LEAD_REJECTION_REASONS, LEAD_REJECTION_NOTE_MAX, decideLeadRejectionReason } from "@/app/types/lead-management"
+import { LEAD_REJECTION_REASONS, LEAD_REJECTION_NOTE_MAX, decideLeadRejectionReason, decideLeadReopenReason, isLeadRejected, leadRejectionLine } from "@/app/types/lead-management"
 import { cn } from "@/lib/utils"
 import { createClient } from "@/lib/supabase/client"
 import { toast } from "sonner"
@@ -338,6 +339,10 @@ export default function LeadsPage() {
 
   // Reject confirmation — asks WHY before anything is written (owner ruling 2026-12-26, OI-P10-4). Cancel writes nothing.
   const [rejectLeadTarget, setRejectLeadTarget] = useState<Lead | null>(null)
+  const [reopenLeadTarget, setReopenLeadTarget] = useState<Lead | null>(null)
+  const [reopenReason, setReopenReason] = useState("")
+  const [reopenError, setReopenError] = useState<string | null>(null)
+  const [reopening, setReopening] = useState(false)
   const [rejectReason, setRejectReason] = useState<LeadRejectionReasonCode | "">("")
   const [rejectNote, setRejectNote] = useState("")
   const [rejectError, setRejectError] = useState<string | null>(null)
@@ -877,6 +882,34 @@ export default function LeadsPage() {
     setCallingId(null)
   }
 
+  /** Reopen a rejected lead — a reason is required; the action refuses without one whatever this screen sends. */
+  const handleReopen = async () => {
+    const lead = reopenLeadTarget
+    if (!lead) return
+    const decided = decideLeadReopenReason(reopenReason)
+    if (!decided.ok) {
+      setReopenError(decided.error)
+      return
+    }
+    setReopening(true)
+    setReopenError(null)
+    try {
+      const result = await reopenLead(lead.id, decided.reason)
+      if (result.success) {
+        toast.success("Lead reopened: not qualified yet")
+        setReopenLeadTarget(null)
+        fetchLeads()
+        if (brokerageId) void refreshPipelineStats(brokerageId, leadRowScope)
+      } else {
+        setReopenError(result.error ?? "The lead was not reopened. Nothing was changed.")
+      }
+    } catch (err) {
+      setReopenError(err instanceof Error ? err.message : "The lead was not reopened. Nothing was changed.")
+    } finally {
+      setReopening(false)
+    }
+  }
+
   const getScoreColor = (score: LeadScore) => {
     if (score <= 2) return "text-destructive"
     if (score === 3) return "text-warning"
@@ -915,7 +948,19 @@ export default function LeadsPage() {
   // app/components/leads/LeadStatusBadge.tsx (leadStatusChips), which every row renders.
 
   /** One lead's row actions — the same controls in the table (md and up) and on the stacked phone card. */
-  const renderLeadActions = (lead: Lead) => (
+  const renderLeadActions = (lead: Lead) => isLeadRejected(lead.status) ? (
+    // A REJECTED lead is closed: the one thing a desk seat can do with it is reopen it.
+    <Button
+      variant="outline"
+      size="sm"
+      className="min-h-11"
+      onClick={() => { setReopenLeadTarget(lead); setReopenReason(""); setReopenError(null) }}
+      aria-haspopup="dialog"
+      data-reopen-lead
+    >
+      Reopen
+    </Button>
+  ) : (
     <>
       {/* AI Property Match Genius USED to sit here. It is a
           CONTACT capability (owner ruling), so it is gone
@@ -989,7 +1034,7 @@ export default function LeadsPage() {
         variant="ghost"
         size="sm"
         onClick={() => openRejectDialog(lead)}
-        disabled={actionLoading === lead.id || lead.status === "rejected"}
+        disabled={actionLoading === lead.id}
         aria-label="Reject this lead"
         aria-haspopup="dialog"
         title="Reject this lead"
@@ -1322,7 +1367,7 @@ export default function LeadsPage() {
                   <SelectValue placeholder="All Statuses" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Statuses</SelectItem>
+                  <SelectItem value="all">All but rejected</SelectItem>
                   <SelectItem value="new">New</SelectItem>
                   <SelectItem value="enriched">Enriched</SelectItem>
                   <SelectItem value="qualified">Qualified</SelectItem>
@@ -2211,6 +2256,9 @@ export default function LeadsPage() {
                         <Badge variant="outline">{readinessLabel(readiness[lead.id])}</Badge>
                       )}
                     </div>
+                    {isLeadRejected(lead.status) && leadRejectionLine(lead.notes) && (
+                      <p className="text-xs text-muted-foreground break-words" data-rejection-reason>{leadRejectionLine(lead.notes)}</p>
+                    )}
                     <div className="flex flex-wrap items-center gap-1" data-lead-actions>{renderLeadActions(lead)}</div>
                   </div>
                 ))
@@ -2356,6 +2404,9 @@ export default function LeadsPage() {
                           <Badge variant={getStatusColor(lead.status)} className="capitalize">
                             {lead.status}
                           </Badge>
+                          {isLeadRejected(lead.status) && leadRejectionLine(lead.notes) && (
+                            <span className="mt-1 block max-w-[220px] text-xs text-muted-foreground break-words" data-rejection-reason>{leadRejectionLine(lead.notes)}</span>
+                          )}
                         </TableCell>
                         <TableCell className="text-muted-foreground whitespace-nowrap">
                           {new Date(lead.created_at).toLocaleDateString()}
@@ -2535,6 +2586,40 @@ export default function LeadsPage() {
               ) : (
                 "Reject lead"
               )}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* REOPEN — the way back for a rejected lead (wave 159 QZ pass 11, lane YK). A reason is required; Cancel and Escape
+          write nothing. It returns as not qualified yet; the rejection line stays in its notes. */}
+      <AlertDialog open={!!reopenLeadTarget} onOpenChange={(open) => { if (!open && !reopening) setReopenLeadTarget(null) }}>
+        <AlertDialogContent className="max-h-[90vh] overflow-y-auto" data-reopen-lead-dialog>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reopen this lead?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {reopenLeadTarget
+                ? `${[reopenLeadTarget.first_name, reopenLeadTarget.last_name].filter(Boolean).join(" ") || reopenLeadTarget.email || "This lead"} will come back as not qualified yet. Outreach that was stopped does not restart.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-1">
+            <label htmlFor="reopen-reason" className="text-sm font-medium text-foreground">Reason (required)</label>
+            <Textarea
+              id="reopen-reason"
+              value={reopenReason}
+              maxLength={LEAD_REJECTION_NOTE_MAX}
+              onChange={(e) => { setReopenReason(e.target.value); setReopenError(null) }}
+              disabled={reopening}
+              rows={2}
+              className="min-h-11"
+            />
+          </div>
+          {reopenError && <p role="alert" className="text-sm text-destructive">{reopenError}</p>}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={reopening} className="min-h-11">Cancel</AlertDialogCancel>
+            <Button type="button" className="min-h-11" disabled={reopening} onClick={handleReopen} data-reopen-confirm>
+              {reopening ? "Reopening…" : "Reopen lead"}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
