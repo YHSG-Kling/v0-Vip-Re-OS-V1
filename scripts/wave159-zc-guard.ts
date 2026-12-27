@@ -457,8 +457,10 @@ async function main() {
     // PIN MOVED (wave 159 round QZ pass 8, lane VE — test:wave159-ve VE6): the rail also takes `approvalsPage`, the ids the Approvals
     // page's own checks admit this seat to decide there (asked with the SESSION's user, never handed a card). The rule is unchanged:
     // the rail's actions and authority come from the session's seat, and a delegated set from listDecisionCardsForActor(user.id).
+    // PIN MOVED (round QZ pass 11, lane YL): the rail also takes `pieces` — the card door's answer per marketing piece, asked with the
+    // SESSION seat (lib/kernel/approval-sources.ts pieceDecisionsAtCard). The rule is unchanged.
     check("Z02 NEGATIVE the page hands the board the RAIL's actions, not the loader's (so platform staff's browser never receives the cross-tenant queue) — and the rail's authority, and any delegated cards, come from the SESSION's seat and person (positive control: the bare data={data} hand-off is caught)",
-      /data=\{\{ \.\.\.data, pendingActions: rail\.actions \}\}/.test(page) && /decisionRailFor\(\{ actions: data\.pendingActions, userType, isPlatform: isSuperadmin(?:, delegated)?(?:, approvalsPage)? \}\)/.test(page) && (!/delegated(?:, approvalsPage)? \}\)/.test(page) || /listDecisionCardsForActor\(svcA, \{ userId: user\.id, brokerageId \}/.test(page)) && !/<CommandCenterClient\s+data=\{data\}/.test(page) && /<CommandCenterClient\s+data=\{data\}/.test("<CommandCenterClient data={data} />"))
+      /data=\{\{ \.\.\.data, pendingActions: rail\.actions \}\}/.test(page) && /decisionRailFor\(\{ actions: data\.pendingActions, userType, isPlatform: isSuperadmin(?:, delegated)?(?:, approvalsPage)?(?:, pieces)? \}\)/.test(page) && (!/delegated(?:, approvalsPage)?(?:, pieces)? \}\)/.test(page) || /listDecisionCardsForActor\(svcA, \{ userId: user\.id, brokerageId \}/.test(page)) && !/<CommandCenterClient\s+data=\{data\}/.test(page) && /<CommandCenterClient\s+data=\{data\}/.test("<CommandCenterClient data={data} />"))
     const panel = code("app/dashboard/admin/command-center/exceptions-first-panel.tsx")
     // PIN MOVED (wave 159 round QZ pass 7, lane UH): the glance row draws three tiles or four (money at risk only when a ranked
     // item carries a dollar figure), so its class is a template literal choosing @2xl:grid-cols-3 or -4 — still container queries,

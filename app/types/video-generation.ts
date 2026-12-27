@@ -76,6 +76,11 @@ export interface VideoScript {
   template?: { id: string; template_name: string; category: string } | null
   /** Present only on the by-id read, which embeds the variations in full. */
   script_variations?: ScriptVariation[]
+  /** Present only on the by-id read (lane YL): whether the door's writer rule refuses THIS viewer's approval of the script —
+   *  lib/kernel/approval-authority.ts scriptSelfApprovalVerdict over lib/video/script-compliance.ts scriptHardFairHousingFlags,
+   *  asked read-only so the screen says the refusal in plain words before the button is pressed. Absent or null: not asked —
+   *  the screen claims nothing, and the door still asks at approval. */
+  writer_approval?: { refused: boolean; reason: string | null; hardFairHousingFindings: string[] } | null
 }
 
 export interface ScriptVariation {

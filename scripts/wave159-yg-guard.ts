@@ -180,11 +180,25 @@ async function main() {
   check("A1 the vendor's own upload succeeds and writes ONE document: its tenant, its vendor, its uploader, under its own storage folder",
     up?.success === true && row?.brokerage_id === "t-1" && row?.metadata?.vendor_id === "ven-1" && row?.uploaded_by === "u-vera" && row?.expiration_date === FUTURE
     && w.stored.length === 1 && w.stored[0].startsWith("vendors/ven-1/coi/") && String(row?.document_url).startsWith("docref://client-documents/vendors/ven-1/coi/"), { up, row, stored: w.stored })
-  check("A2 the only write is that document — never the vendor row (its expiry drives suspension) and never a booking",
-    !!row && w.writes.map((x) => `${x.table}:${x.op}`).join() === "client_documents:insert" && JSON.stringify(w.tables.vendors) === before && JSON.stringify(w.tables.vendor_bookings) === bookingsBefore, w.writes)
+  // PIN MOVED (round QZ pass 11, lane YL — the coverage ledger's rule asks for evidence on this path: uploadMyVendorCoiAction now
+  // writes the same DOCUMENT_UPLOADED lifecycle row its sibling uploadVendorJobDocument writes). The rule held is unchanged: the
+  // only BUSINESS write is that document — never the vendor row, never a booking. The one other row allowed is that audit row, for
+  // this document, and nothing else.
+  const onlyTheDocument = (writes: ReadonlyArray<{ table: string; op: string }>, audit: ReadonlyArray<any>, docId: string | undefined) => {
+    const kinds = writes.map((x) => `${x.table}:${x.op}`)
+    const extra = kinds.filter((k) => k !== "client_documents:insert")
+    return kinds.filter((k) => k === "client_documents:insert").length === 1
+      && extra.every((k) => k === "lifecycle_events:insert") && extra.length <= 1
+      && audit.every((e) => e?.event_type === "document_uploaded" && e?.entity_id === docId)
+  }
+  check("A2 the only write is that document (plus its one DOCUMENT_UPLOADED audit row) — never the vendor row (its expiry drives suspension) and never a booking",
+    !!row && onlyTheDocument(w.writes, w.tables.lifecycle_events ?? [], row?.id) && JSON.stringify(w.tables.vendors) === before && JSON.stringify(w.tables.vendor_bookings) === bookingsBefore, { writes: w.writes, audit: w.tables.lifecycle_events })
   const probe = use(world()); await (G.__YG.db as any).from("vendor_bookings").update({ status: "cancelled" }).eq("id", "bk-1")
-  check("A2 POSITIVE CONTROL — the write log and the booking comparison see a moved booking",
-    probe.writes.some((x) => x.table === "vendor_bookings") && JSON.stringify(probe.tables.vendor_bookings) !== bookingsBefore)
+  check("A2 POSITIVE CONTROL — the write log and the booking comparison see a moved booking, and the write rule fails a vendor-row write and an audit row about another entity",
+    probe.writes.some((x) => x.table === "vendor_bookings") && JSON.stringify(probe.tables.vendor_bookings) !== bookingsBefore
+    && !onlyTheDocument([{ table: "client_documents", op: "insert" }, { table: "vendors", op: "update" }], [], "d1")
+    && !onlyTheDocument([{ table: "client_documents", op: "insert" }, { table: "lifecycle_events", op: "insert" }], [{ event_type: "document_uploaded", entity_id: "other" }], "d1")
+    && onlyTheDocument([{ table: "client_documents", op: "insert" }], [], "d1"))
   const wr = use(world()); wr.refuseInsert = "client_documents"
   const refused = await run(upload, { vendorId: "ven-1", file, expiry: FUTURE })
   check("A3 a refused document row is SAID and the stored file is taken back", refused?.success === false && wr.stored.length === 1 && wr.removed.join() === wr.stored.join(), { refused, removed: wr.removed })

@@ -27,6 +27,7 @@ import {
   PODCAST_PENDING_APPROVAL_STATUS,
 } from "./approval-pending"
 import { newsletterReadableBody, newsletterReadingText } from "./newsletter/section-types"
+import type { ContentPieceKind } from "@/lib/kernel/approval-authority"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -475,7 +476,9 @@ async function gateContentRow(
  */
 export const CONTENT_PIECE_QUEUES: ReadonlySet<ContentQueue> = new Set<ContentQueue>(["newsletter", "blog", "podcast", "direct_mail", "ad_creative"])
 
-const COMPLIANCE_WRITE_ELSEWHERE = "A compliance officer decides a piece on the Approvals page, where the decision is recorded against the version you saw — nothing was decided here."
+// TOMBSTONE (lane YL): the card's own copy of the compliance officer's pointer (COMPLIANCE_WRITE_ELSEWHERE — "…on the Approvals
+// page…", said for a mailer too, which that page does not list) merged onto the one sentence, lib/kernel/approval-authority.ts
+// complianceDecisionPointer, true per kind.
 
 async function decidePieceAtCard(
   svc: ReturnType<typeof createServiceClient>, queue: ContentQueue, id: string, decision: "approve" | "reject",
@@ -483,11 +486,61 @@ async function decidePieceAtCard(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (ctx.userType === undefined) return { ok: true } // a system caller (no session seat) — gateContentRow's tenant check stands alone
   if (!ctx.brokerageId) return { ok: false, error: "no brokerage on your account — nothing to decide" }
-  const { decideContentPieceApproval } = await import("@/lib/kernel/approval-authority")
-  const d = await decideContentPieceApproval({ brokerageId: ctx.brokerageId, viewer: { userId: ctx.userId, userType: ctx.userType }, kind: queue as "newsletter", id, decision, client: svc })
+  const { decideContentPieceApproval, complianceDecisionPointer } = await import("@/lib/kernel/approval-authority")
+  const d = await decideContentPieceApproval({ brokerageId: ctx.brokerageId, viewer: { userId: ctx.userId, userType: ctx.userType }, kind: queue as ContentPieceKind, id, decision, client: svc })
   if (!d.ok) return { ok: false, error: d.reason }
-  if (d.via === "compliance_write") return { ok: false, error: COMPLIANCE_WRITE_ELSEWHERE }
+  if (d.via === "compliance_write") return { ok: false, error: complianceDecisionPointer(queue as ContentPieceKind) }
   return { ok: true }
+}
+
+/** One card's answer: which outcomes its door admits for this seat, the door's own words when Approve is closed, and `unread`
+ *  when the check could not run (both outcomes closed — fail closed). */
+type PieceCardDecision = { approve: boolean; reject: boolean; approveWhy: string | null; unread?: true }
+/** The most piece cards one Command Center load asks about (each asks twice: approve, reject). */
+const PIECE_CARD_DECISION_CAP = 50
+
+/**
+ * WHAT THE CARD'S DOOR WOULD ADMIT, PER OUTCOME — asked, never decided (wave 159 round QZ pass 11, lane YL — the integrator's ruling:
+ * the Command Center rail must agree with its door; "each card draws Approve/Reject exactly when the one decision admits the
+ * viewer"). READ ONLY: for each marketing piece card (CONTENT_PIECE_QUEUES) the SAME check the card's door runs before it writes
+ * (decidePieceAtCard → decideContentPieceApproval), once to approve and once to reject, with the SESSION seat. An outcome is open
+ * only when the door would admit it; a compliance officer's decision is the Approvals page's recorded write, never the card's, so
+ * the door refuses it here and the outcome is closed. FAIL CLOSED: a check that refuses closes that outcome, with the door's own
+ * words for Approve; a check that throws, and a card past the cap (PIECE_CARD_DECISION_CAP — not asked), close both and are
+ * marked `unread`, so the rail says they could not be checked rather than that someone else decides them.
+ */
+export async function pieceDecisionsAtCard(
+  seat: { userId: string; brokerageId: string; userType: string | null },
+  items: ReadonlyArray<{ id: string; queue: string }>,
+): Promise<Record<string, PieceCardDecision>> {
+  const out: Record<string, PieceCardDecision> = {}
+  const asked = items.filter((x) => CONTENT_PIECE_QUEUES.has(x.queue as ContentQueue) && !!x.id)
+  const UNREAD = "who may decide this could not be checked — nothing is offered until it can"
+  const none = () => { for (const it of asked) out[it.id] = { approve: false, reject: false, approveWhy: UNREAD, unread: true }; return out }
+  if (!seat.userId || !seat.brokerageId) return none()
+  let svc: Svc
+  try { svc = createServiceClient() } catch (e) {
+    console.error("[approval-sources] card decision check could not start:", e instanceof Error ? e.message : String(e))
+    return none()
+  }
+  const ctx = { userId: seat.userId, brokerageId: seat.brokerageId, isSuperadmin: false, userType: seat.userType }
+  const ask = async (queue: ContentQueue, id: string, decision: "approve" | "reject"): Promise<{ ok: true } | { ok: false; error: string; unread?: true }> => {
+    try { return await decidePieceAtCard(svc, queue, id, decision, ctx) } catch (e) {
+      console.error("[approval-sources] card decision check refused:", e instanceof Error ? e.message : String(e))
+      return { ok: false, error: UNREAD, unread: true }
+    }
+  }
+  for (let n = 0; n < asked.length; n++) {
+    const it = asked[n]
+    if (n >= PIECE_CARD_DECISION_CAP) { out[it.id] = { approve: false, reject: false, approveWhy: UNREAD, unread: true }; continue }
+    const q = it.queue as ContentQueue
+    const [approve, reject] = await Promise.all([ask(q, it.id, "approve"), ask(q, it.id, "reject")])
+    const unread = (!approve.ok && !!approve.unread) || (!reject.ok && !!reject.unread)
+    out[it.id] = unread
+      ? { approve: false, reject: false, approveWhy: UNREAD, unread: true }
+      : { approve: approve.ok, reject: reject.ok, approveWhy: approve.ok ? null : approve.error }
+  }
+  return out
 }
 
 export async function approveContentSource(
