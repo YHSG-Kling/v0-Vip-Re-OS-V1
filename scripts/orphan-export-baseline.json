@@ -678,7 +678,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14985,
+  "census": 15041,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -1000,7 +1000,7 @@
     "app/actions/lead-lifecycle.ts": 2,
     "app/actions/lead-magnet-capture.ts": 1,
     "app/actions/lead-magnets-actions.ts": 23,
-    "app/actions/lead-management.ts": 4,
+    "app/actions/lead-management.ts": 5,
     "app/actions/lead-promotion/promote-lead.ts": 1,
     "app/actions/lead-quick-actions.ts": 3,
     "app/actions/lead-readiness/evaluate-readiness.ts": 2,
@@ -1023,7 +1023,7 @@
     "app/actions/listing-landing.ts": 10,
     "app/actions/listing-lifecycle-core.ts": 9,
     "app/actions/listing-lifecycle.ts": 6,
-    "app/actions/listing-media.ts": 14,
+    "app/actions/listing-media.ts": 13,
     "app/actions/listing-promo-manual-trigger.ts": 1,
     "app/actions/listing-risk-agent.ts": 1,
     "app/actions/listing-video.ts": 2,
@@ -1275,7 +1275,7 @@
     "app/actions/transactions/closing-cost-estimate.ts": 1,
     "app/actions/transactions/closing-proof.ts": 2,
     "app/actions/transactions/tax-proration.ts": 2,
-    "app/actions/transactions.ts": 39,
+    "app/actions/transactions.ts": 41,
     "app/actions/trid-disclosure-receipt.ts": 5,
     "app/actions/tv-spot.ts": 2,
     "app/actions/twin-scenario.ts": 2,
@@ -1287,7 +1287,7 @@
     "app/actions/vendor-budget.ts": 6,
     "app/actions/vendor-contact-access.ts": 5,
     "app/actions/vendor-document-corrections.ts": 2,
-    "app/actions/vendor-documents.ts": 1,
+    "app/actions/vendor-documents.ts": 3,
     "app/actions/vendor-invite.ts": 3,
     "app/actions/vendor-marketplace.ts": 21,
     "app/actions/vendor-messages.ts": 3,
@@ -1309,7 +1309,7 @@
     "app/actions/video/generate-script.ts": 1,
     "app/actions/video/memory-video.ts": 3,
     "app/actions/video/topic-video-cadence.ts": 2,
-    "app/actions/video-generation.ts": 16,
+    "app/actions/video-generation.ts": 17,
     "app/actions/video-landing.ts": 3,
     "app/actions/video-repurposing.ts": 13,
     "app/actions/video-voice.ts": 6,
@@ -1894,7 +1894,7 @@
     "app/components/features/onboarding/AISetupAssistant.tsx": 1,
     "app/components/features/portal/ai/PortalChatLauncher.tsx": 2,
     "app/components/features/portal/base/PortalNav.tsx": 1,
-    "app/components/features/portal/portal-facts.ts": 10,
+    "app/components/features/portal/portal-facts.ts": 11,
     "app/components/features/transactions/repair-copilot-panel.tsx": 1,
     "app/components/features/video/VideosDashboard.tsx": 4,
     "app/components/financials/CapProgressBar.tsx": 1,
@@ -2804,7 +2804,7 @@
     "app/dashboard/transactions/[id]/cda/referral-agreement-card.tsx": 1,
     "app/dashboard/transactions/[id]/cda/settlement-reconciliation-card.tsx": 1,
     "app/dashboard/transactions/[id]/closing-cost-actual-input.tsx": 1,
-    "app/dashboard/transactions/[id]/closing-dates-panel.tsx": 1,
+    "app/dashboard/transactions/[id]/closing-dates-panel.tsx": 2,
     "app/dashboard/transactions/[id]/closing-gift-purchase-section.tsx": 1,
     "app/dashboard/transactions/[id]/closing-team-section.tsx": 1,
     "app/dashboard/transactions/[id]/closing-war-room-section.tsx": 1,
@@ -3027,6 +3027,7 @@
     "app/title/orders/title-order-row.tsx": 1,
     "app/trust/page.tsx": 1,
     "app/types/auth.ts": 1,
+    "app/types/lead-management.ts": 6,
     "app/types/video-generation.ts": 1,
     "app/unsubscribe/[token]/token-client.tsx": 1,
     "app/unsubscribe/unsubscribe-client.tsx": 1,
@@ -3035,7 +3036,7 @@
     "app/vendor/billing/billing-client.tsx": 1,
     "app/vendor/components/os/job-performance-panel.tsx": 1,
     "app/vendor/components/os/vendor-command-strip.tsx": 1,
-    "app/vendor/documents/w9-card.tsx": 1,
+    "app/vendor/documents/w9-card.tsx": 2,
     "app/vendor/earnings/payout-button.tsx": 1,
     "app/vendor/earnings/stripe-connect.tsx": 1,
     "app/vendor/invoices/invoices-client.tsx": 1,
@@ -3077,7 +3078,7 @@
     "lib/activities/activity-tenant.ts": 3,
     "lib/admin/tool-call-metrics.ts": 1,
     "lib/ads/ad-creative-engine.ts": 4,
-    "lib/ads/ad-creator-types.ts": 6,
+    "lib/ads/ad-creator-types.ts": 11,
     "lib/ads/ad-creator.ts": 6,
     "lib/ads/ad-destination.ts": 1,
     "lib/ads/ad-engagement-decay.ts": 3,
@@ -3138,7 +3139,7 @@
     "lib/agentic-os/vendor-capability-registry.ts": 4,
     "lib/agentic-os/vendor-ownership.ts": 3,
     "lib/agents/agent-books.ts": 5,
-    "lib/agents/agent-client-messages.ts": 5,
+    "lib/agents/agent-client-messages.ts": 6,
     "lib/agents/agent-deactivation.ts": 10,
     "lib/agents/agent-for-user.ts": 1,
     "lib/agents/asset-manager-actions.ts": 3,
@@ -3279,7 +3280,7 @@
     "lib/analytics/vendor-roi.ts": 1,
     "lib/application/ai-isa.ts": 3,
     "lib/application/compliance-monitoring.ts": 18,
-    "lib/application/lead-application-service.ts": 5,
+    "lib/application/lead-application-service.ts": 6,
     "lib/application/listing-lifecycle.ts": 9,
     "lib/application/listings.ts": 2,
     "lib/application/transactions.ts": 61,
@@ -3558,7 +3559,7 @@
     "lib/contact-promotion/conversion-finality.ts": 5,
     "lib/contact-promotion/conversion-welcome.ts": 3,
     "lib/contact-promotion/history-carry.ts": 1,
-    "lib/contact-promotion/lead-deactivator.ts": 1,
+    "lib/contact-promotion/lead-deactivator.ts": 2,
     "lib/contact-promotion/lead-domain-boundary.ts": 2,
     "lib/contact-promotion/portal-access.ts": 1,
     "lib/contact-promotion/promote-lead-to-contact.ts": 1,
@@ -3799,7 +3800,7 @@
     "lib/fatigue/recovery-generator.ts": 1,
     "lib/finance/accounting-egress.ts": 4,
     "lib/finance/auto-dispute.ts": 2,
-    "lib/finance/brokerage-books-figures.ts": 13,
+    "lib/finance/brokerage-books-figures.ts": 14,
     "lib/finance/brokerage-earnings-writer.ts": 2,
     "lib/finance/cap-crush.ts": 2,
     "lib/finance/cap-progress.ts": 2,
@@ -4021,7 +4022,7 @@
     "lib/kernel/adapters/compliance.ts": 3,
     "lib/kernel/adapters/financial.ts": 1,
     "lib/kernel/addressing.ts": 1,
-    "lib/kernel/ads.ts": 9,
+    "lib/kernel/ads.ts": 11,
     "lib/kernel/agent-coaching.ts": 17,
     "lib/kernel/agent-identity-resolver.ts": 3,
     "lib/kernel/agent-identity.ts": 5,
@@ -4038,10 +4039,11 @@
     "lib/kernel/appointment-noshow-autopilot.ts": 4,
     "lib/kernel/appraisal-negotiation.ts": 1,
     "lib/kernel/appraiser-packet.ts": 2,
-    "lib/kernel/approval-authority.ts": 43,
-    "lib/kernel/approval-queue-aggregator.ts": 8,
+    "lib/kernel/approval-authority.ts": 49,
+    "lib/kernel/approval-pending.ts": 2,
+    "lib/kernel/approval-queue-aggregator.ts": 9,
     "lib/kernel/approval-sla.ts": 3,
-    "lib/kernel/approval-sources.ts": 4,
+    "lib/kernel/approval-sources.ts": 5,
     "lib/kernel/approval-tiers.ts": 4,
     "lib/kernel/area-query.ts": 3,
     "lib/kernel/assistant-starter.ts": 1,
@@ -4194,7 +4196,7 @@
     "lib/kernel/neighbor-farm.ts": 3,
     "lib/kernel/newsletter/assemble.ts": 9,
     "lib/kernel/newsletter/section-planner.ts": 20,
-    "lib/kernel/newsletter/section-types.ts": 12,
+    "lib/kernel/newsletter/section-types.ts": 14,
     "lib/kernel/newsletter/template-blueprint.ts": 1,
     "lib/kernel/nothing-dropped-runner.ts": 1,
     "lib/kernel/nothing-dropped.ts": 2,
@@ -4226,7 +4228,7 @@
     "lib/kernel/portal.ts": 22,
     "lib/kernel/postclose-concierge.ts": 4,
     "lib/kernel/preview.ts": 2,
-    "lib/kernel/priority-rank.ts": 2,
+    "lib/kernel/priority-rank.ts": 3,
     "lib/kernel/procurement.ts": 9,
     "lib/kernel/prospecting-brief-fallback.ts": 1,
     "lib/kernel/provider-adapters.ts": 9,
@@ -4455,7 +4457,7 @@
     "lib/lead-promotion/lead-promoter.ts": 1,
     "lib/lead-promotion/review-status.ts": 1,
     "lib/lead-readiness/readiness-evaluator.ts": 2,
-    "lib/lead-readiness/readiness-labels.ts": 1,
+    "lib/lead-readiness/readiness-labels.ts": 3,
     "lib/lead-readiness/readiness-logger.ts": 2,
     "lib/lead-scoring/behavioral-events.ts": 3,
     "lib/lead-scoring/record-behavioral-event.ts": 2,
@@ -4509,7 +4511,7 @@
     "lib/listings/listing-metrics-rollup.ts": 1,
     "lib/listings/listing-metrics-shape.ts": 2,
     "lib/listings/listing-slug.ts": 4,
-    "lib/listings/listing-status-sync.ts": 7,
+    "lib/listings/listing-status-sync.ts": 8,
     "lib/listings/market-pulse-runner.ts": 1,
     "lib/listings/market-pulse.ts": 3,
     "lib/listings/marketing-channels.ts": 1,
@@ -4774,7 +4776,7 @@
     "lib/portal/resolve-education-context.ts": 1,
     "lib/portal/resolve-seller-context.ts": 5,
     "lib/portal/saved-homes.ts": 10,
-    "lib/portal/seller-context-presentation.ts": 2,
+    "lib/portal/seller-context-presentation.ts": 3,
     "lib/portal/seller-journey-copy.ts": 2,
     "lib/portal/static-lesson-bridge.ts": 3,
     "lib/portal/upload-feedback.ts": 1,
@@ -5014,6 +5016,7 @@
     "lib/testimonials/testimonial-policy.ts": 1,
     "lib/them-first/empathy-library.ts": 4,
     "lib/them-first/validator.ts": 1,
+    "lib/title-portal/constants.ts": 8,
     "lib/tools/visitor-id.ts": 2,
     "lib/training/objection-scenarios.ts": 3,
     "lib/transactions/auto-execute-offer.ts": 1,
@@ -5036,7 +5039,7 @@
     "lib/transactions/closing-overdue-reaper.ts": 1,
     "lib/transactions/closing-parties.ts": 12,
     "lib/transactions/compliance-checks-seeder.ts": 1,
-    "lib/transactions/contingency-deadlines.ts": 3,
+    "lib/transactions/contingency-deadlines.ts": 7,
     "lib/transactions/contract-governance.ts": 2,
     "lib/transactions/contract-terms.ts": 4,
     "lib/transactions/coordination-status.ts": 3,
@@ -5055,7 +5058,7 @@
     "lib/transactions/milestone-identity.ts": 2,
     "lib/transactions/milestone-service.ts": 6,
     "lib/transactions/notification-service.ts": 1,
-    "lib/transactions/offer-bridge.ts": 5,
+    "lib/transactions/offer-bridge.ts": 6,
     "lib/transactions/offer-compliance-loop.ts": 1,
     "lib/transactions/offer-execution-state.ts": 3,
     "lib/transactions/participant-populator.ts": 1,
@@ -5166,7 +5169,7 @@
     "lib/video/render-cut.ts": 9,
     "lib/video/render-from-approval.ts": 1,
     "lib/video/repurpose-planner.ts": 3,
-    "lib/video/script-compliance.ts": 9,
+    "lib/video/script-compliance.ts": 10,
     "lib/video/script-structure.ts": 22,
     "lib/video/situation-artifact-choice.ts": 1,
     "lib/video/stitch-graph.ts": 4,
@@ -7513,6 +7516,7 @@
       "getLeadsAdmin",
       "enrichLead",
       "rejectLead",
+      "reopenLead",
       "importLeads"
     ],
     "app/actions/lead-promotion/promote-lead.ts": [
@@ -7701,7 +7705,6 @@
       "deleteVideoProject",
       "getSocialPosts",
       "getSocialAccounts",
-      "approveSocialPost",
       "deleteSocialPost"
     ],
     "app/actions/listing-promo-manual-trigger.ts": [
@@ -9393,6 +9396,8 @@
       "setMilestoneClientVisibility",
       "getClosingDates",
       "recordClosingDateChange",
+      "getDealContingencies",
+      "recordDealContingencyRemoval",
       "closeTransaction",
       "reopenTransactionIfAuthorized",
       "getCommissionTermsAction",
@@ -9501,7 +9506,9 @@
       "recordOffPlatformIssuerDocumentAction"
     ],
     "app/actions/vendor-documents.ts": [
-      "getVendorDocuments"
+      "getVendorDocuments",
+      "getMyVendorCoiAction",
+      "uploadMyVendorCoiAction"
     ],
     "app/actions/vendor-invite.ts": [
       "inviteVendorToPlatformAction",
@@ -9652,6 +9659,7 @@
       "getVideoScriptById",
       "saveVideoScript",
       "updateScriptApprovalStatus",
+      "reviseVideoScriptContent",
       "getVideoTemplates",
       "getVideoTemplateById",
       "getScriptVariations",
@@ -11536,6 +11544,7 @@
       "fillWidgetsFromSearchFacts",
       "listingMarketLine",
       "sellerVendorTeam",
+      "sellerTitleLine",
       "sellerVendorPage"
     ],
     "app/components/features/transactions/repair-copilot-panel.tsx": [
@@ -14446,7 +14455,8 @@
       "ClosingCostActualInput"
     ],
     "app/dashboard/transactions/[id]/closing-dates-panel.tsx": [
-      "ClosingDatesPanel"
+      "ClosingDatesPanel",
+      "ContingenciesPanel"
     ],
     "app/dashboard/transactions/[id]/closing-gift-purchase-section.tsx": [
       "ClosingGiftPurchaseSection"
@@ -15151,6 +15161,14 @@
     "app/types/auth.ts": [
       "toMagicLinkMessage"
     ],
+    "app/types/lead-management.ts": [
+      "decideLeadRejectionReason",
+      "leadNotesAfterRejection",
+      "isLeadRejected",
+      "leadRejectionLine",
+      "decideLeadReopenReason",
+      "leadNotesAfterReopen"
+    ],
     "app/types/video-generation.ts": [
       "toLibraryScriptType"
     ],
@@ -15176,7 +15194,8 @@
       "VendorCommandStrip"
     ],
     "app/vendor/documents/w9-card.tsx": [
-      "VendorW9Card"
+      "VendorW9Card",
+      "VendorCoiCard"
     ],
     "app/vendor/earnings/payout-button.tsx": [
       "VendorPayoutButton"
@@ -15335,7 +15354,12 @@
       "adCampaignAccountNotice",
       "adCampaignFilterKey",
       "adCampaignStatusTabs",
-      "adSpendLabel"
+      "adSpendLabel",
+      "adPlatformLabel",
+      "adStatusLabel",
+      "adReadingWindowLabel",
+      "adResultsScopeLine",
+      "adReadingStaleNotice"
     ],
     "lib/ads/ad-creator.ts": [
       "createAdCampaign",
@@ -15663,6 +15687,7 @@
       "listBookTransfers"
     ],
     "lib/agents/agent-client-messages.ts": [
+      "isNoteForAgent",
       "proposeClientMessage",
       "sendOrHoldMachineMessage",
       "approveClientMessage",
@@ -16503,6 +16528,7 @@
       "serviceGetLead",
       "serviceEnrichLead",
       "serviceRejectLead",
+      "serviceReopenLead",
       "serviceImportLeads"
     ],
     "lib/application/listing-lifecycle.ts": [
@@ -18367,7 +18393,8 @@
       "carryLeadHistoryToContact"
     ],
     "lib/contact-promotion/lead-deactivator.ts": [
-      "deactivateLead"
+      "deactivateLead",
+      "stopQueuedLeadWork"
     ],
     "lib/contact-promotion/lead-domain-boundary.ts": [
       "isInLeadDomain",
@@ -19953,6 +19980,7 @@
       "bannerFromActions",
       "booksActionsLayout",
       "ledgerProductionByOffice",
+      "ledgerOfficeTotals",
       "sixMonthForecast",
       "marginTrendPoints",
       "marginTrendSentence",
@@ -21153,6 +21181,8 @@
       "resolveAddressing"
     ],
     "lib/kernel/ads.ts": [
+      "newestAdReadingPerCampaign",
+      "totalNewestAdReadings",
       "loadAdsWorkspace",
       "createAdCampaign",
       "updateAdCampaign",
@@ -21290,6 +21320,11 @@
       "machineDeciderRefusal",
       "machineDeciderRefusalForSession",
       "requirePublishApprover",
+      "complianceDecisionPointer",
+      "decideContentPieceApproval",
+      "commandCenterDecidersSentence",
+      "contentPieceDeciderSentence",
+      "scriptSelfApprovalVerdict",
       "decideMarketingApproval",
       "approvalInherits",
       "approvalFingerprint",
@@ -21327,14 +21362,20 @@
       "machineGrantReleaseWithinCap",
       "machineGrantSignerPermitted",
       "loadAuthorityControls",
+      "isContentPieceKind",
       "marketingAssetFingerprint",
       "marketingScopeKey"
+    ],
+    "lib/kernel/approval-pending.ts": [
+      "admitPending",
+      "isPendingState"
     ],
     "lib/kernel/approval-queue-aggregator.ts": [
       "applyMarketingAssetApproval",
       "applyMarketingAssetRejection",
       "aggregatePendingApprovals",
       "pendingApprovalsForViewer",
+      "approvalsPageButtons",
       "approvalsPageDecidableIds",
       "cascadeApprove",
       "cascadeReject",
@@ -21348,6 +21389,7 @@
     "lib/kernel/approval-sources.ts": [
       "loadContentApprovalActions",
       "loadOneContentAction",
+      "pieceDecisionsAtCard",
       "approveContentSource",
       "rejectContentSource"
     ],
@@ -22545,6 +22587,8 @@
       "newsletterHoldInWords",
       "campaignTimingLine",
       "storedIssueSections",
+      "newsletterUnreadHold",
+      "newsletterReadableBody",
       "newsletterReadingText",
       "aiWritingUnavailableWords",
       "handWrittenSectionSeeds",
@@ -22742,6 +22786,7 @@
     ],
     "lib/kernel/priority-rank.ts": [
       "priorityRank",
+      "priorityLabel",
       "byPriorityDesc"
     ],
     "lib/kernel/procurement.ts": [
@@ -24340,7 +24385,9 @@
       "generateHandoffContext"
     ],
     "lib/lead-readiness/readiness-labels.ts": [
-      "readinessLabel"
+      "readinessLabel",
+      "readinessPhrase",
+      "unassignedReadinessState"
     ],
     "lib/lead-readiness/readiness-logger.ts": [
       "logReadinessTransition",
@@ -24718,6 +24765,7 @@
       "publiclyVisibleListingStatuses",
       "listingLifecycleFindings",
       "isListingPubliclyVisible",
+      "publicShowingRefusal",
       "mappedStages"
     ],
     "lib/listings/market-pulse-runner.ts": [
@@ -26441,6 +26489,7 @@
     ],
     "lib/portal/seller-context-presentation.ts": [
       "sellerListingStage",
+      "sellerStageLabel",
       "deriveOverallSentiment"
     ],
     "lib/portal/seller-journey-copy.ts": [
@@ -27802,6 +27851,16 @@
     "lib/them-first/validator.ts": [
       "validateThemFirstContent"
     ],
+    "lib/title-portal/constants.ts": [
+      "parseTitleIssues",
+      "openTitleIssues",
+      "titleIssueKind",
+      "titleIssueNote",
+      "titleIssuesForModel",
+      "sellerTitleIssueLabels",
+      "checkTitleIssues",
+      "readTitleIssues"
+    ],
     "lib/tools/visitor-id.ts": [
       "getOrCreateVisitorId",
       "isVisitorIdPersistent"
@@ -27962,7 +28021,11 @@
     "lib/transactions/contingency-deadlines.ts": [
       "normalizeContingencyType",
       "planContingencyDeadlines",
-      "ensureContingencyDeadlines"
+      "ensureContingencyDeadlines",
+      "dealContingencyStates",
+      "underContractLabel",
+      "readListingContractFacts",
+      "recordContingencyRemoval"
     ],
     "lib/transactions/contract-governance.ts": [
       "setContractDate",
@@ -28055,7 +28118,8 @@
       "assertOfferReadyForTransaction",
       "createTransactionFromOffer",
       "setOfferTransactionPointer",
-      "clearOfferTransactionPointer"
+      "clearOfferTransactionPointer",
+      "moveListingUnderContract"
     ],
     "lib/transactions/offer-compliance-loop.ts": [
       "runOfferComplianceLoop"
@@ -28763,6 +28827,7 @@
     ],
     "lib/video/script-compliance.ts": [
       "detectFairHousingRedFlags",
+      "scriptHardFairHousingFlags",
       "loadProhibitedPhraseCatalogue",
       "assessProhibitedPhrases",
       "detectProhibitedPhraseRedFlags",

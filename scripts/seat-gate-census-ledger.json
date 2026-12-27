@@ -489,6 +489,14 @@
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
+  "app/actions/marketing-ai-approvals.ts::approveMarketingAssetAction": {
+   "status": "ADJUDICATED",
+   "evidence": "content pieces (newsletter, blog, podcast, direct_mail): approvePieceAtConsole -> decidePieceAtConsole asks lib/kernel/approval-authority.ts decideContentPieceApproval for the SESSION seat (requireCaller) before applyMarketingAssetApproval writes - the one approver list (OI-P7-3, lane YL; the piece's agent, the team lead over them, an admin whose office reaches it); every other kind: requireAdmin (lib/auth/require-caller.ts requireTenantAdminOrSoloOwner) at the top of the body, before the read and the write"
+  },
+  "app/actions/marketing-ai-approvals.ts::rejectMarketingAssetAction": {
+   "status": "ADJUDICATED",
+   "evidence": "content pieces: rejectPieceAtConsole -> decidePieceAtConsole asks decideContentPieceApproval (lib/kernel/approval-authority.ts) for the SESSION seat before applyMarketingAssetRejection writes (lane YL); every other kind: requireAdmin (requireTenantAdminOrSoloOwner) before the read and the write"
+  },
   "app/actions/negotiation-copilot.ts::negotiationCoPilot": {
    "status": "OPEN",
    "rank": "e",
@@ -964,6 +972,14 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/dashboard/admin/campaign-center/actions.ts::approveCampaignItemAction": {
+   "status": "ADJUDICATED",
+   "evidence": "the census follows one hop into the social door it hands in: approveSocialPost (app/actions/social-media-automation.ts) asks requirePublishApprover (lib/kernel/approval-authority.ts, contract C5) for the SESSION user before its update and the author's notification insert; newsletters, blog posts, podcasts and mailers decide through decideContentPieceApproval in lib/kernel/campaign-center.ts approveCampaignItem; an ad campaign keeps authTenantAdminBrokerage (lane YM)"
+  },
+  "app/dashboard/admin/campaign-center/actions.ts::approveCampaignPlayAction": {
+   "status": "ADJUDICATED",
+   "evidence": "every item of the play takes the same per-item decision as approveCampaignItemAction (lib/kernel/campaign-center.ts approveCampaignPlay): approveSocialPost asks requirePublishApprover before its update and notification insert; the piece kinds decide through decideContentPieceApproval; an ad campaign keeps authTenantAdminBrokerage (lane YM)"
   },
   "app/dashboard/listings/health/actions.ts::draftSellerActionEmail": {
    "status": "OPEN",
