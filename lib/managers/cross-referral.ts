@@ -58,7 +58,8 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { AD_CAMPAIGN_RUNNING_STATUSES } from "@/lib/integrations/ad-campaign-vocabulary"
 import {
-  BLOG_PENDING_PUBLISH_STATUS,
+  BLOG_PENDING_PUBLISH_STATUSES,
+  EMAIL_CAMPAIGN_PENDING_APPROVAL_STATUS,
   NEWSLETTER_PENDING_APPROVAL_STATUSES,
   AD_CREATIVE_PENDING_APPROVAL_STATUSES,
   PODCAST_PENDING_APPROVAL_STATUS,
@@ -177,10 +178,10 @@ const BREACH_CANDIDATE_PROBES: Array<{
   apply: (q: any, cutoffIso: string) => any
 }> = [
   { table: "newsletter_campaigns",   apply: (q, c) => q.in("approval_status", [...NEWSLETTER_PENDING_APPROVAL_STATUSES]).lt("created_at", c) },
-  { table: "email_campaigns",        apply: (q, c) => q.eq("approval_status", "pending").lt("created_at", c) },
+  { table: "email_campaigns",        apply: (q, c) => q.eq("approval_status", EMAIL_CAMPAIGN_PENDING_APPROVAL_STATUS).lt("created_at", c) },
   { table: "ad_creative_variations", apply: (q, c) => q.in("approval_status", [...AD_CREATIVE_PENDING_APPROVAL_STATUSES]).lt("created_at", c) },
   { table: "video_snippets",         apply: (q, c) => q.eq("approval_status", VIDEO_SNIPPET_PENDING_APPROVAL_STATUS).lt("created_at", c) },
-  { table: "blog_posts",             apply: (q, c) => q.eq("publish_status", BLOG_PENDING_PUBLISH_STATUS).lt("created_at", c) },
+  { table: "blog_posts",             apply: (q, c) => q.in("publish_status", [...BLOG_PENDING_PUBLISH_STATUSES]).lt("created_at", c) },
   { table: "podcast_episodes",       apply: (q, c) => q.eq("approval_status", PODCAST_PENDING_APPROVAL_STATUS).lt("created_at", c) },
   { table: "ai_video_projects",      apply: (q, c) => q.eq("approval_status", "pending_review").lt("created_at", c) },
   { table: "offers",                 apply: (q, c) => q.eq("status", "pending").lt("created_at", c) },

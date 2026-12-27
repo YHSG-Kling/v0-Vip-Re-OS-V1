@@ -78,3 +78,74 @@ export const PODCAST_PENDING_STATUS = "completed" as const
  *  ships only when this is 'approved', so this — not status — is the approval
  *  column both surfaces must key on. */
 export const PODCAST_PENDING_APPROVAL_STATUS = "pending_review" as const
+
+// ─── ONE PENDING SPELLING PER PIECE (wave 159 round QZ pass 11, lane YM — §6) ─────────────────────────────────────────────────
+// The writer census of 2026-12-27 (code, .rpc(), triggers and migration backfills; the live database has no trigger and no
+// public function that writes any of these columns). Each value below is what a writer writes BEFORE a person decides, and every
+// approval desk reads it from here: the Command Center (approval-sources.ts), the Approvals page (approval-queue-aggregator.ts),
+// the SLA mirror (lib/managers/cross-referral.ts), the admin console (app/actions/marketing-ai-approvals.ts) and the Campaign
+// Center (lib/kernel/campaign-center.ts). Before this the Campaign Center read a blog post at 'pending_review' only and the console
+// read blog posts and mailers at approval_status 'pending_review', a value no writer of either writes — so the console listed none.
+
+/**
+ * blog_posts.publish_status values that mean "not decided yet" — EVERY spelling a writer writes before a person decides:
+ *   'draft'          — the stagers (app/actions/campaign-presets.ts, lib/kernel/content-creators.ts createBlogPostDraft's
+ *                      default and the AI post) and the editor's new post (saveBlogPost → createBlogPostDraft);
+ *   'pending_review' — the marketing bench's post when no grant auto-approves it (lib/kernel/marketing-bench.ts) and the
+ *                      editor's "submit for review" (app/actions/blog.ts updateBlogPost).
+ * The two are ONE idea at an approval desk and TWO in the editor (still being written / submitted for review), so merging the
+ * writers onto one is a product decision that is not made here (report 159YM, owner item). Until it is, every reader admits
+ * both, and the canonical transition (applyMarketingAssetApproval) advances either one to 'approved'. Live rows need no move:
+ * both values are admitted.
+ */
+export const BLOG_PENDING_PUBLISH_STATUSES = [BLOG_PENDING_PUBLISH_STATUS, "pending_review"] as const
+
+/** direct_mail_campaigns.approval_status value that means "awaiting a person" — the one value every staging writer writes
+ *  (farm play, the marketing bench, manager signals, lead nurture, and a reopened piece). The column has no CHECK; the
+ *  automatic arms write 'auto_approved' / 'fell_back', which are decided. */
+export const DIRECT_MAIL_PENDING_APPROVAL_STATUS = "pending" as const
+
+/** social_posts.approval_status value that means "awaiting a person" (CHECK: pending | approved | rejected; column default). */
+export const SOCIAL_POST_PENDING_APPROVAL_STATUS = "pending" as const
+
+/** email_campaigns.approval_status value that means "awaiting a person" (CHECK: pending | approved | rejected; column default). */
+export const EMAIL_CAMPAIGN_PENDING_APPROVAL_STATUS = "pending" as const
+
+/** A piece an approval desk lists, by the column (and values) that hold its "not decided yet" state. */
+export type PendingPieceKind = "newsletter" | "blog" | "podcast" | "direct_mail" | "social" | "email"
+
+interface PiecePending {
+  table: string
+  /** The column that holds the piece's decision state. */
+  column: string
+  /** Every value of `column` that means "not decided yet" — derived from the constants above, never restated. */
+  values: readonly string[]
+  /** A second gate the piece must also be at before it is decidable (a podcast's generation must be complete). */
+  ready?: { column: string; value: string }
+}
+
+/** THE ONE PLACE that names each piece's pending spelling. Every value is one of the constants above. */
+export const PIECE_PENDING: Readonly<Record<PendingPieceKind, PiecePending>> = {
+  newsletter:  { table: "newsletter_campaigns",  column: "approval_status", values: NEWSLETTER_PENDING_APPROVAL_STATUSES },
+  blog:        { table: "blog_posts",            column: "publish_status",  values: BLOG_PENDING_PUBLISH_STATUSES },
+  podcast:     { table: "podcast_episodes",      column: "approval_status", values: [PODCAST_PENDING_APPROVAL_STATUS], ready: { column: "status", value: PODCAST_PENDING_STATUS } },
+  direct_mail: { table: "direct_mail_campaigns", column: "approval_status", values: [DIRECT_MAIL_PENDING_APPROVAL_STATUS] },
+  social:      { table: "social_posts",          column: "approval_status", values: [SOCIAL_POST_PENDING_APPROVAL_STATUS] },
+  email:       { table: "email_campaigns",       column: "approval_status", values: [EMAIL_CAMPAIGN_PENDING_APPROVAL_STATUS] },
+}
+
+/** Narrow a query on a piece's table to the rows still awaiting a person — the one predicate, applied the same way everywhere. */
+export function admitPending<Q>(q: Q, kind: PendingPieceKind): Q {
+  type Narrowable = { in(column: string, values: string[]): Narrowable; eq(column: string, value: string): Narrowable }
+  const p = PIECE_PENDING[kind]
+  const narrowed = (q as unknown as Narrowable).in(p.column, [...p.values])
+  return (p.ready ? narrowed.eq(p.ready.column, p.ready.value) : narrowed) as unknown as Q
+}
+
+/** True when a row's decision state (as read) is one the piece's writers write before a person decides. */
+export function isPendingState(kind: PendingPieceKind, row: Record<string, unknown> | null | undefined): boolean {
+  if (!row) return false
+  const p = PIECE_PENDING[kind]
+  if (!p.values.includes(String(row[p.column] ?? ""))) return false
+  return p.ready ? String(row[p.ready.column] ?? "") === p.ready.value : true
+}

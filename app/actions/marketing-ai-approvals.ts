@@ -20,7 +20,8 @@ import {
   MARKETING_TABLE_BY_KIND,
 } from "@/lib/kernel/approval-queue-aggregator"
 import { requireTenantAdminOrSoloOwner as requireAdmin, requireCaller } from "@/lib/auth/require-caller"
-import type { ContentPieceKind } from "@/lib/kernel/approval-authority"
+import { isContentPieceKind, type ContentPieceKind } from "@/lib/kernel/approval-authority"
+import { admitPending } from "@/lib/kernel/approval-pending"
 
 // TOMBSTONE: local requireAdmin merged onto lib/auth/require-caller.ts
 // requireTenantAdminOrSoloOwner (imported above as `requireAdmin`) — §1/§6
@@ -81,19 +82,23 @@ export async function listPendingMarketingAssetsAction(): Promise<
   if (!auth.ok) return auth
   const svc = createServiceClient()
 
+  // Lane YM (wave 159 round QZ pass 11, §6): the four pieces are read at the pending spelling their writers write, from THE ONE
+  // place (lib/kernel/approval-pending.ts PIECE_PENDING). Before this every one read approval_status 'pending_review' — right for a
+  // newsletter, but no writer of a blog post or a mailer writes it there (a post waits on publish_status, a mailer at 'pending'),
+  // so the console listed none of either; and a podcast still generating was listed although it cannot be distributed.
   const [nl, bl, pc, dm, vp, vs] = await Promise.all([
-    svc.from("newsletter_campaigns")
+    admitPending(svc.from("newsletter_campaigns")
       .select("id, campaign_name, subject_line, content, created_at, is_ai_generated")
-      .eq("brokerage_id", auth.brokerageId).eq("approval_status", "pending_review").limit(50),
-    svc.from("blog_posts")
+      .eq("brokerage_id", auth.brokerageId), "newsletter").limit(50),
+    admitPending(svc.from("blog_posts")
       .select("id, title, excerpt, content, created_at, is_ai_generated")
-      .eq("brokerage_id", auth.brokerageId).eq("approval_status", "pending_review").limit(50),
-    svc.from("podcast_episodes")
+      .eq("brokerage_id", auth.brokerageId), "blog").limit(50),
+    admitPending(svc.from("podcast_episodes")
       .select("id, title, description, script, created_at, is_ai_generated")
-      .eq("brokerage_id", auth.brokerageId).eq("approval_status", "pending_review").limit(50),
-    svc.from("direct_mail_campaigns")
+      .eq("brokerage_id", auth.brokerageId), "podcast").limit(50),
+    admitPending(svc.from("direct_mail_campaigns")
       .select("id, campaign_name, copy_text, created_at, is_ai_generated")
-      .eq("brokerage_id", auth.brokerageId).eq("approval_status", "pending_review").limit(50),
+      .eq("brokerage_id", auth.brokerageId), "direct_mail").limit(50),
     // Sprint 9 cont. v2: full-length AI videos
     // ai_video_projects: no `description` column → read video_metadata
     // jsonb. Also surface audience_type ('in_house'|'customer_facing')
@@ -220,7 +225,9 @@ export async function listPendingMarketingAssetsAction(): Promise<
 // policy's `publication` check. A compliance officer's decision is the recorded, version-checked compliance write this console does
 // not run, so the officer is told where it is (complianceDecisionPointer). TOMBSTONE: these four kinds left requireAdmin
 // (requireTenantAdminOrSoloOwner — the tenant roster or a solo plan, tenant-wide, no office reach); the video kinds keep it.
-const CONSOLE_PIECE_KIND: Readonly<Partial<Record<AssetKind, ContentPieceKind>>> = { newsletter: "newsletter", blog: "blog", podcast: "podcast", direct_mail: "direct_mail" }
+// TOMBSTONE (lane YM, item 4): CONSOLE_PIECE_KIND — this console's own copy of the piece list (newsletter, blog, podcast,
+// direct_mail) — merged onto the kernel's ONE list: lib/kernel/approval-authority.ts CONTENT_PIECE_KINDS, asked through
+// isContentPieceKind (the end of that file).
 
 /** The one decision for a content piece at this console. Fail closed: no seat, an unreadable seat or a refusal decides nothing. */
 async function decidePieceAtConsole(kind: ContentPieceKind, id: string, decision: "approve" | "reject"): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
@@ -265,8 +272,7 @@ async function rejectPieceAtConsole(kind: AssetKind, piece: ContentPieceKind, id
 export async function approveMarketingAssetAction(
   kind: AssetKind, id: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const piece = CONSOLE_PIECE_KIND[kind] // lane YL: a piece takes THE ONE decision
-  if (piece) return approvePieceAtConsole(kind, piece, id)
+  if (isContentPieceKind(kind)) return approvePieceAtConsole(kind, kind, id) // lane YL: a piece takes THE ONE decision
   const auth = await requireAdmin()
   if (!auth.ok) return auth
   { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
@@ -325,8 +331,7 @@ export async function approveMarketingAssetAction(
 export async function rejectMarketingAssetAction(
   kind: AssetKind, id: string, reason: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const piece = CONSOLE_PIECE_KIND[kind] // lane YL: a piece takes THE ONE decision
-  if (piece) return rejectPieceAtConsole(kind, piece, id, reason)
+  if (isContentPieceKind(kind)) return rejectPieceAtConsole(kind, kind, id, reason) // lane YL: a piece takes THE ONE decision
   const auth = await requireAdmin()
   if (!auth.ok) return auth
   if (!reason || reason.trim().length < 5) {

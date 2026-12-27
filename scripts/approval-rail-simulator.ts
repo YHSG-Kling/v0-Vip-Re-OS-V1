@@ -167,10 +167,13 @@ console.log("\n── the SLA mirror imports the queue's values instead of retyp
   const x = src("lib/managers/cross-referral.ts")
   check("it imports from the shared pending module",
     /from "@\/lib\/kernel\/approval-pending"/.test(x))
+  // PIN MOVED (wave 159 round QZ pass 11, lane YM): the blog probe reads BLOG_PENDING_PUBLISH_STATUSES — both pre-decision spellings
+  // the column's writers write ('draft' and 'pending_review'), derived from BLOG_PENDING_PUBLISH_STATUS in the same module. Same rule:
+  // the probe imports the queue's value instead of retyping it.
   for (const c of [
     "NEWSLETTER_PENDING_APPROVAL_STATUSES",
     "AD_CREATIVE_PENDING_APPROVAL_STATUSES",
-    "BLOG_PENDING_PUBLISH_STATUS",
+    "BLOG_PENDING_PUBLISH_STATUSES",
     "PODCAST_PENDING_APPROVAL_STATUS",
     "VIDEO_SNIPPET_PENDING_APPROVAL_STATUS",
   ]) {
