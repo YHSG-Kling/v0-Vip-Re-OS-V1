@@ -54,18 +54,19 @@ export function VendorW9Card({ vendorId, w9: initialW9 }: { vendorId: string; w9
 
   function handleSubmit() {
     setError(null)
-    if (!file) { setError("Attach your signed W-9 (PDF or scan)"); return }
+    if (!file) { setError("Attach your signed W-9 file (PDF or scan)"); return }
     startTransition(async () => {
       const reader = new FileReader()
-      const base64 = await new Promise<string>((resolve, reject) => {
+      // The file's content, base64-encoded; empty or unreadable is "could not read the file" (the message names what was tested).
+      const fileContent = await new Promise<string>((resolve, reject) => {
         reader.onload = () => resolve((reader.result as string).split(",")[1] ?? "")
         reader.onerror = () => reject(new Error("Could not read the file"))
         reader.readAsDataURL(file)
       }).catch(() => null)
-      if (!base64) { setError("Could not read the file"); return }
+      if (!fileContent) { setError("Could not read the file"); return }
       const r = await uploadVendorW9Action({
         vendorId,
-        file: { name: file.name, type: file.type, base64 },
+        file: { name: file.name, type: file.type, base64: fileContent },
         legalName,
         businessType,
         tinType,
@@ -195,16 +196,16 @@ export function VendorCoiCard({ vendorId, coi }: { vendorId: string; coi: MyVend
 
   function handleSubmit() {
     setError(null)
-    if (!file) { setError("Attach the certificate (PDF or scan)"); return }
+    if (!file) { setError("Attach the certificate file (PDF or scan)"); return }
     startTransition(async () => {
       const reader = new FileReader()
-      const base64 = await new Promise<string>((resolve, reject) => {
+      const fileContent = await new Promise<string>((resolve, reject) => {
         reader.onload = () => resolve((reader.result as string).split(",")[1] ?? "")
         reader.onerror = () => reject(new Error("Could not read the file"))
         reader.readAsDataURL(file)
       }).catch(() => null)
-      if (!base64) { setError("Could not read the file"); return }
-      const r = await uploadMyVendorCoiAction({ vendorId, file: { name: file.name, type: file.type, base64 }, expiry })
+      if (!fileContent) { setError("Could not read the file"); return }
+      const r = await uploadMyVendorCoiAction({ vendorId, file: { name: file.name, type: file.type, base64: fileContent }, expiry })
       if (!r.success) { setError(r.error); return }
       setFile(null)
       setExpiry("")

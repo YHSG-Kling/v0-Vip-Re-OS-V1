@@ -55,13 +55,17 @@ import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
-  BLOG_PENDING_PUBLISH_STATUS,
+  BLOG_PENDING_PUBLISH_STATUSES,
   BLOG_REJECTED_PUBLISH_STATUS,
   NEWSLETTER_PENDING_APPROVAL_STATUSES,
   AD_CREATIVE_PENDING_APPROVAL_STATUSES,
+  EMAIL_CAMPAIGN_PENDING_APPROVAL_STATUS,
   PODCAST_PENDING_STATUS,
   PODCAST_PENDING_APPROVAL_STATUS,
   VIDEO_SNIPPET_PENDING_APPROVAL_STATUS,
+  PIECE_PENDING,
+  admitPending,
+  type PendingPieceKind,
 } from "./approval-pending"
 import { newsletterReadableBody, newsletterReadingText, newsletterUnreadHold } from "./newsletter/section-types"
 
@@ -108,9 +112,19 @@ export async function applyMarketingAssetApproval(
    * publish. The approveStagedVideo cascade passes none (it already wrote its own approver).
    */
   actor?: { userId: string } | null,
+  /**
+   * ONLY A PIECE STILL AWAITING A PERSON (wave 159 round QZ pass 11, lane YM — the Campaign Center, whose old write read nothing
+   * back): the release is held to the row in `brokerageId` whose decision state is still one its writers write before a person
+   * decides (lib/kernel/approval-pending.ts PIECE_PENDING), and the rows it changed are COUNTED — none means it was already
+   * decided or is not there, and that is said, never reported as an approval. Omitted, the write is the one every other door
+   * has always made (a video re-approval stays idempotent).
+   */
+  onlyPending?: { brokerageId: string } | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const svc = createServiceClient()
   const table = MARKETING_TABLE_BY_KIND[kind]
+  const pendingKind: PendingPieceKind | null = onlyPending && kind in PIECE_PENDING ? kind as PendingPieceKind : null
+  if (onlyPending && !pendingKind) return { ok: false, error: `A ${kind} is not released through the pending-only path — nothing was approved.` }
 
   // OI-P7-9 (wave 159 round QZ pass 11, lane YF): NOTHING IS APPROVED UNREAD — the transition itself refuses a newsletter whose
   // readable body is empty or past the reading cap, by the card's own rule (lib/kernel/newsletter/section-types.ts
@@ -129,10 +143,16 @@ export async function applyMarketingAssetApproval(
   // keep the update minimal to the column we know exists everywhere.
   const patch: Record<string, unknown> = { approval_status: "approved" }
   if (kind === "video" && actor?.userId) { patch.approved_by = actor.userId; patch.approved_at = new Date().toISOString() }
-  const { error } = await svc.from(table)
-    .update(patch)
-    .eq("id", id)
-  if (error) return { ok: false, error: error.message }
+  if (onlyPending && pendingKind) {
+    const { data: released, error: releaseErr } = await admitPending(svc.from(table).update(patch).eq("id", id).eq("brokerage_id", onlyPending.brokerageId), pendingKind).select("id")
+    if (releaseErr) return { ok: false, error: `The approval was not saved: ${releaseErr.message}` }
+    if (!Array.isArray(released) || released.length === 0) return { ok: false, error: "Already decided, or not found — nothing was approved." }
+  } else {
+    const { error } = await svc.from(table)
+      .update(patch)
+      .eq("id", id)
+    if (error) return { ok: false, error: error.message }
+  }
 
   if (kind === "newsletter") {
     const { data: nl } = await svc.from("newsletter_campaigns")
@@ -148,7 +168,10 @@ export async function applyMarketingAssetApproval(
   if (kind === "blog") {
     const { data: bp } = await svc.from("blog_posts")
       .select("publish_status").eq("id", id).maybeSingle()
-    if (bp && bp.publish_status === "draft") {
+    // Lane YM: EITHER pre-decision spelling advances (approval-pending.ts BLOG_PENDING_PUBLISH_STATUSES). Only 'draft' did, so a
+    // post at 'pending_review' (the bench's, the editor's "submit for review") was approved and stranded: the cadence cron ships
+    // publish_status 'approved' only.
+    if (bp && (BLOG_PENDING_PUBLISH_STATUSES as readonly string[]).includes(String(bp.publish_status ?? ""))) {
       await sentinelWrite(svc, svc.from("blog_posts").update({ publish_status: "approved" }).eq("id", id), { table: "blog_posts", flow: "blog_posts_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
     }
   }
@@ -434,7 +457,7 @@ export async function aggregatePendingApprovals(
         .from("email_campaigns")
         .select("id, agent_id, campaign_name, subject_line, status, approval_status, created_at, updated_at")
         .eq("brokerage_id", brokerageId)
-        .eq("approval_status", "pending")
+        .eq("approval_status", EMAIL_CAMPAIGN_PENDING_APPROVAL_STATUS)
         .order("created_at", { ascending: false })
         .limit(PER_TABLE_LIMIT),
       svc
@@ -456,8 +479,9 @@ export async function aggregatePendingApprovals(
         .from("blog_posts")
         .select("id, agent_user_id, title, excerpt, publish_status, approval_status, created_at, updated_at")
         .eq("brokerage_id", brokerageId)
-        // Shared with the Command Center via approval-pending (no drift).
-        .eq("publish_status", BLOG_PENDING_PUBLISH_STATUS)
+        // Shared with the Command Center via approval-pending (no drift). Lane YM: BOTH pre-decision spellings its writers write
+        // ('draft' and 'pending_review') — the bench's post and the editor's "submit for review" were invisible here.
+        .in("publish_status", [...BLOG_PENDING_PUBLISH_STATUSES])
         // A dedicated-surface reject only flips approval_status — keep those
         // out so a rejected draft can't linger in this queue. (NULL-safe: a
         // plain NOT IN would also drop manual drafts with no approval_status.)

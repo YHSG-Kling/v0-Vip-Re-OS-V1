@@ -20,14 +20,16 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { applyTenantScope, type TenantScope } from "@/lib/kernel/tenant-scope"
 import { evaluateApprovalSla, type ApprovalSlaLevel } from "./approval-sla"
 import {
-  BLOG_PENDING_PUBLISH_STATUS,
+  BLOG_PENDING_PUBLISH_STATUSES,
   NEWSLETTER_PENDING_APPROVAL_STATUSES,
   AD_CREATIVE_PENDING_APPROVAL_STATUSES,
+  DIRECT_MAIL_PENDING_APPROVAL_STATUS,
+  SOCIAL_POST_PENDING_APPROVAL_STATUS,
   PODCAST_PENDING_STATUS,
   PODCAST_PENDING_APPROVAL_STATUS,
 } from "./approval-pending"
 import { newsletterReadableBody, newsletterReadingText } from "./newsletter/section-types"
-import type { ContentPieceKind } from "@/lib/kernel/approval-authority"
+import { CONTENT_PIECE_KINDS, type ContentPieceKind } from "@/lib/kernel/approval-authority"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -75,7 +77,7 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
     queue: "social",
     table: "social_posts",
     select: "id, brokerage_id, content, media_urls, hashtags, platform, post_type, scheduled_for, listing_id, ai_generated, created_at",
-    pending: (q) => q.eq("approval_status", "pending").not("status", "in", "(published,cancelled,failed)"),
+    pending: (q) => q.eq("approval_status", SOCIAL_POST_PENDING_APPROVAL_STATUS).not("status", "in", "(published,cancelled,failed)"),
     toAction: (s, now) => {
       const sla = evaluateApprovalSla(s.created_at ?? null, now, { deadlineIso: (s.scheduled_for as string | null) ?? null })
       const platform = String(s.platform ?? "social")
@@ -91,7 +93,7 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       }
     },
     approve: (userId) => ({ approval_status: "approved", approved_by: userId, approved_at: nowIso(), updated_at: nowIso() }),
-    approveGuard: (q) => q.eq("approval_status", "pending"),
+    approveGuard: (q) => q.eq("approval_status", SOCIAL_POST_PENDING_APPROVAL_STATUS),
     reject: () => ({ approval_status: "rejected", status: "cancelled", error_message: "Rejected in Command Center", updated_at: nowIso() }),
   },
 
@@ -133,7 +135,7 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
     queue: "direct_mail",
     table: "direct_mail_campaigns",
     select: "id, brokerage_id, campaign_name, copy_text, design_url, piece_type, quantity, target_audience, mailing_date, is_ai_generated, status, created_at",
-    pending: (q) => q.eq("status", "planning").eq("approval_status", "pending"),
+    pending: (q) => q.eq("status", "planning").eq("approval_status", DIRECT_MAIL_PENDING_APPROVAL_STATUS),
     toAction: (d, now) => {
       const sla = evaluateApprovalSla(d.created_at ?? null, now, { deadlineIso: (d.mailing_date as string | null) ?? null })
       return {
@@ -298,11 +300,11 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
   blog: {
     queue: "blog",
     table: "blog_posts",
-    // Canonical: the stager writes publish_status='draft' (marketing.ts) — the
-    // prior 'pending_review' filter matched nothing, so B's blog source was dark
-    // AND its approve-guard could never fire. Both now use the shared constant.
+    // Canonical: the stagers write publish_status='draft' — the prior 'pending_review'-only filter matched none of them, so B's
+    // blog source was dark AND its approve-guard could never fire. Lane YM (wave 159 round QZ pass 11): the bench and the
+    // editor's "submit for review" write 'pending_review', so both filters admit BOTH spellings (BLOG_PENDING_PUBLISH_STATUSES).
     select: "id, brokerage_id, title, slug, excerpt, content, featured_image_url, publish_status, created_at",
-    pending: (q) => q.eq("publish_status", BLOG_PENDING_PUBLISH_STATUS),
+    pending: (q) => q.in("publish_status", [...BLOG_PENDING_PUBLISH_STATUSES]),
     toAction: (b, now) => {
       const sla = evaluateApprovalSla(b.created_at ?? null, now)
       const body = String(b.content ?? b.excerpt ?? "")
@@ -314,7 +316,7 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       }
     },
     approve: () => ({ publish_status: "approved" }),
-    approveGuard: (q) => q.eq("publish_status", BLOG_PENDING_PUBLISH_STATUS),
+    approveGuard: (q) => q.in("publish_status", [...BLOG_PENDING_PUBLISH_STATUSES]),
     reject: () => ({ publish_status: "archived" }),
   },
 
@@ -474,7 +476,8 @@ async function gateContentRow(
  * A compliance officer's decision of a piece is the recorded, version-checked compliance write, which carries the version the
  * officer saw — the Approvals page runs it; this card has no version to hand in, so it sends the officer there, in words.
  */
-export const CONTENT_PIECE_QUEUES: ReadonlySet<ContentQueue> = new Set<ContentQueue>(["newsletter", "blog", "podcast", "direct_mail", "ad_creative"])
+// Lane YM (item 4): derived from the kernel's ONE list (lib/kernel/approval-authority.ts CONTENT_PIECE_KINDS) — no copy of it here.
+export const CONTENT_PIECE_QUEUES: ReadonlySet<ContentQueue> = new Set<ContentQueue>(CONTENT_PIECE_KINDS)
 
 // TOMBSTONE (lane YL): the card's own copy of the compliance officer's pointer (COMPLIANCE_WRITE_ELSEWHERE — "…on the Approvals
 // page…", said for a mailer too, which that page does not list) merged onto the one sentence, lib/kernel/approval-authority.ts
