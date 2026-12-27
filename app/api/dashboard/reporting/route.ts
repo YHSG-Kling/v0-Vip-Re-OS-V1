@@ -1,3 +1,4 @@
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -202,6 +203,7 @@ export async function GET(req: Request) {
           .eq("lead_stage", "qualified")
           .is("agent_id", null)
           .lte("updated_at", new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString())
+          .or(LEAD_NOT_REJECTED_FILTER)
           .limit(5)
       : Promise.resolve({ data: [] }),
 

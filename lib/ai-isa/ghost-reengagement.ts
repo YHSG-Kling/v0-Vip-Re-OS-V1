@@ -1,3 +1,4 @@
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from '@/lib/supabase/service'
 import { KernelEvent } from '@/lib/kernel/events'
@@ -37,6 +38,7 @@ export async function detectGhostLeads(
       .eq('brokerage_id', brokerageId)
       .eq('lifecycle_state', 'isa_qualifying')
       .eq('is_active', true)
+      .or(LEAD_NOT_REJECTED_FILTER)
       .not('reengagement_status', 'in', '("completed","opted_out","handed_to_sphere")')
       .or(`last_activity_at.lt.${cutoff},and(last_activity_at.is.null,created_at.lt.${cutoff})`),
   )

@@ -73,6 +73,47 @@ export function leadNotesAfterRejection(
   return typeof existing === "string" && existing.trim() ? `${existing}\n\n${line}` : line
 }
 
+// ── A REJECTED LEAD IS CLOSED: THE ONE PREDICATE ────────────────────────────────────────────────────────────────────
+// INTEGRATOR RULING under the owner's 2026-12-26 delegation (wave 159 round QZ pass 11, lane YK): a rejection is the desk
+// saying "not ours to work" (a duplicate, spam, someone another agent already represents, outside the area, not moving). So a
+// rejected lead leaves every active count, queue, readiness label and assignment door until a desk seat REOPENS it. A
+// rejection is NOT an opt-out: no consent record is changed by rejecting or reopening. Every reader decides "closed by
+// rejection" here — never a second spelling of the status.
+export const LEAD_REJECTED_STATUS = "rejected" satisfies LeadStatus
+
+/** PURE — was this lead rejected (leads.status)? */
+export function isLeadRejected(status: string | null | undefined): boolean {
+  return status === LEAD_REJECTED_STATUS
+}
+
+/** PostgREST `.or()` argument for "not rejected", NULL statuses included (`NULL <> 'x'` is not true in SQL). */
+export const LEAD_NOT_REJECTED_FILTER = `status.is.null,status.neq.${LEAD_REJECTED_STATUS}`
+
+/** The plain words every door refuses a rejected lead with. */
+export const LEAD_REJECTED_REFUSAL = "This lead was rejected, so it is closed. Reopen it on the Lead Desk first."
+
+/** PURE — the newest "Rejected <date>: <reason>" line in a lead's notes (leadNotesAfterRejection writes it), or null. */
+export function leadRejectionLine(notes: string | null | undefined): string | null {
+  const lines = typeof notes === "string" ? notes.split("\n").filter((l) => /^Rejected \d{4}-\d{2}-\d{2}: /.test(l)) : []
+  return lines.length ? lines[lines.length - 1] : null
+}
+
+/** PURE — reopening a rejected lead needs a reason in words; an empty or over-long one is refused and nothing is written. */
+export function decideLeadReopenReason(input: unknown): { ok: true; reason: string } | { ok: false; error: string } {
+  const reason = typeof input === "string" ? input.trim() : ""
+  if (!reason) return { ok: false, error: "Say why you are reopening this lead. Nothing was changed." }
+  if (reason.length > LEAD_REJECTION_NOTE_MAX) {
+    return { ok: false, error: `Keep the reason to ${LEAD_REJECTION_NOTE_MAX} characters or fewer. Nothing was changed.` }
+  }
+  return { ok: true, reason }
+}
+
+/** PURE — the notes after a reopen: everything already there (the rejection line included), then one dated line. */
+export function leadNotesAfterReopen(existing: string | null | undefined, reason: string, now: Date): string {
+  const line = `Reopened ${now.toISOString().slice(0, 10)}: ${reason}`
+  return typeof existing === "string" && existing.trim() ? `${existing}\n\n${line}` : line
+}
+
 export interface Lead {
   id: string
   source: LeadSource

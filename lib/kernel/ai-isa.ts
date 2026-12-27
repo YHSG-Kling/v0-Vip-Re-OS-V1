@@ -44,6 +44,7 @@
 // lifecycle_events       — all major state transitions (insert)
 // contact_suppression_list — opt-out / stop handling (insert)
 
+import { isLeadRejected, LEAD_REJECTED_REFUSAL, LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import type { ActorRole, LeadLifecycleStage } from "@/lib/kernel/types"
@@ -368,6 +369,7 @@ export async function loadAiIsaWorkspace(
         .eq("brokerage_id", ctx.brokerageId)
         .eq("ai_isa_owner", true)
         .eq("is_active", true)
+        .or(LEAD_NOT_REJECTED_FILTER)
         .order("last_activity_at", { ascending: false })
         .limit(limit),
 
@@ -496,7 +498,7 @@ export async function evaluateAiIsaEligibility(
       .from("leads")
       .select(`
         id, lifecycle_state, tcpa_consent, tcpa_consent_source, call_stop_flag,
-        ai_outreach_paused, opted_out_at, minimum_viable_for_isa,
+        ai_outreach_paused, opted_out_at, minimum_viable_for_isa, status,
         first_name, last_name, email, phone, brokerage_id
       `)
       .eq("id", leadId)
@@ -514,6 +516,9 @@ export async function evaluateAiIsaEligibility(
     if (lead.lifecycle_state === "representation") {
       blockers.push("Lead is under representation — AI ISA cannot act on represented leads")
     }
+
+    // A rejected lead is closed (wave 159 QZ pass 11, lane YK): the ISA does not pick it up.
+    if (isLeadRejected((lead as { status?: string | null }).status)) blockers.push(LEAD_REJECTED_REFUSAL)
 
     // BLOCKER 2: DNC / hard stop
     if (lead.call_stop_flag) {
@@ -619,7 +624,7 @@ export async function assignAiIsaToLeadAfterGate(
     // its source.
     const { data: lead, error: fetchErr } = await supabase
       .from("leads")
-      .select("id, contact_id, is_active, call_stop_flag, opted_out_at, lifecycle_state")
+      .select("id, contact_id, status, is_active, call_stop_flag, opted_out_at, lifecycle_state")
       .eq("id", leadId)
       .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()

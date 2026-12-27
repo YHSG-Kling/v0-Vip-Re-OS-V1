@@ -33,6 +33,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { autoAssignLead } from "@/lib/lead-assignment/tier-routing"
 import { evaluateAssignmentEligibility } from "@/lib/lead-assignment/rule-matcher"
+import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-management"
 import { handleLeadAssigned } from "@/lib/kernel/lead-acquisition-handlers"
 // TOMBSTONE (lead-visibility consolidation): `resolveTenantAdmin` no longer
 // gates this file. The survivor is
@@ -190,13 +191,16 @@ export async function manualAssignLead(
   const { data: lead, error: leadError } = await applyLeadRowScope(
     supabase
       .from("leads")
-      .select("id, brokerage_id, lead_stage, lifecycle_state, lead_score, agent_id, is_active")
+      .select("id, brokerage_id, status, lead_stage, lifecycle_state, lead_score, agent_id, is_active")
       .eq("id", leadId),
     gate.scope,
   ).maybeSingle()
 
   if (leadError) throw new Error("Could not read that lead")
   if (!lead) throw new Error("Lead not found in your brokerage")
+  // A REJECTED lead is closed (wave 159 QZ pass 11, lane YK) — said first, in its own words: rejecting also retires the
+  // lead, and "inactive" would not tell the desk that Reopen is the way back.
+  if (isLeadRejected(lead.status)) throw new Error(LEAD_REJECTED_REFUSAL)
   if (lead.agent_id) throw new Error("Lead already has an assigned agent")
   // MERGED FROM the deleted app/actions/lead-lifecycle.ts claimLead, which was the only
   // assignment path that refused a deactivated lead. Handing an agent a row that has been
@@ -226,7 +230,7 @@ export async function manualAssignLead(
   // by hand can never admit (or refuse) a lead the automatic path would decide
   // differently about. Two copies of this expression is exactly how the manual
   // door became a side entrance the last time.
-  const eligibility = evaluateAssignmentEligibility(lead.lead_stage, lead.lifecycle_state)
+  const eligibility = evaluateAssignmentEligibility(lead.lead_stage, lead.lifecycle_state, lead.status)
   if (!eligibility.ok) {
     throw new Error(eligibility.reason)
   }

@@ -8,6 +8,7 @@ export type ReadinessState =
   | "stalled_no_response"     // Has agent but stale (7+ days)
   | "broker_review_required"  // Inconsistent state or flagged
   | "not_yet_qualified"       // No agent, and the assignment gate would refuse it
+  | "rejected"                // Closed: the desk rejected it (isLeadRejected) until a reopen
 
 export type ReadinessEvaluation = {
   state: ReadinessState
@@ -22,6 +23,7 @@ export type ReadinessEvaluation = {
 // alone read "Ready to assign" on leads the AI ISA was still qualifying, which the gate refuses. It is asked through
 // unassignedReadinessState (./readiness-labels.ts, wave 159 round QZ pass 11, lane YC), the ONE rule for a lead with no agent.
 // MOVED to ./readiness-labels.ts (wave 159 round QZ, lane FR-C) so the Lead Desk's words and this rule read ONE number.
+import { isLeadRejected } from "@/app/types/lead-management"
 import { STALE_THRESHOLD_DAYS, unassignedReadinessState } from "./readiness-labels"
 
 /**
@@ -35,7 +37,7 @@ export async function evaluateLeadReadiness(leadId: string): Promise<ReadinessEv
   // Fetch lead with relevant fields
   const { data: lead, error } = await supabase
     .from("leads")
-    .select("id, agent_id, lead_score, lead_stage, lifecycle_state, enrichment_status, enrichment_confidence, motivation_confidence, last_contacted_at, created_at")
+    .select("id, agent_id, status, lead_score, lead_stage, lifecycle_state, enrichment_status, enrichment_confidence, motivation_confidence, last_contacted_at, created_at")
     .eq("id", leadId)
     .single()
 
@@ -70,6 +72,18 @@ export async function evaluateLeadReadiness(leadId: string): Promise<ReadinessEv
   const staleDays = Math.floor((now.getTime() - referenceDate.getTime()) / (1000 * 60 * 60 * 24))
 
   const warnings: string[] = []
+
+  // REJECTED (wave 159 QZ pass 11, lane YK): closed, whatever its stage or age says — never "ready", never "stalled".
+  if (isLeadRejected(lead.status)) {
+    return {
+      state: "rejected",
+      explanation: "This lead was rejected, so it is closed. Nothing is being sent to it and it cannot be assigned.",
+      recommendedAction: "Reopen it on the Lead Desk if it should be worked again.",
+      staleDays,
+      lastActivityDate,
+      warnings
+    }
+  }
 
   // NO AGENT YET (wave 159 round QZ pass 11, lane YC — OI-P10-3, "the Lead Desk counts what a desk seat can act on now"): the
   // readiness is what a desk seat can do with the lead NOW, and nothing else — unassignedReadinessState (./readiness-labels.ts),

@@ -1122,7 +1122,7 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     const leadId = signal.entityId
     if (!leadId) return null
     const { data: lead } = await ctx.supabase.from("leads")
-      .select("id, contact_id, first_name, property_interest, email, email_verified").eq("id", leadId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      .select("id, contact_id, status, first_name, property_interest, email, email_verified").eq("id", leadId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
     if (!lead) return null
     // CONVERSION FINALITY — refusal, and it is REPORTED on the bus rather than
     // dropped. A "long-horizon nurture" touch is by definition for someone who
@@ -1761,7 +1761,7 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     const videoUrl = (signal.payload?.video_url as string | undefined) ?? null
     if (!leadId || !videoUrl) return null
     const { data: lead } = await ctx.supabase.from("leads")
-      .select("id, contact_id, first_name, brokerage_id").eq("id", leadId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      .select("id, contact_id, status, first_name, brokerage_id").eq("id", leadId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
     if (!lead) return null
 
     // ── CONVERSION FINALITY — RE-ROUTE to the contact ─────────────────────────

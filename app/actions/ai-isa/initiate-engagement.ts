@@ -192,7 +192,7 @@ export async function initiateAIISAEngagement(
     {
       const { conversionVerdictForRow, describeConversionRefusal } =
         await import('@/lib/contact-promotion/conversion-finality')
-      const verdict = conversionVerdictForRow(lead as { id?: string; contact_id?: string | null }, leadId)
+      const verdict = conversionVerdictForRow(lead as { id?: string; contact_id?: string | null; status?: string | null }, leadId)
       if (!verdict.allowed) {
         if (verdict.contactId) {
           const { initiateAIISAContactEngagement } =

@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-27 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, on the owner's ruling of 2026-12-26 ("Listing status after a compliance-gate deal should go active-under contract."), after an independent review (APPLY WITH THESE CHANGES; all four taken in commit e37012fb5: the two-UPDATE rollback, the table lock, the header's scope, the proof note) and two rolled-back live proofs (Steps 1-3 with a staged cross-tenant deal: 1 moved, 1 event, the cross-tenant listing and every other listing unchanged; Steps 1-3 then the two-UPDATE ROLLBACK with a listing staged withdrawn at MLS_ACTIVE: it came back withdrawn with its updated_at, and a listing that moved on kept its event and evidence row) — BEFORE query 1 read 1, queries 2-4 read 0; ledger 20261227171523 m1600_a_listing_with_a_deal_under_contract_is_pending; AFTER readback: moved 1, pending_now 1, events 1; left behind 0; outside the rule 0; listings_moved_by_m1600 holds 1 row with row security on and no anon / authenticated SELECT. The proofs and the AFTER readback are kept outside git (round QZ evidence yi-logs/m1600-live-proof-2026-12-27.md). — Wave 159
 -- (round QZ, Dec 26, lane YI — owner, verbatim: "Listing status after a compliance-gate deal should go active-under contract.")
 -- The header above is the exact first line scripts/packet-register.ts HEADER admits; the round and lane ride here.
 --
@@ -15,7 +15,8 @@
 -- and logged — left its listing 'active' beside a deal in escrow: the public page still offered showings on a home under
 -- contract. The code now words a 'pending' listing by its deal's contingencies ("Active Under Contract" / "Pending" /
 -- "Under Contract" — lib/transactions/contingency-deadlines.ts underContractLabel), but it can only do that for a listing that
--- IS 'pending'. This packet moves the listings the mover would have moved, and nothing else.
+-- IS 'pending'. This packet applies the mover's skip rule to EVERY listing a live escrow deal names (transactions.listing_id),
+-- including a deal not made from an offer, for which the mover itself never runs (independent review, 2026-12-27).
 --
 -- WHAT MOVES — exactly the mover's rule, applied once:
 --   a listing (deleted_at IS NULL) that has a deal IN ESCROW (transactions.status IN ('under_contract','pending','clear_to_close')
@@ -50,7 +51,14 @@
 -- same-tenant deal in escrow and a coming-soon one with two (the newest named) moved, each with its one event; a cross-tenant
 -- deal, a lost deal, a deleted deal, an archived listing, a sold listing and a listing already at UNDER_CONTRACT did not; the
 -- -1 count, a wrong count and a second run were refused by Step 0; the AFTER readbacks read 2|2|2, 0 and 0; the evidence table
--- had row security on and no anon / authenticated privilege; ROLLBACK restored every row and its updated_at and left no event.
+-- had row security on and no anon / authenticated privilege; ROLLBACK restored every row and its updated_at and left no event
+-- (an earlier one-UPDATE ROLLBACK, on stand-ins without the status trigger).
+-- LIVE, ROLLED BACK (integrator, 2026-12-27, two DO blocks ending in RAISE, nothing kept): (1) Steps 1–3 with a staged
+-- cross-tenant deal: count 1, moved 1, event 1, the cross-tenant listing unchanged, every other listing unchanged, the evidence
+-- table with row security on and no anon / authenticated SELECT. (2) Steps 1–3 and then the two-UPDATE ROLLBACK below, with a
+-- listing staged WITHDRAWN at stage MLS_ACTIVE and another that moved on (CLOSED) after the backfill: moved 2, events 2; the
+-- rollback restored the withdrawn one to withdrawn / MLS_ACTIVE with its updated_at and left the closed one, its event and its
+-- evidence row alone.
 --
 -- BEFORE (the owner runs these, read only; STOP and send the output back if a count is not what you expect):
 --   1. What would move (type this COUNT into m1600_expected):
@@ -95,22 +103,31 @@
 --      SELECT count(*) FROM public.listings_moved_by_m1600 m JOIN public.transactions t ON t.id = m.transaction_id
 --       WHERE t.brokerage_id IS DISTINCT FROM m.brokerage_id OR t.status NOT IN ('under_contract','pending','clear_to_close');
 --
--- ROLLBACK (exact, one transaction; restores only a listing still holding what this packet wrote):
+-- ROLLBACK (exact, one transaction; restores only a listing still holding what this packet wrote). TWO UPDATES on purpose:
+-- trg_sync_listing_status_to_stage overwrites status whenever the stage changes, so the stage goes back first, then the status.
 --   BEGIN;
---   UPDATE public.listings l
---      SET status = m.old_status, lifecycle_stage = m.old_lifecycle_stage, updated_at = m.old_updated_at
---     FROM public.listings_moved_by_m1600 m
---    WHERE l.id = m.listing_id AND l.brokerage_id = m.brokerage_id
---      AND l.status = 'pending' AND l.lifecycle_stage = 'UNDER_CONTRACT';
---   DELETE FROM public.lifecycle_events e USING public.listings_moved_by_m1600 m WHERE e.id = m.lifecycle_event_id;
---   DROP TABLE public.listings_moved_by_m1600;
+--   CREATE TEMP TABLE m1600_restore ON COMMIT DROP AS
+--     SELECT m.listing_id, m.lifecycle_event_id
+--       FROM public.listings l JOIN public.listings_moved_by_m1600 m ON l.id = m.listing_id AND l.brokerage_id = m.brokerage_id
+--      WHERE l.status = 'pending' AND l.lifecycle_stage = 'UNDER_CONTRACT'
+--        FOR UPDATE OF l;
+--   UPDATE public.listings l SET lifecycle_stage = m.old_lifecycle_stage
+--     FROM public.listings_moved_by_m1600 m JOIN m1600_restore r ON r.listing_id = m.listing_id
+--    WHERE l.id = m.listing_id AND l.brokerage_id = m.brokerage_id;
+--   UPDATE public.listings l SET status = m.old_status, updated_at = m.old_updated_at
+--     FROM public.listings_moved_by_m1600 m JOIN m1600_restore r ON r.listing_id = m.listing_id
+--    WHERE l.id = m.listing_id AND l.brokerage_id = m.brokerage_id;
+--   DELETE FROM public.lifecycle_events e USING m1600_restore r WHERE e.id = r.lifecycle_event_id;
+--   DELETE FROM public.listings_moved_by_m1600 m USING m1600_restore r WHERE m.listing_id = r.listing_id;
 --   COMMIT;
+--   Rows left in listings_moved_by_m1600 moved on since and were NOT restored; drop the table only once they are dealt with.
 --
 -- BLIND SPOTS (published): a listing whose deal is in escrow but whose listing_id was never written (an outside deal, or one
 -- made before the bridge wrote listing_id) is not seen — there is no link to follow. A listing at a stage the agent set by hand
 -- after the deal (withdrawn with a live deal) is moved by the mover's own rule; BEFORE query 1 names each one first.
 
 BEGIN;
+LOCK TABLE public.listings IN SHARE ROW EXCLUSIVE MODE;  -- no live move between the evidence and the UPDATE
 
 -- Step 0 — refuse on drift, on an untyped count, or on a count that no longer matches.
 DO $$

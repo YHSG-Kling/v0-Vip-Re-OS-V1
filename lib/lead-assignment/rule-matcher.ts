@@ -12,6 +12,7 @@
 //   3. assignment_rules in priority order 4. load-balance fallback
 // This module owns step 3's matching + agent-pick semantics only.
 
+import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-management"
 import type { LeadLifecycleState } from "@/lib/lead-pipeline/lead-lifecycle"
 import { optOutListStops } from "@/lib/kernel/compliance/outbound-predicates"
 
@@ -146,7 +147,10 @@ export interface AssignmentEligibility {
 export function evaluateAssignmentEligibility(
   leadStage: string | null | undefined,
   lifecycleState: string | null | undefined,
+  /** leads.status — a REJECTED lead is closed and refused whatever its stage says (wave 159 QZ pass 11, lane YK). */
+  status?: string | null,
 ): AssignmentEligibility {
+  if (isLeadRejected(status)) return { ok: false, via: null, positiveState: null, reason: LEAD_REJECTED_REFUSAL }
   const qualified = leadStage === 'qualified'
   const positive = leadHasPositiveIntent(lifecycleState)
 

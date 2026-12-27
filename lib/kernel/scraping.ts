@@ -21,6 +21,7 @@
 // 7. createServiceClient() is SYNC — never await it.
 // 8. Always use maybeSingle(), never single().
 
+import { LEAD_REJECTED_STATUS } from "@/app/types/lead-management"
 import { createServiceClient } from '@/lib/supabase/service'
 import { applyTenantScope, scopeBrokerageId, type TenantScope } from '@/lib/kernel/tenant-scope'
 import { KernelEvent } from '@/lib/kernel/events'
@@ -1133,7 +1134,9 @@ export async function dedupRawAgainstLeadAndContact(
         .select('id, enrichment_confidence, email, phone')
         .eq('brokerage_id', params.brokerageId)
         .eq('email', params.email)
-        .eq('is_active', true)
+        // A REJECTED lead is retired but still KNOWN: it must match, or the next scrape would mint the same person again.
+        .or(`is_active.eq.true,status.eq.${LEAD_REJECTED_STATUS}`)
+        .limit(1)
         .maybeSingle()
 
       if (lead) {
@@ -1157,7 +1160,9 @@ export async function dedupRawAgainstLeadAndContact(
           .select('id, enrichment_confidence, email, phone')
           .eq('brokerage_id', params.brokerageId)
           .eq('phone_digits', digits)
-          .eq('is_active', true)
+          // A REJECTED lead is retired but still KNOWN: it must match, or the next scrape would mint the same person again.
+          .or(`is_active.eq.true,status.eq.${LEAD_REJECTED_STATUS}`)
+          .limit(1)
           .maybeSingle()
 
         if (lead) {
@@ -1258,7 +1263,8 @@ export async function dedupRawAgainstLeadAndContact(
         .eq('brokerage_id', params.brokerageId)
         .eq('first_name', params.firstName)
         .eq('last_name', params.lastName)
-        .eq('is_active', true)
+        // A REJECTED lead is retired but still KNOWN: it must match, or the next scrape would mint the same person again.
+        .or(`is_active.eq.true,status.eq.${LEAD_REJECTED_STATUS}`)
         .limit(5)
 
       if (leads && leads.length > 0) {

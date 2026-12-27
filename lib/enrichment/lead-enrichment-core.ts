@@ -69,6 +69,7 @@
 // into a module a plain-tsx guard reaches crashes the guard at load.
 
 import "server-only"
+import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-management"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isLeadInLiveDeal } from "./deal-suppression"
@@ -193,7 +194,7 @@ export async function queueLeadEnrichment(params: {
 
     const { data: lead, error: readError } = await supabase
       .from("leads")
-      .select("id, first_name, last_name, email, phone, last_enriched_at, enrichment_profile")
+      .select("id, status, first_name, last_name, email, phone, last_enriched_at, enrichment_profile")
       .eq("id", leadId)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
@@ -202,6 +203,8 @@ export async function queueLeadEnrichment(params: {
     // arrive in the same shape and only one of them is a reason to give up quietly.
     if (readError) return { queued: false, reason: "error", error: readError.message }
     if (!lead) return { queued: false, reason: "not_found" }
+    // A rejected lead is closed: nothing is bought about it (wave 159 QZ pass 11, lane YK).
+    if (isLeadRejected((lead as { status?: string | null }).status)) return { queued: false, reason: "error", error: LEAD_REJECTED_REFUSAL }
 
     // Refuse at the QUEUE, not just at the drain. A stub with no identifier would
     // otherwise sit pending, be picked up by every drain, and be failed by the

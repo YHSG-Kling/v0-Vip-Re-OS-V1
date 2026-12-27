@@ -57,6 +57,7 @@
 // `first_touched_at IS NULL` predicate stands down: one first touch, owned by the welcome; the
 // contact arbiter owns every follow-up after it.
 
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { createServiceClient } from "@/lib/supabase/service"
 import { firstTouchDecision, DEFAULT_AGENT_GRACE_MINUTES } from "@/lib/ai-isa/speed-to-lead-policy"
 import type { FirstTouchConsentInput } from "@/lib/ai-isa/speed-to-lead-policy"
@@ -179,12 +180,13 @@ export async function runSpeedToLead(
         `id, brokerage_id, created_at, distributed_at, first_touched_at, contact_id,
        email, email_verified, email_opt_out, mailing_address, mailing_address_verified, direct_mail_opt_out,
        preferred_channel, lead_score, lead_temperature, timeline, source,
-       ai_isa_owner, lifecycle_state`,
+       ai_isa_owner, lifecycle_state, status`,
       )
       .eq("brokerage_id", brokerageId)
       .eq("ai_isa_owner", true)
       .is("first_touched_at", null)
       .or(`created_at.gte.${leadCutoff},distributed_at.gte.${leadCutoff}`)
+      .or(LEAD_NOT_REJECTED_FILTER) // a rejected lead is closed: never a first touch
       .limit(50), // safety cap per sweep
   )
 

@@ -3893,7 +3893,7 @@ File: `supabase/migrations/m1599-a-vendor-states-its-own-availability.sql`. Inde
 
 File: `supabase/migrations/m1600-a-listing-with-a-deal-under-contract-is-pending.sql`. Independent of every other packet. DATA only — no schema change, no schema cache to regenerate, and no code waits on it.
 
-**Status: NOT APPLIED.** Written by lane YI; only the integrator or the owner applies it.
+**Status: APPLIED 2026-12-27** by the integrator under the owner's written authorization of 2026-12-15, on the owner's ruling of 2026-12-26 — ledger `20261227171523 m1600_a_listing_with_a_deal_under_contract_is_pending`. Before applying: an independent review (APPLY WITH THESE CHANGES — the one-UPDATE rollback would have let `trg_sync_listing_status_to_stage` return a listing withdrawn at `MLS_ACTIVE` as `active`; all four edits taken in commit e37012fb5), the BEFORE reads below, and two rolled-back live proofs. AFTER readback: moved 1, pending_now 1, events 1; BEFORE query 1 now 0; outside the rule 0; the evidence table holds 1 row, row security on, no anon / authenticated SELECT.
 
 **Who runs it:** the owner in the SQL editor as postgres, or the integrator through the Supabase MCP once the owner has read BEFORE query 1. One transaction.
 
@@ -3901,12 +3901,12 @@ File: `supabase/migrations/m1600-a-listing-with-a-deal-under-contract-is-pending
 
 **The change:** exactly the mover's rule and writes, once. A listing (not archived) with a deal in escrow (`under_contract`, `pending`, `clear_to_close`; not deleted) in the SAME tenant, that the mover would not skip (status not `pending` / `sold`, stage not `UNDER_CONTRACT`), gets `lifecycle_stage = 'UNDER_CONTRACT'`, `status = 'pending'`, `updated_at = now()`, and one `lifecycle_events` row (`listing_stage_machine`, `lifecycle.UNDER_CONTRACT`, actor NULL, metadata from_state / to_state / winning_offer_id / transaction_id / `via: m1600_backfill` / from_status). The CONTRACT_SIGNED fan-out is not run — nobody is notified.
 
-**BEFORE readback:** not taken on the live database (lane YI did not query it). The owner runs BEFORE query 1 (the count and the rows), 2 (cross-tenant links — not moved), 3 (listings with two deals in escrow — the newest named) and 4 (stage `UNDER_CONTRACT` with another status — not moved), all in the file header, and types query 1's count into `m1600_expected`. It ships as -1, which Step 0 refuses.
+**BEFORE readback:** read 2026-12-27 on the live database — query 1: 1 listing (demo listing e0000000-…-0001, `active` / `MLS_ACTIVE`, beside deal f0000000-…-0001 `under_contract`); query 2 (cross-tenant links): 0; query 3 (two deals in escrow): 0; query 4 (stage `UNDER_CONTRACT` with another status): 0. The live listings table carries a BEFORE trigger the local proof did not have, `trg_sync_listing_status_to_stage` (it maps `UNDER_CONTRACT` to `pending`, agreeing with the move); `lifecycle_events.source` defaults to `system`.
 
 **Step 0:** refuses the whole packet, changing nothing, when a column it reads is missing, when the evidence table already exists (a second run), when the count was not typed, or when the live count differs from it. Step 4 refuses unless exactly that many listings moved and each has its event.
 
-**AFTER readback.** Run so far only on a local throwaway PostgreSQL 16 with stand-in tables.
+**AFTER readback.** Run first on a local throwaway PostgreSQL 16 with stand-in tables, then on 2026-12-27 in two rolled-back live blocks (a staged cross-tenant deal moved nothing and every other listing was unchanged; the two-UPDATE ROLLBACK returned a listing staged withdrawn at `MLS_ACTIVE` to `withdrawn` with its `updated_at`, and left a listing that moved on, its event and its evidence row alone), then read back live after the apply.
 - **Positive:** moved = pending_now = events (the local run read `2|2|2`).
 - **Negative:** BEFORE query 1 again returns 0; no moved listing's deal is in another tenant or out of escrow (0). A cross-tenant deal, a lost deal, a deleted deal, an archived listing, a sold listing and a listing already at `UNDER_CONTRACT` did not move.
 
-**Rollback:** restore status, stage and `updated_at` from `public.listings_moved_by_m1600` (only rows still holding what the packet wrote), delete the events it wrote, drop the evidence table (exact statements in the file header).
+**Rollback:** two UPDATEs, stage first and then status, because `trg_sync_listing_status_to_stage` rewrites status whenever the stage changes; only listings still at `pending` / `UNDER_CONTRACT` are restored, their events deleted and their evidence rows removed; rows that moved on stay in `public.listings_moved_by_m1600` (exact statements in the file header).
