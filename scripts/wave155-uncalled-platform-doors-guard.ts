@@ -52,14 +52,21 @@ const RETIRED: Retired[] = [
   { file: "app/actions/social-media-automation.ts", name: "disconnectSocialAccount", survivor: "app/actions/social-publishing.ts:156", survivorName: "disconnectSocialAccount", caller: "app/dashboard/profile/profile-settings-client.tsx" },
   // PIN MOVED (wave 159 round QZ pass 11, lane YN): the two social survivors' export lines :1309 → :1319 and :1361 → :1371 (lane
   // YN's pending guard on approveSocialPost, above them); same files, names and tombstone — the twin's tombstone moved with them.
-  { file: "app/actions/social-publishing.ts", name: "deleteSocialPost", survivor: "app/actions/social-media-automation.ts:1319", survivorName: "deleteSocialPost", caller: "app/dashboard/social/social-dashboard-client.tsx" },
-  { file: "app/actions/social-publishing.ts", name: "updateSocialPost", survivor: "app/actions/social-media-automation.ts:1371", survivorName: "updateSocialPost", caller: "app/dashboard/social/components/post-composer-dialog.tsx" },
+  // PIN MOVED again (round QZ, integration after lane YN): :1319 → :1339 and :1371 → :1391 — rejectSocialPost, above them, now asks
+  // the approver authority and holds its write to a pending post. Same files, names and tombstone.
+  // RETIRED (round QZ, integration after lane YN; OI-P7-3): listing-media.ts approveSocialPost, a twin that admitted any seat in
+  // the tenant — its one caller, the listing media panel, now calls the social approval door.
+  { file: "app/actions/listing-media.ts", name: "approveSocialPost", survivor: "app/actions/social-media-automation.ts:415", survivorName: "approveSocialPost", caller: "app/dashboard/listings/[id]/media/components/social-panel.tsx" },
+  { file: "app/actions/social-publishing.ts", name: "deleteSocialPost", survivor: "app/actions/social-media-automation.ts:1339", survivorName: "deleteSocialPost", caller: "app/dashboard/social/social-dashboard-client.tsx" },
+  { file: "app/actions/social-publishing.ts", name: "updateSocialPost", survivor: "app/actions/social-media-automation.ts:1391", survivorName: "updateSocialPost", caller: "app/dashboard/social/components/post-composer-dialog.tsx" },
   { file: "app/actions/open-house-automation.ts", name: "scheduleOpenHouse", survivor: "app/actions/open-house.ts:93", survivorName: "createOpenHouse", caller: "app/dashboard/open-houses/open-houses-client.tsx" },
   { file: "app/actions/crm.ts", name: "deleteContact", survivor: "app/actions/contacts.ts:602", survivorName: "archiveContact", caller: "app/crm/page.tsx" },
   { file: "app/actions/listings.ts", name: "createListing", survivor: "app/actions/listings-kernel.ts:139", survivorName: "createListingWithSellerContact", caller: "app/components/form-wizard/FormWizard.tsx" },
-  { file: "app/actions/orchestrator.ts", name: "emitEvent", survivor: "lib/orchestrator/internal.ts:422", survivorName: "emitEventFromCron", caller: "app/actions/listing-media.ts" },
+  // PIN MOVED (round QZ, integration after lane YN): emitEventFromCron :422 → :424 and the ai-chat POST :392 → :395 — lanes YI and
+  // YH added lines above both exports; same files, names and tombstones.
+  { file: "app/actions/orchestrator.ts", name: "emitEvent", survivor: "lib/orchestrator/internal.ts:424", survivorName: "emitEventFromCron", caller: "app/actions/listing-media.ts" },
   { file: "app/actions/ai-generate.ts", name: "generateAIText", survivor: "lib/ai/generate.ts:64", survivorName: "generateAIText", caller: "app/actions/neighborhood-reports.ts" },
-  { file: "app/actions/ai-generate.ts", name: "generateChatResponse", survivor: "app/api/internal/ai-chat/route.ts:392", survivorName: "POST", caller: "app/components/shared/internal-ai-assistant.tsx", callerNeedle: "/api/internal/ai-chat" },
+  { file: "app/actions/ai-generate.ts", name: "generateChatResponse", survivor: "app/api/internal/ai-chat/route.ts:395", survivorName: "POST", caller: "app/components/shared/internal-ai-assistant.tsx", callerNeedle: "/api/internal/ai-chat" },
   { file: "app/actions/workflows.ts", name: "sendMessage", survivor: "app/actions/ai-communication-hub.ts:54", survivorName: "sendMessage", caller: "app/dashboard/communications/communications-os-client.tsx" },
   // Wave 157 (lane 157O.3, owner D25 / W157-40): retired onto the appointment survivor after the parity probe read AT PARITY.
   { file: "app/actions/listing-lifecycle.ts", name: "scheduleListingAppointment", survivor: "app/actions/ai-calendar-management.ts:97", survivorName: "createAppointment", caller: "app/crm/components/listing-consultation-scheduler.tsx" },

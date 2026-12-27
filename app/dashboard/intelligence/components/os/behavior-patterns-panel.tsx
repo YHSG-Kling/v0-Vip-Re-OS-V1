@@ -121,9 +121,11 @@ export function BehaviorPatternsPanel({
         {/* At 390 the badge squeezed the title onto two lines and shrank its icon (wave 159 round QZ, lane XD): the row wraps,
             the title never breaks, and the icon keeps its size. */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 whitespace-nowrap text-base">
+          {/* The no-break sits on the two-word label, not on the flex row (test:ui-wiring-census NOWRAP_FLEX_ROW): the row may
+              still wrap its icon and label, the label alone never breaks. */}
+          <CardTitle className="flex items-center gap-2 text-base">
             <TrendingUp className="h-4 w-4 shrink-0 text-primary" />
-            Behavior Patterns
+            <span className="whitespace-nowrap">Behavior Patterns</span>
           </CardTitle>
           {highConfidence.length > 0 && (
             <Badge variant="destructive" className="text-xs">

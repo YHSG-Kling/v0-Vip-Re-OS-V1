@@ -48,7 +48,7 @@ const WRAPPED: Record<string, string[]> = {
   [`${A}investor-buybox-preview.ts`]: ["getInvestorBuyboxPreviewForListing"],
   [`${A}collaborative-search.ts`]: ["addPropertyToSearch", "closeCollaborativeSearch", "createCollaborativeSearch", "markAsFinalist", "rateProperty", "removeMember", "removePropertyFromSearch", "trackPortalActivity", "updateSearchCriteria"],
   [`${A}ai-chat.ts`]: ["acceptAiSuggestion", "applyChatTemplate", "createChatSession", "grantMessageAccess", "revokeMessageAccess", "sendChatMessage", "updateAgentChatPreferences"],
-  [`${A}listing-media.ts`]: ["approveListingMedia", "approveSocialPost", "deleteListingMedia", "deleteSocialPost", "deleteVideoProject", "rejectListingMedia", "setPrimaryMedia"],
+  [`${A}listing-media.ts`]: ["approveListingMedia", "deleteListingMedia", "deleteSocialPost", "deleteVideoProject", "rejectListingMedia", "setPrimaryMedia"],
   [`${A}photo-management.ts`]: ["optimizePhotoOrder", "savePhotoOrderingRule"],
   [`${A}seller-decision-governance.ts`]: ["logCMAQuality", "logNetSheetActivity", "logPresentationActivity", "logSellerDecisionReversal", "logSellerDecisionTransition", "validateListingNetSheetValidity"],
   [`${A}marketing-package-automation.ts`]: ["activateMarketingPackage", "bookMarketingService", "completeMarketingService", "generateListingOptimizations", "recordMarketingServiceQuote"],
@@ -81,7 +81,13 @@ const OPEN_READS: Array<{ file: string; fn: string }> = [
   { file: "app/dashboard/sphere/actions.ts", fn: "loadSphereResonance" },
 ]
 const OPEN_ANON: Array<{ file: string; fn: string }> = [{ file: `${A}listing-landing.ts`, fn: "logLandingSession" }, { file: `${A}listing-landing.ts`, fn: "trackCtaClick" }]
-const rowCount = Object.values(WRAPPED).reduce((s, l) => s + l.length, 0) + DELEGATED.length + OPEN_READS.length + OPEN_ANON.length
+/** Rows RETIRED onto a survivor that ledgers the act itself (orphan doctrine §1: the row is not dropped, it names where it went).
+ *  Wave 159 round QZ, integration after lane YN (OI-P7-3): listing-media.ts approveSocialPost admitted any seat in the tenant; its
+ *  one caller now calls the social approval door, which asks the approver authority and ledgers the decision. */
+const RETIRED_ROWS: Array<{ file: string; fn: string; survivorFile: string }> = [
+  { file: `${A}listing-media.ts`, fn: "approveSocialPost", survivorFile: `${A}social-media-automation.ts` },
+]
+const rowCount = Object.values(WRAPPED).reduce((s, l) => s + l.length, 0) + DELEGATED.length + OPEN_READS.length + OPEN_ANON.length + RETIRED_ROWS.length
 
 /** The body of `export async function <fn>(` up to the next top-level export (stripped source). */
 function bodyOf(text: string, fn: string): string {
@@ -116,8 +122,11 @@ const ARG_TENANT_RE = /brokerageId\s*:\s*(?:params|input|data|args)\./
 const DOOR_RE = /\b(?:withReceipt|ledgerSessionAction)\s*\(/
 
 function staticLayer() {
-  console.log(`\n[static — ${rowCount} rows on the list: ${rowCount - DELEGATED.length - OPEN_READS.length - OPEN_ANON.length} receipted here, ${DELEGATED.length} through their canonical export, ${OPEN_READS.length + OPEN_ANON.length} open with evidence]`)
+  console.log(`\n[static — ${rowCount} rows on the list: ${rowCount - DELEGATED.length - OPEN_READS.length - OPEN_ANON.length - RETIRED_ROWS.length} receipted here, ${DELEGATED.length} through their canonical export, ${OPEN_READS.length + OPEN_ANON.length} open with evidence, ${RETIRED_ROWS.length} retired onto a ledgered survivor]`)
   check("the list is the 103 rows handed to this lane", rowCount === 103)
+  const retiredBad = RETIRED_ROWS.filter((r) => bodyOf(src(r.file), r.fn) !== "" || !DOOR_RE.test(bodyOf(src(r.survivorFile), r.fn))).map((r) => `${r.file}#${r.fn}`)
+  check(`every retired row is gone from its twin and its survivor's export reaches the ledger (${retiredBad.join(", ") || "all"}); positive control: the finder sees a planted export and its ledger call`,
+    retiredBad.length === 0 && bodyOf("export async function planted() { return ledgerSessionAction({}, f) }\n", "planted") !== "" && DOOR_RE.test(bodyOf("export async function planted() { return ledgerSessionAction({}, f) }\n", "planted")))
   check(`positive controls: the action pattern refuses a two-segment name; RISK read ${RISK.size} classes from ToolRiskClass; the key / argument-tenant finders see their specimens`,
     !ACTION_RE.test("commission.update") && ACTION_RE.test("buyer.property_alert.pause") && RISK.size === 6 && RISK.has("LEGAL") &&
       KEY_RE.test(`{ action: "a.b.c", cycle: "x" }`) && ARG_TENANT_RE.test(`{ brokerageId: params.brokerageId }`) && !ARG_TENANT_RE.test(`{ brokerageId: ctx.brokerageId }`) &&

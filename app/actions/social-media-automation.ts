@@ -25,6 +25,7 @@ import { admitPending, isPendingState } from "@/lib/kernel/approval-pending"
 
 /** The one sentence for a social post that is no longer awaiting a person (lane YN) — the Campaign Center's own words. */
 const POST_ALREADY_DECIDED = "Already decided, or not found — nothing was approved."
+const POST_NOT_REJECTED = "Already decided, or not found — nothing was rejected."
 
 /**
  * Tenant guard — requires authenticated session with a brokerage.
@@ -539,13 +540,31 @@ export async function rejectSocialPost(postId: string, _rejectorUserId?: string,
 
   const ownsPost = await verifySocialPostInBrokerage(postId, auth.brokerageId)
   if (!ownsPost.ok) return { success: false, error: "Forbidden" }
+
+  // A REJECT IS A DECISION (wave 159 round QZ, integration after lane YN; OI-P7-3 "one approver list at every door"). TOMBSTONE:
+  // this door asked only that the caller hold a seat in the post's brokerage, so any seat (an ISA, another agent) could reject any
+  // post, and it rewrote an APPROVED or already-published post to rejected/cancelled. It now asks the same authority as
+  // approveSocialPost above (requirePublishApprover, contract C5), reads the post at its pending spelling
+  // (lib/kernel/approval-pending.ts PIECE_PENDING.social), holds the write to that state, and COUNTS the rows it changed.
+  const { requirePublishApprover } = await import("@/lib/kernel/approval-authority")
+  const authority = await requirePublishApprover({ brokerageId: auth.brokerageId, assetKind: "social_post", assetTable: "social_posts", assetId: postId, approverUserId: auth.userId, client: createServiceClient() })
+  if (!authority.ok) return { success: false, error: authority.reason }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {
 
   const supabase = await createClient()
 
   try {
-    const { data: post, error } = await supabase
+    const { data: current, error: currentError } = await supabase
+      .from("social_posts")
+      .select("approval_status")
+      .eq("id", postId)
+      .eq("brokerage_id", auth.brokerageId)
+      .maybeSingle()
+    if (currentError) throw currentError
+    if (!isPendingState("social", current as Record<string, unknown> | null)) return { success: false, error: POST_NOT_REJECTED }
+
+    const { data: rejected, error } = await admitPending(supabase
       .from("social_posts")
       .update({
         approval_status: "rejected",
@@ -554,11 +573,12 @@ export async function rejectSocialPost(postId: string, _rejectorUserId?: string,
         updated_at: new Date().toISOString(),
       })
       .eq("id", postId)
-      .eq("brokerage_id", auth.brokerageId)
+      .eq("brokerage_id", auth.brokerageId), "social")
       .select()
-      .maybeSingle()
 
     if (error) throw error
+    if (!Array.isArray(rejected) || rejected.length !== 1) return { success: false, error: POST_NOT_REJECTED }
+    const post = rejected[0]
 
     revalidatePath("/dashboard/social")
     return { success: true, data: post }
