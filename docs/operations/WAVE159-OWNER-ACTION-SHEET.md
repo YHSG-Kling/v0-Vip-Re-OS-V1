@@ -732,12 +732,12 @@ and none of them is MET.
   - BEFORE: not read live; `vendors.availability` must not exist (Step 0 refuses if it does). Packet — m1599.
   - AFTER: Positive: a well-formed value is accepted. Negative: weekday 8, end before start, a non-date blackout or a missing key is refused. Run only on a local PostgreSQL so far.
   - ROLLBACK: drop `vendors_availability_shape`, the column and `vendor_availability_ok(jsonb)` (exact statements in the file header).
-- m1600 status: NOT APPLIED — `m1600-a-listing-with-a-deal-under-contract-is-pending.sql` (round QZ lane YI, owner ruling 2026-12-26 "Listing status after a compliance-gate deal should go active-under contract"); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+- m1600 status: OWNER APPROVED AND APPLIED 2026-12-27 — `m1600-a-listing-with-a-deal-under-contract-is-pending.sql` (round QZ lane YI, owner ruling 2026-12-26 "Listing status after a compliance-gate deal should go active-under contract"); ledger `20261227171523`).
   - What it does: a one-time DATA backfill, no schema change. A listing with a same-tenant deal in escrow that the offer bridge's mover would have moved goes to `UNDER_CONTRACT` / `pending`, with the mover's one `lifecycle.UNDER_CONTRACT` event (`via: m1600_backfill`). Nobody is notified (the CONTRACT_SIGNED fan-out is not run).
-  - Needs first: the owner runs BEFORE query 1 and types its count into `m1600_expected` (ships as -1, which refuses).
-  - BEFORE: not read live. Queries 1–4 in the file header: the rows that would move (by status), cross-tenant links (not moved), listings with two deals in escrow, stage `UNDER_CONTRACT` with another status (not moved). Packet — m1600.
-  - AFTER: Positive: moved = pending_now = events. Negative: BEFORE query 1 returns 0; no moved listing's deal is in another tenant or out of escrow. Run only on a local PostgreSQL so far (`2|2|2`, 0, 0).
-  - ROLLBACK: restore status / stage / updated_at from `listings_moved_by_m1600`, delete its events, drop the table (exact statements in the file header).
+  - Needs first: nothing; it was applied 2026-12-27. BEFORE query 1 read 1 on 2026-12-27 and that count was typed into `m1600_expected`.
+  - BEFORE: read 2026-12-27 — query 1: 1 listing (demo listing e0000000-…-0001, active / MLS_ACTIVE, beside deal f0000000-…-0001 under contract); queries 2, 3 and 4: 0. Packet — m1600.
+  - AFTER: proved 2026-12-27 in two rolled-back live blocks before apply (a staged cross-tenant deal moved nothing; the two-UPDATE ROLLBACK returned a listing staged withdrawn at MLS_ACTIVE to withdrawn, and left a listing that moved on alone), then read back live after apply. Positive: moved 1 = pending_now 1 = events 1. Negative: BEFORE query 1 now 0; a moved listing whose deal is in another tenant or out of escrow: 0; the evidence table has row security on and no anon / authenticated SELECT.
+  - ROLLBACK: the file's own two-UPDATE ROLLBACK (stage first, then status — the listings status trigger rewrites status whenever the stage changes); it restores only a listing still at pending / UNDER_CONTRACT, and leaves the evidence row of one that moved on.
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 

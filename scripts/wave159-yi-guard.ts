@@ -20,7 +20,10 @@
  *        sold in words pointing to the question form, before any write; a hidden status stays "Listing not found".
  *   YI5  THE PREVIEW FIXTURES: 120 Marsh Hawk Lane and 157 Tidewater Drive are `pending` with deals that word them "Active Under
  *        Contract" and "Pending"; Jordan's page still has a home for sale.
- *   YI6  THE BACKFILL PACKET m1600 is an owner packet, NOT APPLIED, that writes what the mover writes, same tenant only.
+ *   YI6  THE BACKFILL PACKET m1600 is an owner packet (its first line one of the two forms scripts/packet-register.ts admits —
+ *        unapplied, or the owner's stamp: it was APPLIED 2026-12-27, and a check pinned to "NOT APPLIED" could only pass while
+ *        the packet was unapplied, CLAUDE.md §2), that writes what the mover writes, same tenant only, and whose ROLLBACK puts
+ *        the stage back BEFORE the status (the live listings trigger rewrites status whenever the stage changes).
  *   YI7  the guard chain runs this guard exactly once, right after test:wave159-yd.
  *
  * BLIND SPOTS (published, §2): YI2's "every surface" list is the surfaces found in this lane (public listing page, agent page,
@@ -38,6 +41,7 @@ import { pathToFileURL } from "node:url"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type Row } from "./in-memory-supabase"
+import { stagedSqlAdmitted } from "./packet-register"
 
 const ROOT: string = process.env.W159YI_ROOT || process.cwd()
 let passed = 0, failed = 0
@@ -382,7 +386,7 @@ async function main(): Promise<void> {
   }
 
   // ═══ YI6 ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-  section("YI6 · the backfill packet m1600 writes what the mover writes, same tenant only, NOT APPLIED")
+  section("YI6 · the backfill packet m1600 writes what the mover writes, same tenant only; its ROLLBACK restores stage, then status")
   {
     const dir = join(ROOT, "supabase/migrations")
     const file = existsSync(dir) ? readdirSync(dir).find((f) => /^m1600-/.test(f)) : undefined
@@ -397,8 +401,22 @@ async function main(): Promise<void> {
       unpinned("JOIN public.transactions t ON t.listing_id = l.id\n") === 1 && unpinned("JOIN public.transactions t ON t.listing_id = l.id AND t.brokerage_id = l.brokerage_id\n") === 0)
     check("YI6 POSITIVE CONTROL: the mover's writes are what the packet copies — status from statusForStage(\"UNDER_CONTRACT\"), the event `lifecycle.${eventType}` on the listing stage machine",
       pendingAt === "pending" && /entityType:\s*"listing_stage_machine"/.test(mover) && /eventType:\s*"UNDER_CONTRACT"/.test(mover) && /event_type:\s*`lifecycle\.\$\{eventType\}`/.test(lifecycle), say(pendingAt))
-    check("YI6 NEGATIVE (red at start: no packet) — m1600's first line is the NOT APPLIED header; Step 0 ships refusing (-1) and refuses on a count that no longer matches",
-      sql.split("\n")[0] === "-- OWNER SQL PACKET — NOT APPLIED — Wave 159" && /m1600_expected integer := -1;/.test(body) && /IF live_count <> m1600_expected THEN\s+RAISE EXCEPTION/.test(body), file ?? "m1600 absent")
+    check("YI6 POSITIVE CONTROL: the header rule admits the unapplied header and the owner's stamp, and refuses a near miss",
+      stagedSqlAdmitted("-- OWNER SQL PACKET — NOT APPLIED — Wave 159\n") && stagedSqlAdmitted("-- OWNER APPROVED AND APPLIED 2026-12-27 via Supabase MCP — Wave 159\n")
+        && !stagedSqlAdmitted("-- OWNER SQL PACKET - NOT APPLIED - Wave 159\n") && !stagedSqlAdmitted("-- m1600 backfill\n"))
+    check("YI6 NEGATIVE (red at start: no packet) — m1600's first line is a form the packet register admits; Step 0 ships refusing (-1) and refuses on a count that no longer matches",
+      !!file && stagedSqlAdmitted(sql) && /m1600_expected integer := -1;/.test(body) && /IF live_count <> m1600_expected THEN\s+RAISE EXCEPTION/.test(body), file ?? "m1600 absent")
+    /** The ROLLBACK block (it lives in the header comments): the first listings UPDATE sets the stage alone, and a later one sets the status. */
+    const stageFirst = (s: string): boolean => {
+      const rb = s.slice(Math.max(0, s.indexOf("-- ROLLBACK")))
+      const ups = [...rb.matchAll(/UPDATE public\.listings l\s+SET ([^\n]*)/g)].map((m) => m[1])
+      return ups.length >= 2 && /^lifecycle_stage = /.test(ups[0]) && !/\bstatus\b/.test(ups[0]) && /^status = /.test(ups[1])
+    }
+    check("YI6 POSITIVE CONTROL: the stage-first finder refuses a one-UPDATE rollback and passes a two-UPDATE one",
+      !stageFirst("-- ROLLBACK\n--   UPDATE public.listings l\n--      SET status = m.old_status, lifecycle_stage = m.old_lifecycle_stage, updated_at = m.old_updated_at\n")
+        && stageFirst("-- ROLLBACK\n--   UPDATE public.listings l SET lifecycle_stage = m.old_lifecycle_stage\n--   UPDATE public.listings l SET status = m.old_status, updated_at = m.old_updated_at\n"))
+    check("YI6 NEGATIVE (red at start) — the ROLLBACK puts the stage back first and the status second (trg_sync_listing_status_to_stage rewrites status on a stage change, so one UPDATE would return a withdrawn listing as active)",
+      stageFirst(sql), file ?? "m1600 absent")
     check("YI6 NEGATIVE (red at start) — it writes what the mover writes (stage UNDER_CONTRACT, status from statusForStage, updated_at, the event with from/to/offer/deal/via/from_status, actor NULL), pinned to id AND brokerage_id, same tenant only",
       new RegExp(`SET lifecycle_stage = 'UNDER_CONTRACT', status = '${pendingAt}', updated_at = now\\(\\)`).test(body) && /WHERE l\.id = m\.listing_id AND l\.brokerage_id = m\.brokerage_id/.test(body)
         && /'listing_stage_machine', m\.listing_id, 'lifecycle\.UNDER_CONTRACT', NULL/.test(body) && ["from_state", "to_state", "winning_offer_id", "transaction_id", "via", "from_status"].every((k) => body.includes(`'${k}'`))

@@ -439,12 +439,13 @@ const MIGRATION_RUNTIME_EXCEPTIONS: Record<string, string> = {
   // packet rules forbid code naming a table a packet creates, so it has no runtime reader by design. When the owner's DROP lands
   // as a migration the table leaves the window, M3 flags this entry as stale, and it must be deleted.
   "team_members_ended_by_m1510": "wave 159 round QZ lane QM2 — m1510 OWNER SQL PACKET, NOT APPLIED: the packet's service-only rollback evidence (the roster rows it ended, with their previous end date); the owner reads it by SQL and drops it; no code may name it",
-  // Wave 159 round QZ, lane YI. m1600 is an OWNER SQL PACKET and is NOT APPLIED. This table is the packet's ROLLBACK EVIDENCE,
-  // exactly as m1510's above: every listing the backfill moved, with its old status, stage and updated_at, the deal and the event
-  // id. Row security on, no policy, no anon / authenticated privilege; the owner reads it by SQL (its AFTER readback) and the
-  // packet's ROLLBACK drops it. No code names it by design. When the owner's DROP lands as a migration the table leaves the
-  // window, M3 flags this entry as stale, and it must be deleted.
-  "listings_moved_by_m1600": "wave 159 round QZ lane YI — m1600 OWNER SQL PACKET, NOT APPLIED: the backfill's service-only rollback evidence (the listings it moved to pending, with what they held before); the owner reads it by SQL and drops it; no code may name it",
+  // Wave 159 round QZ, lane YI. m1600 is an OWNER SQL PACKET, APPLIED 2026-12-27 (ledger 20261227171523). This table is the
+  // packet's ROLLBACK EVIDENCE, exactly as m1510's above: every listing the backfill moved, with its old status, stage and
+  // updated_at, the deal and the event id (1 row live). Row security on, no policy, no anon / authenticated privilege; the owner
+  // reads it by SQL (its AFTER readback) and drops it once satisfied (the packet's ROLLBACK keeps the rows of listings that moved
+  // on). No code names it by design. When the owner's DROP lands as a migration the table leaves the window, M3 flags this
+  // entry as stale, and it must be deleted.
+  "listings_moved_by_m1600": "wave 159 round QZ lane YI — m1600 OWNER SQL PACKET, APPLIED 2026-12-27: the backfill's service-only rollback evidence (the listings it moved to pending, with what they held before); the owner reads it by SQL and drops it; no code may name it",
 }
 const tableUse = new Map(windowTables.map((t) => [t, tableUsers(t)]))
 const unusedTables = windowTables.filter((t) => tableUse.get(t)!.length === 0 && !MIGRATION_RUNTIME_EXCEPTIONS[t])
