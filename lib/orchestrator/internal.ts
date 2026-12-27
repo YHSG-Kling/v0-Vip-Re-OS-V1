@@ -180,7 +180,9 @@ interface ProcessingResult {
 //     event-reactor.ts:1034 → Campaign Orchestrator). The retired "respond to comments" task keyed on a comment count no
 //     producer records.
 // Two have NO producer and NO survivor (case 3) — nothing is invented; they stay DORMANT (nothing runs) pending the owner:
-//   · transaction.contingency_cleared — no writer of transactions.*_contingency_removed_at, no trigger, no catalog milestone.
+//   · transaction.contingency_cleared — no trigger, no catalog milestone, and nothing emits the event. (Wave 159 round QZ, lane YI:
+//     transactions.*_contingency_removed_at now HAS a writer — lib/transactions/contingency-deadlines.ts recordContingencyRemoval,
+//     the deal page's "Mark removed" — and the listing's label reads the columns directly; it emits no event, so this stays dormant.)
 //   · transaction.closing_soon — a closing GIFT (closing_gifts, price_cents) is spend; the hard rule forbids starting one unruled.
 //
 // ─── ASKED AND ANSWERED: the six copilot/assistant "handlers" do NOT belong here ─────

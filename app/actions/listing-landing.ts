@@ -8,7 +8,7 @@ import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { captureConsentedContact, consentGrantsFromComponent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
 import { tenantScope, applyTenantScope } from "@/lib/kernel/tenant-scope"
-import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
+import { publicShowingRefusal, publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
 
 // ============================================================================
 // Types
@@ -687,7 +687,7 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
   const supabase = createServiceClient()
   const { data: listing, error: listingError } = await supabase
     .from("listings")
-    .select("brokerage_id, agent_id")
+    .select("brokerage_id, agent_id, status")
     .eq("id", input.listingId)
     .in("status", publiclyVisibleListingStatuses())
     .is("deleted_at", null)
@@ -696,6 +696,11 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
   if (!listing?.brokerage_id) {
     return { success: false, error: "Listing not found" }
   }
+  // THE SERVER MATCHES THE PAGE (wave 159 round QZ, lane YI — owner ruling 2026-12-26): a home under contract or sold shows no
+  // showing button, so a request posted straight to this door is refused too — before any contact or consent is recorded —
+  // in plain words pointing to the question form (lib/listings/listing-status-sync.ts publicShowingRefusal).
+  const notOpen = publicShowingRefusal((listing as { status?: string | null }).status)
+  if (notOpen) return { success: false, error: notOpen }
 
   // Per TCPA rules: always capture, but only store phone and enable phone/SMS channels
   // when explicit consent is given.

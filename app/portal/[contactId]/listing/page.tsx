@@ -442,6 +442,7 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
           <ListingActivityCard
             contactId={contactId}
             listingStatus={listingStage}
+            contractStageLabel={context.contractStageLabel}
             showingsThisWeek={showingStats.thisWeek}
             totalShowings={showingStats.total}
             showingsUnavailable={showingStats.unavailable}

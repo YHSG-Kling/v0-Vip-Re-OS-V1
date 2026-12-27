@@ -19,9 +19,13 @@ import { StatusChangeDialog, type StatusChange } from "@/components/status/statu
 // the server refuses them too (app/actions/listings-kernel.ts updateListingStatus).
 // C23 (wave 148, lane 148I — owner ruling 13): EVERY value is shown (a gated one disabled, with why); picking a manual one
 // opens the reason dialog (proof for Sold), and the server door asks the same decision (decideStatusOverride).
+// `pending` is ONE value (wave 159 round QZ, lane YI — owner ruling 2026-12-26): the listing under contract. The board's badge
+// beside this picker words it by the contract's contingencies ("Active Under Contract" / "Pending" / "Under Contract",
+// lib/transactions/contingency-deadlines.ts underContractLabel), so the picker says what the value is: "Pending (under contract)".
+// The words are derived from the canonical label; the stored value and every other reader of LISTING_STATUS_LABELS are unchanged.
 const STATUS_OPTIONS = LISTING_STATUSES.map((value) => ({
   value,
-  label: LISTING_STATUS_LABELS[value],
+  label: value === "pending" ? `${LISTING_STATUS_LABELS.pending} (under contract)` : LISTING_STATUS_LABELS[value],
   gated: !isManuallySettableListingStatus(value),
 }))
 

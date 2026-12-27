@@ -16,7 +16,8 @@
  *   YD5  THE LABEL FOLLOWS WHAT THE DEAL RECORDS. "Active Under Contract" / "Pending" need the contingency state; the columns
  *        for it (transactions.*_contingency_removed_at, m214) have NO writer, so every public or seller surface that labels a
  *        pending listing says "Under Contract". The writer count is DERIVED: the day a writer appears this goes red until the
- *        two-word rule is adopted.
+ *        two-word rule is adopted. PIN MOVED (lane YI, same day): the writer and the rule now exist; YD5 keeps the fail-closed
+ *        half (a deal that records nothing → "Under Contract" everywhere) and scripts/wave159-yi-guard.ts judges the rest.
  *   YD6  the guard chain runs this guard exactly once.
  *   YD7  ONE LISTING-STATUS VOCABULARY BEFORE THE MARKET (integrator's cross-lane note, from lane YA): the seller's vendor card
  *        reads a status as pre-market from a typed set (app/components/features/portal/portal-facts.ts PRE_MARKET_STATUSES) that
@@ -28,7 +29,9 @@
  * generic stage doors that take the stage as a parameter (app/actions/listing-lifecycle.ts advanceListingStage,
  * lib/application/listing-lifecycle.ts, the agent's status picker) are not counted — they move a listing a PERSON chose, not a
  * deal. YD5's writer finder reads object keys and SQL assignments in app/ lib/ supabase/migrations; a payload built from a
- * computed key, or a write through an .rpc() whose body is not in a migration file, is invisible to it.
+ * computed key, or a write through an .rpc() whose body is not in a migration file, is invisible to it. (Lane YI: a second
+ * finder now reads the computed-key UPDATE shape `.update({ [x]: … })` in a file naming a removal column — the shape of the
+ * one writer, lib/transactions/contingency-deadlines.ts recordContingencyRemoval; a key built any other way is still unseen.)
  *
  * Run:          npx tsx scripts/wave159-yd-guard.ts   (judges the tree it is run from)
  * Red at start: W159YD_ROOT=<export of a55eb3161> npx tsx scripts/wave159-yd-guard.ts
@@ -361,8 +364,15 @@ async function main(): Promise<void> {
   })
   const ag = fn(P, "default") ? await captured(() => P.default({ params: Promise.resolve({ agentSlug: "jordan-reyes" }) })) : { value: null, errors: [] }
   const agHtml = ag.value && !(ag.value as any).__threw ? render(ag.value) : ""
+  // PIN MOVED (wave 159 round QZ, lane YI — owner ruling 2026-12-26: an agent's page shows active, under-contract AND sold homes,
+  // its track record): the pin read "the home under contract is nowhere on the page". The RULE it guarded is that a home under
+  // contract is never presented among the homes for sale — so it now reads the ACTIVE band, and the home under contract sits in
+  // its own band (lane YI's guard, YI3, judges that band's words and that no band offers a showing).
+  const activeBand = ((): string => { const at = agHtml.indexOf('data-agent-home-band="active"'); if (at < 0) return visible(agHtml); const end = agHtml.indexOf("data-agent-home-band=", at + 30); return visible(agHtml.slice(at, end < 0 ? undefined : end)) })()
   check("YD4 POSITIVE CONTROL (holds at start too) — the agent page's \"Active Listings\" shows the active home and not the one under contract (it reads status 'active')",
-    visible(agHtml).includes("9 Osprey Lane") && !visible(agHtml).includes("120 Marsh Hawk Lane") && visible(agHtml).includes("Active Listings (1)"), visible(agHtml).slice(0, 200))
+    activeBand.includes("9 Osprey Lane") && !activeBand.includes("120 Marsh Hawk Lane") && activeBand.includes("Active Listings (1)"), activeBand.slice(0, 200))
+  check("YD4 REGRESSION CONTROL (PIN MOVED, lane YI) — the home under contract is on the page in its OWN band, never among the active homes",
+    !agHtml.includes('data-agent-home-band="active"') || (visible(agHtml).includes("120 Marsh Hawk Lane") && !activeBand.includes("120 Marsh Hawk Lane")), activeBand.slice(0, 200))
 
   // ═══ YD5 ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("YD5 · the label follows what the deal records")
@@ -381,16 +391,29 @@ async function main(): Promise<void> {
     const corpus = [...walk("app"), ...walk("lib"), ...walk("supabase/migrations")].map((p) => ({ path: p, text: raw(p) })).filter((f) => CONTINGENCY_COLS.some((c) => f.text.includes(c)))
     const writers = contingencyWriters(corpus)
     console.log(`  · contingency-removal columns: named in ${corpus.length} files; written by ${writers.length}${writers.length ? `: ${writers.join(", ")}` : ""}`)
+    // PIN MOVED (wave 159 round QZ, lane YI): this read "NO writer, so every surface says Under Contract" — a waypoint (§2): it
+    // said itself it would go red the day a writer appeared, until the owner's two-word rule was adopted. Lane YI built the writer
+    // (lib/transactions/contingency-deadlines.ts recordContingencyRemoval — a COMPUTED key, `{ [spec.removedAt]: … }`, which
+    // the object-key finder above cannot see: YD's published blind spot) and the rule (underContractLabel). The RULE this kept is
+    // unchanged and still asserted here: a pending listing whose deal records NOTHING reads "Under Contract" on every public and
+    // seller surface — never "Pending", never "Active Under Contract". The rule's other two words are YI2 / YI3 in
+    // scripts/wave159-yi-guard.ts. The seller activity card's own label map is gone (one vocabulary — it reads the status card's).
+    const computedWriter = (files: Array<{ path: string; text: string }>): string[] => files.filter((f) => !f.path.endsWith(".sql") && CONTINGENCY_COLS.some((c) => f.text.includes(c)) && /\.update\(\s*\{\s*\[[^\]]+\]\s*:/.test(stripComments(f.text))).map((f) => f.path)
+    check("YD5 POSITIVE CONTROL (PIN MOVED, lane YI): the computed-key finder flags a planted `.update({ [spec.removedAt]: … })` in a file naming the column, and not a literal-key one",
+      computedWriter([{ path: "w.ts", text: `const c = "inspection_contingency_removed_at"; await s.from("transactions").update({ [c]: now })` }]).length === 1 && computedWriter([{ path: "v.ts", text: `s.update({ inspection_contingency_removed_at: now })` }]).length === 0)
+    const allWriters = [...new Set([...writers, ...computedWriter(corpus)])]
+    console.log(`  · with the computed-key finder: written by ${allWriters.length}${allWriters.length ? `: ${allWriters.join(", ")}` : ""}`)
     const SCP = await load("lib/portal/seller-context-presentation.ts")
-    const sellerPending = String(SCP.LISTING_STATUS_CONFIG?.pending?.label ?? "")
-    const activityCard = code("app/portal/[contactId]/components/seller-mode/listing-activity-card.tsx")
-    const activityPending = /pending:\s*\{\s*label:\s*"([^"]+)"/.exec(activityCard)?.[1] ?? ""
+    const sellerPending = fn(SCP, "sellerStageLabel") ? String(SCP.sellerStageLabel("pending", null)) : String(SCP.LISTING_STATUS_CONFIG?.pending?.label ?? "")
+    const AC = await load("app/portal/[contactId]/components/seller-mode/listing-activity-card.tsx")
+    const acHtml = fn(AC, "ListingActivityCard") ? render(h(AC.ListingActivityCard, { contactId: "c1", listingStatus: "pending", showingsThisWeek: 0, totalShowings: 0, totalViews: 0, photoCount: 0, isPublished: false, launchDate: null })) : ""
+    const activityPending = decode(/<span\b[^>]*data-slot="badge"[^>]*>([^<]*)<\/span>/.exec(acHtml)?.[1] ?? /<(?:span|div)\b[^>]*class="[^"]*inline-flex[^"]*"[^>]*>([^<]*)<\/(?:span|div)>/.exec(acHtml)?.[1] ?? "").trim()
     const badge = /<span\b[^>]*data-listing-status=""[^>]*>([^<]*)<\/span>/.exec(pending)?.[1] ?? /<span class="inline-block text-xs font-semibold px-2\.5 py-0\.5 rounded-full border mb-2[^"]*">([^<]*)<\/span>/.exec(pending)?.[1] ?? ""
     const labels = { publicListing: decode(badge).trim(), sellerPortal: sellerPending, sellerActivityCard: activityPending }
-    const say = writers.length === 0 ? "Under Contract" : null
-    check(`YD5 NEGATIVE (red at start: the seller portal said "Pending") — no deal records its contingencies (${writers.length} writers), so every public and seller surface labels a pending listing "Under Contract", never "Pending" or "Active Under Contract"`,
-      say !== null && Object.values(labels).every((l) => l === say),
-      writers.length ? `a writer now records contingency removal (${writers.join(", ")}): adopt the owner's two-word rule — "Active Under Contract" while open, "Pending" once cleared` : labels)
+    check(`YD5 NEGATIVE (red at start: the seller portal said "Pending") — a pending listing whose deal records nothing reads "Under Contract" on every public and seller surface (${allWriters.length} writers of the removal columns)`,
+      Object.values(labels).every((l) => l === "Under Contract"), JSON.stringify(labels))
+    check("YD5 REGRESSION CONTROL (PIN MOVED, lane YI) — the writer exists and the words come from the ONE rule, so \"Pending\" / \"Active Under Contract\" follow a deal that records them",
+      allWriters.includes("lib/transactions/contingency-deadlines.ts") && /\bunderContractLabel\s*\(/.test(code("app/listings/[listingId]/page.tsx")) && /\bunderContractLabel\s*\(/.test(code("lib/portal/resolve-seller-context.ts")), allWriters.join(", "))
   }
 
   // ═══ YD7 ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════

@@ -12,6 +12,7 @@ import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
 import { listingPhotoUrl, readableTextOn, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
 import { BrokerageBrand, HomeCover } from "@/app/components/portal/HomeCover"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
+import { readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 60
@@ -56,6 +57,8 @@ interface ListingItem {
   sqft: number | null
   status: string | null
   primary_photo_url?: string | null
+  /** A home under contract: its words by the one rule (underContractLabel); a sold home: "Sold". Absent on an active home. */
+  label?: string
 }
 
 interface ReviewItem {
@@ -83,6 +86,9 @@ function reviewSourceHost(url: string): string {
 async function loadProfile(slug: string): Promise<{
   profile: AgentProfileData
   listings: ListingItem[]
+  /** The agent's homes under contract (status `pending`) and recently sold — the track record, in their own bands. */
+  underContract: { homes: ListingItem[]; count: number | null }
+  sold: { homes: ListingItem[]; count: number | null }
   reviews: ReviewItem[]
   averageRating: number
   chat: { brokerageSlug: string | null; widgetEnabled: boolean; assistantName: string | null; livePublicId: string | null }
@@ -102,7 +108,18 @@ async function loadProfile(slug: string): Promise<{
   if (!agentRow) return null
   const agent = agentRow as any
 
-  const [{ data: user }, { data: brokerage }, { data: listings, count: activeListingCount, error: listingsError }, { data: reviews }] =
+  // THE TRACK RECORD (wave 159 round QZ, lane YI — owner ruling 2026-12-26): an agent's page shows the homes under contract and
+  // the homes sold too, each in its own band and never with a showing button. The same predicate as the active read (this
+  // agent, unarchived), one status each — `pending` is the listing under contract (statusForStage("UNDER_CONTRACT")).
+  const homesIn = (status: "pending" | "sold") => svc
+    .from("listings")
+    .select("id, address, city, state, list_price, bedrooms, bathrooms, sqft, status, primary_photo_url", { count: "exact" })
+    .eq("agent_id", agent.id)
+    .eq("status", status)
+    .is("deleted_at", null)
+    .order("listing_date", { ascending: false })
+    .limit(6)
+  const [{ data: user }, { data: brokerage }, { data: listings, count: activeListingCount, error: listingsError }, { data: reviews }, contractRead, soldRead] =
     await Promise.all([
       svc.from("users").select("first_name, last_name, email, phone").eq("id", agent.user_id).maybeSingle(),
       svc.from("brokerages").select("name, phone, logo_url, primary_color, slug, widget_enabled, status, deleted_at").eq("id", agent.brokerage_id).maybeSingle(),
@@ -123,7 +140,17 @@ async function loadProfile(slug: string): Promise<{
         .eq("is_published", true)
         .order("created_at", { ascending: false })
         .limit(8),
+      homesIn("pending"),
+      homesIn("sold"),
     ])
+  // A refused read shows no band (and says so in the log) — never an empty track record presented as "none".
+  if (contractRead.error) console.warn("[p/agent] the homes under contract were not read — no band:", contractRead.error.message)
+  if (soldRead.error) console.warn("[p/agent] the sold homes were not read — no band:", soldRead.error.message)
+  const contractHomes = (contractRead.error ? [] : (contractRead.data ?? [])) as ListingItem[]
+  // Each home under contract is worded by the ONE rule, from its deal in escrow in this agent's own brokerage (contingency
+  // columns only). No deal read, or a refused one, reads "Under Contract".
+  const facts = contractHomes.length > 0 ? await readListingContractFacts(svc, agent.brokerage_id, contractHomes.map((l) => l.id)) : { byListing: {}, error: null }
+  if (facts.error) console.warn("[p/agent] the deals' contingencies were not read — the homes read \"Under Contract\":", facts.error)
 
   // The agent's office, for the line that says where they work when no bio is stored: only this brokerage's, only an active one.
   // A refused read is said and shows no office — never another brokerage's.
@@ -187,6 +214,8 @@ async function loadProfile(slug: string): Promise<{
       listingsActive: listingsError ? null : (activeListingCount ?? null),
     },
     listings: (listings ?? []) as ListingItem[],
+    underContract: { homes: contractHomes.map((l) => ({ ...l, label: underContractLabel(facts.byListing[l.id] ?? null) })), count: contractRead.error ? null : (contractRead.count ?? null) },
+    sold: { homes: ((soldRead.error ? [] : (soldRead.data ?? [])) as ListingItem[]).map((l) => ({ ...l, label: "Sold" })), count: soldRead.error ? null : (soldRead.count ?? null) },
     reviews: reviewArr as ReviewItem[],
     averageRating,
     chat: {
@@ -221,7 +250,7 @@ export default async function AgentPublicProfilePage({
   const data = await loadProfile(agentSlug)
   if (!data) notFound()
 
-  const { profile, listings, reviews, averageRating, chat } = data
+  const { profile, listings, underContract, sold, reviews, averageRating, chat } = data
   const brand = siteBrandColor(profile.primaryColor).color
   // THE AGENT'S OWN NUMBER, in the one order the brand cascade uses (lib/branding/resolve-brand-context.ts `phone`, lane SH —
   // SH13): agents.phone_office, then agents.phone_mobile, then users.phone (the number the client portal shows). This page read
@@ -238,6 +267,41 @@ export default async function AgentPublicProfilePage({
   // filled control, at the foot of the form, never in the same view as the header's.
   const primaryContact: "call" | "email" | null = phoneDisplay ? "call" : profile.email ? "email" : null
   const filledStyle = { backgroundColor: brand, color: readableTextOn(brand), borderColor: brand }
+  // ONE home card for every band (active, under contract, sold): the cover, the price, the facts and the way to the home's page.
+  const homeCard = (l: ListingItem) => {
+    // The address once per card (lane TE). With no photo the card is TYPOGRAPHIC (lane UG): a thin band in the
+    // brokerage's color with its mark, the street and "Photos coming soon", then the price large, the city and
+    // the home's facts — the tall gradient tile it replaced held only the street.
+    const photo = listingPhotoUrl(l.primary_photo_url)
+    const cityLine = [l.city, l.state].filter(Boolean).join(", ")
+    const facts = [photo ? "" : cityLine, l.bedrooms != null ? `${l.bedrooms} bd` : "", l.bathrooms != null ? `${l.bathrooms} ba` : "", l.sqft != null ? `${l.sqft.toLocaleString()} sqft` : ""].filter(Boolean)
+    return (
+      <Link
+        key={l.id}
+        href={`/listings/${l.id}`}
+        className="group block overflow-hidden rounded-lg border hover:shadow-md transition-shadow text-sm"
+        data-home-card=""
+      >
+        <HomeCover
+          photoUrl={photo}
+          title={l.address}
+          subtitle={cityLine || null}
+          brand={mark}
+          compact={{ note: "Photos coming soon" }}
+          className="aspect-[4/3]"
+        />
+        <div className="p-3">
+          <p className={`${photo ? "" : "text-xl "}font-semibold`} style={{ color: brand }} data-home-card-price="">
+            {fmtPrice(l.list_price)}
+          </p>
+          {photo ? <p className="text-xs text-gray-700 mt-0.5">{l.address}</p> : null}
+          {facts.length > 0 ? <p className="text-xs text-gray-600 mt-1" data-home-card-facts="">{facts.join(" · ")}</p> : null}
+          {l.label ? <p className="mt-1 text-xs font-semibold text-gray-800" data-home-card-label="">{l.label}</p> : null}
+          <p className="mt-2 text-xs font-semibold group-hover:underline" style={{ color: brand }}>See the home →</p>
+        </div>
+      </Link>
+    )
+  }
   // WHERE THEY WORK AND WHOM THEY HELP, WHEN NO BIO IS STORED (wave 159 round QZ, lane WB). The bio is agents.bio — the agent
   // writes it (app/actions/user-profile.ts updateMyAgentIdentity) and the About card below prints it. Without one the header
   // said only years, license and two tags. This line is built ONLY from stored facts: the brokerage's name, the agent's own
@@ -391,7 +455,7 @@ export default async function AgentPublicProfilePage({
         <aside className="space-y-4" aria-label={`${firstName}'s listings and brokerage`} data-agent-listings-band="">
           {/* Active Listings — a listing with no photo yet shows the titled cover, never a blank box */}
           {listings.length > 0 && (
-            <Card className="gap-0 py-0">
+            <Card className="gap-0 py-0" data-agent-home-band="active">
               <CardContent className="p-5">
                 <h2 className="text-base font-semibold mb-3 flex items-center gap-2">
                   <HomeIcon className="h-4 w-4" aria-hidden="true" />
@@ -400,43 +464,31 @@ export default async function AgentPublicProfilePage({
                   {profile.listingsActive != null ? `Active Listings (${profile.listingsActive})` : "Active Listings"}
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:[&>*:only-child]:col-span-2">
-                  {listings.map((l) => {
-                    // The address once per card (lane TE). With no photo the card is TYPOGRAPHIC (lane UG): a thin band in the
-                    // brokerage's color with its mark, the street and "Photos coming soon", then the price large, the city and
-                    // the home's facts — the tall gradient tile it replaced held only the street.
-                    const photo = listingPhotoUrl(l.primary_photo_url)
-                    const cityLine = [l.city, l.state].filter(Boolean).join(", ")
-                    const facts = [photo ? "" : cityLine, l.bedrooms != null ? `${l.bedrooms} bd` : "", l.bathrooms != null ? `${l.bathrooms} ba` : "", l.sqft != null ? `${l.sqft.toLocaleString()} sqft` : ""].filter(Boolean)
-                    return (
-                      <Link
-                        key={l.id}
-                        href={`/listings/${l.id}`}
-                        className="group block overflow-hidden rounded-lg border hover:shadow-md transition-shadow text-sm"
-                        data-home-card=""
-                      >
-                        <HomeCover
-                          photoUrl={photo}
-                          title={l.address}
-                          subtitle={cityLine || null}
-                          brand={mark}
-                          compact={{ note: "Photos coming soon" }}
-                          className="aspect-[4/3]"
-                        />
-                        <div className="p-3">
-                          <p className={`${photo ? "" : "text-xl "}font-semibold`} style={{ color: brand }} data-home-card-price="">
-                            {fmtPrice(l.list_price)}
-                          </p>
-                          {photo ? <p className="text-xs text-gray-700 mt-0.5">{l.address}</p> : null}
-                          {facts.length > 0 ? <p className="text-xs text-gray-600 mt-1" data-home-card-facts="">{facts.join(" · ")}</p> : null}
-                          <p className="mt-2 text-xs font-semibold group-hover:underline" style={{ color: brand }}>See the home →</p>
-                        </div>
-                      </Link>
-                    )
-                  })}
+                  {listings.map(homeCard)}
                 </div>
               </CardContent>
             </Card>
           )}
+
+          {/* UNDER CONTRACT and SOLD — the agent's track record (wave 159 round QZ, lane YI — owner ruling 2026-12-26), each in its
+              own band, each home under its label (the one rule for a home under contract; "Sold"), and no showing button: a
+              card opens the home's page, which offers only questions for these. */}
+          {([
+            ["Under Contract", underContract, "under_contract"],
+            ["Recently Sold", sold, "sold"],
+          ] as const).map(([title, band, key]) => band.homes.length > 0 && (
+            <Card key={key} className="gap-0 py-0" data-agent-home-band={key}>
+              <CardContent className="p-5">
+                <h2 className="text-base font-semibold mb-3 flex items-center gap-2">
+                  <HomeIcon className="h-4 w-4" aria-hidden="true" />
+                  {band.count != null ? `${title} (${band.count})` : title}
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:[&>*:only-child]:col-span-2">
+                  {band.homes.map(homeCard)}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
 
           <Card className="gap-0 py-0" data-agent-brokerage-card="">
             <CardContent className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-2 text-xs text-gray-600">

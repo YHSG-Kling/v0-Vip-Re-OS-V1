@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
 import { redirect } from "next/navigation"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -80,6 +81,12 @@ export default async function SellerUpdatesPage({ params }: PageProps) {
     redirect("/dashboard/listings")
   }
 
+  // A home under contract is worded by the ONE rule (wave 159 round QZ, lane YI — lib/transactions/contingency-deadlines.ts
+  // underContractLabel): its deal's contingencies, read on the session in the session's tenant. Unread → "Under Contract".
+  const statusWords = listing.status === "pending"
+    ? underContractLabel((await readListingContractFacts(supabase, brokerageId, [listingId])).byListing[listingId] ?? null)
+    : listing.status
+
   // Calculate DOM
   const { data: listingMetrics } = await supabase
     .from("listing_metrics")
@@ -147,7 +154,7 @@ export default async function SellerUpdatesPage({ params }: PageProps) {
               variant={listing.status === "active" ? "default" : "secondary"}
               className={listing.status === "active" ? "bg-green-100 text-green-700" : ""}
             >
-              {listing.status}
+              {statusWords}
             </Badge>
           </div>
         </CardHeader>

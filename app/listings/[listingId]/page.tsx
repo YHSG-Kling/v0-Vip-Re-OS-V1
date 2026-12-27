@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
+import { readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
 import type { Metadata } from "next"
 import Image from "next/image"
 import { Card, CardContent } from "@/components/ui/card"
@@ -258,6 +259,10 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   // (header link, hero link, contact card, outside-agent form) and no "InStock" claim in its schema.org Offer — the visitor can
   // ask about it, or about a backup offer, through the inquiry door with its own consent wording.
   const underContract = listing.status === "pending"
+  // SOLD (wave 159 round QZ, lane YI — owner ruling 2026-12-26): a sold home never offers a showing either. It says Sold and
+  // offers "Ask about homes like this" through the same inquiry door (`listing_inquiry`) and consent wording.
+  const sold = listing.status === "sold"
+  const noShowing = underContract || sold
   const sessionToken = crypto.randomUUID()
   // The same analytics writer (smart_landing_sessions + listing_page_analytics); fire-and-forget.
   void logLandingSession({ listingId: listing.id, utmSource: search.utm_source, utmMedium: search.utm_medium, utmCampaign: search.utm_campaign, qrSource: search.qr_source, sessionToken })
@@ -382,11 +387,19 @@ export default async function PublicListingPage({ params, searchParams }: Listin
 
   const shown = await publicAddressDisplay(listing as any)
 
+  // THE ONE LABEL RULE for a home under contract (lib/transactions/contingency-deadlines.ts underContractLabel — lane YI): its deal
+  // in escrow, read pinned to the listing's own brokerage, says which — "Active Under Contract" while a contingency is open,
+  // "Pending" once every one is removed or waived, "Under Contract" when the deal records nothing or could not be read. Only the
+  // contingency columns are read; nothing financial reaches this public page.
+  const contract = underContract ? await readListingContractFacts(service, listing.brokerage_id, [listing.id]) : null
+  if (contract?.error) console.warn("[listing] the deal's contingencies were not read — the label reads \"Under Contract\":", contract.error)
+  const contractLabel = underContractLabel(contract?.byListing[listing.id] ?? null)
+
   const statusLabel =
     listing.status === "active"
       ? "For Sale"
       : listing.status === "pending"
-      ? "Under Contract"
+      ? contractLabel
       : listing.status === "sold"
       ? "Sold"
       : listing.status === "coming_soon"
@@ -408,7 +421,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   const pageUrl = `${siteUrl()}/listings/${listing.id}`
   const listingJsonLd = buildRealEstateListingJsonLd({
     name: shown.heading || "Listing",
-    description: (shown.description ?? "").slice(0, 300) || `${shown.heading} ${underContract ? "under contract" : "for sale"}`,
+    description: (shown.description ?? "").slice(0, 300) || `${shown.heading} ${sold ? "sold" : underContract ? "under contract" : "for sale"}`,
     url: pageUrl,
     imageUrl: heroPhoto?.file_url ?? null,
     streetAddress: shown.heading === listing.address ? listing.address : null,
@@ -417,7 +430,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
     price: listing.list_price,
     bedrooms: listing.bedrooms,
     bathrooms: listing.bathrooms,
-    available: !underContract,
+    available: !noShowing,
   })
   const breadcrumbJsonLd = buildBreadcrumbJsonLd({
     siteName: (await loadProductBrand(service)).name, siteUrl: siteUrl(),
@@ -435,7 +448,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             {brokerageName && <BrokerageBrand name={brokerageName} mark={mark} href={brokerageSiteHref} siteAttr="data-listing-brokerage-site" />}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <ScheduleShowingAnchor listingId={listing.id} sessionToken={sessionToken} underContract={underContract} />
+            <ScheduleShowingAnchor listingId={listing.id} sessionToken={sessionToken} underContract={underContract} sold={sold} />
           </div>
         </div>
       </header>
@@ -467,7 +480,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-1 px-4 sm:px-6 pt-3 text-sm font-medium">
               {mark ? <TenantMarkBadge brand={mark} /> : null}
               <span className="uppercase tracking-wide text-xs font-semibold opacity-90">Photos coming soon</span>
-              <a href="#schedule" className="inline-flex min-h-11 items-center underline underline-offset-2 opacity-95 hover:opacity-100">{underContract ? "Under contract — ask about this home" : "Request a showing to see it in person"}</a>
+              <a href="#schedule" className="inline-flex min-h-11 items-center underline underline-offset-2 opacity-95 hover:opacity-100">{sold ? "Sold — ask about homes like this" : underContract ? "Under contract — ask about this home" : "Request a showing to see it in person"}</a>
             </div>
           </div>
         )}
@@ -730,13 +743,13 @@ export default async function PublicListingPage({ params, searchParams }: Listin
               QZ, lane SE). Each request keeps its own door and its own consent wording (showing_request / listing_inquiry). */}
           <Card className="gap-0 border border-gray-200 border-t-[3px] border-t-[var(--tenant)] bg-gray-50 py-0 overflow-hidden scroll-mt-20" id="schedule">
             <CardContent className="p-5">
-              <ListingContactCard listingId={listingId} sessionToken={sessionToken} agentName={agentName} underContract={underContract} />
+              <ListingContactCard listingId={listingId} sessionToken={sessionToken} agentName={agentName} underContract={underContract} sold={sold} />
             </CardContent>
           </Card>
 
           {/* Outside-agent path — buyer agents at other brokerages can submit
-              an agent-to-agent showing request without portal access. Not for a home under contract (lane YD, above). */}
-          {!underContract && (
+              an agent-to-agent showing request without portal access. Not for a home under contract (lane YD, above) or sold (lane YI). */}
+          {!noShowing && (
             <div>
               <OutsideAgentShowingForm listingId={listingId} />
             </div>
