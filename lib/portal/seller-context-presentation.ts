@@ -117,6 +117,9 @@ export interface SellerContext {
   /** True when that deal read was REFUSED: whether an offer was accepted is then unknown, and the page says so rather than
    *  presenting the listing's own status as the whole story. Absent = not refused. */
   dealUnavailable?: boolean
+  /** The words for a stage under contract, by the one rule (lib/transactions/contingency-deadlines.ts underContractLabel), judged
+   *  on the server from the seller's own deal (wave 159 round QZ, lane YI). Absent / null: the stage's own label. */
+  contractStageLabel?: string | null
   agentId: string | null
 }
 
@@ -140,9 +143,16 @@ export function sellerListingStage(listingStatus: string | null | undefined, dea
   return (listingStatus ?? "").trim() || "active"
 }
 
+/** PURE — the words for the seller's stage: a stage under contract (`under_contract`, or the listing's own `pending`) reads the
+ *  one rule's label the server judged (contractStageLabel); every other stage its LISTING_STATUS_CONFIG label (wave 159 QZ, YI). */
+export function sellerStageLabel(stage: string, contractStageLabel?: string | null): string {
+  if ((stage === "under_contract" || stage === "pending") && contractStageLabel) return contractStageLabel
+  return (LISTING_STATUS_CONFIG[stage] ?? LISTING_STATUS_CONFIG.active).label
+}
+
 export const LISTING_STATUS_CONFIG: Record<string, { label: string; color: string }> = {
   active: { label: "Active", color: "bg-green-100 text-green-800" },
-  pending: { label: "Under Contract", color: "bg-amber-100 text-amber-800" }, // wave 159 QZ, lane YD (OI-P10-1): "Pending" says the contingencies are cleared — no deal records that (offer-bridge.ts moveListingUnderContract writes pending at contract)
+  pending: { label: "Under Contract", color: "bg-amber-100 text-amber-800" }, // wave 159 QZ, lane YD (OI-P10-1): the words when no deal's contingencies are read (fail closed); lane YI: sellerStageLabel prints the one rule's words (underContractLabel) when the server judged them
   under_contract: { label: "Under Contract", color: "bg-blue-100 text-blue-800" },
   coming_soon: { label: "Coming Soon", color: "bg-purple-100 text-purple-800" },
   sold: { label: "Sold", color: "bg-slate-100 text-slate-600" },

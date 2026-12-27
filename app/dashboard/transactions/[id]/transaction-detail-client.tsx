@@ -19,7 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Input } from "@/components/ui/input"
-import { ClosingDatesPanel } from "./closing-dates-panel"
+import { ClosingDatesPanel, ContingenciesPanel } from "./closing-dates-panel"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -2104,6 +2104,9 @@ export function TransactionDetailClient({
 
             {/* Closing dates — contract (on / on or before) vs expected vs actual (wave 148, lane 148I — owner ruling 21) */}
             <ClosingDatesPanel transactionId={transaction.id} />
+
+            {/* The contract's contingencies — "Mark removed" / "Undo"; the label the listing reads (wave 159 round QZ, lane YI) */}
+            <ContingenciesPanel transactionId={transaction.id} />
 
             {/* Health Card */}
             <Card>

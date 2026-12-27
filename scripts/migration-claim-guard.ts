@@ -472,7 +472,12 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // 7 → 8 (wave 159 Dec 26, round QZ lane YG — owner register OI-P6-3): m1599-a-vendor-states-its-own-availability.sql, an owner
 // SQL packet, NOT APPLIED — public.vendors.availability and its shape CHECK; no code reads or writes it yet. Applying it brings
 // this back to 7. Every file named: m795, m1353, m1500, m1510, m1590, m1596, m1598, m1599.
-const NOT_APPLIED_BASELINE = 8 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 8 → 9 (wave 159 Dec 26, round QZ lane YI — owner: "Listing status after a compliance-gate deal should go active-under
+// contract"): m1600-a-listing-with-a-deal-under-contract-is-pending.sql, an owner SQL packet, NOT APPLIED — a one-time DATA
+// backfill (no schema change): a listing with a same-tenant deal in escrow that the offer bridge's mover would have moved is set
+// to UNDER_CONTRACT / pending with the mover's lifecycle event; Step 0 refuses unless the owner-typed count still matches.
+// Applying it brings this back to 8. Every file named: m795, m1353, m1500, m1510, m1590, m1596, m1598, m1599, m1600.
+const NOT_APPLIED_BASELINE = 9 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

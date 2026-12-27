@@ -18,12 +18,17 @@ interface Props {
   /** A home UNDER CONTRACT, asked about a backup offer (wave 159 QZ, lane YD — OI-P10-1): the message starts with that request,
    *  so the agent knows what is asked. The same door, fields and consent as every question. */
   backupOffer?: boolean
+  /** A SOLD home, asked about homes like it (wave 159 QZ, lane YI — owner ruling 2026-12-26): the message starts with that
+   *  request. The same door, fields and consent as every question. */
+  similarHomes?: boolean
 }
 
 /** The words a backup-offer question starts with — the visitor can change them before sending. */
 const BACKUP_OFFER_MESSAGE = "I'd like to make a backup offer on this home. Please tell me how."
+/** The words a question about a sold home starts with. */
+const SIMILAR_HOMES_MESSAGE = "This home has sold. I'd like to hear about homes like it that are for sale."
 
-export function PublicInfoForm({ listingId, backupOffer = false }: Props) {
+export function PublicInfoForm({ listingId, backupOffer = false, similarHomes = false }: Props) {
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle")
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [consentBrand, setConsentBrand] = useState("our brokerage")
@@ -128,7 +133,7 @@ export function PublicInfoForm({ listingId, backupOffer = false }: Props) {
           id="info-message"
           name="message"
           rows={5}
-          defaultValue={backupOffer ? BACKUP_OFFER_MESSAGE : undefined}
+          defaultValue={backupOffer ? BACKUP_OFFER_MESSAGE : similarHomes ? SIMILAR_HOMES_MESSAGE : undefined}
           placeholder="I'm interested in this property and would like more information…"
           className="text-sm resize-none"
         />

@@ -3888,3 +3888,25 @@ File: `supabase/migrations/m1599-a-vendor-states-its-own-availability.sql`. Inde
 **After it runs:** regenerate the schema cache, then build the portal form (own row, through requireVendorActor) and the staff display.
 
 **Rollback:** drop the constraint, the column and the function (exact statements in the file header).
+
+## Packet — m1600: a listing with a deal under contract is pending (Dec 26, round QZ lane YI — owner ruling 2026-12-26)
+
+File: `supabase/migrations/m1600-a-listing-with-a-deal-under-contract-is-pending.sql`. Independent of every other packet. DATA only — no schema change, no schema cache to regenerate, and no code waits on it.
+
+**Status: NOT APPLIED.** Written by lane YI; only the integrator or the owner applies it.
+
+**Who runs it:** the owner in the SQL editor as postgres, or the integrator through the Supabase MCP once the owner has read BEFORE query 1. One transaction.
+
+**Why.** The owner: "Listing status after a compliance-gate deal should go active-under contract." The offer bridge moves a listing to `UNDER_CONTRACT` / `pending` when its deal is made (`lib/transactions/offer-bridge.ts` moveListingUnderContract). A deal made before that mover existed, or whose move was refused, left its listing `active` beside a deal in escrow. The code words a `pending` listing by its deal's contingencies ("Active Under Contract" / "Pending" / "Under Contract"), so the listing must be `pending` first.
+
+**The change:** exactly the mover's rule and writes, once. A listing (not archived) with a deal in escrow (`under_contract`, `pending`, `clear_to_close`; not deleted) in the SAME tenant, that the mover would not skip (status not `pending` / `sold`, stage not `UNDER_CONTRACT`), gets `lifecycle_stage = 'UNDER_CONTRACT'`, `status = 'pending'`, `updated_at = now()`, and one `lifecycle_events` row (`listing_stage_machine`, `lifecycle.UNDER_CONTRACT`, actor NULL, metadata from_state / to_state / winning_offer_id / transaction_id / `via: m1600_backfill` / from_status). The CONTRACT_SIGNED fan-out is not run — nobody is notified.
+
+**BEFORE readback:** not taken on the live database (lane YI did not query it). The owner runs BEFORE query 1 (the count and the rows), 2 (cross-tenant links — not moved), 3 (listings with two deals in escrow — the newest named) and 4 (stage `UNDER_CONTRACT` with another status — not moved), all in the file header, and types query 1's count into `m1600_expected`. It ships as -1, which Step 0 refuses.
+
+**Step 0:** refuses the whole packet, changing nothing, when a column it reads is missing, when the evidence table already exists (a second run), when the count was not typed, or when the live count differs from it. Step 4 refuses unless exactly that many listings moved and each has its event.
+
+**AFTER readback.** Run so far only on a local throwaway PostgreSQL 16 with stand-in tables.
+- **Positive:** moved = pending_now = events (the local run read `2|2|2`).
+- **Negative:** BEFORE query 1 again returns 0; no moved listing's deal is in another tenant or out of escrow (0). A cross-tenant deal, a lost deal, a deleted deal, an archived listing, a sold listing and a listing already at `UNDER_CONTRACT` did not move.
+
+**Rollback:** restore status, stage and `updated_at` from `public.listings_moved_by_m1600` (only rows still holding what the packet wrote), delete the events it wrote, drop the evidence table (exact statements in the file header).
