@@ -169,7 +169,7 @@ export async function recalculateCampaignROI(
       // kernel_events table ever existed, no FK, no reader anywhere after this
       // repoint, and the one writer wrote a literal null. The durable event
       // link that DOES exist is lifecycle_events, written beside every publish
-      // (app/actions/social-media-automation.ts:432, lib/ads/ad-creator.ts:626)
+      // (app/actions/social-media-automation.ts:433, lib/ads/ad-creator.ts:626)
       // — a per-row stamp would just be a second spelling of that (§6). See
       // supabase/migrations/m597-kernel-event-id-five-copies-of-a-link-to-a-
       // table-that-does-not-exist.sql.

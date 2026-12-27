@@ -5,7 +5,7 @@
 
 ## 1. Totals (numerator / denominator)
 
-Rows: **3239** — working **3113** · partial **0** · missing **58** · owner-held **68**. Consequential rows: 2868.
+Rows: **3238** — working **3112** · partial **0** · missing **58** · owner-held **68**. Consequential rows: 2867.
 
 | population | rows / scanned |
 |---|---|
@@ -18,7 +18,7 @@ Rows: **3239** — working **3113** · partial **0** · missing **58** · owner-
 | provider_egress | 7 |
 | http | 126 |
 | webhook | 29 |
-| server_action | 2080 |
+| server_action | 2079 |
 | server_action (read-only, not rows) | 1214 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
@@ -34,7 +34,7 @@ Rows: **3239** — working **3113** · partial **0** · missing **58** · owner-
 | manager_signal | 339 | 339 | 0 | 0 |
 | orchestrator_event | 8 | 8 | 0 | 0 |
 | provider_egress | 7 | 7 | 0 | 0 |
-| server_action | 2080 | 2051 | 0 | 0 |
+| server_action | 2079 | 2050 | 0 | 0 |
 | webhook | 29 | 29 | 0 | 0 |
 
 Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
@@ -61,8 +61,8 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | P3 command center · NL / voice · tasks · approvals | 782 | 766 | 0 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 539 | 519 | 0 | 17 |
 | P5 prospects · contacts · portal · conversation | 935 | 917 | 0 | 7 |
-| P6 marketing · content · channels · ads | 1029 | 1016 | 0 | 2 |
-| P7 listings · shopping agent · MLS / IDX | 555 | 551 | 0 | 2 |
+| P6 marketing · content · channels · ads | 1028 | 1015 | 0 | 2 |
+| P7 listings · shopping agent · MLS / IDX | 554 | 550 | 0 | 2 |
 | P8 offers · transactions · documents · closing | 1005 | 996 | 0 | 1 |
 | P9 commission · settlement · brokerage finance | 528 | 519 | 0 | 6 |
 | P10 recruiting · gamification · support · ops | 1053 | 1025 | 0 | 7 |
@@ -94,11 +94,11 @@ Unclassified rows (no plane matcher): 232.
 | Content-topic pool | 107 | 107 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
 | Brand / asset studio | 326 | 324 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
 | Paid advertising | 170 | 168 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
-| Outbound channels | 1192 | 1168 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
+| Outbound channels | 1191 | 1167 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
 | Campaign bundles / Refurbish / Omnipresence | 75 | 75 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
 | Events and community intelligence | 67 | 65 | 0 | 1 | `server_action:app/actions/open-house-automation.ts#monitorCompetingEvents` @ app/actions/open-house-automation.ts:1644 |
 | Circle learning and top producers | 10 | 10 | 0 | 0 | `server_action:app/actions/events-and-circles.ts#revokeCircleTacticAction` @ app/actions/events-and-circles.ts:153 |
-| Listing lifecycle | 373 | 372 | 0 | 0 | `kernel_event:listing_created` @ lib/kernel/event-fanout.ts:226 |
+| Listing lifecycle | 372 | 371 | 0 | 0 | `kernel_event:listing_created` @ lib/kernel/event-fanout.ts:226 |
 | Offers / counters | 431 | 428 | 0 | 1 | `http:/api/approvals/counter` @ app/api/approvals/counter/route.ts:21 |
 | Transaction / deal coordination | 391 | 390 | 0 | 0 | `server_action:app/actions/ai-closing-workflow.ts#aiGenerateClosingChecklist` @ app/actions/ai-closing-workflow.ts:26 |
 | Addenda / document intelligence | 182 | 182 | 0 | 0 | `kernel_event:document_requested` @ lib/kernel/event-fanout.ts:588 |
@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:759 → `checkSuppression` @ lib/providers/dispatch.ts:949 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:979 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1114 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1554 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2418.
 
-Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 83 rows hold for a human approver on the path; 2146 rows are decided by the signed-in person.
+Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 84 rows hold for a human approver on the path; 2144 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 

@@ -14,7 +14,9 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog"
-import { approveSocialPost, deleteSocialPost } from "@/app/actions/listing-media"
+import { deleteSocialPost } from "@/app/actions/listing-media"
+// approveSocialPost is the one social approval door (wave 159 round QZ; tombstone at app/actions/listing-media.ts).
+import { approveSocialPost } from "@/app/actions/social-media-automation"
 // createSocialPost moved to the compliance-gated survivor (wave 56, lane OC,
 // Task C duplicates sweep) — see tombstone at app/actions/listing-media.ts.
 import { createSocialPost } from "@/app/actions/social-publishing"

@@ -76,7 +76,20 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
       retired_with_tombstone: "communications.ts — tombstone names app/actions/contacts.ts:654",
       guards_rerun: RERUN + " — wave 157 lane 157O.3: scripts/wave157-o3-guard.ts W157-39 (the survivor's mirror driven, its disappearance caught)",
     } }] },
-  approveSocialPost: { verdict: "kept", class: "lane_domain", survivor: null, dependency: "both wired — listing-media.ts:329 (listing social panel) and social-media-automation.ts:464 (command center, social dashboard); app/actions/social* is lane 146E's domain and the approval door is contract C5 (approverFor)." },
+  // RETIRED (wave 159 round QZ, integration after lane YN; OI-P7-3 "one approver list at every door"). Was: kept, lane_domain —
+  // "both wired — listing-media.ts (listing social panel) and social-media-automation.ts (command center, social dashboard)".
+  approveSocialPost: { verdict: "retired", retiredTwins: [{
+    twin: "app/actions/listing-media.ts", survivor: "app/actions/social-media-automation.ts:415",
+    steps: {
+      file_function: "app/actions/listing-media.ts approveSocialPost(postId) — the listing media panel's Approve on a social post",
+      intended_behaviour: "a person approves a pending social post so it can be scheduled and published",
+      candidate_survivor: "app/actions/social-media-automation.ts:415 approveSocialPost — the social dashboard's, Command Center's and Campaign Center's approve door",
+      survivor_covers: "machine refusal, session tenant, the approver authority (requirePublishApprover, contract C5), the pending-only write counted to one row, scheduling of a draft, the author's notification, and the action ledger",
+      callers_migrated: "one caller: app/dashboard/listings/[id]/media/components/social-panel.tsx now imports approveSocialPost from social-media-automation; same { success, error } result",
+      unique_behaviour: "none — the twin's machine refusal and tenant gate are already on the survivor; its receipt action listing.social_post.approve is replaced by the survivor's ledgered decision. NOT kept on purpose: its any-seat admission and its write by id alone",
+      retired_with_tombstone: "listing-media.ts — tombstone names app/actions/social-media-automation.ts:415",
+      guards_rerun: RERUN + " — scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule for this twin too",
+    } }] },
   // checkCompliance — RECORDED AS RETIRED (wave 155 convergence). Lane 155R29 removed the row once the name stopped being a duplicate
   // and left this history in a comment; the wave-146 governance canary reads VERDICTS from this ledger's data, never from comments,
   // so a retirement with proof is recorded as one. Only link-to-video.ts checkCompliance (the video-script review) exports the name now.
@@ -291,16 +304,18 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
   unsaveProperty: { verdict: "kept", class: "both_wired", survivor: null, dependency: "idx-search.ts:340 (persona properties dashboard) and smart-insights.ts:888 (portal property detail)." },
   // PIN MOVED (wave 159 round QZ pass 11, lane YN): the survivor's export line :1361 → :1371 (lane YN's pending guard on
   // approveSocialPost, above it); same file, name and tombstone.
+  // PIN MOVED again (round QZ, integration after lane YN): :1371 → :1391 — rejectSocialPost, above it, now asks the approver
+  // authority and holds its write to a pending post. Same file, name and tombstone.
   updateSocialPost: { verdict: "retired", retiredTwins: [{
-    twin: "app/actions/social-publishing.ts", survivor: "app/actions/social-media-automation.ts:1371",
+    twin: "app/actions/social-publishing.ts", survivor: "app/actions/social-media-automation.ts:1391",
     steps: {
       file_function: "app/actions/social-publishing.ts:308 updateSocialPost(postId, params) (wave-155 base 6e562189)",
       intended_behaviour: "edit a draft / scheduled social post's content, media, schedule or platform",
-      candidate_survivor: "app/actions/social-media-automation.ts:1371 updateSocialPost — the post composer's edit (post-composer-dialog.tsx:61 import, :355 call)",
+      candidate_survivor: "app/actions/social-media-automation.ts:1391 updateSocialPost — the post composer's edit (post-composer-dialog.tsx:61 import, :355 call)",
       survivor_covers: "session gate (requireBrokerage), only draft / scheduled posts, a receipt (social.post.update), and now the tenant pin and the own-post rule",
       callers_migrated: "the twin had 0 importers and no string-keyed mention — nothing to migrate",
       unique_behaviour: "MERGED first: the per-user rule (an ordinary agent edits only their own post) and the tenant pin. NOT merged on purpose: the caller-supplied status (an author could move a post past review; approvers are compliance, TC, team lead, admin)",
-      retired_with_tombstone: "social-publishing.ts — tombstone names app/actions/social-media-automation.ts:1371",
+      retired_with_tombstone: "social-publishing.ts — tombstone names app/actions/social-media-automation.ts:1391",
       guards_rerun: RERUN + " — wave 155 lane 155R29: its own guard scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule",
     } }] },
 }
