@@ -43,6 +43,7 @@ import { KernelEvent } from "@/lib/kernel/events"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { VIDEO_FINISHED_STATUSES, VIDEO_IN_PROGRESS_STATUSES } from "@/lib/video/video-status"
 import { canonicalCampaignPieceType, type CampaignPieceType } from "@/lib/direct-mail/piece-type"
+import { DIRECT_MAIL_PENDING_APPROVAL_STATUS } from "@/lib/kernel/approval-pending"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { recruitCampaignRefusal } from "@/lib/recruiting/stale-recruit-policy"
 import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
@@ -643,6 +644,12 @@ export async function createDirectMailCampaign(
       piece_type:      pieceType,
       tracking_id:     trackingId,
       status:          "planning",
+      // ENTERS AT ITS PENDING SPELLING (wave 159 round QZ pass 11, lane YN — the ruling in force: a mailer is advertising, approved
+      // by a seat THE ONE decision admits before it prints). This insert wrote no approval_status, so every human-created mailer
+      // sat at NULL: no desk listed it (each reads PIECE_PENDING.direct_mail) and the send gate, which refused only the pending
+      // spellings, let it print unapproved. Now it waits where every desk looks, and lib/direct-mail/piece-type.ts
+      // campaignSendGate admits 'approved' alone.
+      approval_status: DIRECT_MAIL_PENDING_APPROVAL_STATUS,
       created_at:      new Date().toISOString(),
     })
     .select()
@@ -825,7 +832,7 @@ export async function submitDirectMailCampaign(params: {
 // This was an unwired DUPLICATE of the AI blog writer (re-exported by lib/kernel/index.ts,
 // called by nothing). It was merged onto the survivor and deleted:
 //   survivor door  app/actions/blog.ts:69 generateBlogPost (session-gated)
-//   survivor body  lib/kernel/content-creators.ts:1150 writeBlogPost
+//   survivor body  lib/kernel/content-creators.ts:1151 writeBlogPost
 // What it carried that the survivor lacked, now on the survivor: the umbrella campaign
 // verified in the tenant before it is written (verifyInTenant), and the insert on the service
 // client only after the gate (the survivor wrote through the cookie client, so the sessionless
@@ -886,7 +893,7 @@ export async function previewBlogPost(params: {
 // TOMBSTONE (§1.1). This was a SECOND blog publish door: re-exported from lib/kernel/index.ts and called by nothing. It
 // moved a post from any status straight to "published" on a service client, with the tenant taken from its argument and
 // no approval check — the one door the approval rules did not cover (lane 155J named it as the unwired gap in its
-// reopened-approval rule). SURVIVOR: app/actions/blog.ts:253 publishBlogPost — the session actor, the tenant from the
+// reopened-approval rule). SURVIVOR: app/actions/blog.ts:279 publishBlogPost — the session actor, the tenant from the
 // session, "approved before publishing", the reopened studio-asset check, and the record of the version that went out.
 // Merged onto the survivor FIRST: this door's one check the survivor lacked — a post with no content is not published.
 // ─────────────────────────────────────────────────────────────────────────────

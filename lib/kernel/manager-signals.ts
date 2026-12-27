@@ -20,6 +20,7 @@
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
+import { admitPending } from "@/lib/kernel/approval-pending"
 import { TENANT_ADMIN_USER_TYPES, BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { MANAGERS, MANAGER_COLLABORATIONS, type ManagerKey } from "@/lib/kernel/manager-registry"
 // Pure predicate only (the engine itself stays a lazy import in the handler below, as before).
@@ -115,9 +116,10 @@ async function proposeLeadIntroPostcard(
   const interest = (lead.property_interest as string | null)?.trim() || "your move"
 
   // Idempotency — one still-gated proposed lead-intro postcard per lead.
-  const { data: existing } = await supabase.from("direct_mail_campaigns").select("id")
+  // Lane YN: "still gated" is the mailer's ONE pending spelling (lib/kernel/approval-pending.ts PIECE_PENDING.direct_mail).
+  const { data: existing } = await admitPending(supabase.from("direct_mail_campaigns").select("id")
     .eq("brokerage_id", brokerageId).eq("lead_id", leadId)
-    .eq("target_audience", "ai_isa_lead_intro").eq("approval_status", "pending").maybeSingle()
+    .eq("target_audience", "ai_isa_lead_intro"), "direct_mail").maybeSingle()
   if (existing?.id) return "persona postcard already proposed (gated, deduped)"
 
   // Tracked book-a-consult QR (kind 'lead_intro' → book_meeting /book). Best-effort.

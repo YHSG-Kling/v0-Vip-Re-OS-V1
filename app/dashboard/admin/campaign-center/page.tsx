@@ -14,7 +14,7 @@ export const metadata = {
 
 const CHANNEL_LABEL: Record<string, string> = {
   social: "Social", email: "Email", newsletter: "Newsletter", blog: "Blog",
-  direct_mail: "Direct Mail", ad: "Ads", neighbor_farm: "Neighbor Farm", open_house: "Open House",
+  direct_mail: "Direct Mail", ad: "Ads", podcast: "Podcast", neighbor_farm: "Neighbor Farm", open_house: "Open House",
 }
 
 /**
@@ -38,10 +38,19 @@ export default async function CampaignCenterPage() {
     <div className="p-4 space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">Campaign Command Center</h1>
-        <span className="text-sm text-muted-foreground">{data.total} draft{data.total === 1 ? "" : "s"} awaiting approval</span>
+        <span className="text-sm text-muted-foreground">{data.total} draft{data.total === 1 ? "" : "s"} awaiting approval{data.refused.length ? ` · ${data.refused.length} channel${data.refused.length === 1 ? "" : "s"} couldn't load` : ""}</span>
       </div>
 
-      {data.total === 0 ? (
+      {/* Lane YN: a channel whose read was REFUSED says so — never an empty channel, never "nothing staged". */}
+      {data.refused.length > 0 && (
+        <Card className="p-3 text-sm text-amber-700" data-refused-channels>
+          {data.refused.map((f) => (
+            <div key={f.channel}>Couldn&apos;t load {CHANNEL_LABEL[f.channel] ?? f.channel} — {f.reason}. Its drafts may be waiting; nothing in it is shown or approved until it loads.</div>
+          ))}
+        </Card>
+      )}
+
+      {data.total === 0 && data.refused.length === 0 ? (
         <Card className="p-6 text-sm text-muted-foreground">Nothing staged right now — the bench fills this as plays run (Farm, Launch, Intent, Lookalike, Idle Hands).</Card>
       ) : (
         <>

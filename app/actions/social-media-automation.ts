@@ -21,6 +21,10 @@ import { parseAIJsonResponse } from "@/lib/ai/parse-json-response"
 // The ONE way a notifications row gets its tenant — the recipient's
 // users.brokerage_id, the exact value badge-counts compares against.
 import { resolveRecipientBrokerageId } from "@/lib/notifications/recipient-tenant"
+import { admitPending, isPendingState } from "@/lib/kernel/approval-pending"
+
+/** The one sentence for a social post that is no longer awaiting a person (lane YN) — the Campaign Center's own words. */
+const POST_ALREADY_DECIDED = "Already decided, or not found — nothing was approved."
 
 /**
  * Tenant guard — requires authenticated session with a brokerage.
@@ -444,16 +448,21 @@ export async function approveSocialPost(postId: string, _approverUserId?: string
   const ledgered = async () => {
     const { data: current, error: currentError } = await supabase
       .from("social_posts")
-      .select("status, scheduled_for, user_id")
+      .select("status, scheduled_for, user_id, approval_status")
       .eq("id", postId)
       .eq("brokerage_id", auth.brokerageId)
       .maybeSingle()
     if (currentError) throw currentError
+    // ONLY A POST STILL AWAITING A PERSON (wave 159 round QZ pass 11, lane YN). TOMBSTONE: this door had no pending guard of its
+    // own — it re-approved an approved post (a second approver and time over the first), approved a REJECTED one back to life,
+    // and a write that matched nothing (CLAUDE.md §3) read as an approval. It now reads the post at its pending spelling
+    // (lib/kernel/approval-pending.ts PIECE_PENDING.social), holds the write to that state, and COUNTS the rows it changed.
+    if (!isPendingState("social", current as Record<string, unknown> | null)) return { success: false, error: POST_ALREADY_DECIDED }
     // "pending_approval" was never a valid status, so this arm could never
     // match. Approval-pending posts are drafts; the gate is approval_status.
     const needsScheduling = current?.status === "draft"
 
-    const { data: post, error } = await supabase
+    const { data: released, error } = await admitPending(supabase
       .from("social_posts")
       .update({
         approval_status: "approved",
@@ -466,11 +475,12 @@ export async function approveSocialPost(postId: string, _approverUserId?: string
         }),
       })
       .eq("id", postId)
-      .eq("brokerage_id", auth.brokerageId)
+      .eq("brokerage_id", auth.brokerageId), "social")
       .select()
-      .maybeSingle()
 
     if (error) throw error
+    if (!Array.isArray(released) || released.length !== 1) return { success: false, error: POST_ALREADY_DECIDED }
+    const post = released[0]
 
     // TELL THE AUTHOR — ported 2026-09-03 from the deleted duplicate
     // app/actions/social-publishing.ts handleContentApproved (orphan doctrine

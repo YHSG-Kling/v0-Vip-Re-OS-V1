@@ -21,6 +21,7 @@ import { applyTenantScope, type TenantScope } from "@/lib/kernel/tenant-scope"
 import { evaluateApprovalSla, type ApprovalSlaLevel } from "./approval-sla"
 import {
   BLOG_PENDING_PUBLISH_STATUSES,
+  BLOG_REJECTED_PUBLISH_STATUS,
   NEWSLETTER_PENDING_APPROVAL_STATUSES,
   AD_CREATIVE_PENDING_APPROVAL_STATUSES,
   DIRECT_MAIL_PENDING_APPROVAL_STATUS,
@@ -317,7 +318,12 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
     },
     approve: () => ({ publish_status: "approved" }),
     approveGuard: (q) => q.in("publish_status", [...BLOG_PENDING_PUBLISH_STATUSES]),
-    reject: () => ({ publish_status: "archived" }),
+    // ONE REJECTION SPELLING (wave 159 round QZ pass 11, lane YN — §6). TOMBSTONE: this patch wrote publish_status 'archived', a
+    // second spelling of the canonical rejection. It was UNREACHABLE: rejectContentSource (below) returns through the canonical
+    // transition for every MARKETING_ASSET_QUEUES queue — blog included — before it reaches `src.reject`, so no Command Center
+    // rejection ever wrote it. Survivor: lib/kernel/approval-queue-aggregator.ts:280 applyMarketingAssetRejection (publish_status
+    // BLOG_REJECTED_PUBLISH_STATUS). The member stays only because ContentSource requires one, and it now names the same value.
+    reject: () => ({ publish_status: BLOG_REJECTED_PUBLISH_STATUS }),
   },
 
   // ── Podcast episodes — generated, then deliverable-gated before distribution.

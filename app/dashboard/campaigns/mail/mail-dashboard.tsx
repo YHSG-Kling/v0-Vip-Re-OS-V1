@@ -26,6 +26,8 @@ export interface Campaign {
   design_url: string | null
   quantity: number
   status: "planning" | "approved" | "printed" | "mailed"
+  /** The decision state (lane YN): a mailer prints only at 'approved'; every human-created one enters at 'pending'. */
+  approval_status?: string | null
   created_at: string
   mailing_date: string | null
   per_piece_cost: number | null

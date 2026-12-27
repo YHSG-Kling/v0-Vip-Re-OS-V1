@@ -552,8 +552,14 @@ export async function resolveTenantSenderAddress(args: { brokerageId: string; te
 
 // ─── 4d. THE CAMPAIGN SEND GATE (wave 151, lane 151H) ─────────────────────────
 
-/** approval_status spellings that mean "a human has NOT yet approved" — the Send button cannot step over them. */
-const UNAPPROVED_APPROVAL_STATUSES = new Set(["pending", "pending_review", "rejected", "needs_changes"])
+/** The ONE approval_status a mailer prints at: a seat THE ONE decision admits wrote it (lib/kernel/approval-authority.ts
+ *  decideContentPieceApproval → lib/kernel/approval-queue-aggregator.ts applyMarketingAssetApproval). */
+const APPROVED_APPROVAL_STATUS = "approved"
+// TOMBSTONE (wave 159 round QZ pass 11, lane YN — the ruling in force: a mailer is advertising, approved by a seat the one decision
+// admits before it prints; "not yet decided", NULL included, is NOT approved). UNAPPROVED_APPROVAL_STATUSES (pending /
+// pending_review / rejected / needs_changes) listed the refusals, so every value it did not name — NULL, which the one creator
+// (lib/kernel/marketing.ts createDirectMailCampaign) wrote on every human-created mailer — passed the gate and printed unapproved.
+// Survivor: APPROVED_APPROVAL_STATUS above — the gate admits that one value and refuses everything else (fail closed).
 
 interface CampaignSendGateInput {
   approvalStatus: string | null | undefined
@@ -574,8 +580,9 @@ type CampaignSendGate =
  *  documented fail-open for the budget half); an AFFIRMATIVE refusal stops the send. */
 export function campaignSendGate(input: CampaignSendGateInput): CampaignSendGate {
   const approval = String(input.approvalStatus ?? "").trim().toLowerCase()
-  if (UNAPPROVED_APPROVAL_STATUSES.has(approval)) {
-    return { ok: false, code: "not_approved", reason: `the campaign is awaiting approval (approval_status ${approval}) — a tenant approver clears it before anything is printed` }
+  if (approval !== APPROVED_APPROVAL_STATUS) {
+    const state = approval === "" ? "no approval is recorded" : approval === "rejected" ? "it was rejected" : `its approval is '${approval}', not approved`
+    return { ok: false, code: "not_approved", reason: `the campaign is not approved yet (${state}) — someone allowed to approve it approves it (Approve on the mail dashboard, or the Campaign Center) before anything is printed` }
   }
   if (String(input.status ?? "") === "mailed") return { ok: false, code: "already_mailed", reason: "the campaign is already mailed" }
   if (!(input.pieces > 0)) return { ok: false, code: "no_pieces", reason: "no pending recipients to mail" }
