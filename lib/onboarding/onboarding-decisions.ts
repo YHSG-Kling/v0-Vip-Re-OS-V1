@@ -19,6 +19,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { admitPending } from "@/lib/kernel/approval-pending"
 
 type Svc = SupabaseClient<any, any, any>
 
@@ -180,10 +181,12 @@ export async function loadOnboardingDecisionFacts(
     svc.from("brokerages").select("slug").eq("id", input.brokerageId).maybeSingle(),
     svc.from("documents").select("id", { count: "exact", head: true })
       .eq("brokerage_id", input.brokerageId).not("scanned_at", "is", null),
-    svc.from("social_posts").select("id", { count: "exact", head: true })
-      .eq("brokerage_id", input.brokerageId).eq("approval_status", "pending").eq("ai_generated", true),
-    svc.from("newsletter_campaigns").select("id", { count: "exact", head: true })
-      .eq("brokerage_id", input.brokerageId).eq("approval_status", "pending_review").eq("is_ai_generated", true),
+    // Lane YN: "waiting for a person" is read at each piece's ONE pending spelling (lib/kernel/approval-pending.ts PIECE_PENDING)
+    // — the same column and idea every approval desk reads — never a restated literal that can drift from the writers.
+    admitPending(svc.from("social_posts").select("id", { count: "exact", head: true })
+      .eq("brokerage_id", input.brokerageId), "social").eq("ai_generated", true),
+    admitPending(svc.from("newsletter_campaigns").select("id", { count: "exact", head: true })
+      .eq("brokerage_id", input.brokerageId), "newsletter").eq("is_ai_generated", true),
   ])
 
   // The sphere ranked list — the strongest onboarding evidence there is.

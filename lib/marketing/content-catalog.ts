@@ -28,7 +28,7 @@ import { documentOpenHref } from "@/lib/storage/signed-doc-url"
 import { MANAGERS, PLATFORM_MANAGERS } from "@/lib/kernel/manager-registry"
 import { CHANNEL_LABEL } from "@/app/components/layout/plain-label"
 import { toCanonicalRole } from "@/lib/security/types"
-import { AD_CREATIVE_PENDING_APPROVAL_STATUSES } from "@/lib/kernel/approval-pending"
+import { AD_CREATIVE_PENDING_APPROVAL_STATUSES, isPendingState } from "@/lib/kernel/approval-pending"
 
 type Db = SupabaseClient<any, any, any>
 type Row = Record<string, any>
@@ -710,7 +710,10 @@ export const CONTENT_CATALOG_SOURCES: readonly CatalogSource[] = [
   { table: "blog_posts", family: "web", owner: { column: "agent_user_id", kind: "user" }, teamColumn: "team_id", visibilityColumn: "visibility_scope", orderColumn: "created_at", campaignColumn: "marketing_campaign_id", artifacts: ["blog"],
     columns: ["id", "agent_user_id", "team_id", "visibility_scope", "title", "excerpt", "publish_status", "approval_status", "published_at", "slug", "featured_image_url", "wordpress_post_id", "view_count_total", "share_count_total", "seo_score", "marketing_campaign_id", "created_at"],
     map: (r) => ({ title: s(r.title), artifactType: "blog_post", artifact: "blog", channels: ["web", "seo"], rawStatus: s(r.publish_status),
-      status: r.publish_status === "published" ? "posted" : r.publish_status === "scheduled" ? "queued" : r.publish_status === "approved" ? "ready" : r.publish_status === "pending_review" ? "awaiting_approval" : r.publish_status === "rejected" ? "rejected" : r.publish_status === "archived" ? "cancelled" : r.publish_status === "draft" ? "draft" : "outcome_unknown",
+      // Lane YN: "awaiting a person" is the post's ONE pending spelling (lib/kernel/approval-pending.ts PIECE_PENDING.blog — 'draft'
+      // or 'pending_review'), the state every approval desk lists. TOMBSTONE: this map named 'pending_review' alone and read a
+      // bench-staged 'draft' as "Draft", so the Studio offered no decision on a post the desks all showed as waiting.
+      status: r.publish_status === "published" ? "posted" : r.publish_status === "scheduled" ? "queued" : r.publish_status === "approved" ? "ready" : isPendingState("blog", r) ? "awaiting_approval" : r.publish_status === "rejected" ? "rejected" : r.publish_status === "archived" ? "cancelled" : "outcome_unknown",
       preview: clip(r.excerpt), thumbnailUrl: s(r.featured_image_url), campaignId: s(r.marketing_campaign_id), creatorUserId: s(r.agent_user_id), teamId: s(r.team_id), visibility: s(r.visibility_scope), mime: "text/html",
       destinationUrls: s(r.slug) ? [`/blog/${r.slug}`] : [], receipts: [...receipt("wordpress", r.wordpress_post_id, null), ...receipt("published", null, r.published_at)],
       engagement: metrics({ views: r.view_count_total, shares: r.share_count_total, seo_score: r.seo_score }), link: "/dashboard/marketing/blog" }) },

@@ -18,6 +18,7 @@
  * Run: npx tsx scripts/governance-surfaces-simulator.ts  (npm run test:governance-surfaces)
  */
 import { CONTENT_SOURCES } from "../lib/kernel/approval-sources"
+import { BLOG_REJECTED_PUBLISH_STATUS } from "../lib/kernel/approval-pending"
 
 let passed = 0, failed = 0
 const failures: string[] = []
@@ -54,7 +55,10 @@ function testPure() {
   const bl = CONTENT_SOURCES.blog
   const ba = bl.toAction({ id: "b1", brokerage_id: "b", title: "Spring market in Maple Grove", excerpt: "What's happening", content: "x".repeat(2000), created_at: now.toISOString() }, now)
   check("blog → approve_blog_post + truncated preview", ba.actionType === "approve_blog_post" && String(ba.actionInput.content_preview).endsWith("…"))
-  check("blog approve → approved (publish), reject → archived", (bl.approve("u") as any).publish_status === "approved" && (bl.reject("u") as any).publish_status === "archived")
+  // PIN MOVED (wave 159 round QZ pass 11, lane YN — §6 one rejection spelling): the pin read "reject → archived", a second spelling
+  // of the canonical rejection that no rejection ever wrote (rejectContentSource returns through applyMarketingAssetRejection for
+  // the blog queue first). The rule pinned: the source's reject names the canonical rejected spelling, never one of its own.
+  check("blog approve → approved (publish), reject → the canonical rejected spelling (BLOG_REJECTED_PUBLISH_STATUS)", (bl.approve("u") as any).publish_status === "approved" && (bl.reject("u") as any).publish_status === BLOG_REJECTED_PUBLISH_STATUS)
   const pc = CONTENT_SOURCES.podcast
   const poa = pc.toAction({ id: "p1", brokerage_id: "b", title: "Episode 7", description: "Market chat", audio_url: "https://x/ep7.mp3", created_at: now.toISOString() }, now)
   check("podcast → approve_podcast_episode + audio in preview", poa.actionType === "approve_podcast_episode" && poa.actionInput.audio_url === "https://x/ep7.mp3")

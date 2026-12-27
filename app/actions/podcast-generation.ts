@@ -506,6 +506,15 @@ export async function publishPodcastEpisode(
       return { success: false, error: "Unauthorized" }
     }
 
+    // NOTHING IS DISTRIBUTED UNAPPROVED (wave 159 round QZ pass 11, lane YN — the ruling in force: a podcast episode is published
+    // content, approved by a seat THE ONE decision admits before it is distributed; "not yet decided", NULL included, is NOT
+    // approved). TOMBSTONE: this door syndicated to the host (or scheduled) whatever approval_status the episode held, so an episode
+    // nobody had decided went out the moment its agent clicked Publish. It reads 'approved' alone — the one value the distributor
+    // (app/api/cron/distribute-podcast-episodes) ships — and every other state is refused before anything is written or sent.
+    if (String((episode as { approval_status?: unknown }).approval_status ?? "") !== "approved") {
+      return { success: false, error: "This episode is not approved yet, so nothing was published or scheduled. Once its audio is generated it is approved on the Approvals page by someone allowed to approve it; then publish it here." }
+    }
+
     // ══════════════════════════════════════════════════════════════════════════
     // KERNEL: Check Brand Compliance Before Publishing
     // ══════════════════════════════════════════════════════════════════════════

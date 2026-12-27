@@ -116,7 +116,7 @@ export async function generateBlogPost(
 // itself as an endpoint.
 async function resolveBlogActor(
   claimedUserId: string,
-): Promise<{ ok: true; userId: string; brokerageId: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; userId: string; brokerageId: string; userType: string | null } | { ok: false; error: string }> {
   const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) {
     return { ok: false, error: "Not authenticated" }
@@ -126,7 +126,7 @@ async function resolveBlogActor(
   if (claimedUserId && claimedUserId !== ctx.userId) {
     return { ok: false, error: "Identity mismatch — you may only act as yourself" }
   }
-  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId }
+  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType || null }
 }
 
 // ─── updateBlogPost ───────────────────────────────────────────────────────────
@@ -153,6 +153,24 @@ export async function updateBlogPost(
     return { success: false, error: "Blog post not found" }
   }
 
+  // ── 1b. A DECISION IS NOT AN EDIT (wave 159 round QZ pass 11, lane YN — the ruling in force: ONE approver list at every door,
+  // decideContentPieceApproval). TOMBSTONE: publishStatus was written here like any other field, so the editor's Approve set
+  // 'approved' with no approver check (any staff seat that could open the post approved it), 'rejected' with no reason and no
+  // decision, and Publish shipped a post nobody had approved. Now: an approval rides THE ONE decision and the one canonical
+  // transition, held to the still-pending post and counted, on the ledger (lib/kernel/campaign-center.ts approveCampaignItem —
+  // the Campaign Center's own path); a rejection is refused here and pointed to the desk, which records its reason; Publish
+  // needs a post already approved. A decision is never folded into an edit.
+  const decisionStatus = updates.publishStatus === "approved" || updates.publishStatus === "rejected" || updates.publishStatus === "published"
+  if (decisionStatus && Object.keys(updates).some((k) => k !== "publishStatus" && (updates as Record<string, unknown>)[k] !== undefined)) {
+    return { success: false, error: "Change the post's status on its own, after saving your edits — nothing was changed." }
+  }
+  if (updates.publishStatus === "rejected") {
+    return { success: false, error: "A blog post is rejected on the Approvals page, where the reason is recorded — nothing was changed here." }
+  }
+  if (updates.publishStatus === "published" && existingPost.publish_status !== "approved" && existingPost.publish_status !== "published") {
+    return { success: false, error: "This post is not approved yet, so nothing was published. Approve it first (the Approve step here, or the Approvals page) — someone allowed to approve it decides." }
+  }
+
   // ── 2. If moving to 'approved', run brand compliance ────────────────────────
   if (updates.publishStatus === "approved" && existingPost.publish_status !== "approved") {
     const { data: fullPost } = await supabase
@@ -176,6 +194,14 @@ export async function updateBlogPost(
         }
       }
     }
+  }
+
+  // ── 2b. The approval itself: THE ONE decision + the one canonical transition (lane YN) ────────────────────
+  if (updates.publishStatus === "approved") {
+    const { approveCampaignItem } = await import("@/lib/kernel/campaign-center")
+    const decided = await approveCampaignItem({ brokerageId: actor.brokerageId, userId: actor.userId, userType: actor.userType, door: "blog_editor" }, "blog", postId)
+    if (!decided.ok) return { success: false, error: decided.note ?? "The approval was refused without a reason — nothing was approved." }
+    return { success: true }
   }
 
   // ── 3. Update blog_posts ────────────────────────────────────────────────────

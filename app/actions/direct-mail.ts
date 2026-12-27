@@ -264,6 +264,21 @@ export async function updateMailCampaign(
     if (!actor.isAuthenticated || !actor.userId || !actor.brokerageId) {
       return { success: false, error: "Not signed in to a brokerage" }
     }
+    // APPROVING IS NOT AN EDIT (wave 159 round QZ pass 11, lane YN — the ruling in force: ONE approver list at every door,
+    // decideContentPieceApproval). TOMBSTONE: `status: "approved"` was written here like any other field — no approver check, no
+    // pending guard, no approval_status — so the mail dashboard's Approve marked a campaign approved that nobody had decided. The
+    // request now rides the one decision and the one canonical transition, held to the still-pending row and counted, on the
+    // ledger (survivor: lib/kernel/campaign-center.ts approveCampaignItem, the Campaign Center's own path), and an approval is
+    // never folded into an edit.
+    if (updates.status === "approved") {
+      const edits = Object.keys(updates).filter((k) => k !== "status" && (updates as Record<string, unknown>)[k] !== undefined)
+      if (edits.length) return { success: false, error: "Approve the campaign on its own, after saving your edits — nothing was changed." }
+      const { approveCampaignItem } = await import("@/lib/kernel/campaign-center")
+      const decided = await approveCampaignItem({ brokerageId: actor.brokerageId, userId: actor.userId, userType: actor.userType || null, door: "mail_dashboard" }, "direct_mail", campaignId)
+      if (!decided.ok) return { success: false, error: decided.note ?? "The approval was refused without a reason — nothing was approved." }
+      revalidatePath("/dashboard/campaigns/mail")
+      return { success: true }
+    }
     const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
     return resultFamily(await ledgerSessionAction({ brokerageId: actor.brokerageId, action: "marketing.direct_mail_campaign.update", actor: { type: "user", userId: actor.userId }, subject: { type: "direct_mail_campaign", id: campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
     const supabase = await createClient()
@@ -1059,8 +1074,9 @@ export async function sendCampaign(params: SendCampaignParams) {
     const route = routeMailFormat(formatForCampaignPieceType(campaign.piece_type as string | null))
 
     // ── WAVE 151 (lane 151H): TENANT APPROVAL BEFORE SEND + THE SPEND GUARD OVER THE WHOLE BATCH ──
-    // A campaign a human has not yet approved (approval_status pending / pending_review / rejected) is refused here — the Send
-    // click cannot step over the approval queue. The spend guard asks the SAME billing resolver the dispatcher asks per piece
+    // A campaign that is not APPROVED is refused here — any approval_status but 'approved', NULL included (wave 159 round QZ pass
+    // 11, lane YN: "not yet decided" is not approved) — so the Send click cannot step over the approval queue. The spend guard
+    // asks the SAME billing resolver the dispatcher asks per piece
     // (lib/billing/billing-access.ts mayUseAndAfford — the tenant's mail budget + subscription), but for pieces × the ONE Lob
     // price BEFORE the first piece, so a 500-piece campaign is refused at piece 0 and not at piece 300. The preview is kept
     // as evidence on the campaign (spend_preview, m981). A degraded budget read proceeds with a warning (the dispatcher's
