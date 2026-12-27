@@ -437,8 +437,8 @@ export async function requirePublishApprover(input: {
 // FAIL CLOSED: any refused read refuses, with its reason; a machine seat is refused first (N25).
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
-/** The marketing pieces the three doors decide by this rule (the Command Center's content-queue keys, one vocabulary — §6). */
-const CONTENT_PIECE_KINDS = ["newsletter", "blog", "podcast", "direct_mail", "ad_creative"] as const
+/** The marketing pieces every door decides by this rule (the Command Center's content-queue keys, one vocabulary — §6; lane YM: the ONE list the doors derive theirs from). */
+export const CONTENT_PIECE_KINDS = ["newsletter", "blog", "podcast", "direct_mail", "ad_creative"] as const
 export type ContentPieceKind = (typeof CONTENT_PIECE_KINDS)[number]
 
 /** Whose piece each kind holds: its table, the owner column and that column's id class (agents.id ≠ users.id — CLAUDE.md §3). An
@@ -3131,4 +3131,14 @@ export async function loadAuthorityControls(client: Db | undefined, session: { u
     routineCovered: grants.some((g) => g.inForce && g.purposes.includes("ai_isa")),
     voiceDropGap: lacking ? { grantId: lacking.id, channels: lacking.channels, maxPerDay: lacking.max_per_day, expiresAt: lacking.expires_at } : null,
   }
+}
+
+/**
+ * IS THIS ONE OF THE PIECES THE ONE FUNCTION DECIDES? (wave 159 round QZ pass 11, lane YM — item 4: each door kept its own copy of
+ * the list: the admin console's CONSOLE_PIECE_KIND map and the Campaign Center's channel map). A door asks this with its own kind
+ * name — the console's asset kind, the Campaign Center's channel — and the answer narrows it to the piece kind, from
+ * CONTENT_PIECE_KINDS alone. A Campaign Center `ad` (an ad_campaigns row) is not the `ad_creative` piece and is not admitted.
+ */
+export function isContentPieceKind(kind: string | null | undefined): kind is ContentPieceKind {
+  return (CONTENT_PIECE_KINDS as readonly string[]).includes(String(kind ?? ""))
 }

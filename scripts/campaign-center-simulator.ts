@@ -32,16 +32,24 @@ async function main() {
     check("each draft carries its PLAY tag", mine.filter(i => i.play === "Farm Play").length === 2)
     check("every surfaced item is gated (pending/draft, never published)", mine.every(i => /pending|draft|planning|awaiting/.test(i.status)))
 
-    // ACTIONABLE: approve one item through its gate (the email) → flips to approved.
+    // ACTIONABLE (wave 159 round QZ pass 11, lane YM — the fifth door): each item is decided by its OWN rule with the session
+    // seat, and the page never writes a social post or an email itself — those are decided at their own (session) doors, which a
+    // script does not have, so here they are REFUSED with their reason and stay pending. The mailer takes THE ONE decision
+    // (decideContentPieceApproval) for the agent's own seat: approved, or refused with the reason (a recorded publication policy).
     const aprUser = (agent as any).user_id
-    const r1 = await approveCampaignItem(brokerageId, "email", (em as any).id, aprUser, svc)
+    const { data: seatRow } = await svc.from("users").select("user_type").eq("id", aprUser).maybeSingle()
+    const seat = { brokerageId, userId: aprUser, userType: ((seatRow as any)?.user_type as string | null) ?? null }
+    const r1 = await approveCampaignItem(seat, "email", (em as any).id, {}, svc)
     const { data: emAfter } = await svc.from("email_campaigns").select("approval_status").eq("id", (em as any).id).single()
-    check("approve item: email flipped pending → approved through the gate", r1.ok && (emAfter as any).approval_status === "approved")
-    // Approve the whole Farm Play (social + direct_mail remaining).
-    const rp = await approveCampaignPlay(brokerageId, "Farm Play", aprUser, svc)
-    const { data: spAfter } = await svc.from("social_posts").select("approval_status").eq("id", (sp as any).id).single()
+    check("approve item: an email without its own door is refused WITH a reason, and stays pending (the page never writes it)", !r1.ok && !!r1.note && (emAfter as any).approval_status === "pending")
+    const rd = await approveCampaignItem(seat, "direct_mail", (dm as any).id, {}, svc)
     const { data: dmAfter } = await svc.from("direct_mail_campaigns").select("approval_status").eq("id", (dm as any).id).single()
-    check("approve play: the Farm Play's social + direct_mail flipped to approved", rp.approved >= 2 && (spAfter as any).approval_status === "approved" && (dmAfter as any).approval_status === "approved")
+    check("approve item: the agent's own mailer takes the one decision — approved, or refused with its reason (never a bare 'not ok')", rd.ok ? (dmAfter as any).approval_status === "approved" : !!rd.note && (dmAfter as any).approval_status === "pending")
+    // Approve the whole Farm Play (social + email): each item takes the same per-item decision, each refusal carries its reason.
+    const rp = await approveCampaignPlay(seat, "Farm Play", {}, svc)
+    const { data: spAfter } = await svc.from("social_posts").select("approval_status").eq("id", (sp as any).id).single()
+    const mineRefused = rp.refusals.filter((x) => [(em as any).id, (sp as any).id].includes(x.id))
+    check("approve play: the Farm Play's social + email come back refused, each with its reason (never a bare count), still pending", mineRefused.length === 2 && mineRefused.every((x) => x.reason.length > 0) && rp.needsAttention === rp.refusals.length && (spAfter as any).approval_status === "pending")
   } finally {
     for (const c of [...cleanup].reverse()) { try { await svc.from(c.table).delete().eq("id", c.id) } catch {} }
     const { count } = await svc.from("listings").select("id", { count: "exact", head: true }).like("address", `${TAG}%`)

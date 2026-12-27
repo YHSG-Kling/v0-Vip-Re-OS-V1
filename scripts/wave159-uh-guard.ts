@@ -454,7 +454,9 @@ async function main() {
     check("U11 POSITIVE CONTROL the reach-rule scan fails a copy that no longer admits the compliance officer", !admits(oversight.replace(/basis: "compliance officer — tenant-wide oversight"/g, 'basis: "x"')))
     check("U11 FACT the Approvals page's reach rule admits exactly the seats the order line names: the agent (own work), their team lead, an admin within their office grant, a compliance officer tenant-wide",
       admits(oversight))
-    const PENDING = ["NEWSLETTER_PENDING_APPROVAL_STATUSES", "AD_CREATIVE_PENDING_APPROVAL_STATUSES", "BLOG_PENDING_PUBLISH_STATUS", "PODCAST_PENDING_STATUS"]
+    // PIN MOVED (wave 159 round QZ pass 11, lane YM): both doors read a blog post's pending state as BLOG_PENDING_PUBLISH_STATUSES — the
+    // two pre-decision spellings its writers write, derived in lib/kernel/approval-pending.ts from BLOG_PENDING_PUBLISH_STATUS. Same rule.
+    const PENDING = ["NEWSLETTER_PENDING_APPROVAL_STATUSES", "AD_CREATIVE_PENDING_APPROVAL_STATUSES", "BLOG_PENDING_PUBLISH_STATUSES", "PODCAST_PENDING_STATUS"]
     const oneVocabulary = (a: string, b: string) => PENDING.every((k) => new RegExp(`\\b${k}\\b`).test(a) && new RegExp(`\\b${k}\\b`).test(b))
     check("U11 POSITIVE CONTROL the vocabulary check fails a copy of one door that spells its own pending state", !oneVocabulary(agg.replace(/BLOG_PENDING_PUBLISH_STATUS/g, '"draft"'), src2))
     check("U11 FACT no order: both doors read ONE pending vocabulary (lib/kernel/approval-pending.ts) for the four kinds, so a decision at either takes the piece out of both, and neither door's gate reads the other's decision",
