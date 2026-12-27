@@ -24,11 +24,16 @@ export interface CampaignItem {
   createdAt: string
 }
 
+/** A channel whose read was REFUSED (lane YN): it is shown as "couldn't load", never as a channel with nothing waiting. */
+export interface CampaignChannelRefusal { channel: CampaignChannel; reason: string }
+
 export interface CampaignCenterData {
   items: CampaignItem[]
   byChannel: Record<string, number>
   byPlay: Record<string, number>
   total: number
+  /** Every channel whose read came back refused — `total` counts only the channels that loaded. */
+  refused: CampaignChannelRefusal[]
 }
 
 /** Pure: extract the play tag from an AI brief / rationale / name. */
@@ -64,6 +69,16 @@ export async function loadCampaignCenter(brokerageId: string, client?: Svc): Pro
     supabase.from("open_house_events").select("id, title, status, created_at").eq("brokerage_id", brokerageId).eq("status", "draft").limit(200),
   ])
 
+  // A REFUSED READ IS NOT AN EMPTY CHANNEL (wave 159 round QZ pass 11, lane YN — CLAUDE.md §3: supabase-js resolves a refusal).
+  // TOMBSTONE: each channel was read as `(x.data ?? [])` with its `error` never looked at, so a refused read (a dropped column, a
+  // policy, a timeout) rendered as "nothing waiting" and a play's one-click approval skipped that channel silently. Each refusal
+  // is now named, with its reason, beside what did load.
+  const refused: CampaignChannelRefusal[] = []
+  const reads: Array<[CampaignChannel, { error: { message?: string } | null }]> = [
+    ["social", social], ["email", email], ["newsletter", nl], ["blog", blog], ["direct_mail", dm], ["ad", ads], ["podcast", podcasts], ["neighbor_farm", farms], ["open_house", ohs],
+  ]
+  for (const [channel, r] of reads) if (r.error) refused.push({ channel, reason: r.error.message || "the read was refused without a reason" })
+
   for (const s of (social.data ?? []) as any[]) items.push({ channel: "social", id: s.id, title: `Social: ${String(s.post_type ?? "post").replace(/_/g, " ")}`, play: playTagOf(s.post_brief), status: s.approval_status, createdAt: s.created_at })
   for (const e of (email.data ?? []) as any[]) items.push({ channel: "email", id: e.id, title: e.campaign_name, play: playTagOf(e.campaign_name), status: e.approval_status, createdAt: e.created_at })
   for (const n of (nl.data ?? []) as any[]) items.push({ channel: "newsletter", id: n.id, title: n.campaign_name, play: playTagOf(n.campaign_name), status: n.approval_status, createdAt: n.created_at })
@@ -82,13 +97,15 @@ export async function loadCampaignCenter(brokerageId: string, client?: Svc): Pro
     byPlay[p] = (byPlay[p] ?? 0) + 1
   }
   items.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))
-  return { items, byChannel, byPlay, total: items.length }
+  return { items, byChannel, byPlay, total: items.length, refused }
 }
 
 export interface ApproveResult { ok: boolean; note?: string }
 
-/** The SESSION seat the "use server" door resolved (requireCaller — the person and the tenant; no role list). */
-export interface CampaignSeat { brokerageId: string; userId: string; userType: string | null }
+/** The SESSION seat the "use server" door resolved (requireCaller — the person and the tenant; no role list). `door` names the
+ *  surface that asked, for the ledger row (lane YN: the mail dashboard's Approve and the blog editor's Approve ride this same
+ *  decision and transition — one path, not a copy of it); omitted, it is this page. */
+export interface CampaignSeat { brokerageId: string; userId: string; userType: string | null; door?: string }
 
 /** A channel's OWN door, handed in by the "use server" door (a kernel module imports no app code). Each decides by the kernel. */
 export interface CampaignDoors {
@@ -148,7 +165,7 @@ async function approvePiece(seat: CampaignSeat, kind: ContentPieceKind & Marketi
   const { applyMarketingAssetApproval } = await import("@/lib/kernel/approval-queue-aggregator")
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const r = await ledgerSessionAction(
-    { brokerageId: seat.brokerageId, action: "marketing.piece.approve", actor: { type: "user", userId: seat.userId }, subject: { type: kind, id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { door: "campaign_center", basis: d.basis, policy_reserved: d.policyReserved } },
+    { brokerageId: seat.brokerageId, action: "marketing.piece.approve", actor: { type: "user", userId: seat.userId }, subject: { type: kind, id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { door: seat.door ?? "campaign_center", basis: d.basis, policy_reserved: d.policyReserved } },
     async (): Promise<{ success: boolean; error?: string }> => {
       const res = await applyMarketingAssetApproval(kind, id, { userId: seat.userId }, { brokerageId: seat.brokerageId })
       return res.ok ? { success: true } : { success: false, error: res.error }
@@ -211,5 +228,7 @@ export async function approveCampaignPlay(
     if (r.ok) approved += 1
     else refusals.push({ channel: it.channel, id: it.id, title: it.title, reason: r.note || "No reason was given — nothing was approved." })
   }
+  // Lane YN: a channel whose read was refused is not "nothing of this play there" — it is said, and counted as needing a step.
+  for (const f of data.refused) refusals.push({ channel: f.channel, id: "", title: f.channel, reason: `couldn't load this channel (${f.reason}) — nothing in it was approved` })
   return { approved, needsAttention: refusals.length, refusals }
 }

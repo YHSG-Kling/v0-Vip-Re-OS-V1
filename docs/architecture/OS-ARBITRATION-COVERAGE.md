@@ -43,7 +43,7 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 
 | contract step (A1) | existing component (live code) |
 |---|---|
-| OBSERVE (triggers) | `dispatchDueCrons` @ lib/kernel/cron-dispatch.ts:429 · `emitKernelEvent` @ lib/kernel/emit.ts:155 · `publishManagerSignal` @ lib/kernel/manager-signals.ts:71 · `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:340 |
+| OBSERVE (triggers) | `dispatchDueCrons` @ lib/kernel/cron-dispatch.ts:429 · `emitKernelEvent` @ lib/kernel/emit.ts:155 · `publishManagerSignal` @ lib/kernel/manager-signals.ts:72 · `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:340 |
 | IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3736 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
 | BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3721 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
 | CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:108 · `approverFor` @ lib/kernel/approval-authority.ts:139 |
@@ -92,10 +92,10 @@ Unclassified rows (no plane matcher): 232.
 | Shopping Agent / property search | 28 | 27 | 0 | 0 | `kernel_event:buyer_search_configured` @ lib/kernel/event-reactor.ts:260 |
 | Market Twin / intelligence graph | 57 | 55 | 0 | 0 | `server_action:app/actions/admin/brokerage-intelligence-doors.ts#seedFarmTerritoriesFromServiceAreaAction` @ app/actions/admin/brokerage-intelligence-doors.ts:39 |
 | Content-topic pool | 107 | 107 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
-| Brand / asset studio | 324 | 322 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
+| Brand / asset studio | 326 | 324 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
 | Paid advertising | 170 | 168 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
 | Outbound channels | 1192 | 1168 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
-| Campaign bundles / Refurbish / Omnipresence | 73 | 73 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
+| Campaign bundles / Refurbish / Omnipresence | 75 | 75 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
 | Events and community intelligence | 67 | 65 | 0 | 1 | `server_action:app/actions/open-house-automation.ts#monitorCompetingEvents` @ app/actions/open-house-automation.ts:1644 |
 | Circle learning and top producers | 10 | 10 | 0 | 0 | `server_action:app/actions/events-and-circles.ts#revokeCircleTacticAction` @ app/actions/events-and-circles.ts:153 |
 | Listing lifecycle | 373 | 372 | 0 | 0 | `kernel_event:listing_created` @ lib/kernel/event-fanout.ts:226 |
@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:759 → `checkSuppression` @ lib/providers/dispatch.ts:949 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:979 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1114 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1554 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2418.
 
-Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 81 rows hold for a human approver on the path; 2148 rows are decided by the signed-in person.
+Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 83 rows hold for a human approver on the path; 2146 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 

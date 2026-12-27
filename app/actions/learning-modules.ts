@@ -38,6 +38,7 @@ import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
+import { PODCAST_PENDING_APPROVAL_STATUS } from "@/lib/kernel/approval-pending"
 import { pickLearningModulesForActor, type LearningActorKind, type LearningModulePick } from "@/lib/learning-router/composer"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
@@ -679,6 +680,9 @@ async function fanOutToChannel(
           description:  mod.summary,
           script:       mod.body ?? mod.summary ?? "",
           status:       "draft",
+          // Lane YN: a podcast episode is published content — it enters at its pending spelling (NULL was listed by no desk and
+          // shipped by no distributor), and is decided by THE ONE decision once its audio is generated.
+          approval_status: PODCAST_PENDING_APPROVAL_STATUS,
           category:     "learning_module",
         })
         .select("id")

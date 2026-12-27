@@ -66,6 +66,7 @@ import { mayUseFeature } from "@/lib/billing/billing-access"
 import { KernelEvent } from "@/lib/kernel/events"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { isValidUUID } from "@/lib/validations"
+import { PODCAST_PENDING_APPROVAL_STATUS } from "@/lib/kernel/approval-pending"
 import type { MarketingActorContext } from "@/lib/kernel/marketing"
 
 type ContentClient = ReturnType<typeof createServiceClient>
@@ -1636,6 +1637,11 @@ export async function createPodcastEpisode(input: CreatePodcastEpisodeInput): Pr
       },
       category: input.category || "general",
       status: "draft",
+      // ENTERS AT ITS PENDING SPELLING (wave 159 round QZ pass 11, lane YN — the ruling in force: a podcast episode is published
+      // content, approved by a seat THE ONE decision admits before it is distributed). This insert wrote no approval_status, so a
+      // human-created episode sat at NULL: no desk listed it (each reads PIECE_PENDING.podcast — pending_review once generated)
+      // and the distributor, which ships 'approved' alone, never sent it. It waits for its audio (status 'completed'), then the desk.
+      approval_status: PODCAST_PENDING_APPROVAL_STATUS,
       publish_channels: input.publishChannels || [],
     })
     .select()

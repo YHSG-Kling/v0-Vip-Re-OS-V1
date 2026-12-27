@@ -296,7 +296,10 @@ export function CampaignsTab({
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    {campaign.status === "planning" && (
+                    {/* Lane YN: offered while the mailer is NOT approved (approval_status), not by its print status — an edit that
+                        re-opens an approved campaign's approval leaves status 'approved', and a 1:1 mailer stays 'planning'
+                        after approval. The click rides THE ONE decision (updateMailCampaign → approveCampaignItem). */}
+                    {campaign.approval_status !== "approved" && (campaign.status === "planning" || campaign.status === "approved") && (
                       <DropdownMenuItem onClick={() => handleApproveCampaign(campaign)}>
                         <Check className="h-4 w-4 mr-2" />
                         Approve

@@ -297,7 +297,12 @@ async function main() {
     check("pending_review and rejected are refused too", !campaignSendGate({ approvalStatus: "pending_review", status: "planning", pieces: 1, unitCostUsd: 1, budget: okBudget }).ok && !campaignSendGate({ approvalStatus: "rejected", status: "planning", pieces: 1, unitCostUsd: 1, budget: okBudget }).ok)
     const approved = campaignSendGate({ approvalStatus: "approved", status: "planning", pieces: 10, unitCostUsd: 0.909, budget: okBudget })
     check("an approved campaign within budget passes with the whole-batch estimate (10 × $0.909 = $9.09) and a spend preview", approved.ok && approved.estimatedCostUsd === 9.09 && approved.spendPreview.pieces === 10 && approved.warning === null)
-    check("a user-authored campaign (no approval_status) passes — the signed-in Send IS the approval, stamped by sendCampaign", campaignSendGate({ approvalStatus: null, status: "planning", pieces: 1, unitCostUsd: 1, budget: okBudget }).ok)
+    // PIN MOVED (wave 159 round QZ pass 11, lane YN — the ruling in force: a mailer is advertising, approved by a seat THE ONE
+    // decision admits before it prints, and "not yet decided", NULL included, is NOT approved). The pin read "a user-authored
+    // campaign (no approval_status) passes — the signed-in Send IS the approval"; the one creator now enters every human mailer at
+    // its pending spelling, and the gate admits 'approved' alone. The rule pinned: NULL, empty and any value but 'approved' refuse.
+    check("a campaign with NO approval recorded (NULL / empty) is refused: not_approved — the Send is not an approval; any value but 'approved' refuses too",
+      ([null, undefined, "", "auto_approved", "needs_changes"] as Array<string | null | undefined>).every((a) => { const g = campaignSendGate({ approvalStatus: a, status: "planning", pieces: 1, unitCostUsd: 1, budget: okBudget }); return !g.ok && g.code === "not_approved" }))
     const over = campaignSendGate({ approvalStatus: "approved", status: "planning", pieces: 500, unitCostUsd: 0.909, budget: { allowed: false, reason: "vendor_budget_exhausted", remainingBudget: 12.5 } })
     check("an AFFIRMATIVE budget refusal stops the send at piece 0, naming the remaining budget", !over.ok && over.code === "budget" && /\$12\.50 left/.test(over.reason) && /500 piece/.test(over.reason))
     const degraded = campaignSendGate({ approvalStatus: "approved", status: "planning", pieces: 5, unitCostUsd: 0.909, budget: { allowed: false, reason: "ledger_unreadable", remainingBudget: null, budgetDegraded: true } })
