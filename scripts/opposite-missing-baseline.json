@@ -1,5 +1,5 @@
 {
-  "generated": "2026-10-12",
+  "generated": "2026-12-27",
   "counts": {
     "col-write-no-read": 0,
     "col-read-no-write": 0,
@@ -10,7 +10,7 @@
     "dynamic-import-missing-export": 0,
     "fetch-no-route": 0,
     "route-no-caller": 0,
-    "route-external-caller": 8,
+    "route-external-caller": 7,
     "route-unresolved-door": 1
   },
   "keys": {
@@ -29,7 +29,6 @@
       "/api/agentic-os/actions/[capability]",
       "/api/agentic-os/connectivity",
       "/api/agentic-os/mcp",
-      "/api/errors/collect",
       "/api/voice/relay/plan",
       "/api/workflow/trigger"
     ],

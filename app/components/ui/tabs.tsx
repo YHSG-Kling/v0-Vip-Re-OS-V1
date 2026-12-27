@@ -105,7 +105,9 @@ function fitStripItems(widths: readonly number[], gap: number, available: number
   return { visible: every.filter((i) => keep.has(i)), hidden: every.filter((i) => !keep.has(i)) }
 }
 
-export interface StripOverflowItem { index: number; value: string | null; label: string }
+// Not exported (round QZ, 2026-12-27): no module imports it. It is the item shape of useTabStripFit's `hidden`, which every
+// caller receives by inference from the hook's return type below and maps into TabStripMore's items.
+interface StripOverflowItem { index: number; value: string | null; label: string }
 
 /**
  * THE ONE narrow-strip behaviour (round QZ pass 6, lane TB — survivor of useActiveTabStrip, tombstone above). `ref` goes on the
@@ -116,7 +118,10 @@ export interface StripOverflowItem { index: number; value: string | null; label:
  * hidden and the row (which keeps `overflow-x-auto`) scrolls sideways — never a cut row with no way past it; once fitted, what
  * is shown fits, so nothing is left to scroll. `fitted` says which of the two the row is in.
  */
-function useTabStripFit(opts: { activeKey: unknown; active: string; items?: string; below?: number }) {
+// The return type is written out (round QZ, 2026-12-27): `hidden` is the hook's public contract, so the signature names its item shape.
+function useTabStripFit(opts: { activeKey: unknown; active: string; items?: string; below?: number }): {
+  ref: React.RefObject<HTMLDivElement | null>; hidden: StripOverflowItem[]; fitted: boolean
+} {
   const { activeKey, active, items = '[data-strip-item]', below } = opts
   const ref = React.useRef<HTMLDivElement | null>(null)
   const [state, setState] = React.useState<{ hidden: StripOverflowItem[]; fitted: boolean }>({ hidden: [], fitted: false })
