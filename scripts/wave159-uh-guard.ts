@@ -154,10 +154,13 @@ async function main() {
   const NL = act({ id: "a2", queue: "newsletter", actionType: "newsletter", actionInput: { subject: "First-home path", body: "Hello." } })
   const CM = act({ id: "a3", queue: "client_message", actionType: "client_message", managerKey: "deal_coordinator", managerLabel: "Deal Coordinator", actionInput: { audience: "seller", channel: "email", subject: "Inspection", body: "Hi." } })
   const railFor = fn(EF, "decisionRailFor"), Rail = fn(CC, "DecisionRail"), Provider = fn(CC, "DecisionQueueProvider")
-  const railHtml = (userType: string, actions: any[]) => {
+  // PIN MOVED (wave 159 round QZ pass 11, lane YL): the rail draws the who-decides sentence page.tsx asks the kernel for
+  // (authority.deciders — lib/kernel/approval-authority.ts commandCenterDecidersSentence, over the queues that wait on someone
+  // else); the client types none. `deciders` hands the rail that sentence, as page.tsx does.
+  const railHtml = (userType: string, actions: any[], deciders: string | null = null) => {
     if (!railFor || !Rail || !Provider) return ""
     const r = railFor({ actions, userType, isPlatform: false })
-    return render(h(Provider, { initial: r.actions, live: r.authority.mode === "decide" }, h(Rail, { authority: r.authority, heldSendTotals: null, autoHandled: null })))
+    return render(h(Provider, { initial: r.actions, live: r.authority.mode === "decide" }, h(Rail, { authority: { ...r.authority, deciders }, heldSendTotals: null, autoHandled: null })))
   }
 
   const Client = fn(CC, "CommandCenterClient")
@@ -399,11 +402,21 @@ async function main() {
   // ═══ U11 — who decides, and in what order ══════════════════════════════════════════════════════════════════════════════
   section("U11 · the Unresolved note: the page names the Command Center door's roster exactly, and says no order is set")
   {
-    const SEAT_WORDS: Record<string, string> = { admin: "an admin", broker: "a broker", broker_owner: "the brokerage owner" }
+    // PIN MOVED (wave 159 round QZ pass 11, lane YL — the integrator's ruling: the deciders sentence "is written from the code's role
+    // sets, never typed"). The sentence is the kernel's (commandCenterDecidersSentence), in the decision vocabulary (DECISION_SEAT_WORDS:
+    // "an owner", where the typed copy said "the brokerage owner"), one clause per kind of item waiting: the Command Center door's
+    // roster for the items THAT door decides, the reach rule's seats for a marketing piece (an ad, a newsletter — OI-P7-3 moved those
+    // off the roster). So the team lead's rail holds a social post beside the ad and the newsletter, and the roster clause is judged.
+    // The rule held is unchanged: the clause names exactly the door's roster.
+    const SEAT_WORDS: Record<string, string> = { admin: "an admin", broker: "a broker", broker_owner: "an owner" }
     const roster: Set<string> | null = ROLES.AGENT_ACTION_APPROVER_USER_TYPES instanceof Set ? ROLES.AGENT_ACTION_APPROVER_USER_TYPES : null
     /** The sentence names every seat the door admits, in words, and the door admits no seat this guard has no words for. */
     const namesRoster = (sentence: string, seats: ReadonlySet<string>) => [...seats].every((s) => !!SEAT_WORDS[s] && sentence.includes(SEAT_WORDS[s]))
-    const lead = visible(railHtml("team_lead", [AD, NL]))
+    const SOCIAL = act({ id: "a4" })
+    const AUTH = await load("lib/kernel/approval-authority.ts")
+    const leadWaits: string[] = railFor ? (railFor({ actions: [AD, NL, SOCIAL], userType: "team_lead", isPlatform: false }).authority?.waitingOnQueues ?? []) : []
+    const leadDeciders = fn(AUTH, "commandCenterDecidersSentence") && leadWaits.length ? String(await AUTH.commandCenterDecidersSentence(leadWaits)) : null
+    const lead = visible(railHtml("team_lead", [AD, NL, SOCIAL], leadDeciders))
     const sentence = /In the Command Center [^.]*\./.exec(lead)?.[0] ?? /A broker[^.]*\./.exec(lead)?.[0] ?? ""
     check("U11 POSITIVE CONTROL the roster check fails a roster with a seat the sentence does not name (team_lead added)", !!roster && !namesRoster(sentence || "In the Command Center a broker, the brokerage owner or an admin decides these.", new Set([...(roster ?? []), "team_lead"])))
     check("U11 NEGATIVE (red at base) — the team lead's rail names exactly the Command Center door's roster (AGENT_ACTION_APPROVER_USER_TYPES: a broker, the brokerage owner, an admin) — the base sentence left out the admin",

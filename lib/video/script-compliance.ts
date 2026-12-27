@@ -223,6 +223,17 @@ export function detectFairHousingRedFlags(
 }
 
 /**
+ * A stored script's hard fair-housing findings for EITHER audience — what every approval door of a video script reads before it
+ * lets the script's writer approve it (lib/kernel/approval-authority.ts scriptSelfApprovalVerdict). Lane YL: the video library
+ * (app/actions/video-generation.ts updateScriptApprovalStatus) and the admin console (app/actions/marketing-ai-approvals.ts
+ * approveMarketingAssetAction) each spelled the buyer + seller union inline; the library's detail read now shows the same set,
+ * so the three ask this one function.
+ */
+export function scriptHardFairHousingFlags(content: string): string[] {
+  return Array.from(new Set([...detectFairHousingRedFlags(content, "buyer"), ...detectFairHousingRedFlags(content, "seller")]))
+}
+
+/**
  * Brand voice guidelines for the AI system prompt (Gate 1, proactive).
  *
  * ONE CASCADE (§1/§6, wave 61). This function used to be `loadBrandVoiceBlock`

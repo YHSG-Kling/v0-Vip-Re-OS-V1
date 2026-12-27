@@ -26,6 +26,7 @@ import {
   precheckBriefForFairHousing,
   postcheckScript,
   detectFairHousingRedFlags,
+  scriptHardFairHousingFlags,
   escalateScriptToHumanReview,
 } from "@/lib/video/script-compliance"
 import type { ScriptType, ApprovalStatus, VideoScript, ScriptVariation, VideoEventType } from "@/app/types/video-generation"
@@ -178,10 +179,31 @@ export async function getVideoScriptById(scriptId: string): Promise<VideoScript 
   // "Template: …" line in the detail sheet could not render for any script, ever.
   // getVideoScriptLibrary (above) already does this mapping for the list; the
   // by-id read simply never got the other half.
+  // THE WRITER RULE, ASKED READ-ONLY (lane YL — CLAUDE.md §5: a hard fair-housing finding is never self-approved). The detail
+  // sheet says in plain words why THIS viewer cannot approve their own script — and how to clear a hard finding — before the
+  // button is pressed: the same verdict the approve door asks (scriptSelfApprovalVerdict over scriptHardFairHousingFlags), with
+  // the SESSION seat. It writes nothing. Not answered (a throw) = null: the screen claims nothing and the door still asks.
+  let writerApproval: VideoScript["writer_approval"] = null
+  try {
+    const text = String((data as { script_content?: string | null }).script_content ?? "")
+    const findings = scriptHardFairHousingFlags(text)
+    const { scriptSelfApprovalVerdict } = await import("@/lib/kernel/approval-authority")
+    const v = await scriptSelfApprovalVerdict(supabase, {
+      brokerageId: auth.brokerageId, userId: auth.userId, userType: auth.userType,
+      script: { agentId: (data as { agent_id?: string | null }).agent_id ?? null, createdBy: (data as { created_by?: string | null }).created_by ?? null },
+      hardFairHousingFlags: findings,
+    })
+    const refused = v.self && !v.allowed
+    writerApproval = { refused, reason: v.self && !v.allowed ? v.reason : null, hardFairHousingFindings: findings }
+  } catch (e) {
+    console.error("[video-generation] the writer rule could not be asked for the detail sheet:", e instanceof Error ? e.message : String(e))
+  }
+
   return {
     ...data,
     template: data.video_templates ?? null,
     variation_count: Array.isArray(data.script_variations) ? data.script_variations.length : 0,
+    writer_approval: writerApproval,
   } as VideoScript
 }
 
@@ -389,12 +411,14 @@ export async function updateScriptApprovalStatus(
   // WHEN THE WRITER MAY APPROVE (lane 159F5's R2D-P2g refusal, moved into ONE rule both script doors ask — lib/kernel/
   // approval-authority.ts scriptSelfApprovalVerdict): the script's own agent approves it unless its text carries a hard
   // fair-housing finding (CLAUDE.md §5 — read here, by the one finder); any other writer is refused, except the sole seat of a
-  // one-person workspace, whose self-approval the ledger records. Rejecting or returning one's own script to draft stays open.
+  // one-person workspace, whose self-approval the ledger records — never for a script with a hard finding (lane YL: its writer is
+  // told who is over them, or to change the flagged wording and approve the new version). Rejecting or returning one's own
+  // script to draft stays open.
   let soleSeat: { basis: string } | null = null
   if (approvalStatus === "approved") {
     const authority = await import("@/lib/kernel/approval-authority")
     const text = String((target as { script_content?: string | null }).script_content ?? "")
-    const hardFairHousingFlags = Array.from(new Set([...detectFairHousingRedFlags(text, "buyer"), ...detectFairHousingRedFlags(text, "seller")]))
+    const hardFairHousingFlags = scriptHardFairHousingFlags(text)
     const verdict = await authority.scriptSelfApprovalVerdict(supabase, {
       brokerageId, userId: actorUserId, userType: callerType,
       script: { agentId: (target as { agent_id: string | null }).agent_id ?? null, createdBy: (target as { created_by: string | null }).created_by ?? null },
@@ -503,6 +527,91 @@ export async function updateScriptApprovalStatus(
 
   revalidatePath("/dashboard/videos/library")
   return script
+}
+
+/**
+ * CHANGE THE FLAGGED WORDING, THEN ANOTHER COMPLIANCE PASS (wave 159 round QZ pass 11, lane YL — the user, 2026-12-27: "if there is
+ * a hard fair housing flag, the user/agent will get a message about the reason for the rejection, what needs changing, then an
+ * edit box to make the change, then gets another pass through compliance to approve the change so that the agent doesn't have to
+ * wait for someone to approve"). The edit box on the video library's detail sheet writes HERE: the script's text is replaced in
+ * place, the SAME hard fair-housing scan every approval door reads runs again on the new text (scriptHardFairHousingFlags), and
+ * the SAME writer rule is asked again (scriptSelfApprovalVerdict) — so once the scan clears, the agent approves their own script
+ * through the ordinary door, with no one to wait for. While a hard finding stands the answer names it again, and nothing is
+ * approved here: this door changes text, never approval_status beyond returning the script to review.
+ *
+ * WHO MAY CHANGE IT: the same gate the approval writer above runs — the SESSION seat and tenant, the one reach rule over the
+ * script's agent (or author), and a seat outside the tenant-admin roster only for its own script. An approved script is not
+ * changed here (its approval was of that text). Every change leaves a lifecycle row (law 5).
+ */
+export async function reviseVideoScriptContent(
+  scriptId: string,
+  scriptContent: string,
+): Promise<
+  | { ok: true; scriptContent: string; writerApproval: NonNullable<VideoScript["writer_approval"]> }
+  | { ok: false; error: string }
+> {
+  if (!isValidUUID(scriptId)) return { ok: false, error: "Invalid script ID" }
+  const text = String(scriptContent ?? "").trim()
+  if (!text) return { ok: false, error: "The script cannot be empty — nothing was changed." }
+  if (text.length > 20_000) return { ok: false, error: "The script is longer than 20,000 characters — nothing was changed." }
+
+  const auth = await requireCaller()
+  if (!auth.ok) return { ok: false, error: auth.error }
+  const brokerageId = auth.brokerageId
+  const actorUserId = auth.userId
+  const supabase = createServiceClient()
+
+  const { data: callerUser, error: callerUserError } = await supabase.from("users").select("user_type").eq("id", actorUserId).maybeSingle()
+  if (callerUserError) return { ok: false, error: "Your role could not be read — nothing was changed." }
+  const callerType = (callerUser as { user_type?: string } | null)?.user_type ?? ""
+  const { data: script, error: scriptErr } = await supabase
+    .from("video_scripts_library")
+    .select("id, agent_id, created_by, approval_status")
+    .eq("id", scriptId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (scriptErr) return { ok: false, error: "That script could not be read — nothing was changed." }
+  if (!script) return { ok: false, error: "That script was not found in your brokerage." }
+  const t = script as { agent_id: string | null; created_by: string | null; approval_status: string | null }
+  if (t.approval_status === "approved") return { ok: false, error: "This script is already approved, so its text is not changed here — make a copy and save it as a new script." }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const owner = t.agent_id ? { agentId: t.agent_id } : (t.created_by ?? { agentId: null })
+  const reach = await assertOverseesAgentWork(supabase, { userId: actorUserId, brokerageId, userType: callerType }, owner, "script")
+  if (!reach.ok) return { ok: false, error: reach.error }
+  if (!isAdminOrBroker({ user_type: callerType }) && reach.basis !== "own work") return { ok: false, error: "Only the script's own agent, or a broker or admin over them, can change it." }
+
+  // THE SECOND PASS: the one finder, on the new text — stored as the review note, so the next reader sees what still stands.
+  const findings = scriptHardFairHousingFlags(text)
+  const now = new Date().toISOString()
+  const { data: changedScript, error: saveErr } = await supabase
+    .from("video_scripts_library")
+    .update({ script_content: text, approval_status: "pending_review", compliance_review_notes: findings.length ? findings.join("; ") : null, updated_at: now })
+    .eq("id", scriptId)
+    .eq("brokerage_id", brokerageId)
+    .select("id")
+  if (saveErr) return { ok: false, error: "The change could not be saved — nothing was changed." }
+  // A write that matched nothing also resolves (CLAUDE.md §3): count what came back.
+  if (!changedScript || changedScript.length === 0) return { ok: false, error: "The script could not be found to change — nothing was changed. Open it again." }
+
+  await sentinelWrite(supabase, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
+    entityType: "video_script",
+    entityId: scriptId,
+    brokerageId,
+    event: KernelEvent.SCRIPT_GENERATED,
+    actorUserId,
+    metadata: { revision: "fair_housing_edit", hard_fair_housing_findings: findings.length, approval_status: "pending_review" },
+    auditOnly: true,
+  }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
+
+  // The writer rule, asked again for THIS seat over the new text: clear → the ordinary Approve is theirs; still flagged → said again.
+  const { scriptSelfApprovalVerdict } = await import("@/lib/kernel/approval-authority")
+  const v = await scriptSelfApprovalVerdict(supabase, {
+    brokerageId, userId: actorUserId, userType: callerType,
+    script: { agentId: t.agent_id, createdBy: t.created_by },
+    hardFairHousingFlags: findings,
+  })
+  revalidatePath("/dashboard/videos/library")
+  return { ok: true, scriptContent: text, writerApproval: { refused: v.self && !v.allowed, reason: v.self && !v.allowed ? v.reason : null, hardFairHousingFindings: findings } }
 }
 
 // ============================================

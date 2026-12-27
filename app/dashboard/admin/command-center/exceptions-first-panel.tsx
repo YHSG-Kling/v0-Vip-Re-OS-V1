@@ -210,7 +210,16 @@ export interface DecisionRailAuthority {
    *  round QZ pass 8, lane VE): counted as theirs, never as waiting on someone else. Absent when nothing is. `cards` — each item,
    *  oldest first, as the read-only decision card the rail draws for it (pass 9k, lane WK2 — below). */
   approvalsPage?: { yours: number; overdue: number; kinds: string; cards?: ReadonlyArray<CommandCenterAction> } | null
+  /** Review mode — the queue of each item counted as waiting on someone else (counts' kinds, never content), so the page can say
+   *  who decides each kind (lane YL — lib/kernel/approval-authority.ts commandCenterDecidersSentence). */
+  waitingOnQueues?: readonly string[]
+  /** That sentence, written from the code's role sets on the server (page.tsx). Absent or empty: nothing is said. */
+  deciders?: string | null
 }
+
+/** Lane YL: what the card's door admits per outcome for each marketing piece on the rail (lib/kernel/approval-sources.ts
+ *  pieceDecisionsAtCard — the door's own check, asked). A piece is a key here; every other queue is not. */
+export type PieceDecisions = Readonly<Record<string, NonNullable<CommandCenterAction["decide"]>>>
 
 /* THE SAME DECISION CARD, READ-ONLY (wave 159 round QZ pass 9k, lane WK2 — the review, team lead: "the decision item is a flat grey
  * text block … no deadline or days overdue, no owner or drafter, no Confidence row and no 'Read the whole newsletter'"; fix: "render
@@ -272,7 +281,15 @@ export interface DelegatedDecisions {
   cards: Readonly<Record<string, { ownerName: string; whyYou: string; alternates: readonly string[]; routedTo: string | null; revision?: string | null }>>
 }
 
-export function decisionRailFor(input: { actions: readonly CommandCenterAction[]; userType: string | null; isPlatform: boolean; delegated?: DelegatedDecisions | null; approvalsPage?: readonly string[] | null }): { authority: DecisionRailAuthority; actions: CommandCenterAction[] } {
+/** WAVE 159 round QZ pass 11 (lane YL — the integrator's ruling: "the Command Center rail must agree with its door … each card
+ *  draws Approve/Reject exactly when the one decision admits the viewer"). Given `pieces` (page.tsx asks lib/kernel/
+ *  approval-sources.ts pieceDecisionsAtCard — the card door's own check, per outcome, for the SESSION seat), every marketing piece
+ *  is handed exactly as its door answered, to ANY seat: a piece the door admits for an outcome becomes a card carrying `decide`
+ *  (the card draws only the open outcomes); a piece it admits for neither is not handed — counted as waiting on someone else, or,
+ *  where the check could not run, as not checked (fail closed: no button, and never "someone else decides" for a check that did
+ *  not run). The Approvals page's door cards keep only what the card's door did not hand. Without `pieces` (no answer was asked
+ *  for) the rail keeps the roster rule below; the door re-checks every decision either way. */
+export function decisionRailFor(input: { actions: readonly CommandCenterAction[]; userType: string | null; isPlatform: boolean; delegated?: DelegatedDecisions | null; approvalsPage?: readonly string[] | null; pieces?: PieceDecisions | null }): { authority: DecisionRailAuthority; actions: CommandCenterAction[] } {
   if (input.isPlatform) {
     return {
       authority: {
@@ -302,7 +319,18 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
   // it for (`approvalsPage` — app/dashboard/admin/command-center/page.tsx asks lib/kernel/approval-queue-aggregator.ts
   // approvalsPageDecidableIds, the door's checks without the decision) is counted as ITS OWN, with the door it is decided at —
   // never as waiting on someone else. An approver seat decides these here, so the set is not read for it.
-  const there = new Set(AGENT_ACTION_APPROVER_USER_TYPES.has(seat) ? [] : (input.approvalsPage ?? []))
+  // THE CARD DOOR'S ANSWER PER PIECE (lane YL): which pieces this seat decides HERE, and how the rest are said.
+  const pieces = input.pieces ?? null
+  const roster = AGENT_ACTION_APPROVER_USER_TYPES.has(seat)
+  const pieceOf = (a: CommandCenterAction) => (pieces && Object.prototype.hasOwnProperty.call(pieces, a.id) ? pieces[a.id] : null)
+  const openHere = (a: CommandCenterAction) => { const d = pieceOf(a); return !!d && (d.approve || d.reject) }
+  // A piece card for a seat outside the roster carries no working-notes session: that read's own gate admits the roster only.
+  const pieceCard = (a: CommandCenterAction): CommandCenterAction => ({ ...plain(a), decide: { ...pieceOf(a)! }, ...(roster ? {} : { managedAgentSessionId: null }) })
+  const handedPieces = input.actions.filter(openHere)
+  const notHandedHere = input.actions.filter((a) => !!pieceOf(a) && !openHere(a))
+  const unchecked = notHandedHere.filter((a) => !!pieceOf(a)?.unread).length
+  const uncheckedLine = unchecked ? ` Who may decide ${pluralize(unchecked, "item")} could not be checked, so no button is offered for ${unchecked === 1 ? "it" : "them"}.` : ""
+  const there = new Set(roster ? [] : (input.approvalsPage ?? []).filter((id) => !handedPieces.some((a) => a.id === id)))
   const atApprovalsPage = input.actions.filter((a) => there.has(a.id))
   // The read-only card's data (lane WK2): the item as the loader built it, plain words applied as for every card. The manager's
   // working-notes session is not sent — that read is the Command Center's own, for the seats its door admits; this seat decides on
@@ -321,22 +349,30 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
   // it, this subtitle, the card's link and "Where it is decided"; fix: "one button and one link; delete the helper line and the
   // subtitle sentence". Survivor: each card's own "Waiting on you" status and its "Open the Approvals page" link
   // (command-center-client.tsx DecisionCard `door`), under the rail's figure, which counts it as this seat's.
-  if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat) && mine && mine.size > 0) {
-    const handed = input.actions.filter((a) => a.queue === "client_message" && mine.has(a.id))
+  // A piece the check could not answer is said as not checked, never as waiting on someone else (lane YL).
+  const unreadPiece = (a: CommandCenterAction) => !!pieceOf(a)?.unread
+  if (!roster) {
+    const messages = mine && mine.size > 0 ? input.actions.filter((a) => a.queue === "client_message" && mine.has(a.id)) : []
+    const handed = [...messages, ...handedPieces]
     if (handed.length > 0) {
-      const rest = input.actions.filter((a) => !handed.includes(a) && !there.has(a.id))
+      const rest = input.actions.filter((a) => !handed.includes(a) && !there.has(a.id) && !unreadPiece(a))
+      const head = handedPieces.length === 0
+        ? "You decide the client messages that are yours to decide — each card says why."
+        : messages.length === 0
+          ? "You decide these: each is your own work or the work of an agent you oversee. Every decision is recorded."
+          : "You decide these: a client message's card says why it is yours, and each other is your own work or the work of an agent you oversee. Every decision is recorded."
       return {
         authority: {
           mode: "decide", canDecide: true,
-          line: `You decide the client messages that are yours to decide — each card says why.${rest.length ? ` ${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`,
+          line: `${head}${rest.length ? ` ${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}${uncheckedLine}`,
           totals: null, actAsHref: null, approvalsPage,
         },
-        actions: handed.map((a) => withCard(plain(a))),
+        actions: handed.map((a) => (pieceOf(a) ? pieceCard(a) : withCard(plain(a)))),
       }
     }
   }
-  if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat)) {
-    const rest = input.actions.filter((a) => !there.has(a.id))
+  if (!roster) {
+    const rest = input.actions.filter((a) => !there.has(a.id) && !unreadPiece(a))
     return {
       // Any other review seat (a coordinator, an inside sales associate…) is a delegated decider too (owner: "team lead, broker
       // admin, compliance officer, agent, TC and ISA need the decision cards") — its line says a card arrives when one is its
@@ -345,17 +381,27 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
         mode: "review", canDecide: false,
         // With an Approvals-page card the line says only what waits on someone else (empty when nothing does — the rail then draws
         // no line; the card says it is this seat's).
-        line: approvalsPage
+        line: `${approvalsPage
           ? (rest.length ? `${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : "")
-          : REVIEW_LINE[seat] ?? "Nothing waiting is yours to decide right now — an item that is yours to decide appears here as a card.",
+          : REVIEW_LINE[seat] ?? "Nothing waiting is yours to decide right now — an item that is yours to decide appears here as a card."}${uncheckedLine}`.trim(),
         totals: railTotals(rest), actAsHref: null, approvalsPage,
+        waitingOnQueues: [...new Set(rest.map((a) => a.queue))],
       },
       actions: [],
     }
   }
-  const actions = input.actions.filter((a) => !mine || a.queue !== "client_message" || mine.has(a.id)).map((a) => withCard(plain(a)))
+  // The roster: every queue but a piece by its roster door (and a client message cut to the delegated rule's cards); a piece as
+  // ITS door answered (lane YL) — one the door admits for neither outcome is not handed, and is said.
+  const actions = input.actions
+    .filter((a) => (!mine || a.queue !== "client_message" || mine.has(a.id)) && (!pieceOf(a) || openHere(a)))
+    .map((a) => (pieceOf(a) ? pieceCard(a) : withCard(plain(a))))
+  const elsewhereHere = notHandedHere.length - unchecked
   return {
-    authority: { mode: "decide", canDecide: true, line: "You decide these. Approve sends or releases the item, Reject stops it, and every decision is recorded.", totals: null, actAsHref: null },
+    authority: {
+      mode: "decide", canDecide: true,
+      line: `You decide these. Approve sends or releases the item, Reject stops it, and every decision is recorded.${elsewhereHere ? ` ${pluralize(elsewhereHere, "other item")} ${elsewhereHere === 1 ? "waits" : "wait"} on someone else.` : ""}${uncheckedLine}`,
+      totals: null, actAsHref: null,
+    },
     actions,
   }
 }

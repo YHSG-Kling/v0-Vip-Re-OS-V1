@@ -83,11 +83,12 @@ async function resolveAdActor(): Promise<
  *  campaign's agent, and to approve, the ad's publishing approval, C5). A compliance officer's decision of a piece is the recorded,
  *  version-checked compliance write the Approvals page runs; this door has no version to carry, so it says where. */
 async function decideCreativeHere(actor: { userId: string; brokerageId: string; userType: string }, variationId: string, decision: "approve" | "reject"): Promise<{ ok: true } | { ok: false; error: string }> {
-  const { decideContentPieceApproval } = await import("@/lib/kernel/approval-authority")
+  const { decideContentPieceApproval, complianceDecisionPointer } = await import("@/lib/kernel/approval-authority")
   const { createServiceClient } = await import("@/lib/supabase/service")
   const d = await decideContentPieceApproval({ brokerageId: actor.brokerageId, viewer: { userId: actor.userId, userType: actor.userType }, kind: "ad_creative", id: variationId, decision, client: createServiceClient() })
   if (!d.ok) return { ok: false, error: d.reason }
-  if (d.via === "compliance_write") return { ok: false, error: "A compliance officer decides a piece on the Approvals page, where the decision is recorded against the version you saw — nothing was decided here." }
+  // TOMBSTONE (lane YL): this door's inline copy of the pointer merged onto the one sentence (complianceDecisionPointer).
+  if (d.via === "compliance_write") return { ok: false, error: complianceDecisionPointer("ad_creative") }
   return { ok: true }
 }
 

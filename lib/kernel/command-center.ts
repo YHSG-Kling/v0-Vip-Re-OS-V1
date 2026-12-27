@@ -171,6 +171,10 @@ export interface CommandCenterAction {
    *  listDecisionCardsForActor) — whose work it is, why this person may act, who else may, and who it is routed to. Plain
    *  words only: names and seats, never contact details or ids. Absent when the card loader did not run. */
   authority?: { ownerName: string; whyYou: string; alternates: string[]; routedTo: string | null; revision: string | null } | null
+  /** WAVE 159 round QZ pass 11 (lane YL): for a marketing piece, the outcomes THIS viewer's card door admits (lib/kernel/
+   *  approval-sources.ts pieceDecisionsAtCard — the door's own check, asked, never run) and the door's words when Approve is closed.
+   *  The card draws Approve and Reject exactly as these say. Absent: not asked (every other queue). */
+  decide?: { approve: boolean; reject: boolean; approveWhy: string | null; unread?: true } | null
 }
 
 export interface ManagerBreakdownEntry {

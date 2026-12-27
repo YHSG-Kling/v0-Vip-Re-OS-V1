@@ -1465,11 +1465,13 @@ const RAIL_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visibl
  *   · THIS rail sends its decision cards to AGENT_ACTION_APPROVER_USER_TYPES (lib/auth/resolve-user-role.ts): admin, broker,
  *     broker_owner (a client message alone goes to the delegated-authority rule, and reaches its decider as a card); the door
  *     behind them, app/actions/command-center.ts approveAgentAction / rejectAgentAction, admits that roster (requireApprover) for
- *     every queue but a marketing piece. The sentence names those three and no other.
+ *     every queue but a marketing piece. The sentence's clause for those items names those three and no other.
  *   · A MARKETING PIECE (newsletter, blog post, podcast episode, mailer, ad creative) is decided at that door — since round QZ
  *     pass 11, lane YF (owner ruling OI-P7-3) — by THE ONE function the Approvals page asks (lib/kernel/approval-authority.ts
  *     decideContentPieceApproval): the agent's own work, the lead of their team, an admin whose office reaches them, and to
- *     approve, the piece's publishing approval. The rail still sends a seat outside the roster to the Approvals page for them.
+ *     approve, the piece's publishing approval. Since lane YL the rail hands each piece to EVERY seat exactly as that door answers
+ *     for it (exceptions-first-panel.tsx decisionRailFor `pieces` ← lib/kernel/approval-sources.ts pieceDecisionsAtCard), and the
+ *     card draws Approve and Reject per outcome (`decide`); the sentence's clause for pieces names the reach rule's seats.
  *   · THE APPROVALS PAGE (/approvals → app/api/approvals/approve|reject → lib/kernel/approval-queue-aggregator.ts cascadeApprove /
  *     cascadeReject) lists and decides the same newsletter (nl:), blog post (bp:), podcast episode (pc:) and ad creative (acv:)
  *     rows by the ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork): the agent's own work, the lead of
@@ -1479,7 +1481,12 @@ const RAIL_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visibl
  *     piece and it leaves both queues. Whether an agent should approve first is an owner question (report 159UH, OWNER) — the
  *     sentence says what the code does, and invents no rule.
  */
-const COMMAND_CENTER_DECIDERS_SENTENCE = "In the Command Center a broker, the brokerage owner or an admin decides these, so their drafts are not sent to your screen."
+// TOMBSTONE (wave 159 round QZ pass 11, lane YL — the integrator's ruling: the sentence "must be written from the code's role sets,
+// never typed"): COMMAND_CENTER_DECIDERS_SENTENCE ("In the Command Center a broker, the brokerage owner or an admin decides these…")
+// named the door's roster for EVERY item that waits, a marketing piece too, which since lane YF the roster alone does not decide.
+// Survivor: lib/kernel/approval-authority.ts commandCenterDecidersSentence — one clause per kind that waits, each naming the seats
+// its own door admits, from AGENT_ACTION_APPROVER_USER_TYPES and OFFICE_ADMIN_USER_TYPES — written on the server (page.tsx) and
+// carried as the rail's `authority.deciders`.
 /** The Command Center queues whose rows the Approvals page also lists (its nl: / bp: / pc: / acv: ids). */
 const APPROVALS_PAGE_QUEUES: ReadonlySet<string> = new Set(["newsletter", "blog", "podcast", "ad_creative"])
 /** YOURS, ON THE APPROVALS PAGE (wave 159 round QZ pass 8, lane VE — the review, team lead: "Decisions for you" said a broker,
@@ -1879,7 +1886,7 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
               </ul>
               {!platform ? (
                 <>
-                  <p className="mt-4 text-sm leading-relaxed text-muted-foreground">{COMMAND_CENTER_DECIDERS_SENTENCE}</p>
+                  {authority.deciders ? <p className="mt-4 text-sm leading-relaxed text-muted-foreground" data-deciders="">{authority.deciders}</p> : null}
                   <ApprovalOrderLine className="mt-2 text-sm leading-relaxed text-muted-foreground" />
                 </>
               ) : null}
@@ -1992,6 +1999,9 @@ function ComplianceCheckLine({ compliance, channel }: { compliance: NonNullable<
  *  for it, so nothing on the card can call the decision door. */
 function DecisionCard({ action, canDecide, onResolved, door = null }: { action: CommandCenterAction; canDecide: boolean; onResolved: (a: CommandCenterAction, verdict: DecisionVerdict, note?: string | null) => void; door?: { href: string; label: string } | null }) {
   const yours = canDecide || !!door
+  // Lane YL: a piece carries its door's answer per outcome (decide); every other card keeps its door's roster (canDecide).
+  const mayApprove = canDecide && (action.decide ? action.decide.approve : true)
+  const mayReject = canDecide && (action.decide ? action.decide.reject : true)
   const [pending, startTransition] = useTransition()
   const [running, setRunning] = useState<"approve" | "reject" | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -2092,7 +2102,7 @@ function DecisionCard({ action, canDecide, onResolved, door = null }: { action: 
         <div><dt className="text-xs text-muted-foreground">Deadline</dt><dd className={deadline.late ? "font-medium text-destructive" : "text-foreground"}>{deadline.text}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Proposed</dt><dd className="text-foreground">{freshnessOf(action)}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Confidence</dt><dd className="text-foreground">{confidence}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.authority ? `${action.authority.ownerName}'s work; ${action.managerLabel} drafted it` : `${action.managerLabel} drafted it; ${yours ? "you decide" : "a broker decides"}`}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.authority ? `${action.authority.ownerName}'s work; ${action.managerLabel} drafted it` : `${action.managerLabel} drafted it; ${yours ? "you decide" : "someone else decides"}`}</dd></div>
       </dl>
       {action.authority ? (
         <div className="mt-3 rounded-xl border border-border px-3.5 py-3 text-sm">
@@ -2187,25 +2197,32 @@ function DecisionCard({ action, canDecide, onResolved, door = null }: { action: 
           <>
             {blocked ? <p className="mb-2 text-xs text-destructive">Approval is blocked by the compliance check: the recipient withdrew consent or revoked this channel. You can still reject it.</p> : null}
             {unseen ? <p className="mb-2 text-xs text-destructive" data-approve-held="unseen">{unseen}</p> : null}
+            {/* THE DOOR'S OWN ANSWER (lane YL): a piece's card draws only the outcomes its door admits this seat for, and says why
+                Approve is not offered in the door's own words. */}
+            {!mayApprove && action.decide?.approveWhy ? <p className="mb-2 text-xs text-muted-foreground" data-approve-closed="">{action.decide.approveWhy.replace(/^./, (c) => c.toUpperCase())}</p> : null}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <Button className={`min-h-touch rounded-full px-4 sm:px-5 ${RAIL_FOCUS}`} disabled={pending || blocked || !!unseen} onClick={() => (unseen ? setError(unseen) : run("approve"))}>
-                {running === "approve" ? "Recording…" : approveVerbOf(action, isExpiredHold, edited)}
-              </Button>
+              {mayApprove ? (
+                <Button className={`min-h-touch rounded-full px-4 sm:px-5 ${RAIL_FOCUS}`} disabled={pending || blocked || !!unseen} onClick={() => (unseen ? setError(unseen) : run("approve"))}>
+                  {running === "approve" ? "Recording…" : approveVerbOf(action, isExpiredHold, edited)}
+                </Button>
+              ) : null}
               {editable ? (
                 <Button variant="outline" className={`min-h-touch rounded-full px-4 sm:px-5 ${RAIL_FOCUS}`} disabled={pending} aria-expanded={editing} aria-controls={editing ? `${cardId}-body` : undefined} onClick={() => setEditing((v) => !v)}>
                   {editing ? "Done editing" : "Edit"}
                 </Button>
               ) : null}
-              <Button variant="ghost" className={`min-h-touch rounded-full px-3 text-foreground sm:px-4 ${RAIL_FOCUS}`} disabled={pending} onClick={() => run("reject")}>
-                {running === "reject" ? "Recording…" : rejectVerbOf(action, isExpiredHold)}
-              </Button>
+              {mayReject ? (
+                <Button variant="ghost" className={`min-h-touch rounded-full px-3 text-foreground sm:px-4 ${RAIL_FOCUS}`} disabled={pending} onClick={() => run("reject")}>
+                  {running === "reject" ? "Recording…" : rejectVerbOf(action, isExpiredHold)}
+                </Button>
+              ) : null}
             </div>
           </>
         ) : door ? (
           // THE ONE LINK, IN PLACE OF THE CONTROLS (lane WK2): this seat decides the item on that page — no button, no form here.
           <a href={door.href} className={`inline-flex min-h-touch items-center gap-1 text-sm font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`} data-decision-door="">{door.label}<span aria-hidden="true">→</span></a>
         ) : (
-          <p className="text-xs text-muted-foreground">Review only. Your seat can read this item; in the Command Center a broker, the brokerage owner or an admin approves or rejects it.</p>
+          <p className="text-xs text-muted-foreground">Review only. Your seat can read this item; someone else decides it.</p>
         )}
         {error ? <p role="alert" className="mt-2 text-sm text-destructive">{error}</p> : null}
       </div>

@@ -27,6 +27,7 @@ import { PolicyDecisionsPanel } from "./policy-decisions-panel"
 import { getQuarterlyReviewAction } from "@/app/actions/quarterly-review"
 import { listAiTeammatesAction } from "@/app/actions/ai-teammates"
 import { isAdminOrBroker, AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { pieceDecisionsAtCard, CONTENT_PIECE_QUEUES, type ContentQueue } from "@/lib/kernel/approval-sources"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 import { resolveCommandCenterEntry } from "@/lib/kernel/command-center-entry"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
@@ -35,7 +36,7 @@ import { plainScopeBasis } from "@/app/components/layout/plain-label"
 import { namedScopeLabel, basisOnce } from "@/app/components/layout/plain-label" // MOVED from ./words.ts (wave 159 QZ lane FK)
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
-import { ExceptionsFirstPanel, AuthorityInspectorPanel, LOWER_FOLD, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, setupLeadFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView, type HeroSuggestion } from "./exceptions-first-panel"
+import { ExceptionsFirstPanel, AuthorityInspectorPanel, LOWER_FOLD, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, setupLeadFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView, type HeroSuggestion, type PieceDecisions } from "./exceptions-first-panel"
 import { commandCenterWorkspaces, getNavigationForRole } from "@/app/config/navigation-config"
 import { toCanonicalRoles } from "@/lib/security/types"
 import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
@@ -545,7 +546,39 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       inspector = { domains: [], chosen: "routine_message", general: null, protectedAct: null, refusal: "Who may decide could not be shown right now. Every decision is still checked when it is made." }
     }
   }
-  const rail = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin, delegated, approvalsPage })
+  // THE CARD DOOR'S ANSWER PER PIECE (wave 159 round QZ pass 11, lane YL — the integrator's ruling: the rail must agree with its
+  // door; "each card draws Approve/Reject exactly when the one decision admits the viewer"). For every tenant seat, roster or not,
+  // each waiting marketing piece is asked the card door's own check per outcome (lib/kernel/approval-sources.ts
+  // pieceDecisionsAtCard → decideContentPieceApproval — asked, never run), with the SESSION seat and tenant. What it admits is
+  // handed as a card drawing only those outcomes; a check that cannot run hands nothing and is said (fail closed).
+  let pieces: PieceDecisions | null = null
+  const noPieceChecked = (): PieceDecisions => Object.fromEntries(data.pendingActions.filter((a) => CONTENT_PIECE_QUEUES.has(a.queue as ContentQueue)).map((a) => [a.id, { approve: false, reject: false, approveWhy: null, unread: true as const }]))
+  if (!isSuperadmin) {
+    if (!brokerageId) pieces = noPieceChecked() // no tenant on the seat: the door would refuse every piece — nothing is offered
+    else {
+      try {
+        pieces = await pieceDecisionsAtCard({ userId: user.id, brokerageId, userType }, data.pendingActions.map((a) => ({ id: a.id, queue: a.queue })))
+      } catch (e) {
+        console.error(`[command-center] card decision check refused — no piece is offered a button: ${e instanceof Error ? e.message : String(e)}`)
+        pieces = noPieceChecked()
+      }
+    }
+  }
+  const railRead = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin, delegated, approvalsPage, pieces })
+  // WHO DECIDES WHAT WAITS ON SOMEONE ELSE (lane YL): one clause per kind that waits, written from the code's role sets
+  // (lib/kernel/approval-authority.ts commandCenterDecidersSentence) — never a typed roster. A sentence that cannot be written is
+  // said as such, never replaced by a roster.
+  const waitingOn = railRead.authority.waitingOnQueues ?? []
+  let deciders: string | null = null
+  if (waitingOn.length) {
+    try {
+      deciders = await (await import("@/lib/kernel/approval-authority")).commandCenterDecidersSentence(waitingOn)
+    } catch (e) {
+      console.error(`[command-center] who-decides sentence could not be written: ${e instanceof Error ? e.message : String(e)}`)
+      deciders = "Who decides these could not be named right now. Every decision is still checked when it is made."
+    }
+  }
+  const rail = { ...railRead, authority: { ...railRead.authority, deciders } }
   // "Where it is decided" reads the SAME rail (wave 159 round QZ pass 9, lane WC — the review, team lead: the inspector said
   // "Command Center decision cards" while the hero's door was the Approvals page): what this seat decides on the Approvals page is
   // named there too. The rule, the reason and the people open on arrival when the viewer chose a kind of decision (?authority=).

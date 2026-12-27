@@ -19,7 +19,8 @@ import {
   applyMarketingAssetRejection,
   MARKETING_TABLE_BY_KIND,
 } from "@/lib/kernel/approval-queue-aggregator"
-import { requireTenantAdminOrSoloOwner as requireAdmin } from "@/lib/auth/require-caller"
+import { requireTenantAdminOrSoloOwner as requireAdmin, requireCaller } from "@/lib/auth/require-caller"
+import type { ContentPieceKind } from "@/lib/kernel/approval-authority"
 
 // TOMBSTONE: local requireAdmin merged onto lib/auth/require-caller.ts
 // requireTenantAdminOrSoloOwner (imported above as `requireAdmin`) — §1/§6
@@ -211,6 +212,48 @@ export async function listPendingMarketingAssetsAction(): Promise<
   return { ok: true, rows }
 }
 
+// THE FOURTH DOOR (wave 159 round QZ pass 11, lane YL — the integrator's ruling: "The admin marketing-approvals console is the
+// fourth door … It must decide through decideContentPieceApproval, like the other three doors, and keep no role list of its own").
+// A newsletter, blog post, podcast episode or mailer is decided HERE by THE ONE function the Command Center card, the Approvals page
+// and the Studio ask (lib/kernel/approval-authority.ts decideContentPieceApproval): the SESSION seat (requireCaller — the person and
+// the tenant, no role list), the piece read inside the tenant, its owner put to the one reach rule, and, to approve, the publishing
+// policy's `publication` check. A compliance officer's decision is the recorded, version-checked compliance write this console does
+// not run, so the officer is told where it is (complianceDecisionPointer). TOMBSTONE: these four kinds left requireAdmin
+// (requireTenantAdminOrSoloOwner — the tenant roster or a solo plan, tenant-wide, no office reach); the video kinds keep it.
+const CONSOLE_PIECE_KIND: Readonly<Partial<Record<AssetKind, ContentPieceKind>>> = { newsletter: "newsletter", blog: "blog", podcast: "podcast", direct_mail: "direct_mail" }
+
+/** The one decision for a content piece at this console. Fail closed: no seat, an unreadable seat or a refusal decides nothing. */
+async function decidePieceAtConsole(kind: ContentPieceKind, id: string, decision: "approve" | "reject"): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
+  const seat = await requireCaller()
+  if (!seat.ok) return { ok: false, error: seat.error }
+  const { decideContentPieceApproval, complianceDecisionPointer } = await import("@/lib/kernel/approval-authority")
+  const d = await decideContentPieceApproval({ brokerageId: seat.brokerageId, viewer: { userId: seat.userId, userType: seat.userType }, kind, id, decision, client: createServiceClient() })
+  if (!d.ok) return { ok: false, error: d.reason }
+  if (d.via === "compliance_write") return { ok: false, error: complianceDecisionPointer(kind) }
+  return { ok: true, userId: seat.userId }
+}
+
+/** Approve a content piece at the console: the one decision first, then the ONE canonical transition (SESSION user of record). */
+async function approvePieceAtConsole(kind: AssetKind, piece: ContentPieceKind, id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const decided = await decidePieceAtConsole(piece, id, "approve")
+  if (!decided.ok) return decided
+  const res = await applyMarketingAssetApproval(kind, id, { userId: decided.userId })
+  if (!res.ok) return res
+  revalidatePath("/dashboard/admin/marketing-approvals")
+  return { ok: true }
+}
+
+/** Reject a content piece at the console: a reason, the one decision (the reach rule alone), then the canonical transition. */
+async function rejectPieceAtConsole(kind: AssetKind, piece: ContentPieceKind, id: string, reason: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!reason || reason.trim().length < 5) return { ok: false, error: "Rejection reason required (5+ chars)" }
+  const decided = await decidePieceAtConsole(piece, id, "reject")
+  if (!decided.ok) return decided
+  const res = await applyMarketingAssetRejection(kind, id, reason.trim())
+  if (!res.ok) return res
+  revalidatePath("/dashboard/admin/marketing-approvals")
+  return { ok: true }
+}
+
 // The approve/reject state machine lives in ONE place —
 // lib/kernel/approval-queue-aggregator.ts (applyMarketingAssetApproval /
 // applyMarketingAssetRejection) — shared with the unified /approvals queue's
@@ -222,6 +265,8 @@ export async function listPendingMarketingAssetsAction(): Promise<
 export async function approveMarketingAssetAction(
   kind: AssetKind, id: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const piece = CONSOLE_PIECE_KIND[kind] // lane YL: a piece takes THE ONE decision
+  if (piece) return approvePieceAtConsole(kind, piece, id)
   const auth = await requireAdmin()
   if (!auth.ok) return auth
   { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
@@ -241,13 +286,13 @@ export async function approveMarketingAssetAction(
   let soleSeat: { basis: string } | null = null
   if (script) {
     const authority = await import("@/lib/kernel/approval-authority")
-    const { detectFairHousingRedFlags } = await import("@/lib/video/script-compliance")
+    const { scriptHardFairHousingFlags } = await import("@/lib/video/script-compliance")
     const r = row as { agent_id: string | null; created_by: string | null; script_content: string | null }
     const text = String(r.script_content ?? "")
     const verdict = await authority.scriptSelfApprovalVerdict(svc, {
       brokerageId: auth.brokerageId, userId: auth.userId, userType: auth.userType,
       script: { agentId: r.agent_id ?? null, createdBy: r.created_by ?? null },
-      hardFairHousingFlags: Array.from(new Set([...detectFairHousingRedFlags(text, "buyer"), ...detectFairHousingRedFlags(text, "seller")])),
+      hardFairHousingFlags: scriptHardFairHousingFlags(text),
     })
     if (verdict.self && !verdict.allowed) return { ok: false, error: verdict.reason }
     if (verdict.self && verdict.allowed && verdict.soleSeat) soleSeat = { basis: verdict.basis }
@@ -280,6 +325,8 @@ export async function approveMarketingAssetAction(
 export async function rejectMarketingAssetAction(
   kind: AssetKind, id: string, reason: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const piece = CONSOLE_PIECE_KIND[kind] // lane YL: a piece takes THE ONE decision
+  if (piece) return rejectPieceAtConsole(kind, piece, id, reason)
   const auth = await requireAdmin()
   if (!auth.ok) return auth
   if (!reason || reason.trim().length < 5) {
@@ -288,7 +335,9 @@ export async function rejectMarketingAssetAction(
 
   const svc = createServiceClient()
   const table = MARKETING_TABLE_BY_KIND[kind]
-  const { data: row } = await svc.from(table).select("brokerage_id").eq("id", id).maybeSingle()
+  // supabase-js RESOLVES a refused read (CLAUDE.md §3): read the error, or a refusal reads as "Not found" (lane YL).
+  const { data: row, error: rowErr } = await svc.from(table).select("brokerage_id").eq("id", id).maybeSingle()
+  if (rowErr) return { ok: false, error: "The item could not be read — nothing was rejected." }
   if (!row) return { ok: false, error: "Not found" }
   if (row.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
 

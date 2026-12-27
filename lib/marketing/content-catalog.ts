@@ -21,7 +21,7 @@ import { resolveEgressScopeForViewer, describeScope, type EgressScope } from "@/
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import {
   loadMarketingApproverFacts, decideMarketingApproval, marketingApprovalReopened, MARKETING_AUTHORITY_KEYS, MARKETING_APPROVAL_AUTHORITIES,
-  decideContentPieceApproval,
+  decideContentPieceApproval, complianceDecisionPointer,
   type MarketingApproverFacts, type MarketingArtifactScope, type MarketingAuthority, type ContentPieceKind, type ContentPieceDecision,
 } from "@/lib/kernel/approval-authority"
 import { documentOpenHref } from "@/lib/storage/signed-doc-url"
@@ -1669,12 +1669,14 @@ const CATALOG_PIECE_KIND: Readonly<Record<string, ContentPieceKind>> = {
 }
 /** The most waiting pieces one catalog read asks the rule about (each asks it twice: approve, reject). */
 const CATALOG_PIECE_DECISION_CAP = 50
-/** A compliance officer's decision of a piece is the recorded, version-checked compliance write — the Approvals page's. */
-const DECIDED_IN_APPROVALS_BY_COMPLIANCE = "a compliance officer decides this piece in Approvals, where the decision is recorded against the version you saw"
+// TOMBSTONE (lane YL): DECIDED_IN_APPROVALS_BY_COMPLIANCE ("a compliance officer decides this piece in Approvals…" — said for a
+// mailer too, which the Approvals page does not list) merged onto the one sentence every door shows, lib/kernel/approval-authority.ts
+// complianceDecisionPointer, true per kind.
 
 /** OI-P7-3 (lane YF): offer Approve / Reject on a marketing piece exactly as THE ONE function answered for this seat — every
  *  refusal said in its own words (fail closed: no answer offers nothing). */
 function offerPieceDecision(
+  kind: ContentPieceKind,
   d: { approve: ContentPieceDecision; reject: ContentPieceDecision } | undefined,
   add: (kind: CatalogActionKind, label: string, writer: CatalogWriterId) => void,
   blocked: Array<{ kind: CatalogActionKind; reason: string }>,
@@ -1683,7 +1685,7 @@ function offerPieceDecision(
   if (!d) { blocked.push({ kind: "approve", reason: "who may decide this was not checked on this screen — decide it in Approvals" }); return }
   if (d.approve.ok) {
     if (d.approve.via === "reach") add("approve", labels.approve, labels.approveWriter)
-    else blocked.push({ kind: "approve", reason: DECIDED_IN_APPROVALS_BY_COMPLIANCE })
+    else blocked.push({ kind: "approve", reason: complianceDecisionPointer(kind) })
   } else blocked.push({ kind: "approve", reason: d.approve.reason })
   if (d.reject.ok && d.reject.via === "reach") add("reject", "Reject", labels.rejectWriter)
 }
@@ -1719,7 +1721,7 @@ function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row, piece?: { 
     case "ad_creative_variations":
       // OI-P7-3 (lane YF): offered as THE ONE function answers (the reach rule, and C5 for an approval) — the same function the Ad OS
       // writers (approveCreativeVariation / rejectCreativeVariation) ask before they write; they also run the compliance gate.
-      if (row.status === "awaiting_approval") offerPieceDecision(piece, add, blocked, { approve: "Approve creative", approveWriter: "approve_ad_creative", rejectWriter: "reject_ad_creative" })
+      if (row.status === "awaiting_approval") offerPieceDecision("ad_creative", piece, add, blocked, { approve: "Approve creative", approveWriter: "approve_ad_creative", rejectWriter: "reject_ad_creative" })
       break
     case "campaign_bundles":
       if (row.status === "ready") add("archive", "Archive (deactivate the bundle)", "archive_bundle")
@@ -1743,7 +1745,7 @@ function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row, piece?: { 
         // anyone else. TOMBSTONE: the line "approving from this panel is for a broker or admin — the piece's own agent, or a team
         // lead or admin over that agent, decides it in Approvals" (lane UC) said the panel's old roster (AGENT_ACTION_APPROVER_USER_TYPES);
         // survivor: offerPieceDecision above.
-        offerPieceDecision(piece, add, blocked, { approve: "Approve", approveWriter: "approve_queue", rejectWriter: "reject_queue" })
+        offerPieceDecision(CATALOG_PIECE_KIND[row.sourceType], piece, add, blocked, { approve: "Approve", approveWriter: "approve_queue", rejectWriter: "reject_queue" })
       }
       if (row.sourceType === "blog_posts" && row.status === "ready") add("publish", "Publish", "publish_blog")
       if (row.sourceType === "podcast_episodes" && row.status === "ready") add("publish", "Publish", "publish_podcast")

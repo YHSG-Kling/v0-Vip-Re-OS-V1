@@ -18,6 +18,8 @@ import { checkUpload } from "@/lib/storage/file-limits"
 import { readVendorInsurance, VENDOR_COI_DOCUMENT_TYPE, type InsuranceStatus, type VendorCoiUpload } from "@/lib/vendors/insurance-posture"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
+import { KernelEvent } from "@/lib/kernel/events"
+import { emitKernelEvent } from "@/lib/kernel/emit"
 
 export interface VendorDocument {
   id: string
@@ -214,6 +216,20 @@ export async function uploadMyVendorCoiAction(input: {
     })
     return { success: false, error: "The certificate could not be recorded, so it was not kept. Try again." }
   }
+  // THE UPLOAD LEAVES EVIDENCE (wave 159 round QZ pass 11, lane YL — test:os-coverage-ledger: this door wrote a document with no
+  // ledger-shaped row on its path). The same audit row its sibling vendor upload writes (app/actions/vendor-portal.ts
+  // uploadVendorJobDocument): who uploaded, for which vendor, which document. The reactor's DOCUMENT_UPLOADED reaction acts only on
+  // a document with a transaction (lib/kernel/event-reactor.ts, the disclosure check), so this row starts no check. The certificate is kept either way; a refused
+  // audit row is logged, never swallowed.
+  const audit = await emitKernelEvent({
+    brokerageId: actor.brokerageId,
+    event: KernelEvent.DOCUMENT_UPLOADED,
+    entityType: "vendor_coi_document",
+    entityId: (row as { id: string }).id,
+    actorUserId: actor.userId,
+    metadata: { vendor_id: actor.vendorId, document_type: VENDOR_COI_DOCUMENT_TYPE, expiration_date: expiry },
+  })
+  if (!audit.inserted) console.error(`[vendor-documents] the certificate upload's audit row was refused: ${audit.error ?? "no row written"}`)
   return { success: true }
 }
 

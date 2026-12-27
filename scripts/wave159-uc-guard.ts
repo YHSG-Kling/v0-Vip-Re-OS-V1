@@ -236,8 +236,11 @@ async function main() {
     // Approvals page asks, so the panel offers Approve to the piece's own agent and a team lead or admin over them, and a seat it
     // refuses reads that function's own reason). The rule held is unchanged: the story never says approval "sits with a broker or
     // admin" beside "waiting for your approval" — and now it does not say the panel's button is a broker's either.
+    // PIN MOVED (round QZ pass 11, lane YL — the compliance officer's pointer is true per kind, complianceDecisionPointer): the
+    // offer now names the piece's kind first. The rule held is unchanged: the arm's offer is THE ONE function's answer, writing
+    // approve_queue.
     check("C2 NEGATIVE (red at base) — the story's blocked line no longer says approval \"sits with a broker or admin\" (beside \"waiting for your approval\"); the panel offers the piece's decision by the one rule both doors ask (decideContentPieceApproval)",
-      !says(catalog, "approval sits with a broker or admin (the Command Center door)") && !says(catalog, "approving from this panel is for a broker or admin") && /offerPieceDecision\(piece, add, blocked, \{ approve: "Approve", approveWriter: "approve_queue"/.test(catalog) && /decideContentPieceApproval\(/.test(catalog))
+      !says(catalog, "approval sits with a broker or admin (the Command Center door)") && !says(catalog, "approving from this panel is for a broker or admin") && /offerPieceDecision\(CATALOG_PIECE_KIND\[row\.sourceType\], piece, add, blocked, \{ approve: "Approve", approveWriter: "approve_queue"/.test(catalog) && /decideContentPieceApproval\(/.test(catalog))
     check("C2 NEGATIVE (red at base) — a piece in the viewer's own approval queue says so in its story, with the same Approvals link as the card",
       /selected\.lifecycle\.stage === "awaiting_approval" && queueIds\?\.has\(selected\.sourceId\)/.test(ccc) && /data-ccc-story-queue=""/.test(ccc) && /Review it in Approvals/.test(ccc))
   }
