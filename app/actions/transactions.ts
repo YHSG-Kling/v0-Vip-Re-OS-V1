@@ -561,6 +561,63 @@ export async function recordClosingDateChange(params: {
   return r
 }
 
+// ============================================
+// CONTINGENCY REMOVAL — "Mark removed" / "Undo" on the deal page (wave 159 round QZ, lane YI — owner ruling 2026-12-26:
+// "Listing status after a compliance-gate deal should go active-under contract.")
+// ============================================
+
+/**
+ * The deal's three standard contingencies — in the contract or not, open or removed, deadline passed — and the label its listing
+ * reads (lib/transactions/contingency-deadlines.ts underContractLabel). The deal desk gate (requireTransactionActor), then the
+ * service client pinned to the session's tenant. `live` = the deal is in escrow, so a removal may be recorded on it.
+ */
+export async function getDealContingencies(transactionId: string): Promise<
+  | { ok: true; states: import("@/lib/transactions/contingency-deadlines").ContingencyState[]; label: import("@/lib/transactions/contingency-deadlines").UnderContractLabel; live: boolean }
+  | { ok: false; error: string }
+> {
+  if (!isValidUUID(transactionId)) return { ok: false, error: "Invalid transaction ID" }
+  const gate = await requireTransactionActor(transactionId)
+  if (!gate.ok) return gate
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { DEAL_CONTINGENCY_COLUMNS, dealContingencyStates, underContractLabel } = await import("@/lib/transactions/contingency-deadlines")
+  const { isInEscrow } = await import("@/lib/transactions/transaction-status")
+  const { data, error } = await createServiceClient().from("transactions").select(`status, ${DEAL_CONTINGENCY_COLUMNS}`)
+    .eq("id", transactionId).eq("brokerage_id", gate.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `The contingencies could not be read: ${error.message}` }
+  if (!data) return { ok: false, error: "Transaction not found" }
+  const row = data as Record<string, unknown>
+  return { ok: true, states: dealContingencyStates(row), label: underContractLabel(row), live: isInEscrow(String(row.status ?? "")) }
+}
+
+/**
+ * Record that a contingency was removed — or undo that record, with a required reason. The deal desk gate names who may (the deal's
+ * agent, its assigned coordinator, a tenant admin within their offices, the team lead of the deal's agent); tenant and actor come
+ * from the session, never the body. The lib writer stamps the moment from the server's clock, compare-and-sets and counts the
+ * row, and leaves evidence through withActionLedger.
+ */
+export async function recordDealContingencyRemoval(params: {
+  transactionId: string
+  kind: string
+  action: "remove" | "undo"
+  reason?: string | null
+}): Promise<import("@/lib/transactions/contingency-deadlines").ContingencyRemovalResult> {
+  if (!isValidUUID(params.transactionId)) return { ok: false, error: "Invalid transaction ID" }
+  const gate = await requireTransactionActor(params.transactionId)
+  if (!gate.ok) return gate
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { recordContingencyRemoval } = await import("@/lib/transactions/contingency-deadlines")
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const r = await recordContingencyRemoval(createServiceClient(), {
+    brokerageId: gate.brokerageId, transactionId: params.transactionId, actorUserId: gate.userId,
+    kind: params.kind, action: params.action, reason: params.reason ?? null,
+  }, { ledger: withActionLedger })
+  if (r.ok) {
+    revalidatePath(`/dashboard/transactions/${params.transactionId}`)
+    revalidatePath("/dashboard/listings")
+  }
+  return r
+}
+
 /**
  * Close a transaction. Sets status=closed, stage=CLOSED, close_date to today if not set.
  * Writes a timeline entry and emits lifecycle_events record.

@@ -17,6 +17,7 @@ import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 import { isInEscrow } from "@/lib/transactions/transaction-status"
 import { statusLabel } from "@/lib/kernel/status-override"
 import { resolveClosingDates } from "@/lib/transactions/closing-dates"
+import { DEAL_CONTINGENCY_COLUMNS, underContractLabel, type DealContingencyFacts } from "@/lib/transactions/contingency-deadlines"
 // The ONE definition of who is on a deal (every side) — the rule the Transactions door scopes an agent's deals by — and the
 // ONE closing countdown (overdue included) every board prints (wave 159 round QZ, lane SC).
 import { agentsOnDeal } from "@/lib/transactions/role-guard"
@@ -95,7 +96,7 @@ function backupOfferLabel(n: number): string {
 }
 
 /** The deal a listing is under contract on — the facts the row shows in place of the listing's own status. */
-type ListingDeal = { id: string; status: string; price: number | null; closingDay: string | null; closingExpected: boolean }
+type ListingDeal = { id: string; status: string; price: number | null; closingDay: string | null; closingExpected: boolean; contingencies: DealContingencyFacts }
 
 /**
  * WAVE 159 · ROUND QZ · LANE FQ4 — THE LISTING SAYS WHAT ITS DEAL SAYS.
@@ -124,7 +125,7 @@ function dealsByListing(rows: Array<Record<string, any>>, viewerAgentId: string)
     const c = resolveClosingDates(t)
     const day = c.anticipated?.date ?? c.contractual?.date ?? null
     const price = t.purchase_price == null ? null : Number(t.purchase_price)
-    out[t.listing_id] = { id: String(t.id), status, price: price != null && Number.isFinite(price) ? price : null, closingDay: day, closingExpected: !!c.anticipated && day === c.anticipated.date }
+    out[t.listing_id] = { id: String(t.id), status, price: price != null && Number.isFinite(price) ? price : null, closingDay: day, closingExpected: !!c.anticipated && day === c.anticipated.date, contingencies: t }
   }
   return out
 }
@@ -245,7 +246,7 @@ export default async function ListingsPage() {
   const { data: dealRows, error: dealsError } = listingIds.length > 0
     ? await supabase
         .from("transactions")
-        .select("id, listing_id, agent_id, buyer_agent_id, seller_agent_id, status, purchase_price, estimated_close_date, close_date, actual_close_date, contract_closing_date, contract_closing_terms, contract_closing_source")
+        .select(`id, listing_id, agent_id, buyer_agent_id, seller_agent_id, status, purchase_price, estimated_close_date, close_date, actual_close_date, contract_closing_date, contract_closing_terms, contract_closing_source, ${DEAL_CONTINGENCY_COLUMNS}`)
         .in("listing_id", listingIds)
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
@@ -467,10 +468,17 @@ export default async function ListingsPage() {
                       listing.lifecycle_stage === "COMING_SOON_PREP" ||
                       listing.lifecycle_stage === "COMING_SOON_ACTIVE"
                     const deal = dealByListing[listing.id] ?? null
+                    // A HOME UNDER CONTRACT IS WORDED BY THE ONE RULE (wave 159 round QZ, lane YI — owner ruling 2026-12-26,
+                    // lib/transactions/contingency-deadlines.ts underContractLabel): the deal's contingencies say "Active Under
+                    // Contract", "Pending" or "Under Contract" — the same words the public page and the seller's portal print. A
+                    // `pending` listing whose deal is not the viewer's (or not readable) has no facts here: "Under Contract". A deal
+                    // at clear to close keeps the deal's own word — it is past every contingency.
                     const statusConfig = deal
-                      ? { ...STATUS_CONFIG.under_contract, label: statusLabel("transaction", deal.status) }
+                      ? { ...STATUS_CONFIG.under_contract, label: deal.status === "clear_to_close" ? statusLabel("transaction", deal.status) : underContractLabel(deal.contingencies) }
                       : isComingSoon
                       ? STATUS_CONFIG.coming_soon
+                      : listing.status === "pending"
+                      ? { ...STATUS_CONFIG.pending, label: underContractLabel(null) }
                       : STATUS_CONFIG[listing.status] || STATUS_CONFIG.active
                     const pendingOffers = offerCountByListing[listing.id] ?? 0
                     const dom = deal ? null : daysOnMarket(listing.stage_updated_at)

@@ -20,6 +20,7 @@ import {
 import { cn } from "@/lib/utils"
 import {
   LISTING_STATUS_CONFIG,
+  sellerStageLabel,
   type ListingData,
   type ListingMetrics,
 } from "@/lib/portal/seller-context-presentation"
@@ -37,6 +38,8 @@ interface ListingStatsCardProps {
    *  159 round QZ, lane XB: the badge read "Active" over a home the lender and title portals showed under contract). Absent:
    *  the listing's own status. */
   stage?: string
+  /** The words for a stage under contract, by the one rule, judged on the server (SellerContext.contractStageLabel — lane YI). */
+  contractStageLabel?: string | null
   contactId: string
   /** optional by design: the skeleton branch below is for a future
    *  client-driven refresh — the only caller, seller-home.tsx, is a Server
@@ -50,6 +53,7 @@ export function ListingStatsCard({
   metrics,
   activity,
   stage,
+  contractStageLabel,
   contactId,
   isLoading = false,
 }: ListingStatsCardProps) {
@@ -82,7 +86,7 @@ export function ListingStatsCard({
   }
 
   const stageKey = stage ?? listing.listing_status ?? listing.status ?? "active"
-  const status = LISTING_STATUS_CONFIG[stageKey] ?? LISTING_STATUS_CONFIG.active
+  const status = { ...(LISTING_STATUS_CONFIG[stageKey] ?? LISTING_STATUS_CONFIG.active), label: sellerStageLabel(stageKey, contractStageLabel) }
   const address = listing.address || listing.property_address || "Your Property"
   // WAVE 159 round QZ (lane FE, measured on the running app): this line read "Listed Nov 4, 2026 · 0 days on market" on
   // Dec 16 — the date printed was listings.listing_date (the day the agent pressed Launch), while the count came from

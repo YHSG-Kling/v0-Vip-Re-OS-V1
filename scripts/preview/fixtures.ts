@@ -263,7 +263,14 @@ export function buildFixtures(): Db {
   }
 
   // ── listings ───────────────────────────────────────────────────────────────────────────────────────────────────
-  const listingStages: Array<[string, string]> = [["MLS_ACTIVE", "active"], ["MLS_ACTIVE", "active"], ["COMING_SOON_ACTIVE", "coming_soon"], ["UNDER_CONTRACT", "pending"], ["LISTING_AGREEMENT_SIGNED", "listing_signed"], ["CLOSED", "sold"], ["MLS_ACTIVE", "active"], ["COMING_SOON_PREP", "coming_soon"]]
+  // UNDER CONTRACT AS THE PRODUCT LEAVES IT (wave 159 round QZ, lane YI — owner, 2026-12-26: "Listing status after a
+  // compliance-gate deal should go active-under contract"). 120 Marsh Hawk Lane and 157 Tidewater Drive each carry a deal under
+  // contract (the first two deals below), and the product's mover moves a listing to UNDER_CONTRACT / `pending` when its deal is
+  // made (lib/transactions/offer-bridge.ts moveListingUnderContract) — so both are `pending` here, not `active`. Their deals' contingencies
+  // word them: Marsh Hawk "Active Under Contract" (its inspection is open), Tidewater "Pending" (every contingency removed).
+  // Jordan listed both, so Jordan's page would hold no home for sale; the ninth listing is Jordan's active home (an address no
+  // deal uses — 416 Saltmeadow Lane is an earlier closing's).
+  const listingStages: Array<[string, string]> = [["UNDER_CONTRACT", "pending"], ["UNDER_CONTRACT", "pending"], ["COMING_SOON_ACTIVE", "coming_soon"], ["UNDER_CONTRACT", "pending"], ["LISTING_AGREEMENT_SIGNED", "listing_signed"], ["CLOSED", "sold"], ["MLS_ACTIVE", "active"], ["COMING_SOON_PREP", "coming_soon"], ["MLS_ACTIVE", "active"]]
   listingStages.forEach(([stage, status], i) => {
     // The first listing is Helen Castillo's home, and Helen is Jordan's contact (portalPeople above), so Jordan lists it —
     // and presents it (the stored listing presentation below). It was Priya's listing while Jordan's presentation pitched it
@@ -273,7 +280,7 @@ export function buildFixtures(): Db {
     const price = 389000 + i * 61500
     put("listings", {
       id: fx("f1", i + 1), brokerage_id: TENANT, agent_id: ag.agentId, location_id: ag.office, team_id: ag.team, contact_id: i === 0 ? PERSONAS.seller.contactId : fx("d1", 10 + i),
-      address: `${120 + i * 37} ${STREETS[i]}`, city, state: "FL", zip, list_price: price, bedrooms: 3 + (i % 3), bathrooms: 2 + (i % 2) * 0.5 + (i % 3 === 0 ? 1 : 0), sqft: 1680 + i * 210,
+      address: `${120 + i * 37} ${i === 8 ? "Ridgecrest Way" : STREETS[i]}`, city, state: "FL", zip, list_price: price, bedrooms: 3 + (i % 3), bathrooms: 2 + (i % 2) * 0.5 + (i % 3 === 0 ? 1 : 0), sqft: 1680 + i * 210,
       year_built: 1998 + i * 2, property_type: i % 4 === 3 ? "townhouse" : "single_family", lifecycle_stage: stage, status, mls_number: `PW${2400000 + i * 173}`,
       public_remarks: "Light-filled coastal home a short walk from the marina, with an updated kitchen, a screened lanai and a fenced yard.", listing_date: day(-40 + i * 4), seller_contact_id: i === 0 ? PERSONAS.seller.contactId : null,
       primary_photo_url: null, photos: [], created_at: iso(-90 + i * 6), updated_at: iso(-(i % 5)), deleted_at: null,
@@ -321,6 +328,15 @@ export function buildFixtures(): Db {
       contract_date: day(closed ? closedDay - 38 : -30 + i * 3), estimated_close_date: day(closed ? closedDay : 9 + i * 5), close_date: closed ? day(closedDay) : null, actual_close_date: closed ? day(closedDay) : null,
       commission_percentage: 3, estimated_commission: gross, commission_amount: closed ? gross : null, health_score: closed ? 100 : 62 + i * 5, win_probability: closed ? 100 : 70 + i * 3,
       created_at: iso(closed ? closedDay - 45 : -45 + i * 2), updated_at: iso(closed ? closedDay : -(i % 4)), deleted_at: null,
+      // THE CONTRACT'S CONTINGENCIES (wave 159 round QZ, lane YI): the two deals on the listings above under contract carry what the
+      // offer bridge copies (financing_type, the days; lib/transactions/contract-terms.ts) and derives (the deadline = contract date +
+      // days; offer-bridge.ts deriveContractDeadlines), and Tidewater's the removals the deal page's "Mark removed" records
+      // (lib/transactions/contingency-deadlines.ts recordContingencyRemoval). Marsh Hawk: the inspection is open (Helen's buyers'
+      // inspection is this week — the thread below), deadline in two days → "Active Under Contract". Tidewater: inspection and
+      // financing both removed before their deadlines, no appraisal contingency in the contract → "Pending". The LENDER's
+      // appraisal for the loan is still unordered there (the open finding and task below) — that is the loan's, not a contingency.
+      ...(i === 0 ? { financing_type: "conventional", inspection_period_days: 32, inspection_deadline: day(2), inspection_contingency_removed_at: null } : {}),
+      ...(i === 1 ? { financing_type: "conventional", inspection_period_days: 15, inspection_deadline: day(-12), inspection_contingency_removed_at: iso(-13), financing_contingency_days: 25, financing_deadline: day(-2), financing_contingency_removed_at: iso(-3) } : {}),
     })
     if (!closed) return
     // the closing's frozen amount of record and its posted shares (70/30 split, paid at closing per the CDA)
@@ -374,7 +390,7 @@ export function buildFixtures(): Db {
       id: fx("f6", i + 1), brokerage_id: TENANT, contact_id: buyerId, user_id: PERSONAS.buyer.userId, listing_id: l.id, property_address: l.address, city: l.city, state: "FL", list_price: l.list_price,
       bedrooms: l.bedrooms, bathrooms: l.bathrooms, sqft: l.sqft, property_type: l.property_type, primary_photo_url: null, mls_number: l.mls_number, source: "brokerage_listing",
       interest_level: i === 0 ? "love_it" : "like_it", ai_match_score: 91 - i * 7, match_reasons: ["3+ bedrooms", "inside your price range", "near the marina"], dismissed: i === 3, dismissed_reason: i === 3 ? "Too far from work" : null,
-      notes: i === 0 ? "Loved the screened lanai — ask about the roof age." : null, saved_at: iso(-12 + i * 2), last_verified_source: "tenant_listing", last_verified_at: iso(-1), last_verified_price: l.list_price, last_verified_status: "active",
+      notes: i === 0 ? "Loved the screened lanai — ask about the roof age." : null, saved_at: iso(-12 + i * 2), last_verified_source: "tenant_listing", last_verified_at: iso(-1), last_verified_price: l.list_price, last_verified_status: l.status,
     })
   })
   put("property_alerts", { id: fx("f7", 1), brokerage_id: TENANT, contact_id: buyerId, agent_user_id: PERSONAS.agent.userId, alert_name: "Port Wren 3-bed under $560k", frequency: "daily", is_active: true, min_price: 380000, max_price: 560000, bedrooms_min: 3, bathrooms_min: 2, cities: ["Port Wren", "Bayhollow"], zip_codes: ["34201", "34203"], property_types: ["single_family", "townhouse"], listing_type: "sale", include_coming_soon: true, source: "agent_created", last_run_at: iso(-0.4), last_match_count: 6, created_at: iso(-40) })

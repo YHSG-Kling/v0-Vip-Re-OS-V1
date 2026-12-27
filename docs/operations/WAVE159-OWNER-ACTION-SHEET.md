@@ -732,6 +732,12 @@ and none of them is MET.
   - BEFORE: not read live; `vendors.availability` must not exist (Step 0 refuses if it does). Packet — m1599.
   - AFTER: Positive: a well-formed value is accepted. Negative: weekday 8, end before start, a non-date blackout or a missing key is refused. Run only on a local PostgreSQL so far.
   - ROLLBACK: drop `vendors_availability_shape`, the column and `vendor_availability_ok(jsonb)` (exact statements in the file header).
+- m1600 status: NOT APPLIED — `m1600-a-listing-with-a-deal-under-contract-is-pending.sql` (round QZ lane YI, owner ruling 2026-12-26 "Listing status after a compliance-gate deal should go active-under contract"); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a one-time DATA backfill, no schema change. A listing with a same-tenant deal in escrow that the offer bridge's mover would have moved goes to `UNDER_CONTRACT` / `pending`, with the mover's one `lifecycle.UNDER_CONTRACT` event (`via: m1600_backfill`). Nobody is notified (the CONTRACT_SIGNED fan-out is not run).
+  - Needs first: the owner runs BEFORE query 1 and types its count into `m1600_expected` (ships as -1, which refuses).
+  - BEFORE: not read live. Queries 1–4 in the file header: the rows that would move (by status), cross-tenant links (not moved), listings with two deals in escrow, stage `UNDER_CONTRACT` with another status (not moved). Packet — m1600.
+  - AFTER: Positive: moved = pending_now = events. Negative: BEFORE query 1 returns 0; no moved listing's deal is in another tenant or out of escrow. Run only on a local PostgreSQL so far (`2|2|2`, 0, 0).
+  - ROLLBACK: restore status / stage / updated_at from `listings_moved_by_m1600`, delete its events, drop the table (exact statements in the file header).
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 

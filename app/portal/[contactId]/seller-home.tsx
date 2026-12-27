@@ -315,6 +315,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         metrics={context.metrics}
         activity={activity}
         stage={listingStatus}
+        contractStageLabel={dashboard.contractStageLabel}
         contactId={contactId}
       />
 

@@ -24,6 +24,7 @@ import Image from "next/image"
 import QRCode from "qrcode"
 // ONE encoding contract (wave 141F): quiet zone, error correction, black-on-white contrast.
 import { qrEncodeOptions } from "@/lib/marketing/qr-contract"
+import { readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
 
 interface QrRecord {
   id: string
@@ -79,6 +80,9 @@ function contentPieces(content: unknown): Array<{ label: string; text: string }>
 export default function ListingSharePage() {
   const { id: listingId } = useParams<{ id: string }>()
   const [listing, setListing] = useState<Listing | null>(null)
+  // A home under contract is worded by the ONE rule (wave 159 round QZ, lane YI — underContractLabel): its deal in escrow, read
+  // on the agent's own session (RLS) pinned to the listing's brokerage. Unread, or not yet read → "Under Contract".
+  const [contractLabel, setContractLabel] = useState(underContractLabel(null))
   const [qrRecord, setQrRecord] = useState<QrRecord | null>(null)
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -106,6 +110,10 @@ export default function ListingSharePage() {
 
       if (!l) return
       setListing(l as Listing)
+      if ((l as Listing).status === "pending") {
+        const contract = await readListingContractFacts(supabase, (l as Listing).brokerage_id, [(l as Listing).id])
+        setContractLabel(underContractLabel(contract.byListing[(l as Listing).id] ?? null))
+      }
 
       // Fetch the auto-generated QR code for this listing.
       // purpose is "listing" — the value BOTH minters write (launchListing in
@@ -230,7 +238,7 @@ export default function ListingSharePage() {
           <p className="text-sm text-muted-foreground">{fullAddress} · {priceLabel}</p>
         </div>
         <Badge variant={listing.status === "active" ? "default" : "secondary"}>
-          {listing.status ?? "unknown"}
+          {listing.status === "pending" ? contractLabel : (listing.status ?? "unknown")}
         </Badge>
       </div>
 

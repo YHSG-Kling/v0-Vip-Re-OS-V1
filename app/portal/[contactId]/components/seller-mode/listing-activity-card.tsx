@@ -5,10 +5,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/app/components/ui/ca
 import { Badge } from "@/app/components/ui/badge"
 import { Button } from "@/app/components/ui/button"
 import { Activity, Eye, Camera, Calendar, ArrowRight, TrendingUp } from "lucide-react"
+import { LISTING_STATUS_CONFIG, sellerStageLabel } from "@/lib/portal/seller-context-presentation"
 
 interface ListingActivityCardProps {
   contactId: string
   listingStatus: string | null
+  /** The words for a stage under contract, by the one rule, judged on the server (SellerContext.contractStageLabel — lane YI). */
+  contractStageLabel?: string | null
   showingsThisWeek: number
   totalShowings: number
   totalViews: number
@@ -22,6 +25,7 @@ interface ListingActivityCardProps {
 export function ListingActivityCard({
   contactId,
   listingStatus,
+  contractStageLabel,
   showingsThisWeek,
   totalShowings,
   totalViews,
@@ -30,15 +34,12 @@ export function ListingActivityCard({
   launchDate,
   showingsUnavailable = false,
 }: ListingActivityCardProps) {
-  const statusConfig: Record<string, { label: string; color: string }> = {
-    active: { label: "Active", color: "bg-green-100 text-green-800" },
-    pending: { label: "Under Contract", color: "bg-amber-100 text-amber-800" }, // wave 159 QZ, lane YD (OI-P10-1): no deal records cleared contingencies, so not "Pending"
-    under_contract: { label: "Under Contract", color: "bg-blue-100 text-blue-800" },
-    coming_soon: { label: "Coming Soon", color: "bg-purple-100 text-purple-800" },
-    sold: { label: "Sold", color: "bg-slate-100 text-slate-600" },
-  }
-
-  const status = statusConfig[listingStatus || "active"] || statusConfig.active
+  // ONE VOCABULARY (§6 — wave 159 round QZ, lane YI): this card carried its own five-row copy of the seller's status words
+  // (its `pending` row the lane-YD "Under Contract"). TOMBSTONE: the copy is gone; survivor is
+  // lib/portal/seller-context-presentation.ts LISTING_STATUS_CONFIG + sellerStageLabel — the status card's words — and a stage
+  // under contract reads the one label rule the server judged (contractStageLabel).
+  const stageKey = listingStatus || "active"
+  const status = { ...(LISTING_STATUS_CONFIG[stageKey] ?? LISTING_STATUS_CONFIG.active), label: sellerStageLabel(stageKey, contractStageLabel) }
 
   return (
     <Card>

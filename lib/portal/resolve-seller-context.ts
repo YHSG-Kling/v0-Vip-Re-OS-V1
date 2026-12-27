@@ -13,6 +13,7 @@ export * from "./seller-context-presentation"
 // below still need these by name.
 import { computeDaysOnMarketForListing } from "@/lib/listings/compute-dom"
 import { isInEscrow } from "@/lib/transactions/transaction-status"
+import { DEAL_CONTINGENCY_COLUMNS, underContractLabel } from "@/lib/transactions/contingency-deadlines"
 import type {
   SellerContext, ListingData, ListingMetrics, OfferData, ShowingFeedback,
 } from "./seller-context-presentation"
@@ -88,15 +89,16 @@ export async function resolveSellerContext(
   let transactionId: string | null = null
   let dealStatus: string | null = null
   let dealUnavailable = false
+  let contractStageLabel: string | null = null
   if (listing) {
-    let rows: Array<{ id: string; status: string | null }> = []
+    let rows: Array<{ id: string; status: string | null } & Record<string, unknown>> = []
     try {
       const { portalDealClient, clientTransactionFilter, scopeToDealTenant } = await import("@/lib/kernel/portal")
       const { client: dealDb, brokerageId: dealTenant } = await portalDealClient(supabase, contactId)
       const { data: transactions, error: dealError } = await scopeToDealTenant(
         dealDb
           .from("transactions")
-          .select("id, status")
+          .select(`id, status, ${DEAL_CONTINGENCY_COLUMNS}`)
           .eq("listing_id", listing.id)
           .or(clientTransactionFilter(contactId))
           .not("status", "in", "(cancelled)")
@@ -117,6 +119,10 @@ export async function resolveSellerContext(
     const deal = rows.find((t) => isInEscrow(t.status)) ?? rows[0] ?? null
     transactionId = deal?.id ?? null
     dealStatus = deal?.status ?? null
+    // THE ONE LABEL RULE (wave 159 round QZ, lane YI — lib/transactions/contingency-deadlines.ts underContractLabel): the words for
+    // a home under contract, from the seller's own deal in escrow — "Active Under Contract", "Pending" or "Under Contract" (no
+    // deal, a refused read, or a deal that records nothing). Only the LABEL leaves this server module; no deal term does.
+    contractStageLabel = underContractLabel(deal && isInEscrow(deal.status) ? deal : null)
   }
 
   return {
@@ -128,6 +134,7 @@ export async function resolveSellerContext(
     transactionId,
     dealStatus,
     dealUnavailable,
+    contractStageLabel,
     agentId: contact?.agent_id ?? null,
   }
 }
