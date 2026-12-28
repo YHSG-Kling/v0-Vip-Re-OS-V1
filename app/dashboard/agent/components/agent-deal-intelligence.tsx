@@ -121,7 +121,7 @@ export function AgentDealIntelligence({ transactions, loading }: AgentDealIntell
               {/* RIGHT */}
               <div className="flex shrink-0 items-center gap-3">
                 <HealthScoreRing score={tx.health_score ?? null} size="sm" showLabel />
-                <Link href={`/dashboard/transactions/${tx.id}`} className="text-xs text-primary hover:underline whitespace-nowrap">
+                <Link href={`/dashboard/transactions/${tx.id}`} className="inline-flex min-h-touch items-center px-1 text-xs text-primary hover:underline">
                   Open Deal
                 </Link>
               </div>

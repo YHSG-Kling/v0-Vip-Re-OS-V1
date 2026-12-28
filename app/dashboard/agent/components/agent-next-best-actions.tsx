@@ -135,7 +135,7 @@ export function AgentNextBestActions({
                   <p className="truncate text-sm font-medium">{deal.address}</p>
                   {deal.reason && <p className="text-xs text-muted-foreground">{deal.reason}</p>}
                 </div>
-                <Link href={`/dashboard/transactions/${deal.transaction_id}`} className="text-xs text-primary hover:underline">
+                <Link href={`/dashboard/transactions/${deal.transaction_id}`} className="inline-flex min-h-touch shrink-0 items-center px-1 text-xs text-primary hover:underline">
                   Open Deal
                 </Link>
               </div>
@@ -156,7 +156,7 @@ export function AgentNextBestActions({
                     {new Date(showing.scheduled_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                   </p>
                 </div>
-                <Link href="/dashboard/listings" className="text-xs text-primary hover:underline">
+                <Link href="/dashboard/listings" className="inline-flex min-h-touch shrink-0 items-center px-1 text-xs text-primary hover:underline">
                   View
                 </Link>
               </div>

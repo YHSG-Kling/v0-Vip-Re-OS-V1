@@ -108,6 +108,7 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import { format, formatDistanceToNow } from "date-fns"
+import { lastContactLine } from "@/lib/format/dates"
 import { toast } from "sonner"
 import { announceCrmSync, type CrmSyncOutcome } from "./crm-sync-notice"
 import { cn } from "@/lib/utils"
@@ -3692,11 +3693,9 @@ export default function CRMPage() {
 
             let lastActivityLabel: string | null = null
             if (contact.last_contacted_at) {
-              try {
-                lastActivityLabel = "Last contact: " + formatDistanceToNow(
-                  new Date(contact.last_contacted_at), { addSuffix: true }
-                )
-              } catch {}
+              // The same whole-days line the phone list prints (lib/format/dates.ts lastContactLine): formatDistanceToNow ROUNDED,
+              // so a contact read one day older here than on /mobile/contacts (pass 12 rescore).
+              lastActivityLabel = lastContactLine(contact.last_contacted_at, new Date())
             } else if (contact.created_at) {
               try {
                 lastActivityLabel = "Added " + formatDistanceToNow(

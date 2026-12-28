@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import ts from "typescript"
 import { stripComments } from "./strip-comments"
+import { lastContactLine as sharedLastContactLine } from "../lib/format/dates"
 
 let passed = 0, failed = 0
 const check = (name: string, ok: boolean, detail?: unknown) => {
@@ -101,11 +102,13 @@ async function main() {
   console.log("\nC · the field contact list")
   const mob = code("app/mobile/contacts/page.tsx"), actions = code("app/actions/contacts.ts")
   check("the loader reads contacts.last_contacted_at", /export async function getContacts\b[\s\S]{0,1500}?last_contacted_at/.test(actions))
-  const at = mob.indexOf("function lastContactLine")
-  const fnSrc = at < 0 ? "" : mob.slice(at, mob.indexOf("\n}", at) + 2)
-  const line = fnSrc
-    ? (new Function("pluralize", `${ts.transpileModule(fnSrc, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}; return lastContactLine`)((n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`) as (at: string | null, now: number) => string)
-    : null
+  // MOVED (pass 12 rescore, 2026-12-28): the phone list's private lastContactLine became the shared one in lib/format/dates.ts,
+  // which the CRM list rows print too (they ROUNDED with formatDistanceToNow and read a day older). The rule held is unchanged —
+  // whole days since the stored stamp, none invented — and now it is judged on the survivor both lists import.
+  const line = (a: string | null, n: number) => sharedLastContactLine(a, new Date(n))
+  check("the phone list and the CRM rows both print the one shared line (lib/format/dates.ts lastContactLine); neither keeps a private copy",
+    /import \{ lastContactLine \} from "@\/lib\/format\/dates"/.test(mob) && !/function lastContactLine/.test(mob)
+      && /lastContactLine\(contact\.last_contacted_at, new Date\(\)\)/.test(code("app/crm/page.tsx")) && !/"Last contact: " \+ formatDistanceToNow/.test(code("app/crm/page.tsx")))
   const now = Date.parse("2026-12-24T12:00:00Z")
   check("the line says the days since the stored stamp", !!line && line("2026-12-21T12:00:00Z", now) === "Last contact: 3 days ago", line?.("2026-12-21T12:00:00Z", now))
   check("with no stamp it says none is logged, and no date is invented", !!line && /No contact logged/.test(line(null, now)) && !/\d/.test(line(null, now)))

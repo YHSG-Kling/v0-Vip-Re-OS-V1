@@ -62,6 +62,18 @@ export function daysSince(iso: string | null | undefined, now: Date): number | n
 }
 
 /**
+ * The "Last contact" line both contact lists print — app/crm/page.tsx (the CRM rows) and app/mobile/contacts/page.tsx (the
+ * phone list): whole days since the stamp, FLOORED (`daysSince`). The CRM rows said date-fns `formatDistanceToNow`, which
+ * ROUNDS, so one contact read "2 days ago" in one list and "1 day ago" in the other (wave 159 round QZ, pass 12 rescore).
+ * Survivor for the phone list's private `lastContactLine`. A missing or unreadable stamp is said as such, never guessed.
+ */
+export function lastContactLine(at: string | null | undefined, now: Date): string {
+  const days = daysSince(at, now)
+  if (days == null) return "No contact logged yet"
+  return days < 1 ? "Last contact: within the last day" : `Last contact: ${days} ${days === 1 ? "day" : "days"} ago`
+}
+
+/**
  * `'HH:MM'` (or `'HH:MM:SS'`, seconds ignored) 24-hour time → `'h:MM AM/PM'`.
  * Returns `t` unchanged when it doesn't parse. Survivor for two
  * byte-identical private copies (SAME BODY census round 3, 2026-09-09):

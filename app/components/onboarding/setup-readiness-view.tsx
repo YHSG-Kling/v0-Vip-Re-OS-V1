@@ -22,7 +22,7 @@ export function SetupReadinessCardView({ readiness, footer }: { readiness: Setup
           <p className="mt-0.5 text-xs text-muted-foreground">
             {complete
               ? `Required setup done — ${optionalLeft} optional item${optionalLeft === 1 ? "" : "s"} left to sharpen your AI team.`
-              : `${readiness.requiredDone} of ${readiness.requiredTotal} required steps done — a few more and your AI team is working for you.`}
+              : `${readiness.requiredDone} of ${readiness.requiredTotal} required steps done — ${readiness.requiredTotal - readiness.requiredDone} left before your AI team is working for you.`}
           </p>
         </div>
         <div className="shrink-0 text-right">

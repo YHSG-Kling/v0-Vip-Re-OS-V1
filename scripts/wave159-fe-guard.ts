@@ -259,7 +259,9 @@ async function main() {
       facts.preferred_areas?.value === "Larkhaven Beach, Port Wren, Bayhollow" && learnedOnly.budget_display?.value === "$400,000 – $555,000" && /Learned/.test(learnedOnly.budget_display?.source ?? "") && Object.keys(weak).length === 0,
       { facts, learnedOnly, weak })
     check("B3 NEGATIVE (red at base) — with results on screen the banner no longer says \"we're analyzing properties for you\"; it says what the results are",
-      !/we.re analyzing properties/.test(dashText) && /2 homes, each scored/.test(dashText), dashText.match(/AI Property Matches.{0,120}/)?.[0])
+      // WORDING MOVED (pass 12 rescore, 2026-12-28): "2 homes, each scored…" claimed a score for a home that showed none; the
+      // banner now says "2 homes matched to your saved searches and preferences", and "Each is scored" only when every one is.
+      !/we.re analyzing properties/.test(dashText) && /2 homes matched to your saved searches and preferences\./.test(dashText) && !/each scored/.test(dashText), dashText.match(/AI Property Matches.{0,160}/)?.[0])
     const verb = FACTS.SHOWING_REQUEST_VERB
     const OTHER_VERBS = /Schedule Tour|Schedule a Tour|Request Showing|Book a tour|Schedule a Showing|Schedule Showing|Analyze Deal/
     check("B4 POSITIVE CONTROL — the verb finder sees each old spelling", ["Schedule Tour", "Request Showing", "Book a tour", "Schedule a Showing"].every((v) => OTHER_VERBS.test(`<b>${v}</b>`)))

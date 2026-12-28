@@ -393,7 +393,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE154 final report: unavailable — DIRECTIVE §11.1 row 154 quoted; traced from MAINTENANCE_DOMAINS prose and current source.
 - Registry ids: `md:content_command_center`, `md:direct_mail_formats`, `md:one_content_and_channel_command_center_with_real_receipts`. Proofs (derived): `test:content-command-center`, `test:direct-mail-formats`, `test:wave159-k2`.
 - Chain: content command → readContentCatalog → planContentAction → routeMailFormat → producer.
-- Evidence (re-read every run): `lib/marketing/content-catalog.ts:1210` defines `readContentCatalog`; `app/api/marketing/content-command/route.ts:89` calls `readContentCatalog`; `lib/direct-mail/piece-type.ts:284` defines `routeMailFormat`; `app/actions/reputation-kernel.ts:376` calls `routeMailFormat`.
+- Evidence (re-read every run): `lib/marketing/content-catalog.ts:1220` defines `readContentCatalog`; `app/api/marketing/content-command/route.ts:89` calls `readContentCatalog`; `lib/direct-mail/piece-type.ts:284` defines `routeMailFormat`; `app/actions/reputation-kernel.ts:376` calls `routeMailFormat`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Catalog plumbing; deterministic.
 
 **`courses_points`** — Courses and points: a meaningful course completion (a passing quiz) awards points once, replay-safe.

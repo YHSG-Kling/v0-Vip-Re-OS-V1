@@ -1574,7 +1574,7 @@ export default function PersonaPropertiesDashboard({
                   <h3 className="font-semibold">AI Property Matches</h3>
                   <p className="text-sm text-muted-foreground">
                     {matchHomes.length > 0
-                      ? `${matchHomes.length} ${matchHomes.length === 1 ? "home" : "homes"}, each scored for how well it fits your saved searches and preferences.${matchHomes.some((p: any) => !homeFitForBuyer({ price: p.list_price ?? p.price, city: p.city }, criteria).withinCriteria) ? " A home outside your budget or areas says so instead of a score." : ""}${underContractCount > 0 ? ` ${underContractCount === matchHomes.length ? (underContractCount === 1 ? "It is" : "All of them are") : `${underContractCount} of them ${underContractCount === 1 ? "is" : "are"}`} under contract — ${underContractCount === 1 ? "its card says" : "each card says"} so.` : ""}`
+                      ? `${matchHomes.length} ${matchHomes.length === 1 ? "home" : "homes"} matched to your saved searches and preferences.${matchHomes.some((p: any) => !homeFitForBuyer({ price: p.list_price ?? p.price, city: p.city }, criteria).withinCriteria) ? " A home inside your budget and areas gets a fit score; one outside them says why instead." : " Each is scored for how well it fits."}${underContractCount > 0 ? ` ${underContractCount === matchHomes.length ? (underContractCount === 1 ? "It is" : "All of them are") : `${underContractCount} of them ${underContractCount === 1 ? "is" : "are"}`} under contract — ${underContractCount === 1 ? "its card says" : "each card says"} so.` : ""}`
                       : "Based on your search history and preferences, we're analyzing properties for you."}
                   </p>
                 </div>
