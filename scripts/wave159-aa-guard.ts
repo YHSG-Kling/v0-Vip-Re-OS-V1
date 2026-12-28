@@ -307,7 +307,7 @@ async function main(): Promise<void> {
   section("AA-5 · who else can approve, the fair-housing exception included, in plain sentences behind \"Who can approve?\"")
   {
     const rule = typeof seam.APPROVAL_RULE_LINE === "string" ? seam.APPROVAL_RULE_LINE : ""
-    const sentences = rule.split(/(?<=\.)\s+/).filter(Boolean)
+    const sentences: string[] = String(rule).split(/(?<=\.)\s+/).filter(Boolean)
     const NOUN: Record<string, string> = { newsletter: "newsletter", blog: "blog post", podcast: "podcast episode", direct_mail: "mailer", ad_creative: "ad" }
     const kinds: string[] = Array.isArray(AUTH?.CONTENT_PIECE_KINDS) ? [...AUTH.CONTENT_PIECE_KINDS] : []
     const listed = fn(AUTH, "approvalsPageListsPiece")

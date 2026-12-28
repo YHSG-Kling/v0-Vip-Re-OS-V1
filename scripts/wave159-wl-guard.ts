@@ -193,7 +193,7 @@ async function main() {
   check("W1 NEGATIVE (red at base: a team's \"Add a number\" and \"Details\" dropped under \"Create website\") — a row's shared action and Details sit on the name line, its own step after them, as on an office row",
     iBtn > -1 && iDet > iBtn && iOwn > iDet, { iBtn, iDet, iOwn })
 
-  const who = (b: any) => (b?.lines ?? []).map((l: any) => String(l.stepOwner ?? "")).filter(Boolean)
+  const who = (b: any): string[] => (b?.lines ?? []).map((l: any) => String(l.stepOwner ?? "")).filter(Boolean)
   const otherAdmin = await boardOf({}, { ...OWNER, userId: "u-other" })
   const namesake = build ? await quiet(() => build({ ...facts({}), names: { ...facts({}).names, "u-other": "Dana Owner" } }, { ...OWNER, userId: "u-other" })) : null
   const headB = await boardOf({}, { ...OWNER, userId: "u-head" })
